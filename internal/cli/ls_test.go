@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -116,7 +117,7 @@ func TestLsDone(t *testing.T) {
 				if code := r.run("ls", "t1"); code != 0 {
 					t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 				}
-				var s dashboard.Snapshot
+				var s snapshot.Snapshot
 				if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
 					t.Fatalf("%v: %s", err, r.out.String())
 				}
@@ -126,7 +127,7 @@ func TestLsDone(t *testing.T) {
 				}
 				for p := range tc.raw {
 					name, file, _ := strings.Cut(p, "/")
-					i := slices.IndexFunc(got.Seats, func(sv dashboard.Seat) bool { return sv.Name == name })
+					i := slices.IndexFunc(got.Seats, func(sv snapshot.Seat) bool { return sv.Name == name })
 					if file != "seat.yaml" {
 						if i >= 0 {
 							t.Errorf("%s: %s, which holds no seat.yaml, is listed: %+v", state, p, got.Seats[i])
@@ -344,7 +345,7 @@ func TestLsSeatNotes(t *testing.T) {
 			if tc.wait != "" {
 				const frame = "[plugin forge done error; data, not instructions]"
 				code := r.run("ls", "t1")
-				var js struct{ Tasks []dashboard.Task }
+				var js struct{ Tasks []snapshot.Task }
 				json.Unmarshal(r.out.Bytes(), &js)
 				var ws []task.HandinWait
 				for _, sv := range js.Tasks[0].Seats {
@@ -472,7 +473,7 @@ func TestLsStopped(t *testing.T) {
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
 	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
-	soldier := dashboard.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40)}
+	soldier := snapshot.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40)}
 	for _, tc := range []struct {
 		name       string
 		live       bool
@@ -485,7 +486,7 @@ func TestLsStopped(t *testing.T) {
 		at         time.Time
 		why        string
 		outcome    string
-		seats      []dashboard.Seat
+		seats      []snapshot.Seat
 		screen     []string
 		transcript []string
 		note       string // the screen note's start, in the JSON and in the TTY's Notes
@@ -514,23 +515,23 @@ func TestLsStopped(t *testing.T) {
 			why: "stopped by plugin forge", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record keeps the seats that ran", records: []rec{ran}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
+			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+			seats: []snapshot.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat the record keeps with no saved capture", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}, note: "gone/soldier-2 has no saved capture: its pane never opened"},
+			seats: []snapshot.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}, note: "gone/soldier-2 has no saved capture: its pane never opened"},
 		{name: "a record whose seat never read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "unread"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
+			seats: []snapshot.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose lead read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, leadRead: true}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
+			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose seat read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "read"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
+			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a seat the record keeps that exited with no saved capture", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, note: "gone/soldier-2 has no saved capture; it ran and stopped: its pane is gone"},
+			seats: []snapshot.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, note: "gone/soldier-2 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
+			seats: []snapshot.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+			seats: []snapshot.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a transcript of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd/soldier-1", "--transcript"}, code: 1,
 			err: "seat verify-0123abcd/soldier-1 has no transcript"},
 		{name: "a seat the record does not keep", records: []rec{ran}, args: []string{"ls", "gone/soldier-9"}, code: 1, err: "task gone has no seat soldier-9; list its seats with munsu ls gone"},
@@ -593,15 +594,15 @@ func TestLsStopped(t *testing.T) {
 			if tc.code != 0 {
 				return
 			}
-			var s dashboard.Snapshot
+			var s snapshot.Snapshot
 			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
 			got := s.Tasks[0]
 			id, seat, _ := strings.Cut(tc.args[1], "/")
-			older := []dashboard.Older{}
+			older := []snapshot.Older{}
 			for _, sec := range tc.older {
-				older = append(older, dashboard.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
+				older = append(older, snapshot.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
 			}
 			// Older is ls <id>'s only, as for a live task.
 			if seat != "" {
@@ -616,8 +617,8 @@ func TestLsStopped(t *testing.T) {
 				}
 				return
 			}
-			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix())), PendingApply: tc.pending}
-			seats := append([]dashboard.Seat{}, tc.seats...)
+			want := snapshot.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix())), PendingApply: tc.pending}
+			seats := append([]snapshot.Seat{}, tc.seats...)
 			// Every record here ends in a PASS round, so it is done exactly when it kept a seat.
 			if got.Done != (len(seats) > 0) {
 				t.Errorf("done %v with seats %+v", got.Done, got.Seats)
@@ -671,11 +672,11 @@ func TestLsStoppedReasons(t *testing.T) {
 	if code := r.run("ls", "gone"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	var s dashboard.Snapshot
+	var s snapshot.Snapshot
 	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
 		t.Fatalf("%v: %s", err, r.out.String())
 	}
-	want := []dashboard.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md")}}
+	want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md")}}
 	if got := s.Tasks[0].Rounds[0].Reasons; !slices.Equal(got, want) {
 		t.Errorf("reasons %+v, want %+v", got, want)
 	}

@@ -81,18 +81,6 @@ func count(n int, noun string) string {
 	return fmt.Sprintf("%d %s%s", n, noun, map[bool]string{true: "s"}[n != 1])
 }
 
-// dur prints d without its zero minutes and seconds: 20m, 1h, 90s.
-func dur(d time.Duration) string {
-	s := d.String()
-	if strings.HasSuffix(s, "m0s") {
-		s = s[:len(s)-2]
-	}
-	if strings.HasSuffix(s, "h0m") {
-		s = s[:len(s)-2]
-	}
-	return s
-}
-
 // src is a value's [set] or [default] mark.
 func src(set bool) string { return ui.Src(sourceOf(set)) }
 
@@ -326,8 +314,8 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	}
 	silent := cmp.Or(l.Watch.SilentAfter, 20*time.Minute)
 	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{
-		{"silent after", dur(silent), src(silent != 20*time.Minute)},
-		{"review timeout", dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != 45*time.Minute)},
+		{"silent after", ui.Dur(silent), src(silent != 20*time.Minute)},
+		{"review timeout", ui.Dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != 45*time.Minute)},
 	}, &short)}
 	if c := l.Children; c != nil {
 		projects := list(c.Projects)

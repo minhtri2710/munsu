@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -247,7 +248,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: "Tools", label: tool})
 		}
 		if a.cfgErr != nil {
-			skipped = "host, provider and plugin checks skipped: " + configDoesNotLoad
+			skipped = "host, provider and plugin checks skipped: " + snapshot.ConfigDoesNotLoad
 			notes = append(notes, skipped)
 			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}

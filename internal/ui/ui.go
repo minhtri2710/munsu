@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/bubbles/v2/progress"
 	"charm.land/lipgloss/v2"
@@ -288,4 +289,16 @@ func Bar(percent, w int) string {
 	p := progress.New(progress.WithColors(t.Accent, t.Accent2), progress.WithWidth(w), progress.WithFillCharacters('█', progress.DefaultEmptyCharBlock))
 	p.EmptyColor = t.Border
 	return p.ViewAs(float64(min(100, max(0, percent))) / 100)
+}
+
+// Dur prints d without its zero minutes and seconds: 20m, 1h, 90s.
+func Dur(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
 }

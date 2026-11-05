@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -61,7 +62,7 @@ func (a *app) startAgain(c *cobra.Command, id string, more ...string) string {
 		}
 		v := f.Value.String()
 		if d, err := time.ParseDuration(v); err == nil && f.Value.Type() == "duration" {
-			v = dur(d)
+			v = ui.Dur(d)
 		}
 		switch {
 		case f.Name == "message" && a.tty && strings.Contains(v, "\n"):
@@ -94,7 +95,7 @@ func (a *app) startCmd() *cobra.Command {
 			case o.DryRun && waitSet && wait:
 				return errors.New("--wait cannot run with --dry-run: a dry run starts nothing to wait on; drop --wait")
 			case a.e.Seat != "" && timeoutSet:
-				return errors.New(seatWait + " --timeout " + dur(timeout))
+				return errors.New(seatWait + " --timeout " + ui.Dur(timeout))
 			case o.DryRun && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
 			case waitSet && !wait && timeoutSet:
@@ -102,7 +103,7 @@ func (a *app) startCmd() *cobra.Command {
 			case timeout < 0:
 				// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever the task.
 				c.Flags().Lookup("timeout").Changed = false
-				return fmt.Errorf("--timeout %s is negative; run %s", dur(timeout), a.startAgain(c, as[0]))
+				return fmt.Errorf("--timeout %s is negative; run %s", ui.Dur(timeout), a.startAgain(c, as[0]))
 			}
 			o.Gate = func(t *task.Task) error {
 				if t.Parent != "" {
@@ -164,7 +165,7 @@ func (a *app) startCmd() *cobra.Command {
 				a.emit(res, line)
 				return err
 			}
-			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
+			next := "munsu inbox " + t.ID + " --wait --timeout " + ui.Dur(startWait)
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
 			}
@@ -241,7 +242,7 @@ func (a *app) startCmd() *cobra.Command {
 				}
 			})
 			if timedOut {
-				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", dur(timeout), t.ID), exitTimeout}
+				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", ui.Dur(timeout), t.ID), exitTimeout}
 			}
 			return err
 		}}
@@ -515,10 +516,10 @@ func (a *app) inboxCmd() *cobra.Command {
 				if timeout < 0 {
 					timeout = inboxWait // a negative --timeout is refused, so the step carries the default
 				}
-				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
+				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, ui.Dur(timeout))
 			}
 			if timeout < 0 {
-				return fmt.Errorf("--timeout %s is negative; run %s --wait --timeout %s", dur(timeout), again, dur(inboxWait))
+				return fmt.Errorf("--timeout %s is negative; run %s --wait --timeout %s", ui.Dur(timeout), again, ui.Dur(inboxWait))
 			}
 			var msgs []task.Message
 			var err error
@@ -833,7 +834,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := a.e.DeadStep(t, seat)
 				ls := "munsu ls " + tag
-				if lines, _ := screen(sd, tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
+				if lines, _ := snapshot.Screen(sd, tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)

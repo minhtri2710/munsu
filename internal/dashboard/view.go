@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -70,7 +71,7 @@ func KeyHelp() string {
 func indent(depth int) int { return 4 * depth }
 
 // mark is a seat's state glyph: ● alive, ○ unknown or unreadable, ✕ dead, ◌ otherwise.
-func mark(s Seat) string {
+func mark(s snapshot.Seat) string {
 	switch s.State {
 	case "alive":
 		return ui.Good("●")
@@ -97,7 +98,7 @@ func verdict(v string) ui.Kind {
 
 // taskLine is a task's title: its id, then layout, project, lead and unacked. A child task's
 // lead is its parent seat, which the root lead's label does not name.
-func taskLine(label func(string) string, t Task) string {
+func taskLine(label func(string) string, t snapshot.Task) string {
 	lead := label("lead") + " " + t.Lead
 	switch {
 	case t.Parent != "":
@@ -117,7 +118,7 @@ func taskLine(label func(string) string, t Task) string {
 // then its hold, held mail and unacked mail; then a hand-in the watcher has not taken; then each
 // done hook that holds its hand-in, its next try first so a cut line keeps it, and the hook's
 // framed error on a line of its own.
-func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
+func seatNode(label func(string) string, s snapshot.Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
 	switch s.State {
 	case "alive":
@@ -183,7 +184,7 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 }
 
 // doneLine is a done task's one dim line: its latest round's outcome and how it ends.
-func doneLine(t Task) string {
+func doneLine(t snapshot.Task) string {
 	ends := "awaiting stop; x stops it"
 	if t.NoticeUnacked {
 		ends = "reading its inbox stops it; x stops it now"
@@ -193,7 +194,7 @@ func doneLine(t Task) string {
 
 // stoppedLines is what ls <id> says of task id when it is no longer live: when it stopped, then
 // why if the record shows it, the record's path, and its pending stop apply.
-func stoppedLines(id string, s *Stopped) []string {
+func stoppedLines(id string, s *snapshot.Stopped) []string {
 	out := []string{ui.Bad("stopped") + "  " + ui.Dim(s.At)}
 	if s.Why != "" {
 		out = append(out, ui.Bold("why")+"  "+s.Why)
@@ -205,11 +206,11 @@ func stoppedLines(id string, s *Stopped) []string {
 	return out
 }
 
-func roundLine(r Round) string {
+func roundLine(r snapshot.Round) string {
 	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(verdict(r.Outcome), strings.ToUpper(r.Outcome))
 }
 
-func treeLine(s Seat) string {
+func treeLine(s snapshot.Seat) string {
 	var parts []string
 	if s.Tree != "" {
 		parts = append(parts, "tree "+s.Tree)
@@ -220,11 +221,11 @@ func treeLine(s Seat) string {
 	return ui.Dim(strings.Join(parts, "  "))
 }
 
-func reasonLine(r Reason) string {
+func reasonLine(r snapshot.Reason) string {
 	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(verdict(r.Verdict), r.Verdict)+"  "+r.Text, " ")
 }
 
-func pluginLine(p Plugin) string {
+func pluginLine(p snapshot.Plugin) string {
 	k := ui.Warning
 	switch p.State {
 	case "enabled":
@@ -251,7 +252,7 @@ func pluginLine(p Plugin) string {
 // <id>/<seat>, a done task's line as <id>.
 type grove struct {
 	roots []*tree.Tree
-	tops  []Task
+	tops  []snapshot.Task
 	warn  []bool
 	seats []string
 	at    [][2]int
@@ -262,8 +263,8 @@ type grove struct {
 // with m it leaves the dashboard to cut its lines, and draws m's spinner on a busy seat, m's
 // timers, and the selected seat's Next lines. With dash, a done task is one line, its seats,
 // rounds and plugins left out.
-func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) grove {
-	ids, kids, g := map[string]bool{}, map[string][]Task{}, grove{}
+func grow(label func(string) string, m *model, snap snapshot.Snapshot, w int, dash bool) grove {
+	ids, kids, g := map[string]bool{}, map[string][]snapshot.Task{}, grove{}
 	for _, t := range snap.Tasks {
 		ids[t.ID] = true
 	}
@@ -288,8 +289,8 @@ func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) 
 		n += lipgloss.Height(text)
 		return ui.Tree(text)
 	}
-	var walk func(t Task, d int) (*tree.Tree, bool)
-	walk = func(t Task, d int) (*tree.Tree, bool) {
+	var walk func(t snapshot.Task, d int) (*tree.Tree, bool)
+	walk = func(t snapshot.Task, d int) (*tree.Tree, bool) {
 		tn, warn := node(taskLine(label, t), d), false
 		if dash && t.Done {
 			start := n
@@ -377,7 +378,7 @@ func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) 
 
 // Panels draws ls's task tree: a panel per task whose parent is not listed, its title the task
 // line, warn-colored when a seat in it needs the Human.
-func Panels(label func(string) string, s Snapshot, r ui.R) string {
+func Panels(label func(string) string, s snapshot.Snapshot, r ui.R) string {
 	g := grow(label, nil, s, r.W-4, false)
 	out := make([]string, len(g.roots))
 	for i, n := range g.roots {
@@ -392,7 +393,7 @@ func Panels(label func(string) string, s Snapshot, r ui.R) string {
 
 // Pills are the title bar's counts: seats that need the Human, seats on hold or holding mail,
 // and seats by state.
-func Pills(s Snapshot) []string {
+func Pills(s snapshot.Snapshot) []string {
 	n := map[string]int{}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
@@ -421,7 +422,7 @@ func Pills(s Snapshot) []string {
 
 // Steps are the next commands for what waits on the Human: a seat that needs it, a hold, held
 // mail and the leads' unacked messages, which a stopped task keeps in its record.
-func Steps(s Snapshot) []string {
+func Steps(s snapshot.Snapshot) []string {
 	messages := func(n int) string {
 		if n == 1 {
 			return "1 message"
@@ -681,7 +682,7 @@ func clip(s string, w int) string {
 
 // deadMail is what the send form says of a dead seat: its message waits only if the next step
 // revives the seat. A reader of an ended round never runs again.
-func deadMail(sel string, st Seat) string {
+func deadMail(sel string, st snapshot.Seat) string {
 	if st.State == "ended" {
 		return sel + " belongs to an ended round and will not run again; " + st.EndStep
 	}

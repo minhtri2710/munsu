@@ -21,11 +21,11 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
-	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/service"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -538,11 +538,11 @@ func TestStatus(t *testing.T) {
 			t.Fatalf("%v: exit %d %s", c.args, code, r.err.String())
 		}
 		r.run("ls", "fix.login")
-		var s dashboard.Snapshot
+		var s snapshot.Snapshot
 		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
 			t.Fatalf("%v: ls %v: %s", c.args, err, r.out.String())
 		}
-		i := slices.IndexFunc(s.Tasks[0].Seats, func(sv dashboard.Seat) bool { return sv.Name == "soldier-2" })
+		i := slices.IndexFunc(s.Tasks[0].Seats, func(sv snapshot.Seat) bool { return sv.Name == "soldier-2" })
 		if i < 0 {
 			t.Fatalf("%v: no soldier-2 in %s", c.args, r.out.String())
 		}

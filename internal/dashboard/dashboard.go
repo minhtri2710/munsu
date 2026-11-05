@@ -25,146 +25,17 @@ import (
 	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// Snapshot is the ls --json contract.
-type Snapshot struct {
-	Tasks []Task `json:"tasks"`
-	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
-	Watcher string `json:"watcher"`
-	// WatcherNote and WatcherStep are set, with a live task and a watcher that is stopped or
-	// stale, by the caller that builds the snapshot; ls and the dashboard print them, and ls
-	// --json carries the step.
-	WatcherNote string   `json:"-"`
-	WatcherStep string   `json:"watcher_next,omitempty"`
-	Capture     []string `json:"capture,omitzero"`
-	// CaptureNote says why a seat that is not alive has no capture.
-	CaptureNote string `json:"capture_note,omitempty"`
-	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.
-	Transcript     []string `json:"transcript,omitempty"`
-	TranscriptNote string   `json:"transcript_note,omitempty"`
-	// ConfigError is why config.yaml did not load (absent when it loads); ConfigStep is the
-	// caller's step, which ls prints and the JSON leaves out.
-	ConfigError string `json:"config_error,omitempty"`
-	ConfigStep  string `json:"-"`
-}
-
-type Task struct {
-	ID      string `json:"id"`
-	Project string `json:"project"`
-	Layout  string `json:"layout"`
-	Lead    string `json:"lead"`
-	Parent  string `json:"parent,omitempty"`
-	State   string `json:"state"` // live, or stopped for a tasks/.done record
-	// Done: the task has a seat, none alive, unknown or unreadable, no live child task, and its
-	// latest round has an outcome.
-	Done    bool `json:"done"`
-	Unacked int  `json:"unacked"`
-	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
-	// for: munsu inbox <id>, or a stopped task's record lead inbox.
-	UnackedNext string   `json:"unacked_next,omitempty"`
-	Seats       []Seat   `json:"seats"`
-	Rounds      []Round  `json:"rounds"`
-	Plugins     []Plugin `json:"plugins"`
-	Stopped     *Stopped `json:"stopped,omitempty"`
-	// Older are the tasks/.done records of the same id stopped earlier, newest first: set, empty
-	// or not, by ls <id> only.
-	Older []Older `json:"older,omitzero"`
-	// AllDead is set when two or more seats were asked and every one reads dead at once, as
-	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
-	// lead's step then.
-	AllDead     bool   `json:"all_dead,omitempty"`
-	AllDeadNext string `json:"all_dead_next,omitempty"`
-	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
-	// watcher stop the task.
-	NoticeUnacked bool `json:"-"`
-}
-
-// Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
-type Stopped struct {
-	At      string `json:"at"`
-	Why     string `json:"why,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
-	Path    string `json:"path"`
-	// PendingApply are the plugins whose stop apply the record holds pending.
-	PendingApply []string `json:"pending_apply,omitempty"`
-}
-
-// Older is an earlier tasks/.done record of a task id.
-type Older struct {
-	At   string `json:"at"`
-	Path string `json:"path"`
-}
-
-type Seat struct {
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-	Harness   string `json:"harness"`
-	State     string `json:"state"`
-	Attention string `json:"attention,omitempty"`
-	Unacked   int    `json:"unacked"`
-	Dynamic   bool   `json:"dynamic"`
-	Hold      bool   `json:"hold"`
-	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
-	Tree   string `json:"tree,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Held   int    `json:"held"` // its messages the mail cap holds
-	// Exit is why the seat's process is gone, as the watcher kept it for its generation.
-	Exit string `json:"exit,omitempty"`
-	// DeadStep is the runnable next step for a dead or retired seat.
-	DeadStep string `json:"dead_step,omitempty"`
-	// EndStep is the runnable next step for a reader of an ended round, which never runs again.
-	EndStep string `json:"-"`
-	// The seat's own munsu status; Next is the `## Next` lines of its latest body, or for an
-	// unreadable seat its seat.yaml error and the fix step.
-	Status  string   `json:"status,omitempty"`
-	Percent *int     `json:"percent,omitempty"`
-	Next    []string `json:"next,omitempty"`
-	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
-	HandinWaits []task.HandinWait `json:"handin_waits,omitempty"`
-	// HandinQueued is a writer's munsu done that the watcher has not taken yet.
-	HandinQueued bool `json:"handin_queued,omitempty"`
-	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
-	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
-	Busy        bool          `json:"-"`
-	Revives     bool          `json:"-"` // DeadStep brings the seat back, so a message to it is read
-	Quiet       time.Duration `json:"-"`
-	SilentAfter time.Duration `json:"-"`
-}
-
-type Round struct {
-	N       int      `json:"n"`
-	Sha     string   `json:"sha"`
-	Outcome string   `json:"outcome"`
-	Reasons []Reason `json:"reasons"`
-	// An open round's timer, not in ls --json: open for Age out of review_timeout.
-	Age     time.Duration `json:"-"`
-	Timeout time.Duration `json:"-"`
-}
-
-type Reason struct {
-	Seat    string `json:"seat"`
-	Verdict string `json:"verdict"`
-	Text    string `json:"text"`
-	Path    string `json:"path,omitempty"`
-}
-
-type Plugin struct {
-	Name   string `json:"name"`
-	State  string `json:"state"`
-	Cause  string `json:"cause,omitempty"`
-	Drift  string `json:"drift,omitempty"`
-	Status string `json:"status,omitempty"`
-}
-
 // Deps are the cli's code paths: Snapshot is ls, Run runs one munsu command with in as its stdin.
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
-	Snapshot func(id, seat string) (Snapshot, error)
+	Snapshot func(id, seat string) (snapshot.Snapshot, error)
 	Run      func(in string, args ...string) error
 }
 
@@ -172,7 +43,7 @@ const every = time.Second
 
 type model struct {
 	d               Deps
-	snap            Snapshot
+	snap            snapshot.Snapshot
 	screen          []string // the selected seat's screen
 	events, notices []string
 	sel             string // the selected row: a seat as <id>/<seat>, a done task as <id>
@@ -196,7 +67,7 @@ type model struct {
 }
 
 type fetched struct {
-	snap            Snapshot
+	snap            snapshot.Snapshot
 	sel             string
 	screen          []string
 	events, notices []string
@@ -317,7 +188,7 @@ func tail(path string, n int64) []string {
 
 // notices lists the line of each unacked notice in each lead's inbox, in send order. A notice's name is its key,
 // which holds `_`; a seat's message is a uuid, and task ids hold no `_`.
-func notices(h store.Home, s Snapshot) []string {
+func notices(h store.Home, s snapshot.Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
 		lead := task.SeatAt(task.TaskDir(h, t.ID), "lead")
@@ -563,20 +434,20 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 }
 
 // seat is the seat sel names in the snapshot.
-func (m *model) seat(sel string) Seat {
+func (m *model) seat(sel string) snapshot.Seat {
 	id, seat, _ := strings.Cut(sel, "/")
 	for _, t := range m.snap.Tasks {
-		if i := slices.IndexFunc(t.Seats, func(s Seat) bool { return s.Name == seat }); t.ID == id && i >= 0 {
+		if i := slices.IndexFunc(t.Seats, func(s snapshot.Seat) bool { return s.Name == seat }); t.ID == id && i >= 0 {
 			return t.Seats[i]
 		}
 	}
-	return Seat{}
+	return snapshot.Seat{}
 }
 
 // shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
 // otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. A done task
 // draws no seats, so only its id is matched. Ids and seat names are lowercase.
-func (m *model) shown() Snapshot {
+func (m *model) shown() snapshot.Snapshot {
 	q := strings.ToLower(m.find.Value())
 	if q == "" {
 		return m.snap
@@ -588,7 +459,7 @@ func (m *model) shown() Snapshot {
 			if t.Done {
 				continue
 			}
-			t.Seats = slices.DeleteFunc(slices.Clone(t.Seats), func(st Seat) bool { return !strings.Contains(t.ID+"/"+st.Name, q) })
+			t.Seats = slices.DeleteFunc(slices.Clone(t.Seats), func(st snapshot.Seat) bool { return !strings.Contains(t.ID+"/"+st.Name, q) })
 			if len(t.Seats) == 0 {
 				continue
 			}
@@ -600,7 +471,7 @@ func (m *model) shown() Snapshot {
 
 // seatsOf lists every selectable row, a seat as <id>/<seat> and a done task as <id>, in the
 // order the list draws them.
-func seatsOf(s Snapshot) []string {
+func seatsOf(s snapshot.Snapshot) []string {
 	return grow(func(r string) string { return r }, nil, s, 0, true).seats
 }
 
@@ -670,9 +541,9 @@ func (m *model) click(x, y int) tea.Cmd {
 	return nil
 }
 
-func busy(s Snapshot) bool {
-	return slices.ContainsFunc(s.Tasks, func(t Task) bool {
-		return slices.ContainsFunc(t.Seats, func(st Seat) bool { return st.Busy && st.State == "alive" })
+func busy(s snapshot.Snapshot) bool {
+	return slices.ContainsFunc(s.Tasks, func(t snapshot.Task) bool {
+		return slices.ContainsFunc(t.Seats, func(st snapshot.Seat) bool { return st.Busy && st.State == "alive" })
 	})
 }
 

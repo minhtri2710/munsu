@@ -21,34 +21,35 @@ import (
 	"charm.land/bubbles/v2/timer"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
-func fixture() Snapshot {
-	return Snapshot{Tasks: []Task{
+func fixture() snapshot.Snapshot {
+	return snapshot.Snapshot{Tasks: []snapshot.Task{
 		{ID: "fix.login", Project: "munsu", Layout: "solo", Lead: "lead:%1", Unacked: 1,
-			Seats: []Seat{
+			Seats: []snapshot.Seat{
 				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Dynamic: true,
 					Busy: true, Quiet: 140 * time.Second, SilentAfter: 20 * time.Minute, Status: "writing tests", Percent: new(40)},
 				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Attention: "permission prompt", Unacked: 2,
 					Quiet: 25 * time.Minute, SilentAfter: 20 * time.Minute, Next: []string{"Add the missing tests", "Fix lint"}},
 			},
-			Rounds: []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}},
-				{N: 2, Sha: "fedcba9876543210", Outcome: "open", Reasons: []Reason{}, Age: 5 * time.Minute, Timeout: 45 * time.Minute}},
-			Plugins: []Plugin{{Name: "notify", State: "enabled", Status: "sent 1/2"}}},
+			Rounds: []snapshot.Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []snapshot.Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}},
+				{N: 2, Sha: "fedcba9876543210", Outcome: "open", Reasons: []snapshot.Reason{}, Age: 5 * time.Minute, Timeout: 45 * time.Minute}},
+			Plugins: []snapshot.Plugin{{Name: "notify", State: "enabled", Status: "sent 1/2"}}},
 		{ID: "fix.child", Project: "munsu", Layout: "solo", Parent: "fix.login/soldier-1",
-			Seats:  []Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "dead"}},
-			Rounds: []Round{}, Plugins: []Plugin{}},
+			Seats:  []snapshot.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "dead"}},
+			Rounds: []snapshot.Round{}, Plugins: []snapshot.Plugin{}},
 	}}
 }
 
 type rig struct {
 	m         *model
 	runs      [][]string // each run's args, then its stdin when it has one
-	snap      Snapshot
+	snap      snapshot.Snapshot
 	screenErr bool
 	notes     map[string]string // a seat's capture note, by "<task>/<seat>"
 }
@@ -56,10 +57,10 @@ type rig struct {
 func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " + sel} }
 
 // newRig builds the model on snap and lands its first fetch, as Init does.
-func newRig(t *testing.T, snap Snapshot) *rig {
+func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 	r := &rig{snap: snap}
 	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
-		Snapshot: func(id, seat string) (Snapshot, error) {
+		Snapshot: func(id, seat string) (snapshot.Snapshot, error) {
 			s := r.snap
 			if seat != "" && r.screenErr {
 				return s, errors.New("no screen")
@@ -176,7 +177,7 @@ func TestUpdate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
 			if tc.empty {
-				snap = Snapshot{Tasks: []Task{}}
+				snap = snapshot.Snapshot{Tasks: []snapshot.Task{}}
 			}
 			r := newRig(t, snap)
 			if tc.screenErr {
@@ -221,13 +222,13 @@ func TestStaleScreen(t *testing.T) {
 func TestLines(t *testing.T) {
 	label := func(r string) string { return map[string]string{"lead": "general"}[r] }
 	for _, tc := range []struct{ got, want string }{
-		{taskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
-		{taskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), " · lead b/soldier-1"},
-		{taskLine(label, Task{ID: "a"}), "general has no pane"},
-		{roundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
-		{roundLine(Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
-		{roundLine(Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
-		{roundLine(Round{N: 2, Outcome: "open"}), ui.Badge(ui.Held, "OPEN")},
+		{taskLine(label, snapshot.Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
+		{taskLine(label, snapshot.Task{ID: "a", Parent: "b/soldier-1"}), " · lead b/soldier-1"},
+		{taskLine(label, snapshot.Task{ID: "a"}), "general has no pane"},
+		{roundLine(snapshot.Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
+		{roundLine(snapshot.Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
+		{roundLine(snapshot.Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
+		{roundLine(snapshot.Round{N: 2, Outcome: "open"}), ui.Badge(ui.Held, "OPEN")},
 	} {
 		if !strings.HasSuffix(tc.got, tc.want) && !strings.HasSuffix(plain(tc.got), tc.want) {
 			t.Errorf("%q does not end in %q", tc.got, tc.want)
@@ -273,13 +274,13 @@ func TestConfirm(t *testing.T) {
 }
 
 // doneFixture adds two done tasks to the fixture: a council whose notice is unread, and a solo.
-func doneFixture() Snapshot {
+func doneFixture() snapshot.Snapshot {
 	s := fixture()
-	dead := []Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead"}}
-	pass := []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
+	dead := []snapshot.Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead"}}
+	pass := []snapshot.Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []snapshot.Reason{}}}
 	s.Tasks = append(s.Tasks,
-		Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, NoticeUnacked: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []Plugin{}},
-		Task{ID: "fix.done", Project: "munsu", Layout: "solo", Lead: "lead:%3", Done: true, Seats: dead, Rounds: pass, Plugins: []Plugin{}})
+		snapshot.Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, NoticeUnacked: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []snapshot.Plugin{}},
+		snapshot.Task{ID: "fix.done", Project: "munsu", Layout: "solo", Lead: "lead:%3", Done: true, Seats: dead, Rounds: pass, Plugins: []snapshot.Plugin{}})
 	return s
 }
 
@@ -478,22 +479,22 @@ func TestNoteWraps(t *testing.T) {
 // and at depth 3.
 func TestPanelsWrap(t *testing.T) {
 	const path = "/var/x/.munsu/tasks/.done/old.task.1761290000"
-	stopped := func(id, parent string) Task {
-		return Task{ID: id, Project: "munsu", Layout: "solo", Parent: parent, Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
-			Stopped: &Stopped{At: "2026-10-24T10:00:00Z", Why: "council", Path: path}}
+	stopped := func(id, parent string) snapshot.Task {
+		return snapshot.Task{ID: id, Project: "munsu", Layout: "solo", Parent: parent, Seats: []snapshot.Seat{}, Rounds: []snapshot.Round{}, Plugins: []snapshot.Plugin{},
+			Stopped: &snapshot.Stopped{At: "2026-10-24T10:00:00Z", Why: "council", Path: path}}
 	}
 	for _, tc := range []struct {
 		name  string
 		w     int
-		tasks []Task
+		tasks []snapshot.Task
 	}{
-		{"depth 2 at 40", 40, []Task{stopped("old.task", "")}},
-		{"depth 2 and 3 at 40", 40, []Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
-		{"depth 2 and 3 at 31", 31, []Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
+		{"depth 2 at 40", 40, []snapshot.Task{stopped("old.task", "")}},
+		{"depth 2 and 3 at 40", 40, []snapshot.Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
+		{"depth 2 and 3 at 31", 31, []snapshot.Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var text strings.Builder
-			lines := strings.Split(plain(Panels(func(s string) string { return s }, Snapshot{Tasks: tc.tasks}, ui.R{W: tc.w})), "\n")
+			lines := strings.Split(plain(Panels(func(s string) string { return s }, snapshot.Snapshot{Tasks: tc.tasks}, ui.R{W: tc.w})), "\n")
 			for i, l := range lines {
 				if w := lipgloss.Width(l); w > tc.w {
 					t.Errorf("line %d is %d wide: %q", i, w, l)
@@ -521,23 +522,23 @@ func TestPanelsWrap(t *testing.T) {
 // out), and an open send form keeps the target it opened on.
 func TestSelectionFollows(t *testing.T) {
 	const child, seat = "fix.child", "fix.child/soldier-1"
-	fold := func(s *Snapshot) {
-		s.Tasks[1].Done, s.Tasks[1].Rounds = true, []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
+	fold := func(s *snapshot.Snapshot) {
+		s.Tasks[1].Done, s.Tasks[1].Rounds = true, []snapshot.Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []snapshot.Reason{}}}
 	}
-	gone := func(s *Snapshot) { s.Tasks = s.Tasks[:1] }
+	gone := func(s *snapshot.Snapshot) { s.Tasks = s.Tasks[:1] }
 	for _, tc := range []struct {
 		name   string
 		keys   []string
-		change func(*Snapshot)
+		change func(*snapshot.Snapshot)
 		sel    string
 		runs   [][]string
 	}{
 		{"a seat folds into its done row", []string{"j", "j"}, fold, child, nil},
-		{"a done row unfolds into its first seat", []string{"j", "j"}, func(s *Snapshot) { fold(s); s.Tasks[1].Done = false }, seat, nil},
+		{"a done row unfolds into its first seat", []string{"j", "j"}, func(s *snapshot.Snapshot) { fold(s); s.Tasks[1].Done = false }, seat, nil},
 		{"a seat goes with its task", []string{"j", "j"}, gone, "fix.login/soldier-1", nil},
 		{"a form sends to the seat it opened on after the fold", []string{"j", "j", "s", "h", "i"}, fold, child, [][]string{{"send", seat, "-", "<hi"}}},
 		{"a form sends to the seat it opened on after its task goes", []string{"j", "j", "s", "h", "i"}, gone, "fix.login/soldier-1", [][]string{{"send", seat, "-", "<hi"}}},
-		{"a form with no change", []string{"j", "j", "s", "h", "i"}, func(*Snapshot) {}, seat, [][]string{{"send", seat, "-", "<hi"}}},
+		{"a form with no change", []string{"j", "j", "s", "h", "i"}, func(*snapshot.Snapshot) {}, seat, [][]string{{"send", seat, "-", "<hi"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, fixture())
@@ -748,7 +749,9 @@ func TestQuitAndSnapshotError(t *testing.T) {
 		}
 	}
 	r := newRig(t, fixture())
-	r.m.d.Snapshot = func(string, string) (Snapshot, error) { return Snapshot{}, errors.New("home unreadable") }
+	r.m.d.Snapshot = func(string, string) (snapshot.Snapshot, error) {
+		return snapshot.Snapshot{}, errors.New("home unreadable")
+	}
 	if _, c := r.m.Update(r.m.fetch()()); r.m.err == nil || c == nil {
 		t.Error("a snapshot error does not end the dashboard")
 	}
@@ -837,7 +840,7 @@ func TestNotices(t *testing.T) {
 			} else {
 				write(t, filepath.Join(in, tc.file), "from: munsu\nto: t2/lead\n\n"+tc.body)
 			}
-			got := notices(h, Snapshot{Tasks: []Task{{ID: "t2"}}})
+			got := notices(h, snapshot.Snapshot{Tasks: []snapshot.Task{{ID: "t2"}}})
 			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
 				t.Errorf("notices %q, want one line holding %q and no control byte", got, tc.want)
 			}
@@ -854,7 +857,7 @@ func TestNoticesSendOrder(t *testing.T) {
 	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := notices(h, Snapshot{Tasks: []Task{{ID: "t2"}}}), []string{"t2: sent first", "t2: sent second"}; !slices.Equal(got, want) {
+	if got, want := notices(h, snapshot.Snapshot{Tasks: []snapshot.Task{{ID: "t2"}}}), []string{"t2: sent first", "t2: sent second"}; !slices.Equal(got, want) {
 		t.Errorf("notices %q, want %q", got, want)
 	}
 }
@@ -921,7 +924,7 @@ func frame(t *testing.T, m *model) string {
 func TestAnySize(t *testing.T) {
 	sizes := [][2]int{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {3, 3}, {4, 4}, {80, 3}, {80, 5}, {80, 11}, {80, 17},
 		{8, 9}, {9, 10}, {150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
-	for _, snap := range []Snapshot{fixture(), {Tasks: []Task{}}} {
+	for _, snap := range []snapshot.Snapshot{fixture(), {Tasks: []snapshot.Task{}}} {
 		for _, open := range [][]string{{"j", "j"}, {"s", "a", "enter", "b"}, {"x"}, {"/", "f"}} {
 			r := newRig(t, snap)
 			r.press(open...)
@@ -956,7 +959,7 @@ func TestGolden(t *testing.T) {
 				snap = doneFixture()
 			}
 			if tc.name == "empty" {
-				snap = Snapshot{Tasks: []Task{}}
+				snap = snapshot.Snapshot{Tasks: []snapshot.Task{}}
 			}
 			r := newRig(t, snap)
 			h := r.m.d.Home
@@ -999,7 +1002,7 @@ func TestWatcherNote(t *testing.T) {
 		{"none", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []Task{{ID: "t1", State: "live"}}}
+			s := snapshot.Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []snapshot.Task{{ID: "t1", State: "live"}}}
 			head := newRig(t, s).m.header(ui.R{W: 120})
 			if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") {
 				t.Fatalf("header %q", head)
