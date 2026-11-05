@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/minhtri2710/munsu/plugins/notify"
+	"github.com/minhtri2710/munsu/internal/desktop"
 )
 
 // rex runs seats in the session munsu created on the Rex server REX_SERVER names, one window per
@@ -413,7 +413,7 @@ func (r *rex) Notify(tag, text string) error {
 	if _, err := r.resolve(tag, Ident{}); err != nil {
 		return err
 	}
-	argv, err := notify.Desktop("munsu", text, false)
+	argv, err := desktop.Argv("munsu", text, false)
 	if err == nil {
 		_, err = r.run(false, argv...)
 	}

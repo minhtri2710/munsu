@@ -15,11 +15,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/desktop"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -27,9 +27,8 @@ import (
 var Manifest []byte
 
 var (
-	goos     = runtime.GOOS
-	lookPath = exec.LookPath
-	run      = func(ctx context.Context, argv ...string) error {
+	desktopArgv = desktop.Argv
+	run         = func(ctx context.Context, argv ...string) error {
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 		cmd.WaitDelay = time.Second
 		if out, err := cmd.CombinedOutput(); err != nil {
@@ -137,32 +136,12 @@ func channels(c config, title, body string, sound bool) (argv []string, req *htt
 	}
 	var derr, nerr error
 	if c.Desktop {
-		argv, derr = Desktop(title, body, sound)
+		argv, derr = desktopArgv(title, body, sound)
 	}
 	if c.Ntfy != "" {
 		req, nerr = ntfy(c.Ntfy, title, body, sound)
 	}
 	return argv, req, errors.Join(derr, nerr)
-}
-
-// Desktop is the argv that shows a desktop notification of title and body, with a sound only
-// when sound is set: osascript on darwin, notify-send elsewhere. Title and body are argv items,
-// never part of a script. The rex pane host runs it for its lead's Notify.
-func Desktop(title, body string, sound bool) ([]string, error) {
-	if goos == "darwin" {
-		p, err := lookPath("/usr/bin/osascript")
-		show := "display notification (item 2 of argv) with title (item 1 of argv)"
-		if sound {
-			show += ` sound name "Glass"`
-		}
-		return []string{p, "-e", "on run argv", "-e", show, "-e", "end run", title, body}, err
-	}
-	p, err := lookPath("notify-send")
-	hint := "--hint=boolean:suppress-sound:true"
-	if sound {
-		hint = "--hint=string:sound-name:message-new-instant"
-	}
-	return []string{p, hint, "--", title, body}, err
 }
 
 // ntfy builds the POST to the topic URL, with the token from ~/.munsu/secrets/notify/ntfy-token

@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/minhtri2710/munsu/plugins/notify"
+	"github.com/minhtri2710/munsu/internal/desktop"
 )
 
 type fake struct {
@@ -415,9 +415,9 @@ func TestCommands(t *testing.T) {
 	}
 	// The block b5 is listed first under the seat's tag; only b2's process is the seat's.
 	resolveR := [][]string{rexArgs("block", "ls", "-s", "s9", "--json"), rexCall("b5", "process"), rexCall("b2", "process")}
-	// notify-send stands in for the Desktop notifier off darwin.
+	// notify-send stands in for the desktop notifier off darwin.
 	t.Setenv("PATH", fakeBins(t, "notify-send")+":"+os.Getenv("PATH"))
-	desktop, err := notify.Desktop("munsu", "50# done", false)
+	notice, err := desktop.Argv("munsu", "50# done", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -608,7 +608,7 @@ func TestCommands(t *testing.T) {
 		{"herdr", func(h Host) error { return h.Notify("lead:w9:p2", "50# done") }, [][]string{{"herdr", "pane", "list"},
 			{"herdr", "notification", "show", "munsu", "--body", "50# done"}}},
 		// A rex lead's Notify is a desktop notification: nothing is written or keyed to its block.
-		{"rex", func(h Host) error { return h.Notify("lead:b7", "50# done") }, [][]string{rexArgs("block", "inspect", "b7", "--json"), desktop}},
+		{"rex", func(h Host) error { return h.Notify("lead:b7", "50# done") }, [][]string{rexArgs("block", "inspect", "b7", "--json"), notice}},
 		{"tmux", func(h Host) error { return h.Attach(seatTag, seat) }, [][]string{resolveT,
 			tm("select-window", "-t", "%7"), tm("attach-session", "-t", "%7")}},
 		{"herdr", func(h Host) error { return h.Attach(seatTag, seat) }, append(resolveH,

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -49,21 +50,21 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: f.reply, Status: http.StatusText(f.reply), Body: io.NopCloser(strings.NewReader(""))}, nil
 }
 
-func setup(t *testing.T, platform string, tool bool) *fake {
+// setup fakes the desktop argv as the title, body and sound notify passes, refused when tool is
+// unset.
+func setup(t *testing.T, tool bool) *fake {
 	f := &fake{reply: 200}
-	g, l, r, c, d := goos, lookPath, run, client, deadline
-	t.Cleanup(func() { goos, lookPath, run, client, deadline = g, l, r, c, d })
+	a, r, c, d := desktopArgv, run, client, deadline
+	t.Cleanup(func() { desktopArgv, run, client, deadline = a, r, c, d })
 	prod := *client
 	prod.Transport = f
-	goos, client = platform, &prod
-	lookPath = func(name string) (string, error) {
+	client = &prod
+	desktopArgv = func(title, body string, sound bool) ([]string, error) {
+		argv := []string{"desktop", title, body, strconv.FormatBool(sound)}
 		if !tool {
-			return "", errors.New("exec: " + name + ": executable file not found in $PATH")
+			return argv, errors.New("no desktop tool")
 		}
-		if filepath.IsAbs(name) {
-			return name, nil
-		}
-		return "/usr/bin/" + name, nil
+		return argv, nil
 	}
 	run = func(_ context.Context, argv ...string) error { f.argv = append(f.argv, argv); return nil }
 	t.Setenv("HOME", t.TempDir())
@@ -94,7 +95,7 @@ func linkToken(t *testing.T, tok string) {
 
 // A token refusal keeps its cause for errors.Is.
 func TestTokenRefusalUnwraps(t *testing.T) {
-	setup(t, "darwin", true)
+	setup(t, true)
 	linkToken(t, "tk")
 	if _, err := ntfy("https://n.example/t", "t", "b", false); !errors.Is(err, store.ErrNotRegular) {
 		t.Fatalf("err %v is not store.ErrNotRegular", err)
@@ -115,30 +116,21 @@ func about(t *testing.T, hook, kind, seat, config string) (string, error) {
 	return strings.TrimSpace(out.String()), err
 }
 
-// The desktop shows only ids, as osascript run-handler items or notify-send arguments
-// after --, never inside the script.
-func TestDesktopArgv(t *testing.T) {
-	script := []string{"-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"}
-	for _, tc := range []struct {
-		platform string
-		want     []string
-	}{
-		{"darwin", append(append([]string{"/usr/bin/osascript"}, script...), "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox")},
-		{"linux", []string{"/usr/bin/notify-send", "--hint=boolean:suppress-sound:true", "--", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox"}},
-	} {
-		f := setup(t, tc.platform, true)
-		if out, err := hook(t, "notice", `{"desktop":true}`); err != nil || out != `{"ok":true}` {
-			t.Fatalf("%s: %q %v", tc.platform, out, err)
-		}
-		if len(f.argv) != 1 || !slices.Equal(f.argv[0], tc.want) || len(f.reqs) != 0 {
-			t.Fatalf("%s: argv %q reqs %d", tc.platform, f.argv, len(f.reqs))
-		}
+// The desktop shows only ids, and a desktop-only config sends no ntfy request.
+func TestDesktop(t *testing.T) {
+	f := setup(t, true)
+	if out, err := hook(t, "notice", `{"desktop":true}`); err != nil || out != `{"ok":true}` {
+		t.Fatalf("%q %v", out, err)
+	}
+	want := []string{"desktop", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox", "false"}
+	if len(f.argv) != 1 || !slices.Equal(f.argv[0], want) || len(f.reqs) != 0 {
+		t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
 	}
 }
 
 // ntfy gets the same ids as the desktop; the notice text never leaves the machine.
 func TestNtfy(t *testing.T) {
-	f := setup(t, "darwin", true)
+	f := setup(t, true)
 	token(t, "tk_secret\n", 0o600)
 	if out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
 		t.Fatalf("%q %v", out, err)
@@ -171,27 +163,23 @@ func TestNtfy(t *testing.T) {
 // seat names its task.
 func TestSound(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind, seat, title, darwin, linux, priority string
+		name, kind, seat, title, priority string
+		sound                             bool
 	}{
-		{"attention sounds", "attention", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
-		{"held sounds", "held", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
-		{"exit is silent", "exit", "soldier-1", "p · t1/soldier-1", "", "--hint=boolean:suppress-sound:true", "low"},
-		{"answered is silent", "answered", "soldier-1", "p · t1/soldier-1", "", "--hint=boolean:suppress-sound:true", "low"},
-		{"decide is silent and names the task", "decide", "", "p · t1", "", "--hint=boolean:suppress-sound:true", "low"},
+		{"attention sounds", "attention", "soldier-1", "p · t1/soldier-1", "high", true},
+		{"held sounds", "held", "soldier-1", "p · t1/soldier-1", "high", true},
+		{"exit is silent", "exit", "soldier-1", "p · t1/soldier-1", "low", false},
+		{"answered is silent", "answered", "soldier-1", "p · t1/soldier-1", "low", false},
+		{"decide is silent and names the task", "decide", "", "p · t1", "low", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, platform := range []string{"darwin", "linux"} {
-				f := setup(t, platform, true)
-				if out, err := about(t, "notice", tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
-					t.Fatalf("%s: %q %v", platform, out, err)
-				}
-				want := []string{"/usr/bin/notify-send", tc.linux, "--", tc.title}
-				if platform == "darwin" {
-					want = []string{"/usr/bin/osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)" + tc.darwin, "-e", "end run", tc.title}
-				}
-				if len(f.argv) != 1 || !slices.Equal(f.argv[0][:len(want)], want) || f.reqs[0].Header.Get("Priority") != tc.priority || f.reqs[0].Header.Get("Title") != tc.title {
-					t.Fatalf("%s: argv %q priority %q title %q", platform, f.argv, f.reqs[0].Header.Get("Priority"), f.reqs[0].Header.Get("Title"))
-				}
+			f := setup(t, true)
+			if out, err := about(t, "notice", tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+				t.Fatalf("%q %v", out, err)
+			}
+			want := []string{"desktop", tc.title, "notice exit_t1_soldier-1_1; run munsu inbox", strconv.FormatBool(tc.sound)}
+			if len(f.argv) != 1 || !slices.Equal(f.argv[0], want) || f.reqs[0].Header.Get("Priority") != tc.priority || f.reqs[0].Header.Get("Title") != tc.title {
+				t.Fatalf("argv %q priority %q title %q", f.argv, f.reqs[0].Header.Get("Priority"), f.reqs[0].Header.Get("Title"))
 			}
 		})
 	}
@@ -207,7 +195,7 @@ func TestMute(t *testing.T) {
 		{"unmuted sends", `{"desktop":true,"ntfy":"https://n.example/t","mute":false}`, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t, "darwin", true)
+			f := setup(t, true)
 			if out, err := about(t, "notice", "attention", "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
 				t.Fatalf("%q %v", out, err)
 			}
@@ -232,7 +220,7 @@ func TestNoticeRefusals(t *testing.T) {
 	}{
 		{name: "https redirect to http refused", redirect: "http://ntfy.example/topic", refuse: "ntfy answered 307 Temporary Redirect"},
 		{name: "https 200 with an owner-only regular token allowed"},
-		{name: "missing desktop tool refused", config: `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`, noTool: true, refuse: "/usr/bin/osascript: executable file not found"},
+		{name: "missing desktop tool refused", config: `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`, noTool: true, refuse: "no desktop tool"},
 		{name: "desktop tool found allowed", config: `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`},
 		{name: "group-readable token refused", mode: 0o640, refuse: "is mode 0640; run chmod 600"},
 		{name: "symlinked token refused", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
@@ -240,7 +228,7 @@ func TestNoticeRefusals(t *testing.T) {
 		{name: "token of 4096 bytes allowed", tok: strings.Repeat("t", 4096)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t, "darwin", !tc.noTool)
+			f := setup(t, !tc.noTool)
 			f.redirect = tc.redirect
 			if tc.link {
 				linkToken(t, "tk_secret")
@@ -272,7 +260,7 @@ func TestNoticeDeadline(t *testing.T) {
 		{"hung ntfy server ends", `{"ntfy":"https://ntfy.example/topic"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t, "darwin", true)
+			f := setup(t, true)
 			deadline = 100 * time.Millisecond
 			run = func(ctx context.Context, _ ...string) error { return prodRun(ctx, "sleep", "30") }
 			f.hang = true
@@ -292,16 +280,14 @@ const fix = "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml
 // refusal carries exactly one next step.
 func TestDoctorRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name, platform, config, tok string
-		mode                        os.FileMode
-		tool, link, fifo            bool
-		refuse                      string
+		name, config, tok string
+		mode              os.FileMode
+		tool, link, fifo  bool
+		refuse            string
 	}{
 		{name: "no channel refused", config: `{}`, refuse: "notify sets neither desktop: true nor ntfy: <topic URL>" + fix},
 		{name: "desktop allowed", config: `{"desktop":true}`, tool: true},
-		{name: "missing osascript refused", config: `{"desktop":true}`, refuse: "exec: /usr/bin/osascript: executable file not found in $PATH" + fix},
-		{name: "missing notify-send refused", platform: "linux", config: `{"desktop":true}`, refuse: "exec: notify-send: executable file not found in $PATH" + fix},
-		{name: "notify-send allowed", platform: "linux", config: `{"desktop":true}`, tool: true},
+		{name: "missing desktop tool refused", config: `{"desktop":true}`, refuse: "no desktop tool" + fix},
 		{name: "token over http refused", config: `{"ntfy":"http://n.example/t"}`, tok: "tk", refuse: "ntfy sends the token only to an https topic URL" + fix},
 		{name: "owner-only regular token over https allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
 		{name: "non-http URL refused", config: `{"ntfy":"file:///etc/passwd"}`, refuse: "ntfy is not an http or https topic URL" + fix},
@@ -313,10 +299,10 @@ func TestDoctorRefusals(t *testing.T) {
 		{name: "token over 4096 bytes refused", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4097), refuse: "{tok} is over 4096 bytes; put only the token in it"},
 		{name: "token of 4096 bytes allowed", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4096)},
 		{name: "each failed channel names its own next step", config: `{"desktop":true,"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640,
-			refuse: "exec: /usr/bin/osascript: executable file not found in $PATH" + fix + "\n{tok} is mode 0640; run chmod 600 {tok}"},
+			refuse: "no desktop tool" + fix + "\n{tok} is mode 0640; run chmod 600 {tok}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t, cmp.Or(tc.platform, "darwin"), tc.tool)
+			f := setup(t, tc.tool)
 			if tc.link {
 				linkToken(t, tc.tok)
 			} else if tc.fifo {
