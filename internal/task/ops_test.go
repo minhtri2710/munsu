@@ -224,7 +224,7 @@ func TestDiagnose(t *testing.T) {
 		f.host.state["t1/soldier-1"] = pane.Dead
 		tk, _ := Load(f.e, "t1")
 		id, _ := tk.ident("soldier-1")
-		// beat's probe reads every pid as the watcher, started at beatID's start.
+		// beatAs's probe reads every pid as the watcher, started at beatID's start.
 		id.Start = beatID.Start
 		store.WriteYAML(tk.SeatDir("soldier-1").Ident(), id)
 	}
