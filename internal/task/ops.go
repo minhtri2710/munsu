@@ -720,7 +720,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		return nil, nil, err
 	}
 	for _, n := range strays {
-		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Path("tasks", n))
+		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", TaskDir(e.Home, n))
 	}
 	if !watching && len(ts) > 0 {
 		ids := make([]string, len(ts))
@@ -741,7 +741,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
-			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))
+			reqs, _ := filepath.Glob(filepath.Join(t.SeatDir("*").Req(), "*"))
 			for _, p := range reqs {
 				if _, err := os.Lstat(Answered(p)); errors.Is(err, os.ErrNotExist) {
 					add("unanswered_request", start, "request %s was consumed and has no result", p)
@@ -757,11 +757,11 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if err != nil {
 			continue
 		}
-		inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
+		inbox := t.SeatDir("lead").Inbox()
 		if t.Parent != "" {
 			inbox = ""
 			if pid, ps, ok := t.ParentSeat(); ok {
-				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
+				inbox = SeatAt(TaskDir(e.Home, pid), ps).Inbox()
 			}
 		}
 		var dead []string
@@ -773,7 +773,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			if err == nil && st.Retired {
 				orphan(host, t.tag(s), id, "seat "+t.tag(s)+" is retired")
 			}
-			_, verr := os.Lstat(t.seatDir(s, "verdict"))
+			_, verr := os.Lstat(t.SeatDir(s).Verdict())
 			nerr := os.ErrNotExist
 			if inbox != "" {
 				_, nerr = os.Lstat(filepath.Join(inbox, t.NoticeKey("exit", s, st.Gen)))
@@ -823,11 +823,11 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			continue
 		}
 		host, err := e.Host(t.Host)
-		seats, _ := os.ReadDir(filepath.Join(dir, "seats"))
+		seats, _ := os.ReadDir(SeatsDir(dir))
 		for _, s := range seats {
 			if err == nil && s.Name() != "lead" {
 				var ident pane.Ident
-				store.ReadYAML(filepath.Join(dir, "seats", s.Name(), "ident"), 1<<20, &ident)
+				store.ReadYAML(SeatAt(dir, s.Name()).Ident(), 1<<20, &ident)
 				orphan(host, id+"/"+s.Name(), ident, "task "+id+" is stopped")
 			}
 		}
@@ -841,11 +841,12 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 func waitingOnWatcher(ts []*Task) string {
 	var handins, verdicts, outbox, reqs int
 	for _, t := range ts {
-		count := func(elem ...string) int {
-			m, _ := filepath.Glob(filepath.Join(append([]string{t.dir, "seats", "*"}, elem...)...))
+		count := func(dir string) int {
+			m, _ := filepath.Glob(filepath.Join(dir, "*"))
 			return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
 		}
-		dones, _ := filepath.Glob(filepath.Join(t.dir, "seats", "*", "rw", "done"))
+		every := t.SeatDir("*")
+		dones, _ := filepath.Glob(every.Done())
 		for _, p := range dones {
 			if _, r, _ := t.role(filepath.Base(filepath.Dir(filepath.Dir(p)))); r.Access == "read" {
 				verdicts++
@@ -853,8 +854,8 @@ func waitingOnWatcher(ts []*Task) string {
 				handins++
 			}
 		}
-		outbox += count("rw", "outbox", "*") + count("outbox", "*")
-		reqs += count("rw", "req", "*")
+		outbox += count(every.Outbox()) + count(t.SeatDir("lead").Outbox())
+		reqs += count(every.ReqIn())
 	}
 	var parts []string
 	for _, c := range []struct {

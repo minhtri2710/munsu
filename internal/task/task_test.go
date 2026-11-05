@@ -83,7 +83,7 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
 		return 0, &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
 	}
-	if t, err := Load(*f.e, argv[2]); err != nil || transcript != t.seatDir(argv[3], "transcript") {
+	if t, err := Load(*f.e, argv[2]); err != nil || transcript != t.SeatDir(argv[3]).Transcript() {
 		return 0, fmt.Errorf("spawn of %s: transcript %q, %v", tag, transcript, err)
 	}
 	delete(f.died, tag)
@@ -870,18 +870,18 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 		t.Fatalf("seat PATH %q keeps a relative or seat-writable entry", x.env["PATH"])
 	}
 	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
-		"MUNSU_BUSY": tk.seatDir("soldier-1", "rw", "busy"), "MUNSU_BRIEF": filepath.Join(tk.dir, "brief.md"), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
-		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.seatDir("soldier-1", "gitconfig"), "HOME": f.e.getenv("HOME")} {
+		"MUNSU_BUSY": tk.SeatDir("soldier-1").Busy(), "MUNSU_BRIEF": filepath.Join(tk.dir, "brief.md"), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.SeatDir("soldier-1").GitConfig(), "HOME": f.e.getenv("HOME")} {
 		if x.env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
 		}
 	}
 	for k, v := range map[string]string{"user.name": "Human", "alias.co": "checkout", "credential.helper": "", "gc.auto": "0"} {
-		if got := git(t, f.primary, "config", "-f", tk.seatDir("soldier-1", "gitconfig"), "--get", k); got != v {
+		if got := git(t, f.primary, "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", k); got != v {
 			t.Errorf("gitconfig %s = %q, want %q", k, got, v)
 		}
 	}
-	if out, _ := exec.Command("git", "config", "-f", tk.seatDir("soldier-1", "gitconfig"), "--get", "core.editor").Output(); len(out) != 0 {
+	if out, _ := exec.Command("git", "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", "core.editor").Output(); len(out) != 0 {
 		t.Errorf("gitconfig carries core.editor %q", out)
 	}
 }
@@ -985,7 +985,7 @@ func TestReviewRounds(t *testing.T) {
 	if !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"}) {
 		t.Fatalf("killed %v", f.host.killed)
 	}
-	if last, _ := os.ReadFile(tk.seatDir("reviewer-1.r1", "last.txt")); string(last) != "last screen\n" {
+	if last, _ := os.ReadFile(tk.SeatDir("reviewer-1.r1").Last()); string(last) != "last screen\n" {
 		t.Fatalf("screen not saved: %q", last)
 	}
 	for _, r := range []string{"reviewer-1.r1", "reviewer-2.r1"} {
@@ -1016,7 +1016,7 @@ func TestReviewRefusals(t *testing.T) {
 	}{
 		{"an open council", board, nil, "task t1 has no hand-in seat to review; council t1's round 1 is open and waits for advisor-1.r1, advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion"},
 		{"an open council with a dead advisor", board, func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
+			os.WriteFile(tk.SeatDir("advisor-1.r1").Verdict(), []byte("PASS ok\n"), 0o600)
 			f.host.state["t1/advisor-2.r1"] = pane.Dead
 		}, "waits for advisor-2.r1; advisor-2.r1 is dead, and unless it is restarted the round counts it absent at %t: revive it with munsu restart t1/advisor-2.r1"},
 		{"a concluded council", board, func(f *fixture, tk *Task) { endRound(f, tk) }, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
@@ -1067,7 +1067,7 @@ func TestResume(t *testing.T) {
 	os.Chtimes(fresh, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
 	r1, _ := tk.seat("reviewer-1.r1")
 	os.WriteFile(filepath.Join(r1.Tree.Path, "planted"), nil, 0o600)
-	os.WriteFile(tk.seatDir("reviewer-2.r1", "verdict"), []byte("PASS\n"), 0o600)
+	os.WriteFile(tk.SeatDir("reviewer-2.r1").Verdict(), []byte("PASS\n"), 0o600)
 
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Dead, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Dead}
 	f.host.spawned, f.host.lead = nil, "lead:%9"
@@ -1098,7 +1098,7 @@ func TestResume(t *testing.T) {
 	f.host.state["t1/reviewer-1.r1"] = pane.Unknown
 	f.host.state["t1/soldier-1"] = pane.Dead
 	w2.Attention = "trust_gate"
-	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
+	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2)
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
 	want(t, err, "seat t1/reviewer-1.r1: state unknown; not respawned")
 	if len(f.host.spawned) != 0 {
@@ -1107,7 +1107,7 @@ func TestResume(t *testing.T) {
 
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Alive}
 	w2.Attention = ""
-	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
+	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("alive seats respawned %v: %v", f.host.spawned, err)
 	}
@@ -1120,7 +1120,7 @@ func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 		p := f.e.Home.Path("harnesses", harness+".yaml")
 		y, _ := os.ReadFile(p)
 		os.WriteFile(p, append(y, "session_dir: \"{cfg}/sessions\"\n"...), 0o600)
-		dir := tk.seatDir("soldier-1", "cfg", "sessions")
+		dir := filepath.Join(tk.SeatDir("soldier-1").Cfg(), "sessions")
 		os.MkdirAll(dir, 0o700)
 		if file != "" {
 			os.WriteFile(filepath.Join(dir, file), nil, 0o600)
@@ -1156,7 +1156,7 @@ func TestResumeRefusals(t *testing.T) {
 			store.WriteYAML(filepath.Join(tk.dir, "layout.yaml"), tk.Layout)
 			s, _ := tk.seat("soldier-1")
 			s.Harness = ""
-			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
 		}, "seat t1/soldier-1: role soldier has no harness in tasks/t1/layout.yaml; not respawned: set one there, or munsu stop t1"},
 		{"role with no harness in layout.yaml, seat records one", func(_ *fixture, tk *Task) {
 			r := tk.Layout.Roles["soldier"]
@@ -1315,10 +1315,10 @@ func TestDone(t *testing.T) {
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
-			before, _ := os.ReadFile(tk.seatDir(tc.seat, "rw", "done"))
+			before, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			err = Done(e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
 			want(t, err, tc.err)
-			after, _ := os.ReadFile(tk.seatDir(tc.seat, "rw", "done"))
+			after, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			if tc.err != "" {
 				if tc.seat != "" && string(after) != string(before) {
 					t.Fatalf("rw/done changed on a refusal: %q, was %q", after, before)
@@ -1326,7 +1326,7 @@ func TestDone(t *testing.T) {
 				return
 			}
 			var h Handin
-			rerr := store.ReadYAML(tk.seatDir(tc.seat, "rw", "done"), 1<<20, &h)
+			rerr := store.ReadYAML(tk.SeatDir(tc.seat).Done(), 1<<20, &h)
 			s, _ := tk.seat(tc.seat)
 			wantSha := ""
 			if _, r, _ := tk.role(tc.seat); r.Access == "write" {
@@ -1400,7 +1400,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 					if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 						t.Fatal(err)
 					}
-					os.WriteFile(tk.seatDir(tc.seat, "verdict"), []byte("PASS\n"), 0o600)
+					os.WriteFile(tk.SeatDir(tc.seat).Verdict(), []byte("PASS\n"), 0o600)
 				}
 				os.Remove(agent)
 				err, head, step = Restart(context.Background(), f.e, "t1", tc.seat, false, "", ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
@@ -1422,7 +1422,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 				if fs := SpawnFailures(err); len(fs) == 0 || fs[0].Seat != tc.seat {
 					t.Fatalf("spawn failures %v", fs)
 				}
-				last, _ := os.ReadFile(tk.seatDir(tc.seat, "last.txt"))
+				last, _ := os.ReadFile(tk.SeatDir(tc.seat).Last())
 				if saved := strings.Contains(string(last), "cannot run fakeagent"); saved != strings.Contains(tc.cause, "cannot run fakeagent") || !saved && strings.TrimSpace(string(last)) != "" {
 					t.Fatalf("last.txt %q after cause %q", last, tc.cause)
 				}
@@ -1434,7 +1434,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 				if err := Restart(context.Background(), f.e, "t1", tc.seat, false, "", ""); err != nil {
 					t.Fatal(err)
 				}
-				if _, ierr := os.Lstat(tk.seatDir(tc.seat, "ident")); !slices.Contains(f.host.spawned, "t1/"+tc.seat) || ierr != nil {
+				if _, ierr := os.Lstat(tk.SeatDir(tc.seat).Ident()); !slices.Contains(f.host.spawned, "t1/"+tc.seat) || ierr != nil {
 					t.Fatalf("restart again spawned %v, ident %v", f.host.spawned, ierr)
 				}
 				return
@@ -1469,7 +1469,7 @@ func TestResumeIdent(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
-			tc.ident(tk.seatDir("soldier-1", "ident"))
+			tc.ident(tk.SeatDir("soldier-1").Ident())
 			f.host.spawned = nil
 			_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
 			want(t, err, tc.err)

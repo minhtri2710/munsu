@@ -101,17 +101,17 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 		return "", err
 	}
 	seat := fmt.Sprintf("%s-%d", role, next+1)
-	if err := os.MkdirAll(t.seatDir(seat), 0o700); err != nil {
+	if err := os.MkdirAll(string(t.SeatDir(seat)), 0o700); err != nil {
 		return "", err
 	}
 	// A spawn that wrote the brief and was never recorded leaves it for this seat name.
-	if err := os.Remove(t.seatDir(seat, "brief.md")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(t.SeatDir(seat).Brief()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	if text != "" {
 		brief, err := os.ReadFile(filepath.Join(t.dir, "brief.md"))
 		if err == nil {
-			err = store.WriteFile(t.seatDir(seat, "brief.md"), append(brief, "\n"+text+"\n"...), 0o600)
+			err = store.WriteFile(t.SeatDir(seat).Brief(), append(brief, "\n"+text+"\n"...), 0o600)
 		}
 		if err != nil {
 			return "", err
@@ -122,7 +122,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	}
 	t.Dynamic[seat] = depth
 	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
-	if err := cmp.Or(store.WriteYAML(t.seatDir(seat, "seat.yaml"), &Seat{Role: role, Request: req}), t.save()); err != nil {
+	if err := cmp.Or(store.WriteYAML(t.SeatDir(seat).SeatYAML(), &Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
 	if err := t.spawn(ctx, e, host, seat, false); err != nil {
@@ -137,10 +137,10 @@ func (t *Task) record(seats ...string) error {
 	for _, s := range seats {
 		role, _, err := t.role(s)
 		if err == nil {
-			err = os.MkdirAll(t.seatDir(s), 0o700)
+			err = os.MkdirAll(string(t.SeatDir(s)), 0o700)
 		}
 		if err == nil {
-			err = store.WriteYAML(t.seatDir(s, "seat.yaml"), &Seat{Role: role})
+			err = store.WriteYAML(t.SeatDir(s).SeatYAML(), &Seat{Role: role})
 		}
 		if err != nil {
 			return err
@@ -197,7 +197,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	_, verr := os.Lstat(t.seatDir(name, "verdict"))
+	_, verr := os.Lstat(t.SeatDir(name).Verdict())
 	if resume && (s.Attention != "" || s.Retired || verr == nil) {
 		return nil
 	}
@@ -235,8 +235,8 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		rand.Read(b)
 		s.Tmp = e.Home.Path("t", hex.EncodeToString(b))
 	}
-	for _, d := range []string{t.seatDir(name, "rw", "outbox"), t.seatDir(name, "rw", "ack"), t.seatDir(name, "rw", "req"),
-		t.seatDir(name, "inbox"), t.seatDir(name, "handin"), t.seatDir(name, "req"), t.seatDir(name, "files"), t.seatDir("lead", "inbox")} {
+	sd := t.SeatDir(name)
+	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
@@ -273,12 +273,12 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := t.gitconfig(e, name); err != nil {
 		return err
 	}
-	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
+	if err := store.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
 	// The saved screen belongs to the run that wrote it.
-	for _, f := range []string{"ident", "last.txt", "screen.txt"} {
-		if err := os.Remove(t.seatDir(name, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen()} {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -290,7 +290,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			return 0, err
 		}
 		defer store.Unflock(lf)
-		return host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
+		return host.Spawn(t.tag(name), sp.Cwd, t.SeatDir(name).Transcript(), []string{"munsu", "exec-seat", t.ID, name})
 	}()
 	if err != nil {
 		return err
@@ -320,7 +320,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.treesDir(e), name)
 	if r.Access == "none" {
-		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
+		return os.MkdirAll(t.SeatDir(name).Work(), 0o700)
 	}
 	prov, p, err := t.provider(e, s.Provider, name, t.deliver(e))
 	if err != nil {
@@ -395,7 +395,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
 		}
 	}
-	return store.WriteYAML(t.seatDir(name, "seat.yaml"), s)
+	return store.WriteYAML(t.SeatDir(name).SeatYAML(), s)
 }
 
 // clearLocks removes the tree's git lock files older than boot.
@@ -417,8 +417,8 @@ func clearLocks(e Env, gitDir string) error {
 
 func (t *Task) harnessSpawn(name string, s *Seat) harness.Spawn {
 	_, r, _ := t.role(name)
-	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.seatDir(name, "work")), Prompt: s.Prompt,
-		CfgDir: t.seatDir(name, "cfg"), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args,
+	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: s.Prompt,
+		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args,
 		Model: r.Model, Effort: r.Effort}
 }
 
@@ -461,18 +461,18 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		env[k] = v
 	}
 	env["MUNSU_TASK"], env["MUNSU_SEAT"], env["MUNSU_GEN"] = t.ID, name, strconv.Itoa(s.Gen)
-	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.seatDir(name, "brief.md"), filepath.Join(t.dir, "roles", s.Role+".md")
+	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.SeatDir(name).Brief(), filepath.Join(t.dir, "roles", s.Role+".md")
 	if _, err := os.Lstat(env["MUNSU_BRIEF"]); errors.Is(err, fs.ErrNotExist) {
 		env["MUNSU_BRIEF"] = filepath.Join(t.dir, "brief.md")
 	} else if err != nil {
 		return nil, err
 	}
-	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
+	env["MUNSU_BUSY"] = t.SeatDir(name).Busy()
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["HERDR_SOCKET_PATH"] = filepath.Join(s.Tmp, "herdr.sock")
 	// rex falls back from an unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
 	env["REX_SERVER"], env["REX_HOME"], env["REX_RUNTIME_DIR"] = noRex, noRex, "/dev/null/rex"
-	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
+	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.SeatDir(name).GitConfig()
 	if t.Layout.Roles[s.Role].Access == "write" {
 		n, m := t.Identity(name)
 		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m
@@ -492,7 +492,7 @@ func (t *Task) gitconfig(e Env, name string) error {
 		}
 	}
 	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
-	path := t.seatDir(name, "gitconfig")
+	path := t.SeatDir(name).GitConfig()
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -595,7 +595,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned pane.Ident
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
-			store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
+			store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 			ev := Evidence(screen)
 			if ev == "" {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
@@ -645,7 +645,7 @@ func ExecSeat(e Env, id, name string) error {
 		return err
 	}
 	me.Program = a.Command[0]
-	if err := store.WriteYAML(t.seatDir(name, "ident"), me); err != nil {
+	if err := store.WriteYAML(t.SeatDir(name).Ident(), me); err != nil {
 		return err
 	}
 	var list []string
@@ -740,7 +740,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) erro
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
 	}
 	if s, err := host.Read(t.tag(name), id, 200); err == nil {
-		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
+		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
 	return host.Kill(t.tag(name), id)
 }

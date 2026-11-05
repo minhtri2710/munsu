@@ -59,8 +59,8 @@ type Task struct {
 	Lead    string `json:"lead"`
 	Parent  string `json:"parent,omitempty"`
 	State   string `json:"state"` // live, or stopped for a tasks/.done record
-	// Done: the task has a seat, none alive or unknown, no live child task, and its latest round
-	// has an outcome.
+	// Done: the task has a seat, none alive, unknown or unreadable, no live child task, and its
+	// latest round has an outcome.
 	Done    bool `json:"done"`
 	Unacked int  `json:"unacked"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
@@ -319,13 +319,11 @@ func tail(path string, n int64) []string {
 func notices(h store.Home, s Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
-		lead := func(elem ...string) string {
-			return h.Path(append([]string{"tasks", t.ID, "seats", "lead"}, elem...)...)
-		}
-		ents, _ := task.SendOrder(lead("inbox"))
+		lead := task.SeatAt(task.TaskDir(h, t.ID), "lead")
+		ents, _ := task.SendOrder(lead.Inbox())
 		for _, d := range ents {
-			if _, err := os.Lstat(lead("ack", d.Name())); err != nil && strings.Contains(d.Name(), "_") {
-				out = append(out, t.ID+": "+noticeLine(lead("inbox", d.Name())))
+			if _, err := os.Lstat(filepath.Join(lead.Ack(), d.Name())); err != nil && strings.Contains(d.Name(), "_") {
+				out = append(out, t.ID+": "+noticeLine(filepath.Join(lead.Inbox(), d.Name())))
 			}
 		}
 	}

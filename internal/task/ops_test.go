@@ -241,8 +241,8 @@ func TestDiagnose(t *testing.T) {
 		tk, _ := Load(f.e, "t1")
 		tk.Dynamic = map[string]int{"soldier-2": 1}
 		tk.save()
-		os.MkdirAll(tk.seatDir("soldier-2"), 0o700)
-		store.WriteYAML(tk.seatDir("soldier-2", "seat.yaml"), Seat{Role: "soldier", Retired: true})
+		os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700)
+		store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), Seat{Role: "soldier", Retired: true})
 	}
 	// childExited makes t1's soldier-1 a dead seat of a child of parent, with its exit notice
 	// planted in inbox when that is set.
@@ -276,17 +276,17 @@ func TestDiagnose(t *testing.T) {
 		id, _ := tk.ident("soldier-1")
 		// beat's probe reads every pid as the watcher, started at beatID's start.
 		id.Start = beatID.Start
-		store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
+		store.WriteYAML(tk.SeatDir("soldier-1").Ident(), id)
 	}
 	// held gives soldier-1 a failed done hook's wait, for a hand-in still pending or answered.
 	held := func(pending bool) func(f *fixture) {
 		return func(f *fixture) {
 			tk, _ := Load(f.e, "t1")
-			os.MkdirAll(tk.seatDir("soldier-1", "retry"), 0o700)
-			store.WriteYAML(tk.seatDir("soldier-1", "retry", "r1"), HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+			os.MkdirAll(tk.SeatDir("soldier-1").Retry(), 0o700)
+			store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Retry(), "r1"), HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
 			if pending {
-				os.MkdirAll(tk.seatDir("soldier-1", "handin"), 0o700)
-				store.WriteYAML(tk.seatDir("soldier-1", "handin", "r1"), Handin{Sha: sha, Body: "x"})
+				os.MkdirAll(tk.SeatDir("soldier-1").Handin(), 0o700)
+				store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Handin(), "r1"), Handin{Sha: sha, Body: "x"})
 			}
 		}
 	}
@@ -345,7 +345,7 @@ func TestDiagnose(t *testing.T) {
 			tk, _ := Load(f.e, "t1")
 			s, _ := tk.seat("soldier-1")
 			s.Attention = "trust_gate"
-			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
 		}, nil, nil},
 		{"child seat exited, unreported", WatcherReady, false, childExited("boss/captain-1", nil), nil, unreported},
 		{"child seat exited, exit notice in the parent seat's inbox", WatcherReady, false, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},

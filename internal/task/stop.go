@@ -188,7 +188,7 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	if o.Children != "" && o.Children != "stop" && o.Children != "reparent" {
 		return StopResult{}, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(TaskDir(e.Home, id)); errors.Is(err, fs.ErrNotExist) {
 		var r StopResult
 		ran, err := retryApply(ctx, e, id, o, &r)
 		r.Already, r.Applied = err == nil, ran
@@ -268,7 +268,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 		return lk, t, nil
 	}
 	lk.Unlock()
-	if _, serr := os.Lstat(e.Home.Path("tasks", id, "task.yaml")); err == nil || errors.Is(serr, fs.ErrNotExist) {
+	if _, serr := os.Lstat(filepath.Join(TaskDir(e.Home, id), "task.yaml")); err == nil || errors.Is(serr, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	return nil, nil, err
@@ -338,15 +338,15 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 	seats := []string{o.Seat}
 	if o.Seat == "" {
 		seats = nil
-		ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
+		ents, _ := os.ReadDir(SeatsDir(t.dir))
 		for _, d := range ents {
-			if _, err := os.Lstat(t.seatDir(d.Name(), "seat.yaml")); err == nil {
+			if _, err := os.Lstat(t.SeatDir(d.Name()).SeatYAML()); err == nil {
 				seats = append(seats, d.Name())
 			}
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
 		return nil, cmp.Or(err, t.wholeStop(e, "seat "+o.Seat+" is the hand-in seat", ""))
-	} else if _, err := os.Lstat(t.seatDir(o.Seat, "seat.yaml")); errors.Is(err, fs.ErrNotExist) && o.Seat != "lead" {
+	} else if _, err := os.Lstat(t.SeatDir(o.Seat).SeatYAML()); errors.Is(err, fs.ErrNotExist) && o.Seat != "lead" {
 		return nil, t.unspawned(o.Seat)
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
 		return nil, t.wholeStop(e, "seat "+o.Seat+" is not a dynamic seat", "only a seat added with munsu spawn can be retired, so ")
@@ -640,13 +640,13 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	}
 	n := len(ss)
 	if o.Seat != "" {
-		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return t.after(o, ss, n, false, err)
 		}
 		r.Unread = append(r.Unread, t.neverRead(e, ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
-		return t.after(o, ss, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
+		return t.after(o, ss, n, false, store.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s))
 	}
 	// Read after the kills, so no seat commits past the list.
 	u := len(r.Unpassed)
@@ -1454,7 +1454,7 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with %s", t.ID, name, err, t.Project, EditConfig)
 	}
 	if err != nil {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.SeatDir(name).SeatYAML())
 	}
 	return tree, nil
 }
@@ -1535,7 +1535,7 @@ func (t *Task) release(ctx context.Context, e Env, name string, s *Seat, tree wo
 	}
 	c := *s
 	c.Tree = worktree.Tree{}
-	return store.WriteYAML(t.seatDir(name, "seat.yaml"), &c)
+	return store.WriteYAML(t.SeatDir(name).SeatYAML(), &c)
 }
 
 // stepped is a refusal that already names the Human's next command.
@@ -1841,7 +1841,7 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if fresh {
 		s.Session = ""
 	}
-	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
+	if err := store.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
 	if err := t.spawn(ctx, e, host, name, false); err != nil {

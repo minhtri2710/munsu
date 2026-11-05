@@ -57,7 +57,7 @@ func TestStatus(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			if tc.gone {
-				os.RemoveAll(tk.seatDir("soldier-1"))
+				os.RemoveAll(string(tk.SeatDir("soldier-1")))
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat

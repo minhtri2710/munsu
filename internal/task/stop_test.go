@@ -583,7 +583,7 @@ func TestStopRefusals(t *testing.T) {
 			short, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "--short", "HEAD").Output()
 			w2, _ := exec.Command("git", "-C", f.primary, "rev-parse", "--short", "-q", "--verify", "munsu/t1-worker-2").Output()
 			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
-			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
+			_, ierr := os.Lstat(tk.SeatDir("soldier-1").Ident())
 			st := f.host.state["t1/soldier-1"]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			before, recs := f.heads(), f.stopped("t1")
@@ -778,7 +778,7 @@ func TestStopContainment(t *testing.T) {
 			w, _ := tk.seat("soldier-1")
 			honest := *w
 			tc.forge(f, w, out)
-			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w); err != nil {
+			if err := store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w); err != nil {
 				t.Fatal(err)
 			}
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
@@ -929,7 +929,7 @@ func TestSpawnContainment(t *testing.T) {
 			tk, w := f.cloneWriter()
 			git(f.t, w.Tree.Path, "branch", "feature")
 			w.Branch = "feature"
-			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
 			_, err := tk.Tip(context.Background(), f.e, "soldier-1")
 			return err
 		}, "seat t1/soldier-1: branch feature is not the seat's branch munsu/t1-soldier-1"},
@@ -1057,7 +1057,7 @@ func (f *fixture) forgeTree(out string) {
 	tk := f.mustStart("t1")
 	w, _ := tk.seat("soldier-1")
 	w.Tree.Path = out
-	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
 	f.host.state["t1/soldier-1"] = pane.Dead
 }
 
@@ -1156,7 +1156,7 @@ func TestStopSeatRetires(t *testing.T) {
 	if _, err := os.Lstat(w.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/worker-2"}) {
 		t.Fatalf("retired seat %+v, tree %v, killed %v", got, err, f.host.killed)
 	}
-	if _, err := os.Lstat(tk.seatDir("worker-2", "hold")); err == nil {
+	if _, err := os.Lstat(tk.SeatDir("worker-2").Hold()); err == nil {
 		t.Fatal("retired seat keeps its hold")
 	}
 	if b := git(t, f.primary, "branch", "--list", w.Branch); w.Branch == "" || got.Branch != "" || b != "" {
@@ -1400,26 +1400,26 @@ func TestRestartRefusals(t *testing.T) {
 			*tk = *c
 		}, "reader advisor-1.r1 belongs to an ended round; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("BLOCKED\n"), 0o600)
 		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("ABSENT timeout\n"), 0o600)
 		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader at attention", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			s, _ := tk.seat("reviewer-1.r1")
 			s.Attention = "trust_gate"
-			store.WriteYAML(tk.seatDir("reviewer-1.r1", "seat.yaml"), s)
+			store.WriteYAML(tk.SeatDir("reviewer-1.r1").SeatYAML(), s)
 		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("PASS\n"), 0o600)
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("PASS\n"), 0o600)
 		}, ""},
 		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("lead", "seat.yaml"), []byte("role: lead\n"), 0o600)
+			os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600)
 		},
 			"t1/lead is not a spawned seat; list the seats with munsu ls t1"},
 		{"writer index past the role's count", "soldier-99", "", nil, "t1/soldier-99 is not a spawned seat"},
 		{"reader index past the role's count", "reviewer-99.r1", "", nil, "t1/reviewer-99.r1 is not a spawned seat"},
-		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml")) },
+		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.SeatDir("reviewer-2.r1").SeatYAML()) },
 			"t1/reviewer-2.r1 is not a spawned seat"},
 		{"reader that spawned", "reviewer-2.r1", "", nil, ""},
 		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
@@ -1431,11 +1431,11 @@ func TestRestartRefusals(t *testing.T) {
 			withSessionDir("fake", "")(f, tk)
 			s, _ := tk.seat("soldier-1")
 			s.Session = ""
-			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
 		}, ""},
 		{"seat that never ran, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
 			withSessionDir("fake", "")(f, tk)
-			os.Remove(tk.seatDir("soldier-1", "ident"))
+			os.Remove(tk.SeatDir("soldier-1").Ident())
 			f.host.state["t1/soldier-1"] = pane.Dead
 		}, ""},
 		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
@@ -1479,15 +1479,15 @@ func TestRestartRefusals(t *testing.T) {
 				tc.setup(f, tk)
 			}
 			before, _ := tk.seat(tc.seat)
-			yb, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
-			_, ierr := os.Lstat(tk.seatDir(tc.seat, "ident"))
+			yb, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())
+			_, ierr := os.Lstat(tk.SeatDir(tc.seat).Ident())
 			st := f.host.state["t1/"+tc.seat]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			f.host.spawned, f.host.killed = nil, nil
 			err := Restart(context.Background(), f.e, "t1", tc.seat, false, tc.harness, "")
 			want(t, err, tc.err)
 			if tc.err != "" {
-				ya, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
+				ya, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())
 				if len(f.host.killed)+len(f.host.spawned) != 0 || !bytes.Equal(ya, yb) {
 					t.Fatalf("refusal killed %v spawned %v, seat.yaml %q -> %q", f.host.killed, f.host.spawned, yb, ya)
 				}
@@ -1525,7 +1525,7 @@ func TestRestartSession(t *testing.T) {
 		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
-		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+		store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
 		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -1688,18 +1688,18 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 			}
 			// The other seats read as gone, so only the harness seat's group is waited for.
-			ents, _ := os.ReadDir(tk.seatDir(""))
+			ents, _ := os.ReadDir(SeatsDir(tk.dir))
 			for _, d := range ents {
 				var id pane.Ident
-				if store.ReadYAML(tk.seatDir(d.Name(), "ident"), 1<<20, &id) == nil && d.Name() != seat && d.Name() != tc.twin {
+				if store.ReadYAML(tk.SeatDir(d.Name()).Ident(), 1<<20, &id) == nil && d.Name() != seat && d.Name() != tc.twin {
 					id.Start = time.Unix(1, 0)
-					store.WriteYAML(tk.seatDir(d.Name(), "ident"), id)
+					store.WriteYAML(tk.SeatDir(d.Name()).Ident(), id)
 				}
 			}
 			for s, p := range map[string]int{seat: pid, tc.twin: twin} {
 				id, err := pane.Probe(p)
 				if id.Program = program; err == nil && p != 0 {
-					err = store.WriteYAML(tk.seatDir(s, "ident"), id)
+					err = store.WriteYAML(tk.SeatDir(s).Ident(), id)
 				}
 				if err != nil && p != 0 {
 					t.Fatal(err)

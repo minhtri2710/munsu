@@ -32,7 +32,7 @@ func TestSendText(t *testing.T) {
 			tk := f.mustStart("t1")
 			_, err := Send(f.e, "t1/soldier-1", []byte(tc.body), tc.dry, false)
 			want(t, err, tc.err)
-			ents, _ := os.ReadDir(tk.seatDir("lead", "outbox"))
+			ents, _ := os.ReadDir(tk.SeatDir("lead").Outbox())
 			if sent := len(ents) == 1; sent != (tc.err == "" && !tc.dry) {
 				t.Fatalf("outbox holds %d files after %v", len(ents), err)
 			}

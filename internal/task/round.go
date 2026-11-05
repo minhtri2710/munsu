@@ -44,7 +44,7 @@ func Tally(n, pass, fail int, allIn bool) Outcome {
 func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string) {
 	verdicts = make([][]string, len(readers))
 	for i, r := range readers {
-		v, _ := store.ReadNoFollow(t.seatDir(r, "verdict"), 1<<10)
+		v, _ := store.ReadNoFollow(t.SeatDir(r).Verdict(), 1<<10)
 		f := strings.Fields(string(v))
 		if len(f) == 0 {
 			continue
@@ -256,7 +256,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		if _, err := t.seat(name); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := store.WriteFile(t.seatDir(name, "verdict"), []byte(absentBy(n)+"\n"), 0o600); err != nil {
+		if err := store.WriteFile(t.SeatDir(name).Verdict(), []byte(absentBy(n)+"\n"), 0o600); err != nil {
 			return n, superseded, err
 		}
 	}

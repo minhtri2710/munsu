@@ -69,12 +69,12 @@ func KeyHelp() string {
 // indent is the columns a tree draws before the text of a node depth levels under its root.
 func indent(depth int) int { return 4 * depth }
 
-// mark is a seat's state glyph: ● alive, ○ unknown, ✕ dead, ◌ otherwise.
+// mark is a seat's state glyph: ● alive, ○ unknown or unreadable, ✕ dead, ◌ otherwise.
 func mark(s Seat) string {
 	switch s.State {
 	case "alive":
 		return ui.Good("●")
-	case "unknown":
+	case "unknown", "unreadable":
 		return ui.Warn("○")
 	case "dead":
 		return ui.Bad("✕")
@@ -124,7 +124,7 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 		head += "  " + ui.Good(s.State)
 	case "dead":
 		head += "  " + ui.Bad(s.State)
-	case "unknown":
+	case "unknown", "unreadable":
 		head += "  " + ui.Warn(s.State)
 	default:
 		head += "  " + ui.Dim(s.State)
@@ -414,7 +414,7 @@ func Pills(s Snapshot) []string {
 	add(ui.Warning, n["needs"], "NEEDS YOU %d")
 	add(ui.Held, n["held"], "HELD %d")
 	add(ui.OK, n["alive"], "%d ALIVE")
-	add(ui.Warning, n["unknown"], "%d UNKNOWN")
+	add(ui.Warning, n["unknown"]+n["unreadable"], "%d UNKNOWN")
 	add(ui.Failed, n["dead"], "%d DEAD")
 	return out
 }

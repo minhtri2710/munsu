@@ -362,7 +362,7 @@ func TestStopChildren(t *testing.T) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")
 			w.Tmp = f.e.Home.Path("t") + "/.."
-			store.WriteYAML(k.seatDir("soldier-1", "seat.yaml"), w)
+			store.WriteYAML(k.SeatDir("soldier-1").SeatYAML(), w)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: seat kid/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/kid/seats/soldier-1/seat.yaml, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"reparent from a nested task", func(f *fixture) (string, StopOpts) {

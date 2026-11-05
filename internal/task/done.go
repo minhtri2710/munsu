@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,10 +41,10 @@ type HandinWait struct {
 // HandinWaits are the waits of seat's hand-ins still pending, their errors framed as plugin text.
 func (t *Task) HandinWaits(seat string) []HandinWait {
 	var out []HandinWait
-	ents, _ := os.ReadDir(t.seatDir(seat, "handin"))
+	ents, _ := os.ReadDir(t.SeatDir(seat).Handin())
 	for _, d := range ents {
 		var h HandinWait
-		if store.ReadYAML(t.seatDir(seat, "retry", d.Name()), 1<<20, &h) != nil {
+		if store.ReadYAML(filepath.Join(t.SeatDir(seat).Retry(), d.Name()), 1<<20, &h) != nil {
 			continue
 		}
 		if h.Error != "" {
@@ -110,9 +111,9 @@ func Done(e Env, verdict string, body []byte) error {
 		}
 	}
 	if r.Access != "read" {
-		return store.WriteYAML(t.seatDir(e.Seat, "rw", "done"), h)
+		return store.WriteYAML(t.SeatDir(e.Seat).Done(), h)
 	}
-	if v, err := store.ReadNoFollow(t.seatDir(e.Seat, "verdict"), 1<<10); !errors.Is(err, fs.ErrNotExist) {
+	if v, err := store.ReadNoFollow(t.SeatDir(e.Seat).Verdict(), 1<<10); !errors.Is(err, fs.ErrNotExist) {
 		n := 1
 		if i := strings.LastIndex(e.Seat, ".r"); i >= 0 {
 			n, _ = strconv.Atoi(e.Seat[i+2:])
@@ -126,10 +127,10 @@ func Done(e Env, verdict string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	err = store.WriteFileExcl(t.seatDir(e.Seat, "rw", "done"), data, 0o600)
+	err = store.WriteFileExcl(t.SeatDir(e.Seat).Done(), data, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		var pending Handin
-		store.ReadYAML(t.seatDir(e.Seat, "rw", "done"), 1<<20, &pending)
+		store.ReadYAML(t.SeatDir(e.Seat).Done(), 1<<20, &pending)
 		return fmt.Errorf("your %s waits for the watcher, and a reader's first verdict is final; %s", strings.TrimSpace("verdict "+pending.Verdict), Step(up, "tell %s anything more"))
 	}
 	return err

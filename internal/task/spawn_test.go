@@ -145,21 +145,21 @@ func TestSpawnedSeat(t *testing.T) {
 	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") || strings.Contains(string(shared), "parser") {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
-	os.MkdirAll(tk.seatDir("worker-3", "seat.yaml"), 0o700)
+	os.MkdirAll(tk.SeatDir("worker-3").SeatYAML(), 0o700)
 	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "take the lexer", "lead", ""); err == nil {
 		t.Fatal("worker-3 spawned over a seat.yaml directory")
 	}
-	os.Remove(tk.seatDir("worker-3", "seat.yaml"))
+	os.Remove(tk.SeatDir("worker-3").SeatYAML())
 	f.host.state["t1/worker-2"] = pane.Dead
 	f.host.spawned = nil
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2", "t1/worker-3"}) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
-	if b := f.execs["worker-3"].env["MUNSU_BRIEF"]; b != tk.seatDir("worker-3", "brief.md") {
+	if b := f.execs["worker-3"].env["MUNSU_BRIEF"]; b != tk.SeatDir("worker-3").Brief() {
 		t.Fatalf("half-spawned worker-3 runs with brief %s", b)
 	}
-	os.MkdirAll(tk.seatDir("worker-4"), 0o700)
-	os.WriteFile(tk.seatDir("worker-4", "brief.md"), []byte("stale\n"), 0o600)
+	os.MkdirAll(string(tk.SeatDir("worker-4")), 0o700)
+	os.WriteFile(tk.SeatDir("worker-4").Brief(), []byte("stale\n"), 0o600)
 	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
@@ -215,8 +215,8 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	os.RemoveAll(tk.seatDir("soldier-1"))
-	os.WriteFile(tk.seatDir("soldier-1"), nil, 0o600)
+	os.RemoveAll(string(tk.SeatDir("soldier-1")))
+	os.WriteFile(string(tk.SeatDir("soldier-1")), nil, 0o600)
 	_, err = tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
 	want(t, err, "brief.md: not a directory")
 }

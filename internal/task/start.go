@@ -143,9 +143,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 		council = k
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil && council == nil {
+	if _, err := os.Lstat(TaskDir(e.Home, o.ID)); err == nil && council == nil {
 		if !IsTask(e.Home, o.ID) {
-			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}
+			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", TaskDir(e.Home, o.ID), o.ID), "munsu doctor names the step"}
 		}
 		if o.Brief != "" {
 			return nil, taskExists(e, o.ID)
@@ -293,7 +293,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if o.DryRun {
 		return t, nil
 	}
-	t.dir = e.Home.Path("tasks", o.ID)
+	t.dir = TaskDir(e.Home, o.ID)
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
@@ -310,10 +310,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		defer lk.Unlock()
 		_, seat, _ := strings.Cut(t.Parent, "/")
 		s := &Seat{}
-		if _, err := os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
+		if _, err := os.Lstat(filepath.Join(TaskDir(e.Home, chain[0]), "task.yaml")); err != nil {
 			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
-		if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
+		if store.ReadYAML(SeatAt(TaskDir(e.Home, chain[0]), seat).SeatYAML(), 1<<20, s) == nil && s.Retired {
 			return nil, ErrRetired
 		}
 		if _, err := os.Lstat(t.dir); err == nil {
@@ -506,7 +506,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
+	if _, err := os.Lstat(TaskDir(e.Home, o.ID)); err == nil {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}

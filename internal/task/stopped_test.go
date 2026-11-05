@@ -37,7 +37,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 			}
 			name, inbox, ack, ok := tk.CouncilNotice(Env{Home: store.Home{Root: "/h"}})
 			if tc.parent == "" {
-				tc.inbox, tc.ack = tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+				tc.inbox, tc.ack = tk.SeatDir("lead").Inbox(), tk.SeatDir("lead").Ack()
 			}
 			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name != "council_c1_u1_1" {
 				t.Errorf("CouncilNotice(%q) = %q, %q, %q, %v; want %q, %q, %v", tc.parent, name, inbox, ack, ok, tc.inbox, tc.ack, tc.ok)

@@ -155,7 +155,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)}
 		if p.OK() {
 			st, _ := t.seat(s)
-			data, _ := store.ReadNoFollow(t.seatDir(s, "rw", "busy"), 256)
+			data, _ := store.ReadNoFollow(t.SeatDir(s).Busy(), 256)
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
 			if p.Hookless && len(a.Markers["needs_input"]) > 0 {
 				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $MUNSU_BUSY in its live pass", again))
@@ -265,7 +265,7 @@ func stuck(e Env, vdir, again string, err error) error {
 		return err
 	}
 	var pids []string
-	idents, _ := filepath.Glob(filepath.Join(vdir, "task", "seats", "*", "ident"))
+	idents, _ := filepath.Glob(SeatAt(filepath.Join(vdir, "task"), "*").Ident())
 	for _, p := range idents {
 		var id pane.Ident
 		if store.ReadYAML(p, 1<<20, &id) == nil && pane.Running(id, e.Sys.probe) != pane.Dead {
@@ -356,12 +356,12 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		return err
 	}
 	idle := wait(func() bool {
-		data, _ := store.ReadNoFollow(t.seatDir(name, "rw", "busy"), 256)
+		data, _ := store.ReadNoFollow(t.SeatDir(name).Busy(), 256)
 		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen)
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
-		err := store.WriteFile(t.seatDir(name, "inbox", msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
+		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
 		var id pane.Ident
 		if err == nil {
 			id, err = t.ident(name)
@@ -380,7 +380,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		}
 		if err == nil {
 			err = wait(func() bool {
-				_, acked := os.Lstat(t.seatDir(name, "rw", "ack", msg))
+				_, acked := os.Lstat(filepath.Join(t.SeatDir(name).Ack(), msg))
 				_, touched := os.Lstat(filepath.Join(s.Tree.Path, "munsu-verify"))
 				return acked == nil && touched == nil && t.replied(name)
 			})
@@ -394,9 +394,9 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 
 // replied reports a message from the seat in its outbox.
 func (t *Task) replied(name string) bool {
-	ents, _ := os.ReadDir(t.seatDir(name, "rw", "outbox"))
+	ents, _ := os.ReadDir(t.SeatDir(name).Outbox())
 	for _, d := range ents {
-		m := Message{Path: t.seatDir(name, "rw", "outbox", d.Name())}
+		m := Message{Path: filepath.Join(t.SeatDir(name).Outbox(), d.Name())}
 		if m.read(t.ID, filepath.Join("seats", name, "rw", "outbox"), "") == nil && m.From == t.tag(name) {
 			return true
 		}
@@ -423,7 +423,7 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
 func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again string) error {
 	ss := map[string]*Seat{}
-	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
+	ents, _ := os.ReadDir(SeatsDir(t.dir))
 	for _, d := range ents {
 		if s, err := t.seat(d.Name()); err == nil {
 			ss[d.Name()] = s

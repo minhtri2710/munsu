@@ -65,7 +65,7 @@ func Stopped(e Env, id string) (*Record, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", id)); err == nil {
+	if _, err := os.Lstat(TaskDir(e.Home, id)); err == nil {
 		return nil, nil
 	}
 	recs, err := Records(e, id)
@@ -186,7 +186,7 @@ func (r *Record) mailNotice() error {
 	if r.Why != "" {
 		why = " (" + r.Why + ")"
 	}
-	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, filepath.Join(r.Dir, "seats", "lead", "inbox"))
+	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, r.SeatDir("lead").Inbox())
 }
 
 // CouncilNotice names t's council notice and the dirs it sits in and the lead acks it in: the
@@ -198,18 +198,15 @@ func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 	if !t.Layout.Council || len(rs) == 0 {
 		return "", "", "", false
 	}
-	name, inbox, ack = t.NoticeKey("council", rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
+	name, box := t.NoticeKey("council", rs[0].N), t.SeatDir("lead")
 	if t.Parent != "" {
 		pid, ps, ok := t.ParentSeat()
 		if !ok {
 			return name, "", "", false
 		}
-		inbox, ack = e.Home.Path("tasks", pid, "seats", ps, "inbox"), e.Home.Path("tasks", pid, "seats", ps, "rw", "ack")
-		if ps == "lead" {
-			ack = e.Home.Path("tasks", pid, "seats", ps, "ack")
-		}
+		box = SeatAt(TaskDir(e.Home, pid), ps)
 	}
-	return name, inbox, ack, true
+	return name, box.Inbox(), box.Ack(), true
 }
 
 // CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with

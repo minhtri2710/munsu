@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -18,23 +19,23 @@ func IsTask(h store.Home, name string) bool {
 	if strings.HasPrefix(name, ".") {
 		return false
 	}
-	if fi, err := os.Lstat(h.Path("tasks", name)); err != nil || !fi.IsDir() {
+	if fi, err := os.Lstat(TaskDir(h, name)); err != nil || !fi.IsDir() {
 		return false
 	}
-	_, err := os.Lstat(h.Path("tasks", name, "task.yaml"))
+	_, err := os.Lstat(filepath.Join(TaskDir(h, name), "task.yaml"))
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // Starting probes, without blocking, for the flock a start holds on tasks/<name> while it
 // writes its task.
 func Starting(h store.Home, name string) bool {
-	return held(h.Path("tasks", name), syscall.O_DIRECTORY)
+	return held(TaskDir(h, name), syscall.O_DIRECTORY)
 }
 
 // Spawning probes, without blocking, for tasks/<name>/start.lock, which a start of task name
 // holds while it spawns its seats; other holders of the task's flock never take it.
 func Spawning(h store.Home, name string) bool {
-	return held(h.Path("tasks", name, "start.lock"), 0)
+	return held(filepath.Join(TaskDir(h, name), "start.lock"), 0)
 }
 
 func held(path string, flag int) bool {

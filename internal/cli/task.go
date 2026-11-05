@@ -303,7 +303,7 @@ func (a *app) request(req any) error {
 		return err
 	}
 	name := task.NewUUID() + ".yaml"
-	err = store.WriteFile(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "rw", "req", name), data, 0o600)
+	err = store.WriteFile(filepath.Join(task.SeatAt(task.TaskDir(a.e.Home, a.e.Task), a.e.Seat).ReqIn(), name), data, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("MUNSU_TASK and MUNSU_SEAT name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
 			esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
@@ -453,7 +453,7 @@ func (a *app) sendCmd() *cobra.Command {
 				a.queued("the message waits")
 				// The cap counts in the watcher, so a seat's send knows only what it holds now.
 				if a.e.Seat != "" {
-					if hs, _ := os.ReadDir(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "held")); len(hs) > 0 {
+					if hs, _ := os.ReadDir(task.SeatAt(task.TaskDir(a.e.Home, a.e.Task), a.e.Seat).Held()); len(hs) > 0 {
 						res["held"] = len(hs)
 						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", len(hs))
 					}
@@ -809,8 +809,9 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
-			var ident pane.Ident
-			noIdent := store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil
+			sd := t.SeatDir(seat)
+			ss := sd.Read()
+			ident, noIdent := ss.Ident, ss.IdentErr != nil
 			dead := func() error {
 				if noIdent && task.Spawning(a.e.Home, id) {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
@@ -823,8 +824,7 @@ func (a *app) attachCmd() *cobra.Command {
 					}
 				}
 				why := "its process exited or its pane was closed"
-				var st task.Seat
-				if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "seat.yaml"), 1<<20, &st) == nil && a.e.DeadWhy(t, seat, st.Gen, ident) == task.RunsOther {
+				if ss.SeatErr == nil && a.e.DeadWhy(t, seat, ss.Seat.Gen, ident) == task.RunsOther {
 					why = task.RunsOther
 				}
 				if err := a.ready(); err != nil {
@@ -832,7 +832,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := a.e.DeadStep(t, seat)
 				ls := "munsu ls " + tag
-				if lines, _ := screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
+				if lines, _ := screen(sd, tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)

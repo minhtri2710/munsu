@@ -102,7 +102,7 @@ func (e Env) taskDir(id string) (string, error) {
 	if verifyRE.MatchString(id) {
 		return e.Home.Path("verify", "task"), nil
 	}
-	return e.Home.Path("tasks", id), checkID(id)
+	return TaskDir(e.Home, id), checkID(id)
 }
 
 // treesDir holds the task's trees; a verify task keeps them in its verify dir.
@@ -262,7 +262,7 @@ func load(e Env, id string, locked bool) (*Task, error) {
 		return nil, err
 	}
 	t, err := loadAt(dir, id)
-	if err != nil && dir == e.Home.Path("tasks", id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
+	if err != nil && dir == TaskDir(e.Home, id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
 		if _, lerr := os.Lstat(dir); lerr == nil {
 			return nil, &refusal{dir + " is not a task", "munsu doctor names the step"}
 		}
@@ -290,10 +290,6 @@ func loadAt(dir, id string) (*Task, error) {
 }
 
 func (t *Task) save() error { return store.WriteYAML(filepath.Join(t.dir, "task.yaml"), t) }
-
-func (t *Task) seatDir(seat string, elem ...string) string {
-	return filepath.Join(append([]string{t.dir, "seats", seat}, elem...)...)
-}
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
 
@@ -400,7 +396,7 @@ func (e Env) left(t *Task, host pane.Host, seat string, id pane.Ident) (string, 
 // ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
 // seats/<seat>/exit, "" before one.
 func (t *Task) ExitWhy(seat string, gen int) string {
-	data, _ := store.ReadNoFollow(t.seatDir(seat, "exit"), 256)
+	data, _ := store.ReadNoFollow(t.SeatDir(seat).Exit(), 256)
 	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
 	if g != strconv.Itoa(gen) || !slices.Contains([]string{PaneGone, ExitedOwn, RunsOther}, why) {
 		return ""
@@ -424,12 +420,12 @@ func (t *Task) role(seat string) (string, layout.Role, error) {
 
 func (t *Task) seat(name string) (*Seat, error) {
 	s := &Seat{}
-	return s, store.ReadYAML(t.seatDir(name, "seat.yaml"), 1<<20, s)
+	return s, store.ReadYAML(t.SeatDir(name).SeatYAML(), 1<<20, s)
 }
 
 func (t *Task) ident(seat string) (pane.Ident, error) {
 	var id pane.Ident
-	return id, store.ReadYAML(t.seatDir(seat, "ident"), 1<<20, &id)
+	return id, store.ReadYAML(t.SeatDir(seat).Ident(), 1<<20, &id)
 }
 
 // Round is one review round; Outcome is empty while it is open.
@@ -604,7 +600,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	now, err := chain()
 	s := &Seat{}
 	switch {
-	case store.ReadYAML(e.Home.Path("tasks", pid, "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired:
+	case store.ReadYAML(SeatAt(TaskDir(e.Home, pid), seat).SeatYAML(), 1<<20, s) == nil && s.Retired:
 		err = ErrRetired
 	case err != nil:
 		err = notDescendant{err}

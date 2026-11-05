@@ -117,7 +117,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat
 	switch {
 	case childLead:
-		fromAddr, dir, out = t.Parent, e.Home.Path("tasks", e.Task), []string{"seats", e.Seat, "rw", "outbox"}
+		fromAddr, dir, out = t.Parent, TaskDir(e.Home, e.Task), []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "" && e.Task == id:
 		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "":
@@ -265,7 +265,7 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 // Linux does by the tick. A t whose dir a stop moved away gets nothing: Post fails with
 // fs.ErrNotExist.
 func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
-	in := t.Inbox(seat)
+	in := t.SeatDir(seat).Inbox()
 	err = MkdirIn(t.dir, "seats", seat, "inbox")
 	var f *os.File
 	if err == nil {
@@ -303,8 +303,9 @@ func MkdirIn(root string, elem ...string) error {
 	return nil
 }
 
-// Inbox is seat's inbox dir of t, where Post writes.
-func (t *Task) Inbox(seat string) string { return t.seatDir(seat, "inbox") }
+// Inbox is seat's inbox dir of t, where Post writes. Only the watcher calls it, until it moves
+// onto SeatDir.
+func (t *Task) Inbox(seat string) string { return t.SeatDir(seat).Inbox() }
 
 // LeadBox is t's lead's inbox: seat lead of a root task, or the parent seat of a child.
 func (t *Task) LeadBox(e Env) (*Task, string, error) {
@@ -499,7 +500,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent, t.dir, []string{"seats", e.Seat, "rw", "ack"}}}, nil
+		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent, t.dir, []string{"seats", e.Seat, "rw", "ack"}}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -520,7 +521,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), "", t.dir, []string{"seats", "lead", "ack"}})
+		boxes = append(boxes, inboxDir{t.SeatDir("lead").Inbox(), t.SeatDir("lead").Ack(), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), "", t.dir, []string{"seats", "lead", "ack"}})
 	}
 	return boxes, nil
 }
@@ -781,7 +782,7 @@ func Resolve(e Env, addr string) (id, seat string, err error) {
 // reader of an ended round has.
 func ResolveSend(e Env, addr string) (id, seat string, err error) {
 	return resolve(e, addr, func(t *Task, seat string) bool {
-		_, err := os.Lstat(t.seatDir(seat, "seat.yaml"))
+		_, err := os.Lstat(t.SeatDir(seat).SeatYAML())
 		return err == nil || slices.Contains(t.seats(), seat)
 	})
 }

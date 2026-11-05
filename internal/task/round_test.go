@@ -88,12 +88,12 @@ func TestReviewSupersedes(t *testing.T) {
 			}
 			tk, _ = Load(f.e, "t1")
 			if tc.unspawned != "" {
-				if err := os.RemoveAll(tk.seatDir(tc.unspawned)); err != nil {
+				if err := os.RemoveAll(string(tk.SeatDir(tc.unspawned))); err != nil {
 					t.Fatal(err)
 				}
 			}
 			for r, v := range tc.verdicts {
-				os.WriteFile(tk.seatDir(r, "verdict"), []byte(v+"\n"), 0o600)
+				os.WriteFile(tk.SeatDir(r).Verdict(), []byte(v+"\n"), 0o600)
 			}
 			if tc.decided != "" {
 				rd, _ := tk.CurrentRound()
@@ -141,7 +141,7 @@ func TestReviewSupersedes(t *testing.T) {
 				t.Fatalf("superseded %+v", sup)
 			}
 			for _, r := range tk.Readers(1) {
-				v, _ := os.ReadFile(tk.seatDir(r, "verdict"))
+				v, _ := os.ReadFile(tk.SeatDir(r).Verdict())
 				if slices.Contains(tc.absent, r) != (string(v) == "ABSENT superseded by round 2\n") {
 					t.Fatalf("%s verdict %q", r, v)
 				}

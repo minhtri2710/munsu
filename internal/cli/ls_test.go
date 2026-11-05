@@ -60,7 +60,10 @@ func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 	}
 }
 
-// TestLsDone: done is a seat, none alive or unknown, and a latest round with an outcome.
+// TestLsDone: done is a seat, none alive, unknown or unreadable, and a latest round with an
+// outcome. A seat whose seat.yaml does not read is an unreadable row naming the fix, in a live
+// task and its stopped record alike; a seat dir with no seat.yaml, or a file in seats/, is not
+// listed.
 func TestLsDone(t *testing.T) {
 	passed, open := "1 "+sha+" open\n1 "+sha+" PASS\n", "1 "+sha+" open\n"
 	for _, tc := range []struct {
@@ -70,16 +73,20 @@ func TestLsDone(t *testing.T) {
 		unknown string // the seat given an ident the fake host does not know
 		child   bool   // a live task t2 is a child of t1's soldier-1
 		done    bool
+		raw     map[string]string // paths under seats/ by hand, to their text; a path ending in / is a dir
 	}{
-		{"a dead seat and a passed round", passed, map[string]task.Seat{"soldier-1": {}}, "", false, true},
-		{"a retired seat and a failed round", "1 " + sha + " open\n1 " + sha + " FAIL\n", map[string]task.Seat{"soldier-1": {Retired: true}}, "", false, true},
-		{"an open latest round", open, map[string]task.Seat{"soldier-1": {}}, "", false, false},
-		{"a second round open after a passed one", passed + "2 " + sha + " open\n", map[string]task.Seat{"soldier-1": {}}, "", false, false},
-		{"no round", "", map[string]task.Seat{"soldier-1": {}}, "", false, false},
-		{"no seat", passed, nil, "", false, false},
-		{"an unknown seat", passed, map[string]task.Seat{"soldier-1": {}}, "soldier-1", false, false},
-		{"one dead seat and one unknown", passed, map[string]task.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false},
-		{"a live child task", passed, map[string]task.Seat{"soldier-1": {}}, "", true, false},
+		{"a dead seat and a passed round", passed, map[string]task.Seat{"soldier-1": {}}, "", false, true, nil},
+		{"a retired seat and a failed round", "1 " + sha + " open\n1 " + sha + " FAIL\n", map[string]task.Seat{"soldier-1": {Retired: true}}, "", false, true, nil},
+		{"an open latest round", open, map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"a second round open after a passed one", passed + "2 " + sha + " open\n", map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"no round", "", map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"no seat", passed, nil, "", false, false, nil},
+		{"an unknown seat", passed, map[string]task.Seat{"soldier-1": {}}, "soldier-1", false, false, nil},
+		{"one dead seat and one unknown", passed, map[string]task.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false, nil},
+		{"a live child task", passed, map[string]task.Seat{"soldier-1": {}}, "", true, false, nil},
+		{"a dead seat and one whose seat.yaml does not parse", passed, map[string]task.Seat{"soldier-2": {}}, "", false, false, map[string]string{"soldier-1/seat.yaml": "role: [\n"}},
+		{"a dead seat and a seat dir with no seat.yaml", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{"soldier-1/": ""}},
+		{"a dead seat and a file in seats/", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -93,19 +100,62 @@ func TestLsDone(t *testing.T) {
 			for name, s := range tc.seats {
 				seatYAML(t, dir, name, s, name == tc.unknown)
 			}
+			for p, text := range tc.raw {
+				if !strings.HasSuffix(p, "/") {
+					write(t, filepath.Join(dir, "seats", p), []byte(text))
+				} else if err := os.MkdirAll(filepath.Join(dir, "seats", p), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.child {
 				write(t, r.tasks("t2", "task.yaml"), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/soldier-1", Plugins: []string{}})
 				write(t, r.tasks("t2", "layout.yaml"), mustLayout(t, "solo"))
 			}
-			if code := r.run("ls", "t1"); code != 0 {
-				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			ls := func(state string) {
+				r.a.tty = false
+				if code := r.run("ls", "t1"); code != 0 {
+					t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+				}
+				var s dashboard.Snapshot
+				if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
+					t.Fatalf("%v: %s", err, r.out.String())
+				}
+				got := s.Tasks[0]
+				if got.Done != tc.done || got.State != state {
+					t.Errorf("done %v state %q, want done %v state %q", got.Done, got.State, tc.done, state)
+				}
+				for p := range tc.raw {
+					name, file, _ := strings.Cut(p, "/")
+					i := slices.IndexFunc(got.Seats, func(sv dashboard.Seat) bool { return sv.Name == name })
+					if file != "seat.yaml" {
+						if i >= 0 {
+							t.Errorf("%s: %s, which holds no seat.yaml, is listed: %+v", state, p, got.Seats[i])
+						}
+						continue
+					}
+					if i < 0 || got.Seats[i].State != "unreadable" || len(got.Seats[i].Next) != 1 || !strings.Contains(r.out.String(), `"state": "unreadable"`) {
+						t.Fatalf("%s: seat %s not an unreadable row: %s", state, name, r.out.String())
+					}
+					for _, tok := range []string{"seat.yaml of t1/" + name + ": ", "; fix or remove " + filepath.Join(dir, "seats", name, "seat.yaml")} {
+						if next := got.Seats[i].Next[0]; !strings.Contains(strings.ReplaceAll(next, r.tasks(".done", "t1.100"), dir), tok) {
+							t.Errorf("%s: next %q lacks %q", state, next, tok)
+						}
+					}
+					r.a.tty = true
+					if code := r.run("ls", "t1"); code != 0 || !strings.Contains(r.out.String(), name+"  unreadable") || !strings.Contains(r.out.String(), "1 UNKNOWN") {
+						t.Errorf("%s TTY: exit %d: %s", state, code, r.out.String())
+					}
+				}
 			}
-			var s dashboard.Snapshot
-			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
-				t.Fatalf("%v: %s", err, r.out.String())
-			}
-			if got := s.Tasks[0]; got.Done != tc.done || got.State != "live" {
-				t.Errorf("done %v state %q, want done %v", got.Done, got.State, tc.done)
+			ls("live")
+			if tc.raw != nil {
+				if err := os.MkdirAll(r.tasks(".done"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Rename(dir, r.tasks(".done", "t1.100")); err != nil {
+					t.Fatal(err)
+				}
+				ls("stopped")
 			}
 		})
 	}

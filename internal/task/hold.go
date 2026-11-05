@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -17,7 +18,7 @@ func Hold(e Env, addr string, on bool) error {
 		return err
 	}
 	defer lk.Unlock()
-	p := t.seatDir(seat, "hold")
+	p := t.SeatDir(seat).Hold()
 	if on {
 		return store.WriteFile(p, nil, 0o600)
 	}
@@ -35,19 +36,20 @@ func Release(e Env, addr string) (int, error) {
 		return 0, err
 	}
 	defer lk.Unlock()
-	ents, err := SendOrder(t.seatDir(seat, "held"))
+	sd := t.SeatDir(seat)
+	ents, err := SendOrder(sd.Held())
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
 	if err == nil {
-		err = os.MkdirAll(t.seatDir(seat, "released"), 0o700)
+		err = os.MkdirAll(sd.Released(), 0o700)
 	}
 	n := 0
 	for _, d := range ents {
 		if err != nil {
 			break
 		}
-		if err = store.Rename(t.seatDir(seat), t.seatDir(seat, "held", d.Name()), t.seatDir(seat, "released", d.Name())); err == nil {
+		if err = store.Rename(string(sd), filepath.Join(sd.Held(), d.Name()), filepath.Join(sd.Released(), d.Name())); err == nil {
 			n++
 		}
 	}

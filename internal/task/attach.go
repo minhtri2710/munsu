@@ -90,7 +90,7 @@ func (t *Task) AllDeadStep(dead []string) string {
 
 // voted reports whether the watcher recorded a verdict for reader seat.
 func (t *Task) voted(seat string) bool {
-	_, err := os.Lstat(t.seatDir(seat, "verdict"))
+	_, err := os.Lstat(t.SeatDir(seat).Verdict())
 	return err == nil
 }
 
@@ -140,7 +140,7 @@ func (t *Task) restartable(seat string) error {
 		}
 	}
 	if r.Access == "read" {
-		v, err := store.ReadNoFollow(t.seatDir(seat, "verdict"), 1<<10)
+		v, err := store.ReadNoFollow(t.SeatDir(seat).Verdict(), 1<<10)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

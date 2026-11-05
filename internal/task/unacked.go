@@ -34,7 +34,7 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 // are not waiting for it.
 func (t *Task) UnackedMail(seat string) []string {
 	_, ended := t.EndedRound(seat)
-	ents, _ := SendOrder(t.seatDir(seat, "inbox"))
+	ents, _ := SendOrder(t.SeatDir(seat).Inbox())
 	var names []string
 	for _, d := range ents {
 		if !t.acked(seat, d.Name()) && (!ended || UUIDName.MatchString(d.Name())) {
@@ -46,11 +46,7 @@ func (t *Task) UnackedMail(seat string) []string {
 
 // acked is whether seat acked the message name.
 func (t *Task) acked(seat, name string) bool {
-	acks := t.seatDir(seat, "rw", "ack")
-	if seat == "lead" {
-		acks = t.seatDir(seat, "ack")
-	}
-	_, err := os.Lstat(filepath.Join(acks, name))
+	_, err := os.Lstat(filepath.Join(t.SeatDir(seat).Ack(), name))
 	return err == nil
 }
 
@@ -65,11 +61,12 @@ type Outbox struct {
 // Outboxes are t's mail dirs the watcher routes: the lead's outbox, and each seat's rw/outbox,
 // which is capped, and released/, the messages the Human released, which is not.
 func (t *Task) Outboxes() []Outbox {
-	obs := []Outbox{{t.seatDir("lead", "outbox"), "lead", "lead", t.seatDir("lead"), false}}
-	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
+	lead := t.SeatDir("lead")
+	obs := []Outbox{{lead.Outbox(), "lead", "lead", string(lead), false}}
+	ents, _ := os.ReadDir(SeatsDir(t.dir))
 	for _, d := range ents {
-		if s := d.Name(); d.IsDir() && s != "lead" {
-			obs = append(obs, Outbox{t.seatDir(s, "rw", "outbox"), s, t.tag(s), t.seatDir(s), true}, Outbox{t.seatDir(s, "released"), s, t.tag(s), t.seatDir(s), false})
+		if s, sd := d.Name(), t.SeatDir(d.Name()); d.IsDir() && s != "lead" {
+			obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})
 		}
 	}
 	return obs
@@ -141,7 +138,9 @@ func sender(path string) string {
 
 // Steered reports whether any of mail, messages in seat's inbox, was sent with send --steer.
 func (t *Task) Steered(seat string, mail []string) bool {
-	return slices.ContainsFunc(mail, func(m string) bool { return slices.Contains(headLines(filepath.Join(t.Inbox(seat), m)), steerLine) })
+	return slices.ContainsFunc(mail, func(m string) bool {
+		return slices.Contains(headLines(filepath.Join(t.SeatDir(seat).Inbox(), m)), steerLine)
+	})
 }
 
 // headLines is the header of the message at path, line by line, read as the watcher's deliver
@@ -214,7 +213,7 @@ func (t *Task) neverRead(e Env, ss map[string]*Seat) []Unread {
 		if _, ended := t.EndedRound(name); ended || ss[name].Retired {
 			continue
 		}
-		u := Unread{Seat: t.tag(name), Inbox: t.Inbox(name), Queued: []Queued{}}
+		u := Unread{Seat: t.tag(name), Inbox: t.SeatDir(name).Inbox(), Queued: []Queued{}}
 		mail := t.UnackedMail(name)
 		if len(mail) > 0 {
 			u.Mail = UnreadMail(u.Inbox, mail)

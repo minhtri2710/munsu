@@ -25,7 +25,7 @@ func TestDeadStep(t *testing.T) {
 	verdict := func(seat, text string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
 			reviewed(f, tk)
-			os.WriteFile(tk.seatDir(seat, "verdict"), []byte(text), 0o600)
+			os.WriteFile(tk.SeatDir(seat).Verdict(), []byte(text), 0o600)
 		}
 	}
 	gone := func(f *fixture, _ *Task) { f.host.died["t1/soldier-1"] = nil }
@@ -33,7 +33,7 @@ func TestDeadStep(t *testing.T) {
 	// with its pane.
 	goneKept := func(f *fixture, tk *Task) {
 		gone(f, tk)
-		os.WriteFile(tk.seatDir("soldier-1", "exit"), []byte("1 "+RunsOther+"\n"), 0o600)
+		os.WriteFile(tk.SeatDir("soldier-1").Exit(), []byte("1 "+RunsOther+"\n"), 0o600)
 	}
 	fitted := strings.Replace(crew, "name: crew", "name: board", 1) + "limits: {max_seats: 4, max_depth: 1}\n"
 	for _, tc := range []struct {
@@ -51,7 +51,7 @@ func TestDeadStep(t *testing.T) {
 		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
 		{"a reader of an ended round, readers only", scout, "scout-1.r1", func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
 		{"an absent council advisor", board, "advisor-1.r1", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
+			os.WriteFile(tk.SeatDir("advisor-1.r1").Verdict(), []byte("BLOCKED\n"), 0o600)
 		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
 		{"a seat the layout lacks", "", "soldier-99", nil, "list the seats with munsu ls t1", false},
 		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", func(f *fixture, tk *Task) {
@@ -63,14 +63,14 @@ func TestDeadStep(t *testing.T) {
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
-			os.WriteFile(tk.seatDir("worker-3", "seat.yaml"), []byte("{"), 0o600)
+			os.WriteFile(tk.SeatDir("worker-3").SeatYAML(), []byte("{"), 0o600)
 		}, "4 seats fill max_seats 4; munsu counts worker-3 of task t1 as live, since it cannot read their seat.yaml; raise limits.max_seats with munsu layout edit board --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", false},
 		{"a retired dynamic seat when a slot is free", fitted, "worker-2", func(f *fixture, tk *Task) {
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 		}, "revive it with munsu restart t1/worker-2", true},
 		{"a seat.yaml that cannot be parsed", "", "soldier-1", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.seatDir("soldier-1", "seat.yaml"), []byte("{"), 0o600)
+			os.WriteFile(tk.SeatDir("soldier-1").SeatYAML(), []byte("{"), 0o600)
 		}, "its state cannot be read (%v); check it with munsu ls t1/soldier-1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

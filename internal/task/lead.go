@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -12,7 +13,7 @@ import (
 // UnclaimedLead is the lead box's unacked mail no ring has claimed.
 func (t *Task) UnclaimedLead() []string {
 	return slices.DeleteFunc(t.UnackedMail("lead"), func(n string) bool {
-		_, err := os.Lstat(t.seatDir("lead", "rung", n))
+		_, err := os.Lstat(filepath.Join(t.SeatDir("lead").Rung(), n))
 		return err == nil
 	})
 }
@@ -37,7 +38,7 @@ func (t *Task) claim(name string) (bool, error) {
 	if err := MkdirIn(t.dir, "seats", "lead", "rung"); err != nil {
 		return false, err
 	}
-	err := store.WriteFileExcl(t.seatDir("lead", "rung", name), nil, 0o600)
+	err := store.WriteFileExcl(filepath.Join(t.SeatDir("lead").Rung(), name), nil, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}

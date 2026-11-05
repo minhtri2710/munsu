@@ -34,7 +34,7 @@ func Status(e Env, text string, percent *int) error {
 	case len(text) > StatusCap:
 		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), StatusCap)
 	}
-	err := store.WriteYAML(e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "status"), SeatStatus{text, percent})
+	err := store.WriteYAML(SeatAt(TaskDir(e.Home, e.Task), e.Seat).Status(), SeatStatus{text, percent})
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", esc.Strip(e.Task), esc.Strip(e.Seat))
 	}
@@ -44,9 +44,9 @@ func Status(e Env, text string, percent *int) error {
 // ReadStatus reads the rw/status in a seat's dir, which the seat may also write by hand: a file
 // that does not parse reads as none, the text keeps its first line within the cap, stripped of
 // control bytes, and a percent outside 0..100 is dropped.
-func ReadStatus(seatDir string) SeatStatus {
+func ReadStatus(dir string) SeatStatus {
 	var s SeatStatus
-	if store.ReadYAML(filepath.Join(seatDir, "rw", "status"), 1<<10, &s) != nil {
+	if store.ReadYAML(SeatDir(dir).Status(), 1<<10, &s) != nil {
 		return SeatStatus{}
 	}
 	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
@@ -109,9 +109,9 @@ func NextLines(body string) []string {
 	return out
 }
 
-// LatestBody is the seat's newest hand-in or verdict body in seats/<s>/files/.
-func LatestBody(h store.Home, id, seat string) string {
-	dir := h.Path("tasks", id, "seats", seat, "files")
+// LatestBody is the seat's newest hand-in or verdict body in its files/.
+func LatestBody(d SeatDir) string {
+	dir := d.Files()
 	ents, _ := os.ReadDir(dir)
 	var newest os.FileInfo
 	for _, d := range ents {
