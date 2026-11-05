@@ -120,10 +120,12 @@ func exitCode(t *testing.T, err error) int {
 	return 0
 }
 
-// chainStubs replace every external call chain.sh makes: the linux lane, production health, the
-// snapshot sweep, and go, whose rc each row picks per selection.
+// chainStubs replace every external call chain.sh makes: the linux lane, which keeps a copy of the
+// snapshot's .holder, production health, the snapshot sweep, ps, whose lstart has $LC_ALL and $TZ
+// appended unless they are C and UTC0, and go, whose rc each row picks per selection.
 var chainStubs = map[string]string{
-	"linux.sh":       "exit ${STUB_LINUX:-0}\n",
+	"linux.sh":       "cp .holder \"$HOME/holder\"; exit ${STUB_LINUX:-0}\n",
+	"bin/ps":         "[ \"$LC_ALL/$TZ\" = C/UTC0 ] && echo 'Mon Nov  2 10:00:00 2026' || echo \"Mon Nov  2 10:00:00 2026 $LC_ALL $TZ\"\n",
 	"prod-health.sh": "case $1 in after*) exit ${STUB_AFTER:-0};; before*) exit ${STUB_BEFORE:-0};; esac\n",
 	"snap-sweep.sh":  ":\n",
 	"bin/go": `case $E2E_HOSTS in
@@ -135,10 +137,12 @@ esac
 `,
 }
 
-// TestChain runs chain.sh from a copy of lanes/ whose external calls are stubs, under a temp HOME
-// and on a throwaway repo: it exits non-zero whenever a lane it ran did, writes the e2e logs under
-// ~/.paseo/reports/munsu/e2e/<sha7>-<tag> only when it ran e2e, and creates nothing on usage or an
-// unknown commit. A row's args follow the checkout; "@" is the commit's full sha.
+// TestChain runs chain.sh from a copy of lanes/ whose external calls are stubs, under a temp HOME,
+// LC_ALL=en_US.UTF-8 TZ=ICT-7 and on a throwaway repo: it exits non-zero whenever a lane it ran did,
+// writes the e2e logs under ~/.paseo/reports/munsu/e2e/<sha7>-<tag> only when it ran e2e, creates
+// nothing on usage or an unknown commit, and a run of the linux lane sees the snapshot's holder
+// record as chain.sh's pid and its lstart in the C, UTC0 form. A row's args follow the checkout;
+// "@" is the commit's full sha.
 func TestChain(t *testing.T) {
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
@@ -188,7 +192,7 @@ func TestChain(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+filepath.Join(lanes, "bin")+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "E2E_HOSTS=", r.stub)
+			env := append(os.Environ(), "HOME="+home, "PATH="+filepath.Join(lanes, "bin")+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "E2E_HOSTS=", "LC_ALL=en_US.UTF-8", "TZ=ICT-7", r.stub)
 			git := func(args ...string) string {
 				c := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
 				c.Env = env
@@ -222,6 +226,9 @@ func TestChain(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(home, ".paseo", "reports", "munsu", "e2e", sha[:7]+"-"+words[1], "tmux.log")); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if rec, _ := os.ReadFile(filepath.Join(home, "holder")); strings.Contains(string(out), "LINUX EXIT") && string(rec) != strconv.Itoa(c.Process.Pid)+"\tMon Nov  2 10:00:00 2026\n" {
+				t.Fatalf("snapshot holder %q, want chain.sh's pid %d and the C, UTC0 lstart", rec, c.Process.Pid)
 			}
 		})
 	}
@@ -305,9 +312,10 @@ func TestSnapSweep(t *testing.T) {
 	}
 }
 
-// TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME with stub tmux, herdr and go in
-// ~/munsu-lanes/bin, against run dirs ~/munsu-lanes/r/<id> and temp dirs <DARWIN_USER_TEMP_DIR>m.<n>
-// this test makes, with the real /bin/ps on processes it starts. A run whose wrapper is gone is torn
+// TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME, LC_ALL=fr_FR.UTF-8 and TZ=ICT-7 (ps
+// prints another lstart under either than under C and UTC0, the form of every record), with stub
+// tmux, herdr and go in ~/munsu-lanes/bin, against run dirs ~/munsu-lanes/r/<id> and temp dirs
+// <DARWIN_USER_TEMP_DIR>m.<n> this test makes, with the real /bin/ps on processes it starts. A run whose wrapper is gone is torn
 // down and removed; a live perl wrapper is ended first; a pid with the wrapper's start time that is
 // not perl stops the sweep (exit 3). remove() takes only real dirs of a valid id, and teardown ends
 // the servers of an e2e root, and runs the e2e suite's sweep, only when the root's owner record
@@ -469,7 +477,7 @@ func TestDarwinWrap(t *testing.T) {
 				put(t, map[string]string{filepath.Join(root, "owner"): strings.Replace(string(golden), "/TMPDIR", prog, 1)})
 			}
 			c := exec.Command("/usr/bin/perl", "lanes/darwin-wrap.pl", "sweep")
-			c.Env = append(os.Environ(), "HOME="+home)
+			c.Env = append(os.Environ(), "HOME="+home, "LC_ALL=fr_FR.UTF-8", "TZ=ICT-7")
 			out, err := c.CombinedOutput()
 			if code := exitCode(t, err); code != r.want {
 				t.Fatalf("exit %d, want %d; output %q", code, r.want, out)
@@ -508,18 +516,21 @@ func TestDarwinWrap(t *testing.T) {
 	}
 }
 
-// TestLinux runs linux.sh with stub ssh and ps first on PATH under a temp HOME, from a copy of
-// lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci, `docker ps` listing
-// $HOME/containers, `docker rm -f` and the lane run, whose rc is STUB_RUN; the stub ps answers
-// from $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
-// lstart unless they are C and UTC0; every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7. A sweep row
-// (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one container, a slot
-// record fills both slots; a term row runs linux.sh for
-// the commit with both slots held, TERMs its process group once it waits for a slot, and wants
-// LINUX EXIT=143; a chain row runs
+// TestLinux runs linux.sh, and darwin.sh's lock, with stub ssh and ps first on PATH under a temp
+// HOME, from a copy of lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci (stop
+// waits while $HOME/hold exists), `docker ps` listing $HOME/containers, `docker rm -f` and the lane
+// run, whose rc is STUB_RUN; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else
+// the real ps, and appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; every row runs
+// with LC_ALL=en_US.UTF-8 TZ=ICT-7. A sweep row (run "") runs `linux.sh --sweep` with ci up and one
+// colima-ci holder or one container, a slot record fills both slots; a term row runs linux.sh for
+// the commit with both slots held and TERMs its process group once it waits for a slot; a release
+// row runs it green and TERMs the group while the final release stops ci, then lets the stop end;
+// a darwin row runs darwin.sh for the commit with the slot record as its lock holder and TERMs the
+// group once it waits (-1: the TERM ended it); a chain row runs
 // linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and
 // checks the log keeps the first run before the second's start line; run 3 starts the second with
-// ci up and no lock holder, so it ABORTs. tokens are in the log after its last start line.
+// ci up and no lock holder, so it ABORTs. tokens are in the log after its last start line, which
+// holds one EXIT line unless the TERM ended the run.
 func TestLinux(t *testing.T) {
 	ps, err := exec.LookPath("ps")
 	if err != nil {
@@ -538,6 +549,9 @@ func TestLinux(t *testing.T) {
 		{"container of a live shell in no slot", "", "", "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
+		{"TERM during the final release", "", "", "", "", "release", 0, []string{"colima stopped", "LINUX EXIT=0"}, "INTERRUPTED"},
+		{"darwin lock of a live holder", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "darwin", -1, []string{"lock held by '4100001 " + st}, "reclaiming"},
+		{"darwin lock of a gone holder", "", "4100001\t" + st, "", "", "darwin", 5, []string{"reclaiming", "DARWIN EXIT=5"}, "lock held by"},
 		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
 		{"rerun of a green sha fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
@@ -545,8 +559,10 @@ func TestLinux(t *testing.T) {
 		{"rerun of a green sha aborts", "", "", "", "", "3", 1, []string{"ABORT: ci on beos-max", "LINUX EXIT=3"}, "LINUX EXIT=0"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
+			at := map[string]string{"term": "; waiting", "release": "(last holder)", "darwin": "; waiting"}[r.run]
+			chain := r.run != "" && at == ""
 			zsh, err := exec.LookPath("zsh")
-			if r.run != "" && r.run != "term" && err != nil {
+			if chain && err != nil {
 				t.Skip("chain.sh is a zsh script and this host has no zsh")
 			}
 			home, bin, repo := t.TempDir(), t.TempDir(), t.TempDir()
@@ -562,7 +578,7 @@ for a; do c=$a; done
 case $c in
 *'colima list'*) [ -f "$HOME/ci.up" ] && echo 'ci Running' || echo 'ci Stopped';;
 *'colima start'*) : > "$HOME/ci.up";;
-*'colima stop'*) rm -f "$HOME/ci.up"; echo 'colima stopped';;
+*'colima stop'*) while [ -f "$HOME/hold" ]; do sleep 0.1; done; rm -f "$HOME/ci.up"; echo 'colima stopped';;
 *'ps -a --filter'*) cat "$HOME/containers";;
 *' run --rm '*) cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
 *' rm -f '*) n=${c#* rm -f }; echo "docker rm ${n%%"'"*}";;
@@ -570,7 +586,7 @@ case $c in
 esac
 `,
 			}
-			for _, f := range []string{"linux.sh", "chain.sh", "snap-sweep.sh"} {
+			for _, f := range []string{"linux.sh", "chain.sh", "snap-sweep.sh", "darwin.sh", "darwin-wrap.pl", "darwin-body.sh"} {
 				data, err := os.ReadFile(filepath.Join("lanes", f))
 				if err != nil {
 					t.Fatal(err)
@@ -587,10 +603,15 @@ esac
 					t.Fatal(err)
 				}
 			}
-			if r.slot != "" {
+			if r.run == "darwin" && r.slot != "" {
+				files[filepath.Join(home, ".paseo", "locks", "munsu-darwin", "holder")] = r.slot + "\n"
+			} else if r.slot != "" {
 				for _, i := range []string{"1", "2"} {
 					files[filepath.Join(home, ".paseo", "locks", "munsu-linux-slots", i, "holder")] = r.slot + "\n"
 				}
+			}
+			if r.run == "release" {
+				files[filepath.Join(home, "hold")] = ""
 			}
 			put(t, files)
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN=0", "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
@@ -602,13 +623,16 @@ esac
 			}
 			sha := strings.TrimSpace(string(o))
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
-			log := filepath.Join(home, ".paseo", "reports", "munsu", "linux", "sweep.log")
-			if r.run == "term" {
-				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
-				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
+			log, start := filepath.Join(home, ".paseo", "reports", "munsu", "linux", "sweep.log"), "=== linux.sh "
+			if r.run == "darwin" {
+				c = exec.Command("sh", filepath.Join(lanes, "darwin.sh"), sha)
+				log, start = filepath.Join(home, ".paseo", "reports", "munsu", "remote-lanes", sha[:7]+"-remote", "runner.log"), "sha "+sha+" part"
 			} else if r.run != "" {
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
-				c.Env = env
+				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
+			}
+			c.Env = env
+			if chain {
 				if out, err := c.CombinedOutput(); exitCode(t, err) != 0 {
 					t.Fatalf("first run: %v %s", err, out)
 				}
@@ -616,40 +640,50 @@ esac
 					put(t, map[string]string{filepath.Join(home, "ci.up"): ""})
 				}
 				c = exec.Command(zsh, "-f", filepath.Join(lanes, "chain.sh"), repo, sha, "t", "linux")
-				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
+				c.Env = append(env, "STUB_RUN="+r.run)
 			}
-			c.Env = append(env, "STUB_RUN="+r.run)
 			var out []byte
-			if r.run == "term" {
+			if at != "" {
 				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				if err := c.Start(); err != nil {
 					t.Fatal(err)
 				}
-				for i := 0; ; i++ {
-					if data, _ := os.ReadFile(log); strings.Contains(string(data), "slots held; waiting") {
-						break
-					} else if i == 200 {
-						syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-						c.Wait()
-						t.Fatalf("no slot wait in 10s; log %q", data)
+				done := make(chan error, 1)
+				go func() { done <- c.Wait() }()
+				for i, termed := 0, false; ; i++ {
+					select {
+					case err = <-done:
+					default:
+						data, _ := os.ReadFile(log)
+						if i == 400 {
+							syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+							<-done
+							t.Fatalf("no exit in 20s; log %q", data)
+						}
+						if !termed && strings.Contains(string(data), at) {
+							termed = true
+							if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
+								t.Fatal(err)
+							}
+							os.Remove(filepath.Join(home, "hold"))
+						}
+						time.Sleep(50 * time.Millisecond)
+						continue
 					}
-					time.Sleep(50 * time.Millisecond)
+					break
 				}
-				if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
-					t.Fatal(err)
-				}
-				err = c.Wait()
 			} else {
 				out, err = c.CombinedOutput()
 			}
 			code := exitCode(t, err)
 			data, _ := os.ReadFile(log)
-			i := strings.LastIndex(string(data), "=== linux.sh ")
+			i := strings.LastIndex(string(data), start)
 			last := string(data)[max(i, 0):]
-			if code != r.want || i < 0 || slices.ContainsFunc(r.tokens, func(tok string) bool { return !strings.Contains(last, tok) }) || r.absent != "" && strings.Contains(last, r.absent) {
-				t.Fatalf("exit %d, want %d; output %q; log after its last start line %q, want %q and no %q", code, r.want, out, last, r.tokens, r.absent)
+			if code != r.want || i < 0 || slices.ContainsFunc(r.tokens, func(tok string) bool { return !strings.Contains(last, tok) }) || r.absent != "" && strings.Contains(last, r.absent) ||
+				r.want >= 0 && strings.Count(last, " EXIT=") != 1 {
+				t.Fatalf("exit %d, want %d; output %q; log after its last start line %q, want %q, one EXIT and no %q", code, r.want, out, last, r.tokens, r.absent)
 			}
-			if r.run != "" && r.run != "term" && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {
+			if chain && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {
 				t.Fatalf("chain output %q; log %q, want the first run's LINUX EXIT=0 before the second run's start line", out, data)
 			}
 		})
