@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -1718,7 +1719,7 @@ func TestRequestRefusals(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
-				if plugin.Strip(c.Result) != c.Result {
+				if esc.Strip(c.Result) != c.Result {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
 				ask := "; ask the lead with munsu send lead TEXT"

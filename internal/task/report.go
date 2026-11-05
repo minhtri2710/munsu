@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -36,7 +36,7 @@ func Status(e Env, text string, percent *int) error {
 	}
 	err := store.WriteYAML(e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "status"), SeatStatus{text, percent})
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", plugin.Strip(e.Task), plugin.Strip(e.Seat))
+		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", esc.Strip(e.Task), esc.Strip(e.Seat))
 	}
 	return err
 }
@@ -49,7 +49,7 @@ func ReadStatus(seatDir string) SeatStatus {
 	if store.ReadYAML(filepath.Join(seatDir, "rw", "status"), 1<<10, &s) != nil {
 		return SeatStatus{}
 	}
-	line, _, _ := strings.Cut(plugin.Strip(s.Text), "\n")
+	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
 	s.Text = strings.TrimSpace(strings.ToValidUTF8(line[:min(len(line), StatusCap)], ""))
 	if s.Percent != nil && (*s.Percent < 0 || *s.Percent > 100) {
 		s.Percent = nil
@@ -93,7 +93,7 @@ func split(body, name string) (in, out string) {
 // markers removed and stripped of control bytes.
 func NextLines(body string) []string {
 	var out []string
-	for _, l := range strings.Split(plugin.Strip(Section(body, "Next")), "\n") {
+	for _, l := range strings.Split(esc.Strip(Section(body, "Next")), "\n") {
 		l = strings.TrimSpace(l)
 		if n, rest, ok := strings.Cut(l, ". "); ok && n != "" && strings.Trim(n, "0123456789") == "" {
 			l = rest

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -86,5 +86,5 @@ func transcript(dir, tag string) ([]string, error) {
 		return nil, cmp.Or(err, fmt.Errorf("%s is not a regular file", p))
 	}
 	b, err := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-transcriptTail), transcriptTail))
-	return strings.Split(strings.TrimRight(plugin.Strip(string(b)), "\n"), "\n"), err
+	return strings.Split(strings.TrimRight(esc.Strip(string(b)), "\n"), "\n"), err
 }

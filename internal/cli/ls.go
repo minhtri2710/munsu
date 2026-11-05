@@ -12,6 +12,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/dashboard"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -113,7 +114,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	}
 	var statuses []plugin.Status
 	if a.cfgErr != nil {
-		s.ConfigError, s.ConfigStep = plugin.Strip(a.cfgErr.Error()), a.configStep()
+		s.ConfigError, s.ConfigStep = esc.Strip(a.cfgErr.Error()), a.configStep()
 	} else {
 		statuses = a.e.Plugins.List()
 	}
@@ -247,7 +248,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention,
 			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen), State: "dead",
-			Tree: plugin.Strip(st.Tree.Path), Branch: plugin.Strip(st.Branch)}
+			Tree: esc.Strip(st.Tree.Path), Branch: esc.Strip(st.Branch)}
 		_, sv.Dynamic = t.Dynamic[d.Name()]
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
@@ -320,7 +321,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	if a.cfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
 			b, _ := store.ReadNoFollow(dir("status", n), 1<<10)
-			v.Plugins = append(v.Plugins, dashboard.Plugin{Name: n, State: "unknown", Cause: configDoesNotLoad, Status: strings.TrimSpace(plugin.Strip(string(b)))})
+			v.Plugins = append(v.Plugins, dashboard.Plugin{Name: n, State: "unknown", Cause: configDoesNotLoad, Status: strings.TrimSpace(esc.Strip(string(b)))})
 		}
 		return v, host
 	}
@@ -339,7 +340,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			pv.Drift = "not active now; the snapshot still runs it"
 		}
 		b, _ := store.ReadNoFollow(dir("status", n), 1<<10)
-		pv.Status = strings.TrimSpace(plugin.Strip(string(b)))
+		pv.Status = strings.TrimSpace(esc.Strip(string(b)))
 		v.Plugins = append(v.Plugins, pv)
 	}
 	return v, host
@@ -358,7 +359,7 @@ func reasons(t *task.Task, n int, dir func(elem ...string) string) []dashboard.R
 		if f[0] != "ABSENT" && len(f) > 1 {
 			rsn.Path = dir("seats", rd, "files", f[1]+".md")
 			body, _ := store.ReadNoFollow(rsn.Path, 256<<10)
-			rsn.Text = reason(plugin.Strip(string(body)))
+			rsn.Text = reason(esc.Strip(string(body)))
 		}
 		out = append(out, rsn)
 	}
@@ -405,7 +406,7 @@ func screen(dir, tag, state string, host pane.Host) (lines []string, kept bool) 
 	}
 	lines = slices.Clone(lines)
 	for i := range lines {
-		lines[i] = plugin.Strip(lines[i])
+		lines[i] = esc.Strip(lines[i])
 	}
 	return lines, kept
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/service"
@@ -212,7 +213,7 @@ func (a *app) openOptional(how string) error {
 		if a.e.Seat != "" {
 			a.warn("config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then")
 		} else {
-			a.warn("config.yaml does not load: " + plugin.Strip(a.cfgErr.Error()) + "; the watcher acts on nothing until it does" + strings.TrimSuffix("; "+configFix(a.cfgErr), "; "))
+			a.warn("config.yaml does not load: " + esc.Strip(a.cfgErr.Error()) + "; the watcher acts on nothing until it does" + strings.TrimSuffix("; "+configFix(a.cfgErr), "; "))
 		}
 	}
 	return nil

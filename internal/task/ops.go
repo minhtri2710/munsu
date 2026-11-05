@@ -373,7 +373,7 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 	dirs, _ := os.ReadDir(h.Path("plugins"))
 	for _, d := range dirs {
 		var m plugin.Manifest
-		if plugin.Reserved(d.Name()) {
+		if plugin.IsBuiltin(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Path("plugins", d.Name()), d.Name()))
 		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool {
 			return s.Name == d.Name() && (s.State == "enabled" || s.State == "quarantined")

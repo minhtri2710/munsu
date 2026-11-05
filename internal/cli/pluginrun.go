@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -60,7 +61,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	}
 	if err == nil {
 		if declared, unreadable := a.e.Plugins.Declares(name); !declared && len(unreadable) > 0 {
-			return addTo(unknown, fmt.Errorf("%s; see the plugins with munsu plugin list", plugin.Strip(strings.Join(unreadable, "; "))))
+			return addTo(unknown, fmt.Errorf("%s; see the plugins with munsu plugin list", esc.Strip(strings.Join(unreadable, "; "))))
 		} else if !declared {
 			return unknown
 		}
@@ -92,7 +93,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)
 	case err != nil && r.Plugin == "":
-		return fmt.Errorf("%s; see the plugins' commands with munsu plugin list", plugin.Strip(err.Error()))
+		return fmt.Errorf("%s; see the plugins' commands with munsu plugin list", esc.Strip(err.Error()))
 	case err != nil && a.e.Config.Plugins.Pins[r.Plugin].Quarantine != "":
 		return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, r.Plugin)
 	case err != nil:
@@ -116,7 +117,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if r.OK {
 		res["ok"] = true
 	} else {
-		res["refuse"] = plugin.Strip(r.Refuse)
+		res["refuse"] = esc.Strip(r.Refuse)
 	}
 	seats := append(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))...)
 	a.emit(res, func(w io.Writer) {
@@ -141,7 +142,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		}
 	})
 	if !r.OK {
-		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, plugin.Strip(r.Refuse), again)
+		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, esc.Strip(r.Refuse), again)
 	}
 	return stopErr
 }
@@ -158,7 +159,7 @@ func addTo(unknown, more error) error {
 func jsonNotices(ns []plugin.Notice) []plugin.Notice {
 	out := []plugin.Notice{}
 	for _, n := range ns {
-		out = append(out, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text})
+		out = append(out, plugin.Notice{Kind: esc.Strip(n.Kind), To: esc.Strip(n.To), Text: n.Text})
 	}
 	return out
 }

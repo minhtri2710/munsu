@@ -20,9 +20,9 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -105,7 +105,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			o.Gate = func(t *task.Task) error {
 				if t.Parent != "" {
-					parented := fmt.Sprintf("task %s has a parent; its results land in the inbox of %s, not a box start can wait on; drop ", t.ID, plugin.Strip(t.Parent))
+					parented := fmt.Sprintf("task %s has a parent; its results land in the inbox of %s, not a box start can wait on; drop ", t.ID, esc.Strip(t.Parent))
 					switch {
 					case waitSet && wait:
 						return errors.New(parented + "--wait")
@@ -187,7 +187,7 @@ func (a *app) startCmd() *cobra.Command {
 					switch {
 					case o.DryRun:
 					case t.Parent != "":
-						fmt.Fprintf(w, "%s\n", ui.Dim("results land in the inbox of "+plugin.Strip(t.Parent)+", not yours; there is nothing here to wait on"))
+						fmt.Fprintf(w, "%s\n", ui.Dim("results land in the inbox of "+esc.Strip(t.Parent)+", not yours; there is nothing here to wait on"))
 					default:
 						nextLine(w)
 					}
@@ -312,7 +312,7 @@ func (a *app) request(req map[string]any) error {
 	err = store.WriteFile(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "rw", "req", name), data, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("MUNSU_TASK and MUNSU_SEAT name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
-			plugin.Strip(a.e.Task), plugin.Strip(a.e.Seat))
+			esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
 	}
 	if err != nil {
 		return err
@@ -576,7 +576,7 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 				lines = append(lines, wl)
 			}
 		}
-		title := "from " + plugin.Strip(m.From)
+		title := "from " + esc.Strip(m.From)
 		if tasks {
 			title += ", task " + m.Task
 		}

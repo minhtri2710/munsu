@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -157,7 +157,7 @@ func (r *Record) PendingApply() []string {
 }
 
 // oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
-func oneLine(s string) string { return strings.Join(strings.Fields(plugin.Strip(s)), " ") }
+func oneLine(s string) string { return strings.Join(strings.Fields(esc.Strip(s)), " ") }
 
 // StoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:
 // where its record is read. It is empty when id is live or has no record.

@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -645,7 +646,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 		return
 	}
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
-		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
+		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": esc.Strip(text)}}
 	if err = os.Mkdir(filepath.Dir(mark), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
 		err = store.WriteFile(mark, []byte(text), 0o600)
 	}
@@ -659,7 +660,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 			if r.Failed != nil {
 				w.sys.log.Print(r.Failed)
 			} else if r.Refuse != "" {
-				w.sys.log.Printf("plugin %s notice %s: %s", r.Plugin, k, plugin.Strip(r.Refuse))
+				w.sys.log.Printf("plugin %s notice %s: %s", r.Plugin, k, esc.Strip(r.Refuse))
 			}
 		}
 		if !cut {

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -247,7 +248,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		if a.cfgErr != nil {
 			skipped = "host, provider and plugin checks skipped: " + configDoesNotLoad
 			notes = append(notes, skipped)
-			cs = append(cs, check{Name: "config", Detail: plugin.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
+			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
 		if c != nil {
 			if errs := task.PromptErrors(a.e.Home, c); len(errs) > 0 {
@@ -259,14 +260,14 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				if a.e.Seat != "" {
 					fix = task.Step(a.e.Up(), "tell %s")
 				}
-				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
+				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
 			if refs := task.DanglingLayouts(c, layout.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
 				fix := task.DanglingLayoutStep + ", then run munsu check"
 				if a.e.Seat != "" {
 					fix = task.Step(a.e.Up(), "tell %s")
 				}
-				cs = append(cs, check{Name: "layouts", Detail: plugin.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
+				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
 			}
 			notes = append(notes, task.NoLeadHarness(a.e, c)...)
 		}
@@ -310,7 +311,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				notices = append(notices, doctorNotice{p, n})
 			}
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
-			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(plugin.Strip(detail), "; "),
+			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(esc.Strip(detail), "; "),
 				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
 		}
 	}
@@ -339,7 +340,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			s, them = "", "it"
 		}
 		if pluginsOnly {
-			name, run = "plugin doctor", strings.TrimSpace("plugin doctor "+plugin.Strip(only))
+			name, run = "plugin doctor", strings.TrimSpace("plugin doctor "+esc.Strip(only))
 		}
 		refusal = cmp.Or(refusal, fmt.Errorf("%s found %d failed check%s; fix %s, then run munsu %s", name, failed, s, them, run))
 	}
@@ -360,9 +361,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		if len(cs)+len(fs) == 0 {
 			switch {
 			case only != "" && enabled:
-				fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" has no doctor check"))
+				fmt.Fprintln(w, ui.Dim("plugin "+esc.Strip(only)+" has no doctor check"))
 			case only != "":
-				fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" is not enabled"))
+				fmt.Fprintln(w, ui.Dim("plugin "+esc.Strip(only)+" is not enabled"))
 			case enabled:
 				fmt.Fprintln(w, ui.Dim("no enabled plugin has a doctor check"))
 			default:
@@ -376,7 +377,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		fmt.Fprintln(w, a.doctorView(pluginsOnly, enabled, cs, fs, notes))
 		for _, n := range notices {
 			if n.Project != "" {
-				fmt.Fprintln(w, ui.Dim("project "+plugin.Strip(n.Project)))
+				fmt.Fprintln(w, ui.Dim("project "+esc.Strip(n.Project)))
 			}
 			fmt.Fprintln(w, n.Text)
 		}
@@ -391,7 +392,7 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	failed := 0
 	var steps []string
 	step := func(s string) {
-		if s = plugin.Strip(s); s != "" && !slices.Contains(steps, s) {
+		if s = esc.Strip(s); s != "" && !slices.Contains(steps, s) {
 			steps = append(steps, s)
 		}
 	}
@@ -440,17 +441,17 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 		}
 		width := 0
 		for _, ch := range rows {
-			width = max(width, len(plugin.Strip(ch.label)))
+			width = max(width, len(esc.Strip(ch.label)))
 		}
 		var kv [][2]string
 		for _, ch := range rows {
-			k, word, detail := ui.OK, "ok", ui.Dim(plugin.Strip(ch.Detail))
+			k, word, detail := ui.OK, "ok", ui.Dim(esc.Strip(ch.Detail))
 			if !ch.OK {
-				k, word, detail = ui.Failed, "failed", ui.Bad(plugin.Strip(ch.Detail))
+				k, word, detail = ui.Failed, "failed", ui.Bad(esc.Strip(ch.Detail))
 			}
-			v := ui.Bold(fmt.Sprintf("%-*s", width, plugin.Strip(ch.label)))
+			v := ui.Bold(fmt.Sprintf("%-*s", width, esc.Strip(ch.label)))
 			if ch.meta != "" {
-				v += "  " + ui.Dim(plugin.Strip(ch.meta))
+				v += "  " + ui.Dim(esc.Strip(ch.meta))
 			}
 			if ch.Detail != "" {
 				v += "  " + detail
@@ -474,7 +475,7 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 			}
 			var kv [][2]string
 			for _, f := range fs {
-				kv = append(kv, [2]string{ui.Mark(ui.Failed, "stuck"), ui.Bold(fmt.Sprintf("%-*s", width, f.Kind)) + "  " + plugin.Strip(f.Detail)})
+				kv = append(kv, [2]string{ui.Mark(ui.Failed, "stuck"), ui.Bold(fmt.Sprintf("%-*s", width, f.Kind)) + "  " + esc.Strip(f.Detail)})
 			}
 			stuck = func(w int) string { return ui.KV(w, kv) }
 		}

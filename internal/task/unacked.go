@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -134,7 +134,7 @@ func UnreadMail(inbox string, mail []string) string {
 // "" when it names none.
 func sender(path string) string {
 	if from, _ := header(path); from != "" {
-		return " from " + plugin.Strip(from)
+		return " from " + esc.Strip(from)
 	}
 	return ""
 }

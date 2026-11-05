@@ -15,8 +15,8 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -140,7 +140,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		}
 		if len(users) > 0 && !slices.Contains(layout.List(""), name) {
 			return fmt.Errorf("config.yaml names layout %s in %s, and no built-in has that name; set another layout there with %s, then run munsu layout rm %s",
-				name, plugin.Strip(strings.Join(users, ", ")), task.EditConfig, name)
+				name, esc.Strip(strings.Join(users, ", ")), task.EditConfig, name)
 		}
 		if err := os.Remove(path); err != nil {
 			return err
@@ -198,7 +198,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 		if node.Kind != yaml.MappingNode {
 			continue
 		}
-		r, title := l.Roles[rn], "Role "+plugin.Strip(rn)
+		r, title := l.Roles[rn], "Role "+esc.Strip(rn)
 		hs := []string(slices.Clone(r.Harness))
 		if err := a.form(a.harnessField(title+": harnesses (none: config.yaml's or the lead's)", &hs)); err != nil {
 			return err
@@ -319,7 +319,7 @@ func (a *app) layoutWrote(name string, changed bool) {
 		fmt.Fprintf(w, "%s %s\n", ui.Good("wrote"), path)
 		if len(steps) > 0 {
 			for i := range steps {
-				steps[i] = plugin.Strip(steps[i])
+				steps[i] = esc.Strip(steps[i])
 			}
 			fmt.Fprintln(w, a.r().Footer(nil, steps))
 		}

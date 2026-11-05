@@ -18,6 +18,7 @@ import (
 
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -214,24 +215,24 @@ func (a *app) effectiveConfig(path string) configDoc {
 func (a *app) configView(d configDoc) string {
 	r := a.r()
 	unset := ui.Mark(ui.Warning, "unset")
-	list := func(s []string) string { return plugin.Strip(strings.Join(s, ", ")) }
+	list := func(s []string) string { return esc.Strip(strings.Join(s, ", ")) }
 	row := func(k string, s setting[string]) [3]string {
 		if s.Source == sourceUnset {
 			return [3]string{k, unset, ""}
 		}
-		return [3]string{k, plugin.Strip(s.Value), src(s.Source == sourceSet)}
+		return [3]string{k, esc.Strip(s.Value), src(s.Source == sourceSet)}
 	}
 	set := func(k, v string) [3]string { return [3]string{k, v, src(true)} }
 	roles := func(rs map[string]configRole) (rows [][3]string) {
 		for _, n := range slices.Sorted(maps.Keys(rs)) {
 			v := []string{list(rs[n].Harness)}
 			if rs[n].Model != "" {
-				v = append(v, "model "+plugin.Strip(rs[n].Model))
+				v = append(v, "model "+esc.Strip(rs[n].Model))
 			}
 			if rs[n].Effort != "" {
-				v = append(v, "effort "+plugin.Strip(rs[n].Effort))
+				v = append(v, "effort "+esc.Strip(rs[n].Effort))
 			}
-			rows = append(rows, set("role "+plugin.Strip(n), strings.Join(slices.DeleteFunc(v, func(s string) bool { return s == "" }), " · ")))
+			rows = append(rows, set("role "+esc.Strip(n), strings.Join(slices.DeleteFunc(v, func(s string) bool { return s == "" }), " · ")))
 		}
 		return rows
 	}
@@ -240,7 +241,7 @@ func (a *app) configView(d configDoc) string {
 	defs = append(defs, roles(df.Roles)...)
 	var top [][3]string
 	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {
-		top = append(top, set(plugin.Strip(k)+" label", plugin.Strip(d.Labels[k])))
+		top = append(top, set(esc.Strip(k)+" label", esc.Strip(d.Labels[k])))
 	}
 	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (child starts)", src(d.MaxTasks.Source == sourceSet)})
 	if d.MaxLoad.Value == 0 {
@@ -255,15 +256,15 @@ func (a *app) configView(d configDoc) string {
 		top = append(top, set("disabled", list(d.DisabledPlugins.Value)))
 	}
 	for _, p := range d.Prompts {
-		top = append(top, set("prompt "+plugin.Strip(p.File), list(p.Roles)))
+		top = append(top, set("prompt "+esc.Strip(p.File), list(p.Roles)))
 	}
 	short := false
 	cells := []ui.Cell{a.panel("Defaults", defs, &short), a.panel("Top level", top, &short)}
 	for _, name := range slices.Sorted(maps.Keys(d.Projects)) {
-		pc, n := d.Projects[name], plugin.Strip(name)
+		pc, n := d.Projects[name], esc.Strip(name)
 		rows := [][3]string{row("host", pc.Host), row("worktree", pc.Worktree), row("layout", pc.Layout)}
 		if pc.Base != "" {
-			rows = append(rows, set("base", plugin.Strip(pc.Base)))
+			rows = append(rows, set("base", esc.Strip(pc.Base)))
 		}
 		rows = append(rows, roles(pc.Roles)...)
 		if len(pc.CacheEnv) > 0 {
@@ -282,7 +283,7 @@ func (a *app) configView(d configDoc) string {
 		}
 		title := "project " + n
 		cells = append(cells, func(w, h int) string {
-			p := ui.Tilde(plugin.Strip(pc.Path))
+			p := ui.Tilde(esc.Strip(pc.Path))
 			c := cut(p, w-lipgloss.Width(title)-10, true)
 			short = short || c != p
 			return r.Panel(title+"  "+ui.Dim(c), kv(w-4, rows, &short), w, h)
@@ -694,9 +695,9 @@ func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) 
 	slices.Sort(names)
 	opts := []huh.Option[string]{huh.NewOption("none", "")}
 	for _, n := range slices.Compact(names) {
-		opts = append(opts, huh.NewOption("role "+plugin.Strip(n), n))
+		opts = append(opts, huh.NewOption("role "+esc.Strip(n), n))
 		if _, ok := roles[n]; ok {
-			opts = append(opts, huh.NewOption("clear role "+plugin.Strip(n), "-"+n))
+			opts = append(opts, huh.NewOption("clear role "+esc.Strip(n), "-"+n))
 		}
 	}
 	var pick string
@@ -708,7 +709,7 @@ func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) 
 	}
 	r := roles[pick]
 	hs := []string(slices.Clone(r.Harness))
-	if err := a.form(a.harnessField("Role "+plugin.Strip(pick)+": harnesses (none: the lead's)", &hs)); err != nil {
+	if err := a.form(a.harnessField("Role "+esc.Strip(pick)+": harnesses (none: the lead's)", &hs)); err != nil {
 		return "", store.Role{}, err
 	}
 	r.Harness = keepOrder(r.Harness, hs)
@@ -773,7 +774,7 @@ func (a *app) modelEffort(hs []string, model, effort *string) []huh.Field {
 	opts := []huh.Option[string]{huh.NewOption("default", "")}
 	for _, e := range append(efforts, *effort) {
 		if e != "" && !slices.ContainsFunc(opts, func(o huh.Option[string]) bool { return o.Value == e }) {
-			opts = append(opts, huh.NewOption(plugin.Strip(e), e))
+			opts = append(opts, huh.NewOption(esc.Strip(e), e))
 		}
 	}
 	return []huh.Field{huh.NewInput().Title("Model (empty: none set)").Suggestions(slices.Compact(slices.Sorted(slices.Values(models)))).Value(model),
@@ -795,7 +796,7 @@ func (a *app) offer(project string) []string {
 	var out []string
 	ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
 	for _, e := range ents {
-		if n := e.Name(); e.IsDir() && !plugin.Reserved(n) && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
+		if n := e.Name(); e.IsDir() && !plugin.IsBuiltin(n) && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
 			out = append(out, n)
 		}
 	}

@@ -23,6 +23,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -306,7 +307,7 @@ func tail(path string, n int64) []string {
 		return nil
 	}
 	b, _ := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-n), n))
-	lines := strings.Split(plugin.Strip(strings.TrimRight(string(b), "\n")), "\n")
+	lines := strings.Split(esc.Strip(strings.TrimRight(string(b), "\n")), "\n")
 	if fi.Size() > n {
 		lines = lines[1:]
 	}
@@ -336,18 +337,18 @@ func notices(h store.Home, s Snapshot) []string {
 func noticeLine(path string) string {
 	f, err := store.OpenNoFollow(path)
 	if err != nil {
-		return plugin.Strip(err.Error())
+		return esc.Strip(err.Error())
 	}
 	defer f.Close()
 	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
 	_, body, _ := strings.Cut(string(b), "\n\n")
-	by, text := "", plugin.Strip(body)
+	by, text := "", esc.Strip(body)
 	if name, rest, ok := plugin.Unframe(text); ok {
 		by, text = "plugin "+name+": ", rest
 	}
 	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
 	if len(lines) == 0 {
-		return plugin.Strip(filepath.Base(path))
+		return esc.Strip(filepath.Base(path))
 	}
 	return by + lines[0]
 }

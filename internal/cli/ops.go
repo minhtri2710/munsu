@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -74,7 +74,7 @@ func (a *app) gcCmd() *cobra.Command {
 				}
 				kv := make([][2]string, len(gone))
 				for i, g := range gone {
-					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), plugin.Strip(g)}
+					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g)}
 				}
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Path("tasks", ".done")), ui.Badge(ui.Info, strings.ToUpper(count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
@@ -132,7 +132,7 @@ func olderFlag(typed string) (time.Duration, error) {
 func clean(ss []string) []string {
 	out := make([]string, len(ss))
 	for i, s := range ss {
-		out[i] = ui.Tilde(plugin.Strip(s))
+		out[i] = ui.Tilde(esc.Strip(s))
 	}
 	return out
 }

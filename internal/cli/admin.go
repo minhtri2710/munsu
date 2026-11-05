@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -178,7 +179,7 @@ func (a *app) layoutCmd() *cobra.Command {
 				}{l, errs}
 			}
 			return a.show(v, raw, func(w io.Writer) {
-				fmt.Fprintln(w, a.layoutView(plugin.Strip(as[0]), from, l, errs))
+				fmt.Fprintln(w, a.layoutView(esc.Strip(as[0]), from, l, errs))
 			})
 		}}, &raw))
 	c.AddCommand(a.layoutWriteCmds()...)
@@ -195,15 +196,15 @@ func (a *app) layoutTable(names []string, dir string) string {
 		src := source(n, dir, builtins)
 		l, err := layout.Load(n, dir)
 		if err != nil {
-			rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
-			notes = append(notes, ui.Tilde(plugin.Strip(err.Error())))
+			rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
+			notes = append(notes, ui.Tilde(esc.Strip(err.Error())))
 			continue
 		}
 		var hs []string
 		writers, lead := 0, false
 		for _, r := range l.Roles {
 			for _, h := range r.Harness {
-				if h := plugin.Strip(h); !slices.Contains(hs, h) {
+				if h := esc.Strip(h); !slices.Contains(hs, h) {
 					hs = append(hs, h)
 				}
 			}
@@ -216,8 +217,8 @@ func (a *app) layoutTable(names []string, dir string) string {
 		if lead {
 			hs = append(hs, ui.Dim("lead"))
 		}
-		rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, strconv.Itoa(writers), strings.Join(hs, ", "),
-			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", "))})
+		rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, strconv.Itoa(writers), strings.Join(hs, ", "),
+			esc.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", "))})
 	}
 	head := r.Header("layout list", count(len(names), "layout"))
 	out := []string{head, "", r.Table([]string{"NAME", "SOURCE", "WRITERS", "HARNESSES", "ROLES"}, rows)}
@@ -250,7 +251,7 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 		}
 		return ui.Mark(ui.Unset, "no")
 	}
-	list := func(s []string) string { return plugin.Strip(strings.Join(s, ", ")) }
+	list := func(s []string) string { return esc.Strip(strings.Join(s, ", ")) }
 	cols := []struct {
 		head string
 		cell func(layout.Role) string
@@ -263,18 +264,18 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 			return list(x.Harness)
 		}, nil},
 		{"N", func(x layout.Role) string { return strconv.Itoa(x.Count) }, nil},
-		{"ACCESS", func(x layout.Role) string { return plugin.Strip(x.Access) }, nil},
+		{"ACCESS", func(x layout.Role) string { return esc.Strip(x.Access) }, nil},
 		{"HAND-IN", func(x layout.Role) string { return yes(x.HandIn) }, func(x layout.Role) bool { return x.HandIn }},
-		{"PROMPT", func(x layout.Role) string { return plugin.Strip(x.Prompt) }, nil},
-		{"MODEL", func(x layout.Role) string { return plugin.Strip(x.Model) }, nil},
-		{"EFFORT", func(x layout.Role) string { return plugin.Strip(x.Effort) }, nil},
+		{"PROMPT", func(x layout.Role) string { return esc.Strip(x.Prompt) }, nil},
+		{"MODEL", func(x layout.Role) string { return esc.Strip(x.Model) }, nil},
+		{"EFFORT", func(x layout.Role) string { return esc.Strip(x.Effort) }, nil},
 		{"ARGS", func(x layout.Role) string {
-			args := plugin.Strip(strings.Join(x.Args, " "))
+			args := esc.Strip(strings.Join(x.Args, " "))
 			short = short || len(args) > 0 && cut(args, 24, false) != args
 			return cut(args, 24, false)
 		}, nil},
-		{"WORKTREE", func(x layout.Role) string { return plugin.Strip(x.Worktree) }, nil},
-		{"REPORTS TO", func(x layout.Role) string { return plugin.Strip(x.ReportsTo) }, nil},
+		{"WORKTREE", func(x layout.Role) string { return esc.Strip(x.Worktree) }, nil},
+		{"REPORTS TO", func(x layout.Role) string { return esc.Strip(x.ReportsTo) }, nil},
 		{"CAN SPAWN", func(x layout.Role) string { return list(x.CanSpawn) }, nil},
 		{"CAN START", func(x layout.Role) string { return yes(x.CanStart) }, func(x layout.Role) bool { return x.CanStart }},
 		{"CAN MANAGE", func(x layout.Role) string { return list(x.CanManage) }, nil},
@@ -283,7 +284,7 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	heads := []string{"ROLE"}
 	rows := make([][]string, len(names))
 	for i, n := range names {
-		rows[i] = []string{plugin.Strip(n)}
+		rows[i] = []string{esc.Strip(n)}
 	}
 	for _, c := range cols {
 		used := false
@@ -472,14 +473,14 @@ type harnessRow struct {
 
 // harnessLine runs adapter n's version_cmd and checks each need against the start gate.
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
-	h := harnessRow{name: plugin.Strip(n), current: map[string]bool{}}
+	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}}
 	ad, err := harness.Load(n, dir)
 	if err != nil {
 		h.version, h.failed = "invalid", true
-		h.notes, h.steps = []string{plugin.Strip(err.Error())}, []string{"fix " + h.name + "'s adapter file, then run munsu check"}
+		h.notes, h.steps = []string{esc.Strip(err.Error())}, []string{"fix " + h.name + "'s adapter file, then run munsu check"}
 		return h
 	}
-	h.min = plugin.Strip(ad.MinVersion)
+	h.min = esc.Strip(ad.MinVersion)
 	ver, err := ad.Version()
 	h.version = ver
 	var pe *fs.PathError
@@ -487,15 +488,15 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		h.version, h.failed = "not installed", true
 		if len(needs) > 0 {
-			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, plugin.Strip(needs[0].Project)))
-			h.steps = append(h.steps, "install "+plugin.Strip(ad.VersionCmd[0]))
+			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, esc.Strip(needs[0].Project)))
+			h.steps = append(h.steps, "install "+esc.Strip(ad.VersionCmd[0]))
 		}
 	case errors.As(err, &pe):
 		h.version, h.failed = "no version", true
-		h.notes = append(h.notes, plugin.Strip(strings.Join(ad.VersionCmd, " ")+": "+pe.Err.Error()))
+		h.notes = append(h.notes, esc.Strip(strings.Join(ad.VersionCmd, " ")+": "+pe.Err.Error()))
 	case err != nil:
 		h.version, h.failed = "no version", true
-		h.notes = append(h.notes, plugin.Strip(err.Error()))
+		h.notes = append(h.notes, esc.Strip(err.Error()))
 	}
 	for _, r := range v.Rows {
 		switch {
@@ -524,11 +525,11 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if msg == "" {
 			continue
 		}
-		note, step, ok := strings.Cut(plugin.Strip(msg), "; run ")
+		note, step, ok := strings.Cut(esc.Strip(msg), "; run ")
 		if !ok {
 			note, step, _ = strings.Cut(note, "; ")
 		}
-		note = fmt.Sprintf("project %s needs %s: %s", plugin.Strip(nd.Project), plugin.Strip(nd.Provider), note)
+		note = fmt.Sprintf("project %s needs %s: %s", esc.Strip(nd.Project), esc.Strip(nd.Provider), note)
 		if !slices.Contains(h.notes, note) {
 			h.notes = append(h.notes, note)
 		}
@@ -565,11 +566,11 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 		}
 	}
 	if needErr != nil {
-		notes = append(notes, plugin.Strip(needErr.Error()))
+		notes = append(notes, esc.Strip(needErr.Error()))
 	}
 	heads := []string{"HARNESS", "VERSION", "MIN"}
 	for _, p := range providers {
-		heads = append(heads, strings.ToUpper(plugin.Strip(p)))
+		heads = append(heads, strings.ToUpper(esc.Strip(p)))
 	}
 	heads = append(heads, "OLDER")
 	var rows [][]string
@@ -621,8 +622,8 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 
 // harnessView is an adapter's keys in panels, those with no value left out, then its passes.
 func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
-	r, short, name := a.r(), false, plugin.Strip(ad.Name)
-	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
+	r, short, name := a.r(), false, esc.Strip(ad.Name)
+	argv := func(s []string) string { return esc.Strip(strings.Join(s, " ")) }
 	// Each pattern copies back into the YAML as is: one with a backslash single-quoted, as regexes
 	// are, unless it has a byte only a double-quoted escape can write.
 	quoted := func(s []string) string {
@@ -633,19 +634,19 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 				q[i] = "'" + strings.ReplaceAll(l, "'", "''") + "'"
 			}
 		}
-		return plugin.Strip(strings.Join(q, " "))
+		return esc.Strip(strings.Join(q, " "))
 	}
-	keys := func(m map[string]string) string { return plugin.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
+	keys := func(m map[string]string) string { return esc.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
 	some := func(rows ...[3]string) [][3]string {
 		return slices.DeleteFunc(rows, func(r [3]string) bool { return r[1] == "" })
 	}
 	cells := []ui.Cell{a.panel("Adapter", some(
 		[3]string{"version cmd", argv(ad.VersionCmd), ""},
-		[3]string{"min version", plugin.Strip(ad.MinVersion), ""},
+		[3]string{"min version", esc.Strip(ad.MinVersion), ""},
 		[3]string{"command", argv(ad.Command), ""},
 		[3]string{"session new", argv(ad.SessionNew), ""},
 		[3]string{"session resume", argv(ad.SessionResume), ""},
-		[3]string{"session dir", plugin.Strip(ad.SessionDir), ""},
+		[3]string{"session dir", esc.Strip(ad.SessionDir), ""},
 		[3]string{"approval", argv(ad.Approval), ""},
 		[3]string{"deny tools", argv(ad.DenyTools), ""},
 		[3]string{"args", argv(ad.Args), ""},
@@ -655,19 +656,19 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"env", keys(ad.EnvVars), ""},
 		[3]string{"env pass", argv(ad.EnvPass), ""},
 		[3]string{"ready", quoted(ad.ReadyMarkers), ""},
-		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
+		[3]string{"composer", esc.Strip(ad.Composer.Border), ""},
 		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
 		[3]string{"busy", quoted(ad.Composer.Busy), ""},
 		[3]string{"quiet ignore", quoted(ad.QuietIgnore), ""},
 	), &short)}
-	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
+	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", esc.Strip(ad.Isolate.Plant), ""},
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
 		cells = append(cells, a.panel("Isolate", iso, &short))
 	}
 	if len(ad.Markers) > 0 {
 		var att [][3]string
 		for _, k := range slices.Sorted(maps.Keys(ad.Markers)) {
-			att = append(att, [3]string{plugin.Strip(k), quoted(ad.Markers[k]), ""})
+			att = append(att, [3]string{esc.Strip(k), quoted(ad.Markers[k]), ""})
 		}
 		cells = append(cells, a.panel("Attention", att, &short))
 	}
@@ -678,19 +679,19 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	}
 	if len(passes) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "none"))
-		steps = append(steps, plugin.Strip(task.VerifyStep(a.e, ad)))
+		steps = append(steps, esc.Strip(task.VerifyStep(a.e, ad)))
 	} else {
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
-			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Date), ui.Mark(ui.OK, "live")}
+			rows[i] = []string{esc.Strip(p.Version), esc.Strip(p.Provider), esc.Strip(p.Date), ui.Mark(ui.OK, "live")}
 			if p.Stale != "" {
 				rows[i][3] = ui.Mark(ui.Warning, "stale")
-				notes = append(notes, plugin.Strip(fmt.Sprintf("%s %s is stale: %s", p.Version, p.Provider, p.Stale)))
+				notes = append(notes, esc.Strip(fmt.Sprintf("%s %s is stale: %s", p.Version, p.Provider, p.Stale)))
 			}
 		}
 		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "DATE", "STATE"}, rows))
 		if len(notes) > 0 {
-			steps = append(steps, plugin.Strip(task.VerifyStep(a.e, ad)))
+			steps = append(steps, esc.Strip(task.VerifyStep(a.e, ad)))
 		}
 	}
 	if len(notes)+len(steps) > 0 {
@@ -727,7 +728,7 @@ func (a *app) verifyCmd() *cobra.Command {
 				for _, c := range p.Checks {
 					mark := ui.Good("pass")
 					if !c.OK {
-						mark = ui.Bad("fail") + " " + plugin.Strip(c.Why)
+						mark = ui.Bad("fail") + " " + esc.Strip(c.Why)
 					}
 					fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
 				}
@@ -744,13 +745,13 @@ func (a *app) pluginCmd() *cobra.Command {
 	var project string
 	toggle := func(use, short string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
-			n := plugin.Strip(as[0])
+			n := esc.Strip(as[0])
 			var was string
 			if use == "enable" {
 				was = a.e.Plugins.Unfixed(as[0])
 			}
 			if err := f(a.e.Plugins, as[0], project); err != nil {
-				again := "munsu plugin " + use + " " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]
+				again := "munsu plugin " + use + " " + n + map[bool]string{true: " --project " + esc.Strip(project)}[project != ""]
 				switch {
 				case errors.Is(err, store.ErrNextStep):
 				case errors.Is(err, plugin.ErrNotInstalled):
@@ -766,14 +767,14 @@ func (a *app) pluginCmd() *cobra.Command {
 				res["was_quarantined"], res["note"] = was, again
 			}
 			a.emit(res, func(w io.Writer) {
-				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""])
+				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + esc.Strip(project)}[project == ""])
 				if use == "disable" {
 					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.Unset, "disabled"), ui.Bold(n), scope)
 					return
 				}
 				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope)
 				if was != "" {
-					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(plugin.Strip(was))+"; "+again))
+					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(esc.Strip(was))+"; "+again))
 				}
 				fmt.Fprintf(w, "%s\n", ui.Mark(ui.Info, "check it with munsu plugin doctor "+n))
 			})
@@ -803,9 +804,9 @@ func (a *app) pluginTable(l []plugin.Status) string {
 	var rows [][]string
 	var notes, steps []string
 	for _, s := range l {
-		n := plugin.Strip(s.Name)
+		n := esc.Strip(s.Name)
 		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled"), "installed": ui.Mark(ui.Unset, "installed")}[s.State]
-		scope := map[bool]string{true: "all projects", false: "project " + plugin.Strip(s.Project)}[s.Project == ""]
+		scope := map[bool]string{true: "all projects", false: "project " + esc.Strip(s.Project)}[s.Project == ""]
 		if s.State == "installed" || s.State == "broken" {
 			scope = "-"
 		}
@@ -815,13 +816,13 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			notes = append(notes, n+": installed, not enabled")
 			steps = append(steps, "munsu plugin enable "+n)
 		case state == "":
-			state = ui.Mark(ui.Failed, plugin.Strip(s.State))
-			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
+			state = ui.Mark(ui.Failed, esc.Strip(s.State))
+			notes = append(notes, n+": "+ui.Tilde(esc.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}
 		cmds := "-"
 		if len(s.Commands) > 0 {
-			cmds = plugin.Strip(strings.Join(s.Commands, " "))
+			cmds = esc.Strip(strings.Join(s.Commands, " "))
 		}
 		rows = append(rows, []string{ui.Bold(n), s.Source, scope, state, cmds})
 	}

@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -1506,7 +1507,7 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 		}
 		dir, derr := filepath.EvalSymlinks(filepath.Dir(named))
 		if own := filepath.Join(tr.Path, ".git"); err == nil && (derr != nil || filepath.Base(named) != ".git" || filepath.Join(dir, ".git") != own) {
-			err = fmt.Errorf("its gitdir file names %q, not %s", plugin.Strip(strings.TrimSpace(string(raw))), own)
+			err = fmt.Errorf("its gitdir file names %q, not %s", esc.Strip(strings.TrimSpace(string(raw))), own)
 		}
 	}
 	if err != nil {

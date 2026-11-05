@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -341,10 +342,10 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 			why = readerWhy
 		case to == "lead":
 		case !slices.Contains(t.seats(), to):
-			why = fmt.Sprintf("%s is neither a seat of layout %s nor a spawned seat of task %s%s", plugin.Strip(to), t.Layout.Name, t.ID, reach)
+			why = fmt.Sprintf("%s is neither a seat of layout %s nor a spawned seat of task %s%s", esc.Strip(to), t.Layout.Name, t.ID, reach)
 		default:
 			if s, _ := t.seat(to); s.Retired {
-				why = fmt.Sprintf("%s is a spawned seat of task %s, since retired%s", plugin.Strip(to), t.ID, reach)
+				why = fmt.Sprintf("%s is a spawned seat of task %s, since retired%s", esc.Strip(to), t.ID, reach)
 			}
 		}
 		if why != "" {
@@ -395,7 +396,7 @@ func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
 		}
 		from += " " + call
 	}
-	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), plugin.Strip(to), why)
+	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), esc.Strip(to), why)
 }
 
 // notices delivers plugin notices of a hook that ran for t, as Route sends them, hands each it
@@ -705,7 +706,7 @@ func (m *Message) read(id, rel, parent string) error {
 	head, body, found := strings.Cut(string(data), "\n\n")
 	for _, l := range strings.Split(head, "\n") {
 		if v, ok := strings.CutPrefix(l, "from: "); ok {
-			m.From = plugin.Strip(v)
+			m.From = esc.Strip(v)
 		}
 	}
 	// A notice is linked under its key, and the watcher delivers only uuid names.
@@ -735,7 +736,7 @@ func (m *Message) read(id, rel, parent string) error {
 		cut = fmt.Sprintf("header past the %d KiB read, no body shown", 2*Preview>>10)
 	}
 	// Strip drops a rune the cut splits.
-	text := plugin.Strip(body[:min(len(body), limit)])
+	text := esc.Strip(body[:min(len(body), limit)])
 	m.Text = frame + "\n" + strings.TrimRight(text, "\n") + "\n" + Whole(cut, m.Path, id, filepath.Join(rel, filepath.Base(m.Path)))
 	return nil
 }
