@@ -13,8 +13,8 @@ use POSIX qw(:sys_wait_h strftime);
 # the run dir. The run's outputs leave as a tar on
 # stdout. A heartbeat on stderr every 2 s turns a dead ssh into SIGPIPE. Every exit, and the next
 # sweep for a wrapper that died without one, tears the run down: its process group, each tmux or
-# herdr server on a socket in the run dir or in an e2e root the run made, then the e2e suite's own
-# sweep of roots whose owner is gone.
+# herdr server on a socket in the run dir or in an e2e root the run made (by the root's owner
+# record), then the e2e suite's own sweep of roots whose owner is gone.
 my ($id, $part, $sha, $body) = @ARGV;
 my $IDRE = qr/\A[0-9a-f]{7}-[0-9]+\z/;
 my $SWEEP = ($id // '') eq 'sweep';
@@ -42,12 +42,16 @@ sub rec { my ($f, $p, $i) = @_; open my $h, '>', $f or die "$f: $!\n"; print $h 
 sub readrec { my $f = shift; open my $h, '<', $f or return; my $l = <$h> // ''; chomp $l; my ($p, $s, $i) = split /\t/, $l, 3; ($p // '') =~ /\A[0-9]+\z/ && $p > 1 && ($s // '') ne '' ? ($p, $s, $i // '') : () }
 sub env_for {
   my $d = shift;
-  delete $ENV{$_} for grep { /\AHERDR_/ || /\A(TMUX|TMUX_PANE|NO_COLOR|GOFLAGS|GOENV)\z/ } keys %ENV;
+  delete $ENV{$_} for grep { /\AHERDR_/ || /\A(TMUX|TMUX_PANE|NO_COLOR|GOFLAGS|GOENV|GOTMPDIR)\z/ } keys %ENV;
   %ENV = (%ENV, HOME => "$d/h", TMPDIR => tmp_of($d), TMUX_TMPDIR => "$d/tmux", GOCACHE => "$L/cache",
     GOPATH => "$L/gopath", GOTOOLCHAIN => 'local', PATH => "$L/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin");
 }
-# roots: the e2e roots a run made; none without its record of the roots that were there before.
-sub roots { my $d = shift; open my $h, '<', "$d/e2e-before" or return (); chomp(my @l = <$h>); my %b; @b{@l} = (); grep { !exists $b{$_} } glob('/tmp/munsu-e2e.*') }
+# roots: the e2e roots a run made; none without its record of the roots that were there before. A
+# root is the run's when the e2e suite's owner record in it names, as program, a test binary go
+# built under the run's TMPDIR: a root another process made during the run is not.
+sub program { open my $h, '<', "$_[0]/owner" or return ''; for (<$h>) { return $1 if /\Aprogram: ['"]?(\S+)/ } '' }
+sub roots { my $d = shift; open my $h, '<', "$d/e2e-before" or return (); chomp(my @l = <$h>); my %b; @b{@l} = (); my $t = tmp_of($d) . '/';
+  grep { !exists $b{$_} && index(program($_), $t) == 0 } glob('/tmp/munsu-e2e.*') }
 # servers: the sockets a run's servers listen on, by the paths the lane and the e2e give them, as
 # [tmux sockets] and [herdr sockets]. Roots are the run's own e2e roots (each dir in an e2e run dir
 # it recorded) and the TestEnd roots, end*, in its TMPDIR; HOME and TMUX_TMPDIR are the lane's

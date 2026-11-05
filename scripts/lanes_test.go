@@ -2,12 +2,16 @@ package scripts
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRexVerdict(t *testing.T) {
@@ -217,6 +221,369 @@ func TestChain(t *testing.T) {
 				if _, err := os.Stat(filepath.Join(home, ".paseo", "reports", "munsu", "e2e", sha[:7]+"-"+words[1], "tmux.log")); err != nil {
 					t.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+// put writes each file, its dirs first, executable.
+func put(t *testing.T, files map[string]string) {
+	t.Helper()
+	for f, body := range files {
+		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestSnapSweep runs snap-sweep.sh under a temp HOME with a stub ps that answers every lstart with
+// STUB_LSTART: a snapshot goes only when its .holder, a file in a real dir, names a numeric pid whose
+// start time is not the recorded one.
+func TestSnapSweep(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("snap-sweep.sh is a zsh script and this host has no zsh")
+	}
+	const start = "Mon Nov  2 10:00:00 2026"
+	for _, r := range []struct {
+		name, dir, holder, kind, lstart string
+		swept                           bool
+	}{
+		{"holder gone", "munsu-snap.a1", "4100001\t" + start, "", "", true},
+		{"holder live", "munsu-snap.a1", "4100001\t" + start, "", start, false},
+		{"no holder", "munsu-snap.a1", "", "", "", false},
+		{"unreadable holder", "munsu-snap.a1", "4100001\t" + start, "unreadable", "", false},
+		{"pid not numeric", "munsu-snap.a1", "41x\t" + start, "", "", false},
+		{"dir is a symlink", "munsu-snap.a1", "4100001\t" + start, "dirlink", "", false},
+		{"holder is a symlink", "munsu-snap.a1", "4100001\t" + start, "holderlink", "", false},
+		{"name with no suffix", "munsu-snap.", "4100001\t" + start, "", "", false},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			if r.kind == "unreadable" && os.Geteuid() == 0 {
+				t.Skip("root reads a mode 000 file")
+			}
+			var err error
+			home, bin, outside := t.TempDir(), t.TempDir(), t.TempDir()
+			d, real := filepath.Join(home, ".cache", r.dir), filepath.Join(home, ".cache", r.dir)
+			if r.kind == "dirlink" {
+				real = filepath.Join(outside, "snap")
+			}
+			put(t, map[string]string{filepath.Join(bin, "ps"): "#!/bin/sh\necho \"$STUB_LSTART\"\n", filepath.Join(real, "x"): "", filepath.Join(home, ".cache", ".keep"): ""})
+			if r.holder != "" {
+				rec := filepath.Join(real, ".holder")
+				if r.kind == "holderlink" {
+					rec = filepath.Join(outside, "holder")
+				}
+				put(t, map[string]string{rec: r.holder + "\n"})
+				if r.kind == "holderlink" {
+					err = os.Symlink(rec, filepath.Join(real, ".holder"))
+				}
+				if r.kind == "unreadable" {
+					err = os.Chmod(rec, 0)
+				}
+			}
+			if r.kind == "dirlink" && err == nil {
+				err = os.Symlink(real, d)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := exec.Command(zsh, "-f", "lanes/snap-sweep.sh")
+			c.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "STUB_LSTART="+r.lstart)
+			out, err := c.CombinedOutput()
+			_, gone := os.Lstat(d)
+			_, realGone := os.Stat(filepath.Join(real, "x"))
+			if code := exitCode(t, err); code != 0 || (gone != nil) != r.swept || (realGone != nil) != r.swept || r.swept != strings.Contains(string(out), "swept") {
+				t.Fatalf("exit %d; %s gone %v, its content gone %v, want %v; output %q", code, d, gone != nil, realGone != nil, r.swept, out)
+			}
+		})
+	}
+}
+
+// TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME with stub tmux and herdr in
+// ~/munsu-lanes/bin, against run dirs ~/munsu-lanes/r/<id> and temp dirs <DARWIN_USER_TEMP_DIR>m.<n>
+// this test makes, with the real /bin/ps on processes it starts. A run whose wrapper is gone is torn
+// down and removed; a live perl wrapper is ended first; a pid with the wrapper's start time that is
+// not perl stops the sweep (exit 3). remove() takes only real dirs of a valid id, and teardown ends
+// only the servers of an e2e root whose owner record names a test binary under the run's TMPDIR.
+func TestDarwinWrap(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-wrap.pl needs getconf DARWIN_USER_TEMP_DIR")
+	}
+	o, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ut := strings.TrimSpace(string(o))
+	if m, _ := filepath.Glob(ut + "m.*"); len(m) > 0 {
+		t.Skipf("%s holds lane temp dirs %v, which a sweep would act on", ut, m)
+	}
+	const n = "4100001"
+	id := "abcdef1-" + n
+	lstart := func(pid int) string {
+		out, err := exec.Command("/bin/ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.TrimSuffix(string(out), "\n")
+	}
+	for _, r := range []struct {
+		name, run, tmp, wrapper, root string
+		want                          int
+		removed                       string
+	}{
+		{"wrapper gone", "dir", "dir", "gone", "", 0, "run tmp"},
+		{"run dir with a bad name", "bad", "", "gone", "", 0, ""},
+		{"run dir is a symlink", "link", "", "gone", "", 0, ""},
+		{"temp dir is a symlink", "dir", "link", "gone", "", 0, "run"},
+		{"temp dir alone, its record maps back", "", "dir", "gone", "", 0, "tmp"},
+		{"temp dir alone, its record names another run", "", "other", "gone", "", 0, ""},
+		{"wrapper live", "dir", "dir", "perl", "", 0, "run tmp"},
+		{"wrapper's pid and start, not perl", "dir", "dir", "sleep", "", 3, ""},
+		{"e2e root of the run", "dir", "dir", "gone", "run", 0, "run tmp"},
+		{"e2e root another process made", "dir", "dir", "gone", "other", 0, "run tmp"},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			var err error
+			home, outside := t.TempDir(), t.TempDir()
+			L := filepath.Join(home, "munsu-lanes")
+			runDir, tmp := filepath.Join(L, "r", id), ut+"m."+n
+			if r.run == "bad" {
+				runDir = filepath.Join(L, "r", "abcdef1")
+			}
+			put(t, map[string]string{
+				filepath.Join(L, "bin", "tmux"):  "#!/bin/sh\necho \"tmux $*\" >> \"$HOME/calls\"\n",
+				filepath.Join(L, "bin", "herdr"): "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$HOME/calls\"\n",
+			})
+			var w, ws string
+			var done chan struct{}
+			switch r.wrapper {
+			case "gone":
+				c := exec.Command("true")
+				if err := c.Run(); err != nil {
+					t.Fatal(err)
+				}
+				w, ws = strconv.Itoa(c.Process.Pid), "Thu Jan  1 00:00:00 1970"
+			default:
+				c := exec.Command("sleep", "120")
+				if r.wrapper == "perl" {
+					c = exec.Command("/usr/bin/perl", "-e", "sleep 120")
+				}
+				if err := c.Start(); err != nil {
+					t.Fatal(err)
+				}
+				done = make(chan struct{})
+				go func() { c.Wait(); close(done) }()
+				t.Cleanup(func() { c.Process.Kill(); <-done })
+				w, ws = strconv.Itoa(c.Process.Pid), lstart(c.Process.Pid)
+			}
+			runReal, tmpReal := runDir, tmp
+			if r.run == "link" {
+				runReal = filepath.Join(outside, "run")
+			}
+			if r.tmp == "link" {
+				tmpReal = filepath.Join(outside, "tmp")
+			}
+			files := map[string]string{filepath.Join(L, "r", ".keep"): ""}
+			if r.run != "" {
+				files[filepath.Join(runReal, "wrapper")] = w + "\t" + ws + "\n"
+			}
+			if r.tmp != "" {
+				runner := id
+				if r.tmp == "other" {
+					runner = "abcdef1-4100002"
+				}
+				files[filepath.Join(tmpReal, ".runner")] = w + "\t" + ws + "\t" + runner + "\n"
+			}
+			put(t, files)
+			t.Cleanup(func() { os.RemoveAll(tmp) })
+			if r.run == "link" {
+				err = os.Symlink(runReal, runDir)
+			}
+			if r.tmp == "link" && err == nil {
+				err = os.Symlink(tmpReal, tmp)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var socks []string
+			if r.root != "" {
+				before, _ := filepath.Glob("/tmp/munsu-e2e.*")
+				put(t, map[string]string{filepath.Join(runReal, "e2e-before"): strings.Join(append(before, ""), "\n")})
+				root, err := os.MkdirTemp("/tmp", "munsu-e2e.")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { os.RemoveAll(root) })
+				prog := tmp + "/go-build1/b001/e2e.test"
+				if r.root == "other" {
+					prog = "/tmp/elsewhere/go-build1/b001/e2e.test"
+				}
+				// No format line: the e2e suite, which may sweep /tmp/munsu-e2e.* at the same time,
+				// leaves a root with an incomplete owner record alone.
+				put(t, map[string]string{filepath.Join(root, "owner"): "pid: 1\nprogram: " + prog + " -test.v=true\n"})
+				for _, s := range []string{"a/tmux/lead", "a/h/.config/herdr/herdr.sock"} {
+					p := filepath.Join(root, s)
+					if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					ln, err := net.Listen("unix", p)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { ln.Close() })
+					socks = append(socks, p)
+				}
+			}
+			c := exec.Command("/usr/bin/perl", "lanes/darwin-wrap.pl", "sweep")
+			c.Env = append(os.Environ(), "HOME="+home)
+			out, err := c.CombinedOutput()
+			if code := exitCode(t, err); code != r.want {
+				t.Fatalf("exit %d, want %d; output %q", code, r.want, out)
+			}
+			switch r.wrapper {
+			case "perl":
+				select {
+				case <-done:
+				case <-time.After(10 * time.Second):
+					t.Errorf("perl wrapper %s still runs after the sweep; output %q", w, out)
+				}
+			case "sleep":
+				select {
+				case <-done:
+					t.Errorf("the sweep ended pid %s, which is not perl; output %q", w, out)
+				default:
+				}
+				if !strings.Contains(string(out), "not signalled") {
+					t.Errorf("output %q lacks \"not signalled\"", out)
+				}
+			}
+			for _, p := range [][2]string{{"run", runDir}, {"tmp", tmp}, {"run", runReal}, {"tmp", tmpReal}} {
+				made := p[0] == "run" && r.run != "" || p[0] == "tmp" && r.tmp != ""
+				_, err := os.Lstat(p[1])
+				if gone := err != nil; made && gone != strings.Contains(r.removed, p[0]) {
+					t.Errorf("%s removed %v, want removed %q; output %q", p[1], gone, r.removed, out)
+				}
+			}
+			calls, _ := os.ReadFile(filepath.Join(home, "calls"))
+			for _, s := range socks {
+				if got := strings.Contains(string(calls), s); got != (r.root == "run") {
+					t.Errorf("calls %q name %s: %v, want %v", calls, s, got, !got)
+				}
+			}
+		})
+	}
+}
+
+// TestLinux runs linux.sh with stub ssh and ps first on PATH under a temp HOME, from a copy of
+// lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci, `docker ps` listing
+// $HOME/containers, `docker rm -f` and the lane run, whose rc is STUB_RUN; the stub ps answers
+// from $HOME/ps.tab ("pid field= value" lines), else the real ps. A sweep row (run "") runs
+// `linux.sh --sweep` with ci up and one colima-ci holder or one container; a chain row runs
+// linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and
+// checks the log keeps the first run before the second's start line. tokens are in the log after
+// its last start line.
+func TestLinux(t *testing.T) {
+	ps, err := exec.LookPath("ps")
+	if err != nil {
+		t.Skip("linux.sh needs ps and this host has none")
+	}
+	const st, st2 = "Mon Nov  2 10:00:00 2026", "Tue Nov  3 11:00:00 2026"
+	const box = "munsu-linux-abc1234-4100001"
+	for _, r := range []struct {
+		name, holder, slot, ps, container, run string
+		want                                   int
+		tokens                                 []string
+		absent                                 string
+	}{
+		{"container of a held slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"colima stopped"}, "docker rm"},
+		{"container whose runner is gone", "", "", "", box, "", 0, []string{"orphan container " + box, "docker rm " + box}, ""},
+		{"container of a live shell in no slot", "", "", "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
+		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
+		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
+		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
+		{"rerun of a green sha fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
+		{"rerun of a green sha passes", "", "", "", "", "0", 0, []string{"LINUX EXIT=0"}, "LINUX EXIT=1"},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			zsh, err := exec.LookPath("zsh")
+			if r.run != "" && err != nil {
+				t.Skip("chain.sh is a zsh script and this host has no zsh")
+			}
+			home, bin, repo := t.TempDir(), t.TempDir(), t.TempDir()
+			lanes := filepath.Join(repo, "lanes")
+			files := map[string]string{
+				filepath.Join(home, "ps.tab"):     r.ps,
+				filepath.Join(home, "containers"): r.container,
+				filepath.Join(bin, "ps"): "#!/bin/sh\nv=$(awk -v f=\"$2\" -v p=\"$4\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\")\n" +
+					"[ -n \"$v\" ] && { printf '%s\\n' \"$v\"; exit 0; }\nexec " + ps + " \"$@\"\n",
+				filepath.Join(bin, "ssh"): `#!/bin/sh
+for a; do c=$a; done
+case $c in
+*'colima list'*) [ -f "$HOME/ci.up" ] && echo 'ci Running' || echo 'ci Stopped';;
+*'colima start'*) : > "$HOME/ci.up";;
+*'colima stop'*) rm -f "$HOME/ci.up"; echo 'colima stopped';;
+*'ps -a --filter'*) cat "$HOME/containers";;
+*' run --rm '*) cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
+*' rm -f '*) n=${c#* rm -f }; echo "docker rm ${n%%"'"*}";;
+*vm.loadavg*) echo '{ 1.00 1.00 1.00 }';;
+esac
+`,
+			}
+			for _, f := range []string{"linux.sh", "chain.sh", "snap-sweep.sh"} {
+				data, err := os.ReadFile(filepath.Join("lanes", f))
+				if err != nil {
+					t.Fatal(err)
+				}
+				files[filepath.Join(lanes, f)] = string(data)
+			}
+			if r.run == "" {
+				lk := filepath.Join(home, ".paseo", "locks", "colima-ci")
+				files[filepath.Join(lk, "owner")] = "ci shared holders\n"
+				files[filepath.Join(home, "ci.up")] = ""
+				if r.holder != "" {
+					files[filepath.Join(lk, "holders", r.holder)] = ""
+				} else if err := os.MkdirAll(filepath.Join(lk, "holders"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if r.slot != "" {
+					files[filepath.Join(home, ".paseo", "locks", "munsu-linux-slots", "1", "holder")] = r.slot + "\n"
+				}
+			}
+			put(t, files)
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN=0")
+			git := exec.Command("sh", "-c", "git init -q && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m x && git rev-parse HEAD")
+			git.Dir, git.Env = repo, env
+			o, err := git.Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			sha := strings.TrimSpace(string(o))
+			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
+			log := filepath.Join(home, ".paseo", "reports", "munsu", "linux", "sweep.log")
+			if r.run != "" {
+				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
+				c.Env = env
+				if out, err := c.CombinedOutput(); exitCode(t, err) != 0 {
+					t.Fatalf("first run: %v %s", err, out)
+				}
+				c = exec.Command(zsh, "-f", filepath.Join(lanes, "chain.sh"), repo, sha, "t", "linux")
+				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
+			}
+			c.Env = append(env, "STUB_RUN="+r.run)
+			out, err := c.CombinedOutput()
+			code := exitCode(t, err)
+			data, _ := os.ReadFile(log)
+			i := strings.LastIndex(string(data), "=== linux.sh ")
+			last := string(data)[max(i, 0):]
+			if code != r.want || i < 0 || slices.ContainsFunc(r.tokens, func(tok string) bool { return !strings.Contains(last, tok) }) || r.absent != "" && strings.Contains(last, r.absent) {
+				t.Fatalf("exit %d, want %d; output %q; log after its last start line %q, want %q and no %q", code, r.want, out, last, r.tokens, r.absent)
+			}
+			if r.run != "" && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {
+				t.Fatalf("chain output %q; log %q, want the first run's LINUX EXIT=0 before the second run's start line", out, data)
 			}
 		})
 	}

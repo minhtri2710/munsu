@@ -3,9 +3,12 @@
 # on beos-max. Usage: linux.sh <sha> [e2e|e2e-lead] | --sweep. With e2e it runs lane 1 and the
 # local chain's tmux e2e and gate selections instead of lane 2 (log <sha7>-e2e.log); with e2e-lead,
 # lane 1 and TestDoorbellLadder/tmux/lead (log <sha7>-e2elead.log). Logs go to
-# ~/.paseo/reports/munsu/linux/. At most 2 munsu ci containers run at once: each run takes a slot
-# ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci mutex) naming its process
-# group, which the runner leads; a slot whose group has no live member is reclaimed.
+# ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run, sha
+# <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after the last
+# such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci containers run at
+# once: each run takes a slot ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci
+# mutex) naming its process group, which the runner leads; a slot whose group has no live member is
+# reclaimed.
 # Runs once per delivery at the exact merge head. beos-max unreachable = the lane FAILS (exit 4);
 # there is no local fallback. The ci profile is shared (apex, jay-garden): every use holds the
 # local lock ~/.paseo/locks/colima-ci, owner "ci shared holders", one holders/<pid> per run; the
@@ -14,8 +17,9 @@
 # A runner killed without its trap (SIGKILL) cannot clean up, so: a local guard ends ssh within 2 s
 # of the runner's death; the remote wrapper removes the container on every exit and writes a
 # heartbeat each 60 s, so a dead ssh (no HUP without a pty) becomes SIGPIPE; under the lock each run
-# removes munsu-linux-*-<pid> containers whose runner pid is gone. A dead last holder leaves ci up
-# until the next run or `linux.sh --sweep`, which stops ci when no live holder is left.
+# removes each munsu-linux-*-<pid> container no slot records by that pid and its ps lstart. A dead
+# last holder leaves ci up until the next run or `linux.sh --sweep`, which stops ci when no live
+# holder is left.
 # Every ssh sends ServerAlive probes (15 s x 4), so a silently dropped route ends the local side
 # after about 60 s; the next run's orphan check then removes the container left behind.
 set -u
@@ -24,7 +28,7 @@ H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) |
 ST=$HOME/.paseo
 MODE=unit
 if [ "${1:-}" = --sweep ]; then
-  SHA='' S7=sweep
+  SHA='' S7=sweep MODE=sweep
 else
   SHA=$(git -C "$M" rev-parse --verify "${1:-}^{commit}") || exit 2
   S7=$(printf %.7s "$SHA")
@@ -71,8 +75,7 @@ say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG"; }
 R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
 ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
-: > "$LOG"
-say "sha $SHA"
+say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
 say "host beos-max, colima profile ci"
 R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the merge waits"; say "LINUX EXIT=4"; exit 4; }
 LK=$ST/locks/colima-ci
@@ -81,12 +84,18 @@ SHARED="ci shared holders"
 mkdir -p "$ST/locks"
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; exit 3; }; sleep 1; done; }
 unlock() { rmdir "$MX"; }
+# prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)
+# and jay-garden (tools/remote/beos-max.sh), which write and prune the same dir; it moves to a
+# pid+lstart holder only when all three move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
-# orphans removes each munsu-linux-*-<pid> container whose runner pid is no live shell here.
+SL=$ST/locks/munsu-linux-slots
+# mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
+mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(ps -o lstart= -p "$g" 2>/dev/null)" = "$s" ] && return 0; done; return 1; }
+# orphans removes each munsu-linux-*-<pid> container whose runner holds no slot.
 orphans() {
   for c in $(R "$D ps -a --filter name=^munsu-linux- --format {{.Names}}"); do
     o=${c##*-}
-    case "$(ps -o comm= -p "$o" 2>/dev/null)" in (*sh) ;; (*) say "orphan container $c (runner $o gone): removing"; R "$D rm -f $c" >>"$LOG";; esac
+    mine "$o" || { say "orphan container $c (runner $o gone): removing"; R "$D rm -f $c" >>"$LOG"; }
   done
 }
 if [ -z "$SHA" ]; then
@@ -107,7 +116,6 @@ if [ -z "$SHA" ]; then
   say "SWEEP EXIT=0"
   exit 0
 fi
-SL=$ST/locks/munsu-linux-slots
 SLOT=
 # held: the slot's recorded group still has a live member. Its leader is the recorded process
 # (pid and ps lstart), or no process has that pid (a pid is not reused while its group lives).
