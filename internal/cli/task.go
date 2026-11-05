@@ -126,14 +126,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			o.BriefGiven = file != "" || c.Flags().Changed("message")
 			if a.e.Seat != "" {
-				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project, "brief_given": o.BriefGiven}
-				if o.DryRun {
-					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
-				}
-				if o.Harness != "" {
-					req["harness"] = o.Harness
-				}
-				return a.request(req)
+				return a.request(task.StartReq{Kind: "start", ID: o.ID, Layout: o.Layout, Project: o.Project, Harness: o.Harness, Text: o.Brief, BriefGiven: o.BriefGiven, DryRun: o.DryRun})
 			}
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
@@ -302,8 +295,9 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// request writes a seat request for the watcher to validate and act on.
-func (a *app) request(req map[string]any) error {
+// request writes seat request req, a task.StartReq, SpawnReq or ManageReq, for the watcher to
+// validate and act on.
+func (a *app) request(req any) error {
 	data, err := yaml.Marshal(req)
 	if err != nil {
 		return err
@@ -386,7 +380,7 @@ func (a *app) spawnCmd() *cobra.Command {
 	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
 		RunE: func(c *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
-				return a.request(map[string]any{"kind": "spawn", "id": as[0], "role": as[1], "text": msg})
+				return a.request(task.SpawnReq{Kind: "spawn", ID: as[0], Role: as[1], Text: msg})
 			}
 			if err := a.ready(); err != nil {
 				return err
@@ -635,7 +629,7 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
+				return a.request(task.ManageReq{Kind: "manage", Verb: "review", Target: as[0]})
 			}
 			if err := a.ready(); err != nil {
 				return err
@@ -673,7 +667,7 @@ func (a *app) restartCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(map[string]any{"kind": "manage", "verb": "restart", "target": as[0], "fresh": fresh, "harness": harn})
+				return a.request(task.ManageReq{Kind: "manage", Verb: "restart", Target: as[0], Fresh: fresh, Harness: harn})
 			}
 			id, seat, err := task.Resolve(a.e, as[0])
 			if err != nil {
@@ -702,18 +696,7 @@ func (a *app) stopCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				req := map[string]any{"kind": "manage", "verb": "stop", "target": as[0], "seat": o.Seat}
-				// Never manageable: sent only so the watcher refuses them with the lead's step.
-				if o.Discard {
-					req["discard"] = true
-				}
-				if o.Children != "" {
-					req["children"] = o.Children
-				}
-				if o.DryRun {
-					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
-				}
-				return a.request(req)
+				return a.request(task.ManageReq{Kind: "manage", Verb: "stop", Target: as[0], Seat: o.Seat, DryRun: o.DryRun, Discard: o.Discard, Children: o.Children})
 			}
 			r, err := task.Stop(c.Context(), a.e, as[0], o)
 			if a.tty || err != nil {

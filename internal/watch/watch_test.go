@@ -1580,6 +1580,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop discard: false", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndiscard: false\n", "--discard and --children are the lead's", false, nil, ""},
 		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's", false, nil, ""},
 		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's", false, nil, ""},
+		{"stop --dry-run", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndry_run: true\n", "a seat cannot dry-run stop", false, nil, ""},
 		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
 		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link", false, func(f *fixture) {
 			p := f.path("kid", "seats", "soldier-1", "ident")
@@ -1614,7 +1615,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "start needs --layout naming one of layout stand's children.layouts [duo]", false, nil, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
-		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
+		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "a seat cannot dry-run start", false, nil, ""},
+		{"start dry_run: false", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: false\n", "a seat cannot dry-run start", false, nil, ""},
 		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"`, false, nil, ""},
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
@@ -2062,7 +2064,7 @@ func TestManageVerb(t *testing.T) {
 			f.child()
 			boss, _ := task.Load(f.e, "boss")
 			f.w.mu.Lock()
-			_, err := f.w.manage(context.Background(), boss, "captain-1", "gk", "", manage{Verb: tc.verb})
+			_, err := f.w.manage(context.Background(), boss, "captain-1", "gk", "", task.ManageReq{Verb: tc.verb})
 			f.w.mu.Unlock()
 			_, gone := os.Stat(f.path("gk"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {

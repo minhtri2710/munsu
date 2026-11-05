@@ -558,18 +558,18 @@ func TestSeatRequests(t *testing.T) {
 	t.Setenv("MUNSU_SEAT", "soldier-1")
 	for _, c := range []struct {
 		args []string
-		want map[string]any
+		want any
 	}{
-		{[]string{"start", "child", "--layout", "solo", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": "go", "project": "", "brief_given": true}},
-		{[]string{"start", "child", "--layout", "solo", "-m", " "}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": " ", "project": "", "brief_given": true}},
-		{[]string{"start", "child"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "", "project": "", "brief_given": false}},
-		{[]string{"start", "child", "--dry-run", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "go", "project": "", "brief_given": true, "dry_run": true}},
-		{[]string{"spawn", "fix.login", "soldier", "-m", "parser"}, map[string]any{"kind": "spawn", "id": "fix.login", "role": "soldier", "text": "parser"}},
-		{[]string{"review", "child"}, map[string]any{"kind": "manage", "verb": "review", "target": "child"}},
-		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
-		{[]string{"stop", "child", "--discard"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "discard": true}},
-		{[]string{"stop", "child", "--children", "stop"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "children": "stop"}},
-		{[]string{"stop", "child", "--dry-run"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "dry_run": true}},
+		{[]string{"start", "child", "--layout", "solo", "-m", "go"}, task.StartReq{Kind: "start", ID: "child", Layout: "solo", Text: "go", BriefGiven: true}},
+		{[]string{"start", "child", "--layout", "solo", "-m", " "}, task.StartReq{Kind: "start", ID: "child", Layout: "solo", Text: " ", BriefGiven: true}},
+		{[]string{"start", "child"}, task.StartReq{Kind: "start", ID: "child"}},
+		{[]string{"start", "child", "--dry-run", "-m", "go"}, task.StartReq{Kind: "start", ID: "child", Text: "go", BriefGiven: true, DryRun: true}},
+		{[]string{"spawn", "fix.login", "soldier", "-m", "parser"}, task.SpawnReq{Kind: "spawn", ID: "fix.login", Role: "soldier", Text: "parser"}},
+		{[]string{"review", "child"}, task.ManageReq{Kind: "manage", Verb: "review", Target: "child"}},
+		{[]string{"restart", "child/soldier-1", "--fresh"}, task.ManageReq{Kind: "manage", Verb: "restart", Target: "child/soldier-1", Fresh: true}},
+		{[]string{"stop", "child", "--discard"}, task.ManageReq{Kind: "manage", Verb: "stop", Target: "child", Discard: true}},
+		{[]string{"stop", "child", "--children", "stop"}, task.ManageReq{Kind: "manage", Verb: "stop", Target: "child", Children: "stop"}},
+		{[]string{"stop", "child", "--dry-run"}, task.ManageReq{Kind: "manage", Verb: "stop", Target: "child", DryRun: true}},
 	} {
 		dir := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
 		ents, _ := os.ReadDir(dir)
@@ -587,16 +587,10 @@ func TestSeatRequests(t *testing.T) {
 		if err := json.Unmarshal(r.out.Bytes(), &res); err != nil || res["request"] != ents[0].Name() || res["next"] != "munsu inbox --wait --timeout 5m" {
 			t.Errorf("%v: printed %s (%v), want the request file and next", c.args, r.out.String(), err)
 		}
-		var got map[string]any
+		got := reflect.New(reflect.TypeOf(c.want))
 		data, _ := os.ReadFile(filepath.Join(dir, ents[0].Name()))
-		yaml.Unmarshal(data, &got)
-		if len(got) != len(c.want) {
-			t.Errorf("%v: request %v, want %v", c.args, got, c.want)
-		}
-		for k, v := range c.want {
-			if got[k] != v {
-				t.Errorf("%v: %s = %v, want %v", c.args, k, got[k], v)
-			}
+		if err := store.DecodeYAML(data, got.Interface()); err != nil || !reflect.DeepEqual(got.Elem().Interface(), c.want) {
+			t.Errorf("%v: request %+v (%v), want %+v", c.args, got.Elem(), err, c.want)
 		}
 	}
 }

@@ -949,37 +949,6 @@ func request(p string) string {
 	return string(data)
 }
 
-// manage is a kind: manage request: one can_manage verb over a descendant.
-type manage struct {
-	Kind    string `yaml:"kind"`
-	Verb    string `yaml:"verb"`
-	Target  string `yaml:"target"`
-	Fresh   bool   `yaml:"fresh,omitempty"`
-	Harness string `yaml:"harness,omitempty"`
-	Seat    string `yaml:"seat,omitempty"`
-}
-
-// spawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat.
-type spawnReq struct {
-	Kind string `yaml:"kind"`
-	ID   string `yaml:"id"`
-	Role string `yaml:"role"`
-	Text string `yaml:"text,omitempty"`
-}
-
-// startReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
-// [--harness H] in a can_start seat.
-type startReq struct {
-	Kind    string `yaml:"kind"`
-	ID      string `yaml:"id"`
-	Layout  string `yaml:"layout"`
-	Project string `yaml:"project,omitempty"`
-	Harness string `yaml:"harness,omitempty"`
-	Text    string `yaml:"text,omitempty"`
-	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
-	BriefGiven bool `yaml:"brief_given,omitempty"`
-}
-
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one as a job. Requests are taken in the order the seat wrote them,
 // and every answer to the seat is posted by its task's jobs, after the flock, in that order.
@@ -1143,14 +1112,14 @@ func leadCommand(data []byte, project string) string {
 	}
 	switch k.Kind {
 	case "spawn":
-		var q spawnReq
+		var q task.SpawnReq
 		yaml.Unmarshal(data, &q)
 		cmd += " spawn"
 		arg("", q.ID)
 		arg("", q.Role)
 		text = q.Text != ""
 	case "start":
-		var q startReq
+		var q task.StartReq
 		yaml.Unmarshal(data, &q)
 		cmd += " start"
 		arg("", q.ID)
@@ -1159,7 +1128,7 @@ func leadCommand(data []byte, project string) string {
 		arg("--harness", q.Harness)
 		text = q.Text != "" || q.BriefGiven
 	case "manage":
-		var m manage
+		var m task.ManageReq
 		yaml.Unmarshal(data, &m)
 		arg("", m.Verb)
 		arg("", m.Target)
@@ -1198,14 +1167,18 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	if len(data) > 64<<10 {
 		return nil, fmt.Sprintf("the request is over %d bytes", 64<<10)
 	}
-	var k struct{ Kind string }
+	var k struct{ Kind, Verb string }
 	yaml.Unmarshal(data, &k)
+	var keys map[string]any
+	yaml.Unmarshal(data, &keys)
+	_, dry := keys["dry_run"]
+	ask := task.Step(t.Layout.Up(s), "ask %s")
 	role, _ := t.Layout.SeatRole(s)
 	r := t.Layout.Roles[role]
-	var m manage
+	var m task.ManageReq
 	switch k.Kind {
 	case "spawn":
-		var q spawnReq
+		var q task.SpawnReq
 		if err := store.DecodeYAML(data, &q); err != nil {
 			return nil, oneLine(err)
 		}
@@ -1223,7 +1196,10 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			return "spawned", q.ID + "/" + seat, err
 		}, ""
 	case "start":
-		var q startReq
+		if dry {
+			return nil, "a seat cannot dry-run start; " + ask
+		}
+		var q task.StartReq
 		if err := store.DecodeYAML(data, &q); err != nil {
 			return nil, oneLine(err)
 		}
@@ -1261,12 +1237,13 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	default:
 		return nil, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
 	}
-	var keys map[string]any
-	yaml.Unmarshal(data, &keys)
 	for _, k := range []string{"discard", "children"} {
 		if _, ok := keys[k]; ok {
-			return nil, "--discard and --children are the lead's (never manageable); " + task.Step(t.Layout.Up(s), "ask %s")
+			return nil, "--discard and --children are the lead's (never manageable); " + ask
 		}
+	}
+	if dry {
+		return nil, "a seat cannot dry-run " + k.Verb + "; " + ask
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
 		return nil, oneLine(err)
@@ -1316,7 +1293,7 @@ func (w *watcher) rounds(id string) (n int) {
 // by. Its detail names what it acted on; a review's names the round it opened, and the one it
 // ended. A review that opened a round and then failed answers managed, since the round is
 // recorded and its readers respawn on resume. A retire is logged, as the watcher acted.
-func (w *watcher) manage(ctx context.Context, by *task.Task, s, id, seat string, m manage) (string, error) {
+func (w *watcher) manage(ctx context.Context, by *task.Task, s, id, seat string, m task.ManageReq) (string, error) {
 	e, req := w.e, by.ID+"/"+s
 	switch m.Verb {
 	case "review":

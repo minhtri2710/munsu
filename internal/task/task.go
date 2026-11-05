@@ -306,6 +306,44 @@ func Answered(p string) string {
 	return filepath.Join(seat, "answered", kind, name)
 }
 
+// ManageReq is a kind: manage request: one can_manage verb over a descendant.
+type ManageReq struct {
+	Kind    string `yaml:"kind"`
+	Verb    string `yaml:"verb"`
+	Target  string `yaml:"target"`
+	Fresh   bool   `yaml:"fresh,omitempty"`
+	Harness string `yaml:"harness,omitempty"`
+	Seat    string `yaml:"seat,omitempty"`
+	// DryRun, Discard and Children are the lead's: a seat's munsu writes them so the watcher
+	// refuses them with the step to ask up.
+	DryRun   bool   `yaml:"dry_run,omitempty"`
+	Discard  bool   `yaml:"discard,omitempty"`
+	Children string `yaml:"children,omitempty"`
+}
+
+// SpawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat.
+type SpawnReq struct {
+	Kind string `yaml:"kind"`
+	ID   string `yaml:"id"`
+	Role string `yaml:"role"`
+	Text string `yaml:"text,omitempty"`
+}
+
+// StartReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
+// [--harness H] in a can_start seat.
+type StartReq struct {
+	Kind    string `yaml:"kind"`
+	ID      string `yaml:"id"`
+	Layout  string `yaml:"layout"`
+	Project string `yaml:"project,omitempty"`
+	Harness string `yaml:"harness,omitempty"`
+	Text    string `yaml:"text,omitempty"`
+	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
+	BriefGiven bool `yaml:"brief_given,omitempty"`
+	// DryRun is the lead's, as ManageReq's is.
+	DryRun bool `yaml:"dry_run,omitempty"`
+}
+
 // PaneGone, ExitedOwn and RunsOther are why a seat stopped: its pane is gone, the host kept it
 // after the seat exited, or the seat's process still runs but as another program.
 const (
