@@ -1,0 +1,6 @@
+format: munsu-e2e-ident/1
+pid: 4100001
+start: 2026-11-02T10:00:00Z
+boot: ""
+ticks: 0
+program: /TMPDIR/go-build1/b001/e2e.test -test.paniconexit0 -test.timeout=10m0s -test.count=1 -test.run=^$

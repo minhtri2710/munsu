@@ -26,9 +26,9 @@ set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 ST=$HOME/.paseo
-MODE=unit
+MODE=unit EX=LINUX
 if [ "${1:-}" = --sweep ]; then
-  SHA='' S7=sweep MODE=sweep
+  SHA='' S7=sweep MODE=sweep EX=SWEEP
 else
   SHA=$(git -C "$M" rev-parse --verify "${1:-}^{commit}") || exit 2
   S7=$(printf %.7s "$SHA")
@@ -70,6 +70,8 @@ while (1) {
 PL
 )
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG"; }
+# quit writes the run's EXIT line and exits rc $1: every exit after the start line has that line.
+quit() { say "$EX EXIT=$1"; exit "$1"; }
 # R runs one sh command line on beos-max (its login shell is fish, so wrap in /bin/sh -c);
 # fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
 R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
@@ -77,12 +79,12 @@ ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
 say "host beos-max, colima profile ci"
-R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the merge waits"; say "LINUX EXIT=4"; exit 4; }
+R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the merge waits"; quit 4; }
 LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; exit 3; }; sleep 1; done; }
+lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; }
 unlock() { rmdir "$MX"; }
 # prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)
 # and jay-garden (tools/remote/beos-max.sh), which write and prune the same dir; it moves to a
@@ -113,8 +115,7 @@ if [ -z "$SHA" ]; then
     fi
   fi
   unlock
-  say "SWEEP EXIT=0"
-  exit 0
+  quit 0
 fi
 SLOT=
 # held: the slot's recorded group still has a live member. Its leader is the recorded process
@@ -137,7 +138,7 @@ while :; do
   unlock
   [ -n "$SLOT" ] && break
   [ $n -eq 0 ] && say "both munsu-linux slots held; waiting"
-  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: no slot free after 30m"; say "LINUX EXIT=3"; exit 3; }; sleep 30
+  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: no slot free after 30m"; quit 3; }; sleep 30
 done
 say "slot $SLOT of 2"
 # Only this run removes its own live slot, so freeing it needs no mutex.
@@ -151,14 +152,14 @@ while :; do
     unlock; break
   elif mkdir "$LK" 2>/dev/null; then
     printf '%s\n' "$SHARED" > "$LK/owner"; mkdir "$LK/holders"; : > "$LK/holders/$$"
-    [ "$(ci)" = Stopped ] || { say "ABORT: ci on beos-max is '$(ci)' with no lock holder"; rm -r "$LK"; unlock; exit 3; }
+    [ "$(ci)" = Stopped ] || { say "ABORT: ci on beos-max is '$(ci)' with no lock holder"; rm -r "$LK"; unlock; quit 3; }
     say "colima start ci"
-    R 'colima start -p ci --activate=false' >>"$LOG" || { say "ABORT: colima start failed"; R 'colima stop -p ci' >>"$LOG"; rm -r "$LK"; unlock; exit 3; }
+    R 'colima start -p ci --activate=false' >>"$LOG" || { say "ABORT: colima start failed"; R 'colima stop -p ci' >>"$LOG"; rm -r "$LK"; unlock; quit 3; }
     unlock; break
   fi
   unlock
   [ $n -eq 0 ] && say "lock held by: $(cat "$LK/owner" 2>/dev/null); waiting"
-  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: lock still held after 30m"; exit 3; }; sleep 30
+  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: lock still held after 30m"; quit 3; }; sleep 30
 done
 # release drops this run's holder; under a foreign owner (a "stuck: ..." note) it touches nothing else.
 release() {
@@ -172,7 +173,7 @@ release() {
   fi
   unlock
 }
-[ "$(ci)" = Running ] || { say "ABORT: ci is '$(ci)' after start"; release; exit 3; }
+[ "$(ci)" = Running ] || { say "ABORT: ci is '$(ci)' after start"; release; quit 3; }
 lock; orphans; unlock
 P=
 # An interrupt removes this run's container on beos-max and confirms it is gone before the lock is
@@ -192,8 +193,7 @@ interrupted() {
     say "STUCK: could not confirm $NAME gone; lock kept"
   fi
   say "load at end (1 5 15 min): $(load)"
-  say "LINUX EXIT=143"
-  exit 143
+  quit 143
 }
 trap interrupted TERM INT HUP
 R "$D image inspect $IMG >/dev/null 2>&1" || R "printf \"FROM golang:1.27.2-bookworm\\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\\nUSER runner\\n\" | $D build -q -t $IMG -" >>"$LOG"

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -303,12 +304,16 @@ func TestSnapSweep(t *testing.T) {
 	}
 }
 
-// TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME with stub tmux and herdr in
+// TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME with stub tmux, herdr and go in
 // ~/munsu-lanes/bin, against run dirs ~/munsu-lanes/r/<id> and temp dirs <DARWIN_USER_TEMP_DIR>m.<n>
 // this test makes, with the real /bin/ps on processes it starts. A run whose wrapper is gone is torn
 // down and removed; a live perl wrapper is ended first; a pid with the wrapper's start time that is
 // not perl stops the sweep (exit 3). remove() takes only real dirs of a valid id, and teardown ends
-// only the servers of an e2e root whose owner record names a test binary under the run's TMPDIR.
+// the servers of an e2e root, and runs the e2e suite's sweep, only when the root's owner record
+// (the e2e suite's own format, scripts/testdata/e2e-owner.yaml) names a test binary under the run's
+// TMPDIR. n is 41 and this process's pid in 8 digits, past any lane run's m.<pid> (macOS pids end
+// at 99999); the sweep acts on every m.*, so the test holds a lock while it runs, and under it an
+// m.41xxxxxxxx is a killed test's and removed, while any other m.* is a lane run's and skips it.
 func TestDarwinWrap(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin-wrap.pl needs getconf DARWIN_USER_TEMP_DIR")
@@ -318,11 +323,32 @@ func TestDarwinWrap(t *testing.T) {
 		t.Fatal(err)
 	}
 	ut := strings.TrimSpace(string(o))
-	if m, _ := filepath.Glob(ut + "m.*"); len(m) > 0 {
-		t.Skipf("%s holds lane temp dirs %v, which a sweep would act on", ut, m)
+	lock, err := os.OpenFile(ut+"munsu-darwin-wrap-test.lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		t.Cleanup(func() { lock.Close() })
+		err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX)
 	}
-	const n = "4100001"
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := filepath.Glob(ut + "m.*")
+	for _, d := range m {
+		if k, err := strconv.Atoi(strings.TrimPrefix(d, ut+"m.")); err != nil || k < 4100000000 || k > 4199999999 {
+			t.Skipf("%s holds lane temp dirs %v, which a sweep would act on", ut, m)
+		}
+	}
+	for _, d := range m {
+		t.Logf("removing %s, left by a killed TestDarwinWrap", d)
+		if err := os.RemoveAll(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n := strconv.Itoa(4100000000 + os.Getpid())
 	id := "abcdef1-" + n
+	golden, err := os.ReadFile(filepath.Join("testdata", "e2e-owner.yaml"))
+	if err != nil || !strings.Contains(string(golden), "\nprogram: /TMPDIR/") {
+		t.Fatalf("testdata/e2e-owner.yaml lacks a program line under /TMPDIR/: %v", err)
+	}
 	lstart := func(pid int) string {
 		out, err := exec.Command("/bin/ps", "-o", "lstart=", "-p", strconv.Itoa(pid)).Output()
 		if err != nil {
@@ -357,6 +383,7 @@ func TestDarwinWrap(t *testing.T) {
 			put(t, map[string]string{
 				filepath.Join(L, "bin", "tmux"):  "#!/bin/sh\necho \"tmux $*\" >> \"$HOME/calls\"\n",
 				filepath.Join(L, "bin", "herdr"): "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$HOME/calls\"\n",
+				filepath.Join(L, "bin", "go"):    "#!/bin/sh\necho \"go $*\" >> '" + filepath.Join(home, "calls") + "'\n",
 			})
 			var w, ws string
 			var done chan struct{}
@@ -394,7 +421,7 @@ func TestDarwinWrap(t *testing.T) {
 			if r.tmp != "" {
 				runner := id
 				if r.tmp == "other" {
-					runner = "abcdef1-4100002"
+					runner = "abcdef1-4100000000"
 				}
 				files[filepath.Join(tmpReal, ".runner")] = w + "\t" + ws + "\t" + runner + "\n"
 			}
@@ -412,19 +439,12 @@ func TestDarwinWrap(t *testing.T) {
 			var socks []string
 			if r.root != "" {
 				before, _ := filepath.Glob("/tmp/munsu-e2e.*")
-				put(t, map[string]string{filepath.Join(runReal, "e2e-before"): strings.Join(append(before, ""), "\n")})
+				put(t, map[string]string{filepath.Join(runReal, "e2e-before"): strings.Join(append(before, ""), "\n"), filepath.Join(runReal, "src", "e2e", "x_test.go"): ""})
 				root, err := os.MkdirTemp("/tmp", "munsu-e2e.")
 				if err != nil {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { os.RemoveAll(root) })
-				prog := tmp + "/go-build1/b001/e2e.test"
-				if r.root == "other" {
-					prog = "/tmp/elsewhere/go-build1/b001/e2e.test"
-				}
-				// No format line: the e2e suite, which may sweep /tmp/munsu-e2e.* at the same time,
-				// leaves a root with an incomplete owner record alone.
-				put(t, map[string]string{filepath.Join(root, "owner"): "pid: 1\nprogram: " + prog + " -test.v=true\n"})
 				for _, s := range []string{"a/tmux/lead", "a/h/.config/herdr/herdr.sock"} {
 					p := filepath.Join(root, s)
 					if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -437,6 +457,13 @@ func TestDarwinWrap(t *testing.T) {
 					t.Cleanup(func() { ln.Close() })
 					socks = append(socks, p)
 				}
+				// The owner, gone, comes after dir a, which has none: the e2e suite, which may sweep
+				// /tmp/munsu-e2e.* at the same time, leaves a root it cannot end whole alone.
+				prog := tmp
+				if r.root == "other" {
+					prog = "/tmp/elsewhere"
+				}
+				put(t, map[string]string{filepath.Join(root, "owner"): strings.Replace(string(golden), "/TMPDIR", prog, 1)})
 			}
 			c := exec.Command("/usr/bin/perl", "lanes/darwin-wrap.pl", "sweep")
 			c.Env = append(os.Environ(), "HOME="+home)
@@ -469,7 +496,7 @@ func TestDarwinWrap(t *testing.T) {
 				}
 			}
 			calls, _ := os.ReadFile(filepath.Join(home, "calls"))
-			for _, s := range socks {
+			for _, s := range append(socks, "go test -count=1 -run ^$ ./e2e/") {
 				if got := strings.Contains(string(calls), s); got != (r.root == "run") {
 					t.Errorf("calls %q name %s: %v, want %v", calls, s, got, !got)
 				}
@@ -484,8 +511,8 @@ func TestDarwinWrap(t *testing.T) {
 // from $HOME/ps.tab ("pid field= value" lines), else the real ps. A sweep row (run "") runs
 // `linux.sh --sweep` with ci up and one colima-ci holder or one container; a chain row runs
 // linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and
-// checks the log keeps the first run before the second's start line. tokens are in the log after
-// its last start line.
+// checks the log keeps the first run before the second's start line; run 3 starts the second with
+// ci up and no lock holder, so it ABORTs. tokens are in the log after its last start line.
 func TestLinux(t *testing.T) {
 	ps, err := exec.LookPath("ps")
 	if err != nil {
@@ -507,6 +534,7 @@ func TestLinux(t *testing.T) {
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
 		{"rerun of a green sha fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
 		{"rerun of a green sha passes", "", "", "", "", "0", 0, []string{"LINUX EXIT=0"}, "LINUX EXIT=1"},
+		{"rerun of a green sha aborts", "", "", "", "", "3", 1, []string{"ABORT: ci on beos-max", "LINUX EXIT=3"}, "LINUX EXIT=0"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			zsh, err := exec.LookPath("zsh")
@@ -569,6 +597,9 @@ esac
 				c.Env = env
 				if out, err := c.CombinedOutput(); exitCode(t, err) != 0 {
 					t.Fatalf("first run: %v %s", err, out)
+				}
+				if r.run == "3" {
+					put(t, map[string]string{filepath.Join(home, "ci.up"): ""})
 				}
 				c = exec.Command(zsh, "-f", filepath.Join(lanes, "chain.sh"), repo, sha, "t", "linux")
 				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")

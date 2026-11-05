@@ -47,7 +47,22 @@ func TestHostVerdict(t *testing.T) {
 // recorded, with the rest of the seat's process group, and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
 // is unreadable, in another format or missing a field proves nothing, so all of it stays. A
 // recorded pid that now belongs to another process, by start time or program, is not killed.
+// record writes, byte for byte, the owner record scripts/testdata/e2e-owner.yaml that
+// TestDarwinWrap gives darwin-wrap.pl, which reads its program line.
 func TestEndProvesOwnership(t *testing.T) {
+	{
+		golden := filepath.Join("..", "scripts", "testdata", "e2e-owner.yaml")
+		id, err := readIdent(golden)
+		p := filepath.Join(t.TempDir(), "owner")
+		if err == nil {
+			probe = func(int) (pane.Ident, error) { return id, nil }
+			err = record(p, id.PID)
+			probe = pane.Probe
+		}
+		if err != nil || read(p) != read(golden) {
+			t.Fatalf("record wrote %q, want %s %q: %v", read(p), golden, read(golden), err)
+		}
+	}
 	sleep := func(attr *syscall.SysProcAttr) (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
 		c.SysProcAttr = attr
