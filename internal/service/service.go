@@ -21,8 +21,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/task"
 )
 
 const (
@@ -120,13 +121,13 @@ func Label(uid int, root string) string {
 	return "munsu.watch." + hex.EncodeToString(sum[:8])
 }
 
-// unit is e's home's registration: munsu's absolute path and watch, and only HOME, PATH, the
+// unit is h's registration: munsu's absolute path and watch, and only HOME, PATH, the
 // locale, HERDR_SOCKET_PATH and REX_SERVER when set and the service's name.
-func (s *Service) unit(e task.Env) (unit, error) {
-	if err := os.MkdirAll(e.Home.Root, 0o700); err != nil {
+func (s *Service) unit(h store.Home, environ []string) (unit, error) {
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return unit{}, err
 	}
-	root, err := filepath.EvalSymlinks(e.Home.Root)
+	root, err := filepath.EvalSymlinks(h.Root)
 	if err != nil {
 		return unit{}, err
 	}
@@ -138,10 +139,10 @@ func (s *Service) unit(e task.Env) (unit, error) {
 		return unit{}, err
 	}
 	u := unit{Label: Label(s.uid, root), Root: root, Argv: []string{exe, "watch"}}
-	for _, kv := range e.Environ {
+	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
 		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" || k == "REX_SERVER" {
-			v, _ = store.LookupEnv(e.Environ, k)
+			v, _ = store.LookupEnv(environ, k)
 			u.Env = append(u.Env, [2]string{k, v})
 		}
 	}
@@ -225,9 +226,9 @@ func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
 	return ds, drops
 }
 
-// Registration is the path of e's home's registration file.
-func (s *Service) Registration(e task.Env) (string, error) {
-	u, err := s.unit(e)
+// Registration is the path of h's registration file.
+func (s *Service) Registration(h store.Home, environ []string) (string, error) {
+	u, err := s.unit(h, environ)
 	if err != nil {
 		return "", err
 	}
@@ -245,11 +246,11 @@ type Installed struct {
 	Differs []Diff `json:"differs,omitempty"`
 }
 
-// Install writes e's home's registration when it differs, loads it, reloading a changed one once
+// Install writes h's registration when it differs, loads it, reloading a changed one once
 // the manager has dropped its job, and waits for the service's watcher to be ready, a new one
 // after a reload.
-func (s *Service) Install(e task.Env) (Installed, error) {
-	u, err := s.unit(e)
+func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
+	u, err := s.unit(h, environ)
 	if err != nil {
 		return Installed{}, err
 	}
@@ -273,7 +274,7 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 	}
 	loaded, prev := s.m.loaded(u.Label), 0
 	if loaded && in.Changed {
-		if _, b := task.Readiness(e, s.now()); b.Service == u.Label {
+		if _, b := beat.Readiness(h, pane.Probe, s.now()); b.Service == u.Label {
 			prev = b.Ident.PID
 		}
 		if err := s.unload(u.Label); err != nil {
@@ -286,7 +287,7 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 			return in, err
 		}
 	}
-	b, err := s.ready(e, u.Label, prev)
+	b, err := s.ready(h, u.Label, prev)
 	in.PID = b.Ident.PID
 	return in, err
 }
@@ -301,13 +302,13 @@ type Restarted struct {
 // Restart stops the service's watcher, kills it through a killer when it has not exited within
 // 65s, and starts the next; a registration the manager has not loaded is loaded as it is. The
 // next watcher must be ready within 30s.
-func (s *Service) Restart(e task.Env) (Restarted, error) {
-	u, err := s.unit(e)
+func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
+	u, err := s.unit(h, environ)
 	if err != nil {
 		return Restarted{}, err
 	}
 	r := Restarted{Service: u.Label}
-	_, b := task.Readiness(e, s.now())
+	_, b := beat.Readiness(h, pane.Probe, s.now())
 	if b.Service == u.Label {
 		r.PreviousPID = b.Ident.PID
 	}
@@ -315,10 +316,10 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 		if err := s.m.load(u.Label, s.m.path(u.Label)); err != nil {
 			return r, err
 		}
-	} else if err := s.stopStart(e, u.Label, r.PreviousPID); err != nil {
+	} else if err := s.stopStart(h, u.Label, r.PreviousPID); err != nil {
 		return r, err
 	}
-	b, err = s.ready(e, u.Label, r.PreviousPID)
+	b, err = s.ready(h, u.Label, r.PreviousPID)
 	r.PID = b.Ident.PID
 	return r, err
 }
@@ -326,8 +327,8 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 // stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
 // within 65s, and starts the next. A stop that fails with no watcher running, as launchd's kill
 // of a crash-looping job with no process does, still starts the next.
-func (s *Service) stopStart(e task.Env, label string, old int) error {
-	gone := func() bool { return s.gone(e, label, old) }
+func (s *Service) stopStart(h store.Home, label string, old int) error {
+	gone := func() bool { return s.gone(h, label, old) }
 	if err := s.m.stop(label); err != nil && !gone() {
 		return err
 	}
@@ -353,8 +354,8 @@ type Uninstalled struct {
 
 // Uninstall unloads the service, waits for the manager to drop its job and its watcher to exit,
 // and removes its registration. It touches nothing in the home: no task, pane, queue or config.
-func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
-	u, err := s.unit(e)
+func (s *Service) Uninstall(h store.Home, environ []string) (Uninstalled, error) {
+	u, err := s.unit(h, environ)
 	if err != nil {
 		return Uninstalled{}, err
 	}
@@ -364,7 +365,7 @@ func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
 			return out, err
 		}
 	}
-	if err := s.wait(exitWait, func() bool { return s.gone(e, u.Label, 0) }); err != nil {
+	if err := s.wait(exitWait, func() bool { return s.gone(h, u.Label, 0) }); err != nil {
 		return out, fmt.Errorf("the watcher of service %s did not exit within %s; see munsu service status", u.Label, exitWait)
 	}
 	err = os.Remove(out.Registration)
@@ -403,10 +404,10 @@ type Status struct {
 	Next          string `json:"next,omitempty"`
 }
 
-// Status reads e's home's service: its registration, whether the manager has it loaded and its
+// Status reads h's service: its registration, whether the manager has it loaded and its
 // watcher's readiness. It changes nothing.
-func (s *Service) Status(e task.Env) (Status, error) {
-	u, err := s.unit(e)
+func (s *Service) Status(h store.Home, environ []string) (Status, error) {
+	u, err := s.unit(h, environ)
 	if err != nil {
 		return Status{}, err
 	}
@@ -421,40 +422,40 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.Differs, drops = s.differ(data, u)
 	}
 	st.Loaded = st.Registered && s.m.loaded(u.Label)
-	w, b := task.Readiness(e, s.now())
+	w, b := beat.Readiness(h, pane.Probe, s.now())
 	st.Watcher = w
-	if w == task.WatcherStarting || w == task.WatcherReady || w == task.WatcherStale {
+	if w == beat.WatcherStarting || w == beat.WatcherReady || w == beat.WatcherStale {
 		st.PID, st.Beat = b.Ident.PID, b.Time.UTC()
 	}
 	switch {
 	case !st.Registered:
 	case !st.Loaded:
 		st.State = "registered"
-	case b.Service != u.Label || w == task.WatcherStopped || w == task.WatcherUnknown:
+	case b.Service != u.Label || w == beat.WatcherStopped || w == beat.WatcherUnknown:
 		st.State = "failed"
-	case w == task.WatcherStarting:
+	case w == beat.WatcherStarting:
 		st.State = "running"
 	default:
 		st.State = w
 	}
-	if st.State == "running" || st.State == task.WatcherReady || st.State == task.WatcherStale {
-		x, err := task.ExeOf(u.Argv[0])
+	if st.State == "running" || st.State == beat.WatcherReady || st.State == beat.WatcherStale {
+		x, err := beat.ExeOf(u.Argv[0])
 		st.RestartNeeded = err != nil || x != b.Exe
 	}
 	switch {
-	case w != task.WatcherReady:
+	case w != beat.WatcherReady:
 		// A registration that differs by more than dropped servers may be what keeps the watcher
 		// down, and restart loads it as it is, so install is named for a watcher that is not stale.
-		if w != task.WatcherStale && len(st.Differs) > 0 && !drops {
+		if w != beat.WatcherStale && len(st.Differs) > 0 && !drops {
 			st.Next = installCmd
 		} else {
-			st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
+			st.Next = beat.ServiceStep(w, b.Ident.PID, st.Registered)
 		}
 		if len(st.Differs) > 0 {
 			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
 	case st.State == "unregistered":
-		st.Next = task.InstallStep
+		st.Next = beat.InstallStep
 	case st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = installCmd
 		if drops {
@@ -483,12 +484,12 @@ func (s *Service) unload(label string) error {
 }
 
 // ready waits for the service's ready watcher, one other than pid old when old is not 0.
-func (s *Service) ready(e task.Env, label string, old int) (task.Beat, error) {
+func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) {
 	var w string
-	var b task.Beat
+	var b beat.Beat
 	err := s.wait(readyWait, func() bool {
-		w, b = task.Readiness(e, s.now())
-		return w == task.WatcherReady && b.Service == label && (old == 0 || b.Ident.PID != old)
+		w, b = beat.Readiness(h, pane.Probe, s.now())
+		return w == beat.WatcherReady && b.Service == label && (old == 0 || b.Ident.PID != old)
 	})
 	if err == nil {
 		return b, nil
@@ -496,17 +497,17 @@ func (s *Service) ready(e task.Env, label string, old int) (task.Beat, error) {
 	if old != 0 && b.Service == label && b.Ident.PID == old {
 		return b, fmt.Errorf("no new watcher of service %s was ready within %s: pid %d, the one before, still runs; see munsu service status", label, readyWait, old)
 	}
-	if b.Service != label && w != task.WatcherStopped && w != task.WatcherUnknown {
-		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, e.Home.Path("watch.lock"))
+	if b.Service != label && w != beat.WatcherStopped && w != beat.WatcherUnknown {
+		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, h.Path("watch.lock"))
 	}
 	return b, fmt.Errorf("the watcher of service %s was not ready within %s (it is %s); see munsu service status", label, readyWait, w)
 }
 
 // gone is whether no watcher of the service runs, or only one other than pid old when old is
 // not 0.
-func (s *Service) gone(e task.Env, label string, old int) bool {
-	w, b := task.Readiness(e, s.now())
-	return w == task.WatcherStopped || b.Service != label || old != 0 && b.Ident.PID != old
+func (s *Service) gone(h store.Home, label string, old int) bool {
+	w, b := beat.Readiness(h, pane.Probe, s.now())
+	return w == beat.WatcherStopped || b.Service != label || old != 0 && b.Ident.PID != old
 }
 
 // wait polls ok until it holds or d passes.

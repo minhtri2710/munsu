@@ -226,6 +226,16 @@ func (l *Lock) Unlock() {
 	l.fds = nil
 }
 
+// Held probes, without blocking, for a flock another holder has on path, opened with flag.
+func Held(path string, flag int) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|flag, 0)
+	if err != nil {
+		return false
+	}
+	defer Unflock(f)
+	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+}
+
 // Unflock drops f's flock, then closes f. A close alone leaves the flock held while a child
 // forked meanwhile still has f open before its exec.
 func Unflock(f *os.File) {

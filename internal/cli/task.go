@@ -20,6 +20,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -321,23 +322,23 @@ func (a *app) request(req any) error {
 // ready refuses a lead call that would open a seat's pane while the home's watcher is not
 // ready.
 func (a *app) ready() error {
-	if w, b := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
+	if w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now()); w != beat.WatcherReady {
 		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w, b)))
 	}
 	return nil
 }
 
-// serviceStep is task.ServiceStep for a watcher in state w, beat b, and this home's registration.
-func (a *app) serviceStep(w string, b task.Beat) string {
-	return task.ServiceStep(w, b.Ident.PID, a.registered())
+// serviceStep is beat.ServiceStep for a watcher in state w, beat b, and this home's registration.
+func (a *app) serviceStep(w string, b beat.Beat) string {
+	return beat.ServiceStep(w, b.Ident.PID, a.registered())
 }
 
 // queued warns, as what waits, when the home's watcher is not ready, so what a command queued
 // waits for it: the lead with the service step that makes it ready, a seat, which can run none,
 // with what follows.
 func (a *app) queued(what string) {
-	w, b := task.Readiness(a.e, time.Now())
-	if w == task.WatcherReady {
+	w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now())
+	if w == beat.WatcherReady {
 		return
 	}
 	step := "it moves once a watcher runs"
@@ -357,7 +358,7 @@ func (a *app) registered() bool {
 	s, err := a.svc()
 	var reg string
 	if err == nil {
-		reg, err = s.Registration(a.e)
+		reg, err = s.Registration(a.e.Home, a.e.Environ)
 	}
 	if err != nil {
 		return false
@@ -366,7 +367,7 @@ func (a *app) registered() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// stepClause names a step of task.ServiceStep as a clause.
+// stepClause names a step of beat.ServiceStep as a clause.
 func stepClause(step string) string {
 	if rest, ok := strings.CutPrefix(step, "munsu service "); ok {
 		verb, _, _ := strings.Cut(rest, ",")

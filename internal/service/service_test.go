@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -115,9 +116,9 @@ func (w *watcher) up(id pane.Ident) func() {
 			err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 		}
 		now := w.now()
-		b := task.Beat{Ident: id, Service: w.label, Ready: now, Time: now}
+		b := beat.Beat{Ident: id, Service: w.label, Ready: now, Time: now}
 		if err == nil {
-			b.Exe, err = task.ExeOf(w.exe)
+			b.Exe, err = beat.ExeOf(w.exe)
 		}
 		if err == nil {
 			err = store.WriteYAML(w.e.Home.Path("watch.beat"), b)
@@ -162,7 +163,7 @@ func TestIdentity(t *testing.T) {
 	}
 	other := home(t)
 	label := func(uid int, e task.Env) string {
-		u, err := New("darwin", t.TempDir(), uid, nil).unit(e)
+		u, err := New("darwin", t.TempDir(), uid, nil).unit(e.Home, e.Environ)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -193,7 +194,7 @@ func TestRender(t *testing.T) {
 	odd := filepath.Join(filepath.Dir(e.Home.Root), "a b%c$d\"e\\f\ng", ".munsu")
 	for _, goos := range []string{"darwin", "linux"} {
 		s := New(goos, t.TempDir(), uid, nil)
-		u, err := s.unit(e)
+		u, err := s.unit(e.Home, e.Environ)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -395,7 +396,7 @@ func TestLifecycle(t *testing.T) {
 			}
 			put("v1", at, false)
 			s.exe = func() (string, error) { return bin, nil }
-			u, err := s.unit(e)
+			u, err := s.unit(e.Home, e.Environ)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -429,9 +430,9 @@ func TestLifecycle(t *testing.T) {
 			w := &watcher{t: t, e: e, label: L, exe: bin, now: s.now}
 			// restarted records bin as a watcher that started from it now does.
 			restarted := func() {
-				b, err := task.ReadBeat(e.Home)
+				b, err := beat.ReadBeat(e.Home)
 				if err == nil {
-					b.Exe, err = task.ExeOf(bin)
+					b.Exe, err = beat.ExeOf(bin)
 				}
 				if err == nil {
 					err = store.WriteYAML(e.Home.Path("watch.beat"), b)
@@ -442,7 +443,7 @@ func TestLifecycle(t *testing.T) {
 			}
 			status := func(need bool) func() (any, error) {
 				return func() (any, error) {
-					st, err := s.Status(e)
+					st, err := s.Status(e.Home, e.Environ)
 					if err == nil && st.RestartNeeded != need {
 						err = fmt.Errorf("restart needed %v, want %v", st.RestartNeeded, need)
 					}
@@ -479,15 +480,18 @@ func TestLifecycle(t *testing.T) {
 				want     []string
 				pid, was int
 			}{
-				{"install", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
-				{"install unchanged", nil, func() (any, error) { return s.Install(e) }, first, loaded, first.PID, 0},
-				{"install after PATH moved", func() { m.linger = 2 }, func() (any, error) { e.Environ = set("PATH=/usr/bin")(e.Environ); return s.Install(e) }, self, reload, self.PID, 0},
-				{"install after REX_SERVER changed", func() { m.linger = 2 }, func() (any, error) { e.Environ = set("REX_SERVER=" + rex2)(e.Environ); return s.Install(e) }, first, reload, first.PID, 0},
-				{"install after REX_SERVER dropped", func() { m.linger = 2 }, func() (any, error) { e.Environ = del("REX_SERVER")(e.Environ); return s.Install(e) }, self, reload, self.PID, 0},
-				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
+				{"install", nil, func() (any, error) { return s.Install(e.Home, e.Environ) }, first, fresh, first.PID, 0},
+				{"install unchanged", nil, func() (any, error) { return s.Install(e.Home, e.Environ) }, first, loaded, first.PID, 0},
+				{"install after PATH moved", func() { m.linger = 2 }, func() (any, error) { e.Environ = set("PATH=/usr/bin")(e.Environ); return s.Install(e.Home, e.Environ) }, self, reload, self.PID, 0},
+				{"install after REX_SERVER changed", func() { m.linger = 2 }, func() (any, error) {
+					e.Environ = set("REX_SERVER=" + rex2)(e.Environ)
+					return s.Install(e.Home, e.Environ)
+				}, first, reload, first.PID, 0},
+				{"install after REX_SERVER dropped", func() { m.linger = 2 }, func() (any, error) { e.Environ = del("REX_SERVER")(e.Environ); return s.Install(e.Home, e.Environ) }, self, reload, self.PID, 0},
+				{"restart", nil, func() (any, error) { return s.Restart(e.Home, e.Environ) }, first,
 					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					first.PID, self.PID},
-				{"restart a watcher that ignores SIGTERM", func() { m.ignore = []string{"launchctl kill SIGTERM"} }, func() (any, error) { return s.Restart(e) }, self,
+				{"restart a watcher that ignores SIGTERM", func() { m.ignore = []string{"launchctl kill SIGTERM"} }, func() (any, error) { return s.Restart(e.Home, e.Environ) }, self,
 					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
 						[]string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					self.PID, first.PID},
@@ -497,15 +501,15 @@ func TestLifecycle(t *testing.T) {
 				{"status after its mtime moved", func() { restarted(); put("v1.1", at.Add(time.Nanosecond), false) }, status(true), self, loaded, self.PID, 0},
 				{"status on a binary whose mtime is after its watcher's start", func() { put("v1.1", self.Start.Add(2*time.Second), false); restarted() }, status(false), self, loaded, self.PID, 0},
 				{"restart a watcher its stop leaves", func() { m.ignore = []string{"launchctl kill", "systemctl --user stop"} }, func() (any, error) {
-					if _, err := s.Restart(e); err == nil || !strings.Contains(err.Error(), "did not exit") || !strings.Contains(err.Error(), "munsu service status") {
+					if _, err := s.Restart(e.Home, e.Environ); err == nil || !strings.Contains(err.Error(), "did not exit") || !strings.Contains(err.Error(), "munsu service status") {
 						return nil, fmt.Errorf("restart: %v", err)
 					}
 					return nil, nil
 				}, self, append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N})...), 0, 0},
-				{"restart a loaded job whose watcher is down and whose stop fails", func() { w.down(); m.fail = pick([]string{"launchctl kill"}, []string{"systemctl --user stop"})[0] }, func() (any, error) { return s.Restart(e) }, first,
+				{"restart a loaded job whose watcher is down and whose stop fails", func() { w.down(); m.fail = pick([]string{"launchctl kill"}, []string{"systemctl --user stop"})[0] }, func() (any, error) { return s.Restart(e.Home, e.Environ) }, first,
 					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					first.PID, self.PID},
-				{"restart a registration the manager has not loaded", func() { m.fail, m.loaded = "", false; w.down() }, func() (any, error) { return s.Restart(e) }, self,
+				{"restart a registration the manager has not loaded", func() { m.fail, m.loaded = "", false; w.down() }, func() (any, error) { return s.Restart(e.Home, e.Environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
 					self.PID, first.PID},
@@ -517,17 +521,17 @@ func TestLifecycle(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-				}, func() (any, error) { return s.Uninstall(e) }, self,
+				}, func() (any, error) { return s.Uninstall(e.Home, e.Environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L},
 						[]string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
-				{"install again", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
-				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(e) }, self,
+				{"install again", nil, func() (any, error) { return s.Install(e.Home, e.Environ) }, first, fresh, first.PID, 0},
+				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(e.Home, e.Environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 				{"uninstall a file that never loaded", func() {
 					if err := os.WriteFile(P, nil, 0o600); err != nil {
 						t.Fatal(err)
 					}
-				}, func() (any, error) { return s.Uninstall(e) }, self,
+				}, func() (any, error) { return s.Uninstall(e.Home, e.Environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 			} {
 				if step.before != nil {
@@ -574,7 +578,7 @@ func TestLifecycle(t *testing.T) {
 			t.Cleanup(fg.down)
 			// reg writes the registration file: what install would write now, or data.
 			reg := func(data []byte) {
-				u, err := s.unit(e)
+				u, err := s.unit(e.Home, e.Environ)
 				if data == nil && err == nil {
 					data = s.m.render(u)
 				}
@@ -592,19 +596,19 @@ func TestLifecycle(t *testing.T) {
 			}{
 				{"after uninstall", nil, "unregistered", "stopped", unregistered},
 				{"a foreground watcher after uninstall", fg.up(self), "unregistered", "ready", unregistered},
-				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", self.PID, unregistered)},
+				{"a stale foreground watcher", func() { clock = clock.Add(beat.StaleAfter + time.Second) }, "unregistered", "stale", fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", self.PID, unregistered)},
 				{"a stale watcher beside an unloaded registration", func() { reg(nil) }, "registered", "stale", "munsu service restart"},
 				{"the service's stale watcher", func() {
 					reg(nil)
 					m.loaded, fg.label = true, L
 					fg.down()
 					fg.up(self)()
-					clock = clock.Add(task.StaleAfter + time.Second)
+					clock = clock.Add(beat.StaleAfter + time.Second)
 				}, "stale", "stale", "munsu service restart"},
 				{"the service's stale watcher beside a changed registration", func() { reg([]byte("old")) }, "stale", "stale", "munsu service restart; the registration differs: registration"},
 				{"the service's starting watcher", func() {
 					reg(nil)
-					b, err := task.ReadBeat(e.Home)
+					b, err := beat.ReadBeat(e.Home)
 					b.Ready, b.Time = time.Time{}, clock
 					if err == nil {
 						err = store.WriteYAML(e.Home.Path("watch.beat"), b)
@@ -615,7 +619,7 @@ func TestLifecycle(t *testing.T) {
 				}, "running", "starting", "munsu service restart"},
 				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service restart"},
 				{"a stopped watcher beside a registration with another munsu path", func() {
-					u, err := s.unit(e)
+					u, err := s.unit(e.Home, e.Environ)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -626,7 +630,7 @@ func TestLifecycle(t *testing.T) {
 				if c.before != nil {
 					c.before()
 				}
-				st, err := s.Status(e)
+				st, err := s.Status(e.Home, e.Environ)
 				running := c.watcher != "stopped"
 				if err != nil || st.State != c.state || st.Watcher != c.watcher || st.Next != c.next || (st.PID == self.PID) != running || running && st.Beat.Location() != time.UTC {
 					t.Errorf("%s: %+v %v", c.name, st, err)
@@ -672,7 +676,7 @@ func TestLifecycle(t *testing.T) {
 				if c.caller != nil {
 					ce.Environ = c.caller(base)
 				}
-				ru, err := s.unit(re)
+				ru, err := s.unit(re.Home, re.Environ)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -692,7 +696,7 @@ func TestLifecycle(t *testing.T) {
 					fg.up(self)()
 					state = "ready"
 				}
-				st, err := s.Status(ce)
+				st, err := s.Status(ce.Home, ce.Environ)
 				bare := st.Next == install || strings.HasPrefix(st.Next, install+";")
 				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) || c.stopped && !c.install && !strings.HasPrefix(st.Next, "munsu service restart") {
 					t.Errorf("%s: %+v %v", c.name, st, err)
@@ -745,7 +749,7 @@ func TestRefusals(t *testing.T) {
 				if !tc.watcher {
 					s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 				}
-				u, err := s.unit(e)
+				u, err := s.unit(e.Home, e.Environ)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -769,15 +773,15 @@ func TestRefusals(t *testing.T) {
 					t.Cleanup(func() { cancel(); <-ended })
 				}
 				if tc.restart {
-					_, err = s.Restart(e)
+					_, err = s.Restart(e.Home, e.Environ)
 				} else {
-					_, err = s.Install(e)
+					_, err = s.Install(e.Home, e.Environ)
 				}
 				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
 					t.Fatalf("err %v, want %q", err, tc.want)
 				}
 				if tc.want == "" {
-					if w, b := task.Readiness(e, time.Now()); w != task.WatcherReady || b.Service != u.Label {
+					if w, b := beat.Readiness(e.Home, pane.Probe, time.Now()); w != beat.WatcherReady || b.Service != u.Label {
 						t.Errorf("watcher %s for service %q", w, b.Service)
 					}
 				}

@@ -215,7 +215,7 @@ func TestInitProjectFlags(t *testing.T) {
 			// foreground munsu watch, starts them, so the note keeps only the step; both name the
 			// install and a foreground munsu watch; a registered service ends the note.
 			s, _ := r.a.svc()
-			reg, err := s.Registration(r.a.e)
+			reg, err := s.Registration(r.a.e.Home, r.a.e.Environ)
 			if err != nil || !slices.ContainsFunc(out.Notes, func(n string) bool {
 				return strings.Contains(n, "no task can start; install its service with munsu service install, or munsu watch in the foreground")
 			}) {

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -76,8 +77,8 @@ func (a *app) lsCmd() *cobra.Command {
 // read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
-	var beat task.Beat
-	s.Watcher, beat = task.Readiness(a.e, time.Now())
+	var b beat.Beat
+	s.Watcher, b = beat.Readiness(a.e.Home, pane.Probe, time.Now())
 	ts, err := task.List(a.e)
 	if err != nil {
 		return s, err
@@ -156,13 +157,13 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	}
 	switch {
 	case len(liveIDs(s.Tasks)) == 0:
-	case s.Watcher == task.WatcherStopped:
+	case s.Watcher == beat.WatcherStopped:
 		s.WatcherNote = "no watcher runs, so hand-ins and mail wait"
-	case s.Watcher == task.WatcherStale:
-		s.WatcherNote = "the watcher has not beaten for " + dur(task.StaleAfter) + ", so hand-ins and mail wait"
+	case s.Watcher == beat.WatcherStale:
+		s.WatcherNote = "the watcher has not beaten for " + dur(beat.StaleAfter) + ", so hand-ins and mail wait"
 	}
 	if s.WatcherNote != "" {
-		s.WatcherStep = a.serviceStep(s.Watcher, beat)
+		s.WatcherStep = a.serviceStep(s.Watcher, b)
 	}
 	return s, nil
 }

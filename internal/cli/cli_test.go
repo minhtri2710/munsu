@@ -20,6 +20,7 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -193,7 +194,7 @@ func (r *rig) watcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: now, Time: now, Exe: task.Exe{Ino: 1}})
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Ready: now, Time: now, Exe: beat.Exe{Ino: 1}})
 	if r.lock != nil {
 		return
 	}
@@ -326,14 +327,14 @@ const (
 func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
 
 // staleWatcher leaves the fixture's watcher holding watch.lock with a beat older than
-// task.StaleAfter.
+// beat.StaleAfter.
 func staleWatcher(t *testing.T, r *rig) {
 	id, err := pane.Probe(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().Add(-2 * task.StaleAfter)
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
+	at := time.Now().Add(-2 * beat.StaleAfter)
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
 }
 
 // unresolvedService stops the fixture's watcher, with a user manager that cannot be resolved.
@@ -358,7 +359,7 @@ func registeredStopped(t *testing.T, r *rig) {
 
 func register(t *testing.T, r *rig) {
 	s, _ := r.a.svc()
-	reg, err := s.Registration(task.Env{Home: store.Home{Root: filepath.Join(r.home, ".munsu")}, Environ: os.Environ()})
+	reg, err := s.Registration(store.Home{Root: filepath.Join(r.home, ".munsu")}, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -170,10 +171,10 @@ func (a *app) initCmd() *cobra.Command {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			}
 			if !a.registered() {
-				if w, b := task.Readiness(a.e, time.Now()); w == task.WatcherReady {
-					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+task.InstallStep)
+				if w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now()); w == beat.WatcherReady {
+					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+beat.InstallStep)
 				} else {
-					notes = append(notes, "no watcher service runs this home, so no task can start; "+stepClause(task.ServiceStep(w, b.Ident.PID, false)))
+					notes = append(notes, "no watcher service runs this home, so no task can start; "+stepClause(beat.ServiceStep(w, b.Ident.PID, false)))
 				}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)

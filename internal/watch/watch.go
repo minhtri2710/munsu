@@ -22,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -276,11 +277,11 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	// The first beat follows only the self probe and watch.pid, before the config and plugin load
 	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,
 	// read a starting watcher as starting.
-	b := task.Beat{Ident: id, Time: s.now()}
+	b := beat.Beat{Ident: id, Time: s.now()}
 	b.Service, _ = store.LookupEnv(e.Environ, "MUNSU_SERVICE")
 	exe, err := os.Executable()
 	if err == nil {
-		b.Exe, err = task.ExeOf(exe)
+		b.Exe, err = beat.ExeOf(exe)
 	}
 	if err != nil {
 		return Ran, err

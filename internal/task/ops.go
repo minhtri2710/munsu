@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -709,10 +710,10 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		}
 		add("orphan_pane", next+", then close the pane", "a pane is tagged %s, but %s", tag, why)
 	}
-	w, b := Readiness(e, time.Now())
-	watching, live := w != WatcherStopped && w != WatcherStale, map[string]bool{}
+	w, b := beat.Readiness(e.Home, e.Sys.probe, time.Now())
+	watching, live := w != beat.WatcherStopped && w != beat.WatcherStale, map[string]bool{}
 	none := "no watcher runs"
-	if w == WatcherStale {
+	if w == beat.WatcherStale {
 		none = fmt.Sprintf("the watcher (pid %d) last beat at %s", b.Ident.PID, b.Time.UTC().Format(time.RFC3339))
 	}
 	strays, err := Strays(e.Home)
@@ -731,7 +732,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if len(ids) > 1 {
 			which = "tasks " + strings.Join(ids, ", ") + " are"
 		}
-		add("no_watcher", ServiceStep(w, b.Ident.PID, registered), "%s live and %s%s", which, none, waitingOnWatcher(ts))
+		add("no_watcher", beat.ServiceStep(w, b.Ident.PID, registered), "%s live and %s%s", which, none, waitingOnWatcher(ts))
 	}
 	for _, t := range ts {
 		live[t.ID] = true
@@ -876,62 +877,3 @@ func waitingOnWatcher(ts []*Task) string {
 	}
 	return "; waiting for it: " + strings.Join(parts, ", ")
 }
-
-// StaleAfter is how old a ready watcher's last beat may be: three pane polls.
-const StaleAfter = 90 * time.Second
-
-// The states of a home's watcher.
-const (
-	WatcherReady    = "ready"
-	WatcherStarting = "starting"
-	WatcherStale    = "stale"
-	WatcherStopped  = "stopped"
-	WatcherUnknown  = "unknown"
-)
-
-// Readiness judges the home's watcher at now from watch.beat and watch.lock and takes no lock. It
-// is stopped when no beat names a process that the process-identity rule proves while watch.lock is
-// held, unknown when the beat or the process cannot be read, starting before its first pass on a
-// loaded config.yaml, stale when its last beat is older than StaleAfter, else ready.
-func Readiness(e Env, now time.Time) (string, Beat) {
-	b, err := ReadBeat(e.Home)
-	if errors.Is(err, fs.ErrNotExist) {
-		return WatcherStopped, b
-	} else if err != nil {
-		return WatcherUnknown, b
-	}
-	got, err := e.Sys.probe(b.Ident.PID)
-	switch {
-	case errors.Is(err, pane.ErrNoProcess):
-		return WatcherStopped, b
-	case err != nil:
-		return WatcherUnknown, b
-	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program || !held(e.Home.Path("watch.lock"), 0):
-		return WatcherStopped, b
-	case b.Ready.IsZero():
-		return WatcherStarting, b
-	case now.Sub(b.Time) > StaleAfter:
-		return WatcherStale, b
-	}
-	return WatcherReady, b
-}
-
-// ServiceStep is the step for a watcher in state that is not ready: a registered service is
-// restarted, which loads the registration as it is and so keeps the servers it was installed
-// with, where install would write the caller's env over it. A stale watcher with no registration,
-// which install could never replace while it holds watch.lock, is ended by its pid first, by the
-// caller, since munsu signals no watcher, and a stopped process takes a TERM only once
-// continued; any other is installed. With no registration, a foreground munsu watch is named too.
-func ServiceStep(state string, pid int, registered bool) string {
-	if registered {
-		return "munsu service restart"
-	}
-	if state == WatcherStale {
-		return fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", pid, InstallStep)
-	}
-	return InstallStep
-}
-
-// InstallStep is the step for a home with no registration: install installs the service with the
-// real user's manager whatever HOME is, so a foreground munsu watch is named too.
-const InstallStep = "munsu service install, or munsu watch in the foreground where no user manager should run it"

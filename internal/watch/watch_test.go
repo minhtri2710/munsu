@@ -28,6 +28,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -5570,8 +5571,8 @@ func TestRunBeatsFirst(t *testing.T) {
 	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
-	b, err := task.ReadBeat(f.e.Home)
-	for end := time.Now().Add(5 * time.Second); err != nil && len(done) == 0 && time.Now().Before(end); b, err = task.ReadBeat(f.e.Home) {
+	b, err := beat.ReadBeat(f.e.Home)
+	for end := time.Now().Add(5 * time.Second); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// Opening the fifo for writing lets the watcher's read of config.yaml go on. A watcher that
@@ -5584,7 +5585,7 @@ func TestRunBeatsFirst(t *testing.T) {
 	go os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600)
 	select {
 	case rerr := <-done:
-		after, aerr := task.ReadBeat(f.e.Home)
+		after, aerr := beat.ReadBeat(f.e.Home)
 		if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || !after.Ready.Equal(f.clock) || after.Service != "munsu.watch.0123456789abcdef" {
 			t.Fatalf("beat %+v, %v while reading config.yaml; beat %+v, %v after the pass; run %v", b, err, after, aerr, rerr)
 		}
@@ -5860,7 +5861,7 @@ func TestRunStaysUp(t *testing.T) {
 					t.Fatalf("while %s's %s hung, mail was routed after %s and its task flock taken after %s (the call returned after %s), over %s", tc.hung, tc.call, took(routed), took(locked), took(freed), routeBound)
 				}
 			}
-			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
+			if st, _ := beat.Readiness(f.e.Home, pane.Probe, f.clock); st != beat.WatcherStopped {
 				t.Fatalf("watcher %s after Run returned", st)
 			}
 			if _, err := os.Lstat(h.Path("watch.pid")); err == nil {

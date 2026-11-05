@@ -33,7 +33,7 @@ func (a *app) serviceCmd() *cobra.Command {
 	}
 	return group("service", "The home's watcher service",
 		act("install", "Register the watcher with the user manager and wait until it is ready", func(s *service.Service) (any, func(io.Writer), error) {
-			r, err := s.Install(a.e)
+			r, err := s.Install(a.e.Home, a.e.Environ)
 			v := map[string]any{"service": r.Service, "manager": r.Manager, "registration": r.Registration, "pid": r.PID, "state": "ready", "changed": r.Changed}
 			if len(r.Differs) > 0 {
 				v["differs"] = r.Differs
@@ -46,13 +46,13 @@ func (a *app) serviceCmd() *cobra.Command {
 			}, err
 		}),
 		act("restart", "Stop the service's watcher and wait until the next is ready, which can take up to about 3 minutes", func(s *service.Service) (any, func(io.Writer), error) {
-			r, err := s.Restart(a.e)
+			r, err := s.Restart(a.e.Home, a.e.Environ)
 			return map[string]any{"service": r.Service, "pid": r.PID, "previous_pid": r.PreviousPID, "state": "ready"}, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s\n", ui.Good("restarted"), r.Service, ui.Dim(fmt.Sprintf("pid %d, was %d", r.PID, r.PreviousPID)))
 			}, err
 		}),
 		act("uninstall", "Unload the service and remove its registration; tasks, panes and config stay", func(s *service.Service) (any, func(io.Writer), error) {
-			r, err := s.Uninstall(a.e)
+			r, err := s.Uninstall(a.e.Home, a.e.Environ)
 			return r, func(w io.Writer) {
 				head := ui.Good("removed")
 				if !r.Removed {
@@ -66,7 +66,7 @@ func (a *app) serviceCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			st, err := s.Status(a.e)
+			st, err := s.Status(a.e.Home, a.e.Environ)
 			if err != nil {
 				return err
 			}
