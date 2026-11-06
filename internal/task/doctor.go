@@ -97,10 +97,12 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
-			reqs, _ := filepath.Glob(filepath.Join(t.SeatDir("*").Req(), "*"))
-			for _, p := range reqs {
-				if _, err := os.Lstat(Answered(p)); errors.Is(err, os.ErrNotExist) {
-					add("unanswered_request", start, "request %s was consumed and has no result", p)
+			for _, s := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+				reqs, _ := filepath.Glob(filepath.Join(t.SeatDir(s).Req(), "*"))
+				for _, p := range reqs {
+					if _, err := os.Lstat(Answered(p)); errors.Is(err, os.ErrNotExist) {
+						add("unanswered_request", start, "request %s was consumed and has no result", p)
+					}
 				}
 			}
 		}
@@ -182,12 +184,11 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			continue
 		}
 		host, err := e.Host(t.Host)
-		seats, _ := os.ReadDir(SeatsDir(dir))
-		for _, s := range seats {
-			if err == nil && s.Name() != "lead" {
+		for _, s := range SeatNames(dir) {
+			if err == nil {
 				var ident pane.Ident
-				store.ReadYAML(SeatAt(dir, s.Name()).Ident(), 1<<20, &ident)
-				orphan(host, id+"/"+s.Name(), ident, "task "+id+" is stopped")
+				store.ReadYAML(SeatAt(dir, s).Ident(), 1<<20, &ident)
+				orphan(host, id+"/"+s, ident, "task "+id+" is stopped")
 			}
 		}
 	}
@@ -204,17 +205,18 @@ func waitingOnWatcher(ts []*Task) string {
 			m, _ := filepath.Glob(filepath.Join(dir, "*"))
 			return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
 		}
-		every := t.SeatDir("*")
-		dones, _ := filepath.Glob(every.Done())
-		for _, p := range dones {
-			if _, r, _ := t.role(filepath.Base(filepath.Dir(filepath.Dir(p)))); r.Access == "read" {
-				verdicts++
-			} else {
-				handins++
+		for _, s := range append(SeatNames(t.dir), "lead") {
+			d := t.SeatDir(s)
+			if _, err := os.Lstat(d.Done()); err == nil {
+				if _, r, _ := t.role(s); r.Access == "read" {
+					verdicts++
+				} else {
+					handins++
+				}
 			}
+			outbox += count(d.Outbox())
+			reqs += count(d.ReqIn())
 		}
-		outbox += count(every.Outbox()) + count(t.SeatDir("lead").Outbox())
-		reqs += count(every.ReqIn())
 	}
 	var parts []string
 	for _, c := range []struct {

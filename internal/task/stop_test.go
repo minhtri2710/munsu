@@ -143,6 +143,17 @@ func TestStopRefusals(t *testing.T) {
 		k, _ := tk.seat("worker-2")
 		return k
 	}
+	// unplaced gives seats/<name> a seat.yaml and soldier-1's ident, under a tag the host cannot place.
+	unplaced := func(name string) func(f *fixture, w *Seat) StopOpts {
+		return func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			id, _ := tk.ident("soldier-1")
+			os.MkdirAll(string(tk.SeatDir(name)), 0o700)
+			store.WriteYAML(tk.SeatDir(name).SeatYAML(), Seat{Role: "soldier"})
+			store.WriteYAML(tk.SeatDir(name).Ident(), id)
+			return StopOpts{}
+		}
+	}
 	// mine commits on a branch soldier-1's tree makes, in place of its munsu branch.
 	mine := func(discard bool) func(f *fixture, w *Seat) StopOpts {
 		return func(f *fixture, w *Seat) StopOpts {
@@ -410,6 +421,8 @@ func TestStopRefusals(t *testing.T) {
 			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu stop t1 again"},
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
+		{"seat identity unknown in a seat dir", unplaced("soldier-9"), "seat t1/soldier-9: identity unknown…nothing stopped or deleted"},
+		{"seat identity unknown in a dir munsu could not have named", unplaced("soldier_9"), ""},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
 		{"no ident, pane kept dead", func(f *fixture, w *Seat) StopOpts {
 			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))

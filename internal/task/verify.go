@@ -423,13 +423,12 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
 func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again string) error {
 	ss := map[string]*Seat{}
-	ents, _ := os.ReadDir(SeatsDir(t.dir))
-	for _, d := range ents {
-		if s, err := t.seat(d.Name()); err == nil {
-			ss[d.Name()] = s
+	for _, name := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+		if s, err := t.seat(name); err == nil {
+			ss[name] = s
 		}
-		if id, err := t.ident(d.Name()); err == nil && host.Alive(t.tag(d.Name()), id) == pane.Unknown {
-			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)}
+		if id, err := t.ident(name); err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
+			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(name), id.PID, id.PID, again)}
 		}
 	}
 	p := &stopping{t: t, o: StopOpts{Discard: true}, host: host, ss: ss, again: again}

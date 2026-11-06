@@ -337,10 +337,9 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 	seats := []string{o.Seat}
 	if o.Seat == "" {
 		seats = nil
-		ents, _ := os.ReadDir(SeatsDir(t.dir))
-		for _, d := range ents {
-			if _, err := os.Lstat(t.SeatDir(d.Name()).SeatYAML()); err == nil {
-				seats = append(seats, d.Name())
+		for _, name := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+			if _, err := os.Lstat(t.SeatDir(name).SeatYAML()); err == nil {
+				seats = append(seats, name)
 			}
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {

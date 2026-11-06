@@ -442,6 +442,17 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 // the seats an interrupted one left, unless one cannot be checked, then clears stale contents
 // without following a link, but a verify dir that is a link is refused.
 func TestVerifyRefusals(t *testing.T) {
+	// unchecked gives seats/<name> soldier-1's ident under a tag the host cannot place, its seat dead.
+	unchecked := func(name string) func(t *testing.T, f *fixture, _ string) {
+		return func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			f.host.state[f.host.spawned[0]] = pane.Dead
+			seats := f.e.Home.Path("verify", "task", "seats")
+			id, _ := os.ReadFile(filepath.Join(seats, "soldier-1", "ident"))
+			os.MkdirAll(filepath.Join(seats, name), 0o700)
+			os.WriteFile(filepath.Join(seats, name, "ident"), id, 0o600)
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(t *testing.T, f *fixture, outside string)
@@ -479,6 +490,8 @@ func TestVerifyRefusals(t *testing.T) {
 			crashRun(t, f)
 			f.host.state[f.host.spawned[0]] = pane.Unknown
 		}, "an earlier harness verify in HOME/verify: seat OLD (pid PID) cannot be checked; end pid PID, then run munsu harness verify fake --project p", false},
+		{"an earlier verify's seat dir cannot be checked", unchecked("soldier-9"), "an earlier harness verify in HOME/verify: seat …/soldier-9 (pid PID) cannot be checked", false},
+		{"an earlier verify's dir munsu could not have named cannot be checked", unchecked("soldier_9"), "", false},
 		{"a process has its cwd in an earlier verify's tree", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.e.Sys.cwdWait = 300 * time.Millisecond
