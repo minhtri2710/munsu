@@ -2098,8 +2098,9 @@ func TestStartRequest(t *testing.T) {
 			standing(f)
 			f.host.state["gc/soldier-1"] = pane.Dead
 			f.host.onAlive = map[string]func(){"gc/soldier-1": func() { os.WriteFile(f.path("c2", "task.yaml"), []byte("{\n"), 0o600) }}
+			os.Mkdir(f.path("c2", "round"), 0o700)
 			f.plugin("pager", "notice", nil)
-		}, "c2/captain-1", "c2/captain-1 did not start" + one, "close", "boss", "c2_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 1},
+		}, "c2/captain-1", "c2/captain-1 did not start and task c2 did not open its round cleanly" + more, "close", "boss", "c2_r0_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2136,12 +2137,27 @@ func TestStartRequest(t *testing.T) {
 				if all, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(all), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
 					t.Fatalf("notice hooks %q, logs %q", all, f.logs)
 				}
-				// A replay of the same failure posts nothing new.
+				round := slices.DeleteFunc(slices.Clone(all), func(n string) bool {
+					return !strings.HasPrefix(n, f.key("close", "boss", "c2", "r0")+"_") || strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_")
+				})
+				if len(round) != 1 {
+					t.Fatalf("round notices %v of %v", round, all)
+				}
+				f.notice("boss", round[0], []string{"task c2 did not open its round cleanly: ", "is a directory", "check it with munsu ls c2"}, []string{"\x1b", "\r"})
+				// A replay of the same failure posts nothing new; the same failure in a later round is
+				// a notice of its own.
+				fail := &task.SpawnError{Seat: "captain-1", Err: errors.New("spawn of c2/captain-1 failed" + f.host.failMsg)}
 				f.w.mu.Lock()
-				f.w.seatsFailed(f.load("boss"), "c2", 0, &task.SpawnError{Seat: "captain-1", Err: errors.New("spawn of c2/captain-1 failed" + f.host.failMsg)})
+				f.w.seatsFailed(f.load("boss"), "c2", 0, fail)
 				f.w.mu.Unlock()
 				if again, _ := notices(); !slices.Equal(again, all) {
 					t.Fatalf("a replay posted %v over %v", again, all)
+				}
+				f.w.mu.Lock()
+				f.w.seatsFailed(f.load("boss"), "c2", 1, fail)
+				f.w.mu.Unlock()
+				if later, _ := notices(); len(later) != len(all)+1 || !slices.ContainsFunc(later, func(n string) bool { return strings.HasPrefix(n, f.key("close", "boss", "c2", "r1", "captain-1")+"_") }) {
+					t.Fatalf("a later round posted %v over %v", later, all)
 				}
 			}
 		})

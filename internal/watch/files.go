@@ -889,9 +889,9 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 
 // failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not
 // start to seats, and id to ids if it had any other failure. An id that does not load gets its
-// notices keyed on by, with the cause's hash for the generation it cannot read, and munsu ls as
-// the step; a seat's too is of task-level kind close, since remote reads a seat of by from a
-// spawn key, and runs no hook for one by lacks.
+// notices keyed on by, with round n and the cause's hash for the generation it cannot read, and
+// munsu ls as the step; a seat's too is of task-level kind close, since remote reads a seat of by
+// from a spawn key, and runs no hook for one by lacks.
 func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids *[]string) {
 	fails := task.SpawnFailures(err)
 	var rest []error
@@ -925,7 +925,7 @@ func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids 
 		})
 	} else {
 		for _, f := range fails {
-			w.toLead(by, by.NoticeKey("close", id, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
+			w.toLead(by, by.NoticeKey("close", id, r, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
 		}
 		for _, e := range rest {
 			w.toLead(by, by.NoticeKey("close", id, r, sum(e)), failNote(id, "", e, ls))
