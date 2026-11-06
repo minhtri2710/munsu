@@ -53,7 +53,7 @@ type fakeHost struct {
 	reports  []string // each sidebar call: "<tag> <summary>|<progress>", or "needs <text>"
 	report   error
 	start    time.Time
-	fail     string   // a tag whose spawn fails
+	fail     string   // a tag prefix whose spawns fail
 	killFail string   // a tag whose kill fails
 	readFail string   // a tag whose screen read fails
 	held     string   // a tag whose Ring the host holds, as tmux does while someone types in it
@@ -84,7 +84,7 @@ func (h *fakeHost) once(on map[string]func(), tag string) {
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if tag == h.fail {
+	if h.fail != "" && strings.HasPrefix(tag, h.fail) {
 		return 0, fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
 	h.spawned = append(h.spawned, tag)
@@ -2033,7 +2033,10 @@ func TestSpawnRequest(t *testing.T) {
 
 // TestStartRequest: a child that is recorded but whose seat fails to spawn answers started,
 // naming the seat that did not start and that the lead has the cause, since its seats respawn
-// on resume. A resumed standing child's kid's failures are named as the kid's.
+// on resume; naming more than one, the causes. A resumed standing child's kid's failures are
+// named as the kid's, at any depth. A child that does not load once its start returns has its
+// notices keyed on the requester's task, once, and runs the notice hooks. The lead gets n spawn
+// and close notices.
 func TestStartRequest(t *testing.T) {
 	t.Parallel()
 	// child starts id on layout as a child of seat parent.
@@ -2047,28 +2050,56 @@ func TestStartRequest(t *testing.T) {
 	spawned := func(tag string) []string {
 		return []string{"seat " + tag + " did not start: spawn of " + tag + " failed: redboom\n", "revive it with munsu restart " + tag}
 	}
+	one, more := ", and the lead has the cause and the step", ", and the lead has the causes and the steps"
+	// standing makes c2 a standing child whose captain-1 is dead, with kid gc.
+	standing := func(f *fixture) {
+		child(f, "c2", "stand", "boss/captain-1")
+		child(f, "gc", "", "c2/captain-1")
+		f.host.state["c2/captain-1"] = pane.Dead
+	}
 	for _, tc := range []struct {
 		name           string
 		setup          func(f *fixture)
-		fail, want     string // the tag whose spawn fails; what the answer names
-		kind, id, part string // the one lead notice's key prefix
+		fail, want     string // the tag prefix whose spawns fail; the answer's end
+		kind, id, part string // a lead notice's key prefix
 		notice         []string
+		n              int
 	}{
-		{"a new child", func(f *fixture) {}, "c2/soldier-1", "c2/soldier-1 did not start", "spawn", "c2", "soldier-1", spawned("c2/soldier-1")},
+		{"a new child", func(f *fixture) {}, "c2/soldier-1", "c2/soldier-1 did not start" + one, "spawn", "c2", "soldier-1", spawned("c2/soldier-1"), 1},
 		{"an existing child", func(f *fixture) {
 			child(f, "c2", "", "boss/captain-1")
 			f.host.state["c2/soldier-1"] = pane.Dead
-		}, "c2/soldier-1", "c2/soldier-1 did not start", "spawn", "c2", "soldier-1", spawned("c2/soldier-1")},
+		}, "c2/soldier-1", "c2/soldier-1 did not start" + one, "spawn", "c2", "soldier-1", spawned("c2/soldier-1"), 1},
+		{"an existing child's two seats", func(f *fixture) {
+			child(f, "c2", "trio", "boss/captain-1")
+			f.host.state["c2/soldier-1"], f.host.state["c2/helper-1"] = pane.Dead, pane.Dead
+		}, "c2/", "c2/soldier-1, c2/helper-1 did not start" + more, "spawn", "c2", "helper-1", spawned("c2/helper-1"), 2},
 		{"an existing standing child's kid", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
 			child(f, "gc", "", "c2/captain-1")
 			f.host.state["gc/soldier-1"] = pane.Dead
-		}, "gc/soldier-1", "gc/soldier-1 did not start", "spawn", "gc", "soldier-1", spawned("gc/soldier-1")},
+		}, "gc/soldier-1", "gc/soldier-1 did not start" + one, "spawn", "gc", "soldier-1", spawned("gc/soldier-1"), 1},
 		{"an existing standing child's kid whose round does not open", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
 			child(f, "gc", "", "c2/captain-1")
 			os.Mkdir(f.path("gc", "round"), 0o700)
-		}, "", "task gc did not open its round cleanly", "close", "gc", "r0", []string{"task gc did not open its round cleanly: ", "is a directory", "check it with munsu ls gc"}},
+		}, "", "task gc did not open its round cleanly" + one, "close", "gc", "r0", []string{"task gc did not open its round cleanly: ", "is a directory", "check it with munsu ls gc"}, 1},
+		{"an existing standing child's kid's kid", func(f *fixture) {
+			child(f, "c2", "stand", "boss/captain-1")
+			child(f, "gc", "stand", "c2/captain-1")
+			child(f, "ggc", "", "gc/captain-1")
+			f.host.state["ggc/soldier-1"] = pane.Dead
+		}, "ggc/soldier-1", "ggc/soldier-1 did not start" + one, "spawn", "ggc", "soldier-1", spawned("ggc/soldier-1"), 1},
+		{"an existing standing child's seat and its kid whose round does not open", func(f *fixture) {
+			standing(f)
+			os.Mkdir(f.path("gc", "round"), 0o700)
+		}, "c2/captain-1", "c2/captain-1 did not start and task gc did not open its round cleanly" + more, "spawn", "c2", "captain-1", spawned("c2/captain-1"), 2},
+		{"an existing standing child that does not load once it resumed", func(f *fixture) {
+			standing(f)
+			f.host.state["gc/soldier-1"] = pane.Dead
+			f.host.onAlive = map[string]func(){"gc/soldier-1": func() { os.WriteFile(f.path("c2", "task.yaml"), []byte("{\n"), 0o600) }}
+			f.plugin("pager", "notice", nil)
+		}, "c2/captain-1", "c2/captain-1 did not start" + one, "close", "boss", "c2_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2080,19 +2111,39 @@ func TestStartRequest(t *testing.T) {
 			f.files()
 			var c consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, tc.want) || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "directory") || strings.Contains(c.Result, "munsu") {
+			if !strings.HasPrefix(c.Result, "started c2; ") || !strings.HasSuffix(c.Result, tc.want) || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "directory") || strings.Contains(c.Result, "munsu") {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
-			var got []string
-			for _, n := range f.inbox("boss", "lead") {
-				if strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_") {
-					got = append(got, n)
+			// notices are the lead's spawn and close notices, and those of tc's key prefix.
+			notices := func() (all, got []string) {
+				for _, n := range f.inbox("boss", "lead") {
+					if strings.HasPrefix(n, "spawn_") || strings.HasPrefix(n, "close_") {
+						all = append(all, n)
+					}
+					if strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_") {
+						got = append(got, n)
+					}
 				}
+				return all, got
 			}
-			if len(got) != 1 {
-				t.Fatalf("%s notices %v of %v", tc.kind, got, f.inbox("boss", "lead"))
+			all, got := notices()
+			if len(all) != tc.n || len(got) != 1 {
+				t.Fatalf("%s notices %v of %v", tc.kind, got, all)
 			}
 			f.notice("boss", got[0], tc.notice, []string{"\x1b", "\r"})
+			if tc.id == "boss" {
+				f.w.jobs.Wait()
+				if all, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(all), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+					t.Fatalf("notice hooks %q, logs %q", all, f.logs)
+				}
+				// A replay of the same failure posts nothing new.
+				f.w.mu.Lock()
+				f.w.seatsFailed(f.load("boss"), "c2", 0, &task.SpawnError{Seat: "captain-1", Err: errors.New("spawn of c2/captain-1 failed" + f.host.failMsg)})
+				f.w.mu.Unlock()
+				if again, _ := notices(); !slices.Equal(again, all) {
+					t.Fatalf("a replay posted %v over %v", again, all)
+				}
+			}
 		})
 	}
 }

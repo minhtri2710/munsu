@@ -855,7 +855,17 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seatDir(t, s).ReadSeat()
 	step, _ := w.e.DeadStep(t, s)
-	w.toLead(to, t.NoticeKey("spawn", s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, esc.Strip(err.Error()), step))
+	w.toLead(to, t.NoticeKey("spawn", s, st.Gen), failNote(t.ID, s, err, step))
+}
+
+// failNote is the lead's notice that seat s of task id did not start, or with no s that id did
+// not open its round cleanly: the cause err, stripped, then step.
+func failNote(id, s string, err error, step string) string {
+	what := "task " + id + " did not open its round cleanly"
+	if s != "" {
+		what = "seat " + id + "/" + s + " did not start"
+	}
+	return what + ": " + esc.Strip(err.Error()) + "\n" + step
 }
 
 // seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
@@ -871,14 +881,17 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 	for _, id := range ids {
 		parts = append(parts, "task "+id+" did not open its round cleanly")
 	}
-	if len(parts) == 1 {
+	if len(seats)+len(ids) == 1 {
 		return parts[0] + ", and the lead has the cause and the step"
 	}
 	return strings.Join(parts, " and ") + ", and the lead has the causes and the steps"
 }
 
 // failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not
-// start to seats, and id to ids if it had any other failure.
+// start to seats, and id to ids if it had any other failure. An id that does not load gets its
+// notices keyed on by, with the cause's hash for the generation it cannot read, and munsu ls as
+// the step; a seat's too is of task-level kind close, since remote reads a seat of by from a
+// spawn key, and runs no hook for one by lacks.
 func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids *[]string) {
 	fails := task.SpawnFailures(err)
 	var rest []error
@@ -896,16 +909,27 @@ func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids 
 	if len(rest) > 0 {
 		*ids = append(*ids, id)
 	}
+	sum := func(e error) string {
+		s := sha256.Sum256([]byte(e.Error()))
+		return hex.EncodeToString(s[:6])
+	}
+	r, ls := fmt.Sprintf("r%d", n), "check it with munsu ls "+id
 	if k, lerr := task.Load(w.e, id); lerr == nil {
 		w.locked(k, func(t *task.Task) {
 			for _, f := range fails {
 				w.spawnFailed(by, t, f.Seat, f)
 			}
 			for _, e := range rest {
-				sum := sha256.Sum256([]byte(e.Error()))
-				w.toLead(by, t.NoticeKey("close", fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, esc.Strip(e.Error()), id))
+				w.toLead(by, t.NoticeKey("close", r, sum(e)), failNote(id, "", e, ls))
 			}
 		})
+	} else {
+		for _, f := range fails {
+			w.toLead(by, by.NoticeKey("close", id, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
+		}
+		for _, e := range rest {
+			w.toLead(by, by.NoticeKey("close", id, r, sum(e)), failNote(id, "", e, ls))
+		}
 	}
 	for _, k := range kids {
 		w.failed(by, k.ID, w.rounds(k.ID), k.Err, seats, ids)
