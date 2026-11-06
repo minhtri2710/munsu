@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
 )
 
 var layoutNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -49,6 +50,9 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 			return err
 		}
 		var l *layout.Layout
+		if err == nil {
+			err = layoutMapping(data)
+		}
 		if err == nil {
 			l, err = layout.Parse(data)
 		}
@@ -158,12 +162,28 @@ func (a *app) checkLayout(name string) func([]byte) (errs, warns []string) {
 	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e, name, data) }
 }
 
+// layoutMapping refuses data that is empty or whose YAML root is not a mapping, which
+// store.EditYAML would replace whole.
+func layoutMapping(data []byte) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return errors.New("not a YAML mapping")
+	}
+	return nil
+}
+
 // layoutForm asks each role's keys, in name order, and writes the keys the Human changed into
 // the layout's YAML through store.EditYAML. disk is the user file's bytes, nil when data is the
 // built-in's.
 func (a *app) layoutForm(name string, disk, data []byte) error {
 	again := "munsu layout edit " + name
 	l, err := layout.Parse(data)
+	if err == nil {
+		err = layoutMapping(data)
+	}
 	if err != nil {
 		return fmt.Errorf("layout %s: %w; fix it with %s --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check", name, err, again)
 	}

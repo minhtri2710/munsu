@@ -271,15 +271,8 @@ type Role struct {
 	Model, Effort string `yaml:",omitempty"`
 }
 
-// Names decodes and encodes one name as a scalar, more as a list.
+// Names decodes one name or a list of names.
 type Names []string
-
-func (n Names) MarshalYAML() (any, error) {
-	if len(n) == 1 {
-		return n[0], nil
-	}
-	return []string(n), nil
-}
 
 func (n *Names) UnmarshalYAML(v *yaml.Node) error {
 	if v.Kind == yaml.ScalarNode {

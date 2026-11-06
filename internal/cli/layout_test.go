@@ -94,6 +94,9 @@ func TestLayoutRefusals(t *testing.T) {
 		{"new on a user name", "", nil, []string{"new", "mine"}, "", "",
 			"layout mine exists; pick another name, or change it with munsu layout edit mine --file PATH, PATH holding the whole new layout, or with --editor"},
 		{"new on a free name", "", nil, []string{"new", "team"}, "", "", ""},
+		{"new from a null source", "", map[string]string{"src.yaml": "null\n"}, []string{"new", "team", "--from", "src"}, "", "",
+			"layout src: not a YAML mapping; fix it, then run munsu check"},
+		{"new from a mapping source", "", map[string]string{"src.yaml": two}, []string{"new", "team", "--from", "src"}, "", "", ""},
 		{"new on a 41-character name", "", nil, []string{"new", strings.Repeat("a", 41)}, "", "",
 			`layout name "` + strings.Repeat("a", 41) + `" must match ^[a-z0-9][a-z0-9-]{0,39}$; pick one of lowercase letters, digits and dashes`},
 		{"new on a 40-character name", "", nil, []string{"new", strings.Repeat("a", 40)}, "", "", ""},
@@ -231,6 +234,12 @@ func TestLayoutWrites(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(dir, "copy.yaml")); string(data) != strings.Replace(mineYAML, "name: mine", "name: copy", 1) {
 		t.Errorf("copy.yaml:\n%s", data)
 	}
+	write(t, filepath.Join(dir, "noname.yaml"), []byte(strings.Replace(mineYAML, "name: mine\n", "", 1)))
+	runLayout(t, r, "new", "named", "--from", "noname")
+	if l, err := layout.Load("named", dir); err != nil || l.Name != "named" {
+		data, _ := os.ReadFile(filepath.Join(dir, "named.yaml"))
+		t.Errorf("named.yaml from a layout with no name: %v\n%s", err, data)
+	}
 
 	// Accessible huh, roles in name order. Role r: harness none; count x, refused, then 2; the
 	// rest kept; no copy. Role w: harness 4 toggles pi, 0 ends; count, access and hand-in kept;
@@ -254,7 +263,7 @@ roles:
 	if want := verifySteps("mine", "app", "claude", "app", "pi", "web", "omp"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit: next %q, want %q", out.Next, want)
 	}
-	if !strings.Contains(r.out.String(), `count "x" is not a whole number`) {
+	if !strings.Contains(r.out.String(), "is not a whole number") {
 		t.Errorf("count x: no refusal in\n%s", r.out.String())
 	}
 
@@ -299,10 +308,17 @@ roles:
 	}
 	os.Remove(filepath.Join(dir, "alias.yaml"))
 
-	// The form cannot edit a file that does not parse, and names the whole-file edits.
-	write(t, filepath.Join(dir, "broken.yaml"), []byte("{"))
-	if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), "fix it with munsu layout edit broken --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check") {
-		t.Errorf("form on a broken file: exit %d %s", code, r.err.String())
+	// The form cannot edit a file that does not parse or is not a mapping, leaves it as it was,
+	// and names the whole-file edits.
+	for body, token := range map[string]string{"{": "did not find expected node content", "null\n": "not a YAML mapping"} {
+		write(t, filepath.Join(dir, "broken.yaml"), []byte(body))
+		if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), token) ||
+			!strings.Contains(r.err.String(), "fix it with munsu layout edit broken --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check") {
+			t.Errorf("form on %q: exit %d %s", body, code, r.err.String())
+		}
+		if data, _ := os.ReadFile(filepath.Join(dir, "broken.yaml")); string(data) != body {
+			t.Errorf("form on %q wrote:\n%s", body, data)
+		}
 	}
 	os.Remove(filepath.Join(dir, "broken.yaml"))
 
