@@ -643,6 +643,9 @@ func TestRoundSuperseded(t *testing.T) {
 			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
+			if !exists(filepath.Join(dir, "started")) {
+				f.t.Fatal("the done hook never started")
+			}
 			f.vote("t1", "reviewer-2.r1", "FAIL")
 			f.w.files()
 			os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
@@ -1093,6 +1096,9 @@ func TestDoneHooks(t *testing.T) {
 			}
 			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
 				time.Sleep(10 * time.Millisecond)
+			}
+			if !exists(filepath.Join(dir, "started")) {
+				t.Fatal("the hook never started")
 			}
 			os.WriteFile(filepath.Join(rq, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
@@ -2100,7 +2106,7 @@ func TestManageVerb(t *testing.T) {
 // checks the request as the consumer does. One a crash left beside its answer is answered, and
 // only leaves req/. A crash ends the job in the host's spawn or kill. Crash "ctx" ends the
 // watcher's ctx after the pass consumed the request and queued its job and before the job runs,
-// which still acts and leaves rw/req empty; "ctx first" ends it before that pass, which leaves the
+// which still acts, its hooks included, and leaves rw/req empty; "ctx first" ends it before that pass, which leaves the
 // request in rw/req for the next watcher to act on.
 // Either leaves kid's hand-in, whose job runs nothing, unanswered for the next watcher.
 // between lands after recovery queues the replay and before it runs.
@@ -2117,6 +2123,24 @@ func TestRequestInterrupted(t *testing.T) {
 	applied := func(f *fixture) bool {
 		pending, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml"))
 		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Path("plugins", "pager", "stop.all"))
+	}
+	// started: c2 is boss/captain-1's child and its start hook ran.
+	started := func(f *fixture) bool {
+		c2, err := task.Load(f.e, "c2")
+		all, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "start.all"))
+		return err == nil && c2.Parent == "boss/captain-1" && strings.Contains(string(all), c2.UUID+"/start/create")
+	}
+	// restarted: kid/soldier-1 was killed kills times and spawned spawns times, f.child's spawn
+	// included: a restart that began killed it before the crash, and no replay kills or spawns it.
+	restarted := func(kills, spawns int) func(f *fixture) bool {
+		return func(f *fixture) bool {
+			f.host.mu.Lock()
+			defer f.host.mu.Unlock()
+			n := func(tags []string) int {
+				return len(slices.DeleteFunc(slices.Clone(tags), func(g string) bool { return g != "kid/soldier-1" }))
+			}
+			return n(f.host.killed) == kills && n(f.host.spawned) == spawns
+		}
 	}
 	for _, tc := range []struct {
 		row, file, req, crash, want string
@@ -2149,14 +2173,20 @@ func TestRequestInterrupted(t *testing.T) {
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
-		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, func(f *fixture) bool { return true }},
-		{"restart never began", name, validReq, "", "refused|interrupted;", nil, func(f *fixture) bool { return true }},
+		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, restarted(1, 1)},
+		{"restart never began", name, validReq, "", "refused|interrupted;", nil, restarted(0, 1)},
+		{"spawn queued as the watcher stops", name, spawn, "ctx", "spawned|boss/captain-2", nil, func(f *fixture) bool { return exists(f.path("boss", "seats", "captain-2")) }},
+		{"start queued as the watcher stops", name, start, "ctx", "started|c2", nil, started},
+		{"review queued as the watcher stops", name, "kind: manage\nverb: review\ntarget: kid\n", "ctx", "managed|review of kid: round 1 opened", nil, func(f *fixture) bool {
+			return exists(f.path("kid", "seats", "reviewer-1.r1"))
+		}},
+		{"restart queued as the watcher stops", name, validReq, "ctx", "managed|restart", nil, restarted(1, 2)},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			if strings.HasPrefix(tc.crash, "ctx") {
-				f.plugin("pager", "stop", nil)
+				f.plugin("pager", "start, stop", nil)
 			}
 			f.child()
 			if tc.crash == "" {
@@ -2381,7 +2411,9 @@ func TestRoute(t *testing.T) {
 	}})
 	// A pass's *Task outlives a stop that moves its dir into tasks/.done, and what it then writes
 	// makes no dir at tasks/t1; a live task still gets it. A message outside the task dir stands
-	// in for one opened before the stop. A row with no made runs only stopped, where it logs log.
+	// in for one opened before the stop. A row with no made runs only stopped. A stopped row logs
+	// log, or nothing when log is empty; a live row logs nothing.
+	const gone = "tasks/t1/seats: no such file or directory"
 	mailed := func(from, to string) func(*fixture, *task.Task) {
 		return func(f *fixture, tk *task.Task) {
 			own, sender := filepath.Join(filepath.Dir(f.e.Home.Root), "opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
@@ -2396,13 +2428,13 @@ func TestRoute(t *testing.T) {
 		made []string // under tasks/t1, for a live task
 		log  string
 	}{
-		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}, ""},
+		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}, gone},
 		{"hold", func(f *fixture, tk *task.Task) {
 			sd := f.w.seatDir(tk, "soldier-1")
 			f.w.hold(tk, "soldier-1", string(sd), filepath.Join(sd.Outbox(), m1))
-		}, []string{"seats", "soldier-1", "held", m1}, ""},
+		}, []string{"seats", "soldier-1", "held", m1}, gone},
 		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), nil, "t1/soldier-1 is not a spawned seat"},
-		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}, ""},
+		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}, gone},
 		{"lead ring claim", func(f *fixture, tk *task.Task) { tk.ClaimLead([]string{m1}) }, []string{"seats", "lead", "rung", m1}, ""},
 	} {
 		for _, stop := range map[bool][]bool{false: {true, false}, true: {true}}[tc.made == nil] {
@@ -2416,8 +2448,9 @@ func TestRoute(t *testing.T) {
 				}
 				tc.call(f, tk)
 				_, err := os.Lstat(f.path(append([]string{"t1"}, tc.made...)...))
-				if _, gone := os.Lstat(f.path("t1")); stop && !errors.Is(gone, fs.ErrNotExist) || !stop && err != nil || !strings.Contains(strings.Join(f.logs, "\n"), tc.log) {
-					t.Fatalf("tasks/t1: %v, %s: %v, logs %q", gone, filepath.Join(tc.made...), err, f.logs)
+				logs, want := strings.Join(f.logs, "\n"), map[bool]string{true: tc.log}[stop]
+				if _, left := os.Lstat(f.path("t1")); stop && !errors.Is(left, fs.ErrNotExist) || !stop && err != nil || want == "" && logs != "" || !strings.Contains(logs, want) {
+					t.Fatalf("tasks/t1: %v, %s: %v, logs %q", left, filepath.Join(tc.made...), err, f.logs)
 				}
 			})
 		}
@@ -5614,7 +5647,7 @@ func TestRunBeatsFirst(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
 	b, err := beat.ReadBeat(f.e.Home)
-	for end := time.Now().Add(5 * time.Second); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
+	for end := time.Now().Add(time.Minute); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	// Opening the fifo for writing lets the watcher's read of config.yaml go on. A watcher that
@@ -5631,7 +5664,7 @@ func TestRunBeatsFirst(t *testing.T) {
 		if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || !after.Ready.Equal(f.clock) || after.Service != "munsu.watch.0123456789abcdef" {
 			t.Fatalf("beat %+v, %v while reading config.yaml; beat %+v, %v after the pass; run %v", b, err, after, aerr, rerr)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(time.Minute):
 		t.Fatal("the watcher did not return after config.yaml was written")
 	}
 }
@@ -5939,12 +5972,16 @@ func TestRunSIGTERM(t *testing.T) {
 			pdir := f.plugin("pager", hook, nil)
 			os.WriteFile(filepath.Join(pdir, hook+".sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
 		}
+		// Two stops whose apply never ran: recover re-delivers gk's, the signal ends its hook, and
+		// recover re-delivers no more, kid's included.
 		if hook == "stop" {
 			f.child()
 			ended, cancel := context.WithCancel(context.Background())
 			cancel()
-			if _, err := task.Stop(ended, f.e, "gk", task.StopOpts{}); err == nil {
-				t.Fatal("a stop on an ended ctx ran its apply")
+			for _, id := range []string{"gk", "kid"} {
+				if _, err := task.Stop(ended, f.e, id, task.StopOpts{}); err == nil {
+					t.Fatalf("a stop of %s on an ended ctx ran its apply", id)
+				}
 			}
 		}
 		var logged bytes.Buffer
@@ -5969,8 +6006,8 @@ func TestRunSIGTERM(t *testing.T) {
 		if hook == "notice" && !strings.Contains(logged.String(), "notice was interrupted") {
 			t.Fatal("hook result unlogged when Run returned")
 		}
-		if recs, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml")); hook == "stop" && len(recs) != 1 {
-			t.Fatalf("pending-apply.yaml %q when Run returned", recs)
+		if recs, _ := filepath.Glob(f.path(".done", "*", "pending-apply.yaml")); hook == "stop" && (len(recs) != 2 || strings.Contains(logged.String(), "task kid")) {
+			t.Fatalf("pending-apply.yaml %q when Run returned; log %q", recs, logged.String())
 		}
 		return
 	}

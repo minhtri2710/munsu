@@ -416,10 +416,14 @@ func TestEndSignals(t *testing.T) {
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			go func() {
-				time.Sleep(300 * time.Millisecond)
-				os.Rename(prep, dst)
-			}()
+			// The first working dirs read, after every records read before it, records the watcher.
+			real, err := exec.LookPath("lsof")
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			write(filepath.Join(dir, "lsof"), []byte("#!/bin/sh\nmv "+prep+" "+dst+" 2>/dev/null\nexec "+real+" \"$@\"\n"))
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 		}},
 		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
 			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")

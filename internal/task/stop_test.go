@@ -367,6 +367,12 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: true}
 		}, ""},
 		{"clone writer with unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, "not merged into main"},
+		{"clone writer with a commit made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateCommit(w.Tree.Path, false); return StopOpts{} },
+			"the seats of t1 are stopped and every tree is kept: munsu/t1-soldier-1 not merged into main"},
+		{"clone writer with a commit made after the plan, then the stop run again with --discard", func(f *fixture, w *Seat) StopOpts {
+			f.lateStop(w, true)
+			return StopOpts{Discard: true}
+		}, ""},
 		{"clone writer with merged work", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
@@ -1553,14 +1559,24 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			// program or group changed; a zombie reads as program <defunct>, so it never counts.
 			// A member that acts on the hangup acts by the first read after the close however slow it is
 			// to run, so that read, inside the hangup wait, holds the act.
+			// hupLeave's seat exits on the hangup; such a read also waits for it to be reaped, so the
+			// group holds no proven member however slow the exit is.
 			var snap map[int]pane.Proc
 			acted, acts := false, slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd)
+			leader := func() bool {
+				select {
+				case <-exited:
+					return false
+				default:
+					return tc.cmd == hupLeave
+				}
+			}
 			f.e.Sys.procs = func() (map[int]pane.Proc, error) {
 				if reads++; reads == tc.failRead {
 					return nil, errors.New("ps failed")
 				}
 				var ps map[int]pane.Proc
-				for end := time.Now().Add(10 * time.Second); ps == nil || snap != nil && acts && !acted && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+				for end := time.Now().Add(10 * time.Second); ps == nil || snap != nil && (acts && !acted || leader()) && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 					ps = ours()
 					for k, p := range ps {
 						if tc.reused && slices.Contains(f.host.killed, tag) {

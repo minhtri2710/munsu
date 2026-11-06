@@ -143,12 +143,14 @@ func child(t *testing.T) pane.Ident {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
-	for {
+	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		id, err := pane.Probe(c.Process.Pid)
 		if err == nil && strings.HasPrefix(id.Program, "sleep") {
 			return id
 		}
-		time.Sleep(10 * time.Millisecond)
+		if time.Now().After(end) {
+			t.Fatalf("pid %d never probed as sleep: %+v, %v", c.Process.Pid, id, err)
+		}
 	}
 }
 

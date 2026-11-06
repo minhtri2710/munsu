@@ -722,16 +722,12 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 func (t *Task) Dir() string { return t.dir }
 
 // toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
-// no record of the id holds, so each stop of a reused id keeps its own record, then fsyncs both
-// dirs.
+// no record of the id holds, so each stop of a reused id keeps its own record; store.Rename
+// fsyncs both dirs.
 func (t *Task) toDone(e Env) (string, error) {
 	for sec := time.Now().UTC().Unix(); ; sec++ {
 		done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, sec))
-		err := os.Rename(t.dir, done)
-		if err == nil {
-			store.SyncDir(filepath.Dir(done))
-			store.SyncDir(filepath.Dir(t.dir))
-		}
+		err := store.Rename(e.Home.Path("tasks"), t.dir, done)
 		if !errors.Is(err, fs.ErrExist) {
 			return done, err
 		}

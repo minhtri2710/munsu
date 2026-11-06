@@ -162,7 +162,22 @@ func TestAttentionScrolled(t *testing.T) {
 		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return strings.Contains(seat(c[0], "seat.yaml"), "attention: "+c[2]) })
 	}
 	r.must("send", "scr3/soldier-1", "hello scr3")
-	time.Sleep(5 * time.Second)
+	mail := r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "inbox")
+	r.waitFor("scr3's mail delivered", 30*time.Second, func() bool {
+		ents, _ := os.ReadDir(mail)
+		return slices.ContainsFunc(ents, func(d os.DirEntry) bool { return strings.Contains(read(filepath.Join(mail, d.Name())), "hello scr3") })
+	})
+	// The beat follows each pane pass, so a second beat after the delivery follows a whole pane
+	// pass that began with the mail in the inbox, and the ring it held.
+	beat := func() time.Time {
+		var b struct{ Time time.Time }
+		yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "watch.beat"))), &b)
+		return b.Time
+	}
+	for after, i := time.Now(), 0; i < 2; i++ {
+		r.waitFor("a beat after scr3's mail", 30*time.Second, func() bool { return beat().After(after) })
+		after = beat()
+	}
 	bells := func() int { return len(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))) }
 	hook, err := os.Lstat(r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "rw", "busy"))
 	if err != nil || bells() != 0 {

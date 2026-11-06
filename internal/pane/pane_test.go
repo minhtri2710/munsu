@@ -1267,20 +1267,25 @@ func TestProbePSFailures(t *testing.T) {
 				}
 			}
 			t.Setenv("PATH", dir)
+			// A ps that answers gets a budget load cannot use up; the one that hangs is cut at 1s,
+			// well before its sleep ends.
+			hung, wait := strings.Contains(r.name, "does not answer"), time.Minute
+			if hung {
+				wait = time.Second
+			}
 			start := time.Now()
-			_, err := probePS(4242, time.Second)
+			_, err := probePS(4242, wait)
 			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
 				t.Fatalf("probePS = %v, want no-such-process %v", err, r.gone)
 			}
-			hung := strings.Contains(r.name, "does not answer")
-			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || time.Since(start) > 5*time.Second {
+			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 15*time.Second {
 				t.Fatalf("probePS = %v, want a process-table error", err)
 			}
 			start = time.Now()
-			_, perr := procsPS(time.Second)
-			_, aerr := ancestryPS(time.Second)
+			_, perr := procsPS(wait)
+			_, aerr := ancestryPS(wait)
 			for _, err := range []error{perr, aerr} {
-				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || time.Since(start) > 10*time.Second {
+				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 25*time.Second {
 					t.Fatalf("procsPS, ancestryPS = %v, %v after %s, want process-table errors", perr, aerr, time.Since(start))
 				}
 			}

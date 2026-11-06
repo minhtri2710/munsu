@@ -566,17 +566,20 @@ func TestDarwinWrap(t *testing.T) {
 // STUB_RUN; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps, and
 // appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; the stub cat of darwin's lock
 // holder notes "rel holds the mutex" and waits while $HOME/hold.rel exists; the stub sleep, while
-// $HOME/nap exists, runs it instead of sleeping. Every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7.
+// $HOME/nap exists, runs it instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the stub
+// ssh of darwin's sweep or remote run notes it runs and runs until a TERM, which it notes as
+// "ssh ended". Every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7.
 // A sweep row (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one
 // container; a slot record fills both slots, or for a darwin row is its lock holder. A row whose
-// kind has an at token runs the script for the commit, TERMs its process group once the token is
-// in the log and drops the hold; a nap row's nap frees the wait after its first check. A darwin
+// kind has an at token runs the script for the commit, TERMs its process group, or with own the
+// script alone, once the token is in the log and drops the hold; a nap row's nap frees the wait after its first check. A darwin
 // row's log is its output, and the run dir starts with a first run's runner.log, which is kept, as
 // is the live holder's lock, only while the run waits for the lock. A chain row runs linux.sh green
 // for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and checks the log keeps
 // the first run before the second's start line; run 3 starts the second with ci up and no lock
-// holder, so it ABORTs. tokens are in the log after its last start line, which holds one EXIT line,
-// and no row leaves a mutex behind.
+// holder, so it ABORTs. tokens are in the log in order after its last start line, which holds one
+// EXIT line, and no row leaves a mutex behind. A darwin TERM during the sweep or the remote run
+// leaves .stop, which ends that step, and its EXIT line follows the step's end.
 func TestLinux(t *testing.T) {
 	real := map[string]string{}
 	for _, n := range []string{"ps", "cat", "sleep"} {
@@ -606,6 +609,8 @@ func TestLinux(t *testing.T) {
 		{"darwin lock of a live holder", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "darwin", 143, []string{"lock held by '4100001 " + st, "DARWIN EXIT=143"}, "reclaiming"},
 		{"darwin lock of a gone holder", "", "4100001\t" + st, "", "", "darwin", 5, []string{"reclaiming", "DARWIN EXIT=5"}, "lock held by"},
 		{"darwin TERM inside the final release", "", "", "", "", "darwinrel", 143, []string{"rel holds the mutex", "DARWIN EXIT=143"}, ""},
+		{"darwin TERM during the sweep", "", "", "", "", "darwinsweep", 143, []string{"sweep running", "INTERRUPTED", "ssh ended", "DARWIN EXIT=143"}, "swept"},
+		{"darwin TERM during the remote run", "", "", "", "", "darwinrun", 143, []string{"remote running", "INTERRUPTED", "ssh ended", "DARWIN EXIT=143"}, "no result came back"},
 		{"darwin load over 20, then under", "", "", "", "", "darwinload", 5, []string{"over 20; waiting", "load at start (1 5 15 min): 1.00 1.00 1.00", "DARWIN EXIT=5"}, "starting anyway"},
 		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
@@ -614,15 +619,20 @@ func TestLinux(t *testing.T) {
 		{"rerun of a green sha aborts", "", "", "", "", "3", 1, []string{"ABORT: ci on beos-max", "LINUX EXIT=3"}, "LINUX EXIT=0"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
-			kind := map[string]struct{ at, hold, nap string }{
-				"term":       {"; waiting", "", ""},
-				"release":    {"(last holder)", "stop", ""},
-				"start":      {"colima start ci", "start", ""},
-				"darwin":     {"; waiting", "", ""},
-				"darwinrel":  {"rel holds the mutex", "rel", ""},
-				"lockwait":   {"", "", `rm -rf "$HOME/.paseo/locks/colima-ci"`},
-				"load":       {"", "", `rm -f "$HOME/load"`},
-				"darwinload": {"", "", `rm -f "$HOME/load"`},
+			kind := map[string]struct {
+				at, hold, nap string
+				own           bool
+			}{
+				"term":        {"; waiting", "", "", false},
+				"release":     {"(last holder)", "stop", "", false},
+				"start":       {"colima start ci", "start", "", false},
+				"darwin":      {"; waiting", "", "", false},
+				"darwinrel":   {"rel holds the mutex", "rel", "", false},
+				"darwinsweep": {"sweep running", "sweep", "", true},
+				"darwinrun":   {"remote running", "run", "", true},
+				"lockwait":    {"", "", `rm -rf "$HOME/.paseo/locks/colima-ci"`, false},
+				"load":        {"", "", `rm -f "$HOME/load"`, false},
+				"darwinload":  {"", "", `rm -f "$HOME/load"`, false},
 			}[r.run]
 			_, nerr := strconv.Atoi(r.run)
 			chain, darwin := nerr == nil, strings.HasPrefix(r.run, "darwin")
@@ -651,6 +661,8 @@ case $c in
 *' run --rm '*) cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
 *' rm -f '*) n=${c#* rm -f }; echo "docker rm ${n%%"'"*}";;
 *vm.loadavg*) cat "$HOME/load" 2>/dev/null || echo '{ 1.00 1.00 1.00 }';;
+*' sweep') if [ -f "$HOME/hold.sweep" ]; then trap 'echo "ssh ended" >> "$HOME/out"; exit 143' TERM; echo 'sweep running' >> "$HOME/out"; while :; do sleep 0.1; done; fi;;
+*' all '*) if [ -f "$HOME/hold.run" ]; then cat > /dev/null; trap 'echo "ssh ended" >> "$HOME/out"; exit 143' TERM; echo 'remote running' >> "$HOME/out"; while :; do sleep 0.1; done; fi;;
 esac
 `,
 			}
@@ -747,7 +759,7 @@ esac
 						}
 						if !termed && strings.Contains(string(data), kind.at) {
 							termed = true
-							if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
+							if err := syscall.Kill(map[bool]int{false: -c.Process.Pid, true: c.Process.Pid}[kind.own], syscall.SIGTERM); err != nil {
 								t.Fatal(err)
 							}
 							os.Remove(filepath.Join(home, "hold."+kind.hold))
@@ -769,7 +781,13 @@ esac
 				i = 0
 			}
 			last := string(data)[max(i, 0):]
-			if code != r.want || i < 0 || slices.ContainsFunc(r.tokens, func(tok string) bool { return !strings.Contains(last, tok) }) || r.absent != "" && strings.Contains(last, r.absent) ||
+			rest, ordered := last, true
+			for _, tok := range r.tokens {
+				j := strings.Index(rest, tok)
+				ordered = ordered && j >= 0
+				rest = rest[max(j, 0):]
+			}
+			if code != r.want || i < 0 || !ordered || r.absent != "" && strings.Contains(last, r.absent) ||
 				strings.Count(last, " EXIT=") != 1 {
 				t.Fatalf("exit %d, want %d; output %q; log after its last start line %q, want %q, one EXIT and no %q", code, r.want, out, last, r.tokens, r.absent)
 			}
@@ -783,9 +801,10 @@ esac
 				h, _ := os.ReadFile(filepath.Join(locks, "munsu-darwin", "holder"))
 				ents, _ := os.ReadDir(run)
 				kept := r.run == "darwin" && r.want == 143
-				_, stop := os.Stat(filepath.Join(run, ".stop"))
-				if kept != (string(rl) == "first run\n" && len(ents) == 1 && string(h) == r.slot+"\n") || !kept && !strings.Contains(string(rl), "sha "+sha+" part") || stop == nil {
-					t.Fatalf("runner.log %q, %d files in the run dir, lock holder %q, .stop left %v: want the first run's log alone and the live holder's lock only while the run waited, and no .stop once the remote run is over", rl, len(ents), h, stop == nil)
+				_, serr := os.Stat(filepath.Join(run, ".stop"))
+				marked := serr == nil
+				if kept != (string(rl) == "first run\n" && len(ents) == 1 && string(h) == r.slot+"\n") || !kept && !strings.Contains(string(rl), "sha "+sha+" part") || marked != kind.own {
+					t.Fatalf("runner.log %q, %d files in the run dir, lock holder %q, .stop left %v: want the first run's log alone and the live holder's lock only while the run waited, and .stop only from a TERM during a step on beos-max", rl, len(ents), h, marked)
 				}
 			}
 			if chain && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {

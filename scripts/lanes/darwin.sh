@@ -37,7 +37,8 @@ MX=$LK.mutex
 lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
 ME="$$	$(lst $$)"
 mkdir -p "$HOME/.paseo/locks"
-# HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
+# HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held):
+# stop's rel then waits 15 min on that mutex and prints DARWIN EXIT=3.
 HX=
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; say "DARWIN EXIT=3"; exit 3; }; sleep 1; done; HX=1; }
 unlock() { HX=; rmdir "$MX"; }

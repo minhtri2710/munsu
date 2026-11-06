@@ -63,12 +63,20 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
-// SyncDir fsyncs dir, so the entry a rename or link just put in it, or took out of it, survives
-// a crash.
-func SyncDir(dir string) { syncDir(nil, dir) }
+// Link links newname to oldname, then fsyncs newname's dir, so the new entry survives a crash.
+// An existing newname is fs.ErrExist, and its dir is fsynced too: the link that made it may have
+// died before its fsync.
+func Link(oldname, newname string) error {
+	err := os.Link(oldname, newname)
+	if err == nil || errors.Is(err, fs.ErrExist) {
+		syncDir(nil, filepath.Dir(newname))
+	}
+	return err
+}
 
-// syncDir is SyncDir, opening dir through rt when rt is not nil. Its error is dropped: the entry
-// is in place once the rename or link succeeded, and the fsync only makes that durable sooner.
+// syncDir fsyncs dir, so the entry a rename or link just put in it, or took out of it, survives a
+// crash, opening dir through rt when rt is not nil. Its error is dropped: the entry is in place
+// once the rename or link succeeded, and the fsync only makes that durable sooner.
 var syncDir = func(rt *os.Root, dir string) error {
 	open := os.Open
 	if rt != nil {
@@ -722,7 +730,8 @@ func RemoveAll(root, path string) error {
 }
 
 // Rename moves oldpath to newpath, both inside root, through os.Root as RemoveAll does, then
-// fsyncs newpath's dir and, on a move between dirs, oldpath's.
+// fsyncs newpath's dir and, on a move between dirs, oldpath's. A failed move names both paths
+// as given, not as relative to root.
 func Rename(root, oldpath, newpath string) error {
 	r, from, err := inside(oldpath, root)
 	if err != nil {
@@ -738,6 +747,10 @@ func Rename(root, oldpath, newpath string) error {
 	}
 	defer rt.Close()
 	if err := rt.Rename(from, to); err != nil {
+		var le *os.LinkError
+		if errors.As(err, &le) {
+			err = &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: le.Err}
+		}
 		return err
 	}
 	syncDir(rt, filepath.Dir(to))

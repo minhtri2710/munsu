@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -62,11 +63,12 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	// Each write and move into place then fsyncs the dir that holds the new entry, and a move the
 	// dir it left; each dir here is one call's own, so a call that drops its fsync is named. A
 	// failed fsync comes after the entry is in place, so the call still succeeds.
-	wd, ed, from, to := filepath.Join(dir, "w"), filepath.Join(dir, "e"), filepath.Join(dir, "from"), filepath.Join(dir, "to")
-	for _, d := range []string{wd, ed, from, to} {
+	wd, ed, from, to, ld, xd := filepath.Join(dir, "w"), filepath.Join(dir, "e"), filepath.Join(dir, "from"), filepath.Join(dir, "to"), filepath.Join(dir, "l"), filepath.Join(dir, "x")
+	for _, d := range []string{wd, ed, from, to, ld, xd, filepath.Join(dir, "empty")} {
 		os.Mkdir(d, 0o700)
 	}
 	os.WriteFile(filepath.Join(from, "m"), nil, 0o600)
+	os.WriteFile(filepath.Join(xd, "dup"), nil, 0o600)
 	synced := map[string][]string{}
 	sync := syncDir
 	syncDir = func(rt *os.Root, d string) error {
@@ -92,8 +94,20 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
 		t.Error(err)
 	}
+	if err := Link(filepath.Join(to, "moved"), filepath.Join(ld, "linked")); err != nil {
+		t.Error(err)
+	}
+	// An existing name is fs.ErrExist; a link that made it may have died before its fsync.
+	if err := Link(filepath.Join(to, "moved"), filepath.Join(xd, "dup")); !errors.Is(err, fs.ErrExist) {
+		t.Errorf("link onto an existing name: %v, want fs.ErrExist", err)
+	}
+	// A dir at newpath, even an empty one rename(2) would replace, is fs.ErrExist: a stop takes
+	// the next second for its record then.
+	if err := Rename(dir, from, filepath.Join(dir, "empty")); !errors.Is(err, fs.ErrExist) || !strings.Contains(fmt.Sprint(err), "rename "+from+" "+filepath.Join(dir, "empty")) {
+		t.Errorf("rename onto an empty dir: %v, want fs.ErrExist naming both paths", err)
+	}
 	rdir, _ := filepath.EvalSymlinks(dir)
-	for d, want := range map[string]string{"w": "f", "e": "excl", "to": "moved", "from": ""} {
+	for d, want := range map[string]string{"w": "f", "e": "excl", "to": "moved", "from": "", "l": "linked", "x": "dup"} {
 		names, ok := synced[filepath.Join(rdir, d)]
 		if !ok || want != "" && !slices.Contains(names, want) || want == "" && len(names) != 0 {
 			t.Errorf("dir %s: fsynced %v holding %v, want it fsynced holding %q", d, ok, names, want)

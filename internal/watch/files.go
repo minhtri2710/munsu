@@ -271,11 +271,10 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		}
 	}
 	// EEXIST is a pass that linked p and died before it removed p.
-	if err := os.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := store.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
-	store.SyncDir(filepath.Dir(dst))
 	if o.Capped {
 		w.sent[o.Sender] = append(w.sent[o.Sender], w.sys.now())
 	}

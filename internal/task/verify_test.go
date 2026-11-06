@@ -39,6 +39,9 @@ var verifyLayouts = map[string]string{
 	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
 	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
 	"open":   "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
+	// configured's reviewer takes its model and effort from config.yaml's project roles.
+	"configured": "name: configured\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n",
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
@@ -209,6 +212,7 @@ func TestVerify(t *testing.T) {
 		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, "", 0, allSteps, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
+		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -225,6 +229,9 @@ func TestVerify(t *testing.T) {
 			os.Remove(f.e.Home.Path("verified.yaml"))
 			primary := filepath.Join(t.TempDir(), "no-primary")
 			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree}
+			if tc.layout == "configured" {
+				f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Roles: map[string]store.Role{"reviewer": {Model: "m3", Effort: "low"}}}
+			}
 			f.host.screen, f.host.exits = tc.screen, tc.exits != ""
 			if probe := f.e.Sys.probe; tc.exits == "gone" {
 				// The pid is gone once the seat recorded it.
@@ -264,6 +271,9 @@ func TestVerify(t *testing.T) {
 				if p.Seat == "reviewer-1.r1" && cmp.Or(tc.flag, tc.layout) == "mixed" {
 					model, effort, args = "m2", "high", []string{"--model", "m1"}
 				}
+				if tc.layout == "configured" {
+					model, effort = "m3", "low"
+				}
 				if p.Version != "1.0" || p.Args != argsKey(adapter, model, effort, args...) {
 					t.Fatalf("%s: version %s args %s", p.Seat, p.Version, p.Args)
 				}
@@ -291,7 +301,7 @@ func TestVerify(t *testing.T) {
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
 			}
-			if x := f.execs["reviewer-1.r1"].argv; cmp.Or(tc.flag, tc.layout) == "mixed" && !strings.Contains(strings.Join(x, " "), "--model m2 --effort high --model m1") {
+			if x := strings.Join(f.execs["reviewer-1.r1"].argv, " "); cmp.Or(tc.flag, tc.layout) == "mixed" && !strings.Contains(x, "--model m2 --effort high --model m1") || tc.layout == "configured" && !strings.Contains(x, "--model m3 --effort low") {
 				t.Fatalf("reviewer argv %q lacks its role's model and effort", x)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)

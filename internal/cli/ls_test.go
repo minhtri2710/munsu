@@ -469,6 +469,7 @@ func TestLsStopped(t *testing.T) {
 		exit                      string // soldier-2's exit file
 		pending                   []string
 		running                   bool // the stop running its apply holds the record's flock
+		dynamic                   map[string]int
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
@@ -514,8 +515,8 @@ func TestLsStopped(t *testing.T) {
 		{name: "stopped by a plugin command over 4 KiB", records: []rec{because("gone.100", task.ByPlugin("forge", strings.Repeat("x", 5000)))}, args: []string{"ls", "gone"}, at: time.Unix(100, 0),
 			why: "stopped by plugin forge", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
-		{name: "a record keeps the seats that ran", records: []rec{ran}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
+		{name: "a record keeps the seats that ran, a spawned one's included", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, dynamic: map[string]int{"soldier-2": 1}}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
+			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Dynamic: true}}},
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []snapshot.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat the record keeps with no saved capture", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
@@ -553,6 +554,12 @@ func TestLsStopped(t *testing.T) {
 				dir := r.tasks(".done", rc.name)
 				id := rc.name[:strings.LastIndex(rc.name, ".")]
 				taskDir(t, dir, id, rc.lay, rc.rounds)
+				if rc.dynamic != nil {
+					var k task.Task
+					store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &k)
+					k.Dynamic = rc.dynamic
+					write(t, filepath.Join(dir, "task.yaml"), k)
+				}
 				if rc.reason != "" {
 					write(t, filepath.Join(dir, "stop-reason"), []byte(rc.reason+"\n"))
 				}

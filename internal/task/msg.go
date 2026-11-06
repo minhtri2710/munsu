@@ -279,9 +279,8 @@ func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linke
 		}
 		*last = at
 		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
-			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
+			if err = store.Link(f.Name(), filepath.Join(in, k)); err == nil {
 				linked = true
-				store.SyncDir(in)
 			} else if errors.Is(err, fs.ErrExist) {
 				err = nil
 			}
