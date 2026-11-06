@@ -61,7 +61,7 @@ func TestStopCorruptParent(t *testing.T) {
 		{"boss/../../x", false, StopOpts{}, "", ""},
 		{"../lead", false, StopOpts{}, "", ""},
 		{"boss", false, StopOpts{}, "", ""},
-		{"gone/captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop", ""},
+		{"gone/captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop", "reparent"},
 		{"gone/captain-1", true, StopOpts{Children: "stop"}, "", ""},
 		{"boss/Captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop", "reparent"},
 		{"boss/Captain-1", true, StopOpts{Children: "reparent"}, `task k1: parent "boss/Captain-1"…is not <task>/<seat>`, ""},
