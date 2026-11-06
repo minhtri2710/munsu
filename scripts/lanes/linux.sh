@@ -1,8 +1,8 @@
 #!/bin/sh
 # linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
 # on beos-max. Usage: linux.sh <sha> [e2e|e2e-lead] | --sweep. With e2e it runs lane 1 and the
-# local chain's tmux e2e and gate selections instead of lane 2 (log <sha7>-e2e.log); with e2e-lead,
-# lane 1 and TestDoorbellLadder/tmux/lead (log <sha7>-e2elead.log). Logs go to
+# tmux e2e and gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log); with
+# e2e-lead, lane 1 and TestDoorbellLadder/tmux/lead (log <sha7>-e2elead.log). Logs go to
 # ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run, sha
 # <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after the last
 # such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci containers run at
@@ -26,7 +26,7 @@ set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 ST=$HOME/.paseo
-MODE=unit EX=LINUX
+MODE=unit EX=LINUX HX=
 if [ "${1:-}" = --sweep ]; then
   SHA='' S7=sweep MODE=sweep EX=SWEEP
 else
@@ -37,9 +37,10 @@ fi
 U='unset HERDR_ENV HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_BIN_PATH TMUX TMUX_PANE NO_COLOR'
 L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
 if [ $MODE = e2e ]; then
+  . "$H/e2e-select.sh"
   LOG=$ST/reports/munsu/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
-  RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)\$' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
+  RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
 elif [ $MODE = e2e-lead ]; then
   LOG=$ST/reports/munsu/linux/$S7-e2elead.log
   NAME=munsu-linux-e2elead-$S7-$$
@@ -69,10 +70,13 @@ while (1) {
 }
 PL
 )
-say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG"; }
-# quit writes the run's EXIT line and exits rc $1: every exit after the start line has that line,
-# and only one, so a signal between the two is ignored.
-quit() { trap '' TERM INT HUP; say "$EX EXIT=$1"; exit "$1"; }
+# say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
+# `R ... >>"$LOG"` call, whose stdout is the log.
+exec 3>&1
+say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&3; }
+# quit frees the mutex if this run holds it, writes the run's EXIT line and exits rc $1: every exit
+# after the start line has that line, and only one, so a signal between the two is ignored.
+quit() { trap '' TERM INT HUP; [ -z "$HX" ] || unlock; say "$EX EXIT=$1"; exit "$1"; }
 # R runs one sh command line on beos-max (its login shell is fish, so wrap in /bin/sh -c);
 # fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
 R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
@@ -86,8 +90,10 @@ LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; }
-unlock() { rmdir "$MX"; }
+lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
+# HX: this run holds the mutex. It is cleared before the rmdir, so a signal between the two can
+# leave the mutex held but never removes another run's.
+unlock() { HX=; rmdir "$MX"; }
 # nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
 nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 # prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)

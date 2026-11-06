@@ -23,10 +23,13 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) echo "tag: letters, digits, . _ - only"; exi
 S7=$(printf %.7s "$SHA")
 O=$HOME/.paseo/reports/munsu/remote-lanes/$S7-$TAG
 mkdir -p "$O" || exit 2
-(cd "$O" && rm -f runner.log remote.log rc body.log load.txt mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log .stop)
-say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$O/runner.log"; }
-say "sha $SHA part $PART, host beos-max ~/munsu-lanes"
-ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max true 2>/dev/null || { say "ABORT: beos-max unreachable; the darwin lane fails closed"; say "DARWIN EXIT=4"; exit 4; }
+# A run writes the run dir only once it holds the lock; until then say prints to stdout alone, so a
+# rerun of the same sha and tag leaves a running lane's logs alone.
+RL=/dev/null
+say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RL"; }
+SSH='ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max'
+# load prints beos-max's 1, 5 and 15 minute load average.
+load() { $SSH sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2, $3}'; }
 LK=$HOME/.paseo/locks/munsu-darwin
 MX=$LK.mutex
 # lst prints pid $1's start time in one form whatever the caller's TZ and locale: another run reads
@@ -34,9 +37,22 @@ MX=$LK.mutex
 lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
 ME="$$	$(lst $$)"
 mkdir -p "$HOME/.paseo/locks"
-lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; say "DARWIN EXIT=3"; exit 3; }; sleep 1; done; }
-unlock() { rmdir "$MX"; }
+# HX: this run holds the mutex. It is cleared before the rmdir, so a signal between the two can
+# leave the mutex held but never removes another run's.
+HX=
+lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; say "DARWIN EXIT=3"; exit 3; }; sleep 1; done; HX=1; }
+unlock() { HX=; rmdir "$MX"; }
 live() { [ -f "$LK/holder" ] && IFS='	' read -r p s < "$LK/holder" && [ -n "$p" ] && [ "$(lst "$p")" = "$s" ]; }
+# rel removes the lock if its holder is this run. Under HX it skips lock(), so stop, run by a signal
+# inside rel, does not wait on its own mutex.
+rel() { [ -n "$HX" ] || lock; [ "$(cat "$LK/holder" 2>/dev/null)" = "$ME" ] && rm -rf "$LK"; unlock; }
+# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
+nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
+P=
+# stop marks .stop only while its own remote run is up: during the lock wait the run dir may be
+# another run's.
+stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the remote run"; [ -n "$P" ] && { : > "$O/.stop"; wait $P; }; say "load at end (1 5 15 min): $(load)"; rel; say "DARWIN EXIT=143"; exit 143; }
+trap stop TERM INT HUP
 n=0
 while :; do
   lock
@@ -47,22 +63,17 @@ while :; do
   fi
   unlock
   [ $n -eq 0 ] && say "lock held by '$(tr '\t' ' ' < "$LK/holder")'; waiting"
-  n=$((n+1)); [ $n -gt 120 ] && { say "ABORT: lock still held after 60m"; say "DARWIN EXIT=3"; exit 3; }; sleep 30
+  n=$((n+1)); [ $n -gt 120 ] && { say "ABORT: lock still held after 60m"; say "DARWIN EXIT=3"; exit 3; }; nap
 done
-rel() { lock; [ "$(cat "$LK/holder" 2>/dev/null)" = "$ME" ] && rm -rf "$LK"; unlock; }
-SSH='ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max'
+(cd "$O" && rm -f runner.log remote.log rc body.log load.txt mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log .stop)
+RL=$O/runner.log
+say "sha $SHA part $PART, host beos-max ~/munsu-lanes"
+$SSH true 2>/dev/null || { say "ABORT: beos-max unreachable; the darwin lane fails closed"; rel; say "DARWIN EXIT=4"; exit 4; }
 WRAP=$(base64 < "$H/darwin-wrap.pl" | tr -d '\n')
 BODY=$(base64 < "$H/darwin-body.sh" | tr -d '\n')
 # G runs a command for runner r and ends it with TERM (exit 124) once r is gone, file s exists or
 # t seconds pass: a SIGKILLed runner skips its trap, so this ends its ssh within 1 s of its death.
 G='$r=shift; $s=shift; $t=time+shift; $p=fork; if(!$p){exec @ARGV or exit 127} while(1){ if(waitpid($p,1)>0){exit(($?&127)?128+($?&127):$?>>8)} if(!kill(0,$r) || -e $s || time>$t){kill("TERM",$p); waitpid($p,0); exit 124} sleep 1 }'
-# load prints beos-max's 1, 5 and 15 minute load average.
-load() { $SSH sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2, $3}'; }
-P=
-stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the remote run"; : > "$O/.stop"; [ -n "$P" ] && wait $P; say "load at end (1 5 15 min): $(load)"; rel; say "DARWIN EXIT=143"; exit 143; }
-trap stop TERM INT HUP
-# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
-nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 # The sweep comes before the load gate, so an orphaned body from an earlier run adds no load
 # while this run waits. It is guarded like the run and bounded at 300 s; any failure aborts.
 perl -e "$G" $$ "$O/.stop" 300 $SSH "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP sweep" < /dev/null 2>>"$O/remote.log" &

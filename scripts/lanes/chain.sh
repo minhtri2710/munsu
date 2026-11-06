@@ -30,6 +30,7 @@ cd "$W" || exit 9
 # the shared ~/Library/Caches/go-build kept a copy per chain and filled the disk (2026-10-27).
 export GOCACHE="$W/.gocache"
 PH=$H/prod-health.sh
+. "$H/e2e-select.sh"
 if [ "$ONLY" != e2e ]; then "$H/linux.sh" "$SHA" >/dev/null 2>&1; R=$?; echo "LINUX EXIT=$R log ~/.paseo/reports/munsu/linux/$S7.log"; [ $R -eq 0 ] || F=1; fi
 [ -n "$ONLY" ] && [ "$ONLY" != e2e ] && { cd / && rm -rf "$W"; echo "removed snapshot"; exit $F; }
 D=$HOME/.paseo/reports/munsu/e2e/$S7-$TAG
@@ -37,14 +38,14 @@ D=$HOME/.paseo/reports/munsu/e2e/$S7-$TAG
 mkdir -p "$D"
 T=$(mktemp -d /tmp/e2.XXXXXX)
 { echo "snapshot of $SHA from checkout $C (git archive)"; echo "env: six HERDR_*, TMUX, TMUX_PANE, NO_COLOR unset; TMPDIR=/tmp/e2.XXXXXX"
-  echo "tmux: E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)\$' -v ./e2e/"
-  echo "herdr: E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run '<15-test list>' -skip '/^tmux\$' -v ./e2e/"
-  echo "gate: go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/"
-  echo "rex: MUNSU_SEAT, MUNSU_TASK and REX_SERVER, REX_SESSION, REX_BLOCK also unset; E2E_HOSTS=rex go test -count=1 -timeout 10m -run '^TestRexLive\$' -v ./e2e/"; } > "$D/sha.txt"
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux$' -skip '^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)$' -v ./e2e/ > "$D/tmux.log" 2>&1; R=$?; echo "TMUX EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run 'TestHerdrLive|TestFullLoop|TestLocalLoop|TestResumeMidWork|TestDoorbellLadder|TestRepoMunsuIgnored|TestHookOrder|TestHookErrors|TestDoneReplay|TestStopApplyRetry|TestEarlyExitEvidence|TestFleetRecovery|TestSeatHerdrIsolated|TestPluginCommand|TestHerdrRestart' -skip '/^tmux$' -v ./e2e/ > "$D/herdr.log" 2>&1; R=$?; echo "HERDR EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/ > "$D/gate-tests.log" 2>&1; R=$?; echo "GATE EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR -u MUNSU_SEAT -u MUNSU_TASK -u REX_SERVER -u REX_SESSION -u REX_BLOCK TMPDIR="$T" E2E_HOSTS=rex go test -count=1 -timeout 10m -run '^TestRexLive$' -v ./e2e/ > "$D/rex.log" 2>&1; "$H/rex-verdict.sh" $? "$D/rex.log" || F=1
+  echo "tmux: E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/"
+  echo "herdr: E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run '$E2E_HERDR' -skip '/^tmux\$' -v ./e2e/"
+  echo "gate: go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/"
+  echo "rex: MUNSU_SEAT, MUNSU_TASK and REX_SERVER, REX_SESSION, REX_BLOCK also unset; E2E_HOSTS=rex go test -count=1 -timeout 10m -run '$E2E_REX' -v ./e2e/"; } > "$D/sha.txt"
+env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux$' -skip "$E2E_SKIP" -v ./e2e/ > "$D/tmux.log" 2>&1; R=$?; echo "TMUX EXIT=$R"; [ $R -eq 0 ] || F=1
+env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run "$E2E_HERDR" -skip '/^tmux$' -v ./e2e/ > "$D/herdr.log" 2>&1; R=$?; echo "HERDR EXIT=$R"; [ $R -eq 0 ] || F=1
+env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" go test -count=1 -p 2 -timeout 5m -run "$E2E_GATE" -v ./e2e/ > "$D/gate-tests.log" 2>&1; R=$?; echo "GATE EXIT=$R"; [ $R -eq 0 ] || F=1
+env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR -u MUNSU_SEAT -u MUNSU_TASK -u REX_SERVER -u REX_SESSION -u REX_BLOCK TMPDIR="$T" E2E_HOSTS=rex go test -count=1 -timeout 10m -run "$E2E_REX" -v ./e2e/ > "$D/rex.log" 2>&1; "$H/rex-verdict.sh" $? "$D/rex.log" || F=1
 for f in tmux herdr gate-tests rex; do echo "== $f"; grep -E '^e2e: real session|^ok|^FAIL|^--- FAIL' "$D/$f.log"; echo "PASS $(grep -c '^--- PASS' "$D/$f.log") FAIL $(grep -c '^--- FAIL' "$D/$f.log") SKIP $(grep -c '^--- SKIP' "$D/$f.log")"; done
 echo "e2e $D"
 rm -rf "$T" && echo "removed TMPDIR"

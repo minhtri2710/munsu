@@ -1,0 +1,8 @@
+# The e2e selections of every lane, sourced by chain.sh, linux.sh and darwin-body.sh. The tmux run
+# takes each top-level test's tmux subtest but those in E2E_SKIP; herdr, gate and rex each run their
+# own list. A test owned by herdr, gate or rex is in its list and in E2E_SKIP; a test with both a
+# tmux and a herdr subtest is in E2E_HERDR only.
+E2E_SKIP='^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)$'
+E2E_HERDR='^(TestHerdrLive|TestFullLoop|TestLocalLoop|TestResumeMidWork|TestDoorbellLadder|TestRepoMunsuIgnored|TestHookOrder|TestHookErrors|TestDoneReplay|TestStopApplyRetry|TestEarlyExitEvidence|TestFleetRecovery|TestSeatHerdrIsolated|TestPluginCommand|TestHerdrRestart)$'
+E2E_GATE='^(TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)$'
+E2E_REX='^(TestRexLive)$'

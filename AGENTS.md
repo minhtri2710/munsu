@@ -29,8 +29,8 @@ its `status`) and a `prod-health.sh` container list in `~/.config/munsu-lanes/pr
 chain.sh stops when production is unhealthy, unreachable or unconfigured.
 
 Run one darwin lane at a time. The tmux e2e selection skips the herdr, rex and gate tests; a new
-top-level e2e test owned by herdr, rex or a gate joins the `-skip` list in `chain.sh`,
-`darwin-body.sh` and `linux.sh`.
+top-level e2e test owned by herdr, rex or a gate joins the `-skip` list and its own list in
+`scripts/lanes/e2e-select.sh`.
 
 On beos-max a run touches only `~/munsu-lanes`, its own per-run temp dirs, the e2e suite's
 `/tmp/munsu-e2e.*`, the user-level brew tmux that `~/munsu-lanes/bin/tmux` links to, and colima
