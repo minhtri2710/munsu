@@ -167,15 +167,15 @@ func TestAttentionScrolled(t *testing.T) {
 		ents, _ := os.ReadDir(mail)
 		return slices.ContainsFunc(ents, func(d os.DirEntry) bool { return strings.Contains(read(filepath.Join(mail, d.Name())), "hello scr3") })
 	})
-	// The beat follows each pane pass, so a second beat after the delivery follows a whole pane
-	// pass that began with the mail in the inbox, and the ring it held.
+	// The beat follows each pane pass, 30s apart, so a second beat after the delivery follows a
+	// whole pane pass that began with the mail in the inbox, and the ring it held.
 	beat := func() time.Time {
 		var b struct{ Time time.Time }
 		yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "watch.beat"))), &b)
 		return b.Time
 	}
 	for after, i := time.Now(), 0; i < 2; i++ {
-		r.waitFor("a beat after scr3's mail", 30*time.Second, func() bool { return beat().After(after) })
+		r.waitFor("beat "+strconv.Itoa(i+1)+" after scr3's mail", time.Minute, func() bool { return beat().After(after) })
 		after = beat()
 	}
 	bells := func() int { return len(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))) }

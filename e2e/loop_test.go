@@ -224,7 +224,7 @@ func TestDoorbellLadder(t *testing.T) {
 		r.must("send", "deaf1/soldier-1", "hello deaf1")
 		r.must("send", "hear1/soldier-1", "hello hear1")
 		var inbox string
-		r.waitFor("the undelivered notice", 7*time.Minute, func() bool {
+		r.waitFor("the undelivered notice", 11*time.Minute, func() bool {
 			inbox += r.must("inbox")
 			return strings.Contains(inbox, "messages to deaf1/soldier-1 are undelivered: rung four times without an ack")
 		})
@@ -240,7 +240,8 @@ func TestDoorbellLadder(t *testing.T) {
 		ro := attached()
 		// A re-ring never comes before its 90s, less a second as the fake's date rounds to whole
 		// seconds; a slow pass or seat under load may ring later, up to well short of two re-ring
-		// periods.
+		// periods. The notice wait holds that: the first ring's pass within 30s, three re-rings of
+		// up to 150s and the notice on a pass 90s to 120s after ring 4 make 10m, a minute short of 11.
 		ok := ro && len(deaf) == 4
 		for i := 1; ok && i < len(deaf); i++ {
 			ok = deaf[i]-deaf[i-1] >= 89 && deaf[i]-deaf[i-1] <= 150
