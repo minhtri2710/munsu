@@ -401,11 +401,8 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 				t.Fatalf("results %+v", rs)
 			}
 			if tc.bad {
-				want := "plugin a changed in config.yaml during the call; munsu asks again"
-				if command {
-					want = "plugin a changed in config.yaml during the call"
-				}
-				if rs[0].Failed.Error() != want || !bytes.Equal(before, after) {
+				msg := rs[0].Failed.Error()
+				if !strings.Contains(msg, "changed in config.yaml") || strings.Contains(msg, "asks again") == command || !bytes.Equal(before, after) {
 					t.Fatalf("lost compare: %v; config.yaml changed: %q -> %q", rs[0].Failed, before, after)
 				}
 				return

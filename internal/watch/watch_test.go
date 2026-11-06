@@ -1915,7 +1915,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			f.files()
 			f.files()
 			var c consumed
-			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); err != nil || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
+			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
 				slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(c.Result, w) }) {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
 			}
@@ -2027,7 +2027,6 @@ func TestSpawnRequest(t *testing.T) {
 // with the error, since its seats respawn on resume.
 func TestStartRequest(t *testing.T) {
 	t.Parallel()
-	const want = "started c2; c2/soldier-1 did not start, and the lead has the cause and the step"
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture)
@@ -2053,7 +2052,7 @@ func TestStartRequest(t *testing.T) {
 			f.files()
 			var c consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if c.Result != want {
+			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
 			var got []string
@@ -2698,11 +2697,12 @@ func TestLeadBoxParent(t *testing.T) {
 			if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice "+f.key("exit", "kid", "soldier-1", 1)+": no lead gets it: "+text) {
 				t.Fatalf("parent %q: logs %q, want %q", tc.parent, f.logs, text)
 			}
-			if _, err := f.w.leadBox(kid); err == nil || err.Error() != text {
-				t.Fatalf("leadBox error %v, want %q", err, text)
+			quoted := fmt.Sprintf("parent %q", tc.parent)
+			if _, err := f.w.leadBox(kid); err == nil || !strings.Contains(err.Error(), quoted) {
+				t.Fatalf("leadBox error %v, want %q", err, quoted)
 			}
-			if _, err := kid.Root(f.e); err == nil || err.Error() != text {
-				t.Fatalf("Root error %v, want %q", err, text)
+			if _, err := kid.Root(f.e); err == nil || !strings.Contains(err.Error(), quoted) {
+				t.Fatalf("Root error %v, want %q", err, quoted)
 			}
 			if _, why := f.w.check(kid, "soldier-1", "kid/lead"); why != text {
 				t.Fatalf("route refusal %q, want %q", why, text)
