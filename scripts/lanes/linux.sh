@@ -1,8 +1,7 @@
 #!/bin/sh
 # linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
-# on beos-max. Usage: linux.sh <sha> [e2e|e2e-lead] | --sweep. With e2e it runs lane 1 and the
-# tmux e2e and gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log); with
-# e2e-lead, lane 1 and TestDoorbellLadder/tmux/lead (log <sha7>-e2elead.log). Logs go to
+# on beos-max. Usage: linux.sh <sha> [e2e] | --sweep. With e2e it runs lane 1 and the
+# tmux e2e and gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log). Logs go to
 # ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run, sha
 # <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after the last
 # such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci containers run at
@@ -32,7 +31,7 @@ if [ "${1:-}" = --sweep ]; then
 else
   SHA=$(git -C "$M" rev-parse --verify "${1:-}^{commit}") || exit 2
   S7=$(printf %.7s "$SHA")
-  case ${2:-} in ('') ;; (e2e|e2e-lead) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e|e2e-lead] | --sweep"; exit 2;; esac
+  case ${2:-} in ('') ;; (e2e) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e] | --sweep"; exit 2;; esac
 fi
 U='unset HERDR_ENV HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_BIN_PATH TMUX TMUX_PANE NO_COLOR'
 L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
@@ -41,10 +40,6 @@ if [ $MODE = e2e ]; then
   LOG=$ST/reports/munsu/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
   RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
-elif [ $MODE = e2e-lead ]; then
-  LOG=$ST/reports/munsu/linux/$S7-e2elead.log
-  NAME=munsu-linux-e2elead-$S7-$$
-  RUN="$L1 && $U && E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run TestDoorbellLadder/tmux/lead -v ./e2e/"
 else
   LOG=$ST/reports/munsu/linux/$S7.log
   NAME=munsu-linux-$S7-$$
