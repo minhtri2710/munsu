@@ -41,8 +41,10 @@ processes, or a server the run did not start. Signal only processes the run reco
 ## Rules
 
 - **Words.** A commit that adds or widens a refusal, including a new `refuse` path in a
-  first-party plugin, carries a `Words:` trailer: grantor, channel, verbatim quote, e.g.
-  `Words: Human, typed, 2026-10-19: "..."`. No words, no refusal.
+  first-party plugin, carries a `Words:` trailer: grantor, channel, date, then the words
+  restated as an English imperative brief (goal, scope in and out, acceptance, limits,
+  assumptions marked), never a verbatim quote, e.g. `Words: Human, typed, 2026-10-19: Refuse
+  ...`. No words, no refusal.
 - **Refusal tests.** Each refusal's test table gives it two rows, one blocking and one for the
   nearest valid case.
 - **Test growth.** Extend an existing test or table row before adding a new test; a closeout
