@@ -479,6 +479,7 @@ func TestUpdateConfig(t *testing.T) {
 	dropScout := func(project string) func(*Config) error {
 		return func(c *Config) error { delete(c.Projects[project].PluginKeys["f"], "scout"); return nil }
 	}
+	merged := "projects:\n  web: {path: /src/web, plugin_keys: {f: &base {max_load: 1}}}\n# mine\n<<: *base\nmax_tasks: 2 # own\n"
 	for _, tc := range []struct {
 		name, yaml string
 		change     func(*Config) error
@@ -513,9 +514,17 @@ func TestUpdateConfig(t *testing.T) {
 			"projects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off, reviewer: \"off\"}}}\n  web: {path: /src/web, plugin_keys: {f: {scout: off}}}\n"},
 		{"a key from a merge key is dropped", "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr}}}\n",
 			dropScout("app"), nil, "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {}}}\n"},
-		{"anchors and aliases off the changed path stay", "defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n",
+		{"a key beside a merge key is dropped alone", "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr, reviewer: off}}}\n",
+			func(c *Config) error { delete(c.Projects["app"].PluginKeys["f"], "reviewer"); return nil }, nil,
+			"projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr}}}\n"},
+		{"a mapping with a merge key changes only the key named", merged, func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
+			strings.Replace(merged, "max_tasks: 2", "max_tasks: 3", 1)},
+		{"a mapping without a merge key changes only the key named", strings.Replace(merged, "<<: *base", "max_load: 1", 1), func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
+			strings.Replace(merged, "<<: *base\nmax_tasks: 2", "max_load: 1\nmax_tasks: 3", 1)},
+		{"a key only a merge key gives is written over it", merged, func(c *Config) error { c.MaxLoad = 2; return nil }, nil, merged + "max_load: 2\n"},
+		{"anchors, aliases and merge keys off the changed path stay", "defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n",
 			func(c *Config) error { p := c.Projects["app"]; p.Layout = "fleet"; c.Projects["app"] = p; return nil }, nil,
-			"defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: fleet}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n"},
+			"defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: fleet}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := Home{Root: t.TempDir()}

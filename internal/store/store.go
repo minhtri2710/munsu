@@ -484,6 +484,7 @@ func EditYAML(data []byte, before, after any) ([]byte, error) {
 	expand(&doc, &aliases)
 	mergeNode(doc.Content[0], &was, &now)
 	restore(&doc, aliases)
+	untagMerge(&doc)
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(indentOf(doc.Content[0]))
@@ -530,6 +531,17 @@ func restore(doc *yaml.Node, aliases []yaml.Node) {
 	}
 }
 
+// untagMerge clears the tag of each merge key under n that the file did not tag itself, which
+// yaml's encoder would print as !!merge.
+func untagMerge(n *yaml.Node) {
+	if n.Tag == "!!merge" && n.Style&yaml.TaggedStyle == 0 {
+		n.Tag = ""
+	}
+	for _, c := range n.Content {
+		untagMerge(c)
+	}
+}
+
 func copyNode(n *yaml.Node) *yaml.Node {
 	c := *n
 	c.Anchor, c.Content = "", make([]*yaml.Node, len(n.Content))
@@ -541,12 +553,13 @@ func copyNode(n *yaml.Node) *yaml.Node {
 
 // mergeNode writes into d, the file's node of a value that encoded as was, what differs in now:
 // a mapping changes key by key, and a replaced value keeps d's comments and its flow style. A
-// mapping with a merge key is replaced whole, since its keys are not all written in it.
+// changed key that d gets only through a merge key is written into d over it. A mapping that
+// drops a key its merge key gives is replaced whole, since only that can drop it.
 func mergeNode(d, was, now *yaml.Node) {
 	if was != nil && sameNode(was, now) {
 		return
 	}
-	if d.Kind != yaml.MappingNode || now.Kind != yaml.MappingNode || slices.ContainsFunc(d.Content, func(k *yaml.Node) bool { return k.Tag == "!!merge" }) {
+	if d.Kind != yaml.MappingNode || now.Kind != yaml.MappingNode || dropsMerged(d, was, now) {
 		style := now.Style
 		if d.Kind == now.Kind {
 			style |= d.Style & yaml.FlowStyle
@@ -573,6 +586,35 @@ func mergeNode(d, was, now *yaml.Node) {
 
 func sameNode(a, b *yaml.Node) bool {
 	return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameNode)
+}
+
+// dropsMerged reports whether now drops a key of was that mapping d gets through a merge key.
+func dropsMerged(d, was, now *yaml.Node) bool {
+	for i := 0; was != nil && i+1 < len(was.Content); i += 2 {
+		if k := was.Content[i].Value; mapValue(now, k) == nil && inherits(d, k) {
+			return true
+		}
+	}
+	return false
+}
+
+// inherits reports whether mapping m gets key through a merge key.
+func inherits(m *yaml.Node, key string) bool {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Tag != "!!merge" {
+			continue
+		}
+		from := []*yaml.Node{m.Content[i+1]}
+		if from[0].Kind == yaml.SequenceNode {
+			from = from[0].Content
+		}
+		for _, f := range from {
+			if mapValue(f, key) != nil || inherits(f, key) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // mapValue is the value of key in mapping m, or nil.

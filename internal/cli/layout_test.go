@@ -170,7 +170,7 @@ func TestLayoutRefusals(t *testing.T) {
 				if c.args[0] == "new" {
 					if l, err := layout.Load(c.args[1], dir); err != nil || l.Name != c.args[1] || len(l.Roles) == 0 ||
 						len(c.args) > 2 && (len(l.Roles) != 2 || l.Roles["w"].Count != 1 || l.Roles["r"].Count != 2) ||
-						strings.HasPrefix(c.files["src.yaml"], "<<:") && l.Limits.MaxSeats != 4 {
+						strings.HasPrefix(c.files["src.yaml"], "<<:") && (l.Limits.MaxSeats != 4 || !strings.HasPrefix(readDir(t, dir)[c.args[1]+".yaml"], "<<: {limits: {max_seats: 4}}\n")) {
 						t.Errorf("new %s: %v\n%s", c.args[1], err, readDir(t, dir)[c.args[1]+".yaml"])
 					}
 				}
