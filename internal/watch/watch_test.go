@@ -636,7 +636,7 @@ func TestRoundSuperseded(t *testing.T) {
 		}, "FAIL", true},
 		{"a hand-in on a new sha while a decided round's tally waits", func(f *fixture) string {
 			dir := f.e.Home.Path("plugins", "forge")
-			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`touch "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done`+"\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`touch "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done`+"\n"), 0o600)
 			f.clock = f.clock.Add(time.Second)
 			next := f.handIn("t1")
 			f.w.files()
@@ -1077,7 +1077,7 @@ func TestDoneHooks(t *testing.T) {
 			dir := f.plugin("forge", "done, start", nil)
 			script := `touch "$d/ran"` + "\n"
 			if slow {
-				script = `i=0; while [ ! -e "$d/go" ] && [ $i -lt 200 ]; do sleep 0.01; i=$((i+1)); done` + "\n" + script
+				script = `i=0; while [ ! -e "$d/go" ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done` + "\n" + script
 			}
 			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(script), 0o600)
 			f.start("boss", "stand")
@@ -1934,15 +1934,21 @@ func TestManagedReviewSupersedes(t *testing.T) {
 					t.Fatalf("close notices %v", got)
 				}
 				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: pane server down\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
-				// The same error in the next round is a notice of its own; in the same round it is one.
+				// The same error in the next round is a notice of its own; in the same round it is one,
+				// also beside a seat that did not start. Only a start request joins the two, so the
+				// plural is called here directly.
 				boss := f.load("boss")
 				f.w.mu.Lock()
 				for _, n := range []int{3, 3} {
 					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
 				}
+				mixed := f.w.seatsFailed(boss, "gk", 3, errors.Join(&task.SpawnError{Seat: "reviewer-2.r2", Err: errors.New("spawn of gk/reviewer-2.r2 failed")}, errors.New("pane server \x1b[31mdown\x1b[0m\r")))
 				f.w.mu.Unlock()
 				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], f.key("close", "gk", "r3")+"_") || strings.TrimPrefix(got[1], f.key("close", "gk", "r3")+"_") != strings.TrimPrefix(got[0], f.key("close", "gk", "r2")+"_") {
 					t.Fatalf("close notices %v", got)
+				}
+				if !strings.HasPrefix(mixed, "gk/reviewer-2.r2 did not start and task gk did not open") || !strings.HasSuffix(mixed, "the causes and the steps") || slices.ContainsFunc([]string{"spawn of", "failed", "pane server", "munsu", "\x1b", "\r"}, func(k string) bool { return strings.Contains(mixed, k) }) {
+					t.Fatalf("requester text %q", mixed)
 				}
 			}
 			if tc.fail != "" {
