@@ -94,9 +94,14 @@ func TestLayoutRefusals(t *testing.T) {
 		{"new on a user name", "", nil, []string{"new", "mine"}, "", "",
 			"layout mine exists; pick another name, or change it with munsu layout edit mine --file PATH, PATH holding the whole new layout, or with --editor"},
 		{"new on a free name", "", nil, []string{"new", "team"}, "", "", ""},
-		{"new from a null source", "", map[string]string{"src.yaml": "null\n"}, []string{"new", "team", "--from", "src"}, "", "",
-			"layout src: not a YAML mapping; fix it, then run munsu check"},
+		{"new from a null source", "", map[string]string{"src.yaml": "null\n"}, []string{"new", "team", "--from", "src"}, "", "", "not a YAML mapping"},
+		{"new from an empty source", "", map[string]string{"src.yaml": ""}, []string{"new", "team", "--from", "src"}, "", "", "not a YAML mapping"},
 		{"new from a mapping source", "", map[string]string{"src.yaml": two}, []string{"new", "team", "--from", "src"}, "", "", ""},
+		{"new from a source whose name is a list", "", map[string]string{"src.yaml": strings.Replace(two, "name: mine", "name: [x]", 1)},
+			[]string{"new", "team", "--from", "src"}, "", "", ""},
+		{"new from a source with a top-level merge key", "", map[string]string{"src.yaml": "<<: {limits: {max_seats: 4}}\n" + two}, []string{"new", "team", "--from", "src"}, "", "", ""},
+		{"new from a source with an unknown key", "", map[string]string{"src.yaml": two + "bogus: 1\n"}, []string{"new", "team", "--from", "src"}, "", "",
+			"munsu check would report new errors"},
 		{"new on a 41-character name", "", nil, []string{"new", strings.Repeat("a", 41)}, "", "",
 			`layout name "` + strings.Repeat("a", 41) + `" must match ^[a-z0-9][a-z0-9-]{0,39}$; pick one of lowercase letters, digits and dashes`},
 		{"new on a 40-character name", "", nil, []string{"new", strings.Repeat("a", 40)}, "", "", ""},
@@ -158,6 +163,11 @@ func TestLayoutRefusals(t *testing.T) {
 				}
 				if cand, ok := c.files["../../cand.yaml"]; ok && readDir(t, dir)["mine.yaml"] != cand {
 					t.Errorf("mine.yaml is not the --file input:\n%s", readDir(t, dir)["mine.yaml"])
+				}
+				if c.args[0] == "new" {
+					if l, err := layout.Load(c.args[1], dir); err != nil || l.Name != c.args[1] || len(l.Roles) == 0 {
+						t.Errorf("new %s: %v\n%s", c.args[1], err, readDir(t, dir)[c.args[1]+".yaml"])
+					}
 				}
 				return
 			}
@@ -296,13 +306,17 @@ roles:
 			if out := runLayout(t, r, "edit", "alias"); !out.Changed {
 				t.Errorf("unchanged: %+v", out)
 			}
+			data, _ := os.ReadFile(filepath.Join(dir, "alias.yaml"))
 			l, err := layout.Load("alias", dir)
+			if err != nil {
+				t.Fatalf("%v:\n%s", err, data)
+			}
 			got := map[string]string{}
 			for n, role := range l.Roles {
 				got[n] = fmt.Sprint(role.Count, " ", role.Model)
 			}
-			if data, _ := os.ReadFile(filepath.Join(dir, "alias.yaml")); err != nil || !reflect.DeepEqual(got, c.want) {
-				t.Errorf("roles %v %v, want %v:\n%s", got, err, c.want, data)
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("roles %v, want %v:\n%s", got, c.want, data)
 			}
 		})
 	}

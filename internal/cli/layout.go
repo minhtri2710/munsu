@@ -49,19 +49,20 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		if errors.Is(err, layout.ErrNoLayout) {
 			return err
 		}
-		var l *layout.Layout
+		// The source is decoded as plain YAML, not as a layout: munsu check judges the copy.
+		var src map[string]any
 		if err == nil {
 			err = layoutMapping(data)
 		}
 		if err == nil {
-			l, err = layout.Parse(data)
+			err = yaml.Unmarshal(data, &src)
 		}
 		if err != nil {
 			return fmt.Errorf("layout %s: %w; fix it, then run munsu check", from, err)
 		}
-		named := *l
-		named.Name = name
-		if data, err = store.EditYAML(data, l, &named); err != nil {
+		named := maps.Clone(src)
+		named["name"] = name
+		if data, err = store.EditYAML(data, src, named); err != nil {
 			return err
 		}
 		return a.writeLayout(name, nil, data, "munsu layout new "+name+" --from "+from)
