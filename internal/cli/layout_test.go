@@ -168,7 +168,9 @@ func TestLayoutRefusals(t *testing.T) {
 					t.Errorf("mine.yaml is not the --file input:\n%s", readDir(t, dir)["mine.yaml"])
 				}
 				if c.args[0] == "new" {
-					if l, err := layout.Load(c.args[1], dir); err != nil || l.Name != c.args[1] || len(l.Roles) == 0 {
+					if l, err := layout.Load(c.args[1], dir); err != nil || l.Name != c.args[1] || len(l.Roles) == 0 ||
+						len(c.args) > 2 && (len(l.Roles) != 2 || l.Roles["w"].Count != 1 || l.Roles["r"].Count != 2) ||
+						strings.HasPrefix(c.files["src.yaml"], "<<:") && l.Limits.MaxSeats != 4 {
 						t.Errorf("new %s: %v\n%s", c.args[1], err, readDir(t, dir)[c.args[1]+".yaml"])
 					}
 				}
@@ -274,10 +276,10 @@ roles:
 		t.Errorf("count x: no refusal in\n%s", r.out.String())
 	}
 
-	// Keeping every answer changes nothing and writes nothing.
-	r.a.in = iotest.OneByteReader(strings.NewReader("0\n\n\n\n\n\n\n\n0\n\n\n\n\n\n\n"))
-	if out = runLayout(t, r, "edit", "mine"); out.Changed || out.Next == nil || len(out.Next) != 0 {
-		t.Errorf("unchanged edit: %+v", out)
+	// Keeping every answer, r's count a space, changes nothing and writes nothing.
+	r.a.in = iotest.OneByteReader(strings.NewReader("0\n \n\n\n\n\n\n\n0\n\n\n\n\n\n\n"))
+	if out = runLayout(t, r, "edit", "mine"); out.Changed || out.Next == nil || len(out.Next) != 0 || strings.Contains(r.out.String(), "is not a whole number") {
+		t.Errorf("unchanged edit: %+v\n%s", out, r.out.String())
 	}
 
 	// The form writes through no alias: a's model is anchored and b's aliases it, or not; role b

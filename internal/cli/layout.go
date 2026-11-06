@@ -224,7 +224,8 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 		fields := []huh.Field{huh.NewNote().Title(title),
 			// An empty count keeps the role's: the accessible form reads an empty line as the default.
 			huh.NewInput().Title("Count").Value(&count).Validate(func(s string) error {
-				if _, err := strconv.Atoi(strings.TrimSpace(s)); s != "" && err != nil {
+				s = strings.TrimSpace(s)
+				if _, err := strconv.Atoi(s); s != "" && err != nil {
 					return fmt.Errorf("count %q is not a whole number", s)
 				}
 				return nil
