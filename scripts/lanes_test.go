@@ -783,8 +783,9 @@ esac
 				h, _ := os.ReadFile(filepath.Join(locks, "munsu-darwin", "holder"))
 				ents, _ := os.ReadDir(run)
 				kept := r.run == "darwin" && r.want == 143
-				if kept != (string(rl) == "first run\n" && len(ents) == 1 && string(h) == r.slot+"\n") || !kept && !strings.Contains(string(rl), "sha "+sha+" part") {
-					t.Fatalf("runner.log %q, %d files in the run dir, lock holder %q: want the first run's log alone and the live holder's lock only while the run waited", rl, len(ents), h)
+				_, stop := os.Stat(filepath.Join(run, ".stop"))
+				if kept != (string(rl) == "first run\n" && len(ents) == 1 && string(h) == r.slot+"\n") || !kept && !strings.Contains(string(rl), "sha "+sha+" part") || stop == nil {
+					t.Fatalf("runner.log %q, %d files in the run dir, lock holder %q, .stop left %v: want the first run's log alone and the live holder's lock only while the run waited, and no .stop once the remote run is over", rl, len(ents), h, stop == nil)
 				}
 			}
 			if chain && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {

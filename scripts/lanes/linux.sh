@@ -91,8 +91,7 @@ MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
-# HX: this run holds the mutex. It is cleared before the rmdir, so a signal between the two can
-# leave the mutex held but never removes another run's.
+# HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
 unlock() { HX=; rmdir "$MX"; }
 # nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
 nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }

@@ -37,8 +37,7 @@ MX=$LK.mutex
 lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
 ME="$$	$(lst $$)"
 mkdir -p "$HOME/.paseo/locks"
-# HX: this run holds the mutex. It is cleared before the rmdir, so a signal between the two can
-# leave the mutex held but never removes another run's.
+# HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
 HX=
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; say "DARWIN EXIT=3"; exit 3; }; sleep 1; done; HX=1; }
 unlock() { HX=; rmdir "$MX"; }
@@ -95,7 +94,7 @@ say "run on beos-max (bound 3600s), remote run dir ~/munsu-lanes/r/$S7-$$"
   "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP $S7-$$ $PART $SHA $BODY" 2>>"$O/remote.log" | tar -x -C "$O" ) &
 P=$!
 # A trapped signal interrupts wait, so the trap runs while the remote run is still going.
-wait $P
+wait $P; P=
 sed -i '' '/^hb$/d' "$O/remote.log"
 if [ -f "$O/rc" ]; then rc=$(cat "$O/rc"); rm -f "$O/rc"; else say "FAIL: no result came back from beos-max; see $O/remote.log"; tail -5 "$O/remote.log"; rc=5; fi
 if [ -f "$O/lane2.rc" ]; then
