@@ -169,10 +169,13 @@ prompt_arg: ["{prompt}"]
 				}
 				return
 			}
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(tt.want, "…") {
-				if err == nil || !strings.Contains(err.Error(), tok) {
+				i := strings.Index(rest, tok)
+				if err == nil || i < 0 {
 					t.Fatalf("err = %v, want %q", err, tt.want)
 				}
+				rest = rest[i+len(tok):]
 			}
 		})
 	}
@@ -207,8 +210,13 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := userAdapter(t, tt.file, tt.body)
 			bad := (tt.want == "") != (err == nil) || errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness")
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(tt.want, "…") {
-				bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+				i := strings.Index(rest, tok)
+				if bad = bad || i < 0; bad {
+					break
+				}
+				rest = rest[i+len(tok):]
 			}
 			if bad {
 				t.Fatalf("err = %v, want %q", err, tt.want)
@@ -656,8 +664,13 @@ func TestCheckRefusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args)}, "munsu harness verify claude --layout l --project p")
 			bad := (tt.wantErr == "") != (err == nil)
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(tt.wantErr, "…") {
-				bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+				i := strings.Index(rest, tok)
+				if bad = bad || i < 0; bad {
+					break
+				}
+				rest = rest[i+len(tok):]
 			}
 			if bad {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)

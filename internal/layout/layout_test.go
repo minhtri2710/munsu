@@ -2,6 +2,7 @@ package layout
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,10 +122,13 @@ func TestValidateRefusals(t *testing.T) {
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
 			}
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(c.want, "…") {
-				if c.want != "" && (err == nil || !strings.Contains(err.Error(), tok)) {
+				i := strings.Index(rest, tok)
+				if c.want != "" && (err == nil || i < 0) {
 					t.Fatalf("want refusal %q, got %v", c.want, err)
 				}
+				rest = rest[i+len(tok):]
 			}
 		})
 	}
@@ -140,8 +144,13 @@ func TestValidateRefusals(t *testing.T) {
 				err = l.Validate(facts{})
 			}
 			bad := err == nil || strings.Contains(err.Error(), "\n")
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(c.want, "…") {
-				bad = bad || !strings.Contains(err.Error(), tok)
+				i := strings.Index(rest, tok)
+				if bad = bad || i < 0; bad {
+					break
+				}
+				rest = rest[i+len(tok):]
 			}
 			if bad {
 				t.Fatalf("want one violation %q, got %v", c.want, err)
@@ -278,10 +287,13 @@ func TestValueSource(t *testing.T) {
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
 			}
+			rest := fmt.Sprint(err)
 			for _, tok := range strings.Split(c.want, "…") {
-				if c.want != "" && (err == nil || !strings.Contains(err.Error(), tok)) {
+				i := strings.Index(rest, tok)
+				if c.want != "" && (err == nil || i < 0) {
 					t.Fatalf("want refusal %q, got %v", c.want, err)
 				}
+				rest = rest[i+len(tok):]
 			}
 		})
 	}
@@ -386,8 +398,13 @@ func TestNotFound(t *testing.T) {
 		}
 		missing := c.kind == "layout" && strings.HasPrefix(c.want, "no layout")
 		bad := (c.want == "") != (err == nil)
+		rest := fmt.Sprint(err)
 		for _, tok := range strings.Split(c.want, "…") {
-			bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+			i := strings.Index(rest, tok)
+			if bad = bad || i < 0; bad {
+				break
+			}
+			rest = rest[i+len(tok):]
 		}
 		if bad || errors.Is(err, ErrNoLayout) != missing {
 			t.Errorf("%s %q: %v, want %q", c.kind, c.name, err, c.want)

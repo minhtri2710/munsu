@@ -775,8 +775,13 @@ func TestRefusals(t *testing.T) {
 					_, err = s.Install(h, environ)
 				}
 				bad := (tc.want == "") != (err == nil)
-				for _, tok := range append(strings.Split(tc.want, "…"), tc.fail) {
-					bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+				rest := fmt.Sprint(err)
+				for _, tok := range append([]string{tc.fail}, strings.Split(tc.want, "…")...) {
+					i := strings.Index(rest, tok)
+					if bad = bad || i < 0; bad {
+						break
+					}
+					rest = rest[i+len(tok):]
 				}
 				if bad {
 					t.Fatalf("err %v, want %q from %q", err, tc.want, tc.fail)

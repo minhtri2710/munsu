@@ -457,7 +457,7 @@ func TestRefusals(t *testing.T) {
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
-		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d…"+notReady+"…munsu watch", os.Getpid()), staleWatcher},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d, then "+notReady+"…munsu watch", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stale…munsu service restart", registeredStale},
 		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped…munsu service restart", registeredStopped},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
@@ -497,8 +497,13 @@ func TestRefusals(t *testing.T) {
 			code := r.run(c.args...)
 			got := r.err.String()
 			bad := c.refusal == "" && code != 0
+			rest := got
 			for _, tok := range strings.Split(c.refusal, "…") {
-				bad = bad || !strings.Contains(got, tok)
+				i := strings.Index(rest, tok)
+				if bad = bad || i < 0; bad {
+					break
+				}
+				rest = rest[i+len(tok):]
 			}
 			if bad {
 				t.Errorf("exit %d, want refusal %q, got %s", code, c.refusal, got)
