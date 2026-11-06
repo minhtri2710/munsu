@@ -310,7 +310,7 @@ func (t *Task) LeadBox(e Env) (*Task, string, error) {
 	}
 	id, s, ok := t.ParentSeat()
 	if !ok {
-		return nil, "", fmt.Errorf("task %s: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop %[1]s", t.ID, t.Parent)
+		return nil, "", t.badParent()
 	}
 	p, err := Load(e, id)
 	return p, s, err

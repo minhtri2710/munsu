@@ -62,7 +62,7 @@ func (w *watcher) panes() {
 		}()
 		gc := map[string][]string{}
 		for _, t := range w.tasks() {
-			for _, s := range task.SeatNames(task.TaskDir(w.e.Home, t.ID)) {
+			for _, s := range task.SeatNames(w.taskDir(t.ID)) {
 				if k := "poll " + t.ID + "/" + s; !w.busy[k] {
 					w.busy[k] = true
 					w.poll(t, s, true)
@@ -265,7 +265,7 @@ func timesOut(t *task.Task, round os.FileInfo) time.Time {
 // pane: alive, dead or never started. absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
-	fi, err := os.Stat(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"))
+	fi, err := os.Stat(filepath.Join(w.taskDir(t.ID), "round"))
 	if err != nil || w.sys.now().Before(timesOut(t, fi)) {
 		return false
 	}
@@ -323,7 +323,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapt
 	}
 	text := head + task.Evidence(last) + "\n" + next
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
-		if fi, err := os.Stat(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round")); err == nil {
+		if fi, err := os.Stat(filepath.Join(w.taskDir(t.ID), "round")); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
 		}
 	}
@@ -507,8 +507,8 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 			w.log(r.Failed.Error())
 		}
 		if r.Status != "" {
-			os.MkdirAll(filepath.Join(task.TaskDir(w.e.Home, t.ID), "status"), 0o700)
-			store.WriteFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
+			os.MkdirAll(filepath.Join(w.taskDir(t.ID), "status"), 0o700)
+			store.WriteFile(filepath.Join(w.taskDir(t.ID), "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
 		}
 		w.pluginNotices(t, r.Notices)
 	}
@@ -575,7 +575,7 @@ func (w *watcher) doorbells(t *task.Task) {
 	if t.Parent == "" {
 		boxes = append(boxes, box{t, "lead"})
 	}
-	for _, s := range task.SeatNames(task.TaskDir(w.e.Home, t.ID)) {
+	for _, s := range task.SeatNames(w.taskDir(t.ID)) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {

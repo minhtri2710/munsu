@@ -135,12 +135,12 @@ func whyText(reason, parent string) string {
 	var name, command string
 	switch n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n {
 	case 1:
-		return oneLine("stopped by plugin " + name)
+		return esc.OneLine("stopped by plugin " + name)
 	case 2:
-		return oneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
+		return esc.OneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
 	}
 	if seat, ok := strings.CutPrefix(reason, "request "); ok {
-		return oneLine("stopped at the request of seat " + seat)
+		return esc.OneLine("stopped at the request of seat " + seat)
 	}
 	pid, _, _ := strings.Cut(parent, "/")
 	return strings.ReplaceAll(whys[reason], "<parent>", pid)
@@ -155,9 +155,6 @@ func (r *Record) PendingApply() []string {
 	p, _ := readPending(r.Dir)
 	return p.Plugins
 }
-
-// oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
-func oneLine(s string) string { return strings.Join(strings.Fields(esc.Strip(s)), " ") }
 
 // StoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:
 // where its record is read. It is empty when id is live or has no record.

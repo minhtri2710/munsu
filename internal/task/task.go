@@ -217,6 +217,11 @@ func (t *Task) ParentSeat() (pid, ps string, ok bool) {
 	return pid, ps, true
 }
 
+// badParent refuses t's parent that ParentSeat does not split.
+func (t *Task) badParent() *refusal {
+	return &refusal{fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), "fix that line, or end the task with munsu stop " + t.ID}
+}
+
 // suggest turns id into one checkID accepts: any other character becomes a separator, a run of
 // separators becomes its first, and the ends lose theirs.
 func suggest(id string) string {
@@ -529,12 +534,19 @@ func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	return out, err
 }
 
-// ancestors returns t and its parents up to the root, or up to the child of task top.
+// ancestors returns t and its parents up to the root, or up to the child of task top. A parent
+// that is not <task>/<seat> is refused.
 func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 	chain := []*Task{t}
 	for range 32 {
-		id, _, _ := strings.Cut(t.Parent, "/")
-		if id == "" || id == top {
+		if t.Parent == "" {
+			return chain, nil
+		}
+		id, _, ok := t.ParentSeat()
+		if !ok {
+			return nil, t.badParent()
+		}
+		if id == top {
 			return chain, nil
 		}
 		var err error

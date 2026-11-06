@@ -537,10 +537,13 @@ func (w *watcher) same(k *task.Task) bool {
 	return err == nil && t.UUID == k.UUID
 }
 
+// taskDir is tasks/<id> in the watcher's home.
+func (w *watcher) taskDir(id string) string { return task.TaskDir(w.e.Home, id) }
+
 // seatDir is seat s's dir under tasks/<t.ID>, never under t's own dir, which a verify task or a
 // moved record changes.
 func (w *watcher) seatDir(t *task.Task, s string) task.SeatDir {
-	return task.SeatAt(task.TaskDir(w.e.Home, t.ID), s)
+	return task.SeatAt(w.taskDir(t.ID), s)
 }
 
 // box is an inbox: a seat's, or with seat "lead" a root task's lead.

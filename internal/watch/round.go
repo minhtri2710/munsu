@@ -192,9 +192,9 @@ const tipUnknown = "unknown"
 // ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
 // line was written. The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) bool {
-	data, err := os.ReadFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"))
+	data, err := os.ReadFile(filepath.Join(w.taskDir(t.ID), "round"))
 	if err == nil {
-		err = store.WriteFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
+		err = store.WriteFile(filepath.Join(w.taskDir(t.ID), "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
 	}
 	if err != nil {
 		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
@@ -285,10 +285,10 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
 		if out == task.RoundPass && hs != "" {
-			if root, err := w.rootLead(t); err != nil {
+			if root, err := t.Root(w.e); err != nil {
 				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
-				w.notice(root, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
+				w.notice(box{root, "lead"}, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
 			}
 		}
 	} else {

@@ -102,6 +102,14 @@ func TestDiagnose(t *testing.T) {
 		os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700)
 		store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), Seat{Role: "soldier", Retired: true})
 	}
+	// parented makes t1 a child of parent, its seats alive.
+	parented := func(parent string) func(f *fixture) {
+		return func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			tk.Parent = parent
+			tk.save()
+		}
+	}
 	// childExited makes t1's soldier-1 a dead seat of a child of parent, with its exit notice
 	// planted in inbox when that is set.
 	childExited := func(parent string, inbox func(f *fixture) string) func(f *fixture) {
@@ -147,6 +155,10 @@ func TestDiagnose(t *testing.T) {
 				store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Handin(), "r1"), Handin{Sha: sha, Body: "x"})
 			}
 		}
+	}
+	// badParent is the finding for t1's parent link that is not <task>/<seat>.
+	badParent := func(parent string) string {
+		return fmt.Sprintf("bad_parent: task t1: parent %q in its task.yaml is not <task>/<seat> -> fix that line, or end the task with munsu stop t1", parent)
 	}
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	const install = "munsu service install, or munsu watch in the foreground where no user manager should run it"
@@ -205,11 +217,13 @@ func TestDiagnose(t *testing.T) {
 			s.Attention = "trust_gate"
 			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
 		}, nil, nil},
+		{"child whose parent is not <task>/<seat>", beat.WatcherReady, false, parented("boss/Captain-1"), nil, []string{badParent("boss/Captain-1")}},
+		{"child whose parent is <task>/<seat>", beat.WatcherReady, false, parented("boss/captain-1"), nil, nil},
 		{"child seat exited, unreported", beat.WatcherReady, false, childExited("boss/captain-1", nil), nil, unreported},
 		{"child seat exited, exit notice in the parent seat's inbox", beat.WatcherReady, false, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},
-		{"child seat exited, parent id climbs out of tasks", beat.WatcherReady, false, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
-		{"child seat exited, parent id climbs out of tasks to a writer seat", beat.WatcherReady, false, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
-		{"child seat exited, parent seat climbs out of its dir", beat.WatcherReady, false, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
+		{"child seat exited, parent id climbs out of tasks", beat.WatcherReady, false, childExited("../lead", at("seats", "lead", "inbox")), nil, append([]string{badParent("../lead")}, unreported...)},
+		{"child seat exited, parent id climbs out of tasks to a writer seat", beat.WatcherReady, false, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, append([]string{badParent("../soldier-1")}, unreported...)},
+		{"child seat exited, parent seat climbs out of its dir", beat.WatcherReady, false, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x"), badParent("boss/../../x")}, unreported...)},
 		{"every seat dead at once, unreported, one reader voted", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)

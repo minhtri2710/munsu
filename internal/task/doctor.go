@@ -109,16 +109,19 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 				notes = append(notes, hw.Line(t.tag(s)))
 			}
 		}
-		host, err := e.Host(t.Host)
-		if err != nil {
-			continue
-		}
 		inbox := t.SeatDir("lead").Inbox()
 		if t.Parent != "" {
 			inbox = ""
 			if pid, ps, ok := t.ParentSeat(); ok {
 				inbox = SeatAt(TaskDir(e.Home, pid), ps).Inbox()
+			} else {
+				r := t.badParent()
+				add("bad_parent", r.step, "%s", r.why)
 			}
+		}
+		host, err := e.Host(t.Host)
+		if err != nil {
+			continue
 		}
 		var dead []string
 		var unreported [][2]string

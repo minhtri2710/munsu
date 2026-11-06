@@ -24,6 +24,9 @@ func Strip(s string) string {
 	return b.String()
 }
 
+// OneLine is s stripped, with each run of spaces, tabs and newlines one space.
+func OneLine(s string) string { return strings.Join(strings.Fields(Strip(s)), " ") }
+
 func escLen(s string) int {
 	if len(s) < 2 {
 		return len(s)

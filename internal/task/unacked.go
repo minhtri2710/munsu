@@ -63,11 +63,9 @@ type Outbox struct {
 func (t *Task) Outboxes() []Outbox {
 	lead := t.SeatDir("lead")
 	obs := []Outbox{{lead.Outbox(), "lead", "lead", string(lead), false}}
-	ents, _ := os.ReadDir(SeatsDir(t.dir))
-	for _, d := range ents {
-		if s, sd := d.Name(), t.SeatDir(d.Name()); d.IsDir() && s != "lead" {
-			obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})
-		}
+	for _, s := range SeatNames(t.dir) {
+		sd := t.SeatDir(s)
+		obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})
 	}
 	return obs
 }

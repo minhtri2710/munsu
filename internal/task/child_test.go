@@ -67,6 +67,20 @@ func (f *fixture) live() []string {
 func TestChildRefusals(t *testing.T) {
 	t.Parallel()
 	const both = "children: {layouts: [duo, post], depth: 2}\n"
+	// under starts k1 under boss/captain-1, and kid under k1/captain-1 when kid is set, then
+	// sets k1's parent link.
+	under := func(parent string, kid bool) func(f *fixture) {
+		return func(f *fixture) {
+			f.kid("boss/captain-1", "k1", "post")
+			if kid {
+				f.kid("k1/captain-1", "kid", "duo")
+				f.host.state["kid/soldier-1"] = pane.Dead
+			}
+			k, _ := Load(f.e, "k1")
+			k.Parent = parent
+			k.save()
+		}
+	}
 	for _, tc := range []struct {
 		name, children string
 		setup          func(f *fixture)
@@ -100,6 +114,12 @@ func TestChildRefusals(t *testing.T) {
 				f.kid("boss/captain-1", fmt.Sprintf("k%d", i), "duo")
 			}
 		}, "", StartOpts{}, ""},
+		{"children.max full but for a child whose parent is not <task>/<seat>, which doctor names", "children: {layouts: [duo, post], max: 1, depth: 2}\n", func(f *fixture) {
+			under("boss/Captain-1", false)(f)
+			if fs, _, _ := Diagnose(f.e, false); !slices.ContainsFunc(fs, func(x Finding) bool { return x.Kind == "bad_parent" && strings.HasPrefix(x.Detail, "task k1:") }) {
+				f.t.Fatalf("doctor findings %v", fs)
+			}
+		}, "", StartOpts{}, ""},
 		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
 		{"children.max full under a grant without stop", "children: {layouts: [duo], max: 1}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "duo")
@@ -120,6 +140,11 @@ func TestChildRefusals(t *testing.T) {
 			f.kid("k1/captain-1", "k2", "post")
 		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2"},
 		{"at children.depth", both, func(f *fixture) { f.kid("boss/captain-1", "k1", "post") }, "k1/captain-1", StartOpts{}, ""},
+		{"a seat whose task's parent is not <task>/<seat>", both, under("boss/Captain-1", false), "k1/captain-1", StartOpts{},
+			`task k1: parent "boss/Captain-1" in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop k1`},
+		{"existing descendant under a parent that is not <task>/<seat>", both, under("boss/Captain-1", true), "k1/captain-1", StartOpts{},
+			"task kid exists and does not descend from k1/captain-1"},
+		{"existing descendant under a parent that is <task>/<seat>", both, under("boss/captain-1", true), "k1/captain-1", StartOpts{}, ""},
 		{"an ancestor's lower children.depth", "children: {layouts: [duo, post]}\n", func(f *fixture) {
 			f.writePost(both)
 			f.kid("boss/captain-1", "k1", "post")

@@ -1,4 +1,6 @@
-// Package beat reads a home's watcher: its watch.beat and its readiness.
+// Package beat reads a home's watcher: its watch.beat and its readiness, with ServiceStep and
+// InstallStep, the step for a watcher that is not ready, and ExeOf, the executable identity the
+// watcher writes into its beat.
 package beat
 
 import (

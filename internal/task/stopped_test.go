@@ -62,6 +62,10 @@ func TestStopCorruptParent(t *testing.T) {
 		{"boss", false, StopOpts{}, ""},
 		{"gone/captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop"},
 		{"gone/captain-1", true, StopOpts{Children: "stop"}, ""},
+		{"boss/Captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop"},
+		{"boss/Captain-1", true, StopOpts{Children: "reparent"}, `task k1: parent "boss/Captain-1" in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop k1`},
+		{"bad id/lead", true, StopOpts{Children: "reparent"}, `task k1: parent "bad id/lead" in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop k1`},
+		{"boss/captain-1", true, StopOpts{Children: "reparent"}, ""},
 	} {
 		name := tc.parent
 		if tc.kids {
@@ -91,7 +95,7 @@ func TestStopCorruptParent(t *testing.T) {
 				return
 			}
 			want(t, err, "")
-			if len(f.stopped(id)) != 1 || tc.kids && len(f.stopped("gk")) != 1 {
+			if len(f.stopped(id)) != 1 || (len(f.stopped("gk")) == 1) != (tc.o.Children == "stop") {
 				t.Fatalf("done records %v %v", f.stopped(id), f.stopped("gk"))
 			}
 		})

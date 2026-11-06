@@ -387,7 +387,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			p.stops = append(p.stops, kp)
 		}
 	case o.Children == "reparent":
-		if p.root, err = t.root(e); err != nil {
+		if p.root, err = t.Root(e); err != nil {
 			return nil, err
 		}
 	default:
@@ -517,14 +517,14 @@ func (p *stopping) childless(e Env) error {
 	cmd := p.o.cmd(p.t.ID)
 	step := fmt.Sprintf("stop them too with %s --children stop", cmd)
 	// A broken parent chain leaves no root to hand them to, and reparent refuses it.
-	if root, err := p.t.root(e); err == nil {
+	if root, err := p.t.Root(e); err == nil {
 		step += fmt.Sprintf(", or hand them to %s with %s --children reparent", e.rootLead(root), cmd)
 	}
 	return &refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")), step}
 }
 
-// root is the task at the top of t's parent links.
-func (t *Task) root(e Env) (*Task, error) {
+// Root is the task at the top of t's parent links.
+func (t *Task) Root(e Env) (*Task, error) {
 	chain, err := t.ancestors(e, "")
 	if err != nil {
 		return nil, err
