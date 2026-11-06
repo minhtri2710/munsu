@@ -2663,8 +2663,8 @@ func TestLeadBoxParent(t *testing.T) {
 			}
 		})
 	}
-	// kid under a chain of n tasks: 32 links in all reach the root lead, and 33 are refused,
-	// naming kid.
+	// kid under a chain of n tasks: a chain of 32 tasks (31 links) reaches the root lead, and
+	// one of 33 tasks is refused, naming kid.
 	for _, n := range []int{31, 32} {
 		f := newFixture(t)
 		f.child()
@@ -2683,7 +2683,7 @@ func TestLeadBoxParent(t *testing.T) {
 		}
 		root, err := kid.Root(f.e)
 		if n == 31 && (err != nil || root.ID != "c31") || n == 32 && (err == nil || err.Error() != "task kid: the parent chain is over 32 links") {
-			t.Fatalf("%d links: root %v, err %v", n+1, root, err)
+			t.Fatalf("%d tasks: root %v, err %v", n+1, root, err)
 		}
 	}
 }

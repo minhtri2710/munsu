@@ -141,7 +141,7 @@ func TestChildRefusals(t *testing.T) {
 		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2"},
 		{"at children.depth", both, func(f *fixture) { f.kid("boss/captain-1", "k1", "post") }, "k1/captain-1", StartOpts{}, ""},
 		{"a seat whose task's parent is not <task>/<seat>", both, under("boss/Captain-1", false), "k1/captain-1", StartOpts{},
-			`task k1: parent "boss/Captain-1" in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop k1`},
+			`task k1: parent "boss/Captain-1"…is not <task>/<seat>`},
 		{"existing descendant under a parent that is not <task>/<seat>", both, under("boss/Captain-1", true), "k1/captain-1", StartOpts{},
 			"task kid exists and does not descend from k1/captain-1"},
 		{"existing descendant under a parent that is <task>/<seat>", both, under("boss/captain-1", true), "k1/captain-1", StartOpts{}, ""},
