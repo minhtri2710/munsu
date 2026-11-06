@@ -2052,7 +2052,7 @@ func TestStartRequest(t *testing.T) {
 			f.files()
 			var c consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") {
+			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
 			var got []string
@@ -2701,11 +2701,12 @@ func TestLeadBoxParent(t *testing.T) {
 			if _, err := f.w.leadBox(kid); err == nil || !strings.Contains(err.Error(), quoted) {
 				t.Fatalf("leadBox error %v, want %q", err, quoted)
 			}
-			if _, err := kid.Root(f.e); err == nil || !strings.Contains(err.Error(), quoted) {
-				t.Fatalf("Root error %v, want %q", err, quoted)
+			_, why := f.w.check(kid, "soldier-1", "kid/lead")
+			if _, err := kid.Root(f.e); err == nil || err.Error() != why {
+				t.Fatalf("Root error %v, route refusal %q", err, why)
 			}
-			if _, why := f.w.check(kid, "soldier-1", "kid/lead"); why != text {
-				t.Fatalf("route refusal %q, want %q", why, text)
+			if !strings.Contains(why, quoted) {
+				t.Fatalf("route refusal %q, want %q", why, quoted)
 			}
 		})
 	}
