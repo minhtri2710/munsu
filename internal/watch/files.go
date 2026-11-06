@@ -870,10 +870,11 @@ func failNote(id, s string, err error, step string) string {
 
 // seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
 // start and any other failure of round n, then the same of each kid's in err, and returns what
-// the requester reads instead of the causes and their steps. err is not nil.
-func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string {
+// the requester of request req, its file name's uuid, reads instead of the causes and their
+// steps. err is not nil.
+func (w *watcher) seatsFailed(by *task.Task, req, id string, n int, err error) string {
 	var seats, ids []string
-	w.failed(by, id, n, err, &seats, &ids)
+	w.failed(by, req, id, n, err, &seats, &ids)
 	var parts []string
 	if len(seats) > 0 {
 		parts = append(parts, strings.Join(seats, ", ")+" did not start")
@@ -889,10 +890,10 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 
 // failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not
 // start to seats, and id to ids if it had any other failure. An id that does not load gets its
-// notices keyed on by, with round n and the cause's hash for the generation it cannot read, and
-// munsu ls as the step; a seat's too is of task-level kind close, since remote reads a seat of by
-// from a spawn key, and runs no hook for one by lacks.
-func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids *[]string) {
+// notices keyed on by, with req, which a replay keeps and a new request changes, and the cause's
+// hash for the generation it cannot read, and munsu ls as the step; a seat's too is of task-level
+// kind close, since remote reads a seat of by from a spawn key, and runs no hook for one by lacks.
+func (w *watcher) failed(by *task.Task, req, id string, n int, err error, seats, ids *[]string) {
 	fails := task.SpawnFailures(err)
 	var rest []error
 	var kids []*task.KidError
@@ -925,14 +926,14 @@ func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids 
 		})
 	} else {
 		for _, f := range fails {
-			w.toLead(by, by.NoticeKey("close", id, r, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
+			w.toLead(by, by.NoticeKey("close", id, req, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
 		}
 		for _, e := range rest {
-			w.toLead(by, by.NoticeKey("close", id, r, sum(e)), failNote(id, "", e, ls))
+			w.toLead(by, by.NoticeKey("close", id, req, sum(e)), failNote(id, "", e, ls))
 		}
 	}
 	for _, k := range kids {
-		w.failed(by, k.ID, w.rounds(k.ID), k.Err, seats, ids)
+		w.failed(by, req, k.ID, w.rounds(k.ID), k.Err, seats, ids)
 	}
 }
 
@@ -1197,7 +1198,8 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx contex
 // runs as a job, holding mu but not the flock. A replay checks the request its consumed file
 // holds here too, and its start only resumes.
 func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func(ctx context.Context) (result, detail string, err error), why string) {
-	if _, ok := reqUUID(name); !ok {
+	req, ok := reqUUID(name)
+	if !ok {
 		return nil, "the file name is not <uuid>.yaml"
 	}
 	if len(data) > 64<<10 {
@@ -1265,7 +1267,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			}
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
-				return "started", q.ID + "; " + w.seatsFailed(t, q.ID, w.rounds(q.ID), err), nil
+				return "started", q.ID + "; " + w.seatsFailed(t, req, q.ID, w.rounds(q.ID), err), nil
 			}
 			return "started", q.ID, err
 		}, ""
@@ -1305,7 +1307,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		why = fmt.Sprintf("task %s does not descend from %s/%s%s", id, t.ID, s, own)
 	}
 	return func(ctx context.Context) (string, string, error) {
-		detail, err := w.manage(ctx, t, s, id, seat, m)
+		detail, err := w.manage(ctx, t, s, req, id, seat, m)
 		return "managed", detail, err
 	}, why
 }
@@ -1324,8 +1326,9 @@ func (w *watcher) rounds(id string) (n int) {
 // manage runs the lead command's own code, off mu, for a valid manage request by seat s of task
 // by. Its detail names what it acted on; a review's names the round it opened, and the one it
 // ended. A review that opened a round and then failed answers managed, since the round is
-// recorded and its readers respawn on resume. A retire is logged, as the watcher acted.
-func (w *watcher) manage(ctx context.Context, by *task.Task, s, id, seat string, m task.ManageReq) (string, error) {
+// recorded and its readers respawn on resume. A retire is logged, as the watcher acted. name is
+// the request's file name's uuid.
+func (w *watcher) manage(ctx context.Context, by *task.Task, s, name, id, seat string, m task.ManageReq) (string, error) {
 	e, req := w.e, by.ID+"/"+s
 	switch m.Verb {
 	case "review":
@@ -1341,14 +1344,14 @@ func (w *watcher) manage(ctx context.Context, by *task.Task, s, id, seat string,
 			detail = fmt.Sprintf("review of %s: round %d ended %s, superseded by round %d", id, sup.N, sup.Outcome, n)
 		}
 		if err != nil {
-			return detail + "; " + w.seatsFailed(by, id, n, err), nil
+			return detail + "; " + w.seatsFailed(by, name, id, n, err), nil
 		}
 		return detail, nil
 	case "restart":
 		var err error
 		w.off(func() { err = task.Restart(ctx, e, id, seat, m.Fresh, m.Harness, req) })
 		if len(task.SpawnFailures(err)) > 0 {
-			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
+			return "", errors.New(w.seatsFailed(by, name, id, w.rounds(id), err))
 		}
 		return "restart of " + id + "/" + seat, err
 	case "stop":

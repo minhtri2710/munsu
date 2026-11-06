@@ -1940,9 +1940,9 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				boss := f.load("boss")
 				f.w.mu.Lock()
 				for _, n := range []int{3, 3} {
-					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
+					f.w.seatsFailed(boss, "", "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
 				}
-				mixed := f.w.seatsFailed(boss, "gk", 3, errors.Join(&task.SpawnError{Seat: "reviewer-2.r2", Err: errors.New("spawn of gk/reviewer-2.r2 failed")}, errors.New("pane server \x1b[31mdown\x1b[0m\r")))
+				mixed := f.w.seatsFailed(boss, "", "gk", 3, errors.Join(&task.SpawnError{Seat: "reviewer-2.r2", Err: errors.New("spawn of gk/reviewer-2.r2 failed")}, errors.New("pane server \x1b[31mdown\x1b[0m\r")))
 				f.w.mu.Unlock()
 				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], f.key("close", "gk", "r3")+"_") || strings.TrimPrefix(got[1], f.key("close", "gk", "r3")+"_") != strings.TrimPrefix(got[0], f.key("close", "gk", "r2")+"_") {
 					t.Fatalf("close notices %v", got)
@@ -2051,11 +2051,22 @@ func TestStartRequest(t *testing.T) {
 		return []string{"seat " + tag + " did not start: spawn of " + tag + " failed: redboom\n", "revive it with munsu restart " + tag}
 	}
 	one, more := ", and the lead has the cause and the step", ", and the lead has the causes and the steps"
+	const start = "kind: start\nid: c2\nlayout: duo\ntext: go\n"
 	// standing makes c2 a standing child whose captain-1 is dead, with kid gc.
 	standing := func(f *fixture) {
 		child(f, "c2", "stand", "boss/captain-1")
 		child(f, "gc", "", "c2/captain-1")
 		f.host.state["c2/captain-1"] = pane.Dead
+	}
+	// unload makes c2 not load, its task.yaml kept as c2.yaml in HOME, once its resume reaches
+	// gc/soldier-1, dead.
+	unload := func(f *fixture) {
+		f.host.state["gc/soldier-1"] = pane.Dead
+		f.host.onAlive = map[string]func(){"gc/soldier-1": func() {
+			good, _ := os.ReadFile(f.path("c2", "task.yaml"))
+			os.WriteFile(f.e.Home.Path("c2.yaml"), good, 0o600)
+			os.WriteFile(f.path("c2", "task.yaml"), []byte("{\n"), 0o600)
+		}}
 	}
 	for _, tc := range []struct {
 		name           string
@@ -2096,11 +2107,10 @@ func TestStartRequest(t *testing.T) {
 		}, "c2/captain-1", "c2/captain-1 did not start and task gc did not open its round cleanly" + more, "spawn", "c2", "captain-1", spawned("c2/captain-1"), 2},
 		{"an existing standing child that does not load once it resumed", func(f *fixture) {
 			standing(f)
-			f.host.state["gc/soldier-1"] = pane.Dead
-			f.host.onAlive = map[string]func(){"gc/soldier-1": func() { os.WriteFile(f.path("c2", "task.yaml"), []byte("{\n"), 0o600) }}
+			unload(f)
 			os.Mkdir(f.path("c2", "round"), 0o700)
 			f.plugin("pager", "notice", nil)
-		}, "c2/captain-1", "c2/captain-1 did not start and task c2 did not open its round cleanly" + more, "close", "boss", "c2_r0_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 2},
+		}, "c2/captain-1", "c2/captain-1 did not start and task c2 did not open its round cleanly" + more, "close", "boss", "c2_" + m1 + "_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2108,12 +2118,16 @@ func TestStartRequest(t *testing.T) {
 			f.start("boss", "stand")
 			tc.setup(f)
 			f.host.fail, f.host.failMsg = tc.fail, ": \x1b[31mred\x1b[0m\rboom"
-			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte(start), 0o600)
 			f.files()
-			var c consumed
-			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if !strings.HasPrefix(c.Result, "started c2; ") || !strings.HasSuffix(c.Result, tc.want) || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "directory") || strings.Contains(c.Result, "munsu") {
-				t.Fatalf("a recorded start that failed answered %q", c.Result)
+			result := func(m string) string {
+				var c consumed
+				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				return c.Result
+			}
+			r := result(m1)
+			if !strings.HasPrefix(r, "started c2; ") || !strings.HasSuffix(r, tc.want) || strings.ContainsAny(r, "\x1b\r") || strings.Contains(r, "boom") || strings.Contains(r, "directory") || strings.Contains(r, "munsu") {
+				t.Fatalf("a recorded start that failed answered %q", r)
 			}
 			// notices are the lead's spawn and close notices, and those of tc's key prefix.
 			notices := func() (all, got []string) {
@@ -2138,26 +2152,31 @@ func TestStartRequest(t *testing.T) {
 					t.Fatalf("notice hooks %q, logs %q", all, f.logs)
 				}
 				round := slices.DeleteFunc(slices.Clone(all), func(n string) bool {
-					return !strings.HasPrefix(n, f.key("close", "boss", "c2", "r0")+"_") || strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_")
+					return !strings.HasPrefix(n, f.key("close", "boss", "c2", m1)+"_") || strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_")
 				})
 				if len(round) != 1 {
 					t.Fatalf("round notices %v of %v", round, all)
 				}
 				f.notice("boss", round[0], []string{"task c2 did not open its round cleanly: ", "is a directory", "check it with munsu ls c2"}, []string{"\x1b", "\r"})
-				// A replay of the same failure posts nothing new; the same failure in a later round is
-				// a notice of its own.
-				fail := &task.SpawnError{Seat: "captain-1", Err: errors.New("spawn of c2/captain-1 failed" + f.host.failMsg)}
-				f.w.mu.Lock()
-				f.w.seatsFailed(f.load("boss"), "c2", 0, fail)
-				f.w.mu.Unlock()
-				if again, _ := notices(); !slices.Equal(again, all) {
-					t.Fatalf("a replay posted %v over %v", again, all)
-				}
-				f.w.mu.Lock()
-				f.w.seatsFailed(f.load("boss"), "c2", 1, fail)
-				f.w.mu.Unlock()
-				if later, _ := notices(); len(later) != len(all)+1 || !slices.ContainsFunc(later, func(n string) bool { return strings.HasPrefix(n, f.key("close", "boss", "c2", "r1", "captain-1")+"_") }) {
-					t.Fatalf("a later round posted %v over %v", later, all)
+				// The same failures again: a replay of m1, by the next watcher, posts nothing new; a new
+				// request m2 posts one new notice per failure.
+				for _, m := range []string{m1, m2} {
+					good, _ := os.ReadFile(f.e.Home.Path("c2.yaml"))
+					os.WriteFile(f.path("c2", "task.yaml"), good, 0o600)
+					unload(f)
+					if m == m1 {
+						os.Remove(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"))
+						store.WriteYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), consumed{Acting: true, Request: start})
+						f.w = newWatcher(context.Background(), f.e, f.sys)
+						f.w.log = func(s string) { f.logs = append(f.logs, s) }
+					} else {
+						os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m2+".yaml"), []byte(start), 0o600)
+					}
+					f.files()
+					again, _ := notices()
+					if r := result(m); !strings.HasSuffix(r, tc.want) || m == m1 && !slices.Equal(again, all) || m == m2 && (len(again) != len(all)+2 || !slices.ContainsFunc(again, func(n string) bool { return strings.HasPrefix(n, f.key("close", "boss", "c2", m2, "captain-1")+"_") })) {
+						t.Fatalf("request %s answered %q and posted %v over %v", m, r, again, all)
+					}
 				}
 			}
 		})
@@ -2195,7 +2214,7 @@ func TestManageVerb(t *testing.T) {
 			f.child()
 			boss, _ := task.Load(f.e, "boss")
 			f.w.mu.Lock()
-			_, err := f.w.manage(context.Background(), boss, "captain-1", "gk", "", task.ManageReq{Verb: tc.verb})
+			_, err := f.w.manage(context.Background(), boss, "captain-1", "", "gk", "", task.ManageReq{Verb: tc.verb})
 			f.w.mu.Unlock()
 			_, gone := os.Stat(f.path("gk"))
 			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) || (gone == nil) != (tc.err != "") {
