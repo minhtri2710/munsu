@@ -49,20 +49,28 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		if errors.Is(err, layout.ErrNoLayout) {
 			return err
 		}
-		// The source is decoded as plain YAML, not as a layout: munsu check judges the copy.
-		var src map[string]any
+		var root *yaml.Node
 		if err == nil {
-			err = layoutMapping(data)
-		}
-		if err == nil {
-			err = yaml.Unmarshal(data, &src)
+			root, err = layoutMapping(data)
 		}
 		if err != nil {
 			return fmt.Errorf("layout %s: %w; fix it, then run munsu check", from, err)
 		}
-		named := maps.Clone(src)
-		named["name"] = name
-		if data, err = store.EditYAML(data, src, named); err != nil {
+		named := *root
+		named.Content = slices.Clone(root.Content)
+		i := 0
+		for i < len(named.Content) && named.Content[i].Value != "name" {
+			i += 2
+		}
+		v := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: name}
+		if i < len(named.Content) {
+			// The anchor stays, so an alias of the old name still has its anchor to resolve.
+			v.Anchor = named.Content[i+1].Anchor
+			named.Content[i+1] = v
+		} else {
+			named.Content = append(named.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "name"}, v)
+		}
+		if data, err = store.EditYAML(data, root, &named); err != nil {
 			return err
 		}
 		return a.writeLayout(name, nil, data, "munsu layout new "+name+" --from "+from)
@@ -163,17 +171,17 @@ func (a *app) checkLayout(name string) func([]byte) (errs, warns []string) {
 	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e, name, data) }
 }
 
-// layoutMapping refuses data that is empty or whose YAML root is not a mapping, which
-// store.EditYAML would replace whole.
-func layoutMapping(data []byte) error {
+// layoutMapping is data's YAML root mapping. It refuses data that is empty or whose root is not
+// a mapping, which store.EditYAML would replace whole.
+func layoutMapping(data []byte) (*yaml.Node, error) {
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return err
+		return nil, err
 	}
 	if len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return errors.New("not a YAML mapping")
+		return nil, errors.New("not a YAML mapping")
 	}
-	return nil
+	return doc.Content[0], nil
 }
 
 // layoutForm asks each role's keys, in name order, and writes the keys the Human changed into
@@ -183,7 +191,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 	again := "munsu layout edit " + name
 	l, err := layout.Parse(data)
 	if err == nil {
-		err = layoutMapping(data)
+		_, err = layoutMapping(data)
 	}
 	if err != nil {
 		return fmt.Errorf("layout %s: %w; fix it with %s --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check", name, err, again)

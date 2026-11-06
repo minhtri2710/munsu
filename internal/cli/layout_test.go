@@ -99,6 +99,9 @@ func TestLayoutRefusals(t *testing.T) {
 		{"new from a mapping source", "", map[string]string{"src.yaml": two}, []string{"new", "team", "--from", "src"}, "", "", ""},
 		{"new from a source whose name is a list", "", map[string]string{"src.yaml": strings.Replace(two, "name: mine", "name: [x]", 1)},
 			[]string{"new", "team", "--from", "src"}, "", "", ""},
+		{"new from a source whose name holds a duplicate key", "", map[string]string{"src.yaml": strings.Replace(two, "name: mine", "name: {a: 1, a: 2}", 1)},
+			[]string{"new", "team", "--from", "src"}, "", "", ""},
+		{"new from a source with no name", "", map[string]string{"src.yaml": strings.Replace(two, "name: mine\n", "", 1)}, []string{"new", "team", "--from", "src"}, "", "", ""},
 		{"new from a source with a top-level merge key", "", map[string]string{"src.yaml": "<<: {limits: {max_seats: 4}}\n" + two}, []string{"new", "team", "--from", "src"}, "", "", ""},
 		{"new from a source with an unknown key", "", map[string]string{"src.yaml": two + "bogus: 1\n"}, []string{"new", "team", "--from", "src"}, "", "",
 			"munsu check would report new errors"},
@@ -243,12 +246,6 @@ func TestLayoutWrites(t *testing.T) {
 	runLayout(t, r, "new", "copy", "--from", "mine")
 	if data, _ := os.ReadFile(filepath.Join(dir, "copy.yaml")); string(data) != strings.Replace(mineYAML, "name: mine", "name: copy", 1) {
 		t.Errorf("copy.yaml:\n%s", data)
-	}
-	write(t, filepath.Join(dir, "noname.yaml"), []byte(strings.Replace(mineYAML, "name: mine\n", "", 1)))
-	runLayout(t, r, "new", "named", "--from", "noname")
-	if l, err := layout.Load("named", dir); err != nil || l.Name != "named" {
-		data, _ := os.ReadFile(filepath.Join(dir, "named.yaml"))
-		t.Errorf("named.yaml from a layout with no name: %v\n%s", err, data)
 	}
 
 	// Accessible huh, roles in name order. Role r: harness none; count x, refused, then 2; the
