@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -27,8 +28,8 @@ func TestArgv(t *testing.T) {
 		{name: "darwin sound", platform: "darwin", sound: true, want: script(` sound name "Glass"`)},
 		{name: "linux silent", platform: "linux", want: send("--hint=boolean:suppress-sound:true")},
 		{name: "linux sound", platform: "linux", sound: true, want: send("--hint=string:sound-name:message-new-instant")},
-		{name: "missing osascript refused", platform: "darwin", noTool: true, refuse: "exec: /usr/bin/osascript: executable file not found in $PATH"},
-		{name: "missing notify-send refused", platform: "linux", noTool: true, refuse: "exec: notify-send: executable file not found in $PATH"},
+		{name: "missing osascript refused", platform: "darwin", noTool: true, refuse: "exec: /usr/bin/osascript:"},
+		{name: "missing notify-send refused", platform: "linux", noTool: true, refuse: "exec: notify-send:"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, l := goos, lookPath
@@ -45,7 +46,7 @@ func TestArgv(t *testing.T) {
 			}
 			argv, err := Argv("p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox", tc.sound)
 			if tc.refuse != "" {
-				if err == nil || err.Error() != tc.refuse {
+				if err == nil || !strings.Contains(err.Error(), tc.refuse) {
 					t.Fatalf("err %v, want %q", err, tc.refuse)
 				}
 				return

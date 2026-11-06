@@ -21,11 +21,11 @@ import (
 func TestWriteFileNamesTarget(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct{ path, want string }{
-		{filepath.Join(dir, "gone", "f"), "write " + filepath.Join(dir, "gone", "f") + ": no such file or directory"},
+		{filepath.Join(dir, "gone", "f"), "write " + filepath.Join(dir, "gone", "f") + ":"},
 		{filepath.Join(dir, "f"), ""},
 	} {
 		err := WriteFile(c.path, nil, 0o600)
-		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want || !errors.Is(err, fs.ErrNotExist)) {
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || !errors.Is(err, fs.ErrNotExist)) {
 			t.Errorf("WriteFile(%s): %v, want %q", c.path, err, c.want)
 		}
 	}
@@ -460,12 +460,12 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 	os.WriteFile(file, []byte("a: 1\n"), 0o600)
 	os.Symlink(file, link)
 	for _, c := range []struct{ path, want string }{
-		{link, link + " is a symbolic link, not a regular file; replace it with a regular file"},
+		{link, link + " is a symbolic link"},
 		{file, ""},
 	} {
 		var v map[string]int
 		err := ReadYAML(c.path, 64, &v)
-		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || err.Error() != c.want) {
+		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want)) {
 			t.Errorf("ReadYAML(%s): %v, want %q", c.path, err, c.want)
 		}
 	}

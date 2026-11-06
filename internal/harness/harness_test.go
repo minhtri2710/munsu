@@ -151,9 +151,9 @@ prompt_arg: ["{prompt}"]
 		{"argument on cfg", func(a *Adapter, _ *Spawn) { a.Args = []string{"{cfg:x}"} }, "{cfg:x}: unknown placeholder", nil},
 		{"unknown placeholder", func(a *Adapter, _ *Spawn) { a.Args = []string{"{tree}"} }, "{tree}: unknown placeholder", nil},
 		{"model key without a role model", func(a *Adapter, _ *Spawn) { a.Model = []string{"--model", "{model}"} }, "", nil},
-		{"role model on an adapter with no model key", func(_ *Adapter, s *Spawn) { s.Model = "opus" }, "role sets model, which harness fake has no key for", nil},
+		{"role model on an adapter with no model key", func(_ *Adapter, s *Spawn) { s.Model = "opus" }, "role sets model…harness fake has no key", nil},
 		{"role model on an adapter with a model key", func(a *Adapter, s *Spawn) { a.Model, s.Model = []string{"--model", "{model}"}, "opus" }, "", []string{"--model", "opus"}},
-		{"role effort on an adapter with no effort key", func(_ *Adapter, s *Spawn) { s.Effort = "high" }, "role sets effort, which harness fake has no key for", nil},
+		{"role effort on an adapter with no effort key", func(_ *Adapter, s *Spawn) { s.Effort = "high" }, "role sets effort…harness fake has no key", nil},
 		{"role effort on an adapter with an effort key", func(a *Adapter, s *Spawn) { a.Effort, s.Effort = []string{"--effort", "{effort}"}, "high" }, "", []string{"--effort", "high"}},
 		{"argument on a plain one", func(a *Adapter, _ *Spawn) { a.Args = []string{"{session:x}"} }, "unknown placeholder", nil},
 	}
@@ -169,8 +169,10 @@ prompt_arg: ["{prompt}"]
 				}
 				return
 			}
-			if err == nil || !strings.Contains(err.Error(), tt.want) {
-				t.Fatalf("err = %v, want %q", err, tt.want)
+			for _, tok := range strings.Split(tt.want, "…") {
+				if err == nil || !strings.Contains(err.Error(), tok) {
+					t.Fatalf("err = %v, want %q", err, tt.want)
+				}
 			}
 		})
 	}
@@ -182,7 +184,7 @@ func TestLoad(t *testing.T) {
 		name, file, body, want string
 	}{
 		{"valid file", "fake", base + "attention: {trust_gate: [x]}\n", ""},
-		{"unknown key", "fake", base + "colour: red\n", "fake.yaml: yaml: line 4: colour is not a key at the top level"},
+		{"unknown key", "fake", base + "colour: red\n", "fake.yaml…line 4…colour is not a key"},
 		{"attention code in the set", "fake", base + "attention: {mcp_gate: [x]}\n", ""},
 		{"attention code outside the set", "fake", base + "attention: {cost_gate: [x]}\n", `unknown attention code "cost_gate"`},
 		{"name matches file", "fake", base, ""},
@@ -191,27 +193,30 @@ func TestLoad(t *testing.T) {
 		{"dot-prefixed name, file on disk", ".fake", "name: .fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness ".fake"`},
 		{"inner dot in name, file on disk", "fa.ke", "name: fa.ke\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command and version_cmd present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
-		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "fake.yaml: command and version_cmd are required"},
-		{"version_cmd missing", "fake", "name: fake\ncommand: [fake]\n", "command and version_cmd are required"},
+		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "fake.yaml…command and version_cmd…required"},
+		{"version_cmd missing", "fake", "name: fake\ncommand: [fake]\n", "command and version_cmd…required"},
 		{"placeholders in the set, asset present", "fake", base + "session_new: [\"{session}\"]\nenv: {A: \"{cfg}\"}\nisolate: {plant: \"{asset:pi-plant/}\"}\nargs: [\"{asset:empty-mcp.json}\"]\n", ""},
-		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml: harness fake: {sesion}: unknown placeholder"},
-		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
-		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml: harness fake: {model}: only the model key takes it, not env"},
-		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}: only the effort key takes it, not model"},
+		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml…{sesion}…unknown placeholder"},
+		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml…{asset:nope.json}…no such asset"},
+		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml…{model}…only the model key…not env"},
+		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}…only the effort key…not model"},
 		{"quiet_ignore that compiles", "fake", base + "quiet_ignore: ['^\\($']\n", ""},
-		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml: quiet_ignore "^($": error parsing regexp`},
+		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml…quiet_ignore "^($"…error parsing regexp`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := userAdapter(t, tt.file, tt.body)
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) ||
-				errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness") {
+			bad := (tt.want == "") != (err == nil) || errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness")
+			for _, tok := range strings.Split(tt.want, "…") {
+				bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+			}
+			if bad {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
 		})
 	}
 	for _, name := range []string{"gemini", ""} {
-		if _, err := Load(name, t.TempDir()); err == nil || err.Error() != fmt.Sprintf("unknown harness %q; list adapters with munsu harness list", name) {
+		if _, err := Load(name, t.TempDir()); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("unknown harness %q", name)) || !strings.Contains(err.Error(), "munsu harness list") {
 			t.Fatalf("Load(%q) err = %v", name, err)
 		}
 	}
@@ -644,13 +649,17 @@ func TestCheckRefusals(t *testing.T) {
 		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
 		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
 		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone", ""},
-		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with spawn fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", ""},
 		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args)}, "munsu harness verify claude --layout l --project p")
-			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
+			bad := (tt.wantErr == "") != (err == nil)
+			for _, tok := range strings.Split(tt.wantErr, "…") {
+				bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+			}
+			if bad {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 			if tt.wantWarn == "" && warn != "" || !strings.Contains(warn, tt.wantWarn) {

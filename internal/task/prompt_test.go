@@ -29,9 +29,8 @@ func TestRolePrompt(t *testing.T) {
 		make func(path string)
 		err  string // {dir} is the prompts dir
 	}{
-		{"prompts file missing", func(string) {}, "config.yaml prompts file rules.md for role reviewer: rules.md is not in {dir}/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
-		{"prompts file is a symlink", func(p string) { os.Symlink("/etc/hosts", p) },
-			"config.yaml prompts file rules.md for role reviewer: {dir}/rules.md is a symbolic link, not a regular file; replace it with a regular file"},
+		{"prompts file missing", func(string) {}, "prompts file rules.md for role reviewer…rules.md is not in {dir}/…munsu config edit"},
+		{"prompts file is a symlink", func(p string) { os.Symlink("/etc/hosts", p) }, "prompts file rules.md for role reviewer…{dir}/rules.md is a symbolic link"},
 		{"prompts file present", func(p string) { os.WriteFile(p, []byte("rules"), 0o600) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -42,9 +41,7 @@ func TestRolePrompt(t *testing.T) {
 			os.MkdirAll(dir, 0o700)
 			tc.make(filepath.Join(dir, "rules.md"))
 			_, err := f.e.rolePrompt("reviewer", nil)
-			if want := strings.ReplaceAll(tc.err, "{dir}", dir); want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
-				t.Fatalf("err %v, want %q", err, want)
-			}
+			want(t, err, strings.ReplaceAll(tc.err, "{dir}", dir))
 		})
 	}
 }

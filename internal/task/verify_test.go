@@ -526,10 +526,17 @@ func TestVerifyRefusals(t *testing.T) {
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, append(data, "dropped_field: 1\n"...), 0o600)
 		}, "field dropped_field not found in type task.Task; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		// A dir munsu could not have named still has its live pid ended before the rm -r.
 		{"an earlier verify's task does not load", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+			seats := f.e.Home.Path("verify", "task", "seats")
+			var id pane.Ident
+			store.ReadYAML(filepath.Join(seats, "soldier-1", "ident"), 1<<20, &id)
+			id.PID = 99999999
+			os.MkdirAll(filepath.Join(seats, "soldier_9"), 0o700)
+			store.WriteYAML(filepath.Join(seats, "soldier_9", "ident"), id)
+		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID, 99999999), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat process is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))

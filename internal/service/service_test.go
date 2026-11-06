@@ -718,6 +718,7 @@ func TestRefusals(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
 		for _, tc := range []struct {
+			// fail is the manager call that fails, which the refusal names.
 			name, fail string
 			restart    bool
 			watcher    bool
@@ -725,15 +726,16 @@ func TestRefusals(t *testing.T) {
 			old bool
 			// linger is how many polls its job stays loaded after its unload.
 			linger int
-			want   string
+			// want's tokens are split at "…".
+			want string
 		}{
-			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, 0, "failed: exit status 1; see munsu service status"},
-			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, 0, "failed: exit status 1; see munsu service status"},
-			{"restart: the stop fails while its watcher runs", map[string]string{"darwin": "launchctl kill", "linux": "systemctl --user stop"}[goos], true, false, true, 0, "failed: exit status 1; see munsu service status"},
-			{"install: the old job stays loaded after its unload", "", false, false, true, 1000, "loaded 1m5s after its unload; see munsu service status"},
-			{"install: no ready watcher within 30s", "", false, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},
-			{"restart: no ready watcher within 30s", "", true, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},
-			{"install: a changed registration's old watcher still runs", "", false, false, true, 0, "the one before, still runs; see munsu service status"},
+			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, 0, "failed: exit status 1…munsu service status"},
+			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, 0, "failed: exit status 1…munsu service status"},
+			{"restart: the stop fails while its watcher runs", map[string]string{"darwin": "launchctl kill", "linux": "systemctl --user stop"}[goos], true, false, true, 0, "failed: exit status 1…munsu service status"},
+			{"install: the old job stays loaded after its unload", "", false, false, true, 1000, "loaded 1m5s…munsu service status"},
+			{"install: no ready watcher within 30s", "", false, false, false, 0, "not ready within 30s…stopped…munsu service status"},
+			{"restart: no ready watcher within 30s", "", true, false, false, 0, "not ready within 30s…stopped…munsu service status"},
+			{"install: a changed registration's old watcher still runs", "", false, false, true, 0, "no new watcher…the one before…munsu service status"},
 			{"install: the manager runs a watcher", "", false, true, false, 0, ""},
 		} {
 			t.Run(goos+"/"+tc.name, func(t *testing.T) {
@@ -772,8 +774,12 @@ func TestRefusals(t *testing.T) {
 				} else {
 					_, err = s.Install(h, environ)
 				}
-				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
-					t.Fatalf("err %v, want %q", err, tc.want)
+				bad := (tc.want == "") != (err == nil)
+				for _, tok := range append(strings.Split(tc.want, "…"), tc.fail) {
+					bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+				}
+				if bad {
+					t.Fatalf("err %v, want %q from %q", err, tc.want, tc.fail)
 				}
 				if tc.want == "" {
 					if w, b := beat.Readiness(h, pane.Probe, time.Now()); w != beat.WatcherReady || b.Service != u.Label {

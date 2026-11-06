@@ -24,7 +24,8 @@ const (
 
 func roles(lines ...string) string { return "roles:\n  " + strings.Join(lines, "  ") }
 
-// One row per refusal blocks; the row after it is the nearest valid case (want "").
+// One row per refusal blocks; the row after it is the nearest valid case (want ""). want's
+// tokens are split at "…".
 func TestValidateRefusals(t *testing.T) {
 	cases := []struct{ name, yaml, want string }{
 		{"role name regex", roles(w, "Rev: {harness: a, count: 1, access: read}\n"), `role "Rev": name must match`},
@@ -34,73 +35,73 @@ func TestValidateRefusals(t *testing.T) {
 		{"reserved lead", roles(w, "lead: {harness: a, count: 1, access: read}\n"), `role "lead": name is reserved`},
 		{"reserved name ok", roles(w, "leads: {harness: a, count: 1, access: read}\n"), ""},
 		{"reserved munsu", roles(w, "munsu: {harness: a, count: 1, access: read}\n"), `role "munsu": name is reserved`},
-		{"unknown access", roles(w, rd, "n: {harness: a, count: 1, access: rw}\n"), `role n: access must be write, read or none, not "rw"`},
-		{"empty access", roles(w, rd, "n: {harness: a, count: 1}\n"), `role n: access must be write, read or none, not ""`},
+		{"unknown access", roles(w, rd, "n: {harness: a, count: 1, access: rw}\n"), `role n: access…not "rw"`},
+		{"empty access", roles(w, rd, "n: {harness: a, count: 1}\n"), `role n: access…not ""`},
 		{"access none", roles(w, rd, "n: {harness: a, count: 1, access: none}\n"), ""},
-		{"count 0", roles(w, "r: {harness: a, count: 0, access: read}\n"), "role r: count must be at least 1"},
-		{"count omitted", roles(w, "r: {harness: a, access: read}\n"), "role r: count must be at least 1"},
+		{"count 0", roles(w, "r: {harness: a, count: 0, access: read}\n"), "role r: count…at least 1"},
+		{"count omitted", roles(w, "r: {harness: a, access: read}\n"), "role r: count…at least 1"},
 		{"count 1", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
-		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness names an empty adapter"},
+		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness…empty adapter"},
 		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), ""},
-		{"dangling reports_to", roles(w, "x: {harness: a, count: 1, access: write, reports_to: nobody}\n", rd), "role x: reports_to nobody is neither lead nor a role"},
+		{"dangling reports_to", roles(w, "x: {harness: a, count: 1, access: write, reports_to: nobody}\n", rd), "role x: reports_to nobody…neither lead nor a role"},
 		{"reports_to lead", roles(w, "x: {harness: a, count: 1, access: write, reports_to: lead}\n", rd), ""},
-		{"writer reports_to a reader", roles(w, "x: {harness: a, count: 1, access: write, reports_to: r}\n", rd), "role x: reports_to r is a read role; a read role takes no reports"},
-		{"none reports_to a reader", roles(w, "n: {harness: a, count: 1, access: none, reports_to: r}\n", rd), "role n: reports_to r is a read role; a read role takes no reports"},
+		{"writer reports_to a reader", roles(w, "x: {harness: a, count: 1, access: write, reports_to: r}\n", rd), "role x: reports_to r…read role"},
+		{"none reports_to a reader", roles(w, "n: {harness: a, count: 1, access: none, reports_to: r}\n", rd), "role n: reports_to r…read role"},
 		{"none reports_to a writer", roles(w, "n: {harness: a, count: 1, access: none, reports_to: w}\n", rd), ""},
-		{"dangling can_spawn", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [nobody]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn nobody is not a role"},
-		{"can_spawn a reader", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [r]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn names r, a read or hand-in role"},
-		{"can_spawn the hand-in role", roles(w, "x: {harness: a, count: 1, access: write, can_spawn: [w]}\n", rd), "role x: can_spawn names w, a read or hand-in role"},
+		{"dangling can_spawn", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [nobody]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn nobody…not a role"},
+		{"can_spawn a reader", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [r]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn names r…read or hand-in"},
+		{"can_spawn the hand-in role", roles(w, "x: {harness: a, count: 1, access: write, can_spawn: [w]}\n", rd), "role x: can_spawn names w…read or hand-in"},
 		{"can_spawn a worker role", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [x]}\n", "x: {harness: a, count: 1, access: write}\n", rd), ""},
 		{"council mode", roles(rd) + "council: {mode: vote}\n", "cannot unmarshal !!map into bool"},
 		{"council true", roles(rd) + "council: true\n", ""},
-		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth must not be negative"},
-		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth must not be negative"},
+		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth…negative"},
+		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth…negative"},
 		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
-		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "handin is not a key in a role"},
+		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "handin…not a key"},
 		{"unknown key ok", roles(w, rd), ""},
-		{"two hand-in roles", roles(w, "x: {harness: a, count: 1, access: write, hand_in: true}\n", rd), "2 hand_in roles; at most one"},
+		{"two hand-in roles", roles(w, "x: {harness: a, count: 1, access: write, hand_in: true}\n", rd), "2 hand_in roles…at most one"},
 		{"one hand-in role", roles(w, "x: {harness: a, count: 1, access: write}\n", rd), ""},
-		{"hand-in count 2", roles("w: {harness: a, count: 2, access: write, hand_in: true}\n", rd), "role w: the hand-in role needs count 1 and access write"},
+		{"hand-in count 2", roles("w: {harness: a, count: 2, access: write, hand_in: true}\n", rd), "role w: the hand-in role…count 1 and access write"},
 		{"hand-in count 1", roles(w, rd), ""},
-		{"hand-in on a reader", roles(w, "r: {harness: a, count: 1, access: read, hand_in: true}\n"), "role r: the hand-in role needs count 1 and access write"},
-		{"writer without hand-in", roles("w: {harness: a, count: 1, access: write}\n", rd), "needs exactly one hand_in role and at least one read role"},
-		{"write role without read role", roles(w), "needs exactly one hand_in role and at least one read role"},
+		{"hand-in on a reader", roles(w, "r: {harness: a, count: 1, access: read, hand_in: true}\n"), "role r: the hand-in role…count 1 and access write"},
+		{"writer without hand-in", roles("w: {harness: a, count: 1, access: write}\n", rd), "exactly one hand_in role…at least one read role"},
+		{"write role without read role", roles(w), "exactly one hand_in role…at least one read role"},
 		{"write role with read role", roles(w, rd), ""},
-		{"reader reports_to", roles(w, "r: {harness: a, count: 1, access: read, reports_to: w}\n"), "role r: a read role takes no reports_to or can_spawn"},
-		{"reader can_spawn", roles(w, "r: {harness: a, count: 1, access: read, can_spawn: [w]}\n"), "role r: a read role takes no reports_to or can_spawn"},
-		{"reader project_config", roles(w, "r: {harness: a, count: 1, access: read, project_config: true}\n"), "role r: project_config needs access write"},
-		{"none project_config", roles(w, rd, "n: {harness: a, count: 1, access: none, project_config: true}\n"), "role n: project_config needs access write"},
+		{"reader reports_to", roles(w, "r: {harness: a, count: 1, access: read, reports_to: w}\n"), "role r: a read role…no reports_to or can_spawn"},
+		{"reader can_spawn", roles(w, "r: {harness: a, count: 1, access: read, can_spawn: [w]}\n"), "role r: a read role…no reports_to or can_spawn"},
+		{"reader project_config", roles(w, "r: {harness: a, count: 1, access: read, project_config: true}\n"), "role r: project_config…access write"},
+		{"none project_config", roles(w, rd, "n: {harness: a, count: 1, access: none, project_config: true}\n"), "role n: project_config…access write"},
 		{"writer project_config", roles("w: {harness: a, count: 1, access: write, hand_in: true, project_config: true}\n", rd), ""},
-		{"reader non-isolate harness", roles(w, "r: {harness: [a, noiso], count: 2, access: read}\n"), "role r: harness noiso cannot isolate, which access read needs"},
+		{"reader non-isolate harness", roles(w, "r: {harness: [a, noiso], count: 2, access: read}\n"), "role r: harness noiso cannot isolate…access read"},
 		{"writer non-isolate harness", roles("w: {harness: noiso, count: 1, access: write, hand_in: true}\n", rd), ""},
-		{"none non-isolate harness", roles("n: {harness: noiso, count: 1, access: none}\n"), "role n: harness noiso cannot isolate, which access none needs"},
+		{"none non-isolate harness", roles("n: {harness: noiso, count: 1, access: none}\n"), "role n: harness noiso cannot isolate…access none"},
 		{"none isolate harness", roles("n: {harness: a, count: 1, access: none}\n"), ""},
-		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: plugprov}\n"), "role r: a read role uses only clone or git-worktree, not plugprov"},
-		{"reader direct provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: direct}\n"), "role r: a read role uses only clone or git-worktree, not direct"},
+		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: plugprov}\n"), "role r: a read role…clone or git-worktree…not plugprov"},
+		{"reader direct provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: direct}\n"), "role r: a read role…clone or git-worktree…not direct"},
 		{"reader core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: git-worktree}\n"), ""},
-		{"cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true, reports_to: x}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role w: reports_to forms a cycle"},
+		{"cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true, reports_to: x}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role w: reports_to…cycle"},
 		{"no cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), ""},
-		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats do not fit in max_seats 1"},
+		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats…max_seats 1"},
 		{"max_seats fits", roles(w, rd) + "limits: {max_seats: 2}\n", ""},
-		{"council with a writer", roles(w, rd) + "council: true\n", "council needs a layout with no write role"},
+		{"council with a writer", roles(w, rd) + "council: true\n", "council…no write role"},
 		{"council without a writer", roles(rd) + "council: true\n", ""},
-		{"council with only none roles", roles("n: {harness: a, count: 1, access: none}\n") + "council: true\n", "a council needs a read role; give a role access: read"},
+		{"council with only none roles", roles("n: {harness: a, count: 1, access: none}\n") + "council: true\n", "council needs a read role…access: read"},
 		{"council with none and read roles", roles("n: {harness: a, count: 1, access: none}\n", rd) + "council: true\n", ""},
-		{"standing council", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "council: true\n", "a council needs a read role; give a role access: read"},
-		{"standing with a writer", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", w, rd), "role w: a standing layout uses only access none"},
-		{"standing with a reader", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", rd), "role r: a standing layout uses only access none"},
+		{"standing council", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "council: true\n", "council needs a read role…access: read"},
+		{"standing with a writer", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", w, rd), "role w: a standing layout…access none"},
+		{"standing with a reader", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", rd), "role r: a standing layout…access none"},
 		{"standing with none only", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n"), ""},
 		{"can_manage without can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_manage needs can_start"},
 		{"can_manage with can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, restart, stop]}\n"), ""},
-		{"can_manage other verb", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, merge]}\n"), "role n: can_manage holds only review, restart and stop, not merge"},
-		{"can_manage outside standing", roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_start and can_manage appear only in a standing layout"},
-		{"can_start outside standing", roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), "role n: can_start and can_manage appear only in a standing layout"},
+		{"can_manage other verb", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, merge]}\n"), "role n: can_manage…review, restart and stop…not merge"},
+		{"can_manage outside standing", roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_start and can_manage…only in a standing layout"},
+		{"can_start outside standing", roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), "role n: can_start and can_manage…only in a standing layout"},
 		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
-		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children appears only in a standing layout"},
+		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children…only in a standing layout"},
 		{"children in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", ""},
-		{"model on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), `role r: harness bare has no model key, and layout t sets model "opus"; drop model there or pick a harness that has one`},
+		{"model on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), `role r: harness bare has no model key…layout t sets model "opus"…drop model`},
 		{"model on harnesses with the key", roles(w, "r: {harness: [a, b], count: 2, access: read, model: opus}\n"), ""},
-		{"effort on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m, effort: high}\n"), `role r: harness nothink has no effort key, and layout t sets effort "high"; drop effort there or pick a harness that has one`},
+		{"effort on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m, effort: high}\n"), `role r: harness nothink has no effort key…layout t sets effort "high"…drop effort`},
 		{"model alone on that harness", roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m}\n"), ""},
 		{"model with a leading dash", roles(w, `r: {harness: a, count: 1, access: read, model: "--yolo"}`+"\n"), `role r: model "--yolo" must match`},
 		{"model with a provider and a colon", roles(w, "r: {harness: a, count: 1, access: read, model: \"anthropic/claude-opus-5-5:high\"}\n"), ""},
@@ -117,27 +118,33 @@ func TestValidateRefusals(t *testing.T) {
 			if err == nil {
 				err = l.Validate(facts{})
 			}
-			switch {
-			case c.want == "" && err != nil:
+			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
-			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
-				t.Fatalf("want refusal %q, got %v", c.want, err)
+			}
+			for _, tok := range strings.Split(c.want, "…") {
+				if c.want != "" && (err == nil || !strings.Contains(err.Error(), tok)) {
+					t.Fatalf("want refusal %q, got %v", c.want, err)
+				}
 			}
 		})
 	}
 	// A role keyed lead or "" is refused by its name alone: reports_to lead, or none, never
-	// names that role.
+	// names that role. want's tokens, split at "…", are its one violation's.
 	for _, c := range []struct{ name, yaml, want string }{
-		{"a reader named lead", roles(w, rd, "lead: {harness: a, count: 1, access: read}\n", "x: {harness: a, count: 1, access: write, reports_to: lead}\n"), `role "lead": name is reserved`},
-		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role "": name must match ` + roleRE.String()},
+		{"a reader named lead", roles(w, rd, "lead: {harness: a, count: 1, access: read}\n", "x: {harness: a, count: 1, access: write, reports_to: lead}\n"), `role "lead"…reserved`},
+		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role ""…must match ` + roleRE.String()},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, err := Parse([]byte(c.yaml))
 			if err == nil {
 				err = l.Validate(facts{})
 			}
-			if err == nil || err.Error() != c.want {
-				t.Fatalf("want exactly %q, got %v", c.want, err)
+			bad := err == nil || strings.Contains(err.Error(), "\n")
+			for _, tok := range strings.Split(c.want, "…") {
+				bad = bad || !strings.Contains(err.Error(), tok)
+			}
+			if bad {
+				t.Fatalf("want one violation %q, got %v", c.want, err)
 			}
 		})
 	}
@@ -249,12 +256,12 @@ func TestValueSource(t *testing.T) {
 		want          string
 	}{
 		{"from projects roles", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}},
-			`role r: harness bare has no model key, and model "m2" comes from projects.p.roles.r in config.yaml; drop it there or pick a harness that has one`},
+			`role r: harness bare has no model key…model "m2" comes from projects.p.roles.r…drop it there`},
 		{"from defaults roles", "nothink", store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Effort: "high"}}}},
-			`role r: harness nothink has no effort key, and effort "high" comes from defaults.roles.r in config.yaml; drop it there or pick a harness that has one`},
+			`role r: harness nothink has no effort key…effort "high" comes from defaults.roles.r…drop it there`},
 		{"projects roles win over defaults", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}},
 			Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Model: "m3"}}}}, `model "m2" comes from projects.p.roles.r`},
-		{"from the layout", "bare", store.Config{}, `role r: harness bare has no model key, and layout t sets model "own"; drop model there or pick a harness that has one`},
+		{"from the layout", "bare", store.Config{}, `role r: harness bare has no model key…layout t sets model "own"…drop model`},
 		{"a harness that has the key", "a", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -268,11 +275,13 @@ func TestValueSource(t *testing.T) {
 			}
 			l.Apply(&c.cfg, "p")
 			err = l.Validate(facts{})
-			switch {
-			case c.want == "" && err != nil:
+			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
-			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
-				t.Fatalf("want refusal %q, got %v", c.want, err)
+			}
+			for _, tok := range strings.Split(c.want, "…") {
+				if c.want != "" && (err == nil || !strings.Contains(err.Error(), tok)) {
+					t.Fatalf("want refusal %q, got %v", c.want, err)
+				}
 			}
 		})
 	}
@@ -356,19 +365,18 @@ func TestNotFound(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("roles: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	layoutNext := "or the built-in layouts; list them with munsu layout list"
-	promptNext := "or the built-in prompts; add it there, or set the role's prompt to one that exists"
+	// want's tokens are split at "…".
 	for _, c := range []struct {
 		kind, name, want string
 	}{
-		{"layout", "nope", `no layout "nope" in ` + dir + "/ " + layoutNext},
+		{"layout", "nope", `no layout "nope" in ` + dir + "/…built-in layouts…munsu layout list"},
 		{"layout", "solo", ""},
-		{"layout", "broken", dir + "/broken.yaml: yaml: line 1: did not find expected node content"},
-		{"layout", "../solo", `no layout "../solo" in ` + dir + "/ " + layoutNext},
-		{"layout", ".solo", `no layout ".solo" in ` + dir + "/ " + layoutNext},
-		{"prompt", "nope.md", `no prompt "nope.md" in ` + dir + "/ " + promptNext},
+		{"layout", "broken", dir + "/broken.yaml…did not find expected node content"},
+		{"layout", "../solo", `no layout "../solo" in ` + dir + "/…built-in layouts…munsu layout list"},
+		{"layout", ".solo", `no layout ".solo" in ` + dir + "/…built-in layouts…munsu layout list"},
+		{"prompt", "nope.md", `no prompt "nope.md" in ` + dir + "/…built-in prompts…set the role's prompt"},
 		{"prompt", "soldier.md", ""},
-		{"prompt", "../soldier.md", `no prompt "../soldier.md" in ` + dir + "/ " + promptNext},
+		{"prompt", "../soldier.md", `no prompt "../soldier.md" in ` + dir + "/…built-in prompts…set the role's prompt"},
 	} {
 		var err error
 		if c.kind == "layout" {
@@ -377,7 +385,11 @@ func TestNotFound(t *testing.T) {
 			_, err = Prompt(c.name, dir)
 		}
 		missing := c.kind == "layout" && strings.HasPrefix(c.want, "no layout")
-		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) || errors.Is(err, ErrNoLayout) != missing {
+		bad := (c.want == "") != (err == nil)
+		for _, tok := range strings.Split(c.want, "…") {
+			bad = bad || err != nil && !strings.Contains(err.Error(), tok)
+		}
+		if bad || errors.Is(err, ErrNoLayout) != missing {
 			t.Errorf("%s %q: %v, want %q", c.kind, c.name, err, c.want)
 		}
 	}

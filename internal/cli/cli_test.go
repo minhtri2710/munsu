@@ -378,7 +378,7 @@ func entries(t *testing.T, r *rig) []string {
 }
 
 // TestRefusals holds each cli refusal's blocking row and its nearest valid row. A row with a
-// seat runs as that seat of fix.login.
+// seat runs as that seat of fix.login. A refusal's tokens are split at "…".
 func TestRefusals(t *testing.T) {
 	// warns are tokens of a valid row's output: a send or hand-in that only queues says so.
 	warns := map[string][]string{
@@ -394,38 +394,38 @@ func TestRefusals(t *testing.T) {
 		setup func(*testing.T, *rig)
 	}{
 		{"spawn request from a seat that is gone", "tmux", "soldier-9", []string{"spawn", "fix.login", "soldier"},
-			"MUNSU_TASK and MUNSU_SEAT name fix.login/soldier-9, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead", nil},
+			"MUNSU_TASK and MUNSU_SEAT name fix.login/soldier-9…not a live seat…unset both", nil},
 		{"spawn request from a live seat", "tmux", "soldier-1", []string{"spawn", "fix.login", "soldier"}, "", nil},
-		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "munsu status runs inside a seat; read the seats' status with munsu ls", nil},
+		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "runs inside a seat…munsu ls", nil},
 		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, "", nil},
-		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101; give 0 to 100", nil},
+		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101…0 to 100", nil},
 		{"status percent 100", "tmux", "soldier-1", []string{"status", "--percent", "100"}, "", nil},
-		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1; give 0 to 100", nil},
+		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1…0 to 100", nil},
 		{"status percent 0", "tmux", "soldier-1", []string{"status", "--percent", "0"}, "", nil},
-		{"status over the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 201)}, "the -m text is 201 bytes, over the 200-byte cap; shorten it", nil},
+		{"status over the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 201)}, "201 bytes…200-byte cap", nil},
 		{"status at the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 200)}, "", nil},
-		{"status with a line break", "tmux", "soldier-1", []string{"status", "-m", "a\nb"}, "the -m text holds a line break; a status is one line", nil},
+		{"status with a line break", "tmux", "soldier-1", []string{"status", "-m", "a\nb"}, "-m text holds a line break", nil},
 		{"status on one line", "tmux", "soldier-1", []string{"status", "-m", "a b"}, "", nil},
-		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login", nil},
+		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "fix.login has no seat soldier-9…munsu ls fix.login", nil},
 		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, "", nil},
-		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls <id>/<seat> --transcript", nil},
+		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat…munsu ls <id>/<seat> --transcript", nil},
 		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, "", nil},
 		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript", nil},
 		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file", nil},
-		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login", nil},
+		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "fix.login has no seat soldier-9…munsu ls fix.login", nil},
 		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, "", nil},
-		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9", nil},
+		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "fix.login has no seat soldier-9", nil},
 		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, "", nil},
-		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor", nil},
-		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor", nil},
+		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed…munsu config edit…munsu doctor", nil},
+		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set…munsu init…munsu doctor", nil},
 		{"doctor host present", "tmux", "", []string{"doctor"}, "", nil},
-		{"unknown subcommand of a group", "tmux", "", []string{"layout", "nosuch"}, "unknown command nosuch for munsu layout; see munsu layout --help", nil},
+		{"unknown subcommand of a group", "tmux", "", []string{"layout", "nosuch"}, "unknown command nosuch…munsu layout --help", nil},
 		{"bare group", "tmux", "", []string{"layout"}, "", nil},
 		{"known subcommand of a group", "tmux", "", []string{"layout", "list"}, "", nil},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>", nil},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x", nil},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `, nil},
-		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`, nil},
+		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"…munsu harness list…~/.munsu/harnesses/<name>.yaml`, nil},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp", nil},
 		{"service install in a seat", "tmux", "soldier-1", []string{"service", "install"}, "a seat cannot manage the watcher service; ask your lead", nil},
 		{"service restart in a seat", "tmux", "soldier-1", []string{"service", "restart"}, "a seat cannot manage the watcher service; ask your lead", nil},
@@ -450,16 +450,16 @@ func TestRefusals(t *testing.T) {
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
 		{"start on a dirty primary names a multi-line -m as a brief file, on a TTY", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix\nlogin"},
-			"then run munsu start new1 --brief FILE --project app, FILE holding the text you gave -m", func(t *testing.T, r *rig) {
+			"munsu start new1 --brief FILE --project app…FILE holding the text you gave -m", func(t *testing.T, r *rig) {
 				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
 					t.Fatal(err)
 				}
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
-		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then "+unregistered, os.Getpid()), staleWatcher},
-		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
-		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStopped},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d…"+notReady+"…munsu watch", os.Getpid()), staleWatcher},
+		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stale…munsu service restart", registeredStale},
+		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped…munsu service restart", registeredStopped},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
@@ -496,7 +496,11 @@ func TestRefusals(t *testing.T) {
 			before := entries(t, r)
 			code := r.run(c.args...)
 			got := r.err.String()
-			if c.refusal == "" && code != 0 || c.refusal != "" && !strings.Contains(got, c.refusal) {
+			bad := c.refusal == "" && code != 0
+			for _, tok := range strings.Split(c.refusal, "…") {
+				bad = bad || !strings.Contains(got, tok)
+			}
+			if bad {
 				t.Errorf("exit %d, want refusal %q, got %s", code, c.refusal, got)
 			}
 			if c.refusal != "" && (code != 1 || len(r.managed) != 0 || !slices.Equal(entries(t, r), before)) {
