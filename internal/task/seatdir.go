@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -19,12 +20,13 @@ func SeatsDir(dir string) string { return filepath.Join(dir, "seats") }
 // SeatAt is seat's dir in the task dir dir.
 func SeatAt(dir, seat string) SeatDir { return SeatDir(filepath.Join(SeatsDir(dir), seat)) }
 
-// SeatNames lists the seat dirs in the task dir dir, the lead's excepted.
+// SeatNames lists the seat dirs in the task dir dir, the lead's excepted; a dir whose name is not
+// a seat name munsu could have made is no seat.
 func SeatNames(dir string) []string {
 	ents, _ := os.ReadDir(SeatsDir(dir))
 	var s []string
 	for _, d := range ents {
-		if d.IsDir() && d.Name() != "lead" {
+		if d.IsDir() && layout.SeatRE.MatchString(d.Name()) {
 			s = append(s, d.Name())
 		}
 	}

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -113,11 +112,12 @@ type Seat struct {
 	DeadStep string `json:"dead_step,omitempty"`
 	// EndStep is the runnable next step for a reader of an ended round, which never runs again.
 	EndStep string `json:"-"`
-	// The seat's own munsu status; Next is the `## Next` lines of its latest body, or for an
-	// unreadable seat its seat.yaml error and the fix step.
+	// The seat's own munsu status; Next is the `## Next` lines of its latest body.
 	Status  string   `json:"status,omitempty"`
 	Percent *int     `json:"percent,omitempty"`
 	Next    []string `json:"next,omitempty"`
+	// Unreadable is an unreadable seat's seat.yaml error and the fix step.
+	Unreadable string `json:"unreadable,omitempty"`
 	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
 	HandinWaits []task.HandinWait `json:"handin_waits,omitempty"`
 	// HandinQueued is a writer's munsu done that the watcher has not taken yet.
@@ -314,34 +314,24 @@ func seatsDone(v Task) bool {
 		})
 }
 
-// noSeatYAML is whether a seat.yaml read failed for want of one: its seat dir is not written yet,
-// or the entry in seats/ is a file, such as a .DS_Store, and no seat at all.
-func noSeatYAML(err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
-}
-
-// seats is a row per seat of t but its lead, from the seat dirs under dir: an unreadable row for
-// a seat.yaml that does not read, else what a live and a stopped seat share, in state, which
-// more completes.
+// seats is a row per seat of t but its lead, from the seat dirs under dir: none for a seat dir
+// not written yet, an unreadable row for a seat.yaml that does not read, else what a live and a
+// stopped seat share, in state, which more completes.
 func seats(t *task.Task, dir, state string, more func(sv *Seat, ss task.SeatState, sd task.SeatDir)) []Seat {
 	out := []Seat{}
-	ents, _ := os.ReadDir(task.SeatsDir(dir))
-	for _, d := range ents {
-		if d.Name() == "lead" {
-			continue
-		}
-		sd := t.SeatDir(d.Name())
+	for _, name := range task.SeatNames(dir) {
+		sd := t.SeatDir(name)
 		ss := sd.Read()
 		if ss.SeatErr != nil {
-			if !noSeatYAML(ss.SeatErr) {
-				out = append(out, unreadable(t.ID, d.Name(), sd, ss.SeatErr))
+			if !errors.Is(ss.SeatErr, fs.ErrNotExist) {
+				out = append(out, unreadable(t.ID, name, sd, ss.SeatErr))
 			}
 			continue
 		}
 		st := ss.Seat
-		sv := Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, State: state,
-			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen)}
-		_, sv.Dynamic = t.Dynamic[d.Name()]
+		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
+			Unacked: len(t.UnackedMail(name)), Exit: t.ExitWhy(name, st.Gen)}
+		_, sv.Dynamic = t.Dynamic[name]
 		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
 		more(&sv, ss, sd)
 		out = append(out, sv)
@@ -352,7 +342,7 @@ func seats(t *task.Task, dir, state string, more func(sv *Seat, ss task.SeatStat
 // unreadable is the row of seat id/name, whose seat.yaml in d exists but does not read.
 func unreadable(id, name string, d task.SeatDir, err error) Seat {
 	return Seat{Name: name, State: "unreadable",
-		Next: []string{fmt.Sprintf("seat.yaml of %s/%s: %s; fix or remove %s", id, name, esc.Strip(err.Error()), d.SeatYAML())}}
+		Unreadable: esc.Strip(fmt.Sprintf("seat.yaml of %s/%s: %s; fix or remove %s", id, name, esc.OneLine(err.Error()), d.SeatYAML()))}
 }
 
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {

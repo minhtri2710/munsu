@@ -146,6 +146,7 @@ func TestUpdate(t *testing.T) {
 		runs                  [][]string
 		ev, no                bool
 		empty, screenErr      bool
+		unreadable            bool // fix.child gets an unreadable seat soldier-2
 	}{
 		{name: "first frame selects the first seat with its screen", sel: "fix.login/soldier-1"},
 		{name: "down walks the tree into the child", keys: []string{"j", "down"}, sel: "fix.child/soldier-1"},
@@ -165,6 +166,7 @@ func TestUpdate(t *testing.T) {
 		{name: "ctrl+s sends the filled Next line", keys: []string{"j", "2", "ctrl+s"}, sel: "fix.login/reviewer-1.r1",
 			runs: [][]string{{"send", "fix.login/reviewer-1.r1", "-", "<Fix lint"}}, note: "sent to fix.login/reviewer-1.r1"},
 		{name: "a digit past the Next lines fills nothing", keys: []string{"j", "3"}, sel: "fix.login/reviewer-1.r1", note: "fix.login/reviewer-1.r1 has no Next line 3"},
+		{name: "a digit on an unreadable seat fills nothing", keys: []string{"j", "j", "j", "1"}, sel: "fix.child/soldier-2", note: "fix.child/soldier-2 has no Next line 1", unreadable: true},
 		{name: "a paste goes into the text, its lines and a leading - too", keys: []string{"s", "paste:-\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
 			runs: [][]string{{"send", "fix.login/soldier-1", "-", "<-\nb"}}, note: "sent to fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s sends  ⏎ new line  esc cancels\n┃ h"},
@@ -178,6 +180,9 @@ func TestUpdate(t *testing.T) {
 			snap := fixture()
 			if tc.empty {
 				snap = snapshot.Snapshot{Tasks: []snapshot.Task{}}
+			}
+			if tc.unreadable {
+				snap.Tasks[1].Seats = append(snap.Tasks[1].Seats, snapshot.Seat{Name: "soldier-2", State: "unreadable", Unreadable: "seat.yaml of fix.child/soldier-2: bad"})
 			}
 			r := newRig(t, snap)
 			if tc.screenErr {
@@ -200,6 +205,12 @@ func TestUpdate(t *testing.T) {
 			}
 			if foot := plain(r.m.footer()); !strings.HasPrefix(foot, cmp.Or(tc.foot, tc.note, "j/k move")) {
 				t.Errorf("footer %q", foot)
+			}
+			if tc.unreadable {
+				r.m.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+				if !strings.Contains(plain(r.m.render()), "seat.yaml of fix.child/soldier-2: bad") {
+					t.Errorf("view lacks why soldier-2 is unreadable")
+				}
 			}
 		})
 	}

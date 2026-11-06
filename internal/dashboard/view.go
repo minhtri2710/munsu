@@ -261,8 +261,8 @@ type grove struct {
 // grow builds the task tree ls and the dashboard draw, w columns wide: each task, its seats,
 // review rounds and plugins, then its children. Without m, for ls, it wraps each node to fit;
 // with m it leaves the dashboard to cut its lines, and draws m's spinner on a busy seat, m's
-// timers, and the selected seat's Next lines. With dash, a done task is one line, its seats,
-// rounds and plugins left out.
+// timers, and the selected seat's Next lines or why it is unreadable. With dash, a done task is
+// one line, its seats, rounds and plugins left out.
 func grow(label func(string) string, m *model, snap snapshot.Snapshot, w int, dash bool) grove {
 	ids, kids, g := map[string]bool{}, map[string][]snapshot.Task{}, grove{}
 	for _, t := range snap.Tasks {
@@ -332,6 +332,9 @@ func grow(label func(string) string, m *model, snap snapshot.Snapshot, w int, da
 					sn.Child(node(treeLine(s), d+3))
 				}
 				if m != nil && m.sel == t.ID+"/"+s.Name {
+					if s.Unreadable != "" {
+						sn.Child(node(s.Unreadable, d+3))
+					}
 					for i, l := range s.Next {
 						sn.Child(node(ui.Bold(fmt.Sprint(i+1))+" "+l, d+3))
 					}

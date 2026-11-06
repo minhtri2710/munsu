@@ -63,8 +63,8 @@ func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 
 // TestLsDone: done is a seat, none alive, unknown or unreadable, and a latest round with an
 // outcome. A seat whose seat.yaml does not read is an unreadable row naming the fix, in a live
-// task and its stopped record alike; a seat dir with no seat.yaml, or a file in seats/, is not
-// listed.
+// task and its stopped record alike, and offers no Next line; a seat dir with no seat.yaml, a dir
+// whose name munsu could not have made, or a file in seats/, is not listed.
 func TestLsDone(t *testing.T) {
 	passed, open := "1 "+sha+" open\n1 "+sha+" PASS\n", "1 "+sha+" open\n"
 	for _, tc := range []struct {
@@ -88,6 +88,8 @@ func TestLsDone(t *testing.T) {
 		{"a dead seat and one whose seat.yaml does not parse", passed, map[string]task.Seat{"soldier-2": {}}, "", false, false, map[string]string{"soldier-1/seat.yaml": "role: [\n"}},
 		{"a dead seat and a seat dir with no seat.yaml", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{"soldier-1/": ""}},
 		{"a dead seat and a file in seats/", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
+		{"a dead seat and dirs munsu could not name, each with a seat.yaml", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true,
+			map[string]string{"Not A Seat/seat.yaml": "role: [\n", "Soldier-1/seat.yaml": "role: [\n", "soldier-1.r0/seat.yaml": "role: [\n", "soldier-1\x1b[2J/seat.yaml": "role: [\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -128,18 +130,18 @@ func TestLsDone(t *testing.T) {
 				for p := range tc.raw {
 					name, file, _ := strings.Cut(p, "/")
 					i := slices.IndexFunc(got.Seats, func(sv snapshot.Seat) bool { return sv.Name == name })
-					if file != "seat.yaml" {
+					if file != "seat.yaml" || !layout.SeatRE.MatchString(name) {
 						if i >= 0 {
-							t.Errorf("%s: %s, which holds no seat.yaml, is listed: %+v", state, p, got.Seats[i])
+							t.Errorf("%s: %q is listed: %+v", state, p, got.Seats[i])
 						}
 						continue
 					}
-					if i < 0 || got.Seats[i].State != "unreadable" || len(got.Seats[i].Next) != 1 || !strings.Contains(r.out.String(), `"state": "unreadable"`) {
+					if i < 0 || got.Seats[i].State != "unreadable" || len(got.Seats[i].Next) != 0 || !strings.Contains(r.out.String(), `"state": "unreadable"`) {
 						t.Fatalf("%s: seat %s not an unreadable row: %s", state, name, r.out.String())
 					}
 					for _, tok := range []string{"seat.yaml of t1/" + name + ": ", "; fix or remove " + filepath.Join(dir, "seats", name, "seat.yaml")} {
-						if next := got.Seats[i].Next[0]; !strings.Contains(strings.ReplaceAll(next, r.tasks(".done", "t1.100"), dir), tok) {
-							t.Errorf("%s: next %q lacks %q", state, next, tok)
+						if why := got.Seats[i].Unreadable; !strings.Contains(strings.ReplaceAll(why, r.tasks(".done", "t1.100"), dir), tok) {
+							t.Errorf("%s: unreadable %q lacks %q", state, why, tok)
 						}
 					}
 					r.a.tty = true

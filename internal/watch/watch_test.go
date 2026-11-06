@@ -2349,6 +2349,13 @@ func TestRoute(t *testing.T) {
 	long := "long-" + strings.Repeat("x", 250)
 	os.WriteFile(filepath.Join(out, long), []byte("to: t1/lead\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
+	// An outbox under a seat dir munsu could not have made is never read.
+	var strays []string
+	for _, s := range []string{"Not A Seat", "soldier-1.r0", "soldier-1\x1b[2J"} {
+		strays = append(strays, filepath.Join(f.path("t1", "seats", s, "rw", "outbox"), m7))
+		os.MkdirAll(filepath.Dir(strays[len(strays)-1]), 0o700)
+		os.WriteFile(strays[len(strays)-1], []byte("from: t1/soldier-1\nto: t1/lead\n\nstray"), 0o600)
+	}
 	for range 3 {
 		f.files()
 	}
@@ -2401,6 +2408,11 @@ func TestRoute(t *testing.T) {
 	ents, _ := os.ReadDir(out)
 	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 6 {
 		t.Fatalf("outbox %v logs %v", ents, f.logs)
+	}
+	for _, p := range strays {
+		if !exists(p) {
+			t.Fatalf("stray %q was read", p)
+		}
 	}
 	for i, want := range []string{"not a regular file", "only lead reaches it", "decide_t1_1 refused: its name is not a uuid", "dir refused", "t1/soldier-9 is not a spawned seat"} {
 		if !strings.Contains(strings.Join(f.logs, "\n"), want) {
