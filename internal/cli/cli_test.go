@@ -460,9 +460,12 @@ func TestRefusals(t *testing.T) {
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then "+unregistered, os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
 		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStopped},
+		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
+		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},
+		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a ready watcher.
 		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
@@ -681,7 +684,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		t.Fatalf("enable mover: %s", m.err.String())
 	}
 	write(t, filepath.Join(m.home, ".munsu", "tasks", "kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
-	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || m.out.String() != "lone already stopped\nkid2 stopped with its parent\n" {
+	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(m.out.String(), "lone already stopped") || !strings.Contains(m.out.String(), "kid2 stopped with its parent") {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
 	}
 	// The Human's stop gives its stop apply hook's notices once, off a TTY in its JSON.

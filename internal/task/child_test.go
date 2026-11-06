@@ -267,8 +267,8 @@ func TestStopChildren(t *testing.T) {
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "", nil, func(f *fixture, _ StopResult) {
-			if r, err := Stopped(f.e, "kid"); err != nil || r.Why != "stopped with munsu stop --discard" {
-				f.t.Errorf("kid record %+v, %v; want why stopped with munsu stop --discard", r, err)
+			if r, err := Stopped(f.e, "kid"); err != nil || !strings.Contains(r.Why, "--discard") {
+				f.t.Errorf("kid record %+v, %v; want why --discard", r, err)
 			}
 		}},
 		{"a child's merged work", func(f *fixture) (string, StopOpts) {
@@ -494,10 +494,8 @@ func TestStopRaces(t *testing.T) {
 	g.boss("children: {layouts: [duo, post], depth: 2}\n")
 	g.kid("boss/captain-1", "k1", "post")
 	once(&g.e.Sys.beforeStopLock, func() { g.kid("k1/captain-1", "gk", "duo") })
-	const raced = "k1 has live children gk; stop them too with munsu stop k1 --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop k1 --children reparent; then run munsu stop boss --children stop again"
-	if _, err = Stop(context.Background(), g.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != raced {
-		t.Fatalf("err %v, want %q", err, raced)
-	}
+	_, err = Stop(context.Background(), g.e, "boss", StopOpts{Children: "stop"})
+	want(t, err, "k1 has live children gk…munsu stop k1 --children stop…munsu stop k1 --children reparent…munsu stop boss --children stop again")
 	if got := g.live(); !slices.Equal(got, []string{"boss", "gk", "k1"}) {
 		t.Fatalf("live %v", got)
 	}

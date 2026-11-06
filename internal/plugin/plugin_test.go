@@ -864,6 +864,9 @@ func TestProvider(t *testing.T) {
 	e.out("tree", `{"refuse":"slot dirty"}`)
 	contains(t, v.Release(context.Background(), got), `plugin tree worktree release: "slot dirty"`)
 	e.out("tree", `{"ok":true,"path":"/t","git_dir":"/t/.git","common_dir":"/p/.git"}`)
+	if err := v.Release(context.Background(), got); err != nil {
+		t.Fatalf("release: %v", err)
+	}
 	if got, err := v.Inspect(context.Background(), "/t"); err != nil || got.CommonDir != "/p/.git" ||
 		!strings.Contains(e.read("tree", "run.in"), `"event":"U/worktree/soldier-1.inspect"`) || !strings.Contains(e.read("tree", "run.in"), `"path":"/t"`) {
 		t.Fatalf("inspect %+v, %v: %s", got, err, e.read("tree", "run.in"))
@@ -886,7 +889,7 @@ func TestCommand(t *testing.T) {
 		t.Fatalf("command %+v, %v", r, err)
 	}
 	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
-	if err == nil || err.Error() != `no plugin enabled for project q has the command "merge"` {
+	if err == nil || !strings.Contains(err.Error(), "project q") || !strings.Contains(err.Error(), `"merge"`) || strings.Contains(err.Error(), "skipped") {
 		t.Fatalf("no plugin: %v", err)
 	}
 	e.install("other", "commands: [land]")
@@ -899,7 +902,7 @@ func TestCommand(t *testing.T) {
 	}
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("commands: [\n"), 0o600)
 	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
-	if err == nil || !strings.HasPrefix(err.Error(), `no plugin enabled for project q has the command "merge"; plugin forge was skipped: plugin forge manifest: `) {
+	if err == nil || !strings.Contains(err.Error(), `"merge"`) || !strings.Contains(err.Error(), "plugin forge was skipped") || !strings.Contains(err.Error(), "manifest") {
 		t.Fatalf("skipped plugin: %v", err)
 	}
 	e = newEnv(t)

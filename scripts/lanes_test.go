@@ -357,15 +357,15 @@ func TestSnapSweep(t *testing.T) {
 // TestDarwinWrap runs darwin-wrap.pl sweep under a temp HOME, LC_ALL=fr_FR.UTF-8 and TZ=ICT-7 (ps
 // prints another lstart under either than under C and UTC0, the form of every record), with stub
 // tmux, herdr and go in ~/munsu-lanes/bin, against run dirs ~/munsu-lanes/r/<id> and temp dirs
-// <DARWIN_USER_TEMP_DIR>m.<n> this test makes, with the real /bin/ps on processes it starts. A
-// run whose wrapper is gone is torn down and removed; a live perl wrapper is ended first; a pid with
+// <DARWIN_USER_TEMP_DIR>m.<n> this test makes, with the real /bin/ps on processes it starts. A run
+// whose wrapper is gone is torn down and removed; a live perl wrapper is ended first; a pid with
 // the wrapper's start time that is not perl stops the sweep (exit 3). remove() takes only real dirs
 // of a valid id, and teardown ends the servers of an e2e root, and runs the e2e suite's sweep, only
 // when the root's owner record (the e2e suite's own format, scripts/testdata/e2e-owner.yaml) names
 // a test binary under the run's TMPDIR. n is 41 and this process's pid in 8 digits, past any lane
 // run's m.<pid> (macOS pids end at 99999); the sweep acts on every m.*, so the test holds a lock
-// while it runs, and under it an m.41xxxxxxxx is a killed test's and removed, while any other m.* is
-// a lane run's and skips it.
+// while it runs, and under it an m.41xxxxxxxx is a killed test's and removed, while any other m.*
+// is a lane run's and skips it.
 func TestDarwinWrap(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("darwin-wrap.pl needs getconf DARWIN_USER_TEMP_DIR")
@@ -560,26 +560,27 @@ func TestDarwinWrap(t *testing.T) {
 }
 
 // TestLinux runs linux.sh and darwin.sh with stub ssh, ps, cat and sleep first on PATH under a temp
-// HOME, from a copy of lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci (start
-// waits while $HOME/hold.start exists, stop while $HOME/hold.stop does), `docker ps` listing
-// $HOME/containers, `docker rm -f`, vm.loadavg ($HOME/load, else 1.00) and the lane run, whose rc is
-// STUB_RUN; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps, and
-// appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; the stub cat of darwin's lock
-// holder notes "rel holds the mutex" and waits while $HOME/hold.rel exists; the stub sleep, while
-// $HOME/nap exists, runs it instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the stub
-// ssh of darwin's sweep or remote run notes it runs and runs until a TERM, which it notes as
+// HOME, from a copy of lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci
+// (start waits while $HOME/hold.start exists, stop while $HOME/hold.stop does), `docker ps` listing
+// $HOME/containers, `docker rm -f`, vm.loadavg ($HOME/load, else 1.00) and the lane run, whose rc
+// is STUB_RUN; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps,
+// and appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; the stub cat of darwin's
+// lock holder notes "rel holds the mutex" and waits while $HOME/hold.rel exists; the stub sleep,
+// while $HOME/nap exists, runs it instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the
+// stub ssh of darwin's sweep or remote run notes it runs and runs until a TERM, which it notes as
 // "ssh ended". Every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7.
 // A sweep row (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one
 // container; a slot record fills both slots, or for a darwin row is its lock holder. A row whose
 // kind has an at token runs the script for the commit, TERMs its process group, or with own the
-// script alone, once the token is in the log and drops the hold; a nap row's nap frees the wait after its first check. A darwin
-// row's log is its output, and the run dir starts with a first run's runner.log, which is kept, as
-// is the live holder's lock, only while the run waits for the lock. A chain row runs linux.sh green
-// for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and checks the log keeps
-// the first run before the second's start line; run 3 starts the second with ci up and no lock
-// holder, so it ABORTs. tokens are in the log in order after its last start line, which holds one
-// EXIT line, and no row leaves a mutex behind. A darwin TERM during the sweep or the remote run
-// leaves .stop, which ends that step, and its EXIT line follows the step's end.
+// script alone, once the token is in the log and drops the hold; a nap row's nap frees the wait
+// after its first check. A darwin row's log is its output, and the run dir starts with a first
+// run's runner.log, which is kept, as is the live holder's lock, only while the run waits for the
+// lock. A chain row runs linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with
+// STUB_RUN=run, and checks the log keeps the first run before the second's start line; run 3 starts
+// the second with ci up and no lock holder, so it ABORTs. tokens are in the log in order after its
+// last start line, which holds one EXIT line, and no row leaves a mutex behind. A darwin TERM
+// during the sweep or the remote run leaves .stop, which ends that step, and its EXIT line follows
+// the step's end.
 func TestLinux(t *testing.T) {
 	real := map[string]string{}
 	for _, n := range []string{"ps", "cat", "sleep"} {
