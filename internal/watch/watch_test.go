@@ -1916,6 +1916,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			f.files()
 			var c consumed
 			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
+				tc.fail+tc.kill != "" && (!strings.HasSuffix(c.Result, "and the lead has the cause and the step") || slices.ContainsFunc([]string{"spawn of", "failed", "pane server down", "munsu"}, func(k string) bool { return strings.Contains(c.Result, k) })) ||
 				slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(c.Result, w) }) {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
 			}
@@ -1990,7 +1991,8 @@ func TestReasons(t *testing.T) {
 
 // TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
 // brief, and a spawn that task.Spawn refuses answers refused with its reason. A seat that is
-// recorded but fails to start answers spawned with the error, since it respawns on resume.
+// recorded but fails to start answers spawned, naming the seat that did not start and that the
+// lead has the cause, since it respawns on resume.
 func TestSpawnRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2018,13 +2020,14 @@ func TestSpawnRequest(t *testing.T) {
 	f.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "spawned boss/captain-2;") || !strings.Contains(c.Result, "did not start") {
+	if !strings.HasPrefix(c.Result, "spawned boss/captain-2;") || !strings.HasSuffix(c.Result, "did not start, and the lead has the cause and the step") || strings.Contains(c.Result, "unknown harness") || strings.Contains(c.Result, "munsu") {
 		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
 	}
 }
 
-// TestStartRequest: a child that is recorded but whose seat fails to spawn answers started
-// with the error, since its seats respawn on resume.
+// TestStartRequest: a child that is recorded but whose seat fails to spawn answers started,
+// naming the seat that did not start and that the lead has the cause, since its seats respawn
+// on resume.
 func TestStartRequest(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2052,7 +2055,7 @@ func TestStartRequest(t *testing.T) {
 			f.files()
 			var c consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") {
+			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "munsu") {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
 			var got []string
@@ -2080,7 +2083,7 @@ func TestRestartRequest(t *testing.T) {
 	f.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "refused: kid/soldier-1 did not start") {
+	if !strings.HasPrefix(c.Result, "refused: kid/soldier-1 did not start, and the lead has the cause and the step;") || strings.Contains(c.Result, "spawn of") || strings.Contains(c.Result, "munsu restart") {
 		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
 	f.notice("boss", f.key("spawn", "kid", "soldier-1", "2"), []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
