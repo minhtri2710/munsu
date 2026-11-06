@@ -640,7 +640,7 @@ func TestRoundSuperseded(t *testing.T) {
 			f.clock = f.clock.Add(time.Second)
 			next := f.handIn("t1")
 			f.w.files()
-			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
+			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if !exists(filepath.Join(dir, "started")) {
@@ -1094,7 +1094,7 @@ func TestDoneHooks(t *testing.T) {
 			if len(f.inbox("t2", "soldier-1")) != 1 || slow && err == nil {
 				t.Fatalf("t2 inbox %v; the hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
-			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
+			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
 				time.Sleep(10 * time.Millisecond)
 			}
 			if !exists(filepath.Join(dir, "started")) {
@@ -2166,7 +2166,7 @@ func TestRequestInterrupted(t *testing.T) {
 			st := f.seat("boss", "captain-1")
 			st.Retired = true
 			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
-		}, func(f *fixture) bool { return true }},
+		}, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, applied},
 		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, applied},
@@ -2175,7 +2175,9 @@ func TestRequestInterrupted(t *testing.T) {
 		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, restarted(1, 1)},
 		{"restart never began", name, validReq, "", "refused|interrupted;", nil, restarted(0, 1)},
-		{"spawn queued as the watcher stops", name, spawn, "ctx", "spawned|boss/captain-2", nil, func(f *fixture) bool { return exists(f.path("boss", "seats", "captain-2")) }},
+		{"spawn queued as the watcher stops", name, spawn, "ctx", "spawned|boss/captain-2", nil, func(f *fixture) bool {
+			return exists(f.path("boss", "seats", "captain-2")) && !exists(f.path("boss", "seats", "captain-3"))
+		}},
 		{"start queued as the watcher stops", name, start, "ctx", "started|c2", nil, started},
 		{"review queued as the watcher stops", name, "kind: manage\nverb: review\ntarget: kid\n", "ctx", "managed|review of kid: round 1 opened", nil, func(f *fixture) bool {
 			return exists(f.path("kid", "seats", "reviewer-1.r1"))

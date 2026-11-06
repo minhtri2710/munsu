@@ -238,8 +238,9 @@ func TestDoorbellLadder(t *testing.T) {
 		}
 		deaf := bells("deaf1")
 		ro := attached()
-		// A re-ring never comes before its 90s, to the second fake's date rounds to; a slow pass or
-		// seat under load may ring later, up to well short of two re-ring periods.
+		// A re-ring never comes before its 90s, less a second as the fake's date rounds to whole
+		// seconds; a slow pass or seat under load may ring later, up to well short of two re-ring
+		// periods.
 		ok := ro && len(deaf) == 4
 		for i := 1; ok && i < len(deaf); i++ {
 			ok = deaf[i]-deaf[i-1] >= 89 && deaf[i]-deaf[i-1] <= 150
