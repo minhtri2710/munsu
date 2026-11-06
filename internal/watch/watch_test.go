@@ -2033,47 +2033,66 @@ func TestSpawnRequest(t *testing.T) {
 
 // TestStartRequest: a child that is recorded but whose seat fails to spawn answers started,
 // naming the seat that did not start and that the lead has the cause, since its seats respawn
-// on resume.
+// on resume. A resumed standing child's kid's failures are named as the kid's.
 func TestStartRequest(t *testing.T) {
 	t.Parallel()
+	// child starts id on layout as a child of seat parent.
+	child := func(f *fixture, id, layout, parent string) {
+		f.start(id, layout)
+		var tk task.Task
+		store.ReadYAML(f.path(id, "task.yaml"), 1<<20, &tk)
+		tk.Lead, tk.Parent = "", parent
+		store.WriteYAML(f.path(id, "task.yaml"), &tk)
+	}
+	spawned := func(tag string) []string {
+		return []string{"seat " + tag + " did not start: spawn of " + tag + " failed: redboom\n", "revive it with munsu restart " + tag}
+	}
 	for _, tc := range []struct {
-		name  string
-		setup func(f *fixture)
+		name           string
+		setup          func(f *fixture)
+		fail, want     string // the tag whose spawn fails; what the answer names
+		kind, id, part string // the one lead notice's key prefix
+		notice         []string
 	}{
-		{"a new child", func(f *fixture) {}},
+		{"a new child", func(f *fixture) {}, "c2/soldier-1", "c2/soldier-1 did not start", "spawn", "c2", "soldier-1", spawned("c2/soldier-1")},
 		{"an existing child", func(f *fixture) {
-			f.host.fail = ""
-			f.start("c2", "")
-			var tk task.Task
-			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
-			tk.Lead, tk.Parent = "", "boss/captain-1"
-			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
-			f.host.state["c2/soldier-1"], f.host.fail = pane.Dead, "c2/soldier-1"
-		}},
+			child(f, "c2", "", "boss/captain-1")
+			f.host.state["c2/soldier-1"] = pane.Dead
+		}, "c2/soldier-1", "c2/soldier-1 did not start", "spawn", "c2", "soldier-1", spawned("c2/soldier-1")},
+		{"an existing standing child's kid", func(f *fixture) {
+			child(f, "c2", "stand", "boss/captain-1")
+			child(f, "gc", "", "c2/captain-1")
+			f.host.state["gc/soldier-1"] = pane.Dead
+		}, "gc/soldier-1", "gc/soldier-1 did not start", "spawn", "gc", "soldier-1", spawned("gc/soldier-1")},
+		{"an existing standing child's kid whose round does not open", func(f *fixture) {
+			child(f, "c2", "stand", "boss/captain-1")
+			child(f, "gc", "", "c2/captain-1")
+			os.Mkdir(f.path("gc", "round"), 0o700)
+		}, "", "task gc did not open its round cleanly", "close", "gc", "r0", []string{"task gc did not open its round cleanly: ", "is a directory", "check it with munsu ls gc"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("boss", "stand")
-			f.host.fail, f.host.failMsg = "c2/soldier-1", ": \x1b[31mred\x1b[0m\rboom"
 			tc.setup(f)
+			f.host.fail, f.host.failMsg = tc.fail, ": \x1b[31mred\x1b[0m\rboom"
 			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			f.files()
 			var c consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, "c2/soldier-1 did not start") || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "munsu") {
+			if !strings.HasPrefix(c.Result, "started c2;") || !strings.Contains(c.Result, tc.want) || !strings.HasSuffix(c.Result, "and the lead has the cause and the step") || strings.ContainsAny(c.Result, "\x1b\r") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "directory") || strings.Contains(c.Result, "munsu") {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
 			var got []string
 			for _, n := range f.inbox("boss", "lead") {
-				if strings.HasPrefix(n, f.key("spawn", "c2", "soldier-1")+"_") {
+				if strings.HasPrefix(n, f.key(tc.kind, tc.id, tc.part)+"_") {
 					got = append(got, n)
 				}
 			}
 			if len(got) != 1 {
-				t.Fatalf("spawn notices %v", got)
+				t.Fatalf("%s notices %v of %v", tc.kind, got, f.inbox("boss", "lead"))
 			}
-			f.notice("boss", got[0], []string{"seat c2/soldier-1 did not start: spawn of c2/soldier-1 failed: redboom\n", "revive it with munsu restart c2/soldier-1"}, []string{"\x1b", "\r"})
+			f.notice("boss", got[0], tc.notice, []string{"\x1b", "\r"})
 		})
 	}
 }

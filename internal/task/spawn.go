@@ -520,11 +520,24 @@ func spawnErr(seat string, err error) error {
 	return &SpawnError{seat, err}
 }
 
-// SpawnFailures lists the seat spawns inside err, however it joins or wraps them.
+// KidError is the failed resume of a standing task's child ID; the seat spawns inside it are
+// the child's.
+type KidError struct {
+	ID  string
+	Err error
+}
+
+func (e *KidError) Error() string { return e.Err.Error() }
+func (e *KidError) Unwrap() error { return e.Err }
+
+// SpawnFailures lists the seat spawns inside err, however it joins or wraps them, but not inside
+// a KidError.
 func SpawnFailures(err error) []*SpawnError {
 	switch e := err.(type) {
 	case *SpawnError:
 		return []*SpawnError{e}
+	case *KidError:
+		return nil
 	case interface{ Unwrap() []error }:
 		var out []*SpawnError
 		for _, c := range e.Unwrap() {
@@ -537,11 +550,14 @@ func SpawnFailures(err error) []*SpawnError {
 	return nil
 }
 
-// Unspawned lists the errors in err that are not a seat's failed spawn, each whole.
+// Unspawned lists the errors in err that are not a seat's failed spawn, each whole; a KidError
+// is one.
 func Unspawned(err error) []error {
 	switch e := err.(type) {
 	case nil, *SpawnError:
 		return nil
+	case *KidError:
+		return []error{e}
 	case interface{ Unwrap() []error }:
 		var out []error
 		for _, c := range e.Unwrap() {

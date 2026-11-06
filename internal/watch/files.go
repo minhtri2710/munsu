@@ -859,16 +859,47 @@ func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 }
 
 // seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
-// start and any other failure of round n, and returns what the requester reads instead of the
-// causes and their steps. err is not nil.
+// start and any other failure of round n, then the same of each kid's in err, and returns what
+// the requester reads instead of the causes and their steps. err is not nil.
 func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string {
-	fails, rest := task.SpawnFailures(err), task.Unspawned(err)
-	var seats []string
+	var seats, ids []string
+	w.failed(by, id, n, err, &seats, &ids)
+	var parts []string
+	if len(seats) > 0 {
+		parts = append(parts, strings.Join(seats, ", ")+" did not start")
+	}
+	for _, id := range ids {
+		parts = append(parts, "task "+id+" did not open its round cleanly")
+	}
+	if len(parts) == 1 {
+		return parts[0] + ", and the lead has the cause and the step"
+	}
+	return strings.Join(parts, " and ") + ", and the lead has the causes and the steps"
+}
+
+// failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not
+// start to seats, and id to ids if it had any other failure.
+func (w *watcher) failed(by *task.Task, id string, n int, err error, seats, ids *[]string) {
+	fails := task.SpawnFailures(err)
+	var rest []error
+	var kids []*task.KidError
+	for _, e := range task.Unspawned(err) {
+		if k, ok := e.(*task.KidError); ok {
+			kids = append(kids, k)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	for _, f := range fails {
+		*seats = append(*seats, id+"/"+f.Seat)
+	}
+	if len(rest) > 0 {
+		*ids = append(*ids, id)
+	}
 	if k, lerr := task.Load(w.e, id); lerr == nil {
 		w.locked(k, func(t *task.Task) {
 			for _, f := range fails {
 				w.spawnFailed(by, t, f.Seat, f)
-				seats = append(seats, id+"/"+f.Seat)
 			}
 			for _, e := range rest {
 				sum := sha256.Sum256([]byte(e.Error()))
@@ -876,13 +907,9 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 			}
 		})
 	}
-	switch {
-	case len(rest) == 0:
-		return strings.Join(seats, ", ") + " did not start, and the lead has the cause and the step"
-	case len(fails) == 0:
-		return "task " + id + " did not open its round cleanly, and the lead has the cause and the step"
+	for _, k := range kids {
+		w.failed(by, k.ID, w.rounds(k.ID), k.Err, seats, ids)
 	}
-	return strings.Join(seats, ", ") + " did not start and task " + id + " did not open its round cleanly, and the lead has the causes and the steps"
 }
 
 // unhold drops the backoff of seat s's hand-in req and the wait ls shows for it. The caller

@@ -433,7 +433,7 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 // resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
 // any, accepts the loaded task, adopts a root task's lead, respawns each seat spawn does not skip,
 // and opens a council's first round; a standing task then resumes its children depth-first,
-// taking their flocks after its own.
+// taking their flocks after its own, each child's error a KidError.
 func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
@@ -479,8 +479,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
 		for _, k := range kids {
-			_, err := resume(ctx, e, k.ID, "", nil)
-			errs = append(errs, err)
+			if _, err := resume(ctx, e, k.ID, "", nil); err != nil {
+				errs = append(errs, &KidError{k.ID, err})
+			}
 		}
 	}
 	return t, errors.Join(errs...)
