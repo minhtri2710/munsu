@@ -24,8 +24,9 @@
 set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
+. "$H/lib.sh"
 ST=$HOME/.paseo
-MODE=unit EX=LINUX HX=
+MODE=unit EX=LINUX
 if [ "${1:-}" = --sweep ]; then
   SHA='' S7=sweep MODE=sweep EX=SWEEP
 else
@@ -33,13 +34,12 @@ else
   S7=$(printf %.7s "$SHA")
   case ${2:-} in ('') ;; (e2e) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e] | --sweep"; exit 2;; esac
 fi
-U='unset HERDR_ENV HERDR_SOCKET_PATH HERDR_PANE_ID HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_BIN_PATH TMUX TMUX_PANE NO_COLOR'
 L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
 if [ $MODE = e2e ]; then
   . "$H/e2e-select.sh"
   LOG=$ST/reports/munsu/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
-  RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
+  RUN="$L1 && $E2E_UNSET && { $(e2e tmux); t=\$?; echo \"TMUX EXIT=\$t\"; $(e2e gate); g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
 else
   LOG=$ST/reports/munsu/linux/$S7.log
   NAME=munsu-linux-$S7-$$
@@ -74,7 +74,7 @@ say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&3; }
 quit() { trap '' TERM INT HUP; [ -z "$HX" ] || unlock; say "$EX EXIT=$1"; exit "$1"; }
 # R runs one sh command line on beos-max (its login shell is fish, so wrap in /bin/sh -c);
 # fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
-R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
+R() { bm "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
 ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
@@ -85,19 +85,11 @@ LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
-# HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
-unlock() { HX=; rmdir "$MX"; }
-# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
-nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 # prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)
 # and jay-garden (tools/remote/beos-max.sh), which write and prune the same dir; it moves to a
 # pid+lstart holder only when all three move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
 SL=$ST/locks/munsu-linux-slots
-# lst prints pid $1's start time in one form whatever the caller's TZ and locale: a slot record
-# written by one run is read by another.
-lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
 mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(lst "$g")" = "$s" ] && return 0; done; return 1; }
 # orphans removes each munsu-linux-*-<pid> container whose runner holds no slot.
@@ -140,7 +132,7 @@ while :; do
     elif held "$SL/$i"; then continue
     else say "slot $i: holder group '$(tr '\t' ' ' < "$SL/$i/holder" 2>/dev/null)' has no live member; reclaimed"; rm -rf "${SL:?}/$i"; mkdir "$SL/$i"
     fi
-    printf '%s\t%s\n' $$ "$(lst $$)" > "$SL/$i/holder"; SLOT=$i; break
+    rec > "$SL/$i/holder"; SLOT=$i; break
   done
   unlock
   [ -n "$SLOT" ] && break
@@ -204,16 +196,10 @@ interrupted() {
 }
 trap interrupted TERM INT HUP
 R "$D image inspect $IMG >/dev/null 2>&1" || R "printf \"FROM golang:1.27.2-bookworm\\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\\nUSER runner\\n\" | $D build -q -t $IMG -" >>"$LOG"
-load() { R 'sysctl -n vm.loadavg' | tr -d '{}' | awk '{print $1, $2, $3}'; }
-# Over 20 at the 1-minute mark the run waits up to 10 min for beos-max's load to drop, then starts anyway.
-n=0
-while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; do
-  [ $n -ge 20 ] && { say "load $a still over 20 after 10m; starting anyway"; break; }
-  [ $n -eq 0 ] && say "load $a over 20; waiting up to 10m"
-  n=$((n+1)); nap
-done
-say "load at start (1 5 15 min): $(load)"
+gate
 say "run (bound 1800s)"
+# The run's ssh has no ConnectTimeout, unlike bm's: R true has just reached beos-max, and a connect
+# bound here would be a new timeout on the run.
 ( git -C "$M" archive "$SHA" | perl -e '$r=shift; $t=time+1800; $p=fork; if(!$p){exec @ARGV or exit 127} while(1){ if(waitpid($p,1)>0){exit(($?&127)?128+($?&127):$?>>8)} if(!kill(0,$r) || time>$t){kill("TERM",$p); waitpid($p,0); exit 124} sleep 2 }' $$ ssh -q -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; perl -MMIME::Base64 -e '\''eval decode_base64 shift; exit 99'\'' $WRAP colima-ci $NAME $D run --rm -i --name $NAME -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc $IMG sh -c \"echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh\" 2>&1'" >>"$LOG" 2>/dev/null ) &
 P=$!
 # A trapped signal interrupts wait, so the trap runs while the remote run is still going.

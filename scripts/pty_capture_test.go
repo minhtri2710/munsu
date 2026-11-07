@@ -15,8 +15,8 @@ import (
 	"time"
 )
 
-// Run as "config show", the fake is the munsu next to it, which pty-capture.sh asks for the
-// config it parsed. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
+// Run as config, layout or harness, the fake is the munsu next to it, which pty-capture.sh asks
+// for the config, user layouts and adapters of the copy. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
 // "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
 // "cwd" to leave detached processes behind that their cwd ties to the root, one with an empty
 // environment, "argv" to leave ones that only their argv ties to it, and the path of a binary that sleeps when run with
@@ -24,7 +24,7 @@ import (
 // before the capture. With <marker>.hold present it then holds the pane until the script's reap
 // ends it, so the pane cannot die before a signal the test sends.
 const fakeBinary = `#!/bin/sh
-case "$1 $2" in "config show") exec "$(dirname "$0")/munsu" "$@" ;; esac
+case $1 in config | layout | harness) exec "$(dirname "$0")/munsu" "$@" ;; esac
 printf ran > "$1"
 env > "$1.env"
 cat "$HOME/.munsu/config.yaml" > "$1.config" 2>/dev/null
@@ -252,6 +252,10 @@ func fixtureDir(t *testing.T, kind, real string) string {
 			}
 		}
 		t.Fatalf("no readable directory inside the real home %s", real)
+	case "temp":
+		h := tempHome(t)
+		write(t, filepath.Join(mkdir(t, filepath.Join(h, ".munsu", "layouts")), "mine.yaml"), "roles:\n    soldier: {harness: [hw, .hw], count: 1, access: write, hand_in: true}\n", 0o644)
+		return h
 	case "names-real":
 		h := tempHome(t)
 		write(t, filepath.Join(h, "config.yaml"), "path: "+real+"/repo\n", 0o644)
@@ -276,8 +280,11 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		m := mkdir(t, filepath.Join(h, ".munsu"))
 		write(t, filepath.Join(m, "config.yaml"), "defaults:\n    roles:\n        soldier:\n            harness:\n                - hx\n        reviewer:\n            harness: [hy]\nprojects:\n    app:\n        path: "+h+"/repo\n", 0o644)
 		hs := mkdir(t, filepath.Join(m, "harnesses"))
-		write(t, filepath.Join(hs, "hx.yaml"), "name: hx\ncommand: [hx-cmd]\n", 0o644)
-		write(t, filepath.Join(hs, "hy.yaml"), "name: hy\ncommand: [hy-cmd]\n", 0o644)
+		write(t, filepath.Join(hs, "hx.yaml"), "name: hx\ncommand: [hx-cmd]\nversion_cmd: [hx-cmd, --version]\n", 0o644)
+		write(t, filepath.Join(hs, "hy.yaml"), "name: hy\ncommand: [hy-cmd]\nversion_cmd: [hy-ver, --version]\n", 0o644)
+		ls := mkdir(t, filepath.Join(m, "layouts"))
+		write(t, filepath.Join(ls, "mine.yaml"), "roles:\n    soldier: {harness: [hz], count: 1, access: write, hand_in: true}\n", 0o644)
+		write(t, filepath.Join(ls, "bad.yaml"), "roles: [\n", 0o644)
 		repo := filepath.Join(h, "repo")
 		if kind == "config-worktree" {
 			orig := filepath.Join(t.TempDir(), "orig")
@@ -449,7 +456,7 @@ func shortTmp(t *testing.T, size int) string {
 	return mkdir(t, filepath.Join(base, strings.Repeat("d", size-len(resolved)-1-len(tail))))
 }
 
-// munsu is the binary TestPtyCapture builds, which each fake runs as "config show".
+// munsu is the binary TestPtyCapture builds, which each fake runs as config, layout or harness.
 var munsu string
 
 func runScript(t *testing.T, r row, real string) (res result) {
@@ -571,9 +578,15 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		if want := res.root + "/bin/munsu\n" + res.root + "/bin/hx-cmd\n"; err != nil || string(b) != want {
 			t.Fatalf("the pane resolves %q, %v; want %q", b, err, want)
 		}
-		if !strings.Contains(res.stdout, "harness command hx-cmd runs hx-interp, which is not on the pane PATH") || strings.Contains(res.stdout, "hy-cmd") {
-			t.Fatalf("want an interpreter note for hx-cmd and none for hy-cmd\nstdout:\n%s", res.stdout)
+		if !strings.Contains(res.stdout, "harness command hx-cmd runs hx-interp, which is not on the pane PATH") || strings.Contains(res.stdout, "hy-cmd") ||
+			!strings.Contains(res.stdout, "harness command hy-ver is not on PATH") || !strings.Contains(res.stdout, "harness command hz is not on PATH") ||
+			!strings.Contains(res.stdout, "layout bad does not load") {
+			t.Fatalf("want an interpreter note for hx-cmd and none for hy-cmd, a PATH note for hy's version_cmd hy-ver and for user layout mine's adapterless hz, and a note for layout bad\nstdout:\n%s", res.stdout)
 		}
+	}
+	// With no config.yaml, a user layout still names harnesses; a name starting with . is skipped.
+	if r.fixture == "temp" && (!strings.Contains(res.stdout, "harness command hw is not on PATH") || strings.Contains(res.stdout, ".hw")) {
+		t.Fatalf("want a PATH note for user layout mine's hw and none for .hw\nstdout:\n%s", res.stdout)
 	}
 	if r.refused != "" || r.hup {
 		return

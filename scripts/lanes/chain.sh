@@ -11,6 +11,7 @@
 # summaries and the cleanup.
 set -u
 H=${0:A:h}
+. "$H/lib.sh"
 usage() { echo "usage: chain.sh <checkout> <full sha> <tag> [e2e|linux]; <tag>: letters, digits, . _ - only"; exit 2; }
 [ $# -eq 3 ] || [ $# -eq 4 ] || usage
 C=$1; SHA=$2; TAG=$3; ONLY=${4:-}; S7=${SHA[1,7]}; F=0
@@ -19,7 +20,7 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) usage;; esac
 [ "$(git -C "$C" rev-parse --verify -q "$SHA^{commit}")" = "$SHA" ] || { echo "NO SUCH COMMIT"; exit 9; }
 "$H/snap-sweep.sh"
 mkdir -p "$HOME/.cache" && W=$(mktemp -d "$HOME/.cache/munsu-snap.XXXXXX") || exit 9; T=
-printf '%s\t%s\n' $$ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$)" > "$W/.holder"
+rec > "$W/.holder"
 # A normal exit or TERM/INT/HUP removes the snapshot (with its GOCACHE) and the e2e TMPDIR. A SIGKILL
 # skips the trap; the next chain sweeps that snapshot once its holder is gone.
 trap 'cd / && rm -rf "$W" ${T:+"$T"}' EXIT
@@ -38,15 +39,15 @@ D=$HOME/.paseo/reports/munsu/e2e/$S7-$TAG
 mkdir -p "$D"
 T=$(mktemp -d /tmp/e2.XXXXXX)
 { echo "snapshot of $SHA from checkout $C (git archive)"; echo "env: six HERDR_*, TMUX, TMUX_PANE, NO_COLOR unset; TMPDIR=/tmp/e2.XXXXXX"
-  echo "tmux: E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/"
-  echo "herdr: E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run '$E2E_HERDR' -skip '/^tmux\$' -v ./e2e/"
-  echo "gate: go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/"
-  echo "rex: MUNSU_SEAT, MUNSU_TASK and REX_SERVER, REX_SESSION, REX_BLOCK also unset; E2E_HOSTS=rex go test -count=1 -timeout 10m -run '$E2E_REX' -v ./e2e/"; } > "$D/sha.txt"
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux$' -skip "$E2E_SKIP" -v ./e2e/ > "$D/tmux.log" 2>&1; R=$?; echo "TMUX EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run "$E2E_HERDR" -skip '/^tmux$' -v ./e2e/ > "$D/herdr.log" 2>&1; R=$?; echo "HERDR EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR TMPDIR="$T" go test -count=1 -p 2 -timeout 5m -run "$E2E_GATE" -v ./e2e/ > "$D/gate-tests.log" 2>&1; R=$?; echo "GATE EXIT=$R"; [ $R -eq 0 ] || F=1
-env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR -u MUNSU_SEAT -u MUNSU_TASK -u REX_SERVER -u REX_SESSION -u REX_BLOCK TMPDIR="$T" E2E_HOSTS=rex go test -count=1 -timeout 10m -run "$E2E_REX" -v ./e2e/ > "$D/rex.log" 2>&1; "$H/rex-verdict.sh" $? "$D/rex.log" || F=1
-for f in tmux herdr gate-tests rex; do echo "== $f"; grep -E '^e2e: real session|^ok|^FAIL|^--- FAIL' "$D/$f.log"; echo "PASS $(grep -c '^--- PASS' "$D/$f.log") FAIL $(grep -c '^--- FAIL' "$D/$f.log") SKIP $(grep -c '^--- SKIP' "$D/$f.log")"; done
+  echo "tmux: $(e2e tmux)"
+  echo "herdr: $(e2e herdr)"
+  echo "gate: $(e2e gate)"
+  echo "rex: MUNSU_SEAT, MUNSU_TASK and REX_SERVER, REX_SESSION, REX_BLOCK also unset; $(e2e rex)"; } > "$D/sha.txt"
+TMPDIR="$T" sh -c "$E2E_UNSET; $(e2e tmux)" > "$D/tmux.log" 2>&1; R=$?; echo "TMUX EXIT=$R"; [ $R -eq 0 ] || F=1
+TMPDIR="$T" sh -c "$E2E_UNSET; $(e2e herdr)" > "$D/herdr.log" 2>&1; R=$?; echo "HERDR EXIT=$R"; [ $R -eq 0 ] || F=1
+TMPDIR="$T" sh -c "$E2E_UNSET; $(e2e gate)" > "$D/gate-tests.log" 2>&1; R=$?; echo "GATE EXIT=$R"; [ $R -eq 0 ] || F=1
+TMPDIR="$T" sh -c "$E2E_UNSET MUNSU_SEAT MUNSU_TASK REX_SERVER REX_SESSION REX_BLOCK; $(e2e rex)" > "$D/rex.log" 2>&1; "$H/rex-verdict.sh" $? "$D/rex.log" || F=1
+summaries "$D"
 echo "e2e $D"
 rm -rf "$T" && echo "removed TMPDIR"
 "$PH" "after $S7" || { echo "PROD UNHEALTHY after"; F=8; }

@@ -231,51 +231,18 @@ FIX=$FIX FIXL=$FIXL TO=$ROOT/home perl -MFile::Find -e '
 		print $out $s or die "$f: $!\n";
 		close $out or die "$f: $!\n";
 	}}, $ENV{TO});' || die "cannot point the copy at itself"
-# Seats run munsu and each harness command the copy names by name, so each gets a link in
-# $ROOT/bin rather than its dir on the pane PATH, which could hold herdr.
 TPATH=$ROOT/bin:/bin:/usr/bin:/usr/sbin:/sbin
 ln -s "$BIN" "$ROOT/bin/munsu" || die "cannot link the binary"
-for c in $(H=$ROOT/home/.munsu perl -e '
-	my %names;
-	my @files = ("$ENV{H}/config.yaml");
-	if (opendir(my $d, "$ENV{H}/layouts")) { push @files, map { "$ENV{H}/layouts/$_" } grep { /\.yaml$/ } readdir $d }
-	for my $f (@files) {
-		open(my $in, "<", $f) or next;
-		my $s = do { local $/; <$in> };
-		while ($s =~ /\bharness:[ \t]*(\[[^\]]*\]|[^\s#,}]+|(?:\n[ \t]*-[ \t]*[^\s#]+)+)/g) {
-			$names{$_} = 1 for grep { $_ ne "-" && !m{^\.|/} } $1 =~ /[^\s\[\],"\x27]+/g;
-		}
-	}
-	for my $n (sort keys %names) {
-		# A built-in adapter runs the command of its name.
-		my $c = $n;
-		if (open(my $in, "<", "$ENV{H}/harnesses/$n.yaml")) {
-			my $s = do { local $/; <$in> };
-			print "$1\n" while $s =~ /^(?:command|version_cmd):[ \t]*(?:\[[ \t]*|\n[ \t]*-[ \t]*)["\x27]?([^\s,\]"\x27]+)/mg;
-			next;
-		}
-		print "$c\n";
-	}' | sort -u); do
-	case $c in */*) continue ;; esac
-	[ ! -e "$ROOT/bin/$c" ] || continue
-	p=$(command -v "$c") || p=
-	case $p in
-	/*) ln -s "$p" "$ROOT/bin/$c" || die "cannot link $p" ;;
-	*)
-		printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c"
-		continue
-		;;
-	esac
-	# A script whose #! runs its interpreter through env needs that interpreter on the pane PATH.
-	i=$(head -c 256 "$p" | perl -ne 'print $1 if m{^#!\s*\S*/env(?:\s+-\S+)*\s+([^\s=]+)(?:\s|$)}; exit')
-	[ -z "$i" ] || PATH=$TPATH command -v "$i" >/dev/null ||
-		printf 'pty-capture: note: harness command %s runs %s, which is not on the pane PATH, so seats that run it cannot start\n' "$c" "$i"
-done
-# Decide from what the binary itself reads: a spelling the rewrite missed still names the
-# original here. munsu hands a relative path to git as is, which resolves it from the cwd.
+# mu runs the binary on the copy as the pane will, with the copy as HOME and the pane PATH.
+mu() { (cd "$ROOT/home" && env -i HOME="$ROOT/home" PATH="$TPATH" TERM=dumb TMUX_TMPDIR="$ROOT/tmux" "$BIN" "$@" </dev/null); }
+# Seats run munsu and each harness command the copy's config and user layouts name by name, so
+# each gets a link in $ROOT/bin rather than its dir on the pane PATH, which could hold herdr. A
+# harness the binary loads no adapter for runs the command of its name.
+hs=
 if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
-	doc=$(cd "$ROOT/home" && env -i HOME="$ROOT/home" PATH="$TPATH" TERM=dumb TMUX_TMPDIR="$ROOT/tmux" \
-		"$BIN" config show --json 2>"$ROOT/config.err" </dev/null) ||
+	# Decide from what the binary itself reads: a spelling the rewrite missed still names the
+	# original here. munsu hands a relative path to git as is, which resolves it from the cwd.
+	doc=$(mu config show --json 2>"$ROOT/config.err") ||
 		refuse "the binary cannot read the copy's config: $(sed -n 1p "$ROOT/config.err")"
 	# A primary that is a linked worktree reaches its repo through the git common dir, so that
 	# must lie in the copy too.
@@ -299,7 +266,35 @@ if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
 			exit;
 		}') || refuse "cannot read the binary's config output"
 	[ -z "$away" ] || refuse "$away"
+	hs=$(printf '%s' "$doc" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); print "$_\n" for map { @{$_->{harness}} } map { values %{$_->{roles}} } $d->{defaults}, values %{$d->{projects}}')
 fi
+for l in $(mu layout list --json 2>/dev/null | perl -MJSON::PP -0777 -ne 'print "$_->{name}\n" for grep { $_->{source} ne "built-in" } @{decode_json($_)}'); do
+	y=$(mu layout show "$l" --json 2>/dev/null) || {
+		printf 'pty-capture: note: layout %s does not load, so its harness commands get no link\n' "$l"
+		continue
+	}
+	hs=$hs$NL$(printf '%s' "$y" | perl -MJSON::PP -0777 -ne 'print "$_\n" for map { @{$_->{harness} || []} } values %{decode_json($_)->{roles} || {}}')
+done
+for c in $(for n in $(printf '%s\n' "$hs" | sort -u); do
+	case $n in (.* | */*) continue ;; esac
+	a=$(mu harness show "$n" --json 2>/dev/null) || { printf '%s\n' "$n"; continue; }
+	printf '%s' "$a" | perl -MJSON::PP -0777 -ne '$h = decode_json($_)->{adapter}; print "$h->{command}[0]\n$h->{version_cmd}[0]\n"'
+done | sort -u); do
+	case $c in */*) continue ;; esac
+	[ ! -e "$ROOT/bin/$c" ] || continue
+	p=$(command -v "$c") || p=
+	case $p in
+	/*) ln -s "$p" "$ROOT/bin/$c" || die "cannot link $p" ;;
+	*)
+		printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c"
+		continue
+		;;
+	esac
+	# A script whose #! runs its interpreter through env needs that interpreter on the pane PATH.
+	i=$(head -c 256 "$p" | perl -ne 'print $1 if m{^#!\s*\S*/env(?:\s+-\S+)*\s+([^\s=]+)(?:\s|$)}; exit')
+	[ -z "$i" ] || PATH=$TPATH command -v "$i" >/dev/null ||
+		printf 'pty-capture: note: harness command %s runs %s, which is not on the pane PATH, so seats that run it cannot start\n' "$c" "$i"
+done
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock
 

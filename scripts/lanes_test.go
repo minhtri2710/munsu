@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"cmp"
 	"errors"
 	"net"
 	"os"
@@ -123,13 +124,15 @@ func exitCode(t *testing.T, err error) int {
 
 // chainStubs replace every external call chain.sh makes: the linux lane, which keeps a copy of the
 // snapshot's .holder, production health, the snapshot sweep, ps, whose lstart has $LC_ALL and $TZ
-// appended unless they are C and UTC0, and go, whose rc each row picks per selection.
+// appended unless they are C and UTC0, and go, which prints its args and whether TMUX and
+// REX_SESSION reach it, and whose rc each row picks per selection.
 var chainStubs = map[string]string{
 	"linux.sh":       "cp .holder \"$HOME/holder\"; exit ${STUB_LINUX:-0}\n",
 	"bin/ps":         "[ \"$LC_ALL/$TZ\" = C/UTC0 ] && echo 'Mon Nov  2 10:00:00 2026' || echo \"Mon Nov  2 10:00:00 2026 $LC_ALL $TZ\"\n",
 	"prod-health.sh": "case $1 in after*) exit ${STUB_AFTER:-0};; before*) exit ${STUB_BEFORE:-0};; esac\n",
 	"snap-sweep.sh":  ":\n",
-	"bin/go": `case $E2E_HOSTS in
+	"bin/go": `echo "go $* TMUX=${TMUX-unset} REX_SESSION=${REX_SESSION-unset}"
+case $E2E_HOSTS in
 tmux) exit ${STUB_TMUX:-0};;
 herdr) exit ${STUB_HERDR:-0};;
 rex) [ "${STUB_REX:-0}" = 0 ] && echo '--- PASS: TestRexLive (1.00s)'; [ "${STUB_REX:-0}" = nopass ] && exit 0; exit ${STUB_REX:-0};;
@@ -217,7 +220,7 @@ func TestChain(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			dir, home, repo := t.TempDir(), t.TempDir(), t.TempDir()
 			lanes := filepath.Join(dir, "lanes")
-			for _, f := range []string{"chain.sh", "rex-verdict.sh", "e2e-select.sh"} {
+			for _, f := range []string{"chain.sh", "rex-verdict.sh", "e2e-select.sh", "lib.sh"} {
 				data, err := os.ReadFile(filepath.Join("lanes", f))
 				if err == nil {
 					err = os.MkdirAll(filepath.Join(lanes, "bin"), 0o700)
@@ -234,7 +237,7 @@ func TestChain(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+filepath.Join(lanes, "bin")+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "E2E_HOSTS=", "LC_ALL=en_US.UTF-8", "TZ=ICT-7", r.stub)
+			env := append(os.Environ(), "HOME="+home, "PATH="+filepath.Join(lanes, "bin")+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "E2E_HOSTS=", "LC_ALL=en_US.UTF-8", "TZ=ICT-7", "TMUX=t", "REX_SESSION=r", r.stub)
 			git := func(args ...string) string {
 				c := exec.Command("git", append([]string{"-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"}, args...)...)
 				c.Env = env
@@ -264,9 +267,11 @@ func TestChain(t *testing.T) {
 			if (paseo == nil) != ran || (code == 2 || code == 9) && len(made) != 0 {
 				t.Fatalf("home holds %v (.paseo: %v) after a run that ran e2e %v", made, paseo, ran)
 			}
-			if ran {
-				if _, err := os.Stat(filepath.Join(home, ".paseo", "reports", "munsu", "e2e", sha[:7]+"-"+words[1], "tmux.log")); err != nil {
-					t.Fatal(err)
+			// sha.txt prints each selection's line as run: the shell takes the quotes off the lists.
+			for f, tok := range map[string]string{"sha.txt": "-run '/^tmux$' -skip '^(TestHerdrLive|", "tmux.log": "-run /^tmux$ -skip ^(TestHerdrLive|",
+				"herdr.log": "-skip /^tmux$ -v ./e2e/ TMUX=unset REX_SESSION=r", "rex.log": "-run ^(TestRexLive)$ -v ./e2e/ TMUX=unset REX_SESSION=unset"} {
+				if data, _ := os.ReadFile(filepath.Join(home, ".paseo", "reports", "munsu", "e2e", sha[:7]+"-"+cmp.Or(words[1:]...), f)); ran && !strings.Contains(string(data), tok) {
+					t.Fatalf("%s %q lacks %q", f, data, tok)
 				}
 			}
 			if rec, _ := os.ReadFile(filepath.Join(home, "holder")); strings.Contains(string(out), "LINUX EXIT") && string(rec) != strconv.Itoa(c.Process.Pid)+"\tMon Nov  2 10:00:00 2026\n" {
@@ -563,14 +568,14 @@ func TestDarwinWrap(t *testing.T) {
 // HOME, from a copy of lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci
 // (start waits while $HOME/hold.start exists, stop while $HOME/hold.stop does), `docker ps` listing
 // $HOME/containers, `docker rm -f`, vm.loadavg ($HOME/load, else 1.00) and the lane run, whose rc
-// is STUB_RUN; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps,
+// is STUB_RUN and whose lane script it keeps in $HOME/lane.sh; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps,
 // and appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; the stub cat of darwin's
 // lock holder notes "rel holds the mutex" and waits while $HOME/hold.rel exists; the stub sleep,
 // while $HOME/nap exists, runs it instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the
 // stub ssh of darwin's sweep or remote run notes it runs and runs until a TERM, which it notes as
 // "ssh ended". Every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7.
 // A sweep row (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one
-// container; a slot record fills both slots, or for a darwin row is its lock holder. A row whose
+// container; the e2e row runs `linux.sh <sha> e2e`; a slot record fills both slots, or for a darwin row is its lock holder. A row whose
 // kind has an at token runs the script for the commit, TERMs its process group, or with own the
 // script alone, once the token is in the log and drops the hold; a nap row's nap frees the wait
 // after its first check. A darwin row's log is its output, and the run dir starts with a first
@@ -617,6 +622,7 @@ func TestLinux(t *testing.T) {
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
 		{"rerun of a green sha fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
 		{"rerun of a green sha passes", "", "", "", "", "0", 0, []string{"LINUX EXIT=0"}, "LINUX EXIT=1"},
+		{"e2e mode", "", "", "", "", "e2e", 0, []string{"=== linux.sh e2e run", "LINUX EXIT=0"}, "ABORT"},
 		{"rerun of a green sha aborts", "", "", "", "", "3", 1, []string{"ABORT: ci on beos-max", "LINUX EXIT=3"}, "LINUX EXIT=0"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
@@ -659,7 +665,7 @@ case $c in
 *'colima start'*) while [ -f "$HOME/hold.start" ]; do sleep 0.1; done; : > "$HOME/ci.up";;
 *'colima stop'*) while [ -f "$HOME/hold.stop" ]; do sleep 0.1; done; rm -f "$HOME/ci.up"; echo 'colima stopped';;
 *'ps -a --filter'*) cat "$HOME/containers";;
-*' run --rm '*) cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
+*' run --rm '*) cat > /dev/null; r=${c#*echo }; printf '%s\n' "${r%% |*}" | base64 -d > "$HOME/lane.sh"; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
 *' rm -f '*) n=${c#* rm -f }; echo "docker rm ${n%%"'"*}";;
 *vm.loadavg*) cat "$HOME/load" 2>/dev/null || echo '{ 1.00 1.00 1.00 }';;
 *' sweep') if [ -f "$HOME/hold.sweep" ]; then trap 'echo "ssh ended" >> "$HOME/out"; exit 143' TERM; echo 'sweep running' >> "$HOME/out"; while :; do sleep 0.1; done; fi;;
@@ -667,7 +673,7 @@ case $c in
 esac
 `,
 			}
-			for _, f := range []string{"linux.sh", "chain.sh", "snap-sweep.sh", "darwin.sh", "darwin-wrap.pl", "darwin-body.sh", "e2e-select.sh"} {
+			for _, f := range []string{"linux.sh", "chain.sh", "snap-sweep.sh", "darwin.sh", "darwin-wrap.pl", "darwin-body.sh", "e2e-select.sh", "lib.sh"} {
 				data, err := os.ReadFile(filepath.Join("lanes", f))
 				if err != nil {
 					t.Fatal(err)
@@ -725,6 +731,9 @@ esac
 				}
 				defer f.Close()
 				c.Stdout, c.Stderr = f, f
+			} else if r.run == "e2e" {
+				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha, "e2e")
+				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+"-e2e.log")
 			} else if r.run != "" {
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
 				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
@@ -807,6 +816,11 @@ esac
 				if kept != (string(rl) == "first run\n" && len(ents) == 1 && string(h) == r.slot+"\n") || !kept && !strings.Contains(string(rl), "sha "+sha+" part") || marked != kind.own {
 					t.Fatalf("runner.log %q, %d files in the run dir, lock holder %q, .stop left %v: want the first run's log alone and the live holder's lock only while the run waited, and .stop only from a TERM during a step on beos-max", rl, len(ents), h, marked)
 				}
+			}
+			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
+			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ENV ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test ", "-run '/^tmux$' -skip '^(TestHerdrLive|", "; go test -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
+				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {
+				t.Fatalf("the container's lane script %q lacks the unset list or the tmux and gate lines", lane)
 			}
 			if chain && (!strings.Contains(string(out), "LINUX EXIT="+r.run) || strings.Count(string(data), "=== linux.sh unit run, sha "+sha) != 2 || !strings.Contains(string(data)[:i], "LINUX EXIT=0")) {
 				t.Fatalf("chain output %q; log %q, want the first run's LINUX EXIT=0 before the second run's start line", out, data)
