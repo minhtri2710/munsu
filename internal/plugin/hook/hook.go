@@ -1,11 +1,7 @@
-// Package hook is the plugin hook table: each hook's name, the rule for its failure, the output
-// fields it may return, whether it may return notices, and its event key. A plugin command is a
-// hook of its own name with the command rules.
 package hook
 
 import "slices"
 
-// Hook is one plugin hook, or one plugin command.
 type Hook struct {
 	name    string
 	command bool
@@ -21,10 +17,8 @@ var (
 	Worktree = Hook{name: "worktree"}
 )
 
-// Command is the plugin command name.
 func Command(name string) Hook { return Hook{name: name, command: true} }
 
-// Fail is what a hook's failure does to the call it runs for.
 type Fail int
 
 const (
@@ -38,11 +32,9 @@ const (
 )
 
 type rule struct {
-	fail Fail
-	// fields are the output fields it may return besides ok, refuse and notices.
+	fail   Fail
 	fields []string
-	// quiet hooks may return no notices.
-	quiet bool
+	quiet  bool
 }
 
 var rules = map[Hook]rule{
@@ -64,26 +56,21 @@ func (h Hook) rule() rule {
 	return rules[h]
 }
 
-// Named is the hook a manifest or a protocol argv names.
 func Named(name string) (Hook, bool) {
 	h := Hook{name: name}
 	_, ok := rules[h]
 	return h, ok
 }
 
-// String is its name, as manifests, argv and event keys give it.
 func (h Hook) String() string { return h.name }
 
-// IsCommand reports a plugin command.
 func (h Hook) IsCommand() bool { return h.command }
 
 func (h Hook) Fail() Fail { return h.rule().fail }
 
-// Allows reports whether its output may hold field.
 func (h Hook) Allows(field string) bool {
 	r := h.rule()
 	return field == "ok" || field == "refuse" || field == "notices" && !r.quiet || slices.Contains(r.fields, field)
 }
 
-// Event is the event key of a call of h for the task with that uuid: <uuid>/<name>/<key>.
 func (h Hook) Event(uuid, key string) string { return uuid + "/" + h.name + "/" + key }

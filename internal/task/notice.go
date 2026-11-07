@@ -24,7 +24,6 @@ type NoticeKind struct {
 	at            int
 }
 
-// The kinds of notice munsu posts.
 var (
 	NoticeExit      = NoticeKind{word: "exit", hooks: true, seated: true}
 	NoticeAttention = NoticeKind{word: "attention", hooks: true, seated: true}
@@ -69,16 +68,12 @@ var noticeKinds = []NoticeKind{NoticeExit, NoticeAttention, NoticeAnswered, Noti
 	NoticeUndelivered, NoticeHeld, NoticeSpawn, NoticeDecide, NoticeStalled, NoticeCouncil, NoticeClose,
 	NoticeLate, NoticeHandin, NoticeRetrying, NoticeStopped, NoticeRefused, NoticeSpawned, NoticeStarted, NoticeManaged}
 
-// pluginKind is the kind of a plugin's notice, word its kind as the key keeps it: no hooks, no
-// seat.
 func pluginKind(word string) NoticeKind { return NoticeKind{word: word} }
 
 func (k NoticeKind) String() string { return k.word }
 
-// Hooks is whether a notice of kind k runs the notice hooks.
 func (k NoticeKind) Hooks() bool { return k.hooks }
 
-// Seated is whether k's key names a seat.
 func (k NoticeKind) Seated() bool { return k.seated }
 
 // NoticeKey is a notice's key, which names its file in an inbox and makes it once-only: Kind,
@@ -106,7 +101,6 @@ func (k NoticeKey) String() string {
 	return taskdir.NoticeName(append(s, rest...)...)
 }
 
-// NoticeKey is the key of t's notice of kind, about seat for a seated kind, told apart by rest.
 func (t *Task) NoticeKey(kind NoticeKind, seat string, rest ...any) NoticeKey {
 	k := NoticeKey{Kind: kind, ID: t.ID, UUID: t.UUID, Seat: seat}
 	for _, p := range rest {

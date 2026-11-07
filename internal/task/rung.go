@@ -33,7 +33,6 @@ func (t *Task) ClaimLead(names []string) (bool, error) {
 	return claimed, nil
 }
 
-// claim creates the lead's rung/name exclusively, false when another ring holds it.
 func (t *Task) claim(name string) (bool, error) {
 	rung := t.SeatDir("lead").Rung()
 	if err := t.dir.Mkdir(rung); err != nil {

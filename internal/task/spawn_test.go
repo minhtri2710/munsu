@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // crew has 3 slots of its own (hand-in, worker, reader), so max_seats 4 leaves one dynamic seat.
@@ -31,10 +32,7 @@ func (f *fixture) crew(limits string) {
 	}
 }
 
-// TestSpawnRefusals holds one blocking row and its nearest valid row per dynamic-spawning
-// limit. A refusal records and spawns nothing. With by "restart", the row restarts role (a
-// seat) instead: a retired dynamic seat comes back only if it fits max_seats again, and a
-// live one restarts even when full.
+// TestSpawnRefusals: with by "restart", a row restarts role, a seat, instead of spawning it.
 func TestSpawnRefusals(t *testing.T) {
 	t.Parallel()
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
@@ -50,7 +48,6 @@ func TestSpawnRefusals(t *testing.T) {
 			f.t.Fatal(err)
 		}
 	}
-	// texts is the -m each spawner gives; a seat's stays out of a refusal's step.
 	texts := map[string]string{"lead": "=take", "worker-1": "take it"}
 	for _, tc := range []struct {
 		name, limits string
@@ -67,6 +64,13 @@ func TestSpawnRefusals(t *testing.T) {
 		{"worker role, limits set", fit, nil, "lead", "worker", "", "worker-2", 1},
 		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-2", "", 0},
 		{"max_seats filled by the layout's own seats", "limits: {max_seats: 3, max_depth: 1}\n", nil, "lead", "worker", "3 seats fill max_seats 3; only a spawned seat can be retired, and task t1 has none live; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},
+		{"max_seats 1 filled by the layout's one seat", fit, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			delete(tk.Layout.Roles, "soldier")
+			delete(tk.Layout.Roles, "reviewer")
+			tk.Layout.Limits.MaxSeats = 1
+			store.WriteYAML(tk.dir.LayoutYAML(), tk.Layout)
+		}, "lead", "worker", "1 seat fills max_seats 1; only a spawned seat can be retired", "", 0},
 		{"slot freed by a retired seat, index not reused", fit, retire, "lead", "worker", "", "worker-3", 1},
 		{"max_depth unset, the lead spawns at depth 1", "limits: {max_seats: 4}\n", nil, "lead", "worker", "", "worker-2", 1},
 		{"chain past the default max_depth 1", "limits: {max_seats: 5}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1 of layout crew; spawn it as the lead with munsu spawn t1 worker, at depth 1", "", 0},
@@ -115,10 +119,6 @@ func TestSpawnRefusals(t *testing.T) {
 	}
 }
 
-// TestSpawnedSeat: a spawned worker's branch forks from the hand-in seat's tip, its -m text
-// reaches only its own brief, and a dead spawned seat respawns on resume, as does one whose
-// spawn stopped before its seat.yaml, still with its own brief. A spawn without -m never takes
-// the brief an unrecorded spawn left.
 func TestSpawnedSeat(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -136,7 +136,6 @@ func TestSpawnedSeat(t *testing.T) {
 	if got := git(t, w.Tree.Path, "rev-parse", "HEAD"); got != tip || w.Branch != "munsu/t1-worker-2" {
 		t.Fatalf("worker-2 at %s on %s, want the hand-in tip %s", got, w.Branch, tip)
 	}
-	// The static worker forked from the hand-in branch at start, before this commit.
 	if w1, _ := tk.seat("worker-1"); git(t, w1.Tree.Path, "rev-parse", "HEAD") != tk.BaseSha {
 		t.Fatal("worker-1 did not fork from the hand-in branch at start")
 	}
@@ -165,8 +164,6 @@ func TestSpawnedSeat(t *testing.T) {
 	}
 }
 
-// TestHostBusySparesResumeAndRounds: max_load gates only new work, so a resume and a round's
-// readers still spawn while the host is over it.
 func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -185,8 +182,6 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	}
 }
 
-// TestUserPrompts: start appends each config prompts file to the roles it names, after the
-// role's own prompt, and leaves other roles alone.
 func TestUserPrompts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -204,8 +199,6 @@ func TestUserPrompts(t *testing.T) {
 	}
 }
 
-// TestSeatEnvBriefUnchecked: a seat brief that cannot be checked fails the env; only a
-// missing one falls back to the task brief.
 func TestSeatEnvBriefUnchecked(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -221,8 +214,7 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	want(t, err, "brief.md: not a directory")
 }
 
-// TestTreeReaderRound: a reader's tree is cut only for a seat of the open round; restart
-// refuses an ended round's reader first, so tree is called directly.
+// TestTreeReaderRound calls tree directly, since restart refuses an ended round's reader first.
 func TestTreeReaderRound(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ seat, err string }{

@@ -42,10 +42,8 @@ func (d Dir) Status(plugin string) string { return d.at("status", plugin) }
 // holding its notice's text; it moves with the task dir into its record.
 func (d Dir) Hooks() string { return d.at("hooks") }
 
-// Hook is the marker of the notice under key k.
 func (d Dir) Hook(k string) string { return d.at("hooks", k) }
 
-// Seat is seat's dir in d.
 func (d Dir) Seat(seat string) SeatDir { return SeatDir(d.at("seats", seat)) }
 
 // SeatNames lists the seat dirs in d, the lead's excepted; a dir whose name is not a seat name
@@ -81,7 +79,6 @@ func (d Dir) Mkdir(p string) error {
 // Temp creates a file in dir that readers of dir skip until it is renamed or linked.
 func Temp(dir string) (*os.File, error) { return os.CreateTemp(dir, store.TempPrefix+"*") }
 
-// IsTemp is whether name is a file Temp or a store write made.
 func IsTemp(name string) bool { return strings.HasPrefix(name, store.TempPrefix) }
 
 // Answered is where the watcher keeps consumed hand-in or request p, in a seat's handin/ or
@@ -96,7 +93,6 @@ func Answered(p string) string {
 // RecordName is the name of the tasks/.done record of task id stopped at sec, in UTC seconds.
 func RecordName(id string, sec int64) string { return fmt.Sprintf("%s.%d", id, sec) }
 
-// ParseRecord splits a tasks/.done record name, <id>.<UTC seconds>.
 func ParseRecord(name string) (id string, sec int64, ok bool) {
 	i := strings.LastIndex(name, ".")
 	if i < 0 || strings.Trim(name[i+1:], "0123456789") != "" {

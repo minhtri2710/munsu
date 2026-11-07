@@ -15,10 +15,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Lead is the lead's seat name.
 const Lead = "lead"
 
-// RolePattern is the form of a role name.
 const RolePattern = `[a-z][a-z0-9]{0,15}`
 
 var nameRE = regexp.MustCompile(`^(` + RolePattern + `)-([1-9][0-9]*)(?:\.r([1-9][0-9]*))?$`)
@@ -52,7 +50,6 @@ func (n Name) String() string {
 	return fmt.Sprintf("%s-%d", n.Role, n.Index)
 }
 
-// ReaderName is the name of reader i of role in round n.
 func ReaderName(role string, i, n int) string { return Name{role, i, n}.String() }
 
 // SeatDir is a seat's dir, seats/<seat>; each method is the path of one file or dir in it.
@@ -99,7 +96,6 @@ func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
 // ReqIn is rw/req, where the seat's munsu writes its requests.
 func (d SeatDir) ReqIn() string { return d.at("rw", "req") }
 
-// Ack is rw/ack, or the lead's ack.
 func (d SeatDir) Ack() string {
 	if d.lead() {
 		return d.at("ack")
@@ -107,7 +103,6 @@ func (d SeatDir) Ack() string {
 	return d.at("rw", "ack")
 }
 
-// Outbox is rw/outbox, or the lead's outbox.
 func (d SeatDir) Outbox() string {
 	if d.lead() {
 		return d.at("outbox")
@@ -139,7 +134,6 @@ type Seat struct {
 	Request string `yaml:"request,omitempty"`
 }
 
-// Caps are the capabilities of the seat's recorded provider.
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
 
 // Seat reads d's seat.yaml; on an error the seat holds what decoded.
@@ -148,7 +142,6 @@ func (d SeatDir) Seat() (*Seat, error) {
 	return s, store.ReadYAML(d.SeatYAML(), 1<<20, s)
 }
 
-// ReadIdent reads d's ident.
 func (d SeatDir) ReadIdent() (proc.Ident, error) {
 	var id proc.Ident
 	return id, store.ReadYAML(d.Ident(), 1<<20, &id)
@@ -182,12 +175,10 @@ type SeatState struct {
 	Done     bool
 	DoneErr  error
 	Status   SeatStatus
-	// Last is last.txt's mod time.
-	Last    time.Time
-	LastErr error
+	Last     time.Time
+	LastErr  error
 }
 
-// Read reads d's SeatState.
 func (d SeatDir) Read() SeatState {
 	var s SeatState
 	s.SeatErr = store.ReadYAML(d.SeatYAML(), 1<<20, &s.Seat)
@@ -207,7 +198,6 @@ func (d SeatDir) Read() SeatState {
 	return s
 }
 
-// StatusCap is the byte cap on a seat's status line.
 const StatusCap = 200
 
 // SeatStatus is rw/status, a seat's own report of its progress (munsu status).
@@ -216,9 +206,7 @@ type SeatStatus struct {
 	Percent *int   `yaml:"percent,omitempty"`
 }
 
-// ReadStatus reads the rw/status in d, which the seat may also write by hand: a file that does
-// not parse reads as none, the text keeps its first line within the cap, stripped of control
-// bytes, and a percent outside 0..100 is dropped.
+// ReadStatus reads the rw/status in d, which the seat may also write by hand.
 func (d SeatDir) ReadStatus() SeatStatus {
 	var s SeatStatus
 	if store.ReadYAML(d.Status(), 1<<10, &s) != nil {
@@ -251,7 +239,6 @@ func (d SeatDir) ExitWhy(gen int) string {
 	return why
 }
 
-// KeepExit records in exit why d's generation gen stopped.
 func (d SeatDir) KeepExit(gen int, why string) error {
 	return store.WriteFile(d.Exit(), fmt.Appendf(nil, "%d %s\n", gen, why), 0o600)
 }

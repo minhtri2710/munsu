@@ -28,7 +28,7 @@ import (
 
 const uid = 501
 
-// home is a munsu home under a fresh dir and an env that carries a token no registration may hold.
+// home's env carries a token no registration may hold.
 func home(t *testing.T) (store.Home, []string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -47,11 +47,9 @@ func home(t *testing.T) (store.Home, []string) {
 		"HERDR_SOCKET_PATH=/tmp/h.sock", "REX_SERVER=unix:///tmp/a%20b/rex.sock", "REX_BLOCK=block:1", "REX_SESSION=session:1"}
 }
 
-// fake records each call and its timeout, and keeps the states a manager reports: whether the job
-// is loaded and, for systemd, enabled. up and down run where the manager would start or stop the
-// watcher; a call with a prefix in ignore leaves the watcher running, and otherwise systemd's stop
-// kills it as TimeoutStopSec does. An unloaded job still reports loaded for linger more polls, and
-// a load meanwhile fails, as launchd's does after a bootout.
+// fake's systemd stop of a watcher not in ignore kills it, as TimeoutStopSec does. An unloaded job
+// still reports loaded for linger more polls, and a load meanwhile fails, as launchd's does after
+// a bootout.
 type fake struct {
 	calls           []string
 	waits           []time.Duration
@@ -101,8 +99,6 @@ func (m *fake) run(timeout time.Duration, argv ...string) error {
 	return nil
 }
 
-// watcher stands in for the service's watcher in home h: up holds watch.lock and writes a
-// ready beat for an identity started from exe, down frees the lock.
 type watcher struct {
 	t          *testing.T
 	h          store.Home
@@ -157,7 +153,6 @@ func child(t *testing.T) proc.Ident {
 	}
 }
 
-// TestIdentity: one service per uid and canonical root, so a symlinked home names the same one.
 func TestIdentity(t *testing.T) {
 	t.Parallel()
 	h, environ := home(t)
@@ -183,8 +178,6 @@ func TestIdentity(t *testing.T) {
 	if label(uid, other) == got || label(uid+1, h) == got {
 		t.Error("another home or uid names the same service")
 	}
-	// A home not created yet names the service it has once created, and status, which changes
-	// nothing, does not create it.
 	fresh := store.Home{Root: filepath.Join(link, "new", ".munsu")}
 	st, err := New("darwin", t.TempDir(), uid, nil).Status(fresh, environ)
 	if _, lerr := os.Lstat(fresh.Root); err != nil || !errors.Is(lerr, fs.ErrNotExist) {
@@ -198,11 +191,6 @@ func TestIdentity(t *testing.T) {
 	}
 }
 
-// TestRender: each manager's file, read back, runs munsu's absolute path with only the allowlisted
-// env, never stops the seats' pane server with the watcher, bounds its stop at 60s and sets no
-// working dir; a path with a space, %, $, ", \ and a newline reads back unchanged, and parse reads
-// each file back to the unit it came from, an env value with XML specials, quote's escapes, % and $
-// included.
 func TestRender(t *testing.T) {
 	t.Parallel()
 	h, environ := home(t)
@@ -264,7 +252,6 @@ type file struct {
 	keys map[string]string
 }
 
-// parse reads a plist or a unit back into its argv, env and other keys.
 func parse(t *testing.T, goos string, data []byte) file {
 	t.Helper()
 	f := file{env: map[string]string{}, keys: map[string]string{}}
@@ -321,8 +308,6 @@ func parse(t *testing.T, goos string, data []byte) file {
 	}
 }
 
-// words splits a unit value into its double-quoted words, undoing C escapes, %% and, in an
-// ExecStart, $$.
 func words(t *testing.T, v string, exec bool) []string {
 	t.Helper()
 	var out []string
@@ -363,24 +348,8 @@ func words(t *testing.T, v string, exec bool) []string {
 	return out
 }
 
-// unregistered is the step for a home with no registration file and no stale watcher.
 const unregistered = "munsu service install, or munsu watch in the foreground where no user manager should run it"
 
-// TestLifecycle: what each command asks of each manager, step by step: status needs a restart
-// once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
-// the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
-// through systemd and fails on one its stop leaves; every call that waits for the watcher to
-// start is bounded past the rendered ThrottleInterval or RestartSec, which a start can wait out,
-// and every call that waits for the watcher to exit past the rendered ExitTimeOut or TimeoutStopSec;
-// uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
-// and removes only its own registration, never a task, the config or another home's; status
-// reports the watcher's readiness apart from the registration, a foreground watcher's too, its
-// beat in UTC, and for a watcher not ready the step every command names: restart only for a
-// stale one beside a registration file, loaded and current or not; restart loads a registration
-// the manager has not; an install that reloads a changed registration loads it, and an uninstall
-// removes it, only once the manager reports the old job gone; status and install name what the
-// registration differs in, by key, with both values for a server key, and status names no install
-// for a registration that only has a server key the caller lacks.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -393,7 +362,6 @@ func TestLifecycle(t *testing.T) {
 			clock := time.Now().In(time.FixedZone("ICT", 7*60*60)) // off UTC, so a beat left in its zone shows
 			s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 			bin, at := filepath.Join(t.TempDir(), "munsu"), time.Unix(1700000000, 0)
-			// put writes bin, in place or moved over it, with mtime at.
 			put := func(data string, at time.Time, moved bool) {
 				p := bin
 				if moved {
@@ -444,7 +412,6 @@ func TestLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			w := &watcher{t: t, h: h, label: L, exe: bin, now: s.now}
-			// restarted records bin as a watcher that started from it now does.
 			restarted := func() {
 				b, err := beat.ReadBeat(h)
 				if err == nil {
@@ -468,7 +435,6 @@ func TestLifecycle(t *testing.T) {
 			}
 			m.down = w.down
 			t.Cleanup(w.down)
-			// set and del change an env: set appends pairs, del drops every pair of the keys.
 			set := func(kv ...string) func([]string) []string {
 				return func(env []string) []string { return append(slices.Clone(env), kv...) }
 			}
@@ -480,7 +446,6 @@ func TestLifecycle(t *testing.T) {
 			const rex, rex2, herdr = "unix:///tmp/a%20b/rex.sock", "unix:///tmp/b.sock", "/tmp/h.sock"
 			reload := pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
-			// differs is what each install replaced, by step name.
 			differs := map[string][]Diff{
 				"install after PATH moved":         {{Key: "PATH"}},
 				"install after REX_SERVER changed": {{Key: "REX_SERVER", Registered: rex, Caller: rex2}},
@@ -589,7 +554,6 @@ func TestLifecycle(t *testing.T) {
 			}
 			fg := &watcher{t: t, h: h, exe: bin, now: s.now}
 			t.Cleanup(fg.down)
-			// reg writes the registration file: what install would write now, or data.
 			reg := func(data []byte) {
 				u, err := s.unit(h, environ)
 				if data == nil && err == nil {
@@ -649,10 +613,6 @@ func TestLifecycle(t *testing.T) {
 					t.Errorf("%s: %+v %v", c.name, st, err)
 				}
 			}
-			// A ready or stopped watcher of the service beside a registration written from one env and read
-			// from another: reg and caller change the env both start from, which has both servers. A stopped
-			// watcher gets restart named, with what differs, unless the registration differs by more than
-			// dropped servers, which gets install named with what differs.
 			m.loaded, fg.label = true, L
 			base := set("REX_SERVER=" + rex)(environ)
 			install := "munsu service install"
@@ -726,24 +686,16 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
-// TestRefusals: install and restart fail on a manager call that fails, on a
-// changed registration's job the manager still has loaded 65s after its unload and on a watcher
-// not ready within 30s, each naming munsu service status, and the nearest valid case, a manager
-// that runs a real watcher, installs.
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
 		for _, tc := range []struct {
-			// fail is the manager call that fails, which the refusal names.
 			name, fail string
 			restart    bool
 			watcher    bool
-			// old is a loaded, changed registration whose ready watcher outlives its bootout.
-			old bool
-			// linger is how many polls its job stays loaded after its unload.
-			linger int
-			// want's tokens are split at "…".
-			want string
+			old        bool
+			linger     int
+			want       string
 		}{
 			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, 0, "failed: exit status 1…munsu service status"},
 			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, 0, "failed: exit status 1…munsu service status"},

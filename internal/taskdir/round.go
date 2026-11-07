@@ -23,14 +23,12 @@ const (
 	RoundStalled Outcome = "STALLED"
 )
 
-// Round is one review round; Outcome is RoundOpen while it is open.
 type Round struct {
 	N       int
 	Sha     string
 	Outcome Outcome
 }
 
-// line is r's line in the round file, "n sha outcome".
 func (r Round) line() string { return fmt.Sprintf("%d %s %s\n", r.N, r.Sha, r.Outcome) }
 
 // Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
@@ -60,8 +58,6 @@ func (d Dir) Rounds() ([]Round, error) {
 	return rs, err
 }
 
-// AppendRounds appends the line of each of rs to the round file in one write: an ended round's
-// outcome, or a new round's open line.
 func (d Dir) AppendRounds(rs ...Round) error {
 	data, err := os.ReadFile(d.Round())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -103,7 +99,6 @@ type Mark struct {
 	Rest    string
 }
 
-// Absent is the mark of a reader munsu counts absent for why.
 func Absent(why string) Mark { return Mark{VerdictAbsent, why} }
 
 // SupersededBy is the mark OpenRound gives each reader with none of the round that round n
@@ -113,7 +108,6 @@ func SupersededBy(n int) Mark { return Absent(fmt.Sprintf("superseded by round %
 // Superseded is whether m is the mark OpenRound gave a reader of round n.
 func (m Mark) Superseded(n int) bool { return m == SupersededBy(n+1) }
 
-// String is m's line, without its newline.
 func (m Mark) String() string {
 	if m.Rest == "" {
 		return string(m.Verdict)
@@ -121,7 +115,6 @@ func (m Mark) String() string {
 	return string(m.Verdict) + " " + m.Rest
 }
 
-// ReadMark reads d's verdict file; a file with no word in it reads as the zero Mark.
 func (d SeatDir) ReadMark() (Mark, error) {
 	v, err := store.ReadNoFollow(d.Verdict(), 1<<10)
 	f := strings.Fields(string(v))
@@ -131,7 +124,6 @@ func (d SeatDir) ReadMark() (Mark, error) {
 	return Mark{Verdict(f[0]), strings.Join(f[1:], " ")}, err
 }
 
-// WriteMark writes d's verdict file.
 func (d SeatDir) WriteMark(m Mark) error {
 	return store.WriteFile(d.Verdict(), []byte(m.String()+"\n"), 0o600)
 }

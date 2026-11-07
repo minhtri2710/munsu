@@ -13,8 +13,6 @@ import (
 	"time"
 )
 
-// TestWriteFileNamesTarget: a write into a missing dir names the file it writes, not its temp
-// file, and is still a missing-file error.
 func TestWriteFileNamesTarget(t *testing.T) {
 	dir := t.TempDir()
 	for _, c := range []struct{ path, want string }{
@@ -94,7 +92,6 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := Link(filepath.Join(to, "moved"), filepath.Join(ld, "linked")); err != nil {
 		t.Error(err)
 	}
-	// An existing name is fs.ErrExist; a link that made it may have died before its fsync.
 	if err := Link(filepath.Join(to, "moved"), filepath.Join(xd, "dup")); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("link onto an existing name: %v, want fs.ErrExist", err)
 	}
@@ -349,8 +346,7 @@ func TestPath(t *testing.T) {
 	}
 }
 
-// TestInside: one blocking row and its nearest valid row per containment refusal. A refused
-// RemoveAll removes nothing; a leaf link is refused by Inside, and RemoveAll unlinks it only.
+// TestInside: one blocking row and its nearest valid row per containment refusal.
 func TestInside(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, root string
@@ -414,8 +410,6 @@ func TestInside(t *testing.T) {
 	}
 }
 
-// TestReadYAMLNamesPathOnce: a read refusal already names its path; only a decode error gets
-// the path prefix.
 func TestReadYAMLNamesPathOnce(t *testing.T) {
 	dir := t.TempDir()
 	file, link := filepath.Join(dir, "f.yaml"), filepath.Join(dir, "link.yaml")

@@ -2,7 +2,6 @@ package task
 
 import "testing"
 
-// TestLeadOnly holds the blocking and nearest valid rows of the lead-only commands.
 func TestLeadOnly(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

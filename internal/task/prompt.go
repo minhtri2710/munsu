@@ -10,7 +10,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// rolePrompt appends to p each config prompts file that names role.
 func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 	for _, u := range e.Config.Prompts {
 		for _, r := range u.Roles {

@@ -26,7 +26,6 @@ const gitWait = 10 * time.Second
 // hand-in pending, logged.
 const tipWait = time.Minute
 
-// roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
 	n, _ := taskdir.ParseName(seat)
 	return n.Round
@@ -49,7 +48,6 @@ func (w *watcher) mark(t *task.Task, s string, m taskdir.Mark) string {
 	return "ok"
 }
 
-// absent marks a reader of the open round absent, which is final.
 func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, taskdir.Absent(why))
 }
@@ -190,8 +188,7 @@ func (w *watcher) silenced(t *task.Task) {
 // tipUnknown is the tip of a PASS's branch that no one read since the PASS.
 const tipUnknown = "unknown"
 
-// ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
-// line was written. The caller holds the flock.
+// The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) bool {
 	if err := w.taskDir(t.ID).AppendRounds(taskdir.Round{N: rd.N, Sha: rd.Sha, Outcome: out}); err != nil {
 		w.once(t.ID, key{"tally", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
@@ -378,8 +375,6 @@ func exists(p string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// capNotice joins head and tail, cutting head to keep the notice inside the message cap and
-// saying so, with where the rest is.
 func capNotice(t *task.Task, head, tail string) string {
 	note := fmt.Sprintf("\n\n[cut at the %d KiB message cap; the rest is in munsu ls %s]", taskdir.MaxBody>>10, t.ID)
 	if len(head)+len(tail) <= taskdir.MaxBody {
@@ -392,8 +387,6 @@ func capNotice(t *task.Task, head, tail string) string {
 	return head[:n] + note + tail
 }
 
-// tallyLine is the majority rule applied to readers: the count of each verdict, N, and the
-// PASS and FAIL thresholds.
 func (w *watcher) tallyLine(t *task.Task, readers []string) string {
 	_, _, in, verdicts := t.Votes(readers)
 	n := map[taskdir.Verdict]int{}

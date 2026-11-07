@@ -18,8 +18,7 @@ import (
 // seat keeps no transcript.
 type herdr struct {
 	deps
-	record record
-	// harnesses is the user's adapter dir, whose adapters prove a lead's composer empty.
+	record    record
 	harnesses string
 }
 
@@ -54,7 +53,6 @@ func (h *herdr) hr(args ...string) ([]byte, error) {
 	return out, err
 }
 
-// answered reports err as herdr's answer with code.
 func answered(err error, code string) bool {
 	e, ok := errors.AsType[*herdrError](err)
 	return ok && e.code == code
@@ -135,7 +133,6 @@ func (h *herdr) resolve(a Addr, id proc.Ident) (hpane, int, error) {
 	return found, pid, err
 }
 
-// proven is resolve with the pane's pid, which resolve does not read for a lead's address.
 func (h *herdr) proven(a Addr, id proc.Ident) (hpane, int, error) {
 	p, pid, err := h.resolve(a, id)
 	if err == nil && a.lead {
@@ -308,7 +305,6 @@ func (h *herdr) Notify(a Addr, text string) error {
 	return err
 }
 
-// herdrSource names munsu's metadata in herdr's sidebar.
 const herdrSource = "munsu"
 
 func (h *herdr) report(a Addr, id proc.Ident, summary, progress string) error {

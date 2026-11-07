@@ -128,7 +128,6 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		for _, err := range r.perrs {
 			bad(path, err)
 		}
-		// A layout with errors gets no warnings.
 		if !r.ok() {
 			if r.user {
 				broken[n] = l
@@ -244,8 +243,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 }
 
 // PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file
-// in the home's prompts dir, one refusal per line of its problem. A file missing from the dir
-// keeps the step to add it apart, on its line.
+// in the home's prompts dir.
 func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 	for i, p := range c.Prompts {
 		_, err := userPrompt(h, p.File)
@@ -267,8 +265,6 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 // DanglingLayoutStep ends check's error for a layout key that names no layout.
 const DanglingLayoutStep = "pick one from munsu layout list and set it with " + EditConfig
 
-// DanglingLayouts are the defaults.layout and projects.<p>.layout values of c that name no
-// layout in names, one line each.
 func DanglingLayouts(c *config.Config, names []string) []string {
 	keys := map[string]string{"defaults.layout": c.Defaults.Layout}
 	for p, pc := range c.Projects {
@@ -300,7 +296,6 @@ type layoutRead struct {
 // those.
 func (r layoutRead) ok() bool { return r.l != nil && r.bad == nil && len(r.perrs) == 0 }
 
-// readLayouts reads every layout check reads, those of over too.
 func readLayouts(e Env, over map[string][]byte) []layoutRead {
 	ldir := e.Home.Layouts()
 	names := layout.Layouts.List(ldir)
@@ -329,10 +324,7 @@ func readLayouts(e Env, over map[string][]byte) []layoutRead {
 	return out
 }
 
-// noPass is check's warning for harness a with no live pass that start would want, ended with
-// verifyStep's munsu harness verify. A harness with a pass is named only for a key start wants
-// that no pass covers. When only user layouts with errors, in broken, would use a harness with no
-// pass, it names them instead. With cfgBad, config.yaml does not load, so it names no step.
+// noPass is check's warning for harness a with no live pass that start would want.
 func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout, a *harness.Adapter, cfgBad bool) string {
 	h, none := a.Name, "harness "+a.Name+" has no live pass"
 	passed := slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == h })
@@ -404,8 +396,6 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 	return harness.Key{}, "", false
 }
 
-// VerifyStep is verifyStep's munsu harness verify for harness a over the layouts check loads
-// with no error, or munsu harness verify <a> when none needs one.
 func VerifyStep(e Env, a *harness.Adapter) string {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -423,8 +413,6 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 	return "munsu harness verify " + a.Name
 }
 
-// uses is layout l, named ln, applied in project p, and whether it has a role that runs h, when
-// it is p's own layout, or else one that lists h.
 func uses(e Env, l *layout.Layout, ln, p, h string) (*Task, bool) {
 	if l == nil {
 		return nil, false
@@ -475,7 +463,6 @@ func LayoutVerifies(e Env, name string) []string {
 	return steps
 }
 
-// configProjects are the projects of c, or the defaults alone when it has none.
 func configProjects(c *config.Config) []string {
 	if len(c.Projects) == 0 {
 		return []string{""}
@@ -483,8 +470,6 @@ func configProjects(c *config.Config) []string {
 	return slices.Sorted(maps.Keys(c.Projects))
 }
 
-// roleProblems are the errors in the prompt file and the harness names of each role of l, and
-// the harnesses to look at further.
 func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 	ldir, hdir := e.Home.Layouts(), e.Home.Harnesses()
 	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {

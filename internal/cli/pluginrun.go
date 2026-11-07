@@ -26,7 +26,6 @@ var errPluginUsage = errors.New("usage")
 
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
-// flagWords is args before a "--": the words that may be flags.
 func flagWords(args []string) []string {
 	if i := slices.Index(args, "--"); i >= 0 {
 		return args[:i]
@@ -34,18 +33,13 @@ func flagWords(args []string) []string {
 	return args
 }
 
-// dropJSON is args without the --json flags before a "--".
 func dropJSON(args []string) []string {
 	n := len(flagWords(args))
 	return append(slices.DeleteFunc(slices.Clone(args[:n]), isJSON), args[n:]...)
 }
 
-// pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
-// task's project; unknown is cobra's error for the name, returned when no plugin
-// that config.yaml enables, in any project, declares it, with each such plugin whose manifest
-// does not load. --help prints the usage for a declared name, or for any name while config.yaml
-// does not load, since then no refusal can be told; a seat runs none, refused before
-// config is read.
+// --help prints the usage for any name while config.yaml does not load, since then no refusal
+// can be told.
 func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as []string) error {
 	if a.caller.seat != "" {
 		up := "lead"

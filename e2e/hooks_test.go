@@ -14,7 +14,6 @@ type doctorCheck struct {
 	OK           bool
 }
 
-// order returns, per event id in calls.log, the plugins called in order.
 func (r *rig) order() map[string][]string {
 	out := map[string][]string{}
 	for _, l := range r.calls("") {
@@ -25,9 +24,6 @@ func (r *rig) order() map[string][]string {
 	return out
 }
 
-// TestHookOrder: hooks run in the order of the global plugins list, then the project's,
-// and a plugin on both lists runs once, at its global position. Both plugins see every
-// hook of a full loop.
 func TestHookOrder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.install("fake")
@@ -71,9 +67,6 @@ func TestHookOrder(t *testing.T) {
 	})
 }
 
-// TestHookErrors: each hook's error rule, a failing call beside the same call passing.
-// start fails closed. tick fails open. done retries with backoff
-// and the same event id. doctor reports the failure.
 func TestHookErrors(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()

@@ -36,7 +36,6 @@ func mustLayout(t *testing.T, name string) *layout.Layout {
 	return l
 }
 
-// taskDir writes the task id on the named layout into dir, with rounds as its round file.
 func taskDir(t *testing.T, dir, id, lay string, rounds []taskdir.Round) {
 	t.Helper()
 	l, err := layout.Load(lay, t.TempDir())
@@ -64,10 +63,6 @@ func seatYAML(t *testing.T, dir, name string, s taskdir.Seat, ident bool) {
 	}
 }
 
-// TestLsDone: done is a seat, none alive, unknown or unreadable, and a latest round with an
-// outcome. A seat whose seat.yaml does not read is an unreadable row naming the fix, in a live
-// task and its stopped record alike, and offers no Next line; a seat dir with no seat.yaml, a dir
-// whose name munsu could not have made, or a file in seats/, is not listed.
 func TestLsDone(t *testing.T) {
 	passed, open := round(1, sha, taskdir.RoundPass), round(1, sha)
 	for _, tc := range []struct {
@@ -167,13 +162,9 @@ func TestLsDone(t *testing.T) {
 	}
 }
 
-// TestLsDeadStep: a dead seat carries the next step and whether it revives the seat; a seat the
-// host cannot place (unknown) may still run, so it carries none; a reader of an ended round is
-// ended, not dead, and carries none; a seat that never ran reads starting, with none, only while
-// a start of its task is spawning. holder holds t1's flock: "start" a start spawning t1, "other"
-// another command, "killed" another command beside the start.lock a killed start left; "probe"
-// holds only another reader's probe of start.lock. ls <id>/<seat> notes a seat with no screen: one
-// starting, or one neither alive nor unknown that saved none.
+// holder holds t1's flock: "start" a start spawning t1, "other" another command, "killed" another
+// command beside the start.lock a killed start left; "probe" holds only another reader's probe of
+// start.lock.
 func TestLsDeadStep(t *testing.T) {
 	passed := round(1, sha, taskdir.RoundPass)
 	for _, tc := range []struct {
@@ -252,8 +243,6 @@ func TestLsDeadStep(t *testing.T) {
 	}
 }
 
-// holdStart holds what a start of task id holds while it spawns its seats: the task's flock and
-// its start.lock.
 func holdStart(t *testing.T, h store.Home, id string) {
 	t.Helper()
 	lk, err := store.LockTasks(h, []string{id})
@@ -271,9 +260,6 @@ func holdStart(t *testing.T, h store.Home, id string) {
 	}
 }
 
-// TestLsSeatNotes: a seat's host state reads into the task: every seat asked reading dead at once
-// is the pane server gone, with one step; a writer carries its tree and branch, a reader its tree;
-// a hand-in a done hook holds, or one the watcher has not taken, shows in JSON and on a TTY.
 func TestLsSeatNotes(t *testing.T) {
 	open := round(1, sha)
 	dead, alive := proc.Dead, proc.Alive
@@ -420,8 +406,6 @@ func TestLsSeatNotes(t *testing.T) {
 	}
 }
 
-// TestLsNotice: a council task's notice is unacked while it sits in its lead's inbox, in the
-// parent seat's for a child task, with no ack; reading it is what makes the watcher stop the task.
 func TestLsNotice(t *testing.T) {
 	passed := round(1, sha, taskdir.RoundPass)
 	for _, tc := range []struct {
@@ -461,7 +445,6 @@ func TestLsNotice(t *testing.T) {
 			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked || s.Tasks[0].Notices != nil || strings.Contains(r.out.String(), "council_t1") {
 				t.Fatalf("snapshot %+v: %v, want unacked %v", s.Tasks, err, tc.unacked)
 			}
-			// Only the dashboard's snapshot reads the notice lines of t1's own lead inbox.
 			s, err = r.a.snapshot("t1", "", true)
 			if want := tc.posted && !tc.acks && tc.parent == ""; err != nil || len(s.Tasks) != 1 || slices.Equal(s.Tasks[0].Notices, []string{"council_t1_u-t1_1"}) != want || !want && s.Tasks[0].Notices != nil {
 				t.Fatalf("dashboard snapshot notices %q: %v", s.Tasks[0].Notices, err)
@@ -470,8 +453,6 @@ func TestLsNotice(t *testing.T) {
 	}
 }
 
-// TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id;
-// ls <id>/<seat> of a seat with no saved capture says why, in the JSON and on a TTY.
 func TestLsStopped(t *testing.T) {
 	passed := round(1, sha, taskdir.RoundPass)
 	type rec struct {
@@ -627,7 +608,6 @@ func TestLsStopped(t *testing.T) {
 			for _, sec := range tc.older {
 				older = append(older, snapshot.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
 			}
-			// Older is ls <id>'s only, as for a live task.
 			if seat != "" {
 				older = nil
 			}
@@ -658,7 +638,6 @@ func TestLsStopped(t *testing.T) {
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
-			// A seat with no capture has an empty one, never one empty line.
 			if strings.Contains(r.out.String(), `"capture_note"`) != (tc.note != "") || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note != "" && !strings.Contains(r.out.String(), `"capture": []`) {
 				t.Errorf("screen note %q, want %q: %s", s.CaptureNote, tc.note, r.out.String())
 			}
@@ -674,7 +653,6 @@ func TestLsStopped(t *testing.T) {
 	}
 }
 
-// TestLsLiveOlderTTY: ls <id> of a live task prints its older records as it does for a stopped one.
 func TestLsLiveOlderTTY(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -684,7 +662,6 @@ func TestLsLiveOlderTTY(t *testing.T) {
 	}
 }
 
-// TestLsStoppedReasons: ls <id> of a stopped task reads each round's reasons from the record dir.
 func TestLsStoppedReasons(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -707,7 +684,6 @@ func TestLsStoppedReasons(t *testing.T) {
 	}
 }
 
-// TestLsStoppedGolden: ls <id> of a stopped council task, on a TTY and as JSON.
 func TestLsStoppedGolden(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -734,11 +710,6 @@ func TestLsStoppedGolden(t *testing.T) {
 	}
 }
 
-// TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
-// unknown, and only with a live task names the step: restart for a stale one beside a
-// registration file, loaded and current or not, the stop of its pid then install for a stale one
-// with none, else install; doctor, service status, review and a lead's inbox --wait name
-// the same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"
 	stopFirst := fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", os.Getpid(), unregistered)
@@ -831,8 +802,6 @@ func TestLsWatcher(t *testing.T) {
 	}
 }
 
-// TestLsEndedReaderUnacked: a reader of an ended round counts only mail the lead sent, named by
-// a uuid; the answers munsu wrote while its round was open are not waiting for it.
 func TestLsEndedReaderUnacked(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -871,9 +840,7 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	}
 }
 
-// TestSeatPaneRefusals: attach and harness verify refuse in a seat before the pane host is
-// built and before verify.lock or ~/.munsu/verify exist; the lead reaches the host. Doctor's
-// host check builds a host from a seat all the same, so its exit does not change.
+// Doctor's host check builds a host from a seat all the same, so its exit does not change.
 func TestSeatPaneRefusals(t *testing.T) {
 	const seatRefusal = "a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead TEXT"
 	for _, c := range []struct {
@@ -942,11 +909,6 @@ func (orphanHost) AttachCmd(a pane.Addr, _ proc.Ident) (string, error) {
 	return "attach " + a.String(), nil
 }
 
-// TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, since Env.Host
-// refuses in a seat. A seat with a pane reads unknown
-// with no dead_step, a reader of an ended round still reads ended, and doctor says it skipped
-// its pane checks, the orphan check of a stopped task's panes included. The lead sees the
-// pane's real state and the orphan.
 func TestSeatAsksNoPaneHost(t *testing.T) {
 	for _, tc := range []struct {
 		row, seat string

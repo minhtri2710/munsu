@@ -12,7 +12,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// doneName splits a tasks/.done entry named <id>.<UTC seconds> whose id is a task id.
 func doneName(name string) (id string, sec int64, ok bool) {
 	id, sec, ok = taskdir.ParseRecord(name)
 	return id, sec, ok && checkID(id) == nil
@@ -49,8 +48,6 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 	return records(gone), err
 }
 
-// records names each tasks/.done entry in names by its task id, adding its stop time where
-// two share one.
 func records(names []string) []string {
 	n := map[string]int{}
 	for _, name := range names {

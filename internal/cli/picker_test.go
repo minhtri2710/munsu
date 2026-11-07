@@ -21,7 +21,6 @@ type attachHost struct {
 
 func (h attachHost) Attach(a pane.Addr, _ proc.Ident) error { *h.got = a.String(); return nil }
 
-// goneHost attaches only to the tags in live; any other tag has no pane.
 type goneHost struct {
 	fakeHost
 	live map[string]bool
@@ -56,10 +55,8 @@ func (h herdrHost) Can() pane.Caps {
 	}}
 }
 
-// TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
-// gets what it is and the next command, the one Restart's own rules allow, and ls only for a
-// seat that saved a screen. fix.login has
-// soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the tags with a pane.
+// fix.login has soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the
+// tags with a pane.
 func TestAttach(t *testing.T) {
 	const dead = " is dead: its process exited or its pane was closed; "
 	for _, c := range []struct {
@@ -142,7 +139,6 @@ func TestAttach(t *testing.T) {
 			if !strings.Contains(got, c.want) {
 				t.Errorf("want %q in:\n%s", c.want, got)
 			}
-			// Each pane under the label of a seat with no ident is named beside its dead error, never attached.
 			if c.herdr && (attached != "" || !strings.Contains(got, c.target+" is left open") || !strings.Contains(got, "herdr tab focus w1:t2")) {
 				t.Errorf("attached %q; want the labelled pane named in:\n%s", attached, got)
 			}
@@ -181,10 +177,6 @@ func attachHosts(attached *string, tmux bool, state proc.State, leadLive bool) f
 	}
 }
 
-// TestAttachTerminal: a host whose attach hands the terminal over refuses an alive or unreadable
-// seat, and a live lead pane, when stdin is no terminal, naming ls, send and an attach from a
-// terminal; a host whose attach does not still attaches, a dead seat, with its pane kept or gone,
-// keeps its own step, and a gone lead pane says so.
 func TestAttachTerminal(t *testing.T) {
 	const revive = " is dead: its process exited or its pane was closed; revive it with munsu restart "
 	const lead = "munsu attach on tmux needs a terminal; run munsu attach fix.login/lead from one"
@@ -226,8 +218,6 @@ func TestAttachTerminal(t *testing.T) {
 	}
 }
 
-// TestQuietKeepsTerminal: the dashboard runs attach through quiet, which turns tty and prompt
-// off but must leave the terminal it was started on.
 func TestQuietKeepsTerminal(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -239,12 +229,9 @@ func TestQuietKeepsTerminal(t *testing.T) {
 	}
 }
 
-// TestPickers: on a TTY the lead may leave out a command's target and pick it; a seat, --json
-// or no TTY keeps the usage refusal. Accessible huh reads the pick as an option number: tasks
-// list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2. A lone send argument
-// that resolves as an address, or is a bare seat of several tasks, is the target, and the body
-// is asked. other adds task fix.other with a soldier-1. The lead outboxes are appended to the
-// output.
+// Accessible huh reads the pick as an option number: tasks list fix.login only, and its seats
+// reviewer-1.r1, soldier-1, soldier-2. other adds task fix.other with a soldier-1. The lead
+// outboxes are appended to the output.
 func TestPickers(t *testing.T) {
 	for _, c := range []struct {
 		name             string
@@ -342,7 +329,6 @@ func TestPickers(t *testing.T) {
 	}
 }
 
-// TestPickerRefusals: a picker run refuses when there is nothing to pick.
 func TestPickerRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name    string
@@ -369,7 +355,6 @@ func TestPickerRefusals(t *testing.T) {
 	}
 }
 
-// TestPickerGolden pins the seat picker as accessible huh prints it.
 func TestPickerGolden(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -380,8 +365,6 @@ func TestPickerGolden(t *testing.T) {
 	golden(t, "picker-hold.tty.golden", r.out.String())
 }
 
-// TestSpinner: a TTY run shows the spinner and holds warnings until it ends; --json and a
-// non-TTY run show none.
 func TestSpinner(t *testing.T) {
 	for _, c := range []struct {
 		name string

@@ -23,9 +23,6 @@ const (
 	noHomeErr = "$HOME is not defined"
 )
 
-// TestBrokenConfig: a config-optional command runs on a config.yaml that does not load and
-// warns or reports it; every other command refuses before it writes. Each blocking row has
-// the same command on a config that loads. With no HOME, each open mode but none refuses.
 func TestBrokenConfig(t *testing.T) {
 	const doesNotLoad = "config.yaml does not load"
 	seatWords := "config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead TEXT"
@@ -135,8 +132,6 @@ func TestBrokenConfig(t *testing.T) {
 	}
 }
 
-// TestBrokenConfigViews: ls and doctor on a config that does not load report it once, with
-// the fix step, and read plugins as unknown; the error passes through the control-byte stripper.
 func TestBrokenConfigViews(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -194,7 +189,6 @@ func TestBrokenConfigViews(t *testing.T) {
 	}
 }
 
-// TestBrokenConfigNextStep: an error that names its own step (a bad max_load) gets no second one.
 func TestBrokenConfigNextStep(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)

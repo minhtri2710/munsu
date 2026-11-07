@@ -31,12 +31,10 @@ roles:
 limits: {max_seats: 2, max_depth: 1}
 `
 
-// writePost writes the post layout with a children: line ("" for none).
 func (f *fixture) writePost(children string) {
 	os.WriteFile(f.e.Home.Layouts("post.yaml"), []byte(post+children), 0o600)
 }
 
-// boss starts the root standing task boss on post.
 func (f *fixture) boss(children string) {
 	f.t.Helper()
 	f.writePost(children)
@@ -54,7 +52,6 @@ func (f *fixture) kid(by, id, layout string) *Task {
 	return k
 }
 
-// live lists the live task ids.
 func (f *fixture) live() []string {
 	ts, err := List(f.e)
 	if err != nil {
@@ -67,13 +64,9 @@ func (f *fixture) live() []string {
 	return ids
 }
 
-// TestChildRefusals holds one blocking row and its nearest valid row per child-start
-// check. A refusal creates no task. A started child records the requesting seat as parent.
 func TestChildRefusals(t *testing.T) {
 	t.Parallel()
 	const both = "children: {layouts: [duo, post], depth: 2}\n"
-	// under starts k1 under boss/captain-1, and kid under k1/captain-1 when kid is set, then
-	// sets k1's parent link.
 	under := func(parent string, kid bool) func(f *fixture) {
 		return func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
@@ -198,10 +191,6 @@ func TestChildRefusals(t *testing.T) {
 	}
 }
 
-// TestStopChildren holds the stopping-with-children pairs. A refusal stops nothing, and a
-// child's refusal refuses the whole command; --children stop recurses without --discard, and
-// reparent hands the child to the root task's lead and names that lead. Each row first runs the stop dry, which changes nothing and refuses or
-// reports as the stop does.
 func TestStopChildren(t *testing.T) {
 	t.Parallel()
 	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
@@ -784,9 +773,6 @@ func TestManageLock(t *testing.T) {
 	})
 }
 
-// TestManagedReview: a managed review, by the seat whose child t1 is, opens a round only after
-// STALLED or once the hand-in head moved past the last round's sha; at the base sha it meets
-// Review's own refusal; the lead's review may re-roll any round.
 func TestManagedReview(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -830,7 +816,6 @@ func TestManagedReview(t *testing.T) {
 	}
 }
 
-// round writes round 1 on sha with outcome, or open when outcome is "".
 func (f *fixture) round(tk *Task, sha, outcome string) {
 	rs := []taskdir.Round{{N: 1, Sha: sha, Outcome: taskdir.RoundOpen}}
 	if outcome != "" {
@@ -840,8 +825,6 @@ func (f *fixture) round(tk *Task, sha, outcome string) {
 	tk.dir.AppendRounds(rs...)
 }
 
-// TestResumeFleet: resuming a standing task resumes its own seats, then its live descendants
-// depth-first; a task outside its tree is left alone.
 func TestResumeFleet(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -862,8 +845,6 @@ func TestResumeFleet(t *testing.T) {
 	}
 }
 
-// TestCouncilChild: a council child convenes on resume like a root council, and --children
-// stop releases its ended round's trees with the rest.
 func TestCouncilChild(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -893,8 +874,6 @@ func TestCouncilChild(t *testing.T) {
 	}
 }
 
-// TestChildLeadHarness: a child's role with no harness runs the requesting seat's harness, not
-// the ancestor process's, unless the request names one with --harness.
 func TestChildLeadHarness(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, flag, want string }{

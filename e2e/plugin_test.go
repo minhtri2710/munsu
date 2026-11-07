@@ -169,7 +169,6 @@ func fakePlugin() int {
 	return 0
 }
 
-// watcher returns the watcher of the munsu home under home, once its beat proves it runs.
 func watcher(home string) (proc.Ident, error) {
 	var beat struct{ Ident proc.Ident }
 	data, err := os.ReadFile(munsuOf(home).WatchBeat())
@@ -182,8 +181,6 @@ func watcher(home string) (proc.Ident, error) {
 	return beat.Ident, err
 }
 
-// killWatcher kills the proven watcher of the munsu home under home and waits until it is
-// gone.
 func killWatcher(home string) error {
 	id, err := watcher(home)
 	if err == nil {
@@ -195,8 +192,8 @@ func killWatcher(home string) error {
 	return err
 }
 
-// install puts the fake plugin, a copy of this test binary, in plugins/<name>/. Only the
-// one named fake declares land, so fake and fake2 enable side by side without a collision.
+// Only the one named fake declares land, so fake and fake2 enable side by side without a
+// collision.
 func (r *rig) install(name string) {
 	r.t.Helper()
 	self, err := os.Executable()
@@ -226,16 +223,12 @@ func (r *rig) install(name string) {
 	}
 }
 
-// plugin installs the fake plugin and enables it for every project.
 func (r *rig) plugin() {
 	r.t.Helper()
 	r.install("fake")
 	r.must("plugin", "enable", "fake")
 }
 
-// TestFullLoop is the full loop with a fake plugin on every hook. done is keyed by the hand-in
-// request and pushes the hand-in to the bare remote and its notice
-// reaches the lead, tick sets the status ls shows, and stop runs the apply.
 func TestFullLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
@@ -276,9 +269,6 @@ func TestFullLoop(t *testing.T) {
 	})
 }
 
-// TestPluginCommand runs the fake plugin's land command on a task whose round 1 passed. land
-// answers ok with then: stop; the stop keeps its own refusal while the round is not on main,
-// and stops the task once land has merged it. Each run is a new event.
 func TestPluginCommand(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()

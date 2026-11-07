@@ -17,7 +17,6 @@ import (
 // supports.
 const userHZ = 100
 
-// procTable reads the process table from the procfs at root, each pid's stat through stat.
 type procTable struct {
 	root string
 	stat func(root string, pid int) (procStat, error)
@@ -45,8 +44,6 @@ func boot(root string) (id string, btime int64, err error) {
 	return "", 0, fmt.Errorf("read process table: no boot id or btime under %s", root)
 }
 
-// procStat is one /proc/<pid>/stat: comm, whether it is a zombie, its parent, its process group
-// and its start in clock ticks since boot.
 type procStat struct {
 	comm   string
 	zombie bool
@@ -154,8 +151,6 @@ func (t procTable) procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-// ancestry walks from pid up its parents, as ps's table would show them, and stops at a process
-// it cannot see or one it has seen.
 func (t procTable) ancestry(pid int) ([]string, error) {
 	var cmds []string
 	for seen := map[int]bool{}; !seen[pid]; {

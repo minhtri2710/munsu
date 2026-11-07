@@ -8,8 +8,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// TestKinds pins how ui shows every seat state, round outcome, verdict and plugin state, and a
-// value outside each vocabulary.
 func TestKinds(t *testing.T) {
 	for s, want := range map[SeatState]ui.Kind{
 		SeatAlive: ui.OK, SeatDead: ui.Failed, SeatUnknown: ui.Warning, SeatUnreadable: ui.Warning,

@@ -14,12 +14,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Thresholds are the majority rule's over n readers: a PASS needs more than N/2 PASS verdicts,
-// a FAIL N - floor(N/2) FAIL verdicts.
+// Thresholds are the majority rule's over n readers.
 func Thresholds(n int) (pass, fail int) { return n/2 + 1, n - n/2 }
 
-// Tally is the majority rule over n readers, by Thresholds, STALLED when neither holds and every
-// reader is in.
+// Tally is the majority rule over n readers.
 func Tally(n, pass, fail int, allIn bool) taskdir.Outcome {
 	needPass, needFail := Thresholds(n)
 	switch {
@@ -33,8 +31,6 @@ func Tally(n, pass, fail int, allIn bool) taskdir.Outcome {
 	return taskdir.RoundOpen
 }
 
-// Votes reads the verdict of each of readers: the PASS and FAIL counts, how many are in, and
-// each reader's mark, the zero Mark for a reader with none.
 func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark) {
 	marks = make([]taskdir.Mark, len(readers))
 	for i, r := range readers {
@@ -109,7 +105,6 @@ func (e Env) dead(t *Task) map[string]string {
 	return dead
 }
 
-// HandinSeat returns the hand-in seat, or "" when the layout has none.
 func (t *Task) HandinSeat() string {
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.HandIn {
@@ -119,7 +114,6 @@ func (t *Task) HandinSeat() string {
 	return ""
 }
 
-// Branch is the writer seat's recorded branch.
 func (t *Task) Branch(seat string) string {
 	s, _ := t.seat(seat)
 	return s.Branch

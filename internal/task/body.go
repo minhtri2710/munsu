@@ -16,14 +16,11 @@ func Section(body, name string) string {
 	return strings.TrimSpace(in)
 }
 
-// Without is the body with its `## <name>` sections, headings included, left out.
 func Without(body, name string) string {
 	_, out := split(body, name)
 	return out
 }
 
-// split parts a body's lines into those of its `## <name>` sections, headings dropped, and the
-// rest, in order. A level 1 or 2 heading ends a section.
 func split(body, name string) (in, out string) {
 	var ins, outs []string
 	inside := false
@@ -42,8 +39,7 @@ func split(body, name string) (in, out string) {
 	return strings.Join(ins, "\n"), strings.Join(outs, "\n")
 }
 
-// NextLines are the first nine lines of a body's `## Next` section, one action each, list
-// markers removed and stripped of control bytes.
+// NextLines are the lines of a body's `## Next` section, one action each.
 func NextLines(body string) []string {
 	var out []string
 	for _, l := range strings.Split(esc.Strip(Section(body, "Next")), "\n") {
@@ -62,7 +58,6 @@ func NextLines(body string) []string {
 	return out
 }
 
-// LatestBody is the seat's newest hand-in or verdict body in its files/.
 func LatestBody(d taskdir.SeatDir) string {
 	dir := d.Files()
 	ents, _ := os.ReadDir(dir)

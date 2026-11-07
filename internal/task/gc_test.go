@@ -13,7 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// stoppedDir writes tasks/.done/<name> holding task.yaml for id, plus files.
 func (f *fixture) stoppedDir(name, id string, files ...string) string {
 	f.t.Helper()
 	dir := f.e.Home.Done(name)

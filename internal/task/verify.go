@@ -211,7 +211,6 @@ func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	return keys
 }
 
-// scratchEnv makes repo the primary of project.
 func scratchEnv(e Env, project, repo string) Env {
 	cfg := *e.Config
 	cfg.Projects = maps.Clone(cfg.Projects)
@@ -394,7 +393,6 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	return cs
 }
 
-// replied reports a message from the seat in its outbox.
 func (t *Task) replied(name string) bool {
 	ents, _ := os.ReadDir(t.SeatDir(name).Outbox())
 	for _, d := range ents {
@@ -406,10 +404,8 @@ func (t *Task) replied(name string) bool {
 	return false
 }
 
-// errNotWithin is waitFor's error when f is not done within its wait.
 var errNotWithin = errors.New("not within")
 
-// waitFor calls f every tick until f is done or fails, for at most wait.
 func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 	for end := time.Now().Add(wait); ; time.Sleep(tick) {
 		if ok, err := f(); ok || err != nil {
@@ -491,8 +487,6 @@ func redact(s string) string {
 	})
 }
 
-// credential reports whether v looks like a secret: at least long bytes, or at least short
-// bytes with both a letter and a digit.
 func credential(v string, short, long int) bool {
 	letter := strings.ContainsFunc(v, unicode.IsLetter)
 	digit := strings.ContainsFunc(v, unicode.IsDigit)
@@ -515,7 +509,6 @@ func runs(e Env, r layout.Role, h string) bool {
 	return slices.Contains(r.Harness, h)
 }
 
-// Needs lists the live passes harness a needs in each project's layout, per project.
 func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {

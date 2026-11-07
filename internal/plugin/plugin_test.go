@@ -23,9 +23,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// The fake plugin logs its name to plugins/calls, records its stdin, cwd, env and args next
-// to itself, prints run.out, and run.err to stderr, and exits with run.exit. With run.hang it
-// starts a background sleep and waits.
 const fakeScript = `#!/bin/sh
 basename "$(dirname "$0")" >> "$(dirname "$(dirname "$0")")/calls"
 cat > "$0.in"
@@ -87,7 +84,6 @@ func (e *env) read(name, f string) string {
 // core stands in for cli's command names.
 var core = []string{"start", "stop"}
 
-// hookOf is the hook named s, else the plugin command s.
 func hookOf(s string) hook.Hook {
 	if h, ok := hook.Named(s); ok {
 		return h
@@ -177,7 +173,6 @@ func TestEnableRefusals(t *testing.T) {
 	}
 }
 
-// TestNotInstalled: only a missing plugin.yaml is ErrNotInstalled, not a missing exec.
 func TestNotInstalled(t *testing.T) {
 	for _, tc := range []struct {
 		name, manifest, want string
@@ -280,8 +275,6 @@ func TestPinQuarantine(t *testing.T) {
 	}
 }
 
-// TestConfigWritersWaitForLock: each config.yaml writer waits while another holds the home
-// dir's flock, then keeps the change that writer made.
 func TestConfigWritersWaitForLock(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -358,11 +351,6 @@ func TestEnableClearsQuarantine(t *testing.T) {
 	}
 }
 
-// TestQuarantineCompareAndSet: a quarantine is written only while config.yaml's pin is the one
-// check judged. A view older than the file (the disk pins a, the view does not) writes nothing,
-// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open, a command
-// fails without a retry. A disk with no pin either quarantines. A write that fails reports the
-// quarantine as not recorded.
 func TestQuarantineCompareAndSet(t *testing.T) {
 	for _, tc := range []struct {
 		name, hook         string
@@ -434,9 +422,6 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 	}
 }
 
-// TestQuarantineConfirmed: a view whose pin carries a quarantine confirms it against
-// config.yaml before it refuses. One that is still there refuses; one a `plugin enable` cleared
-// after the view was read runs the call.
 func TestQuarantineConfirmed(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -497,7 +482,6 @@ func TestDecodeContract(t *testing.T) {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
-	// A stdout of 4 MiB keeps maxOutput+1 bytes, enough for decode to refuse it.
 	c := &capped{max: maxOutput}
 	for range 64 {
 		c.Write(make([]byte, 64<<10))
@@ -507,8 +491,6 @@ func TestDecodeContract(t *testing.T) {
 	}
 }
 
-// A built-in runs as the munsu binary with plugin-run <name> before the protocol args, in the
-// home, and carries no pin; enable still clears its quarantine.
 func TestBuiltin(t *testing.T) {
 	e := newEnv(t)
 	bin := filepath.Join(t.TempDir(), "run")
@@ -568,9 +550,7 @@ func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
 	}
 }
 
-// TestEnd: End kills the group of a hook in flight and returns once it is reaped, and that
-// hook's run never returns; the nearest valid case, a hook that returns before End, gives its
-// result. End is for good, so each case runs in a subprocess, this test binary rerun with
+// End is for good, so each case runs in a subprocess, this test binary rerun with
 // MUNSU_TEST_END.
 func TestEnd(t *testing.T) {
 	if mode := os.Getenv("MUNSU_TEST_END"); mode != "" {
@@ -745,10 +725,6 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	}
 }
 
-// TestListInstalled: a dir under plugins/ with a plugin.yaml that config.yaml does not name
-// lists as installed, or as broken with the error that stops its manifest or exec; a name the
-// config has, a built-in name, a dir with no manifest and a plain file list nothing more. A
-// built-in lists as installed until config.yaml names it. Each lists its manifest's commands.
 func TestListInstalled(t *testing.T) {
 	e := newEnv(t)
 	e.install("cfg", "commands: [land]")

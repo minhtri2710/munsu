@@ -62,7 +62,7 @@ type Sys struct {
 	// to exit on the hangup, cwdWait how long killed seats get to leave their trees, and
 	// verifyWait and verifyTick a verify's checks.
 	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
-	// hook runs at each point.
+
 	hook func(point)
 }
 
@@ -90,7 +90,6 @@ const (
 	beforeParentLock
 )
 
-// OS is the real Sys.
 func OS() *Sys {
 	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg, ancestry: proc.Ancestry,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
@@ -132,10 +131,8 @@ func placeOf(h store.Home, id string) place {
 	return place{taskdir.Dir(h.Tasks(id)), h.Trees(id), ""}
 }
 
-// repo is the scratch repo of a harness verify task's place.
 func (p place) repo() string { return filepath.Join(p.vdir, "repo") }
 
-// place is where task id lives, or why id is no task id.
 func (e Env) place(id string) (place, error) {
 	p := placeOf(e.Home, id)
 	if p.vdir != "" {
@@ -157,7 +154,6 @@ func (t *Task) primary(e Env) (string, error) {
 	return p, nil
 }
 
-// gone names the project whose configured path no longer exists, and the fix.
 func (t *Task) gone(e Env, err error) error {
 	if errors.Is(err, worktree.ErrNoDir) {
 		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", then run the command again"}
@@ -188,7 +184,8 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, Env: append(env, "PATH="+store.FilteredPATH(path, e.Home.SeatRoots()))}
 }
 
-// Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
+// Task is task.yaml. Lead is the lead's pane address; a child task has Parent "<task>/<seat>"
+// instead.
 type Task struct {
 	ID         string    `yaml:"id"`
 	UUID       string    `yaml:"uuid"`
@@ -234,13 +231,11 @@ func (t *Task) ParentSeat() (pid, ps string, ok bool) {
 	return pid, ps, true
 }
 
-// badParent refuses t's parent that ParentSeat does not split.
 func (t *Task) badParent() *refusal.Refusal {
 	return &refusal.Refusal{Why: fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), Step: "fix that line, or end the task with munsu stop " + t.ID}
 }
 
-// suggest turns id into one checkID accepts: any other character becomes a separator, a run of
-// separators becomes its first, and the ends lose theirs.
+// suggest turns id into one checkID accepts.
 func suggest(id string) string {
 	var b strings.Builder
 	sep := rune(0)
@@ -292,7 +287,6 @@ func load(e Env, id string, locked bool) (*Task, error) {
 	return t, err
 }
 
-// loadAt loads the task id from p: tasks/<id>, or with p.dir a tasks/.done record of it.
 func loadAt(p place, id string) (*Task, error) {
 	t := &Task{place: p}
 	if err := store.ReadYAML(t.dir.TaskYAML(), 1<<20, t); err != nil {
@@ -362,8 +356,7 @@ func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, 
 	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
 }
 
-// DeadWhy is why seat's dead generation gen stopped: the reason the watcher kept, else
-// RunsOther while its process id still runs as another program, else "".
+// DeadWhy is why seat's dead generation gen stopped.
 func (e Env) DeadWhy(t *Task, seat string, gen int, id proc.Ident) string {
 	if why := t.SeatDir(seat).ExitWhy(gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
 		return why
@@ -380,7 +373,6 @@ func (t *Task) seat(name string) (*taskdir.Seat, error) { return t.SeatDir(name)
 
 func (t *Task) ident(seat string) (proc.Ident, error) { return t.SeatDir(seat).ReadIdent() }
 
-// CurrentRound is the open round, if there is one.
 func (t *Task) CurrentRound() (taskdir.Round, bool) {
 	rs, _ := t.dir.Rounds()
 	if len(rs) == 0 || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
@@ -389,8 +381,6 @@ func (t *Task) CurrentRound() (taskdir.Round, bool) {
 	return rs[len(rs)-1], true
 }
 
-// RoundDue is when the open round passes review_timeout: its open time, the round file's
-// mtime, plus the layout's review_timeout.
 func (t *Task) RoundDue() (time.Time, error) {
 	at, err := t.dir.RoundOpened()
 	return at.Add(t.Layout.Watch.ReviewTimeout), err
@@ -406,7 +396,6 @@ func (t *Task) ReaderDone(seat string) bool {
 	return !ok
 }
 
-// readerRound is the open round, if reader seat belongs to it.
 func (t *Task) readerRound(seat string) (taskdir.Round, bool) {
 	r, ok := t.CurrentRound()
 	n, _ := taskdir.ParseName(seat)
@@ -443,7 +432,6 @@ func (t *Task) Spawns() []string {
 	return s
 }
 
-// kids lists t's live children; with seat set, only that seat's.
 func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	ts, err := List(e)
 	var out []*Task
@@ -546,7 +534,6 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	return lk, nil
 }
 
-// retired is ErrRetired while seat by, "<task>/<seat>", is retired.
 func retired(e Env, by string) error {
 	pid, seat, _ := strings.Cut(by, "/")
 	if s, err := taskdir.Dir(e.Home.Tasks(pid)).Seat(seat).Seat(); err == nil && s.Retired {

@@ -56,13 +56,11 @@ type rig struct {
 
 func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " + sel} }
 
-// newRig builds the model on snap and lands its first fetch, as Init does.
 func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 	r := &rig{snap: snap}
 	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
 		Snapshot: func(id, seat string, notices bool) (snapshot.Snapshot, error) {
 			s := r.snap
-			// The notices are read only when asked.
 			if !notices {
 				s.Tasks = slices.Clone(s.Tasks)
 				for i := range s.Tasks {
@@ -134,8 +132,6 @@ func keyMsg(s string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
 
-// press sends keys, landing each one's commands, tea.Exec's command and callback included; a
-// "paste:" key pastes the rest.
 func (r *rig) press(keys ...string) {
 	for _, k := range keys {
 		if text, ok := strings.CutPrefix(k, "paste:"); ok {
@@ -237,8 +233,6 @@ func TestStaleScreen(t *testing.T) {
 	}
 }
 
-// TestConfirm: x, R and r only ask, x only on a spawned seat; only a yes runs the command, and
-// every other answer drops it.
 func TestConfirm(t *testing.T) {
 	stop, restart, review := [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, [][]string{{"restart", "fix.login/soldier-1"}}, [][]string{{"review", "fix.login"}}
 	for _, tc := range []struct {
@@ -274,7 +268,6 @@ func TestConfirm(t *testing.T) {
 	}
 }
 
-// doneFixture adds two done tasks to the fixture: a council whose notice is unread, and a solo.
 func doneFixture() snapshot.Snapshot {
 	s := fixture()
 	dead := []snapshot.Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead"}}
@@ -285,8 +278,6 @@ func doneFixture() snapshot.Snapshot {
 	return s
 }
 
-// TestDone: a done task is one selectable line; x on it stops the task after a yes, any other
-// action key notes x, and x on a seat row still stops only a spawned seat.
 func TestDone(t *testing.T) {
 	const doneNote = "fix.done is done; x stops it"
 	for _, tc := range []struct {
@@ -324,8 +315,6 @@ func TestDone(t *testing.T) {
 	}
 }
 
-// TestDoneLine: a done task draws one dim line in place of its seats and rounds, the line is
-// found by filter and click, and the other tasks keep their seats.
 func TestDoneLine(t *testing.T) {
 	r := newRig(t, doneFixture())
 	r.m.Update(tea.WindowSizeMsg{Width: 100, Height: 70})
@@ -356,9 +345,6 @@ func TestDoneLine(t *testing.T) {
 	}
 }
 
-// TestDeadSeat: the send form names its keys, says a dead seat's message waits in its inbox
-// until munsu restart, and still sends; R on a dead seat asks and shows the restart's result. A
-// dead seat's screen ends with ls's note and step.
 func TestDeadSeat(t *testing.T) {
 	const dead, alive = "fix.child/soldier-1", "fix.login/soldier-1"
 	deadMail := dead + " is dead; the message waits in its inbox; revive it with munsu restart " + dead
@@ -444,8 +430,6 @@ func TestDeadSeat(t *testing.T) {
 	}
 }
 
-// TestNoteWraps: a note wider than the screen wraps over footer lines, so the next step it ends
-// with is drawn; one that fits stays on one line.
 func TestNoteWraps(t *testing.T) {
 	const long = "x stops only a seat added with munsu spawn, and fix.child/soldier-1 was not; stop the whole task with munsu stop fix.child"
 	for _, tc := range []struct {
@@ -475,8 +459,6 @@ func TestNoteWraps(t *testing.T) {
 	}
 }
 
-// TestSelectionFollows: the selection follows a seat whose task folds into its done row (and back
-// out), and an open send form keeps the target it opened on.
 func TestSelectionFollows(t *testing.T) {
 	const child, seat = "fix.child", "fix.child/soldier-1"
 	fold := func(s *snapshot.Snapshot) {
@@ -512,7 +494,6 @@ func TestSelectionFollows(t *testing.T) {
 	}
 }
 
-// TestFooterCap: whatever the footer holds, it takes at most h-1 rows, so the header stays on top.
 func TestFooterCap(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -539,8 +520,6 @@ func TestFooterCap(t *testing.T) {
 	}
 }
 
-// TestFilter: / narrows the tree as typed to the tasks and seats that match, enter keeps the
-// filter, and esc clears it while typing or after.
 func TestFilter(t *testing.T) {
 	for _, tc := range []struct {
 		keys        []string
@@ -568,7 +547,6 @@ func TestFilter(t *testing.T) {
 	}
 }
 
-// TestSpinner: the spinner turns on a busy live seat, and stops once no seat is busy.
 func TestSpinner(t *testing.T) {
 	r := newRig(t, fixture())
 	if !r.m.spinning || !strings.Contains(plain(frame(t, r.m)), plain(r.m.spin.View())+" soldier-1") {
@@ -592,8 +570,6 @@ func TestSpinner(t *testing.T) {
 	}
 }
 
-// TestTimers: a seat's silent timer and an open round's timer show what each fetch left them,
-// do not tick between fetches, say so once run out, and go with the seat or the round.
 func TestTimers(t *testing.T) {
 	r := newRig(t, fixture())
 	r.m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
@@ -628,8 +604,6 @@ func TestTimers(t *testing.T) {
 	}
 }
 
-// TestClick: a left click on any of a seat's lines selects it, in a scrolled list too; another
-// button, or a click elsewhere in the list, on its border or outside it, changes nothing.
 func TestClick(t *testing.T) {
 	for _, tc := range []struct {
 		x, y   int
@@ -661,8 +635,6 @@ func TestClick(t *testing.T) {
 	}
 }
 
-// TestClickBelowNext: the selected seat's Next lines push the rows under it down, and a click
-// still lands on the seat drawn there; a click on a Next line selects nothing new.
 func TestClickBelowNext(t *testing.T) {
 	for _, tc := range []struct {
 		y   int
@@ -682,7 +654,6 @@ func TestClickBelowNext(t *testing.T) {
 	}
 }
 
-// TestBackground: Init asks the terminal for its background, and the answer sets the palette.
 func TestBackground(t *testing.T) {
 	r := newRig(t, fixture())
 	defer ui.SetDark(true)
@@ -714,8 +685,6 @@ func TestQuitAndSnapshotError(t *testing.T) {
 	}
 }
 
-// TestScreenScroll: the screen follows its end, pgup holds its place across a refresh, and a new
-// selection or pgdn to the end follows again.
 func TestScreenScroll(t *testing.T) {
 	r := newRig(t, fixture())
 	long := []string{}
@@ -745,8 +714,6 @@ func TestScreenScroll(t *testing.T) {
 	}
 }
 
-// TestClip: a cut line ends in an ellipsis in a pane and the title bar, whose pills put what
-// needs the Human first.
 func TestClip(t *testing.T) {
 	snap := fixture()
 	snap.Tasks[0].Seats[0].State = "retired"
@@ -786,7 +753,6 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
 func plain(s string) string { return ansi.ReplaceAllString(s, "") }
 
-// frame checks a render is at most h lines of at most w cells, ending in the footer when h >= 2.
 func frame(t *testing.T, m *model) string {
 	t.Helper()
 	got := plain(m.render())
@@ -802,7 +768,6 @@ func frame(t *testing.T, m *model) string {
 		if w := lipgloss.Width(l); w > max(m.w, 0) || i >= m.h {
 			t.Errorf("%dx%d: line %d is %d wide: %q", m.w, m.h, i, w, l)
 		}
-		// a pane spans the full width, so each of its lines starts and ends on its border
 		if r := []rune(l); i < panes && len(r) > 0 && strings.ContainsRune("╭│╰┏┃┗", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯┓┃┛", r[len(r)-1])) {
 			t.Errorf("%dx%d: line %d does not span its pane: %q", m.w, m.h, i, l)
 		}
@@ -818,9 +783,6 @@ func frame(t *testing.T, m *model) string {
 	return got
 }
 
-// TestAnySize resizes one dashboard through tiny and odd sizes, with both panes open and the
-// last seat selected, the send text area, the stop confirm or the filter open, and an empty
-// one; every frame fits.
 func TestAnySize(t *testing.T) {
 	sizes := [][2]int{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {3, 3}, {4, 4}, {80, 3}, {80, 5}, {80, 11}, {80, 17},
 		{8, 9}, {9, 10}, {150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
@@ -891,8 +853,6 @@ func write(t *testing.T, path, s string) {
 	}
 }
 
-// TestWatcherNote: a snapshot that carries a note and a step shows them in the header and the
-// steps; one without shows neither. One task is counted as 1 task.
 func TestWatcherNote(t *testing.T) {
 	for _, tc := range []struct{ name, note, step string }{
 		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu inbox t1 --wait"},

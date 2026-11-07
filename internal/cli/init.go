@@ -30,7 +30,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// repoProject returns the git toplevel of the cwd and the recorded project with that path.
 func (a *app) repoProject(ctx context.Context) (name, top string, err error) {
 	top, err = a.e.Git(a.e.Cwd, nil).Run(ctx, "rev-parse", "--show-toplevel")
 	for n, p := range a.e.Config.Projects {
@@ -71,7 +70,6 @@ munsu init --plugin notify`,
 			case project != "" || gerr == nil && repo == "":
 				name, add = cmp.Or(project, filepath.Base(top)), true
 			}
-			// With --project the flags set that project; otherwise they set the defaults.
 			dh, dw, dl := host, wt, ly
 			if project != "" {
 				dh, dw, dl = "", "", ""
@@ -215,13 +213,11 @@ type check struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
-	// Fix is the next command of a failed check.
-	Fix string `json:"fix,omitempty"`
+	Fix    string `json:"fix,omitempty"`
 	// group is the TTY panel; label and meta name the row in it.
 	group, label, meta string
 }
 
-// doctorNotice is a notice of a doctor hook, with the project it ran for.
 type doctorNotice struct {
 	Project string `json:"project"`
 	plugin.Notice
@@ -237,9 +233,6 @@ munsu doctor --json`,
 		RunE:        func(cmd *cobra.Command, _ []string) error { return a.doctor(cmd.Context(), false, "") }}
 }
 
-// doctor runs the core checks unless pluginsOnly, then the doctor hook of every active
-// plugin, or of only that one. A missing host binary refuses; any other failed check
-// or stuck state exits non-zero too, and the notes never do.
 func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	cs, notes := []check{}, []string{}
 	var refusal error
@@ -394,8 +387,6 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	return refusal
 }
 
-// doctorView is doctor's TTY render: pills, one panel per check group, then the notes and
-// every next command, each once.
 func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Finding, notes []string) string {
 	r := a.r()
 	failed := 0
@@ -419,7 +410,6 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	if !pluginsOnly {
 		pills, title = append(pills, countBadge(ui.Failed, len(fs), fmt.Sprint(len(fs))+" STUCK")), "doctor"
 	}
-	// panel's body renders at the panel's inner width.
 	panel := func(title string, body func(w int) string, bad bool) ui.Cell {
 		var k []ui.Kind
 		if bad {
@@ -500,7 +490,6 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	return strings.Join(out, "\n")
 }
 
-// countBadge is the pill text in k's color, dim when n is 0.
 func countBadge(k ui.Kind, n int, text string) string {
 	if n == 0 {
 		k = ui.Unset

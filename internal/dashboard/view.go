@@ -54,7 +54,6 @@ func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{{k.Down, k.PageUp, k.Quit, less}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
 }
 
-// KeyHelp lists the full help's keys, for munsu dashboard --help; ? toggles that help.
 func KeyHelp() string {
 	var l []string
 	for _, col := range keys.FullHelp() {
@@ -67,8 +66,7 @@ func KeyHelp() string {
 	return strings.Join(l, ", ") + "; ? shows more or fewer of them"
 }
 
-// folded is the Decorator seatsOf draws the rows with: a done task is one line, and every line
-// is left whole. It reads nothing of the model, since fetch runs it off the model's goroutine.
+// folded reads nothing of the model, since fetch runs it off the model's goroutine.
 type folded struct{}
 
 func (folded) Fit(text string, _ int) string { return text }
@@ -86,8 +84,6 @@ func (folded) Seat(_ snapshot.Task, s snapshot.Seat) (string, string, []string) 
 
 func (folded) Round(snapshot.Task, snapshot.Round) string { return "" }
 
-// rows is the dashboard's Decorator: folded, with m's spinner on a busy seat, m's timers, and the
-// selected seat's Next lines or why it is unreadable.
 type rows struct {
 	folded
 	m *model
@@ -114,7 +110,6 @@ func (r rows) Round(t snapshot.Task, rd snapshot.Round) string {
 	return r.m.clock(roundKey(t.ID, rd.N), "%s left", "past review_timeout")
 }
 
-// doneLine is a done task's one dim line: its latest round's outcome and how it ends.
 func doneLine(t snapshot.Task) string {
 	ends := "awaiting stop; x stops it"
 	if t.NoticeUnacked {
@@ -125,7 +120,6 @@ func doneLine(t snapshot.Task) string {
 
 func roundKey(id string, n int) string { return fmt.Sprintf("%s round %d", id, n) }
 
-// clock is a timer's text: the time left in format, or over once it has run out.
 func (m *model) clock(k, format, over string) string {
 	t, ok := m.timers[k]
 	switch {
@@ -144,7 +138,6 @@ func (m *model) View() tea.View {
 	return v
 }
 
-// render draws at most h lines of w cells; a pane that does not fit is left out.
 func (m *model) render() string {
 	w, h := max(m.w, 0), max(m.h, 0)
 	m.spin.Style = lipgloss.NewStyle().Foreground(ui.T().OK)
@@ -227,8 +220,6 @@ func (m *model) render() string {
 	return c.Render()
 }
 
-// pane draws lines through v in a w x h panel at x, y with the title on its top edge, colored
-// by k when given. It keeps line at visible, or with at < 0 follows the end while v is at its end.
 func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h int, k ...ui.Kind) []*lipgloss.Layer {
 	if w < 5 || h < 3 {
 		return nil
@@ -252,8 +243,6 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 	return []*lipgloss.Layer{lipgloss.NewLayer(ui.R{}.Panel(snapshot.Clip(title, w-5), v.View(), w, h, k...)).X(x).Y(y)}
 }
 
-// seatRows is the tree's lines for a list pane w wide, a cursor beside the selected seat's lines,
-// and that seat's first line.
 func (m *model) seatRows(w int) ([]string, int) {
 	shown := m.shown()
 	switch {
@@ -284,7 +273,6 @@ func (m *model) seatRows(w int) ([]string, int) {
 	return lines, g.At[i][0]
 }
 
-// events dims each watch.log line's timestamp and colors a refusal or a failure.
 func events(lines []string) []string {
 	var out []string
 	for _, l := range lines {
@@ -303,7 +291,6 @@ func events(lines []string) []string {
 	return out
 }
 
-// header is the title bar, each of its lines cut to the width.
 func (m *model) header(r ui.R) string {
 	unacked := 0
 	for _, t := range m.snap.Tasks {
@@ -326,8 +313,6 @@ func (m *model) header(r ui.R) string {
 	return strings.Join(lines, "\n")
 }
 
-// deadMail is what the send form says of a dead seat: its message waits only if the next step
-// revives the seat. A reader of an ended round never runs again.
 func deadMail(sel string, st snapshot.Seat) string {
 	if st.State == snapshot.SeatEnded {
 		return sel + " belongs to an ended round and will not run again; " + st.EndStep
@@ -342,15 +327,11 @@ func deadMail(sel string, st snapshot.Seat) string {
 	return line
 }
 
-// footer is the key help, or the note, the confirm, the filter or the send text area, at most
-// h-1 rows so it never pushes the panes above the header.
 func (m *model) footer() string {
 	lines := strings.Split(m.footerText(), "\n")
 	return strings.Join(lines[:min(len(lines), max(m.h-1, 1))], "\n")
 }
 
-// packUnits joins units with two spaces and breaks lines only between units, so a key stays on
-// the line of its action; a unit wider than w wraps inside itself.
 func packUnits(units []string, w int) []string {
 	var lines []string
 	cur := ""
@@ -368,8 +349,6 @@ func packUnits(units []string, w int) []string {
 	return append(lines, strings.Split(lipgloss.Wrap(cur, w, ""), "\n")...)
 }
 
-// footerText is the footer before the cap; the text area takes up to three rows under its hint,
-// fewer on a short screen, and the hint rows give way to it.
 func (m *model) footerText() string {
 	t := ui.T()
 	k, desc, sep := lipgloss.NewStyle().Bold(true).Foreground(t.Accent), lipgloss.NewStyle().Foreground(t.Dim), lipgloss.NewStyle().Foreground(t.Border)

@@ -74,9 +74,6 @@ func TestConfig(t *testing.T) {
 	}
 }
 
-// TestUpdate: Update writes config.yaml only for a change that loads, succeeds and
-// differs, and a config.yaml that does not decode is kept. Only its own failure matches
-// ErrUpdate, never a change error. The file written decodes to the changed config.
 func TestUpdate(t *testing.T) {
 	refused := errors.New("refused")
 	dropScout := func(project string) func(*Config) error {

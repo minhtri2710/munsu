@@ -22,19 +22,13 @@ const (
 	// stopBound is how long the manager lets a stopped watcher run before it SIGKILLs it:
 	// launchd's ExitTimeOut, which launchd caps at 60, and systemd's TimeoutStopSec.
 	stopBound = 60 * time.Second
-	// stopWait outlasts the stop bound, for the calls that wait for the watcher to exit.
-	stopWait = stopBound + 10*time.Second
-	// exitWait bounds the wait for a stopped watcher to exit: the stop bound and a beat.
-	exitWait = stopBound + 5*time.Second
-	// killWait bounds the wait for a watcher to exit after launchd's SIGKILL.
-	killWait = 10 * time.Second
+	stopWait  = stopBound + 10*time.Second
+	exitWait  = stopBound + 5*time.Second
+	killWait  = 10 * time.Second
 )
 
-// errStuck is a stopped watcher that did not exit.
 var errStuck = errors.New("the watcher did not exit after its stop")
 
-// launchd runs the service as a LaunchAgent in the user's gui domain, its plist in the user's
-// LaunchAgents dir.
 type launchd struct {
 	run  Run
 	home string
@@ -139,11 +133,8 @@ func (l launchd) render(u unit) []byte {
 	return []byte(b.String())
 }
 
-// errFormat is a file that is not munsu's own render.
 var errFormat = errors.New("not munsu's registration format")
 
-// parse reads the plist render writes: its label, program arguments, environment and, from
-// StandardOutPath, its root. Anything else in the file is left to the caller's byte check.
 func (launchd) parse(data []byte) (unit, error) {
 	var u unit
 	d := xml.NewDecoder(bytes.NewReader(data))
@@ -183,7 +174,6 @@ func (launchd) parse(data []byte) (unit, error) {
 	}
 }
 
-// systemd runs the service as a systemd --user unit, its file in the user's systemd user dir.
 type systemd struct {
 	run  Run
 	home string
@@ -265,8 +255,6 @@ func (d systemd) render(u unit) []byte {
 	return []byte(b.String())
 }
 
-// parse reads the unit render writes: its ExecStart argv and Environment lines. The file holds
-// neither label nor root, so the unit has none.
 func (systemd) parse(data []byte) (unit, error) {
 	var u unit
 	for l := range strings.Lines(string(data)) {
@@ -293,8 +281,6 @@ func (systemd) parse(data []byte) (unit, error) {
 	return u, nil
 }
 
-// unquote splits v into the double-quoted words quote writes, undoing its escapes, its %% and, in an
-// ExecStart, its $$.
 func unquote(v string, exec bool) ([]string, error) {
 	var out []string
 	for v != "" {

@@ -25,9 +25,6 @@ type Handin struct {
 	Body    string `yaml:"body"`
 }
 
-// CheckHandin refuses hand-in h of seat, whose role has access: a body over MaxBody, a reader's
-// without a reader verdict or with a sha, a writer's with a verdict, and any of an access none
-// seat.
 func CheckHandin(seat, access string, h Handin) error {
 	switch {
 	case len(h.Body) > MaxBody:
@@ -62,12 +59,10 @@ func (w HandinWait) Line(tag string) string {
 	return fmt.Sprintf("%s's hand-in waits on plugin %s's done hook, which %s; munsu asks it again at %s, and the watcher log has each try", tag, w.Plugin, why, w.Next.Format(time.RFC3339))
 }
 
-// KeepWait writes w as the wait of d's hand-in req, in d's task dir task.
 func (task Dir) KeepWait(d SeatDir, req string, w HandinWait) error {
 	return cmp.Or(task.Mkdir(d.Retry()), store.WriteYAML(filepath.Join(d.Retry(), req), w))
 }
 
-// Waits are the waits of d's hand-ins still pending, as the watcher kept them.
 func (d SeatDir) Waits() []HandinWait {
 	var out []HandinWait
 	ents, _ := os.ReadDir(d.Handin())

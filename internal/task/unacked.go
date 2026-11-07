@@ -74,7 +74,6 @@ func noticeLine(path string) string {
 	return by + lines[0]
 }
 
-// acked is whether seat acked the message name.
 func (t *Task) acked(seat, name string) bool {
 	_, err := os.Lstat(filepath.Join(t.SeatDir(seat).Ack(), name))
 	return err == nil
@@ -152,8 +151,6 @@ func UnreadMail(inbox string, mail []string) string {
 	return strings.Join(names, ", ")
 }
 
-// sender is " from <sender>" for the message at path, as its header's from line names it, or
-// "" when it names none.
 func sender(path string) string {
 	if from := taskdir.ReadHead(path).From(); from != "" {
 		return " from " + esc.Strip(from)
@@ -161,7 +158,6 @@ func sender(path string) string {
 	return ""
 }
 
-// Steered reports whether any of mail, messages in seat's inbox, was sent with send --steer.
 func (t *Task) Steered(seat string, mail []string) bool {
 	return slices.ContainsFunc(mail, func(m string) bool {
 		return taskdir.ReadHead(filepath.Join(t.SeatDir(seat).Inbox(), m)).Steered()
@@ -183,7 +179,6 @@ type Queued struct {
 	Mail string `json:"mail"`
 }
 
-// Where names each dir that holds u's mail, with that mail.
 func (u Unread) Where() string {
 	var ws []string
 	if u.Mail != "" {

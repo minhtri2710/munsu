@@ -60,7 +60,6 @@ func TestNoticeKey(t *testing.T) {
 			t.Errorf("%q: got %q, parsed %+v %v; want %q, hooks %v, seated %v", c.want, got, k, ok, c.want, c.hooks, c.seated)
 		}
 	}
-	// A plugin's kind keeps its word, or notice, and its key a hash; it runs no hook.
 	for kind, want := range map[string]string{"-Build!": `^uild_t1_u1_[0-9a-f]{12}$`, "": `^notice_t1_u1_[0-9a-f]{12}$`} {
 		got := by.noticeKey(plugin.Notice{Plugin: "p", Kind: kind, Text: "x"}).String()
 		k, ok := ParseNoticeKey(got)
@@ -68,7 +67,6 @@ func TestNoticeKey(t *testing.T) {
 			t.Errorf("plugin kind %q: %q, parsed %+v %v", kind, got, k, ok)
 		}
 	}
-	// A name with fewer parts than its kind's key is no key.
 	for name, ok := range map[string]bool{"exit_t1": false, "exit_t1_u1": false, "exit_t1_u1_soldier-1": true, "decide_t1_u1": true} {
 		if _, got := ParseNoticeKey(name); got != ok {
 			t.Errorf("ParseNoticeKey(%q) ok %v, want %v", name, got, ok)

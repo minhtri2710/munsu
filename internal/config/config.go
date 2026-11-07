@@ -28,7 +28,6 @@ type Config struct {
 	Prompts  []Prompt
 }
 
-// Prompt appends ~/.munsu/prompts/<File> to the prompt of each role in Roles, in every layout.
 type Prompt struct {
 	File  string
 	Roles []string
@@ -39,19 +38,15 @@ type Defaults struct {
 	Roles                  map[string]Role
 }
 
-// DefaultRoles is the config.yaml key path of the defaults' roles.
 const DefaultRoles = "defaults.roles"
 
-// ProjectRoles is the config.yaml key path of project's roles.
 func ProjectRoles(project string) string { return "projects." + project + ".roles" }
 
-// Role sets a layout role's harness, model and effort where the layout leaves them out.
 type Role struct {
 	Harness       Names  `yaml:",omitempty"`
 	Model, Effort string `yaml:",omitempty"`
 }
 
-// Names decodes one name or a list of names.
 type Names []string
 
 func (n *Names) UnmarshalYAML(v *yaml.Node) error {
@@ -81,7 +76,6 @@ type Project struct {
 	Roles                              map[string]Role
 }
 
-// Load reads config.yaml; a missing or empty file is an empty config.
 func Load(h store.Home) (*Config, error) {
 	c, err := Read(h)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -90,7 +84,6 @@ func Load(h store.Home) (*Config, error) {
 	return c, err
 }
 
-// Read reads config.yaml as it is now; a missing file is an fs.ErrNotExist error.
 func Read(h store.Home) (*Config, error) {
 	data, err := os.ReadFile(h.Config())
 	if err != nil {
@@ -99,7 +92,6 @@ func Read(h store.Home) (*Config, error) {
 	return Parse(h, data)
 }
 
-// ErrBad matches a config.yaml that was read but does not decode or holds a bad value.
 var ErrBad = errors.New("config.yaml does not decode or holds a bad value")
 
 type badConfig struct {
@@ -118,7 +110,6 @@ var places = []store.Place{
 	{T: reflect.TypeFor[Pin](), Where: "in a plugin pin"},
 }
 
-// Parse decodes data as the content of h's config.yaml.
 func Parse(h store.Home, data []byte) (*Config, error) {
 	c := &Config{}
 	if err := store.DecodeYAML(data, c); err != nil && err != io.EOF {
@@ -133,20 +124,16 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	return c, nil
 }
 
-// DefaultMaxTasks is max_tasks when config.yaml leaves it out.
 const DefaultMaxTasks = 16
 
-// Layout is the layout project starts on: its own, else the defaults'; "" when neither sets one.
 func (c *Config) Layout(project string) string {
 	return cmp.Or(c.Projects[project].Layout, c.Defaults.Layout)
 }
 
-// Worktree is the writer provider project's tasks get: its own, else the defaults', else direct.
 func (c *Config) Worktree(project string) string {
 	return cmp.Or(c.Projects[project].Worktree, c.Defaults.Worktree, worktree.Direct)
 }
 
-// HasProject refuses a project name that c does not hold; "" names the defaults.
 func (c *Config) HasProject(name string) error {
 	if _, ok := c.Projects[name]; name != "" && !ok {
 		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", name)
@@ -163,8 +150,6 @@ func Lock(h store.Home) (*store.Lock, error) {
 	return store.LockDir(h.Root)
 }
 
-// ErrUpdate matches an Update failure to lock, read, decode or write config.yaml;
-// a change error does not match.
 var ErrUpdate = errors.New("config.yaml not updated")
 
 type updateConfig struct{ error }
@@ -173,8 +158,6 @@ func (updateConfig) Is(target error) bool { return target == ErrUpdate }
 
 func (e updateConfig) Unwrap() error { return e.error }
 
-// Update applies change to config.yaml as it is now, under Lock, and writes it
-// through store.EditYAML when that changes it. A change error writes nothing and is returned as is.
 func Update(h store.Home, change func(*Config) error) (changed bool, err error) {
 	l, err := Lock(h)
 	if err != nil {

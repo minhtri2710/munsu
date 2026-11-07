@@ -32,7 +32,6 @@ const (
 	startLine   = " Run munsu ls first."
 )
 
-// panePoll is how often awaitIdent asks the host about the pane.
 const panePoll = 500 * time.Millisecond
 
 // Spawn adds a dynamic seat of role to task id. by is "lead" or the
@@ -171,7 +170,7 @@ func (t *Task) full() (string, error) {
 	if used < t.Layout.Limits.MaxSeats {
 		return "", nil
 	}
-	why := fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats)
+	why := fmt.Sprintf("%s %s max_seats %d", Count(used, "seat"), Plural(used, "fills", "fill"), t.Layout.Limits.MaxSeats)
 	switch {
 	case live != "":
 		return live, &refusal.Refusal{Why: why, Step: fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
@@ -373,7 +372,6 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		}
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
 	} else {
-		// A direct writer works on the task's base branch in the primary.
 		if s.Branch = spec.Branch; inPrimary {
 			s.Branch = t.BaseBranch
 		}
@@ -423,7 +421,6 @@ func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 		Model: r.Model, Effort: r.Effort}
 }
 
-// resumeErr names the seat in a resume refusal and gives the fresh restart.
 func (t *Task) resumeErr(name string, err error) error {
 	if errors.Is(err, harness.ErrNoSession) {
 		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, fmt.Sprintf("start it fresh with munsu restart %s/%s --fresh", t.ID, name))
@@ -501,7 +498,6 @@ func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
 	return nil
 }
 
-// SpawnError is the failed spawn of one seat.
 type SpawnError struct {
 	Seat string
 	Err  error
@@ -668,7 +664,6 @@ func ExecSeat(e Env, id, name string) error {
 	return e.Sys.execve(bin, argv, list)
 }
 
-// Kill closes the seat's pane, then ends what the seat started (kill).
 func (t *Task) Kill(e Env, host pane.Host, name string) error {
 	_, _, err := t.kill(e, host, name)
 	return err
@@ -862,7 +857,6 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	return unended, first
 }
 
-// end ends what is left of g on its last read.
 func (g *ending) end(e Env) error {
 	if g.ok || g.held {
 		if err := e.Sys.killGroup(g.id.PID); err != nil {

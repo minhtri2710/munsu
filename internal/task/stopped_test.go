@@ -45,9 +45,6 @@ func TestCouncilNoticeParent(t *testing.T) {
 	}
 }
 
-// TestStopCorruptParent: munsu stop, the step a corrupt-parent refusal names, ends the task.
-// With live children it refuses with their --children stop step, which names no root to hand
-// them to, and that step ends the task and its children.
 func TestStopCorruptParent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

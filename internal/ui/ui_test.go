@@ -7,7 +7,6 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// TestGrid: under 120 columns cells stack at full width; at 120 two share a row at equal height.
 func TestGrid(t *testing.T) {
 	short := func(w, h int) string { return R{}.Panel("a", "one", w, h) }
 	tall := func(w, h int) string { return R{}.Panel("b", "one\ntwo\nthree", w, h) }
@@ -58,7 +57,6 @@ func TestWrapWords(t *testing.T) {
 	}
 }
 
-// TestTilde: $HOME/ becomes ~/ only where it starts a path, never inside a longer path.
 func TestTilde(t *testing.T) {
 	t.Setenv("HOME", "/h/me")
 	for _, c := range []struct{ name, in, want string }{

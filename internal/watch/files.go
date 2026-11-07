@@ -67,11 +67,11 @@ func (w *watcher) files() {
 
 // sidebar shows each seat's status beside its pane, and per host with a sidebar how many seats
 // need the Human, down to none once a host's last task ends. Only a changed value is sent, by a
-// job of its host; a failed call logs one line and is not tried again until the value changes. A call that
-// fails once its seat was stopped, retired or regenerated, or its host left the config, logs
-// nothing and its value counts as unsent. watch.needs
-// names the hosts that may show a count, kept until a clear succeeds, so a restarted watcher
-// clears the count on one that has no task left.
+// job of its host; a failed call logs one line and is not tried again until the value changes. A
+// call that fails once its seat was stopped, retired or regenerated, or its host left the config,
+// logs nothing and its value counts as unsent. watch.needs names the hosts that may show a count,
+// kept until a clear succeeds, so a restarted watcher clears the count on one that has no task
+// left.
 func (w *watcher) sidebar(ts []*task.Task) {
 	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
@@ -154,15 +154,13 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	}
 }
 
-// sideValue is a sidebar value v to send under key k; live reports its seat or host still current.
+// live reports whether its seat or host is still current.
 type sideValue struct {
 	k, v string
 	send func() error
 	live func() bool
 }
 
-// show adds v to host's sends unless k shows it already or a sidebar job of host is queued or
-// runs, which leaves v to a later pass.
 func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send func() error, live func() bool) {
 	if old, ok := w.shown[k]; ok && old == v || w.busy[key{"sidebar", host}] {
 		return
@@ -171,7 +169,6 @@ func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send fun
 	sends[host] = append(sends[host], sideValue{k, v, send, live})
 }
 
-// note writes names, the hosts that may show a count, to watch.needs when they changed.
 func (w *watcher) note(names []string) {
 	slices.Sort(names)
 	var b strings.Builder
@@ -187,7 +184,6 @@ func (w *watcher) note(names []string) {
 	}
 }
 
-// route links each outbox message into its recipient's inbox once its route checks.
 // The outbox's location names the sender, which deliver stamps as its from line.
 func (w *watcher) route(t *task.Task) {
 	for _, o := range t.Outboxes() {
@@ -505,13 +501,10 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	})
 }
 
-// tipCut logs once that hand-in req of seat s stays pending for a later pass: a git read of its
-// tip, or of its commits' committers, did not answer within tipWait.
 func (w *watcher) tipCut(t *task.Task, s, req string, err error) {
 	w.once(t.ID, key{"tip", seatTag(t, s) + " " + req}, fmt.Sprintf("%s/%s hand-in %s stays pending: git did not answer within %s: %v", t.ID, s, req, tipWait, err))
 }
 
-// duplicate reports whether t's newest round is on sha; rounds is how many t has.
 func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
 	rs, _ := t.Dir().Rounds()
 	return len(rs) > 0 && rs[len(rs)-1].Sha == sha, len(rs)
@@ -571,7 +564,6 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 	}
 }
 
-// preview frames at most a task.Preview of a seat's body as data, plus task.Whole.
 func (w *watcher) preview(t *task.Task, s, req string) string {
 	p := w.seatDir(t, s).Body(req)
 	rel, _ := filepath.Rel(string(w.taskDir(t.ID)), p)
@@ -658,7 +650,6 @@ func (w *watcher) remember(t *task.Task, s, req string) string {
 		"The lead or the Human may curate it into ~/.munsu/prompts/<file>; seats never write there, and neither does munsu.", t.ID, s, r, t.ID, s, end)
 }
 
-// remembers is the Remember sections of the readers' verdict bodies.
 func (w *watcher) remembers(t *task.Task, readers []string) string {
 	var out string
 	for _, r := range readers {
@@ -798,15 +789,14 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 
 // spawnFailed tells the lead of task to that seat s of t did not start, with the cause and the
 // seat's dead step. Its key holds the seat and generation, so one attempt posts once. A reader is
-// not marked absent: its round ends by review_timeout or the lead's step. The caller holds t's flock.
+// not marked absent: its round ends by review_timeout or the lead's step. The caller holds t's
+// flock.
 func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seatDir(t, s).ReadSeat()
 	step, _ := w.e.DeadStep(t, s)
 	w.toLead(to, to.FailKey(t, t.ID, "", s, st.Gen, 0, err), failNote(t.ID, s, err, step))
 }
 
-// failNote is the lead's notice that seat s of task id did not start, or with no s that id did
-// not open its round cleanly: the cause err, stripped, then step.
 func failNote(id, s string, err error, step string) string {
 	what := "task " + id + " did not open its round cleanly"
 	if s != "" {
@@ -894,7 +884,6 @@ func (w *watcher) back(t *task.Task, s, req string) *backoff {
 	return &backoff{next: hw.Next, delay: hw.Delay, since: w.sys.now()}
 }
 
-// retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
 func (w *watcher) retry(t *task.Task, s, req string) *backoff {
 	b := w.back(t, s, req)
 	w.backs[req] = b
@@ -915,7 +904,6 @@ type consumed struct {
 	Result  string `yaml:"result"`
 }
 
-// request is the request text of the consumed file p.
 func request(p string) string {
 	var c consumed
 	if store.ReadYAML(p, 1<<20, &c) == nil && c.Acting {
@@ -1017,7 +1005,6 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(c
 	}
 }
 
-// reqUUID is the uuid of a request file named <uuid>.yaml.
 func reqUUID(name string) (string, bool) {
 	n, ok := strings.CutSuffix(name, ".yaml")
 	return n, ok && taskdir.IsMail(n)
@@ -1059,7 +1046,6 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, taskdir.Answered(p), step))
 }
 
-// validate reads request file p, then decodes it and checks it as action does.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), q task.Request, data []byte, why error) {
 	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
 	if _, ok := reqUUID(name); ok && err != nil {
@@ -1131,7 +1117,6 @@ func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bo
 	}, nil
 }
 
-// rounds is how many rounds task id has recorded.
 func (w *watcher) rounds(id string) (n int) {
 	if k, err := task.Load(w.e, id); err == nil {
 		w.locked(k, func(t *task.Task) {

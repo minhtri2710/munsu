@@ -30,9 +30,6 @@ func TestLines(t *testing.T) {
 	}
 }
 
-// TestPanelsWrap: ls <id> of a stopped task wraps each node to the columns its tree leaves, so
-// every line fits and a wrapped line keeps the tree's guides, with the stopped record at depth 2
-// and at depth 3.
 func TestPanelsWrap(t *testing.T) {
 	const path = "/var/x/.munsu/tasks/.done/old.task.1761290000"
 	stopped := func(id, parent string) Task {
@@ -74,7 +71,6 @@ func TestPanelsWrap(t *testing.T) {
 	}
 }
 
-// TestClip: a cut line ends in an ellipsis; an uncut one is left alone.
 func TestClip(t *testing.T) {
 	for _, c := range []struct {
 		in   string

@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// TestLead: a led error keeps its text, lead then err then step, and a seat reads lead then the
-// why of the Refusal it holds, else lead then the whole text, a foreign "; " in it kept.
 func TestLead(t *testing.T) {
 	t.Parallel()
 	in := &Refusal{Why: "w", Step: "s", Own: "o"}
@@ -35,8 +33,6 @@ func TestLead(t *testing.T) {
 	}
 }
 
-// TestReason: a seat reads the why of the outermost Refusal whose text leads err's, else err's
-// whole text.
 func TestReason(t *testing.T) {
 	t.Parallel()
 	in := &Refusal{Why: "w", Step: "s", Own: "o"}

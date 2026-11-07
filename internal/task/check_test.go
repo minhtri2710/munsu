@@ -10,7 +10,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 )
 
-// keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
 // pass appends live passes of fake for adapter's fingerprint of each model and effort pair,
@@ -66,8 +65,6 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 	}
 }
 
-// TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
-// model or effort is not a token, and a warning when no layout has the role.
 func TestCheckConfigRoles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -102,8 +99,6 @@ func TestCheckConfigRoles(t *testing.T) {
 	}
 }
 
-// TestCheckLayoutSpawnRoom: a role with can_spawn in a layout whose max_seats leaves no seat
-// past its own is a warning, never an error.
 func TestCheckLayoutSpawnRoom(t *testing.T) {
 	t.Parallel()
 	const step = "; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it"
@@ -129,8 +124,6 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 	}
 }
 
-// TestLayoutVerifiesPerKey: layout next names one verify for projects whose passes share their
-// keys, and one per project when a project's provider gives another key.
 func TestLayoutVerifiesPerKey(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -154,9 +147,6 @@ func TestLayoutVerifiesPerKey(t *testing.T) {
 	}
 }
 
-// TestCheckVerifyStep: check names the verify a harness with no live pass needs, except for a
-// layout with errors, which gets no verify: check names it as the layout that uses the harness
-// instead.
 func TestCheckVerifyStep(t *testing.T) {
 	t.Parallel()
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
@@ -194,9 +184,6 @@ func TestCheckVerifyStep(t *testing.T) {
 	}
 }
 
-// TestCheckLeadHarness: a role of a project's layout that sets no harness runs the agent's
-// running munsu; one whose version_cmd is not on PATH is a warning with start's step, never an
-// error.
 func TestCheckLeadHarness(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -232,8 +219,6 @@ func TestCheckLeadHarness(t *testing.T) {
 	}
 }
 
-// TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
-// file and the role.
 func TestCheckLayoutHarness(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, harness, err string }{

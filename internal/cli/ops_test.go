@@ -19,9 +19,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// TestDoctorStuckState: doctor exits non-zero on a stuck state and prints its next command,
-// and exits zero once a ready watcher runs; it makes no home where none is; ls beside a stray
-// in tasks/ still lists the tasks.
 func TestDoctorStuckState(t *testing.T) {
 	beat := filepath.Join(".munsu", "watch.beat")
 	for _, tc := range []struct {
@@ -91,8 +88,6 @@ func TestDoctorStuckState(t *testing.T) {
 	}
 }
 
-// TestDoctorExit: doctor and plugin doctor exit 1 on each class of failed check, with exactly
-// one next step, and 0 on its nearest valid case; the notes alone never change the exit.
 func TestDoctorExit(t *testing.T) {
 	const one = "plugin doctor found 1 failed check; fix it, then run munsu plugin doctor"
 	some, all := t.TempDir(), t.TempDir()
@@ -307,8 +302,6 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// TestDoctorPrompts: doctor fails on a config.yaml prompts entry whose file is missing, as check
-// does, and passes once the file is there.
 func TestDoctorPrompts(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -346,7 +339,6 @@ func TestDoctorPrompts(t *testing.T) {
 	}
 }
 
-// TestGCDefault: munsu gc without --older removes tasks stopped more than 30 days ago.
 func TestGCDefault(t *testing.T) {
 	r := newRig(t, false)
 	young := "t2." + strconv.FormatInt(time.Now().Add(-29*24*time.Hour).Unix(), 10)
@@ -363,8 +355,6 @@ func TestGCDefault(t *testing.T) {
 	}
 }
 
-// TestGCOlder: --older takes a Go duration and each refusal quotes what was typed; a dry run reports
-// under would_remove and a real run under removed, never both.
 func TestGCOlder(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -396,8 +386,6 @@ func TestGCOlder(t *testing.T) {
 	}
 }
 
-// TestFailedExitStdout: a command that fails before it acts prints nothing on stdout, and one
-// that fails after acting, or whose report is the result, still prints what happened.
 func TestFailedExitStdout(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -428,8 +416,6 @@ func TestFailedExitStdout(t *testing.T) {
 	}
 }
 
-// TestOpsGolden pins the TTY renders of check, with an error and a warning, and gc --dry-run,
-// at 80 and 120 columns.
 func TestOpsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name  string

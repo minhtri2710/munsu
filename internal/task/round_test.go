@@ -27,7 +27,6 @@ func TestTally(t *testing.T) {
 			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
 		}
 	}
-	// Every mix for N=1..5 against the majority rule.
 	for n := 1; n <= 5; n++ {
 		for p := 0; p <= n; p++ {
 			for fl := 0; p+fl <= n; fl++ {
@@ -50,9 +49,6 @@ func TestTally(t *testing.T) {
 	}
 }
 
-// TestReviewSupersedes: a review over an open round ends it, its verdict-less
-// readers absent, in the one write that opens the next round; a round already ended gets no
-// second outcome line.
 func TestReviewSupersedes(t *testing.T) {
 	t.Parallel()
 	// The open round a review supersedes is the last round of the round file, as Rounds reads

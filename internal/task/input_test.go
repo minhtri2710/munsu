@@ -9,8 +9,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestSendText holds one blocking row and its nearest valid row per send text refusal: empty
-// after TrimSpace and over the cap. A dry run explains the route of an empty text.
 func TestSendText(t *testing.T) {
 	t.Parallel()
 	const empty = "the message to t1/soldier-1 is empty; give a text, or pipe one with munsu send t1/soldier-1 -"
@@ -42,9 +40,6 @@ func TestSendText(t *testing.T) {
 	}
 }
 
-// TestStartBrief holds one blocking row and its nearest valid rows for a given brief that is
-// empty after TrimSpace: for an id with no task it is refused with the empty-brief wording and
-// writes no task, and for an existing task it resumes.
 func TestStartBrief(t *testing.T) {
 	t.Parallel()
 	const empty = "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT"

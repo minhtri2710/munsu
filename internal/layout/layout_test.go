@@ -25,8 +25,7 @@ const (
 
 func roles(lines ...string) string { return "roles:\n  " + strings.Join(lines, "  ") }
 
-// One row per refusal blocks; the row after it is the nearest valid case (want ""). want's
-// tokens are split at "…".
+// One row per refusal blocks; the row after it is the nearest valid case (want "").
 func TestValidateRefusals(t *testing.T) {
 	cases := []struct{ name, yaml, want string }{
 		{"role name regex", roles(w, "Rev: {harness: a, count: 1, access: read}\n"), `role "Rev": name must match`},
@@ -133,7 +132,7 @@ func TestValidateRefusals(t *testing.T) {
 		})
 	}
 	// A role keyed lead or "" is refused by its name alone: reports_to lead, or none, never
-	// names that role. want's tokens, split at "…", are its one violation's.
+	// names that role.
 	for _, c := range []struct{ name, yaml, want string }{
 		{"a reader named lead", roles(w, rd, "lead: {harness: a, count: 1, access: read}\n", "x: {harness: a, count: 1, access: write, reports_to: lead}\n"), `role "lead"…reserved`},
 		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role ""…must match ` + roleRE.String()},
@@ -198,8 +197,6 @@ func TestBuiltins(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A dangling link of its name in the user dir reads as missing, so the layout read is the
-		// built-in one.
 		dangling := t.TempDir()
 		if err := os.Symlink(filepath.Join(dangling, "gone"), filepath.Join(dangling, name+".yaml")); err != nil {
 			t.Fatal(err)
@@ -207,7 +204,6 @@ func TestBuiltins(t *testing.T) {
 		if _, isBuiltin, err := Source(name, dangling); err != nil || !isBuiltin {
 			t.Errorf("%s past a dangling user link: built-in %v, %v; want built-in", name, isBuiltin, err)
 		}
-		// Every built-in runs the default watch keys, which the files leave to Parse.
 		if l.Name != name || l.Watch != (Watch{SilentAfter: 20 * time.Minute, ReviewTimeout: 45 * time.Minute}) {
 			t.Errorf("%s: name %q watch %+v", name, l.Name, l.Watch)
 		}
@@ -243,8 +239,6 @@ func TestBuiltins(t *testing.T) {
 	}
 }
 
-// TestApply: a role's own value wins, then the project's roles, then the defaults' roles, each
-// key on its own; a role no config names keeps nothing.
 func TestApply(t *testing.T) {
 	l, err := Parse([]byte(roles("w: {harness: a, count: 1, access: write, hand_in: true, model: own}\n", "r: {count: 1, access: read}\n", "x: {count: 1, access: read}\n")))
 	if err != nil {
@@ -263,15 +257,11 @@ func TestApply(t *testing.T) {
 			t.Errorf("role %s: harness %v model %q effort %q, want %v %q %q", name, r.Harness, r.Model, r.Effort, want.Harness, want.Model, want.Effort)
 		}
 	}
-	// Apply returns a copy: the layout it was called on keeps its own values.
 	if r := l.Roles["r"]; len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
 		t.Errorf("Apply changed the layout it was called on: role r %+v", r)
 	}
 }
 
-// TestValueSource: a model or effort the harness lacks names where it came from: the layout, or
-// the config.yaml key Apply took it from. A config value on a harness that has the key is the
-// nearest valid case.
 func TestValueSource(t *testing.T) {
 	for _, c := range []struct {
 		name, harness string
@@ -312,8 +302,6 @@ func TestValueSource(t *testing.T) {
 	}
 }
 
-// TestSquad: the sergeant hand-in seat spawns first, and the 3 reader slots stay reserved in
-// max_seats 8, leaving room for 3 spawned soldiers.
 func TestSquad(t *testing.T) {
 	l, err := Load("squad", t.TempDir())
 	if err != nil {
@@ -335,8 +323,6 @@ func TestSquad(t *testing.T) {
 	}
 }
 
-// TestFleet: the fleet built-in is the standing template: one access none captain that
-// starts children of the listed layouts and manages review, restart and stop.
 func TestFleet(t *testing.T) {
 	l, err := Load("fleet", t.TempDir())
 	if err != nil {
@@ -374,8 +360,6 @@ func TestLoadUserOverride(t *testing.T) {
 	}
 }
 
-// TestDefaults: Parse fills the watch keys a layout leaves out; max_depth and children's max and
-// depth stay unset, and their methods give the default.
 func TestDefaults(t *testing.T) {
 	for in, want := range map[string][5]int{
 		"name: x\n":                                    {45, 20, 1, 4, 1},
@@ -398,15 +382,11 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
-// TestNotFound: a layout or prompt in neither the user dir nor the built-ins, or whose name is
-// not a plain file name, names where munsu looked and the next step. Only a missing layout is
-// ErrNoLayout; a broken one is not.
 func TestNotFound(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("roles: [\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	// want's tokens are split at "…".
 	for _, c := range []struct {
 		kind, name, want string
 	}{

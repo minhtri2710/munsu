@@ -31,10 +31,8 @@ type app struct {
 	e        task.Env
 	out, err io.Writer
 	in       io.Reader
-	// tty selects styled output; without it every command prints one JSON value.
-	tty bool
-	// prompt lets a command ask, through a form or a picker: stdin and stdout are terminals.
-	prompt bool
+	tty      bool
+	prompt   bool
 	// accessible runs huh line by line (tests).
 	accessible bool
 	// terminal is whether stdin is a terminal, all a terminal-taking attach needs; the dashboard
@@ -47,17 +45,13 @@ type app struct {
 	svc func() (*service.Service, error)
 	sys *task.Sys
 	// runner is how this process's plugin runs meet its signals, the dashboard's included.
-	runner *plugin.Runner
-	// core are the root's command names, which no plugin command takes.
-	core []string
-	// cwd is the working directory munsu started in, environ the env, its PATH filtered.
-	cwd     string
-	environ []string
-	// inboxPoll is how often inbox --wait reads the inbox dirs; waitInbox is start's wait.
+	runner    *plugin.Runner
+	core      []string
+	cwd       string
+	environ   []string
 	inboxPoll time.Duration
 	waitInbox func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error)
-	// models is what each harness's models_cmd listed, run once per command.
-	models map[string][]string
+	models    map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
 	draw *sync.Mutex
 	// caller is the seat munsu runs in, its MUNSU_TASK and MUNSU_SEAT, read once in run; both are
@@ -66,7 +60,6 @@ type app struct {
 	// cfgErr is why config.yaml did not load, for a config-optional command, which then runs
 	// with e.Config and e.Plugins nil.
 	cfgErr error
-	// outErr is emit's first failed write, which fails the run.
 	outErr error
 }
 
@@ -89,8 +82,6 @@ func Execute() int {
 	return a.run(os.Args[1:])
 }
 
-// processPATH is environ's PATH without relative entries and the seat roots of its home. A home
-// that does not open drops only relative entries; the command then fails on it.
 func processPATH(environ []string) string {
 	h, _ := store.Open(environ)
 	path, _ := store.LookupEnv(environ, "PATH")
@@ -183,18 +174,12 @@ munsu dashboard`,
 	return root
 }
 
-// openMode is how a command opens the home before it runs, set in its Annotations by opens.
 type openMode string
 
 const (
-	// openConfig, the default, needs config.yaml to load.
 	openConfig openMode = ""
-	// openNone reads no home, so a config.yaml that does not load never stops the command.
-	openNone openMode = "none"
-	// openHome opens the home and reads no config.yaml.
-	openHome openMode = "home"
-	// openWarn and openReport run on a config.yaml that does not load, with no config and no
-	// plugin host: openWarn warns once on stderr, openReport leaves the report to the command.
+	openNone   openMode = "none"
+	openHome   openMode = "home"
 	openWarn   openMode = "warn"
 	openReport openMode = "report"
 	// openEdit is openHome with --editor or --file, which can fix a config.yaml that does not
@@ -204,10 +189,8 @@ const (
 
 const openKey = "open"
 
-// opens is the Annotations of a command that opens the home as m.
 func opens(m openMode) map[string]string { return map[string]string{openKey: string(m)} }
 
-// modeOf is how c opens the home.
 func modeOf(c *cobra.Command) openMode {
 	m := openMode(c.Annotations[openKey])
 	if m == openEdit {
@@ -220,7 +203,6 @@ func modeOf(c *cobra.Command) openMode {
 	return m
 }
 
-// open opens the home as m and builds the env.
 func (a *app) open(m openMode) error {
 	if m == openNone {
 		return nil
@@ -256,8 +238,6 @@ func (a *app) open(m openMode) error {
 	return nil
 }
 
-// configFix is the lead's step for a config.yaml that does not load; an error that names its own
-// step (store.ErrNextStep) gets none.
 func configFix(err error) string {
 	if errors.Is(err, store.ErrNextStep) {
 		return ""
@@ -268,7 +248,6 @@ func configFix(err error) string {
 	return "make it a readable file, then run munsu check"
 }
 
-// configStep is the step for a config.yaml that does not load, for the caller's seat or lead.
 func (a *app) configStep() string {
 	if a.e.Seat != "" {
 		return task.Step(a.e.Up(), "tell %s")
@@ -309,8 +288,7 @@ func writeJSON(w io.Writer, v any) error {
 	return enc.Encode(v)
 }
 
-// emit prints v as JSON, or text on a TTY. Errors go to stderr, so stdout holds one value. A
-// failed write is kept in outErr.
+// Errors go to stderr, so stdout holds one value.
 func (a *app) emit(v any, text func(w io.Writer)) {
 	var err error
 	if !a.tty {
@@ -323,10 +301,8 @@ func (a *app) emit(v any, text func(w io.Writer)) {
 	a.outErr = cmp.Or(a.outErr, err)
 }
 
-// r renders at the terminal width, 80 when it reports none.
 func (a *app) r() ui.R { return ui.R{W: cmp.Or(a.width, 80)} }
 
-// args bounds the positional arguments.
 func args(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
 		if len(as) < lo || len(as) > hi {

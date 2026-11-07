@@ -19,9 +19,8 @@ import (
 	"time"
 )
 
-// TestConfigRefusals holds each config edit refusal's blocking row and its nearest valid row.
 // A row with in runs on a terminal with that stdin; a row with editor sets $EDITOR to write that
-// file. $HOME in args is the home. A refused row leaves config.yaml as it was, or as during wrote it.
+// file. $HOME in args is the home.
 func TestConfigRefusals(t *testing.T) {
 	const prompts = "prompts: [{file: rules.md, roles: [soldier]}]\n"
 	const project = "projects: {app: {path: /src/app}}\n"
@@ -135,8 +134,6 @@ func TestConfigRefusals(t *testing.T) {
 	}
 }
 
-// TestFormKeepsConcurrentWrite: a quarantine the watcher writes while the config edit or init
-// form is open survives the form's write.
 func TestFormKeepsConcurrentWrite(t *testing.T) {
 	for _, args := range [][]string{{"config", "edit"}, {"init"}} {
 		r := newRig(t, false)
@@ -154,9 +151,6 @@ func TestFormKeepsConcurrentWrite(t *testing.T) {
 	}
 }
 
-// TestRacedConfigNextStep: a config.yaml written while the config edit or init form is open,
-// or after plugin enable or disable opened it, refuses with one next step: its own when it
-// names one, else the command's.
 func TestRacedConfigNextStep(t *testing.T) {
 	const bad, nan = "$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content",
 		"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"
@@ -206,7 +200,6 @@ func TestRacedConfigNextStep(t *testing.T) {
 	}
 }
 
-// onRead calls f before its first read.
 type onRead struct {
 	r io.Reader
 	f func()
@@ -220,7 +213,6 @@ func (o *onRead) Read(p []byte) (int, error) {
 	return o.r.Read(p)
 }
 
-// TestOffer: the forms offer an installed plugin dir, but not one with a built-in name.
 func TestOffer(t *testing.T) {
 	r := newRig(t, false)
 	for _, n := range []string{"notify", "p1"} {
@@ -234,10 +226,6 @@ func TestOffer(t *testing.T) {
 	}
 }
 
-// TestConfigEditKeepsRefusedEdit: a refused --editor or --file edit stays in a new 0600 file in
-// ~/.munsu/edits/, a 0700 dir, and the step names its --file retry, whether check refuses it or
-// config.yaml cannot be read again before the write. config.yaml and the --file input stay as
-// they were, and nothing is written to TMPDIR.
 func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	for _, c := range []struct {
 		name, edit, during, refusal string
@@ -297,11 +285,9 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	}
 }
 
-// TestConfigEditEditsDir: a whole-file edit replaces a link at edits with a real dir, says so,
-// and leaves the link's target as it was; the edit's copy lands in the real dir, and a written
-// edit leaves it empty. link is the link's target: "in" a dir in the home, "out" a dir out of
-// it, "file" a file, "dangling" nothing; "fifo" puts a FIFO at edits, refused as a non-dir
-// without opening it, and "" leaves a real dir.
+// link is the link's target: "in" a dir in the home, "out" a dir out of it, "file" a file,
+// "dangling" nothing; "fifo" puts a FIFO at edits, refused as a non-dir without opening it, and
+// "" leaves a real dir.
 func TestConfigEditEditsDir(t *testing.T) {
 	for _, c := range []struct {
 		name, link, edit string
@@ -391,9 +377,6 @@ func TestConfigEditEditsDir(t *testing.T) {
 	}
 }
 
-// TestConfigWritersWaitForLock: the form, init, --editor and --file wait while another
-// config.yaml writer holds the home dir's flock, then keep that writer's change. --file checks
-// its file under the lock, so a layout removed meanwhile, as layout rm does, refuses it.
 func TestConfigWritersWaitForLock(t *testing.T) {
 	const other = "max_tasks: 2\nlabels: {lead: other}\n"
 	for _, c := range []struct {
@@ -463,9 +446,6 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 	}
 }
 
-// TestConfigShowGolden: the TTY view at 80 and 120 columns of a config with a project under
-// $HOME that takes every default and one that sets its keys under a long path; JSON prints the
-// effective value of each key with its source.
 func TestConfigShowGolden(t *testing.T) {
 	const cfg = "defaults: {host: tmux, layout: solo, roles: {reviewer: {harness: [pi, claude], effort: high}}}\nlabels: {lead: general}\nmax_load: 2\n" +
 		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: $HOME/src/app}\n" +
@@ -523,8 +503,6 @@ func TestDoctorGolden(t *testing.T) {
 	}
 }
 
-// TestRepoProjectSymlink: init inside a project's checkout finds the project whether
-// config.yaml records its real path or a symlink to it, and adds no second project.
 func TestRepoProjectSymlink(t *testing.T) {
 	for _, link := range []bool{true, false} {
 		r := newRig(t, false)

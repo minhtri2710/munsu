@@ -12,10 +12,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestInboxWait: --wait prints and acks like inbox, returns when a message lands, and a
-// timeout exits with its own code and the JSON error object. A lead's wait warns once that the
-// watcher is not ready, naming its step, and still waits. --timeout without --wait, and a
-// negative one, are refused before anything is read or acked.
 func TestInboxWait(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -98,8 +94,6 @@ func TestInboxWait(t *testing.T) {
 	}
 }
 
-// TestInboxWaitNoTask: with no live task, a lead's wait refuses, and --timeout without --wait
-// names no --wait step, since that wait refuses.
 func TestInboxWaitNoTask(t *testing.T) {
 	for _, tc := range []struct {
 		name string

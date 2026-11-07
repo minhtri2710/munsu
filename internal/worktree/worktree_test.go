@@ -53,8 +53,6 @@ func primary(t *testing.T) (dir, first, second string) {
 	return dir, first, second
 }
 
-// hostGit puts a wrapper in front of the real git that logs each call; at cleanup every
-// logged call must start with the GitArgv prefix.
 func hostGit(t *testing.T) (Git, string) {
 	real, err := exec.LookPath("git")
 	if err != nil {
@@ -124,8 +122,6 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 }
 
-// TestQueries: the git queries task asks, each one argv, with a detached HEAD read only from
-// git's quiet exit; a dir that is no repo is an error, not a detached HEAD.
 func TestQueries(t *testing.T) {
 	ctx := context.Background()
 	prim, first, second := primary(t)
@@ -198,8 +194,6 @@ func TestRunLookGit(t *testing.T) {
 	}
 }
 
-// TestCoreNames pins the core names and each provider's capabilities, which task, watch and cli
-// read in place of the names.
 func TestCoreNames(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -297,8 +291,6 @@ func TestAcquireInspectRelease(t *testing.T) {
 	}
 }
 
-// TestDirect pins that a direct tree is the primary itself, and that neither Acquire nor
-// Release runs a git command that changes it.
 func TestDirect(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)

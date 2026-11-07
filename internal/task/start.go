@@ -65,7 +65,6 @@ func taskExists(e Env, id string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("task %s exists%s (task ids are global)", id, in), Step: fmt.Sprintf("resume it with munsu start %s, or pick another id", id)}
 }
 
-// retire stops council k, whose notice was read, or on a dry run says what that stop would do.
 func retire(ctx context.Context, e Env, k *Task, dryRun bool) error {
 	if !dryRun {
 		r, err := k.Retire(ctx, e)
@@ -83,8 +82,6 @@ func retire(ctx context.Context, e Env, k *Task, dryRun bool) error {
 	return err
 }
 
-// newLayout is the layout of the task o creates: --layout, else its project's, else the
-// defaults'.
 func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	proj, key := e.Config.Projects[o.Project], "defaults.layout in config.yaml"
 	switch {
@@ -106,8 +103,6 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.
 const fixCheck = "fix it, then run munsu check"
 
-// loadHarness is harness.Load, its refusal for an adapter file that does not load naming the
-// fixCheck step.
 func loadHarness(e Env, h string) (*harness.Adapter, error) {
 	a, err := harness.Load(h, e.Home.Harnesses())
 	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
@@ -623,7 +618,6 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 	return fell, nil
 }
 
-// leadHarness is the lead's harness and where it came from.
 func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	if o.Harness != "" {
 		return o.Harness, "--harness", nil
@@ -700,7 +694,6 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 	return name, nil, &refusal.Refusal{Why: fmt.Sprintf("worktree provider %s is missing", name), Step: "enable its plugin or set worktree in config.yaml"}
 }
 
-// passKey is the key of the live pass the start gate wants for a seat of role running a.
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 	r := t.Layout.Roles[role]
 	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args)}
@@ -740,8 +733,6 @@ func (t *Task) defaultProvider(e Env, role string) string {
 	return cmp.Or(r.Worktree, e.Config.Worktree(t.Project))
 }
 
-// direct reports whether a writer of t works in the primary, by its recorded provider or the
-// one it would get.
 func (t *Task) direct(e Env) bool {
 	for _, s := range slices.Concat(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))) {
 		role, r, _ := t.role(s)
@@ -777,7 +768,6 @@ func (t *Task) primaryFree(ctx context.Context, e Env, again string) error {
 	return t.shared(e)
 }
 
-// shared refuses while another live task has a direct writer in the same primary.
 func (t *Task) shared(e Env) error {
 	ts, err := List(e)
 	if err != nil {
@@ -863,7 +853,6 @@ func (f *facts) Takes(h, key string) bool {
 	return a == nil || a.Takes(key)
 }
 
-// refusePending refuses an id whose stopped task's stop apply is pending.
 func refusePending(e Env, id string) error {
 	if dir, pend, err := pending(e, id, true); err != nil || pend {
 		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), Step: "retry it with munsu stop " + id})

@@ -93,7 +93,6 @@ munsu gc --older 168h`,
 	return c
 }
 
-// badUnit is the first unit in the duration text s that time.ParseDuration does not know, or empty.
 func badUnit(s string) string {
 	s = strings.TrimLeft(s, "+-")
 	for s != "" {
@@ -113,7 +112,6 @@ func badUnit(s string) string {
 	return ""
 }
 
-// olderFlag parses --older as typed, and quotes the typed text in each refusal.
 func olderFlag(typed string) (time.Duration, error) {
 	d, err := time.ParseDuration(typed)
 	switch u := badUnit(typed); {
@@ -127,7 +125,6 @@ func olderFlag(typed string) (time.Duration, error) {
 	return d, nil
 }
 
-// clean strips control bytes from each line and shows paths under $HOME as ~.
 func clean(ss []string) []string {
 	out := make([]string, len(ss))
 	for i, s := range ss {

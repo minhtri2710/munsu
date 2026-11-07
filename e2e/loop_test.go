@@ -16,8 +16,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// killWatcher kills the rig's watcher by its proven identity, once one runs, and waits until
-// the controller's next one is ready.
 func (r *rig) killWatcher() {
 	r.t.Helper()
 	var id proc.Ident
@@ -36,9 +34,6 @@ func read(p string) string {
 	return string(data)
 }
 
-// TestLocalLoop is the local loop with no plugins: a hand-in opens a round, the PASS
-// reaches the lead, and stop holds unmerged work until its branch is merged into main. A
-// watcher stopped mid-task leaves the seat running, and the watcher outlives the last task.
 func TestLocalLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		out := r.must("start", "loop1", "-m", strings.Join([]string{
@@ -149,9 +144,7 @@ func TestLocalLoop(t *testing.T) {
 	})
 }
 
-// TestResumeMidWork kills a soldier mid-work, and the watcher with it. munsu start must
-// resume the same session, which finishes the unfinished step and hands in a passing
-// round. A respawn without resume is a new session that redoes step 1, and fails here.
+// A respawn without resume is a new session that redoes step 1, and fails here.
 func TestResumeMidWork(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.must("start", "resume1", "-m", strings.Join([]string{
@@ -191,9 +184,6 @@ func TestResumeMidWork(t *testing.T) {
 	})
 }
 
-// TestDoorbellLadder: a seat that never acks its mail is rung four times, 90s apart, then the
-// lead gets one undelivered notice. A seat that reads its mail is rung once. On tmux, a
-// read-only client stays attached to deaf1's window throughout.
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		for _, id := range []string{"deaf1", "hear1"} {

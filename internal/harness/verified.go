@@ -13,24 +13,17 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// VerifiedRow is one live pass. Hookless is a pass whose seat wrote no hook state.
 type VerifiedRow struct {
 	Harness, Version, Provider, Args, Date string
 	Hookless                               bool `yaml:",omitempty"`
 }
 
-// Key is what a live pass covers besides harness and version: the role's worktree provider,
-// and its spawn fingerprint (ArgsKey).
 type Key struct{ Provider, Args string }
 
-// Describe names k as the start gate does.
 func (k Key) Describe() string {
 	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
 }
 
-// ArgsKey is a role's spawn fingerprint under a: the first 12 hex digits of the sha256 of a's
-// spawn fields, its model and effort templates, its ready and attention markers, and the role's
-// model, effort and args as the spawn gets them, each word quoted and each map sorted by key.
 func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []any{a.Command, a.VersionCmd, a.SessionNew, a.SessionResume, a.PromptArg,
 		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, a.Model, a.Effort, a.ReadyMarkers, a.Markers,
@@ -54,8 +47,6 @@ func LoadVerified(h store.Home) (*Verified, error) {
 	return v, nil
 }
 
-// Pass reports a pass for exactly this version and key, and otherwise whether one exists at
-// another version.
 func (v *Verified) Pass(name, version string, k Key) (ok, otherVersion bool) {
 	for _, r := range v.Rows {
 		if r.Harness == name && r.key() == k {
@@ -68,12 +59,10 @@ func (v *Verified) Pass(name, version string, k Key) (ok, otherVersion bool) {
 	return false, otherVersion
 }
 
-// Covers reports a pass of harness name for k at any version: start refuses none for k.
 func (v *Verified) Covers(name string, k Key) bool {
 	return slices.ContainsFunc(v.Rows, func(r VerifiedRow) bool { return r.Harness == name && r.key() == k })
 }
 
-// Record adds row, replacing an earlier pass with the same harness, version and key.
 func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 	rows := []VerifiedRow{row}
 	for _, r := range v.Rows {

@@ -13,9 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestLateVerdictNotice: a second verdict that reaches the watcher while its round is open, past
-// what munsu done accepts, is recorded late and told to its seat; once the round has ended, the
-// seat is not posted to.
 func TestLateVerdictNotice(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -65,8 +62,6 @@ func TestLateVerdictNotice(t *testing.T) {
 	}
 }
 
-// TestDoneDuplicateRace: two hand-ins of one sha whose done hook asks to retry both come due in
-// one pass, and only the first opens a round; the other is a duplicate.
 func TestDoneDuplicateRace(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

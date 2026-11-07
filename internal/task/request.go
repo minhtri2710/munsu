@@ -42,7 +42,6 @@ type ManageReq struct {
 	Children string `yaml:"children,omitempty"`
 }
 
-// TaskSeat is the target's task id and, for a restart, its seat.
 func (m ManageReq) TaskSeat() (task, seat string) {
 	task, seat, _ = strings.Cut(m.Target, "/")
 	return task, seat

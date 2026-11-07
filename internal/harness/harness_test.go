@@ -29,7 +29,6 @@ func load(t *testing.T, name string) *Adapter {
 	return a
 }
 
-// userAdapter writes a user file and loads it.
 func userAdapter(t *testing.T, name, body string) (*Adapter, error) {
 	t.Helper()
 	dir := t.TempDir()
@@ -49,7 +48,6 @@ func TestArgvGolden(t *testing.T) {
 	claudeDeny := []string{"--disallowedTools", "AskUserQuestion", "Agent", "SendMessage", "CronCreate",
 		"ScheduleWakeup", "Monitor", "RemoteTrigger", "EnterWorktree", "ExitWorktree",
 		"EnterPlanMode", "ExitPlanMode", "PushNotification", "ProposeGoal"}
-	// Role args come before deny_tools and isolate.argv, so theirs are the last flags.
 	claude := func(session []string, iso bool, role ...string) []string {
 		out := slices.Concat([]string{"claude"}, session, []string{"--permission-mode", "bypassPermissions", "--settings", cfg + "/claude-busy.json"}, role, claudeDeny)
 		if iso {
@@ -296,9 +294,6 @@ func TestAttention(t *testing.T) {
 	}
 }
 
-// TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
-// it, and not the nearest line that does not stop the seat; pane's TestLeadScreens checks them
-// on whole lead screens. claude's quiet_ignore keeps a line that only looks like a timer.
 func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		harness, code, line string
@@ -341,10 +336,6 @@ func TestMarkers(t *testing.T) {
 	}
 }
 
-// TestBusyHooks runs each built-in's inline busy writers as the harness would and reads the
-// result back: a turn's end is marked, a claude turn an API error ended reads as unknown, and
-// an MCP elicitation's answer writes the latest state again, unchanged, and no other
-// notification, such as a permission prompt, writes anything.
 func TestBusyHooks(t *testing.T) {
 	type entry struct {
 		Matcher string
@@ -477,7 +468,6 @@ func TestVersion(t *testing.T) {
 	if v, err := a.Version(); v != "2.1.303" || err != nil {
 		t.Fatalf("got %q %v", v, err)
 	}
-	// A child left holding stdout past the exit does not hold Version.
 	a.VersionCmd = []string{"/bin/sh", "-c", "echo 2.1.303; sleep 10 &"}
 	start := time.Now()
 	if v, err := a.Version(); v != "2.1.303" || err != nil || time.Since(start) > 5*time.Second {

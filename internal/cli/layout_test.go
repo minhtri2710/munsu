@@ -25,9 +25,7 @@ roles:
   r: {count: 1, access: read, prompt: reviewer.md} # reads
 `
 
-// layoutHome writes config (projects app and web, web's r role on omp unless config is
-// given), passes for claude and pi, one of claude's for web's writer key, and the user layout
-// mine. PATH holds no harness, so no models_cmd runs.
+// PATH holds no harness, so no models_cmd runs.
 func layoutHome(t *testing.T, r *rig, config string) string {
 	t.Helper()
 	munsu := filepath.Join(r.home, ".munsu")
@@ -50,8 +48,6 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 	return filepath.Join(munsu, "layouts")
 }
 
-// fakeEditor sets $EDITOR to a script that writes edit over the file it opens, and during
-// over path while it runs.
 func fakeEditor(t *testing.T, edit, during, path string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -76,9 +72,8 @@ func readDir(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// TestLayoutRefusals holds each layout new, edit and rm refusal's blocking row and its nearest
-// valid row. A row with edit runs $EDITOR writing it over the layout, and during over mine.yaml
-// while the editor runs; $HOME in args is the home. A refused row leaves the layouts dir as it was, or as during wrote it.
+// A row with edit runs $EDITOR writing it over the layout, and during over mine.yaml while the
+// editor runs; $HOME in args is the home.
 func TestLayoutRefusals(t *testing.T) {
 	const bad = "projects: {app: {path: /src/app}}\ndefaults: {layout: mine}\n"
 	const zero = "name: mine\nroles:\n  w: {harness: claude, count: 0, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"
@@ -190,7 +185,6 @@ func TestLayoutRefusals(t *testing.T) {
 	}
 }
 
-// layoutOut is the JSON a layout write prints.
 type layoutOut struct {
 	Layout  string
 	Changed bool
@@ -218,13 +212,6 @@ func verifySteps(name string, hp ...string) []string {
 	return out
 }
 
-// TestLayoutWrites: new copies a layout with its comments under the new name into a 0700 dir
-// as 0600, the form edits roles in place with the comments kept and copies a prompt to
-// customize, --editor over a built-in writes the override, and rm removes the user file. Each
-// write lists harness verify per project that can start the layout, app and web, and per
-// harness its roles get from it or config.yaml, unless a pass at any
-// version covers every key verify would record, as claude's does for web's writer; a role with
-// neither adds none.
 func TestLayoutWrites(t *testing.T) {
 	r := newRig(t, false)
 	dir := layoutHome(t, r, "projects: {app: {path: /src/app}, web: {path: /src/web, roles: {r: {harness: omp}}}}\n")
@@ -322,8 +309,6 @@ roles:
 	}
 	os.Remove(filepath.Join(dir, "alias.yaml"))
 
-	// The form cannot edit a file that does not parse or is not a mapping, leaves it as it was,
-	// and names the whole-file edits.
 	for body, token := range map[string]string{"{": "did not find expected node content", "null\n": "not a YAML mapping"} {
 		write(t, filepath.Join(dir, "broken.yaml"), []byte(body))
 		if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), token) ||
@@ -355,7 +340,6 @@ roles:
 	}
 }
 
-// TestLayoutLead: a role with no harness shows a dim lead in layout show and layout list.
 func TestLayoutLead(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
 	t.Setenv("COLORTERM", "truecolor")
@@ -369,8 +353,6 @@ func TestLayoutLead(t *testing.T) {
 	}
 }
 
-// TestConfigEditRoles: the config edit form sets a role's harnesses and effort in the defaults,
-// then clears the entry.
 func TestConfigEditRoles(t *testing.T) {
 	r := newRig(t, false)
 	layoutHome(t, r, "labels: {lead: general}\n")
@@ -396,8 +378,6 @@ func TestConfigEditRoles(t *testing.T) {
 	}
 }
 
-// TestStartHarness: start --harness reaches StartOpts, which refuses a name no adapter has, and
-// a seat's start request carries it only when set.
 func TestStartHarness(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)

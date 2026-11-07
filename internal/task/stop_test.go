@@ -52,7 +52,6 @@ func (f *fixture) heads() []Deleted {
 	return ds
 }
 
-// wantGone fails unless gone, in any order, is exactly what the primary lost of before.
 func (f *fixture) wantGone(before, gone []Deleted) {
 	f.t.Helper()
 	after := f.heads()
@@ -63,8 +62,6 @@ func (f *fixture) wantGone(before, gone []Deleted) {
 	}
 }
 
-// snapshot maps each path under the fixture's dir to its mode, and a file's contents or a
-// link's target.
 func (f *fixture) snapshot() map[string]string {
 	f.t.Helper()
 	m := map[string]string{}
@@ -117,7 +114,6 @@ func (f *fixture) breakIndex(tree string) {
 	}
 }
 
-// stopped returns the task's .done dirs.
 func (f *fixture) stopped(id string) []string {
 	dirs, _ := filepath.Glob(f.e.Home.Done(id + ".*"))
 	return dirs
@@ -144,7 +140,6 @@ func TestStopRefusals(t *testing.T) {
 		k, _ := tk.seat("worker-2")
 		return k
 	}
-	// unplaced gives seats/<name> a seat.yaml and soldier-1's ident, under a tag the host cannot place.
 	unplaced := func(name string) func(f *fixture, w *taskdir.Seat) StopOpts {
 		return func(f *fixture, w *taskdir.Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
@@ -155,7 +150,6 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}
 	}
-	// mine commits on a branch soldier-1's tree makes, in place of its munsu branch.
 	mine := func(discard bool) func(f *fixture, w *taskdir.Seat) StopOpts {
 		return func(f *fixture, w *taskdir.Seat) StopOpts {
 			git(f.t, w.Tree.Path, "switch", "-q", "-c", "munsu/t1-mine")
@@ -611,7 +605,6 @@ func TestStopRefusals(t *testing.T) {
 			head, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "HEAD").Output()
 			short, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "--short", "HEAD").Output()
 			w2, _ := exec.Command("git", "-C", f.primary, "rev-parse", "--short", "-q", "--verify", "munsu/t1-worker-2").Output()
-			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
 			_, ierr := os.Lstat(tk.SeatDir("soldier-1").Ident())
 			st := f.host.state["t1/soldier-1"]
 			ran := st != proc.Unknown && (ierr == nil || st == proc.Dead)
@@ -630,7 +623,6 @@ func TestStopRefusals(t *testing.T) {
 			want(t, err, strings.NewReplacer("<trees>", tk.trees, "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2))).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
 			late := strings.Contains(tc.err, " is kept: ") || strings.Contains(tc.err, " is released: ")
-			// Every blocker the checks before the kills find is one line of the one refusal.
 			if err != nil && !late && strings.Count(err.Error(), "\n") != strings.Count(tc.err, "\n") {
 				t.Fatalf("err %q names %d blockers, want %d", err, strings.Count(err.Error(), "\n")+1, strings.Count(tc.err, "\n")+1)
 			}
@@ -835,7 +827,6 @@ func TestStopContainment(t *testing.T) {
 	}
 }
 
-// gitRepo makes dir a one-commit repo with a lock file older than boot in its git dir.
 func (f *fixture) gitRepo(dir string) string {
 	f.t.Helper()
 	git(f.t, dir, "init", "-q", "-b", "main")
@@ -998,8 +989,6 @@ func TestSpawnContainment(t *testing.T) {
 	}
 }
 
-// treePlugin enables a worktree provider plugin "tree" whose every op answers path, and
-// makes it the project's provider.
 func (f *fixture) treePlugin(path string) {
 	f.fakePlugin("tree", "hooks: [worktree]", map[string]string{"worktree": fmt.Sprintf(`{"ok":true,"path":%q}`, path)})
 	p := f.e.Config.Projects["p"]
@@ -1082,7 +1071,6 @@ func TestReleaseNotices(t *testing.T) {
 	}
 }
 
-// forgeTree starts t1 and records out as its writer's tree, with the seat dead.
 func (f *fixture) forgeTree(out string) {
 	tk := f.mustStart("t1")
 	w, _ := tk.seat("soldier-1")
@@ -1091,7 +1079,6 @@ func (f *fixture) forgeTree(out string) {
 	f.host.state["t1/soldier-1"] = proc.Dead
 }
 
-// cloneWriter starts t1 with a clone writer that has committed once.
 func (f *fixture) cloneWriter() (*Task, *taskdir.Seat) {
 	p := f.e.Config.Projects["p"]
 	p.Worktree = "clone"
@@ -1102,7 +1089,6 @@ func (f *fixture) cloneWriter() (*Task, *taskdir.Seat) {
 	return tk, w
 }
 
-// sleepIn runs a process with its cwd in dir for the length of the test.
 func (f *fixture) sleepIn(dir string) {
 	f.t.Helper()
 	cmd := exec.Command("sleep", "30")
@@ -1155,7 +1141,8 @@ func (f *fixture) lateStop(w *taskdir.Seat, commit bool) {
 	f.host.killed = nil
 }
 
-// halfSpawn records seat in t1's Dynamic with no seat.yaml, as a spawn that failed between the two writes.
+// halfSpawn records seat in t1's Dynamic with no seat.yaml, as a spawn that failed between the
+// two writes.
 func (f *fixture) halfSpawn(seat string) {
 	tk, err := Load(f.e, "t1")
 	if err == nil {
@@ -1197,7 +1184,6 @@ func TestStopSeatRetires(t *testing.T) {
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
-	// A restart brings a retired seat back.
 	if err := Restart(context.Background(), f.e, "t1", "worker-2", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -1414,12 +1400,13 @@ const (
 	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
 
-// TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give the
-// group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
-// left, a group member and what it forked included once the seat itself exited, and a seat
-// whose pid runs another program, as after an exec, included. A seat that
-// exits in time is never signalled, nor is a group no proven member is left in. A member whose pid now names another process, a failed close, and a
-// failed process table read signal nothing; a read that fails for one seat still ends the next.
+// TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give
+// the group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
+// left, a group member and what it forked included once the seat itself exited, and a seat whose
+// pid runs another program, as after an exec, included. A seat that exits in time is never
+// signalled, nor is a group no proven member is left in. A member whose pid now names another
+// process, a failed close, and a failed process table read signal nothing; a read that fails for
+// one seat still ends the next.
 func TestCloseEndsSeatGroup(t *testing.T) {
 	task := func(seat string) func(f *fixture) (*Task, string, string) {
 		return func(f *fixture) (*Task, string, string) {
@@ -1825,7 +1812,6 @@ func TestStopDirect(t *testing.T) {
 			if _, err := os.Lstat(filepath.Join(f.primary, "b.txt")); tc.name == "uncommitted work" && err != nil {
 				t.Fatal(err)
 			}
-			// The warning's step runs as given.
 			if tc.name == "uncommitted change to a file the task changed" {
 				git(t, f.primary, "stash", "-u")
 				git(t, f.primary, "switch", "main")

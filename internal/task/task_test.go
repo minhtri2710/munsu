@@ -59,7 +59,6 @@ type fakeHost struct {
 	flaky  int
 	// spawning runs as each seat's spawn begins, while start still holds the task flock.
 	spawning func(tag string)
-	// adopting runs as a start adopts the lead's pane.
 	adopting func()
 	// husk is the tag of a pane left open whose process is not the seat's.
 	husk string
@@ -197,7 +196,6 @@ func (f *fakeHost) Adopt() (pane.Addr, error) {
 	return f.lead, nil
 }
 
-// execCall is one stubbed exec: the harness binary, argv and env.
 type execCall struct {
 	bin  string
 	argv []string
@@ -205,14 +203,13 @@ type execCall struct {
 }
 
 type fixture struct {
-	t       *testing.T
-	e       Env
-	host    *fakeHost
-	primary string
-	project string
-	execs   map[string]execCall
-	warns   []string
-	// endedGroups are the pids the fixture's killGroup was asked to end.
+	t           *testing.T
+	e           Env
+	host        *fakeHost
+	primary     string
+	project     string
+	execs       map[string]execCall
+	warns       []string
 	endedGroups []int
 	// harness, layout, again and pick are start --harness, --layout, the command that repeats
 	// it and the TTY pick of TestStartRefusals' starts.
@@ -249,7 +246,6 @@ func argsKey(adapter, model, effort string, args ...string) string {
 	return a.ArgsKey(model, effort, args)
 }
 
-// fakeKey is the fingerprint of a role with no model, effort or args under fakeHarness.
 var fakeKey = argsKey(fakeHarness, "", "")
 
 const stand = `name: stand
@@ -266,7 +262,6 @@ roles:
 
 const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco = checkout\n[core]\n\teditor = vi\n"
 
-// repoTemplate is the primary each fixture copies, built once: main with one commit of a.txt.
 var repoTemplate string
 
 func TestMain(m *testing.M) {
@@ -364,7 +359,6 @@ func (f *fixture) setenv(k, v string) {
 	f.e.Environ = slices.Concat(f.e.Environ, []string{k + "=" + v})
 }
 
-// at makes s's hook run fn, in place of what ran there, each time it reaches p.
 func at(s *Sys, p point, fn func()) {
 	prev := s.hook
 	s.hook = func(q point) {
@@ -376,7 +370,6 @@ func at(s *Sys, p point, fn func()) {
 	}
 }
 
-// once makes s's hook run fn at p on its next reach of p only.
 func once(s *Sys, p point, fn func()) {
 	done := false
 	at(s, p, func() {
@@ -405,8 +398,6 @@ func (f *fixture) mustStart(id string) *Task {
 	return tk
 }
 
-// fakeScript answers each hook with <hook>.out, or ok, and keeps the last stdin in
-// <hook>.in and every stdin in <hook>.all.
 const fakeScript = `#!/bin/sh
 d=$(dirname "$0")
 cat > "$d/$2.in"
@@ -415,7 +406,6 @@ echo >> "$d/$2.all"
 cat "$d/$2.out" 2>/dev/null || echo '{"ok":true}'
 `
 
-// fakePlugin installs and enables a plugin with the manifest lines given.
 func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) string {
 	f.t.Helper()
 	dir := f.e.Home.Plugins(name)
@@ -431,7 +421,6 @@ func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) stri
 	return dir
 }
 
-// load sets max_load and makes the host read perCPU per CPU, or fail with err.
 func (f *fixture) load(max, perCPU float64, err error) {
 	f.e.Config.MaxLoad = max
 	f.e.Sys.loadAvg = func() (float64, error) { return perCPU * float64(runtime.NumCPU()), err }
@@ -445,7 +434,6 @@ func want(t *testing.T, err error, sub string) {
 	if sub == "" {
 		return
 	}
-	// sub's tokens, split at "…", appear in err in order.
 	rest := fmt.Sprint(err)
 	for _, tok := range strings.Split(sub, "…") {
 		i := strings.Index(rest, tok)
@@ -737,7 +725,6 @@ func TestStartRefusals(t *testing.T) {
 						wantErr = ""
 					}
 					want(t, err, wantErr)
-					// Only a detached HEAD reads as one.
 					if !strings.Contains(tc.name, "detached") && strings.Contains(fmt.Sprint(err), "detached HEAD") {
 						t.Fatalf("err %q reads as a detached HEAD", err)
 					}
@@ -882,7 +869,6 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.fakePlugin("data", "hooks: [start]", nil)
-	// A relative entry and a seat-writable entry holding a planted harness binary.
 	planted := f.e.Home.Trees("planted")
 	os.MkdirAll(planted, 0o700)
 	os.WriteFile(filepath.Join(planted, "fakeagent"), []byte("#!/bin/sh\n"), 0o700)
@@ -1047,10 +1033,6 @@ func TestReviewRounds(t *testing.T) {
 	}
 }
 
-// TestReviewRefusals: a layout without a hand-in seat has nothing to open a round on, and the
-// refusal says how its task ends: an open council names the advisors it waits for, and a dead
-// one's step and absent time, and only a concluded one names its notice. A hand-in head still at
-// the base sha opens nothing; one commit past it opens a round before any done.
 func TestReviewRefusals(t *testing.T) {
 	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
@@ -1158,8 +1140,6 @@ func TestResume(t *testing.T) {
 	}
 }
 
-// withSessionDir gives harness a session_dir and makes soldier-1's session dir, holding
-// file unless file is empty.
 func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 	return func(f *fixture, tk *Task) {
 		p := f.e.Home.Harnesses(harness + ".yaml")
@@ -1173,8 +1153,7 @@ func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 	}
 }
 
-// TestResumeRefusals holds one blocking row and its nearest valid row per resume refusal. A
-// refusal spawns nothing.
+// TestResumeRefusals holds one blocking row and its nearest valid row per resume refusal.
 func TestResumeRefusals(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1265,8 +1244,7 @@ roles:
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `
 
-// TestDone holds one blocking row and its nearest valid row per munsu done refusal: the
-// hand-in seat at the base sha, and a read seat's second verdict.
+// TestDone holds one blocking row and its nearest valid row per munsu done refusal.
 func TestDone(t *testing.T) {
 	t.Parallel()
 	commit := func(t *testing.T, _ *fixture, tree string) {
@@ -1541,8 +1519,6 @@ func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 	}
 }
 
-// TestStartWithoutBrief: an id with no task needs a brief, an existing task resumes, and a
-// dry run on it only loads.
 func TestStartWithoutBrief(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1607,7 +1583,8 @@ func TestHarnessCycles(t *testing.T) {
 // TestLeadResolution: a role's harness is the first of the layout's, the project's roles', the
 // defaults' roles', start --harness, the requesting seat's, an ancestor process's and the
 // Human's pick, and layout.yaml records it. Each row sets its source and every later one; a
-// --harness that no role takes warns that it changes nothing, naming where the roles' harness is set.
+// --harness that no role takes warns that it changes nothing, naming where the roles' harness is
+// set.
 func TestLeadResolution(t *testing.T) {
 	t.Parallel()
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
@@ -1682,9 +1659,6 @@ func TestLeadResolution(t *testing.T) {
 	}
 }
 
-// TestMissingHarnessNamesRole: a harness that is not installed fails start naming the role; a
-// role that took the harness from a fallback also names it, its source and the fix, and a role
-// with its own harness names neither.
 func TestMissingHarnessNamesRole(t *testing.T) {
 	t.Parallel()
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
@@ -1725,7 +1699,6 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 	}
 }
 
-// TestCaptainRestartLine: a can_start seat's restart line tells it to run munsu ls first.
 func TestCaptainRestartLine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1793,7 +1766,6 @@ func TestGit(t *testing.T) {
 	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) {
 		t.Fatalf("env lost an unlisted variable or the filtered PATH:\n%s", env)
 	}
-	// A git only under a seat root is no git.
 	e.Environ = []string{"PATH=" + seat}
 	if _, err := e.Git("", nil).Run(context.Background(), "status"); !errors.Is(err, worktree.ErrNoGit) {
 		t.Fatalf("git under a seat root: %v, want ErrNoGit", err)
@@ -1806,8 +1778,6 @@ roles:
 council: true
 `
 
-// TestCouncilStart: a council opens round 1 on the base sha at start and spawns only the
-// advisors.
 func TestCouncilStart(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1885,7 +1855,6 @@ func TestCouncilResume(t *testing.T) {
 	}
 }
 
-// conclude ends the advisors' round and leaves every seat dead.
 func conclude(t *testing.T, f *fixture, tk *Task) {
 	t.Helper()
 	tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: tk.BaseSha, Outcome: taskdir.RoundPass})
@@ -2004,7 +1973,6 @@ func TestStartDirRace(t *testing.T) {
 	}
 }
 
-// TestStartLockFails: a create whose start.lock cannot be taken leaves no task dir.
 func TestStartLockFails(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

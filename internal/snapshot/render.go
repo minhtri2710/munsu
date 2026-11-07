@@ -13,14 +13,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// NoTasks is what ls and the dashboard say of a snapshot with no task.
 const NoTasks = "no tasks; start one with munsu start <id> -m TEXT"
 
-// Label is role's label in labels, config.yaml's labels, or the role.
 func Label(labels map[string]string, role string) string { return cmp.Or(labels[role], role) }
 
-// Render draws ls: the title bar, a panel per task tree, the seat's capture or transcript under
-// a rule named by title, then the notes and next steps.
 func Render(w io.Writer, s Snapshot, title string, labels map[string]string, r ui.R) {
 	fmt.Fprintln(w, r.Header("ls", task.Count(len(s.Tasks), "task"), Pills(s)...))
 	if s.ConfigError != "" {
@@ -59,15 +55,13 @@ func Render(w io.Writer, s Snapshot, title string, labels map[string]string, r u
 // indent is the columns a tree draws before the text of a node depth levels under its root.
 func indent(depth int) int { return 4 * depth }
 
-// Mark is a seat's state glyph: ● alive, ○ unknown or unreadable, ✕ dead, ◌ otherwise.
 func Mark(s Seat) string {
 	k := SeatKind(s.State)
 	glyph := map[ui.Kind]string{ui.OK: "●", ui.Warning: "○", ui.Failed: "✕"}[k]
 	return ui.Paint(k, cmp.Or(glyph, "◌"))
 }
 
-// taskLine is a task's title: its id, then layout, project, lead and unacked. A child task's
-// lead is its parent seat, which the root lead's label does not name.
+// A child task's lead is its parent seat, which the root lead's label does not name.
 func taskLine(labels map[string]string, t Task) string {
 	lead := Label(labels, "lead") + " " + t.Lead
 	switch {
@@ -83,11 +77,6 @@ func taskLine(labels map[string]string, t Task) string {
 	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 
-// seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role and
-// harness; then what needs the Human; then its progress and status, inline from 100 columns;
-// then its hold, held mail and unacked mail; then a hand-in the watcher has not taken; then each
-// done hook that holds its hand-in, its next try first so a cut line keeps it, and the hook's
-// framed error on a line of its own.
 func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name) + "  " + ui.Paint(SeatKind(s.State), string(s.State))
 	if s.Exit != "" {
@@ -143,8 +132,6 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 	return strings.Join(lines, "\n")
 }
 
-// stoppedLines is what ls <id> says of task id when it is no longer live: when it stopped, then
-// why if the record shows it, the record's path, and its pending stop apply.
 func stoppedLines(id string, s *Stopped) []string {
 	out := []string{ui.Bad("stopped") + "  " + ui.Dim(s.At)}
 	if s.Why != "" {
@@ -189,16 +176,13 @@ func pluginLine(p Plugin) string {
 	return line
 }
 
-// Decorator is what a view adds to the task tree Grow draws.
 type Decorator interface {
 	// Fit is a node's text for a node w columns wide, 0 when the tree has no width.
 	Fit(text string, w int) string
 	// Done is a task's one folded line, its seats, rounds and plugins left out, or "" to draw
 	// the task whole.
 	Done(t Task) string
-	// Seat is seat s's mark and clock, and the lines drawn under it.
 	Seat(t Task, s Seat) (mark, clock string, under []string)
-	// Round is round r's clock.
 	Round(t Task, r Round) string
 }
 
@@ -213,8 +197,6 @@ type Grove struct {
 	At    [][2]int
 }
 
-// Grow builds the task tree ls and the dashboard draw, w columns wide: each task, its seats,
-// review rounds and plugins, then its children, as d decorates them.
 func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 	ids, kids, g := map[string]bool{}, map[string][]Task{}, Grove{}
 	for _, t := range snap.Tasks {
@@ -315,8 +297,6 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 	return g
 }
 
-// lsRows is ls's Decorator: it wraps each node to fit, draws every task whole, and shows a seat's
-// worktree and branch under it.
 type lsRows struct{}
 
 func (lsRows) Fit(text string, w int) string {
@@ -337,8 +317,6 @@ func (lsRows) Seat(_ Task, s Seat) (string, string, []string) {
 
 func (lsRows) Round(Task, Round) string { return "" }
 
-// panels draws ls's task tree: a panel per task whose parent is not listed, its title the task
-// line, warn-colored when a seat in it needs the Human.
 func panels(labels map[string]string, s Snapshot, r ui.R) string {
 	g := Grow(labels, s, r.W-4, lsRows{})
 	out := make([]string, len(g.Roots))
@@ -352,8 +330,6 @@ func panels(labels map[string]string, s Snapshot, r ui.R) string {
 	return strings.Join(out, "\n")
 }
 
-// Pills are the title bar's counts: seats that need the Human, seats on hold or holding mail,
-// and seats by state.
 func Pills(s Snapshot) []string {
 	n, kinds := map[string]int{}, map[ui.Kind]int{}
 	for _, t := range s.Tasks {
@@ -381,8 +357,6 @@ func Pills(s Snapshot) []string {
 	return out
 }
 
-// Steps are the next commands for what waits on the Human: a seat that needs it, a hold, held
-// mail and the leads' unacked messages, which a stopped task keeps in its record.
 func Steps(s Snapshot) []string {
 	var out []string
 	if s.ConfigStep != "" {

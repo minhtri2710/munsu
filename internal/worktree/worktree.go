@@ -24,8 +24,7 @@ type Tree struct {
 	CommonDir string `json:"common_dir"`
 }
 
-// Spec asks for a tree at Dest from Primary. A writer gets Branch, made at Base unless it
-// exists; a reader gets a detached checkout of Sha. Base and Sha are rev-parsed full hex.
+// Base and Sha are rev-parsed full hex.
 type Spec struct {
 	Primary string `json:"primary"`
 	Dest    string `json:"dest"`
@@ -41,7 +40,6 @@ type Provider interface {
 	Inspect(ctx context.Context, path string) (Tree, error)
 }
 
-// The core providers' names.
 const (
 	Direct      = "direct"
 	GitWorktree = "git-worktree"
@@ -51,19 +49,16 @@ const (
 // Names are the core providers, in the order a picker offers them.
 var Names = []string{Direct, GitWorktree, Clone}
 
-// Caps are what munsu knows of a provider's trees; a plugin provider, or none, has none of them.
 type Caps struct {
 	// InPrimary: a writer works in the primary itself, on the task's base branch.
 	InPrimary bool
 	// Branches: a seat's own branch lives in the primary's repo, beside a tree of its own.
 	Branches bool
 	// Fetch: the tree is its own repo, so its tip reaches the primary only by a fetch.
-	Fetch bool
-	// AtSeat: munsu places the tree at <trees dir>/<seat>.
+	Fetch  bool
 	AtSeat bool
 }
 
-// CapsOf returns provider name's capabilities.
 func CapsOf(name string) Caps {
 	switch name {
 	case Direct:
@@ -76,7 +71,6 @@ func CapsOf(name string) Caps {
 	return Caps{}
 }
 
-// Core returns a core provider whose git calls run through g (Dir is set per call).
 func Core(name string, g Git) (Provider, bool) {
 	switch name {
 	case Direct:
@@ -89,7 +83,6 @@ func Core(name string, g Git) (Provider, bool) {
 	return nil, false
 }
 
-// Adopt is the provider's Inspect plus the core's rev-parse and fsck, which run to completion.
 func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	t, err := p.Inspect(ctx, path)
 	if err != nil {
@@ -106,8 +99,6 @@ func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	return t, nil
 }
 
-// Git runs git in Dir with the GitArgv prefix and Env, the whole env git gets, which the git on
-// Env's PATH is looked up in.
 type Git struct {
 	Dir string
 	Env []string
@@ -151,7 +142,6 @@ func (g Git) Branch(ctx context.Context) (branch string, detached bool, err erro
 	return g.symbolic(ctx, "symbolic-ref", "--short", "-q", "HEAD")
 }
 
-// HeadRef is the ref HEAD points at in g.Dir, read as Branch reads it.
 func (g Git) HeadRef(ctx context.Context) (ref string, detached bool, err error) {
 	return g.symbolic(ctx, "symbolic-ref", "-q", "HEAD")
 }
@@ -164,18 +154,14 @@ func (g Git) symbolic(ctx context.Context, args ...string) (string, bool, error)
 	return out, false, err
 }
 
-// Changes is what git status lists in g.Dir as uncommitted or untracked, "" for none.
 func (g Git) Changes(ctx context.Context) (string, error) {
 	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 }
 
-// Count is how many commits git rev-list args selects.
 func (g Git) Count(ctx context.Context, args ...string) (string, error) {
 	return g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
 }
 
-// Commits says how many commits a Count found: 1 commit, n commits, or, when it failed, that git
-// cannot count them.
 func Commits(n string, err error) string {
 	switch {
 	case err != nil:
@@ -186,10 +172,8 @@ func Commits(n string, err error) string {
 	return n + " commits"
 }
 
-// ErrNoGit is the error for a git call with no git on the filtered PATH.
 var ErrNoGit = errors.New("git not found on the filtered PATH")
 
-// ErrNoDir matches the error for a git call whose Dir does not exist.
 var ErrNoDir = errors.New("git dir does not exist")
 
 type noDir string
@@ -221,8 +205,6 @@ func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
 	return Tree{Path: path, GitDir: dirs[0], CommonDir: dirs[1]}, nil
 }
 
-// direct is the writer default: a seat works in the primary itself, so Acquire changes
-// nothing there and Release leaves it alone.
 type direct struct{ core }
 
 func (d direct) Acquire(ctx context.Context, s Spec) (Tree, error) { return d.Inspect(ctx, s.Primary) }

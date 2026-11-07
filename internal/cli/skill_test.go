@@ -12,9 +12,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestSkill: the guide prints plain on and off a TTY, past a config.yaml that does not load,
-// as YAML frontmatter and a body under 500 lines that lists every command and every attention
-// code, the screen and capture terms, and names only live commands and flags.
 func TestSkill(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
@@ -96,9 +93,6 @@ func TestUnknownCommands(t *testing.T) {
 
 var commandRef = regexp.MustCompile("munsu( [a-z][a-z-]*(?: [^\\s`|&;>]+)*)")
 
-// unknownCommands lists each `munsu <command> ...` in prose backticks or code lines that
-// resolves to no visible command, leaves a word under a command with subcommands, or names a
-// long or short flag the command lacks.
 func unknownCommands(root *cobra.Command, text string) []string {
 	var bad []string
 	code := false

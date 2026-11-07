@@ -49,8 +49,6 @@ type rproc struct {
 	LastExit *struct{} `json:"last_exit"`
 }
 
-// rexError is a failed rex call, notFound when Rex no longer knows the block or session it
-// named.
 type rexError struct {
 	error
 	notFound bool
@@ -58,7 +56,6 @@ type rexError struct {
 
 func (e *rexError) Unwrap() error { return e.error }
 
-// argv is the rex command line for args: every call names the server and never starts one.
 func (r *rex) argv(args ...string) []string {
 	return slices.Concat([]string{"rex", "-S", r.server, "--autostart=false"}, args)
 }
@@ -83,7 +80,6 @@ func rjson[T any](r *rex, args ...string) (T, error) {
 	return v, err
 }
 
-// method calls block b's method with args, nil for none.
 func method[T any](r *rex, b rblock, name string, args any) (T, error) {
 	a := []string{"block", "call", "-s", b.session, "-b", b.id, name}
 	if args != nil {
@@ -97,7 +93,6 @@ func method[T any](r *rex, b rblock, name string, args any) (T, error) {
 	return rjson[T](r, a...)
 }
 
-// gone reports Rex's answer for a block or session that no longer exists.
 func gone(err error) bool {
 	e, ok := errors.AsType[*rexError](err)
 	return ok && e.notFound
@@ -168,7 +163,6 @@ func (r *rex) resolve(a Addr, id proc.Ident) (rblock, error) {
 	return rblock{}, ErrGone
 }
 
-// proven is resolve with the block's pid, which resolve does not read for a lead's address.
 func (r *rex) proven(a Addr, id proc.Ident) (rblock, error) {
 	b, err := r.resolve(a, id)
 	if err == nil && a.lead {
@@ -298,7 +292,6 @@ func (r *rex) Read(a Addr, id proc.Ident, lines int) (Screen, error) {
 	return s, nil
 }
 
-// readJoined reads the text format with wrapped rows joined and trailing spaces trimmed.
 func (r *rex) readJoined(a Addr, id proc.Ident, lines int) ([]string, error) {
 	b, err := r.resolve(a, id)
 	if err != nil {
@@ -326,11 +319,8 @@ func (r *rex) rows(b rblock) (int, error) {
 // rexReply is the most a rex reply holds, and so the most of a block's output one read takes.
 const rexReply = 983040
 
-// rexSteps is how far a read's cut may move to reach a character boundary.
 const rexSteps = 8
 
-// format returns the last rexReply bytes of the block's output in req's format, without the
-// first line when the cut fell before it. The first call asks only for the output's size.
 func (r *rex) format(b rblock, req map[string]any) (string, error) {
 	req["max_bytes"] = 1
 	f, err := method[struct {

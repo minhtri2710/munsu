@@ -64,7 +64,6 @@ func (o StopOpts) why() StopReason {
 	return StopCommand
 }
 
-// cmd is the stop command o is: id, then --seat and --discard as o sets them.
 func (o StopOpts) cmd(id string) string {
 	cmd := "munsu stop " + id
 	if o.Seat != "" {
@@ -85,7 +84,6 @@ func (o StopOpts) Typed(id string) string {
 	return o.cmd(id) + " --children " + string(o.Children)
 }
 
-// reparent hands child task id to the root task's lead.
 func reparent(e Env, id string, lead pane.Addr) error {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
@@ -122,7 +120,6 @@ func deleted(branch, sha, repo string) Deleted {
 	return Deleted{branch, sha, repo, fmt.Sprintf("git -C %s branch %s %s", repo, branch, sha)}
 }
 
-// String names the deleted branch and the command that restores it.
 func (d Deleted) String() string {
 	return fmt.Sprintf("deleted branch %s at %s; restore it with %s", d.Branch, d.Sha, d.Restore)
 }
@@ -133,7 +130,6 @@ type Kept struct {
 	Seat string `json:"seat"`
 }
 
-// String names the kept branch and why the stop left it.
 func (k Kept) String() string {
 	return fmt.Sprintf("kept branch %s at %s in %s: %s's tree was on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)
 }
@@ -162,7 +158,6 @@ type StopResult struct {
 	Switched   string
 }
 
-// Branches names each branch r deleted, with its restore command, then each it kept.
 func (r StopResult) Branches() []string {
 	var out []string
 	for _, d := range r.Deleted {
@@ -285,7 +280,6 @@ func stopLocked(ctx context.Context, e Env, id string, o StopOpts, again, want s
 	return false, p.act(ctx, e, lk, r)
 }
 
-// childRefusal is a child task's refusal of its parent's --children stop.
 type childRefusal struct{ error }
 
 func (c childRefusal) Unwrap() error { return c.error }
@@ -310,7 +304,6 @@ type proof struct {
 	err  error
 }
 
-// owned is t.owned of seat name, proven on its first call.
 func (p *stopping) owned(ctx context.Context, e Env, name string) (worktree.Tree, error) {
 	pr, ok := p.proofs[name]
 	if !ok {
@@ -470,7 +463,6 @@ func (p *stopping) clean(ctx context.Context, e Env) error {
 	return errors.Join(bad...)
 }
 
-// joined is the errors an errors.Join holds, or err alone.
 func joined(err error) []error {
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		return j.Unwrap()
@@ -521,7 +513,6 @@ func (p *stopping) childless(e Env) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")), Step: step}
 }
 
-// Root is the task at the top of t's parent links.
 func (t *Task) Root(e Env) (*Task, error) {
 	chain, err := t.ancestors(e, "")
 	if err != nil {
@@ -591,7 +582,6 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 	return err
 }
 
-// warnUnpassed warns of p's unpassed commits, if any, and records the warning into r.
 func (p *stopping) warnUnpassed(ctx context.Context, e Env, r *StopResult) {
 	if w := p.unpassed(ctx, e); w != "" {
 		e.warn(w)
@@ -1004,7 +994,6 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	return refusal.Lead(and(did)+": ", err, "")
 }
 
-// are names seats ns of t, then is or are.
 func (t *Task) are(ns []string) string {
 	tags := make([]string, len(ns))
 	for i, n := range ns {
@@ -1013,7 +1002,6 @@ func (t *Task) are(ns []string) string {
 	return and(tags) + " " + Plural(len(tags), "is", "are")
 }
 
-// and joins xs with commas and a last "and".
 func and(xs []string) string {
 	if len(xs) < 2 {
 		return strings.Join(xs, "")
@@ -1108,7 +1096,6 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 
 var tmpRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
-// commonDir is the primary's git common dir, read to completion past ctx's end.
 func (t *Task) commonDir(ctx context.Context, e Env) (string, error) {
 	primary, err := t.primary(e)
 	if err != nil {
@@ -1325,7 +1312,6 @@ func lockRecord(rec string, how int) (*os.File, error) {
 	}
 }
 
-// readPending reads the pending-apply record in tasks/.done record dir.
 func readPending(dir string) (pendingApply, error) {
 	var p pendingApply
 	err := store.ReadYAML(taskdir.Dir(dir).PendingApply(), 1<<20, &p)

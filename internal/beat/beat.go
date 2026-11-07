@@ -1,5 +1,3 @@
-// Package beat reads a home's watcher: its watch.beat, its readiness, its cadence, the holder in
-// watch.pid, and ExeOf, the executable identity the watcher writes into its beat.
 package beat
 
 import (
@@ -34,7 +32,6 @@ type Exe struct {
 	MTime    int64
 }
 
-// ExeOf is the identity of the file at path.
 func ExeOf(path string) (Exe, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -44,7 +41,6 @@ func ExeOf(path string) (Exe, error) {
 	return Exe{Dev: uint64(st.Dev), Ino: st.Ino, Size: fi.Size(), MTime: fi.ModTime().UnixNano()}, nil
 }
 
-// ReadBeat reads watch.beat; one without its executable reads as unreadable.
 func ReadBeat(h store.Home) (Beat, error) {
 	var b Beat
 	err := store.ReadYAML(h.WatchBeat(), 4<<10, &b)
@@ -57,7 +53,6 @@ func ReadBeat(h store.Home) (Beat, error) {
 // Interval is how often a watcher beats, and polls the panes, as it beats.
 const Interval = 30 * time.Second
 
-// StaleAfter is how old a ready watcher's last beat may be: three beats.
 const StaleAfter = 3 * Interval
 
 // ServiceEnv names the service that runs a watcher, set in its env by that service.
@@ -70,7 +65,6 @@ func Holder(h store.Home) (int, bool) {
 	return pid, err == nil
 }
 
-// The states of a home's watcher.
 const (
 	WatcherReady    = "ready"
 	WatcherStarting = "starting"
@@ -79,10 +73,6 @@ const (
 	WatcherUnknown  = "unknown"
 )
 
-// Readiness judges the home's watcher at now from watch.beat and watch.lock and takes no lock. It
-// is stopped when no beat names a process that the process-identity rule proves while watch.lock is
-// held, unknown when the beat or the process cannot be read, starting before its first pass on a
-// loaded config.yaml, stale when its last beat is older than StaleAfter, else ready.
 func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.Time) (string, Beat) {
 	b, err := ReadBeat(h)
 	if errors.Is(err, fs.ErrNotExist) {

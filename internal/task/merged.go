@@ -233,7 +233,6 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		steps = append(steps, step)
 	}
 	if len(keeps) > 0 {
-		// A kept branch is unreviewed unless a round passed its head.
 		unreviewed := slices.DeleteFunc(slices.Clone(keeps), func(b string) bool {
 			return slices.ContainsFunc(passed, func(r taskdir.Round) bool { return r.Sha == heads[b] })
 		})

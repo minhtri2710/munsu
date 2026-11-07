@@ -16,7 +16,6 @@ import (
 	"charm.land/lipgloss/v2/tree"
 )
 
-// Theme is the palette, light or dark.
 type Theme struct {
 	Fg, Dim, Border, Surface, Zebra       color.Color
 	Accent, Accent2, OK, Fail, Warn, Held color.Color
@@ -56,7 +55,6 @@ func Terminal(i, o *os.File) {
 	in, out, asked = i, o, false
 }
 
-// SetDark sets the palette from a background a caller already knows, as the dashboard learns it.
 func SetDark(dark bool) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -99,15 +97,12 @@ func Good(s string) string { return lipgloss.NewStyle().Foreground(T().OK).Rende
 func Warn(s string) string { return lipgloss.NewStyle().Foreground(T().Warn).Render(s) }
 func Bad(s string) string  { return lipgloss.NewStyle().Foreground(T().Fail).Render(s) }
 
-// Paint is s in state k's color.
 func Paint(k Kind, s string) string { return lipgloss.NewStyle().Foreground(k.Color()).Render(s) }
 
-// Badge is a filled pill " <glyph> WORD ".
 func Badge(k Kind, word string) string {
 	return lipgloss.NewStyle().Bold(true).Foreground(T().OnBadge).Background(k.Color()).Render(" " + k.Glyph() + " " + word + " ")
 }
 
-// Mark is a glyph and word in the state's color, for dense rows.
 func Mark(k Kind, word string) string {
 	return lipgloss.NewStyle().Foreground(k.Color()).Render(strings.TrimSpace(k.Glyph() + " " + word))
 }
@@ -144,14 +139,10 @@ func WrapWords(s string, w int) string {
 	return strings.Join(out, "\n")
 }
 
-// Src is a dim [source] tag, such as [set], [default] or [built-in].
 func Src(s string) string { return Dim("[" + s + "]") }
 
-// R renders at a terminal width.
 type R struct{ W int }
 
-// Header is the title bar: the munsu and title pills, a dim subtitle, and right-aligned pills,
-// which wrap to a second bar line when the width is short.
 func (r R) Header(title, sub string, right ...string) string {
 	t := T()
 	bar := lipgloss.NewStyle().Background(t.Surface)
@@ -171,8 +162,6 @@ func (r R) Header(title, sub string, right ...string) string {
 	return fill(left) + "\n" + fill(rs)
 }
 
-// Panel is a rounded box of width w and at least height h, its title in the top border, colored
-// by k when given.
 func (r R) Panel(title, body string, w, h int, k ...Kind) string {
 	t := T()
 	bc, tc := t.Border, t.Accent
@@ -189,10 +178,8 @@ func (r R) Panel(title, body string, w, h int, k ...Kind) string {
 	return top + "\n" + box.Render(body)
 }
 
-// Cell renders at width w and at least height h.
 type Cell func(w, h int) string
 
-// Grid places cells two to a row, of equal height, at 120 columns or more, and one to a row below.
 func (r R) Grid(cells ...Cell) string {
 	var rows []string
 	if r.W < 120 {
@@ -214,8 +201,6 @@ func (r R) Grid(cells ...Cell) string {
 	return strings.Join(rows, "\n")
 }
 
-// KV is aligned key and value rows at most w wide, keys dim; a value may already be styled, and
-// one too long wraps under its own column.
 func KV(w int, rows [][2]string) string {
 	kw := 0
 	for _, kv := range rows {
@@ -235,8 +220,6 @@ func KV(w int, rows [][2]string) string {
 	return t.String()
 }
 
-// Table is a rounded table with a header row and zebra rows, as wide as its content and at most
-// r.W, wrapping cells past that.
 func (r R) Table(headers []string, rows [][]string) string {
 	th := T()
 	t := table.New().Border(lipgloss.RoundedBorder()).BorderStyle(lipgloss.NewStyle().Foreground(th.Border)).
@@ -257,14 +240,12 @@ func (r R) Table(headers []string, rows [][]string) string {
 	return t.String()
 }
 
-// Tree is a rounded tree with border-colored branches.
 func Tree(root string, kids ...any) *tree.Tree {
 	b := lipgloss.NewStyle().Foreground(T().Border)
 	return tree.Root(root).Child(kids...).Enumerator(tree.RoundedEnumerator).
 		EnumeratorStyle(b.PaddingRight(1)).IndenterStyle(b.PaddingRight(1))
 }
 
-// List is items each led by k's glyph, wrapped to width w.
 func List(k Kind, w int, items ...string) string {
 	anys := make([]any, len(items))
 	for i, it := range items {
@@ -274,7 +255,6 @@ func List(k Kind, w int, items ...string) string {
 		EnumeratorStyle(lipgloss.NewStyle().Foreground(k.Color()).Bold(true).PaddingRight(1)).String()
 }
 
-// Footer is the one place for warnings and next steps, each shown once.
 func (r R) Footer(notes, steps []string) string {
 	var cells []Cell
 	if len(notes) > 0 {
@@ -286,7 +266,6 @@ func (r R) Footer(notes, steps []string) string {
 	return r.Grid(cells...)
 }
 
-// Bar is a static progress bar of width w with its percent, blended from accent to accent2.
 func Bar(percent, w int) string {
 	t := T()
 	p := progress.New(progress.WithColors(t.Accent, t.Accent2), progress.WithWidth(w), progress.WithFillCharacters('█', progress.DefaultEmptyCharBlock))
@@ -294,7 +273,6 @@ func Bar(percent, w int) string {
 	return p.ViewAs(float64(min(100, max(0, percent))) / 100)
 }
 
-// Dur prints d without its zero minutes and seconds: 20m, 1h, 90s.
 func Dur(d time.Duration) string {
 	s := d.String()
 	if strings.HasSuffix(s, "m0s") {

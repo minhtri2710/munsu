@@ -8,9 +8,6 @@ import (
 	"testing"
 )
 
-// Title and body stay argv items, osascript run-handler items or notify-send arguments after
-// --, never inside the script; a sound changes only the script or the hint; a missing tool
-// refuses with its lookup error.
 func TestArgv(t *testing.T) {
 	script := func(show string) []string {
 		return []string{"/usr/bin/osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)" + show, "-e", "end run", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox"}

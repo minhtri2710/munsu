@@ -42,7 +42,6 @@ const NoticeText = 6 * Preview
 // names it quotes, the three cut texts' paths, the primary and the base branch four times.
 const NoticeCap = NoticeText + 8*PathRoom
 
-// CutAt is why a text cut at n bytes, for Whole.
 func CutAt(n int) string { return fmt.Sprintf("cut at %d KiB", n>>10) }
 
 // Whole ends a preview with where the whole text is: path now, and rel under the record of task
@@ -73,7 +72,6 @@ func Step(up, how string) string {
 	return fmt.Sprintf(how, who) + " with munsu send " + up + " TEXT"
 }
 
-// Plural is one when n is 1, else many.
 func Plural(n int, one, many string) string {
 	if n == 1 {
 		return one
@@ -81,7 +79,6 @@ func Plural(n int, one, many string) string {
 	return many
 }
 
-// Count is n and noun, plural unless n is 1.
 func Count(n int, noun string) string { return fmt.Sprintf("%d %s", n, Plural(n, noun, noun+"s")) }
 
 // ShellArg is s as one shell word: bare when it holds only characters no shell reads, else in
@@ -233,7 +230,6 @@ func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) erro
 	return fmt.Errorf("%s; list the seats of %s with munsu ls %[2]s%s", why, t.ID, readerHint(t.Layout, seat))
 }
 
-// readerHint explains, for a name <role>-<i> of a reader role, that its readers carry a round.
 func readerHint(l *layout.Layout, seat string) string {
 	if n, ok := taskdir.ParseName(seat); ok && n.Round == 0 && l.Roles[n.Role].Access == "read" {
 		return fmt.Sprintf("; %s is a reader role, and its readers are named %[1]s-<i>.r<round>", n.Role)
@@ -340,8 +336,6 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 
 const readerWhy = "notices reach only the task's seats or its lead, never a reader"
 
-// noticeRefusal is the refusal of notice n to to, naming the hook that returned it and, for a
-// worktree call, its op and, with subject, its seat.
 func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
 	from := n.Hook.String()
 	if n.Hook == hook.Worktree {
@@ -396,7 +390,6 @@ func (t *Task) unwritten(e Env, ns []plugin.Notice) {
 	}
 }
 
-// deliver is notices for t as a func.
 func (t *Task) deliver(e Env) func([]plugin.Notice) {
 	return func(ns []plugin.Notice) { t.notices(e, ns) }
 }
@@ -446,7 +439,6 @@ type inboxDir struct {
 	dir                       taskdir.Dir
 }
 
-// inboxDirs are the boxes Inbox reads: the seat's own, or the lead's of one task or every live task.
 func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	if e.Seat != "" {
 		t, err := Load(e, e.Task)
@@ -686,7 +678,6 @@ func (m *Message) read(id string, dir taskdir.Dir, parent string) error {
 	return nil
 }
 
-// List loads every live task.
 func List(e Env) ([]*Task, error) {
 	ents, err := os.ReadDir(e.Home.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {

@@ -6,7 +6,14 @@ import (
 	"io"
 	"strings"
 	"text/template"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
 )
 
@@ -23,7 +30,6 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
 		RunE:        func(c *cobra.Command, _ []string) error { return skill(c.Root(), a.out) }}
 }
 
-// skill writes the guide, its examples and command list taken from root's help.
 func skill(root *cobra.Command, w io.Writer) error {
 	t, err := template.New("skill").Funcs(template.FuncMap{
 		"ex": func(path string) (string, error) {
@@ -54,5 +60,12 @@ func skill(root *cobra.Command, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return t.Execute(w, nil)
+	return t.Execute(w, struct {
+		PluginTimeout, HookLimit, CommandLimit, StartWait, InboxWait, SilentAfter, Worktree string
+		ScreenLines, BottomLines, TailKiB                                                   int
+	}{
+		ui.Dur(plugin.DefaultTimeout), fmt.Sprintf("%ds", plugin.HookLimit/time.Second), ui.Dur(plugin.CommandLimit),
+		ui.Dur(startWait), ui.Dur(inboxWait), ui.Dur(layout.DefaultSilentAfter), worktree.Direct,
+		task.ScreenLines, harness.BottomLines, task.Preview >> 10,
+	})
 }

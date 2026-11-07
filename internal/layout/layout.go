@@ -49,12 +49,10 @@ type Role struct {
 	Model, Effort string       `yaml:",omitempty"`
 	Worktree      string       `yaml:",omitempty"`
 	ProjectConfig bool         `yaml:"project_config,omitempty"`
-	// HarnessFrom, ModelFrom and EffortFrom name the config.yaml key Apply took Harness, Model or
-	// Effort from; empty when the layout set it.
+
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
 }
 
-// Key is r's model or effort (key) and the config.yaml key Apply took it from.
 func (r Role) Key(key string) (val, from string) {
 	if key == "effort" {
 		return r.Effort, r.EffortFrom
@@ -62,8 +60,6 @@ func (r Role) Key(key string) (val, from string) {
 	return r.Model, r.ModelFrom
 }
 
-// KeyMissing is the refusal for r's model or effort (key) on harness h, which has no key for
-// it, naming where the value is set: the config.yaml key Apply took it from, else the layout.
 func (r Role) KeyMissing(layout, role, h, key string) string {
 	val, from := r.Key(key)
 	if from == "" {
@@ -97,34 +93,27 @@ const (
 	DefaultChildDepth    = 1
 )
 
-// MaxDepth is limits.max_depth, how deep spawned seats may spawn.
 func (l *Layout) MaxDepth() int { return cmp.Or(l.Limits.MaxDepth, DefaultMaxDepth) }
 
-// ChildMax is children.max, how many live descendants a standing task may have.
 func (l *Layout) ChildMax() int { return cmp.Or(cmp.Or(l.Children, &Children{}).Max, DefaultChildMax) }
 
-// ChildDepth is children.depth, how deep a standing task's children may start their own.
 func (l *Layout) ChildDepth() int {
 	return cmp.Or(cmp.Or(l.Children, &Children{}).Depth, DefaultChildDepth)
 }
 
-// Accesses are a role's access values.
 var Accesses = []string{"write", "read", "none"}
 
-// Solo is the built-in layout init sets and layout new copies when none is named.
 const Solo = "solo"
 
 const lead = taskdir.Lead
 
 var (
-	roleRE = regexp.MustCompile(`^` + taskdir.RolePattern + `$`)
-	// TokenRE is the form of a role's model or effort.
+	roleRE   = regexp.MustCompile(`^` + taskdir.RolePattern + `$`)
 	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu"}
 	verbs    = []Verb{VerbReview, VerbRestart, VerbStop}
 )
 
-// Verb is what a role's can_manage grants over a descendant.
 type Verb string
 
 const (
@@ -133,7 +122,6 @@ const (
 	VerbStop    Verb = "stop"
 )
 
-// places are where the types a layout file decodes into sit in it.
 var places = []store.Place{{T: reflect.TypeFor[Layout](), Where: "at the top level"}, {T: reflect.TypeFor[Role](), Where: "in a role"},
 	{T: reflect.TypeFor[Limits](), Where: "under limits"}, {T: reflect.TypeFor[Watch](), Where: "under watch"},
 	{T: reflect.TypeFor[Children](), Where: "under children"}}
@@ -148,7 +136,6 @@ func Parse(data []byte) (*Layout, error) {
 	return l, nil
 }
 
-// Load reads <userDir>/<name>.yaml, or the built-in layout of that name.
 func Load(name, userDir string) (*Layout, error) {
 	data, isBuiltin, err := Source(name, userDir)
 	if err != nil {
@@ -165,14 +152,10 @@ func Load(name, userDir string) (*Layout, error) {
 }
 
 var (
-	// Layouts are the layout files: <name>.yaml in the user dir, else built in.
 	Layouts = asset.Kind{Builtin: builtin, Dir: "builtin/layouts", Ext: ".yaml", Read: os.ReadFile}
-	// prompts are the role prompt files, which sit beside the layouts in the user dir.
 	prompts = asset.Kind{Builtin: builtin, Dir: "builtin/prompts", Read: os.ReadFile}
 )
 
-// Source reads layout name's bytes from userDir, or the built-in ones, and reports whether
-// they are built-in.
 func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
 	data, isBuiltin, err = Layouts.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -181,7 +164,6 @@ func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
 	return data, isBuiltin, err
 }
 
-// Prompt reads a role's prompt file from userDir, or the built-in one.
 func Prompt(file, userDir string) ([]byte, error) {
 	data, _, err := prompts.Load(userDir, file)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -190,17 +172,15 @@ func Prompt(file, userDir string) ([]byte, error) {
 	return data, err
 }
 
-// ErrNoLayout matches the error for a layout in neither the user dir nor the built-ins.
 var ErrNoLayout = errors.New("no such layout")
 
-// Facts are the harness and provider facts validation needs; the caller supplies them. Both
-// hold for a harness that does not load, whose load error the caller reports instead.
+// Isolates and Takes both hold for a harness that does not load, whose load error the caller
+// reports instead.
 type Facts interface {
 	Isolates(harness string) bool
 	Takes(harness, key string) bool
 }
 
-// Validate reports every violation.
 func (l *Layout) Validate(f Facts) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -331,7 +311,6 @@ func (l *Layout) cycles(start string) bool {
 	return false
 }
 
-// Route says whether seat from may send to seat to, and why.
 func (l *Layout) Route(from, to string) (bool, string) {
 	fr, err := l.SeatRole(from)
 	if err != nil {
@@ -373,7 +352,6 @@ func (l *Layout) parent(role string) string {
 	return lead
 }
 
-// SeatRole maps lead, <role>-<i> (writer and none seats) or <role>-<i>.r<n> (readers) to its role.
 func (l *Layout) SeatRole(seat string) (string, error) {
 	if seat == lead {
 		return lead, nil
@@ -386,8 +364,6 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
 }
 
-// Apply returns a copy of l with each role's harness, model and effort that the layout leaves
-// out filled from the project's roles in c, then the defaults' roles.
 func (l *Layout) Apply(c *config.Config, project string) *Layout {
 	applied := *l
 	applied.Roles = maps.Clone(l.Roles)
@@ -411,7 +387,6 @@ func (l *Layout) Apply(c *config.Config, project string) *Layout {
 	return &applied
 }
 
-// Slots counts the layout's own seats against max_seats: every role's count.
 func (l *Layout) Slots() int {
 	n := 0
 	for _, r := range l.Roles {
@@ -420,7 +395,6 @@ func (l *Layout) Slots() int {
 	return n
 }
 
-// Seats lists the seats start spawns: every writer and access none seat, <role>-<i> from 1.
 // The hand-in seat comes first, since a worker's branch forks from its branch.
 func (l *Layout) Seats() []string {
 	var s []string

@@ -35,16 +35,13 @@ type Host interface {
 	Spawn(a Addr, cwd, transcript string, argv []string) (int, error)
 	PanePID(a Addr, id proc.Ident) (int, error)
 	Alive(a Addr, id proc.Ident) proc.State
-	// Read returns up to lines of the pane's scrollback, then its screen.
 	Read(a Addr, id proc.Ident, lines int) (Screen, error)
 	Ring(a Addr, id proc.Ident) error
 	Notify(a Addr, text string) error
 	Kill(a Addr, id proc.Ident) error
 	Attach(a Addr, id proc.Ident) error
-	// AttachCmd is the shell line that does what Attach does.
 	AttachCmd(a Addr, id proc.Ident) (string, error)
 	Adopt() (Addr, error)
-	// Can is what the host can do beyond Host.
 	Can() Caps
 }
 
@@ -86,8 +83,6 @@ func Fence(tmp string) map[string]string {
 // unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
 const noRex = "unix:///dev/null/rex.sock"
 
-// Screen is a pane read without its trailing blank lines: scrollback, then the visible screen,
-// whose line count is Visible.
 type Screen struct {
 	Lines   []string
 	Visible int
@@ -96,7 +91,6 @@ type Screen struct {
 // Shown is the visible screen, the only part markers match.
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
-// ErrHeld is Ring or LeadRing held by the host: the host typed nothing.
 var ErrHeld = errors.New("the host typed nothing")
 
 // Doorbell is the only line munsu types into a running pane.
@@ -116,10 +110,8 @@ type Addr struct {
 	id   string
 }
 
-// SeatAddr is the address of the seat pane tagged tag.
 func SeatAddr(tag string) Addr { return Addr{id: tag} }
 
-// LeadAddr is the address of the lead pane the host knows as id.
 func LeadAddr(id string) Addr { return Addr{lead: true, id: id} }
 
 const leadPrefix = "lead:"
@@ -140,7 +132,6 @@ func (a *Addr) UnmarshalText(b []byte) error {
 	return nil
 }
 
-// runner runs args[0] with args[1:]. With tty it hands over the terminal and returns no output.
 type runner func(tty bool, args ...string) ([]byte, error)
 
 type deps struct {
@@ -150,10 +141,8 @@ type deps struct {
 	now   func() time.Time
 }
 
-// ErrNotInstalled matches the error for a pane host whose binary is not on PATH.
 var ErrNotInstalled = errors.New("pane host not installed")
 
-// NotInstalled is the error for pane host name whose binary is not on PATH.
 func NotInstalled(name string) error {
 	return &refusal.Refusal{Why: "pane host " + name + " is not installed", Step: "install it", Cause: ErrNotInstalled}
 }
@@ -167,8 +156,6 @@ const (
 
 var Hosts = []string{Herdr, Tmux, Rex}
 
-// New opens host name. h is the munsu home, which holds the tmux seat server's socket,
-// herdr's and rex's ownership records and the user's adapters herdr proves a lead's composer by.
 func New(name string, h store.Home) (Host, error) {
 	if !slices.Contains(Hosts, name) {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("unknown pane host %q", name), Step: "use tmux, herdr or rex"}
@@ -246,7 +233,6 @@ func (r record) read() (ownership, error) {
 	return o, nil
 }
 
-// lookup returns the place recorded for server, or "" when there is none.
 func (r record) lookup(server string) (string, error) {
 	o, err := r.read()
 	if i := slices.IndexFunc(o.Owned, func(w owned) bool { return w.Server == server }); err == nil && i >= 0 {
@@ -255,7 +241,6 @@ func (r record) lookup(server string) (string, error) {
 	return "", err
 }
 
-// own records place as server's, replacing a gone one.
 func (r record) own(server, place string) error {
 	o, err := r.read()
 	if err != nil {
@@ -269,8 +254,7 @@ func (r record) own(server, place string) error {
 	return err
 }
 
-// Detect is the host init picks: rex in a Rex terminal, else herdr when it is installed, else
-// tmux.
+// REX_BLOCK is set in a Rex terminal.
 func Detect() string {
 	if os.Getenv("REX_BLOCK") != "" {
 		return Rex
@@ -281,10 +265,8 @@ func Detect() string {
 	return Tmux
 }
 
-// callWait bounds every host call but the terminal hand-over.
 const callWait = 10 * time.Second
 
-// execRun is the runner whose host calls answer within wait.
 func execRun(wait time.Duration) runner {
 	return func(tty bool, args ...string) ([]byte, error) {
 		if tty {
@@ -328,8 +310,6 @@ func (e *callError) Error() string {
 
 func (e *callError) Unwrap() error { return e.err }
 
-// stderr is what a failed host call wrote to stderr; "" for one that did not run, or did not
-// answer in time.
 func stderr(err error) string {
 	if c, ok := errors.AsType[*callError](err); ok {
 		return c.stderr
@@ -337,7 +317,6 @@ func stderr(err error) string {
 	return ""
 }
 
-// check compares the pane's pid and the live process with the recorded ident.
 func check(panePID int, err error, id proc.Ident, probe func(int) (proc.Ident, error)) proc.State {
 	if errors.Is(err, ErrGone) {
 		return proc.Dead

@@ -67,10 +67,8 @@ func (a *app) releaseCmd() *cobra.Command {
 		}}
 }
 
-// transcriptTail is how much of a transcript ls prints, from its end.
 const transcriptTail = 1 << 20
 
-// transcript reads the last MiB of a seat's transcript, stripped of control bytes.
 func transcript(d taskdir.SeatDir, tag string) ([]string, error) {
 	p := d.Transcript()
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

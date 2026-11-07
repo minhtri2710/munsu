@@ -16,7 +16,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// HandinWaits are the waits of seat's hand-ins still pending, their errors framed as plugin text.
 func (t *Task) HandinWaits(seat string) []taskdir.HandinWait {
 	out := t.SeatDir(seat).Waits()
 	for i, h := range out {

@@ -65,7 +65,6 @@ func (h *herdr) leadRead(a Addr) (LeadScreen, error) {
 	return l, nil
 }
 
-// offset is how far a viewer has scrolled pane id up from its bottom.
 func (h *herdr) offset(id string) (int, error) {
 	r, err := call[struct {
 		Pane struct {
@@ -153,12 +152,10 @@ func matches(c harness.Composer, want, plain, raw []string) bool {
 	return true
 }
 
-// border reports a line drawn only of c's Border.
 func border(c harness.Composer, l string) bool {
 	return c.Border != "" && l != "" && strings.ReplaceAll(l, c.Border, "") == ""
 }
 
-// trimRaw trims a line read with SGR of trailing space and the escape sequences around it.
 func trimRaw(l string) string {
 	for {
 		t := strings.TrimRightFunc(l, unicode.IsSpace)

@@ -16,8 +16,8 @@ import (
 // is "<value>:<socket>".
 type tmux struct {
 	deps
-	bin  string // the tmux munsu runs, resolved by New
-	sock string // the seat server's socket, in the munsu home
+	bin  string
+	sock string
 }
 
 // keep is the /bin/sh script a seat pane runs, with tmux as $0, the seat socket as $1, the
@@ -37,7 +37,6 @@ type tpane struct {
 
 func (t *tmux) seats() []string { return []string{"tmux", "-S", t.sock} }
 
-// tmuxError is a failed tmux call, noServer when no server listens on the socket it named.
 type tmuxError struct {
 	error
 	noServer bool
@@ -180,7 +179,6 @@ func (t *tmux) readJoined(a Addr, _ proc.Ident, lines int) ([]string, error) {
 	return l, nil
 }
 
-// ringDead is what Ring's tmux call prints when the pane is dead.
 const ringDead = "munsu-ring-dead"
 
 func (t *tmux) Ring(a Addr, _ proc.Ident) error {

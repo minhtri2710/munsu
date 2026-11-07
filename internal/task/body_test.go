@@ -28,7 +28,6 @@ func TestNextLines(t *testing.T) {
 	}
 }
 
-// TestWithout: a seat's text leaves a Remember section out up to the next level 1 or 2 heading.
 func TestWithout(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"a ### heading stays inside", "a\n## Remember\n- c\n### more\n- d\n", "a"},

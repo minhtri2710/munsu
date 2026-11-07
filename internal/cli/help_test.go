@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// TestHelpTable: every visible command has examples, and every visible top-level command a group.
 func TestHelpTable(t *testing.T) {
 	root := (&app{}).root()
 	var walk func(*cobra.Command)
@@ -80,8 +79,6 @@ func TestRefusalHelpHint(t *testing.T) {
 	}
 }
 
-// TestTTYErrorIndent: on a TTY every line of a refusal that names several blockers keeps the
-// indent of the first.
 func TestTTYErrorIndent(t *testing.T) {
 	r := newRig(t, true)
 	r.a.fail(nil, errors.New("first blocker; its step\nsecond blocker; its step"))
@@ -115,8 +112,6 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// TestHelpRender: on a forced-color writer, help and the usage error hold every example line
-// whole, and every other line fits the terminal: 80 columns when it reports no width.
 func TestHelpRender(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
 	t.Setenv("COLORTERM", "truecolor")
@@ -151,8 +146,6 @@ func TestHelpRender(t *testing.T) {
 	}
 }
 
-// TestHelpEveryCommand renders --help for every visible command, so a flag with no usage
-// text fails here first, and pins every command's help in one golden.
 func TestHelpEveryCommand(t *testing.T) {
 	r := newRig(t, true)
 	var all strings.Builder

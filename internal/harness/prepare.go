@@ -18,7 +18,6 @@ import (
 // start an empty session and drop the seat's history.
 var ErrNoSession = errors.New("no session file to resume")
 
-// Resumable refuses a resume whose session_dir holds no session file.
 func (a *Adapter) Resumable(s Spawn) error {
 	x := &expander{a: a, s: s}
 	dir := x.expand(a.SessionDir)
@@ -28,9 +27,8 @@ func (a *Adapter) Resumable(s Spawn) error {
 	return x.err
 }
 
-// Prepare refuses a resume with no session file, then writes the assets the spawn's argv
-// and env name into cfg/. cfg/ is seat-writable: dirs are re-made when they are not real
-// dirs, and files are replaced by CreateTemp plus rename, so a planted link is never followed.
+// cfg/ is seat-writable: dirs are re-made when they are not real dirs, and files are replaced
+// by CreateTemp plus rename, so a planted link is never followed.
 func (a *Adapter) Prepare(s Spawn) error {
 	x := &expander{a: a, s: s}
 	x.argv()
@@ -70,7 +68,6 @@ func hasSession(cfg, dir string) bool {
 
 var plantRe = regexp.MustCompile(`^\{asset:([^{}]+)/\}$`)
 
-// Plant writes the isolate plant asset into dst; a `dot-` name prefix becomes `.`.
 func (a *Adapter) Plant(dst string) error {
 	m := plantRe.FindStringSubmatch(a.Isolate.Plant)
 	if m == nil {

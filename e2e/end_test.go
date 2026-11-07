@@ -18,8 +18,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestHostVerdict: a host that cannot run is UNVERIFIED, never a pass, and fails where it
-// is claimed.
 func TestHostVerdict(t *testing.T) {
 	for _, tc := range []struct {
 		name, host string
@@ -44,10 +42,6 @@ func TestHostVerdict(t *testing.T) {
 	}
 }
 
-// TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
-// recorded, with the rest of the seat's process group, and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
-// is unreadable, in another format or missing a field proves nothing, so all of it stays. A
-// recorded pid that now belongs to another process, by start time or program, is not killed.
 // record writes, byte for byte, the owner record scripts/testdata/e2e-owner.yaml that
 // TestDarwinWrap gives darwin-wrap.pl, which reads its program line.
 func TestEndProvesOwnership(t *testing.T) {
@@ -194,8 +188,6 @@ func TestEndProvesOwnership(t *testing.T) {
 	}
 }
 
-// tmuxSession starts session name on the tmux socket at rel under root, with root/bin/tmux
-// linked to tmuxBin as a rig has it, and returns the server's identity.
 func tmuxSession(t *testing.T, tmuxBin, root, sock, name string) proc.Ident {
 	t.Helper()
 	tm := func(args ...string) ([]byte, error) {
@@ -230,9 +222,6 @@ func tmuxSession(t *testing.T, tmuxBin, root, sock, name string) proc.Ident {
 	return id
 }
 
-// TestEndKeepsUnendedTmux: a root without its bin, so without the tmux end runs, stays with its
-// server while that server answers on the root's socket, and ends once the server is gone and
-// only its stale sockets remain. Either way end kills the processes the root records.
 func TestEndKeepsUnendedTmux(t *testing.T) {
 	present(t, "tmux")
 	tmuxBin, _ := exec.LookPath("tmux")
@@ -283,13 +272,8 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 	}
 }
 
-// TestEndSignals: end signals a recorded process's group only when that process, above pid 1,
-// leads it, and keeps the root when it cannot read the groups, a recorded process or the working
-// dirs. It kills a watcher that records itself while the root's tmux ends, or later while it
-// still works in the root. It never signals a process that works in the root recorded nowhere:
-// it waits for it to exit, and keeps the root while it still runs. The rows read the signals
-// through kill and pass on only those to the test's own processes, so none reaches pid 1 or
-// another group.
+// The rows read the signals through kill and pass on only those to the test's own processes,
+// so none reaches pid 1 or another group.
 func TestEndSignals(t *testing.T) {
 	var sent, ours []int
 	kill = func(pid int, sig syscall.Signal) error {
@@ -301,7 +285,6 @@ func TestEndSignals(t *testing.T) {
 	}
 	t.Cleanup(func() { kill, probe = syscall.Kill, proc.Probe })
 	var exited chan error
-	// sleepIn runs sleep for secs in dir, and sets exited to its exit.
 	sleepIn := func(dir, secs string, attr *syscall.SysProcAttr) int {
 		c := exec.Command("sleep", secs)
 		c.Dir, c.SysProcAttr = dir, attr
@@ -344,9 +327,6 @@ func TestEndSignals(t *testing.T) {
 	watcher := sleep(nil)
 	unread := sleep(&syscall.SysProcAttr{Setpgid: true})
 	unprobed := sleep(nil)
-	// fails puts first on PATH a cmd that fails on the argument arg and passes every other call
-	// to the real one, for the commands end runs itself: ps -A fails the groups read, lsof cwd
-	// the working dirs read.
 	fails := func(cmd, arg string) {
 		real, err := exec.LookPath(cmd)
 		if err != nil {
@@ -458,8 +438,6 @@ func TestEndSignals(t *testing.T) {
 	}
 }
 
-// TestEndMerge: the records read after the root's tmux ends add each process end does not hold
-// yet, by pid and start time, so a reused pid is still killed.
 func TestEndMerge(t *testing.T) {
 	at := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
 	p := liveProc{proc.Ident{PID: 4242, Start: at, Program: "sleep"}, false}
@@ -478,9 +456,6 @@ func TestEndMerge(t *testing.T) {
 	}
 }
 
-// TestEndRun: a sweep ends each root of a gone run it can, through end, and the run once none
-// is left; it reports a root it cannot end and keeps the run. It leaves a live run alone. At its
-// own end a run whose dir still holds a root keeps the dir for leftovers to report.
 func TestEndRun(t *testing.T) {
 	sleep := func() *exec.Cmd {
 		c := exec.Command("sleep", "60")
@@ -506,7 +481,6 @@ func TestEndRun(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// dir makes a run dir owned by owner, holding a root owned by owner when child is set.
 	dir := func(owner int, child bool) string {
 		d, err := os.MkdirTemp("", "run")
 		if err != nil {

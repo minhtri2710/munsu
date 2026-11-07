@@ -28,13 +28,11 @@ const (
 	StopParent  StopReason = "parent"
 )
 
-// requestWhy and pluginWhy are the forms of a managed stop's reason and a plugin command's.
 const (
 	requestWhy = "request "
 	pluginWhy  = "plugin %q %q"
 )
 
-// stopRequest is the reason of a stop the manage request of seat, "<task>/<seat>", asks for.
 func stopRequest(seat string) StopReason { return StopReason(requestWhy + seat) }
 
 // ByPlugin is StopOpts.By for a stop that plugin's command asked for with then: stop.
@@ -50,12 +48,10 @@ var whys = map[StopReason]string{
 	StopParent:  "stopped with its parent task, munsu stop <parent> --children stop",
 }
 
-// write records r in task dir dir's stop-reason.
 func (r StopReason) write(dir taskdir.Dir) error {
 	return store.WriteFile(dir.StopReason(), []byte(r+"\n"), 0o600)
 }
 
-// readReason is the StopReason the record at dir keeps, empty when it has none.
 func readReason(dir taskdir.Dir) StopReason {
 	f, err := store.OpenNoFollow(dir.StopReason())
 	if err != nil {
@@ -134,7 +130,6 @@ func Stopped(e Env, id string) (*Record, error) {
 	return record(e, id, recs, 0)
 }
 
-// stoppedAs returns the tasks/.done record of id that holds the task with uuid, or nil.
 func stoppedAs(e Env, id, uuid string) (*Record, error) {
 	recs, err := Records(e, id)
 	for i := range recs {
@@ -161,7 +156,6 @@ func LoadAs(e Env, id, uuid string) (*Task, error) {
 	return nil, err
 }
 
-// LoadRecord loads the task that tasks/.done entry name holds.
 func LoadRecord(e Env, name string) (*Task, error) {
 	id, _, ok := doneName(name)
 	if !ok {
@@ -170,14 +164,12 @@ func LoadRecord(e Env, name string) (*Task, error) {
 	return loadAt(recordPlace(e, id, e.Home.Done(name)), id)
 }
 
-// recordPlace is the place of task id's record in dir: id's own, with dir for its task dir.
 func recordPlace(e Env, id, dir string) place {
 	p := placeOf(e.Home, id)
 	p.dir = taskdir.Dir(dir)
 	return p
 }
 
-// record loads recs[i], a record of id, with the records older than it.
 func record(e Env, id string, recs []DoneRecord, i int) (*Record, error) {
 	dir := recs[i].Dir
 	t, err := loadAt(recordPlace(e, id, dir), id)
@@ -208,7 +200,6 @@ func StoppedWhy(e Env, id string) string {
 	return fmt.Sprintf("task %s is stopped: read its record with munsu ls %[1]s", id)
 }
 
-// stopped is err, or, when err is that id has no task dir and id has a record, StoppedWhy.
 func stopped(e Env, id string, err error) error {
 	if !errors.As(err, new(*store.NoTask)) {
 		return err
@@ -250,7 +241,7 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 }
 
 // OutcomeKey keys the lead's notice of round n of a task that is not a council, which ended in
-// o: stalled for a stall, else decide.
+// o.
 func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
 	if o == taskdir.RoundStalled {
 		return t.NoticeKey(NoticeStalled, "", n)
@@ -297,7 +288,6 @@ func (t *Task) CouncilNoticeUnacked(e Env) bool {
 	return ierr == nil && aerr != nil
 }
 
-// noticeRead reports whether t is a council whose lead has acked its council notice.
 func (t *Task) noticeRead(e Env) bool {
 	key, _, ack, ok := t.CouncilNotice(e)
 	if !ok {

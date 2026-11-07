@@ -9,8 +9,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// TestStrays: a task is a non-dot real dir holding task.yaml; every other non-dot name is a
-// stray, except a dir a start holds by its flock.
 func TestStrays(t *testing.T) {
 	task := func(h store.Home, n string) {
 		os.MkdirAll(h.Tasks(n), 0o700)

@@ -21,7 +21,6 @@ import (
 
 type Home struct{ Root string }
 
-// Open is the home under env's $HOME.
 func Open(env []string) (Home, error) {
 	dir, _ := LookupEnv(env, "HOME")
 	if dir == "" {
@@ -58,15 +57,12 @@ func (h Home) WatchBeat() string   { return h.join("watch.beat") }
 func (h Home) WatchLog() string    { return h.join("watch.log") }
 func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
 
-// Tasks is tasks/, which holds a dir per task, and elem under it.
 func (h Home) Tasks(elem ...string) string { return h.join(append([]string{"tasks"}, elem...)...) }
 
-// Done is tasks/.done/, which holds the stopped tasks, and elem under it.
 func (h Home) Done(elem ...string) string { return h.Tasks(append([]string{".done"}, elem...)...) }
 
 func (h Home) Trees(elem ...string) string { return h.join(append([]string{"trees"}, elem...)...) }
 
-// Tmp is t/, which holds the seats' TMPDIRs, and elem under it.
 func (h Home) Tmp(elem ...string) string     { return h.join(append([]string{"t"}, elem...)...) }
 func (h Home) Cache(elem ...string) string   { return h.join(append([]string{"cache"}, elem...)...) }
 func (h Home) Verify(elem ...string) string  { return h.join(append([]string{"verify"}, elem...)...) }
@@ -87,7 +83,6 @@ func (h Home) SeatRoots() []string {
 // crashPoint lets tests stop WriteFile between fsync and rename.
 var crashPoint = func() {}
 
-// WriteFile replaces path whole: CreateTemp in the same dir, fsync, rename, then fsync the dir.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	name, err := writeTemp(path, data, perm)
 	if err != nil {
@@ -151,7 +146,6 @@ func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
 // TempPrefix starts the name of a file being written, which no reader of its dir takes.
 const TempPrefix = ".tmp-"
 
-// writeTemp writes data to a fsynced temp file beside path and returns its name.
 func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), TempPrefix+"*")
 	var pe *fs.PathError
@@ -175,10 +169,8 @@ func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err err
 	return f.Name(), nil
 }
 
-// ErrNotRegular matches the refusal for a path that is a symbolic link or another non-regular file.
 var ErrNotRegular = errors.New("not a regular file")
 
-// notRegular is the refusal for path, a symbolic link when link, else another non-regular file.
 func notRegular(path string, link bool) error {
 	why, cause := path+" is not a regular file", ErrNotRegular
 	if link {
@@ -221,7 +213,6 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 
 type Lock struct{ fds []*os.File }
 
-// NoTask is the cause of Missing's refusal: task ID has no task dir or task.yaml.
 type NoTask struct{ ID string }
 
 func (n *NoTask) Error() string { return "no task " + n.ID }
@@ -236,8 +227,6 @@ func Missing(id string) error {
 // taken before descendants.
 func LockTasks(h Home, chain []string) (*Lock, error) { return lockTasks(h, chain, syscall.LOCK_EX) }
 
-// TryLockTasks is LockTasks without the wait: it fails with syscall.EWOULDBLOCK while another
-// holds one of the flocks.
 func TryLockTasks(h Home, chain []string) (*Lock, error) {
 	return lockTasks(h, chain, syscall.LOCK_EX|syscall.LOCK_NB)
 }
@@ -269,7 +258,6 @@ func (l *Lock) Unlock() {
 	l.fds = nil
 }
 
-// Held probes, without blocking, for a flock another holder has on path, opened with flag.
 func Held(path string, flag int) bool {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|flag, 0)
 	if err != nil {
@@ -290,14 +278,11 @@ func Unflock(f *os.File) {
 // adds none.
 var ErrNextStep = errors.New("the error names its next step")
 
-// Place is where a type a YAML file decodes into sits in that file.
 type Place struct {
 	T     reflect.Type
 	Where string
 }
 
-// PlaceKeys rewrites each unknown-key error of a decode into places to name the key's place in
-// the file instead of a Go type, and where the key goes when another place takes it.
 func PlaceKeys(err error, places []Place) error {
 	var te typeErrors
 	if !errors.As(err, &te) {
@@ -328,7 +313,6 @@ func PlaceKeys(err error, places []Place) error {
 	return out
 }
 
-// LockDir flocks dir, waiting for another holder.
 func LockDir(dir string) (*Lock, error) {
 	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
@@ -385,8 +369,6 @@ func expand(n *yaml.Node, aliases *[]yaml.Node) {
 	}
 }
 
-// restore turns each copy expand made back into its alias, in reverse document order, while its
-// anchor's node is still in doc and holds the same value.
 func restore(doc *yaml.Node, aliases []yaml.Node) {
 	in := map[*yaml.Node]bool{}
 	var walk func(*yaml.Node)
@@ -464,7 +446,6 @@ func sameNode(a, b *yaml.Node) bool {
 	return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameNode)
 }
 
-// dropsMerged reports whether now drops a key of was that mapping d gets through a merge key.
 func dropsMerged(d, was, now *yaml.Node) bool {
 	for i := 0; was != nil && i+1 < len(was.Content); i += 2 {
 		if k := was.Content[i].Value; mapValue(now, k) == nil && inherits(d, k) {
@@ -474,7 +455,6 @@ func dropsMerged(d, was, now *yaml.Node) bool {
 	return false
 }
 
-// inherits reports whether mapping m gets key through a merge key.
 func inherits(m *yaml.Node, key string) bool {
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Tag != "!!merge" {
@@ -493,7 +473,6 @@ func inherits(m *yaml.Node, key string) bool {
 	return false
 }
 
-// mapValue is the value of key in mapping m, or nil.
 func mapValue(m *yaml.Node, key string) *yaml.Node {
 	for i := 0; m != nil && m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
 		if m.Content[i].Value == key {
@@ -546,7 +525,6 @@ func (t typeErrors) Error() string {
 	return strings.Join(lines, "\n")
 }
 
-// ReadYAML decodes the regular file at path, read without following links, into v.
 func ReadYAML(path string, max int64, v any) error {
 	data, err := ReadNoFollow(path, max)
 	if err != nil {
@@ -566,7 +544,6 @@ func WriteYAML(path string, v any) error {
 	return WriteFile(path, data, 0o600)
 }
 
-// FilteredPATH drops empty and relative entries and any entry under a seat-writable root.
 func FilteredPATH(path string, seatRoots []string) string {
 	var keep []string
 	for _, p := range filepath.SplitList(path) {
@@ -577,8 +554,6 @@ func FilteredPATH(path string, seatRoots []string) string {
 	return strings.Join(keep, string(filepath.ListSeparator))
 }
 
-// LookPath is exec.LookPath on path instead of the process PATH: a name with a slash is
-// checked as it is, and a bare name is looked up in path's absolute entries.
 func LookPath(name, path string) (string, error) {
 	if strings.Contains(name, "/") {
 		return exec.LookPath(name)
@@ -594,7 +569,6 @@ func LookPath(name, path string) (string, error) {
 	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
-// Under reports whether p is one of roots or inside one.
 func Under(p string, roots []string) bool {
 	for _, r := range roots {
 		if rel, err := filepath.Rel(filepath.Clean(r), p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -625,7 +599,6 @@ func Inside(path, root string) (string, error) {
 	return p, nil
 }
 
-// RootError is a refusal caused by root itself, a link or not a dir, and not by the path.
 type RootError struct{ error }
 
 // RemoveAll removes path, inside root as Inside proves, through os.Root, so a link swapped in

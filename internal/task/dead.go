@@ -48,7 +48,6 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 // scrollback above it.
 const ScreenLines = 200
 
-// LastScreen is the screen saved in seat dir d, as it was saved; nil when none was.
 func LastScreen(d taskdir.SeatDir) []string {
 	b, _ := store.ReadNoFollow(d.Last(), 1<<20)
 	if saved := strings.TrimRight(string(b), "\n"); saved != "" {
@@ -57,7 +56,6 @@ func LastScreen(d taskdir.SeatDir) []string {
 	return nil
 }
 
-// Shown reports whether a screen has a line that is not blank.
 func Shown(lines []string) bool {
 	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
 }
@@ -91,8 +89,7 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 	return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 }
 
-// NewRound reports whether DeadStep's step for seat opens a new round: seat is a reader that
-// cannot come back, and the layout has a hand-in seat.
+// NewRound reports whether DeadStep's step for seat opens a new round.
 func (t *Task) NewRound(seat string) bool {
 	return t.HandinSeat() != "" && errors.As(t.restartable(seat), new(lostReader))
 }
@@ -131,20 +128,17 @@ func (t *Task) AllDeadStep(dead []string) string {
 	return strings.Join(steps, "; ")
 }
 
-// voted reports whether the watcher recorded a verdict for reader seat.
 func (t *Task) voted(seat string) bool {
 	_, err := os.Lstat(t.SeatDir(seat).Verdict())
 	return err == nil
 }
 
-// ReaderEnded reports whether seat is a reader of a round that has an outcome.
 func (t *Task) ReaderEnded(seat string) bool {
 	_, r, err := t.role(seat)
 	_, open := t.readerRound(seat)
 	return err == nil && r.Access == "read" && !open
 }
 
-// NotSpawned is the refusal for a seat with no seat.yaml, nil for one that has it.
 func (t *Task) NotSpawned(seat string) error {
 	if _, err := t.seat(seat); errors.Is(err, fs.ErrNotExist) {
 		return t.unspawned(seat)
@@ -194,8 +188,7 @@ func (t *Task) restartable(seat string) error {
 	return nil
 }
 
-// roundStep is what a reader that cannot come back leaves the lead: a new round when the
-// layout has a hand-in seat, else the end of the task.
+// roundStep is what a reader that cannot come back leaves the lead.
 func (t *Task) roundStep() string {
 	if t.HandinSeat() != "" {
 		return "open a new round with munsu review " + t.ID

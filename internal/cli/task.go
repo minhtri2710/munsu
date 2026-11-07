@@ -34,11 +34,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// startWait is how long a lead start that waits blocks for its task's first message.
 const startWait = 5 * time.Minute
 
-// startWaits reports whether a lead start waits: --wait decides when given, else a council
-// layout does.
 func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
 	if c.Flags().Changed("wait") {
 		return wait
@@ -226,7 +223,6 @@ munsu inbox --wait`,
 			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
 			res["messages"] = msgs
 			step, held := t.OutcomeStep(msgs)
-			// A wait that ended in an error on a task no longer live has no inbox left to wait on.
 			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
 			if gone {
 				next = "munsu ls " + t.ID
@@ -269,7 +265,6 @@ munsu inbox --wait`,
 	return c
 }
 
-// pick asks the Human for the harness of the roles that set none, pausing the spinner it runs under.
 func (a *app) pick(choices []string) (string, error) {
 	if a.draw != nil {
 		a.draw.Lock()
@@ -281,8 +276,6 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// request writes seat request req, a task.StartReq, SpawnReq or ManageReq, for the watcher to
-// validate and act on.
 func (a *app) request(req any) error {
 	data, err := yaml.Marshal(req)
 	if err != nil {
@@ -304,8 +297,6 @@ func (a *app) request(req any) error {
 	return nil
 }
 
-// ready refuses a lead call that would open a seat's pane while the home's watcher is not
-// ready.
 func (a *app) ready() error {
 	if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w != beat.WatcherReady {
 		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
@@ -313,17 +304,12 @@ func (a *app) ready() error {
 	return nil
 }
 
-// serviceStep is the service step for a watcher in state w, beat b, and this home's registration.
 func (a *app) serviceStep(w string, b beat.Beat) service.Step {
 	return service.NextStep(w, b.Ident.PID, a.registered())
 }
 
-// serviceText is serviceStep as a command, for ls and doctor.
 func (a *app) serviceText(w string, b beat.Beat) string { return a.serviceStep(w, b).String() }
 
-// queued warns, as what waits, when the home's watcher is not ready, so what a command queued
-// waits for it: the lead with the service step that makes it ready, a seat, which can run none,
-// with what follows.
 func (a *app) queued(what string) {
 	w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now())
 	if w == beat.WatcherReady {
@@ -336,8 +322,7 @@ func (a *app) queued(what string) {
 	a.warn(fmt.Sprintf("the home's watcher is %s, so %s for it; %s", w, what, step))
 }
 
-// registered is whether this home's service is registered. A service that cannot be resolved
-// has none, so the step is install, which reports why.
+// A service that cannot be resolved has none, so the step is install, which reports why.
 func (a *app) registered() bool {
 	s, err := a.svc()
 	return err == nil && s.Registered(a.e.Home, a.e.Environ)
@@ -392,8 +377,6 @@ munsu send lead "which config file wins?"`,
 			var body []byte
 			var err error
 			if lone {
-				// A lone address is the target with the text forgotten, never the text; an
-				// ambiguous bare seat is picked from its hits first.
 				to, text := as[0], ""
 				if amb == nil && !dry {
 					if _, err := task.Send(a.e, to, nil, true, steer); err != nil {
@@ -458,13 +441,10 @@ munsu send lead "which config file wins?"`,
 	return c
 }
 
-// inboxWait is how long inbox --wait blocks by default.
 const inboxWait = 10 * time.Minute
 
-// exitTimeout is the exit code of inbox --wait when nothing arrived; other errors exit 1.
 const exitTimeout = 3
 
-// exitError carries a distinct exit code through run.
 type exitError struct {
 	error
 	code int
@@ -530,8 +510,6 @@ munsu inbox --wait --timeout 5m`,
 	return c
 }
 
-// inboxView prints msgs as inbox does, under a header counting them; with tasks set, each title
-// names its message's task.
 func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 	r := a.r()
 	out := []string{r.Header("inbox", task.Count(len(msgs), "message")), ""}
@@ -822,7 +800,6 @@ func (a *app) attachCmd() *cobra.Command {
 				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT, or run munsu attach %[2]s/%[3]s from a terminal", t.Host, id, seat)
 				if seat == "lead" {
 					noTerminal = fmt.Errorf("munsu attach on %s needs a terminal; run munsu attach %s/lead from one", t.Host, id)
-					// A lead pane that is gone keeps its message below.
 					switch _, err := h.AttachCmd(at, ident); {
 					case err == nil:
 						return noTerminal
@@ -878,7 +855,6 @@ munsu watch --once`,
 	return c
 }
 
-// watchEnd is the TTY line for why a foreground munsu watch returned.
 func watchEnd(end watch.End) string {
 	if end == watch.Ran {
 		return ui.Good("watcher ran one pass")
@@ -902,8 +878,6 @@ func (a *app) pickArgs(lo, hi int) cobra.PositionalArgs {
 	}
 }
 
-// target returns as with its first argument, picking a live task, or with seats a live seat of
-// task id or of any task, when pickArgs let it be left out.
 func (a *app) target(as []string, n int, title string, seats bool, id string) ([]string, error) {
 	if len(as) == n {
 		return as, nil

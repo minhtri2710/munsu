@@ -1,7 +1,6 @@
 package task
 
-// PluginContext is a tick hook's context: the task, its project and primary, the base
-// branch, and the hand-in seat's branch when the layout has a hand-in seat.
+// PluginContext is a tick hook's context.
 func (t *Task) PluginContext(e Env) map[string]any {
 	c := map[string]any{"task": t.ID, "project": t.Project, "primary": e.Config.Projects[t.Project].Path, "base_branch": t.BaseBranch}
 	if hs := t.HandinSeat(); hs != "" {
@@ -10,8 +9,7 @@ func (t *Task) PluginContext(e Env) map[string]any {
 	return c
 }
 
-// CommandContext is a plugin command's context: PluginContext plus the round rows, an unended
-// round's outcome being open.
+// CommandContext is a plugin command's context.
 func (t *Task) CommandContext(e Env) (map[string]any, error) {
 	rs, err := t.dir.Rounds()
 	if err != nil {

@@ -34,32 +34,25 @@ type Ident struct {
 	Program string
 }
 
-// SameStart says whether id and o started at the same time: by Boot and Ticks on Linux, by Start
-// elsewhere.
 func (id Ident) SameStart(o Ident) bool {
 	return id.Boot == o.Boot && id.Ticks == o.Ticks && (id.Boot != "" || id.Start.Equal(o.Start))
 }
 
 var ErrNoProcess = errors.New("no such process")
 
-// Proc is one process table row: the process's identity, with its command name as Program,
-// and its process group.
 type Proc struct {
 	Ident
 	PGID int
 }
 
-// table is a reader of the process table.
 type table interface {
 	probe(pid int) (Ident, error)
 	procs() (map[int]Proc, error)
 	ancestry(pid int) ([]string, error)
 }
 
-// psWait bounds a ps run.
 const psWait = 10 * time.Second
 
-// sys is the process table this OS gives: /proc on Linux, ps elsewhere.
 var sys = func() table {
 	if runtime.GOOS == "linux" {
 		return procTable{"/proc", readStat}
@@ -68,19 +61,13 @@ var sys = func() table {
 }()
 
 // Probe reads pid's start and command line, the same source exec-seat records in ident before
-// it execs: /proc on Linux, ps elsewhere.
+// it execs.
 func Probe(pid int) (Ident, error) { return sys.probe(pid) }
 
-// Procs reads every process's pid, process group, start and command name, never its
-// arguments: /proc on Linux, ps elsewhere.
 func Procs() (map[int]Proc, error) { return sys.procs() }
 
-// Ancestry lists the commands of this process's ancestors, nearest first, from one read of
-// the process table.
 func Ancestry() ([]string, error) { return sys.ancestry(os.Getppid()) }
 
-// psTable reads the process table from ps. A ps that does not answer within wait is an error,
-// as a host call's is.
 type psTable struct{ wait time.Duration }
 
 // probe reads pid from ps, which reports the start time to the second. On macOS that is the
@@ -130,8 +117,6 @@ func (t psTable) ancestry(pid int) ([]string, error) {
 	return ancestry(pid, out), nil
 }
 
-// readPS runs ps with args in the C locale. A ps that does not answer within wait is an error,
-// as a host call's is.
 func readPS(wait time.Duration, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
@@ -195,8 +180,6 @@ func SameProgram(command, recorded string) bool {
 	return len(tok) > 0 && (filepath.Base(tok[0]) == name || (len(tok) > 1 && filepath.Base(tok[1]) == name))
 }
 
-// Running reads the process id records: Dead when it is gone or another process, Unknown
-// when the process table cannot be read.
 func Running(id Ident, probe func(int) (Ident, error)) State {
 	now, s := Now(id, probe)
 	if s == Alive && now.Program != id.Program {
@@ -229,8 +212,6 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	return id, Alive
 }
 
-// Replaced says, for a process id records that is still running, by pid and start time, but
-// as another program, as after an exec: "pid N now runs X, not Y". It is "" otherwise.
 func Replaced(id Ident, probe func(int) (Ident, error)) string {
 	now, s := Now(id, probe)
 	if s != Alive || now.Program == id.Program {

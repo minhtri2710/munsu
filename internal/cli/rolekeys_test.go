@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// TestConfigRoleKeyWarns: a config role model or effort that its harness has no key for is a
-// check warning, not an error, so config edit --editor still writes it (start refuses it).
 func TestConfigRoleKeyWarns(t *testing.T) {
 	r := newRig(t, false)
 	munsu := filepath.Join(r.home, ".munsu")

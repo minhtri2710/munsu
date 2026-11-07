@@ -25,7 +25,7 @@ import (
 
 type fake struct {
 	calls [][]string
-	tty   []int // indices of calls run with the terminal handed over
+	tty   []int
 	reply func(args []string) (string, error)
 }
 
@@ -57,11 +57,8 @@ const seatSock = "/h/my home,1/.munsu/tmux.sock"
 
 var start = time.Date(2026, 10, 19, 9, 0, 0, 0, time.Local)
 
-// rexSrv is the REX_SERVER the rex fakes run with.
 const rexSrv = "unix:///h/rex.sock"
 
-// owns writes host kind's record that makes place munsu's on the server the fakes use: herdr's
-// default server, or rexSrv.
 func owns(t *testing.T, kind, place string) record {
 	p := filepath.Join(t.TempDir(), kind+".yaml")
 	server := map[string]string{"rex": rexSrv}[kind]
@@ -82,7 +79,6 @@ func rexArgs(a ...string) []string {
 	return append([]string{"rex", "-S", rexSrv, "--autostart=false"}, a...)
 }
 
-// rexCall is a block call in the session s9 the rex fakes record.
 func rexCall(block, method string, args ...string) []string {
 	return rexArgs(append([]string{"block", "call", "-s", "s9", "-b", block, method}, args...)...)
 }
@@ -224,8 +220,6 @@ attention:
   needs_input: ["DIALOG?"]
 `
 
-// failed is a host call to cmd, its first two words, that exited with status after writing
-// stderr.
 func failed(cmd string, status int, stderr string) error {
 	return &callError{strings.Fields(cmd), fmt.Errorf("exit status %d", status), stderr}
 }
@@ -366,7 +360,6 @@ func TestHostStates(t *testing.T) {
 			return "", failed("herdr pane", 1, `{"error":{"code":"`+code+`","message":"pane not found"},"id":"cli:pane:process_info"}`)
 		}
 	}
-	// rexAnswer answers the block list, then the process read of the seat block b2 listed there.
 	rexAnswer := func(list, process error) func([]string) (string, error) {
 		return func(a []string) (string, error) {
 			if a[5] == "ls" {
@@ -375,7 +368,6 @@ func TestHostStates(t *testing.T) {
 			return `{"child":{"pid":1}}`, process
 		}
 	}
-	// rexBeside lists a dead block b3, then the seat's block b2 whose process read fails with err.
 	rexBeside := func(err error) func([]string) (string, error) {
 		return func(a []string) (string, error) {
 			switch {
@@ -440,7 +432,6 @@ func TestHostStates(t *testing.T) {
 	}
 }
 
-// Every call resolves the tag first, then acts on the resolved pane id.
 func TestCommands(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
 	resolveT := []string{"tmux", "-S", seatSock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
@@ -788,8 +779,6 @@ func TestCommands(t *testing.T) {
 	}
 }
 
-// TestSidebarOnlyHerdr: tmux and rex have no sidebar, and herdr writes the count only to the
-// workspace its record names on this server.
 func TestSidebarOnlyHerdr(t *testing.T) {
 	for _, r := range []struct {
 		name, kind, record string
@@ -855,9 +844,7 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// TestSpawn: the seat server reads the Human's own tmux config (no -f), and each pane sets
-// its own remain-on-exit and pipes its output to the transcript before it execs the seat; a
-// dead pane already under the tag is closed first, a live one is left alone.
+// TestSpawn: the seat server reads the Human's own tmux config (no -f).
 func TestSpawn(t *testing.T) {
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
 	kept := append([]string{"/bin/sh", "-c", `"$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" -S "$1" pipe-pane -t "$TMUX_PANE" "$2" && shift 2 && exec "$@"`,
@@ -904,9 +891,6 @@ func TestSpawn(t *testing.T) {
 	}
 }
 
-// TestTranscriptPipe runs the pane script with a stand-in tmux that fails a call not naming the
-// seat socket and whose pipe-pane feeds the command the seat's output: the quoted transcript
-// path takes it, and the seat still execs.
 func TestTranscriptPipe(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "it's a $HOME")
 	fake := filepath.Join(t.TempDir(), "tmux")
@@ -919,9 +903,6 @@ func TestTranscriptPipe(t *testing.T) {
 	}
 }
 
-// TestPaneRecordOwner: seats go only into the place, a herdr workspace or a rex session, that
-// munsu's record names for the server. One labelled munsu without that record is never used,
-// and a record that does not parse refuses.
 func TestPaneRecordOwner(t *testing.T) {
 	bin := fakeBins(t, "munsu")
 	t.Setenv("PATH", bin)
@@ -1221,8 +1202,6 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-// A host call that does not answer within callWait is a failed call naming the host, the
-// command and the bound, even when the hung host leaves a child holding its output.
 func TestCallWait(t *testing.T) {
 	for _, r := range []struct{ name, script, out, err, stderr string }{
 		{"hung host", "echo boom >&2; sleep 30", "", "herdr pane read p1 did not answer within 2s", ""},

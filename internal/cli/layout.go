@@ -34,7 +34,6 @@ func layoutName(name string) error {
 	return nil
 }
 
-// layoutWriteCmds are layout new, edit and rm, which write and remove user layouts.
 func (a *app) layoutWriteCmds() []*cobra.Command {
 	dir := func() string { return a.e.Home.Layouts() }
 	var from string
@@ -195,9 +194,7 @@ func layoutMapping(data []byte) (*yaml.Node, error) {
 	return doc.Content[0], nil
 }
 
-// layoutForm asks each role's keys, in name order, and writes the keys the Human changed into
-// the layout's YAML through store.EditYAML. disk is the user file's bytes, nil when data is the
-// built-in's.
+// disk is the user file's bytes, nil when data is the built-in's.
 func (a *app) layoutForm(name string, disk, data []byte) error {
 	again := "munsu layout edit " + name
 	l, err := layout.Parse(data)
@@ -289,8 +286,6 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 	return nil
 }
 
-// writeLayout writes data as layout name only if munsu check passes on it and the user file
-// still holds disk, then prints the next steps. again is the command that redoes the write.
 func (a *app) writeLayout(name string, disk, data []byte, again string) error {
 	path := a.layoutPath(name)
 	same, refused, err := writeIfSame(a.e.Home, path, disk, data, func() error {
@@ -308,7 +303,6 @@ func (a *app) writeLayout(name string, disk, data []byte, again string) error {
 	return nil
 }
 
-// layoutWrote prints the written layout and, once written, its task.LayoutVerifies.
 func (a *app) layoutWrote(name string, changed bool) {
 	path, steps := a.layoutPath(name), []string{}
 	if changed {

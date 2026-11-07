@@ -14,7 +14,6 @@ import (
 	"time"
 )
 
-// put writes data at name under root, making its dirs.
 func put(t *testing.T, root, name, data string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
@@ -25,8 +24,6 @@ func put(t *testing.T, root, name, data string) {
 	}
 }
 
-// TestParseProcessTable reads ps's output and a fake procfs. On Linux a start is the boot id and
-// the starttime ticks, so a stepped wall clock, which moves btime, keeps an ident.
 func TestParseProcessTable(t *testing.T) {
 	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     /usr/local/bin/node /x/bin/pi --flag\n"))
 	want := Ident{PID: 7, Start: time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), Program: "/usr/local/bin/node /x/bin/pi --flag"}
@@ -126,8 +123,6 @@ func TestProbe(t *testing.T) {
 	}
 }
 
-// Only a silent exit 1 from ps means no such process; any other failure, a ps that does not
-// answer within its bound included, reads as unknown. A whole-table read fails on each.
 func TestProbePSFailures(t *testing.T) {
 	rows := []struct {
 		name, script string
@@ -176,9 +171,6 @@ func TestProbePSFailures(t *testing.T) {
 	}
 }
 
-// TestAncestry: the walk follows ppid from the parent up, nearest first, and stops at a pid the
-// table lacks or one it has seen; ps's table and a procfs holding the same processes give the
-// same commands, and procfs gives [comm] for a process with no arguments, as ps does.
 func TestAncestry(t *testing.T) {
 	table := []byte("  1     0 /sbin/launchd\n 40     1 /Users/u/.local/bin/claude --resume x\n 41    40 /bin/zsh -c munsu start\n 50    50 loop\nbad line\n")
 	root := t.TempDir()

@@ -58,12 +58,12 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
    `hook_trust_gate`, `update_gate`, `login_required`, `mcp_gate`, `bypass_consent_gate`,
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`, `needs_input`); a marker matches only
-   in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
+   in the bottom {{.BottomLines}} lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
    only while the seat's latest hook state is `done` or `failed`, never `idle`, and `needs_input`, which matches at any time but exit: it has markers for claude's permission, MCP elicitation and idle "Resume this conversation?" dialogs and omp's approval and `cfg://` dialogs; the watcher rings no seat then.
    A marker of several lines, written with `\n`, matches when its lines show in that order, each on
-   its own line, within the bottom 12; one line alone does not.
-   The adapter's `ready:` markers match the same bottom 12 lines: the watcher rings no seat before
+   its own line, within the bottom {{.BottomLines}}; one line alone does not.
+   The adapter's `ready:` markers match the same bottom {{.BottomLines}} lines: the watcher rings no seat before
    its first hook state or ready match. Its `quiet_ignore` lists RE2 regexes tried on each screen
    line, trailing spaces trimmed; a line one matches is left out of the screen's hash, so a change in such lines alone neither restarts the `silent` wait nor saves a new screen, the one `munsu ls` shows from inside a seat, and a
    bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `gen=$MUNSU_GEN state=<s>` its harness writes to the file `$MUNSU_BUSY`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about 10s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
@@ -71,7 +71,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
-   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command. The
+   prints; `timeouts:` is {{.PluginTimeout}} by default, at most {{.HookLimit}} for a hook and {{.CommandLimit}} for a command. The
    `notice` hook runs on notices to you such as `attention` and `exit`, each kind named there, so
    a plugin like notify reaches the Human away from the terminal.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
@@ -101,12 +101,12 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
    wait by default: it blocks until the task's first message lands, then prints and acks it, and
-   exits 3 when `--timeout` (default 5m) passes first. A plugin notice does not end that wait,
+   exits 3 when `--timeout` (default {{.StartWait}}) passes first. A plugin notice does not end that wait,
    though it does end `munsu inbox --wait`: on a terminal it is printed and acked as it lands,
    otherwise acked when the wait ends and printed in its result. Run it in the foreground and
    set `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
    `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
-   whose `--timeout` defaults to 10m. A task with a parent never waits: its results land in the
+   whose `--timeout` defaults to {{.InboxWait}}. A task with a parent never waits: its results land in the
    inbox of the parent seat, and `--wait` or `--timeout` on it is refused.
    ```sh
 {{ex "munsu start"}}
@@ -126,9 +126,9 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    why it exited, as `exit` in the JSON and beside its state, and in place of that note when it
    has no capture. A task keeps the layout it resolved at start: later edits to `config.yaml`
    roles, to a layout file or to its `watch:` keys, Go durations `review_timeout` and
-   `silent_after` (default 20m), apply only to tasks started afterwards.
+   `silent_after` (default {{.SilentAfter}}), apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
-   `direct`, the default, the writers work in your own checkout and the hand-in seat commits on
+   `{{.Worktree}}`, the default, the writers work in your own checkout and the hand-in seat commits on
    the branch it has checked out, so switch to the branch the work should land on, with a clean
    tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch,
    off the project's `base`, or with none the branch the primary has checked out, so a start
@@ -145,7 +145,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    Only it shows a seat's time left before `silent`; `munsu ls`, text or JSON, has no such timer.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
-   it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
+   it exits 3 when `--timeout` (default {{.InboxWait}}) passes with nothing, so set `--timeout` below your shell tool's
    limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. While lead mail waits, the pane that ran `munsu start` is notified `munsu: unread messages for task <id>; run munsu inbox`: on herdr a herdr notification, on Rex a desktop notification, on tmux a `display-message` on the status line of the client tmux picks, not in the pane. A herdr lead also gets the doorbell line typed into its pane, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; munsu types nothing else into your pane. A lead with no pane gets neither. When you are not between steps, keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
    In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
    live child task, and its latest round has an outcome; a stopped task's record reads the same.
@@ -157,8 +157,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    A busy seat is rung once its turn ends; a claude seat may also be rung while another Stop hook keeps its turn going; `--steer` rings it mid-turn, once per message, not a root task's `lead`.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
-   prints a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom
-   (on herdr the screen alone); run inside a seat, it reads the seat's state as `unknown` and shows the screen the watcher last saved. A hand-in or verdict notice ends with the seat's screen, cut to its last 2 KiB when longer, and the cut's note names that `munsu ls`. `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
+   prints a seat's capture: up to {{.ScreenLines}} lines of scrollback with the visible screen at the bottom
+   (on herdr the screen alone); run inside a seat, it reads the seat's state as `unknown` and shows the screen the watcher last saved. A hand-in or verdict notice ends with the seat's screen, cut to its last {{.TailKiB}} KiB when longer, and the cut's note names that `munsu ls`. `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
    resuming a dead seat, drops the seat's saved capture, so read the seat first if you need what
    it showed; on tmux its `--transcript` keeps that run's output. On
    tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
@@ -380,7 +380,7 @@ with `--layout mine`.
 
 A plugin command bridges munsu to an outside tool, such as a forge or CI. A plugin's manifest
 lists its commands under `commands:`, and `munsu plugin list` names them; `timeouts:` sets one
-per command, 30s by default and at most 10m. You run one as `munsu <name> <id> [args]` on a live
+per command, {{.PluginTimeout}} by default and at most {{.CommandLimit}}. You run one as `munsu <name> <id> [args]` on a live
 task; a seat cannot, and asks the seat it reports to. munsu runs
 `<exec> command <name> <args>` with no shell, in the plugin's own dir, and writes one JSON
 object to its stdin: `v`, `command`, `event`, `config`, `git_argv`, and `context` with the

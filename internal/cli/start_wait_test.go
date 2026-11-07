@@ -23,13 +23,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// pcSeat is the live reader seat of pc1.
 const pcSeat = "scout-1.r1"
 
-// waiters adds sc1, a scout whose round passed, pc1, the same scout as a child of boss/captain
-// with one live reader seat, and so1, a solo task whose only seat is retired, so that a resume
-// spawns nothing. A resume of pc1 asks the host whether that reader lives, which is how a test
-// sees it ran. Each lead inbox holds one message: sc1 and pc1 the council notice, so1 a plain one.
+// A resume of pc1 asks the host whether that reader lives, which is how a test sees it ran.
 func (r *rig) waiters(t *testing.T) {
 	t.Helper()
 	r.fixture(t)
@@ -97,7 +93,6 @@ func (r *rig) unborn(t *testing.T) {
 	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "sc1"), round(1, strings.Repeat("a", 40)))
 }
 
-// probe is the name of the start hook notice pluginNotice puts in sc1's lead inbox.
 const probe = "probe_sc1_u-sc1_0123456789ab"
 
 // pluginNotice puts a start hook's plugin notice in sc1's lead inbox. With held set, the council
@@ -149,11 +144,6 @@ func (r *rig) acked(id, name string) bool {
 	return err == nil
 }
 
-// TestStartWait: a lead start of a council layout waits on that task's lead box and prints
-// and acks what ends the wait; a plugin notice ends nothing, and off a TTY it is acked only
-// when the wait ends, in its result; another layout does not wait unless --wait; --wait=false opts
-// out; a timeout exits 3 with the start result still on stdout; the notice of a PASS or STALLED
-// round drops next, a FAIL's keeps it.
 func TestStartWait(t *testing.T) {
 	for _, tc := range []struct {
 		name, id string
@@ -263,10 +253,6 @@ func TestStartWait(t *testing.T) {
 	}
 }
 
-// TestStartWaitText: text mode prints the start line before the panels and a plugin notice's
-// panel as it lands, then says the council concluded when the notice was read, names the step
-// after a PASS or STALLED round notice, else keeps the next step, a timeout included. A parented
-// task names where its result goes and waits on nothing.
 func TestStartWaitText(t *testing.T) {
 	for _, tc := range []struct {
 		name, id string
@@ -381,8 +367,6 @@ func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	}
 }
 
-// TestInboxShowsWhatItAcked: a message that cannot be read ends the batch with an error, but the
-// council notice read before it was acked, so the command still prints it and exits 1.
 func TestInboxShowsWhatItAcked(t *testing.T) {
 	for _, args := range [][]string{{"start", "sc1"}, {"inbox", "sc1"}} {
 		t.Run(args[0], func(t *testing.T) {
@@ -406,8 +390,6 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 	}
 }
 
-// TestStartWaitRefusals: each refusal comes before anything is written or resumed, a council
-// whose notice was read left unretired, and its nearest valid case goes through.
 func TestStartWaitRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string

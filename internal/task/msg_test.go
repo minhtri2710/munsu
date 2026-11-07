@@ -19,7 +19,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// endRound gives t1's open round an outcome, so its readers belong to an ended round.
 func endRound(f *fixture, tk *Task) {
 	r, ok := tk.CurrentRound()
 	if !ok {
@@ -30,8 +29,6 @@ func endRound(f *fixture, tk *Task) {
 	}
 }
 
-// dynamic records soldier-2 as a spawned dynamic seat of task id, retired or live, with a free
-// slot in max_seats.
 func dynamic(id string, retired bool) func(*fixture, *Task) {
 	return func(f *fixture, _ *Task) {
 		tk, err := Load(f.e, id)
@@ -64,15 +61,12 @@ func toDone(f *fixture, id string) {
 	}
 }
 
-// stopT3 leaves a stopped task t3.
 func stopT3(f *fixture, _ *Task) {
 	f.mustStart("t3")
 	toDone(f, "t3")
 }
 
-// TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
-// child of t1/soldier-1, so soldier-1 is its lead. Only a send into the sender's own inbox warns,
-// and only the lead's send to a dead seat carries a note.
+// TestSendRoutes: t2 is a child of t1/soldier-1, so soldier-1 is its lead.
 func TestSendRoutes(t *testing.T) {
 	t.Parallel()
 	warns := map[string]string{"lead to its own lead": "you lead task t1, so t1/lead is your own inbox: the message comes back to you"}
@@ -83,7 +77,6 @@ func TestSendRoutes(t *testing.T) {
 	steers := map[string]bool{"reader steers lead": true, "reader steers a herdr lead": true, "reader steers a lead with no pane": true, "lead steers a seat": true, "child's seat steers its lead": true}
 	// stops are the rows whose task stops between send's checks and its outbox, so a dry run passes.
 	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true, "parent stopped between Load and the outbox mkdir": true}
-	// lead sets t1's host and lead pane.
 	lead := func(host string, a pane.Addr) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
 			tk.Host, tk.Lead = host, a
@@ -266,7 +259,6 @@ func TestInbox(t *testing.T) {
 	_, err = Inbox(f.e, "t9", false)
 	want(t, err, "no task t9")
 
-	// A seat reads its own inbox and acks into its rw/ack.
 	e := f.e
 	e.Task, e.Seat = "t1", "soldier-1"
 	os.WriteFile(filepath.Join(tk.SeatDir("soldier-1").Inbox(), "m2"), []byte("from: munsu\nto: t1/soldier-1\n\nnotice"), 0o600)
@@ -299,10 +291,6 @@ func TestInbox(t *testing.T) {
 	}
 }
 
-// TestInboxPreview: the preview drops the newlines that end a body, so no blank line sits before
-// the whole-text line, while the stored message keeps them and an inner blank line stays. A seat's
-// or the lead's body is cut at a Preview and a munsu notice's at NoticeCap, from a rune start,
-// and a cut, or a header that runs past the read, says so before the whole text.
 func TestInboxPreview(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("n", 3*Preview)
@@ -339,8 +327,6 @@ func TestInboxPreview(t *testing.T) {
 	}
 }
 
-// TestInboxRefusesNonRegular is the refusal pair: an inbox entry that is a link is refused, a
-// regular file is read.
 func TestInboxRefusesNonRegular(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -402,8 +388,6 @@ func TestResolve(t *testing.T) {
 	}
 }
 
-// TestWaitInbox: the wait returns at once on an unacked message, returns when one lands, counts
-// no acked message, and ends on timeout or when the task goes.
 func TestWaitInbox(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -596,10 +580,6 @@ func TestInboxClaim(t *testing.T) {
 	}
 }
 
-// TestInboxStoppedTask: a lead read of an id with no live task but a tasks/.done record says the
-// task stopped, with its why, and where its lead mail is, and a review or restart says it is
-// stopped and how to read its record; an id with no record keeps the no-task text. A wait says
-// the same as a read, and a seat's own read is unchanged.
 func TestInboxStoppedTask(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -717,7 +697,6 @@ func TestWaitInboxReplaced(t *testing.T) {
 	}
 }
 
-// TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -725,8 +704,6 @@ func TestWaitInboxNoTasks(t *testing.T) {
 	want(t, err, "stopped waiting: no live task to wait on")
 }
 
-// leadInbox is a task t2 in a temp home, and its lead's inbox with each of files written into
-// it as a message munsu sent with that body.
 func leadInbox(t *testing.T, files ...string) (*Task, string) {
 	tk := &Task{ID: "t2", place: placeOf(store.Home{Root: t.TempDir()}, "t2")}
 	in := tk.SeatDir(taskdir.Lead).Inbox()
@@ -774,8 +751,6 @@ func TestNotices(t *testing.T) {
 	}
 }
 
-// TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does,
-// and neither an acked notice nor a seat's message.
 func TestNoticesSendOrder(t *testing.T) {
 	const m = "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 	tk, in := leadInbox(t, "exit_t2_a_1", "sent second\n", "exit_t2_b_1", "sent first\n", "exit_t2_c_1", "acked\n", m, "mail\n")

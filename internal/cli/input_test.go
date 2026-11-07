@@ -14,8 +14,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/watch"
 )
 
-// capStream is an endless stream of text that fails the test once it is read past the send cap
-// and one byte.
 type capStream struct {
 	t *testing.T
 	n int
@@ -33,8 +31,6 @@ func (c *capStream) Read(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// TestSendStdin holds one blocking row and its nearest valid row for the cap on stdin: an
-// endless stream is refused after the cap and one byte, never read whole.
 func TestSendStdin(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -56,8 +52,6 @@ func TestSendStdin(t *testing.T) {
 	}
 }
 
-// TestWatchInSeat holds one blocking row and its nearest valid row for munsu watch in a seat:
-// the seat's call writes nothing, not even the watcher's probe, lock or pid file.
 func TestWatchInSeat(t *testing.T) {
 	const refusal = "munsu watch runs outside a seat; the home's watcher service runs it; ask the lead"
 	for _, tc := range []struct {
@@ -87,8 +81,6 @@ func TestWatchInSeat(t *testing.T) {
 	}
 }
 
-// TestWatchHeld: a lead's watch --once beside a watcher that holds watch.lock runs no pass,
-// says so, names the holder's pid when watch.pid has one, and leaves watch.pid as it was.
 func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct{ name, pid string }{
 		{"no watch.pid", ""},
@@ -119,8 +111,6 @@ func TestWatchHeld(t *testing.T) {
 	}
 }
 
-// TestWatchEnd: a foreground munsu watch on a TTY says why the watcher returned: it ran its one
-// pass, or a signal stopped it.
 func TestWatchEnd(t *testing.T) {
 	for _, tc := range []struct {
 		end       watch.End
@@ -135,7 +125,6 @@ func TestWatchEnd(t *testing.T) {
 	}
 }
 
-// holdWatchLock holds root's watch.lock, as a running watcher does, until the test ends.
 func holdWatchLock(t *testing.T, root string) {
 	t.Helper()
 	if err := os.MkdirAll(root, 0o700); err != nil {

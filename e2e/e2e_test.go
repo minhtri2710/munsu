@@ -1,5 +1,3 @@
-// Package e2e drives the built munsu binary on a real pane host: a fake harness,
-// a scratch repo with a local bare remote, and a private pane server for each test.
 package e2e
 
 import (
@@ -101,7 +99,6 @@ func run(m *testing.M) (int, error) {
 	return code, err
 }
 
-// newRun makes a run dir under /tmp owned by this process.
 func newRun() (string, error) {
 	dir, err := os.MkdirTemp("/tmp", runPrefix)
 	if err != nil {
@@ -149,7 +146,6 @@ func suite(m *testing.M) (int, error) {
 	return m.Run(), nil
 }
 
-// identFormat marks the one ident record the e2e writes: owner, server.
 const identFormat = "munsu-e2e-ident/1"
 
 type identRecord struct {
@@ -157,7 +153,6 @@ type identRecord struct {
 	proc.Ident `yaml:",inline"`
 }
 
-// record writes pid's identity to path; readIdent is its one parser.
 func record(path string, pid int) error {
 	id, err := probe(pid)
 	if err != nil {
@@ -193,8 +188,6 @@ func state(id proc.Ident) proc.State {
 	return st
 }
 
-// proof is state, with the process table's read error when that read failed, so the process
-// stays unproven.
 func proof(id proc.Ident) (proc.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
 		return proc.Unknown, nil
@@ -213,8 +206,6 @@ func proof(id proc.Ident) (proc.State, error) {
 	return proc.Unknown, nil
 }
 
-// owned proves from root's owner record that root is this run's to end: the owner is this test
-// process, or is gone.
 func owned(root string) error {
 	owner, err := readIdent(filepath.Join(root, "owner"))
 	if err != nil {
@@ -332,7 +323,6 @@ var kill = syscall.Kill
 // probe reads a process for end; a test swaps it to fail a read.
 var probe = proc.Probe
 
-// liveProc is a recorded process proven alive, and whether it then led its own process group.
 type liveProc struct {
 	proc.Ident
 	leads bool
@@ -396,14 +386,11 @@ func groups() (map[int]int, error) {
 	return m, nil
 }
 
-// grouped says whether process group pgid still holds a process. A failed read counts as held.
 func grouped(pgid int) bool {
 	groups, err := groups()
 	return err != nil || slices.Contains(slices.Collect(maps.Values(groups)), pgid)
 }
 
-// recorded reads every process identity root records: the pane server, the watcher and the
-// seats.
 func recorded(root string) []proc.Ident {
 	var ids []proc.Ident
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
@@ -456,13 +443,11 @@ func endTmux(root string) error {
 
 func leadSession(root string) string { return "munsu-e2e-" + filepath.Base(root) }
 
-// munsuOf is the munsu home under HOME home.
 func munsuOf(home string) store.Home {
 	h, _ := store.Open([]string{"HOME=" + home})
 	return h
 }
 
-// hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
 	t.Parallel()
 	for _, h := range []string{"herdr", "tmux"} {
@@ -474,8 +459,6 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 	}
 }
 
-// present skips the test as UNVERIFIED when host h cannot run, and fails it instead when h
-// is claimed (see verdict).
 func present(t *testing.T, h string) {
 	_, err := exec.LookPath(h)
 	why, fail := verdict(h, err == nil, os.Getenv("E2E_HOSTS"), herdrEnv)
@@ -487,8 +470,6 @@ func present(t *testing.T, h string) {
 	}
 }
 
-// verdict says why host h cannot run, or "" when it can, and whether that is a failure: h is
-// claimed when hosts (E2E_HOSTS) names it, or for herdr when HERDR_ENV is 1.
 func verdict(h string, onPath bool, hosts, herdrEnv string) (why string, fail bool) {
 	switch {
 	case !onPath:
@@ -505,8 +486,6 @@ type rig struct {
 	env                    []string
 }
 
-// newRig makes a rig on host whose munsu home has the fake harness verified and project app
-// on a one-commit repo with a bare remote.
 func newRig(t *testing.T, host string) *rig {
 	r := hostRig(t, host)
 	r.write(r.path("h/.gitconfig"), "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
@@ -536,8 +515,7 @@ projects:
 
 // watch runs the built munsu watch in the foreground, as the home's service manager does: again
 // 100ms after each exit, stopped by SIGTERM and killed 60s later. Its cleanup, registered after
-// hostRig's end, runs first, so end sweeps a home no watcher comes back to. It returns once the
-// watcher is ready.
+// hostRig's end, runs first, so end sweeps a home no watcher comes back to.
 func (r *rig) watch() {
 	ctx, cancel := context.WithCancel(context.Background())
 	stopped := make(chan struct{})
@@ -564,7 +542,6 @@ func (r *rig) watch() {
 	r.ready(0)
 }
 
-// ready waits for a ready watcher whose pid is not old.
 func (r *rig) ready(old int) {
 	r.t.Helper()
 	r.waitFor("a ready watcher", 30*time.Second, func() bool {
@@ -577,7 +554,6 @@ func (r *rig) ready(old int) {
 	})
 }
 
-// hostRig makes a root holding the binaries and a private server of host with a lead pane.
 func hostRig(t *testing.T, host string) *rig {
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
@@ -617,7 +593,6 @@ func hostRig(t *testing.T, host string) *rig {
 	return r
 }
 
-// tmuxLead starts a lead pane on a private tmux server, in a session named after the root.
 // TMUX_TMPDIR keeps a tmux call that names no socket in the root too.
 func (r *rig) tmuxLead() {
 	if err := os.MkdirAll(r.path("tmux"), 0o700); err != nil {
@@ -632,7 +607,6 @@ func (r *rig) tmuxLead() {
 	r.env = append(r.env, "TMUX="+sock+","+f[1]+","+strings.TrimPrefix(f[2], "$"), "TMUX_PANE="+f[0])
 }
 
-// seats runs the rig's tmux on munsu's seat server.
 func (r *rig) seats(args ...string) string {
 	r.t.Helper()
 	return r.tmux(append([]string{"-S", munsuOf(r.home).TmuxSock()}, args...)...)
@@ -649,8 +623,8 @@ func (r *rig) tmux(args ...string) string {
 	return string(out)
 }
 
-// server starts a private herdr server and a lead pane in it. Every herdr call names this
-// server's socket, and it must start with no workspace, so no call reaches another server.
+// Every herdr call names this server's socket, and it must start with no workspace, so no call
+// reaches another server.
 func (r *rig) server() {
 	ws := r.serve()
 	if len(ws) != 0 {
@@ -665,8 +639,6 @@ func (r *rig) server() {
 	r.env = append(r.env, "HERDR_PANE_ID="+lead.RootPane.PaneID)
 }
 
-// serve runs the rig's herdr server, recorded in the root so end kills it, and returns the
-// workspaces it answers with.
 func (r *rig) serve() []json.RawMessage {
 	c := exec.Command(r.path("bin", "herdr"), "server")
 	c.Env, c.Dir = r.env, r.home
@@ -691,7 +663,6 @@ func (r *rig) herdr(v any, args ...string) {
 	}
 }
 
-// call runs the rig's herdr and decodes its result into v.
 func (r *rig) call(v any, args ...string) error {
 	c := exec.Command(r.path("bin", "herdr"), args...)
 	c.Env = r.env
@@ -709,7 +680,6 @@ func (r *rig) call(v any, args ...string) error {
 	return nil
 }
 
-// paneOf returns the pane labelled tag, or "".
 func (r *rig) paneOf(tag string) string {
 	r.t.Helper()
 	if r.host == "tmux" {
@@ -738,7 +708,6 @@ func (r *rig) paneOf(tag string) string {
 	return ""
 }
 
-// closePane closes the pane labelled tag and waits until it is gone.
 func (r *rig) closePane(tag string) {
 	r.t.Helper()
 	p := r.paneOf(tag)
@@ -776,7 +745,6 @@ func (r *rig) git(dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// munsu runs the built binary as the lead, from the repo.
 func (r *rig) munsu(args ...string) (string, error) {
 	c := exec.Command(r.path("bin", "munsu"), append(args, "--json")...)
 	c.Env, c.Dir = r.env, r.repo
@@ -823,7 +791,6 @@ func (r *rig) task(id string) (task, bool) {
 	return ls.Tasks[i], true
 }
 
-// outcome is round n's outcome, or "" while it is open or missing.
 func (r *rig) outcome(id string, n int) (string, string) {
 	t, _ := r.task(id)
 	for _, rd := range t.Rounds {
@@ -834,11 +801,9 @@ func (r *rig) outcome(id string, n int) (string, string) {
 	return "", ""
 }
 
-// taskDir is task id's dir, and seatDir seat's in it.
 func (r *rig) taskDir(id string) taskdir.Dir           { return taskdir.Dir(munsuOf(r.home).Tasks(id)) }
 func (r *rig) seatDir(id, seat string) taskdir.SeatDir { return r.taskDir(id).Seat(seat) }
 
-// fake is a seat's fake-harness dir: its log, step output and state.
 func (r *rig) fake(id, seat string, elem ...string) string {
 	return filepath.Join(append([]string{r.seatDir(id, seat).Cfg()}, elem...)...)
 }
@@ -852,7 +817,6 @@ func (r *rig) waitFor(what string, d time.Duration, ok func() bool) {
 	}
 }
 
-// evidence is what a failure needs: the ls snapshot, the watcher log and every seat's fake log.
 func (r *rig) evidence() string {
 	var b strings.Builder
 	ls, err := r.munsu("ls")

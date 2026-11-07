@@ -29,8 +29,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// Deps are the cli's code paths: Snapshot is ls, with notices each lead's unacked notice lines
-// too, Run runs one munsu command with in as its stdin, under Runner's plugin runs.
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
@@ -44,9 +42,9 @@ const every = time.Second
 type model struct {
 	d               Deps
 	snap            snapshot.Snapshot
-	screen          []string // the selected seat's screen
+	screen          []string
 	events, notices []string
-	sel             string // the selected row: a seat as <id>/<seat>, a done task as <id>
+	sel             string
 	to              string // the send form's target, fixed when it opens
 	showEv, showNo  bool
 	flip            bool // ? swaps the footer between the short and the full key help
@@ -74,7 +72,6 @@ type fetched struct {
 	err             error
 }
 
-// screened is a seat's screen, read when the selection changes.
 type screened struct {
 	sel    string
 	screen []string
@@ -84,7 +81,6 @@ type tick struct{}
 
 type ran struct{ note string }
 
-// Run shows the dashboard until q.
 func Run(d Deps) error {
 	// Dark until the terminal answers Init's request: a query of ui's own would race the
 	// program's input reader.
@@ -128,8 +124,6 @@ func newModel(d Deps) *model {
 
 func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgroundColor) }
 
-// fetch reads the ls snapshot, the selected seat's screen, the watcher's log tail and the
-// leads' unacked notices.
 func (m *model) fetch() tea.Cmd {
 	sel := m.sel
 	return func() tea.Msg {
@@ -142,8 +136,6 @@ func (m *model) fetch() tea.Cmd {
 	}
 }
 
-// read is a seat's capture, through the ls snapshot of that seat, then as ls says them why it
-// has none and a dead seat's step.
 func (m *model) read(sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
 	if seat == "" {
@@ -167,7 +159,6 @@ func (m *model) read(sel string) []string {
 	return lines
 }
 
-// tail is the last lines of a log, read from its end.
 func tail(path string, n int64) []string {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -186,7 +177,6 @@ func tail(path string, n int64) []string {
 	return lines
 }
 
-// notices lists each lead's unacked notice lines, each after its task's id.
 func notices(s snapshot.Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
@@ -205,7 +195,6 @@ func (execFn) SetStdin(io.Reader)  {}
 func (execFn) SetStdout(io.Writer) {}
 func (execFn) SetStderr(io.Writer) {}
 
-// do runs a munsu command with in as its stdin and reports its result in the footer.
 func (m *model) do(ok, in string, args ...string) tea.Cmd {
 	return func() tea.Msg {
 		if err := m.d.Run(in, args...); err != nil {
@@ -276,7 +265,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// ask opens a confirm that runs then on yes; anything else, esc included, drops it.
 func (m *model) ask(title string, then tea.Cmd) tea.Cmd {
 	km := huh.NewDefaultKeyMap()
 	km.Quit = key.NewBinding(key.WithKeys("esc", "ctrl+c"))
@@ -407,7 +395,6 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// seat is the seat sel names in the snapshot.
 func (m *model) seat(sel string) snapshot.Seat {
 	id, seat, _ := strings.Cut(sel, "/")
 	for _, t := range m.snap.Tasks {
@@ -418,9 +405,7 @@ func (m *model) seat(sel string) snapshot.Seat {
 	return snapshot.Seat{}
 }
 
-// shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
-// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. A done task
-// draws no seats, so only its id is matched. Ids and seat names are lowercase.
+// Ids and seat names are lowercase.
 func (m *model) shown() snapshot.Snapshot {
 	q := strings.ToLower(m.find.Value())
 	if q == "" {
@@ -443,15 +428,10 @@ func (m *model) shown() snapshot.Snapshot {
 	return s
 }
 
-// seatsOf lists every selectable row, a seat as <id>/<seat> and a done task as <id>, in the
-// order the list draws them.
 func seatsOf(s snapshot.Snapshot) []string {
 	return snapshot.Grow(nil, s, 0, folded{}).Rows
 }
 
-// survivor is the row the selection moves to when sel leaves the list: a seat whose task folded
-// into its done row selects that row, a done row that unfolds selects the task's first seat,
-// anything else the first row.
 func survivor(rows []string, sel string) string {
 	id, _, isSeat := strings.Cut(sel, "/")
 	switch {
@@ -469,7 +449,6 @@ func survivor(rows []string, sel string) string {
 	return rows[0]
 }
 
-// move changes the selection among the shown seats.
 func (m *model) move(d int) tea.Cmd {
 	seats := seatsOf(m.shown())
 	i := slices.Index(seats, m.sel)
@@ -479,7 +458,6 @@ func (m *model) move(d int) tea.Cmd {
 	return m.pick(seats[min(max(i+d, 0), len(seats)-1)])
 }
 
-// reselect moves the selection to the first shown seat when the filter hides it.
 func (m *model) reselect() tea.Cmd {
 	seats := seatsOf(m.shown())
 	if slices.Contains(seats, m.sel) {
@@ -492,7 +470,6 @@ func (m *model) reselect() tea.Cmd {
 	return m.pick(seats[0])
 }
 
-// pick selects a seat and reads its screen at once.
 func (m *model) pick(sel string) tea.Cmd {
 	if sel == m.sel {
 		return nil
@@ -502,7 +479,6 @@ func (m *model) pick(sel string) tea.Cmd {
 	return func() tea.Msg { return screened{sel, m.read(sel)} }
 }
 
-// click selects the seat on the clicked row of the seat list.
 func (m *model) click(x, y int) tea.Cmd {
 	bx, by, bw, bh := m.box[0], m.box[1], m.box[2], m.box[3]
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
@@ -521,7 +497,6 @@ func busy(s snapshot.Snapshot) bool {
 	})
 }
 
-// spinIf starts the spinner when a seat is busy; it stops on its own once none is.
 func (m *model) spinIf() tea.Cmd {
 	if m.spinning || !busy(m.snap) {
 		return nil
@@ -530,8 +505,6 @@ func (m *model) spinIf() tea.Cmd {
 	return m.spin.Tick
 }
 
-// clocks sets each live seat's silent timer and each open round's timer from the snapshot.
-// They do not tick: each fetch sets them anew.
 func (m *model) clocks() {
 	m.timers = map[string]timer.Model{}
 	for _, t := range m.snap.Tasks {

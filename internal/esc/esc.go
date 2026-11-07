@@ -1,4 +1,3 @@
-// Package esc strips terminal control bytes from text.
 package esc
 
 import (
@@ -6,8 +5,6 @@ import (
 	"unicode/utf8"
 )
 
-// Strip drops C0 controls but newline and tab, C1 controls, invalid UTF-8 bytes and every ESC
-// sequence, SGR included.
 func Strip(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -24,7 +21,6 @@ func Strip(s string) string {
 	return b.String()
 }
 
-// OneLine is s stripped, with each run of spaces, tabs and newlines one space.
 func OneLine(s string) string { return strings.Join(strings.Fields(Strip(s)), " ") }
 
 func escLen(s string) int {

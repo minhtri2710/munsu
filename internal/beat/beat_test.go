@@ -11,9 +11,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// TestWatcherState: ls, doctor and the start gate read the watcher from watch.beat by process
-// identity, the lock it holds, its first pass and the age of its beat, taking no lock; a beat
-// that names no executable is unreadable.
 func TestWatcherState(t *testing.T) {
 	t.Parallel()
 	id := proc.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}

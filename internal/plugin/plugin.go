@@ -32,7 +32,6 @@ import (
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
 
-// IsBuiltin reports whether name is a built-in plugin.
 func IsBuiltin(name string) bool {
 	_, ok := builtins[name]
 	return ok
@@ -43,7 +42,6 @@ var builtins = map[string]struct {
 	main     func(h hook.Hook, in io.Reader, out io.Writer) error
 }{"notify": {notify.Manifest, notify.Main}}
 
-// maxManifest caps a plugin.yaml.
 const maxManifest = 64 << 10
 
 // Manifest is a plugin.yaml. Its Go type name shows in check's decode error.
@@ -56,7 +54,7 @@ type Manifest struct {
 	Config    map[string]string
 	Platforms []string
 	Timeouts  map[string]time.Duration
-	dir, exec string // the resolved plugin dir and exec
+	dir, exec string
 	sum       string
 	argv      []string // plugin-run <name> for a built-in, which carries no pin
 }
@@ -65,34 +63,30 @@ type Host struct {
 	h    store.Home
 	c    *config.Config
 	path string
-	// environ is the env munsu started with, which a hook's env comes from.
+
 	environ []string
-	// self is the munsu binary, which runs a built-in as munsu plugin-run <name>.
+
 	self  func() (string, error)
 	mu    sync.Mutex
 	cache map[[5]int64]string
-	// r is how its runs meet signals.
+
 	r *Runner
 }
 
-// Open is the plugin host of h and c, whose runs meet signals through r.
 func Open(h store.Home, c *config.Config, environ []string, r *Runner) *Host {
 	path, _ := store.LookupEnv(environ, "PATH")
 	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[[5]int64]string{}, r: r}
 }
 
-// List is the plugins of h as c names them, for a caller that runs no hook.
+// List is for a caller that runs no hook.
 func List(h store.Home, c *config.Config) []Status {
 	return (&Host{h: h, c: c, self: os.Executable, cache: map[[5]int64]string{}}).List()
 }
 
-// Unreadable is the error of plugin name's plugin.yaml in h when it does not read or decode,
-// as check reports it.
 func Unreadable(h store.Home, name string) error {
 	return store.ReadYAML(h.Plugins(name, "plugin.yaml"), maxManifest, &Manifest{})
 }
 
-// ErrNotInstalled matches the error for a plugin with no plugin.yaml.
 var ErrNotInstalled = errors.New("plugin not installed")
 
 type notInstalled struct{ name, dir string }
@@ -103,20 +97,17 @@ func (e notInstalled) Error() string {
 
 func (notInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
-// ErrBroken matches the error for a plugin whose manifest or exec is at fault.
 var ErrBroken = errors.New("plugin broken")
 
 type broken struct{ error }
 
 func (broken) Is(target error) bool { return target == ErrBroken }
 
-// stepped is an enable refusal whose message already ends in its next step.
 type stepped struct{ error }
 
 func (stepped) Is(target error) bool { return target == store.ErrNextStep }
 
-// load parses the manifest and resolves exec inside the plugin dir. On an exec error it
-// still returns the manifest, so callers know its hooks.
+// On an exec error load still returns the manifest, so callers know its hooks.
 func (p *Host) load(name string) (*Manifest, error) {
 	if !asset.Plain(name) {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
@@ -161,7 +152,6 @@ func (p *Host) load(name string) (*Manifest, error) {
 	return m, nil
 }
 
-// reason drops the op and path of a PathError, which the caller's message names.
 func reason(err error) error {
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
@@ -175,7 +165,6 @@ func sum(data []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// execSum hashes the exec, cached by dev, inode, size, mtime and ctime.
 func (p *Host) execSum(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -203,7 +192,6 @@ func (p *Host) execSum(path string) (string, error) {
 	return s, nil
 }
 
-// check returns the manifest, for an integrity failure its cause, and the pin it judged.
 func (p *Host) check(name string) (*Manifest, string, config.Pin) {
 	m, err := p.load(name)
 	p.mu.Lock()
@@ -243,15 +231,12 @@ func (p *Host) check(name string) (*Manifest, string, config.Pin) {
 
 var errPinChanged = errors.New("the pin changed")
 
-// The integrity causes that a fresh pin from Enable clears.
 var (
 	errNoPin       = errors.New("no pin")
 	errManifestPin = errors.New("manifest does not match its pin")
 	errExecPin     = errors.New("exec does not match its pin")
 )
 
-// Unfixed is the quarantine cause recorded for plugin name that Enable does not clear by
-// itself, such as a hook's malformed output; it is empty when the cause is a pin mismatch.
 func (p *Host) Unfixed(name string) string {
 	p.mu.Lock()
 	q := p.c.Plugins.Pins[name].Quarantine
@@ -292,9 +277,6 @@ func (p *Host) quarantine(name, cause string, judged config.Pin) error {
 	return nil
 }
 
-// Enable checks the manifest and the enable refusals, then records the plugin and a
-// fresh pin, which clears any quarantine; a built-in records no pin. core are munsu's own
-// command names, which no plugin command takes.
 func (p *Host) Enable(name, project string, core []string) error {
 	if err := p.c.HasProject(project); err != nil {
 		return err
@@ -358,7 +340,6 @@ func (p *Host) Disable(name, project string) error {
 	return p.record(project, func(c *config.Config) { toggle(c, name, project, del, add) })
 }
 
-// record applies change to config.yaml as it is now and, once written, to p.c.
 func (p *Host) record(project string, change func(*config.Config)) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -396,9 +377,6 @@ func del(l []string, s string) []string {
 	return slices.DeleteFunc(l, func(e string) bool { return e == s })
 }
 
-// Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
-// else installed, or broken with its Cause, for a built-in or a dir under plugins/ that it does
-// not. Source is built-in or user. Commands are what its manifest declares, trusted or not.
 type Status struct {
 	Name     string   `json:"name"`
 	Source   string   `json:"source"`
@@ -408,7 +386,6 @@ type Status struct {
 	Commands []string `json:"commands,omitempty"`
 }
 
-// State is a plugin's state, as List gives it.
 type State string
 
 const (
@@ -470,8 +447,6 @@ func source(name string) string {
 	return "user"
 }
 
-// Active is the global list, then the project's, each plugin once at its first position,
-// without the project's disabled plugins.
 func (p *Host) Active(project string) []string {
 	pc := p.c.Projects[project]
 	var out []string
@@ -483,7 +458,6 @@ func (p *Host) Active(project string) []string {
 	return out
 }
 
-// Call is one hook or, through Command, one plugin command. Event is its Hook's Event.
 type Call struct {
 	Hook           hook.Hook
 	Event, Project string
@@ -513,14 +487,12 @@ type Output struct {
 	worktree.Tree
 }
 
-// Result is one plugin's output after its hook's error rule (see invoke).
 type Result struct {
 	Plugin string
 	Output
 	Failed error
 }
 
-// Run calls c.Hook on each declaring plugin in order; a Retry hook stops at the first non-ok.
 func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	var out []Result
 	for _, name := range plugins {
@@ -537,8 +509,6 @@ func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	return out
 }
 
-// RunBuiltin is munsu plugin-run <name>: the built-in plugin, given its protocol args, hook <h>
-// for a hook its manifest declares.
 func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 	b, ok := builtins[name]
 	if !ok {
@@ -583,9 +553,6 @@ func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	return Result{}, errors.New(strings.Join(miss, "; "))
 }
 
-// Declares reports whether a plugin that config.yaml enables, globally or for any project,
-// declares command, trusted or not; when none does, unreadable is the error of each such plugin
-// whose manifest does not load.
 func (p *Host) Declares(command string) (declared bool, unreadable []string) {
 	names := slices.Clone(p.c.Plugins.Enabled)
 	for _, project := range slices.Sorted(maps.Keys(p.c.Projects)) {
@@ -734,7 +701,6 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Outp
 // Runner is how one munsu process's plugin runs meet its signals. Make it before any
 // signal.Notify, which clears what signal.Ignored reports.
 type Runner struct {
-	// caller is set when the caller takes Signals itself and ends the ctx it passes on each run.
 	caller bool
 	// sigint and sighup are whether munsu inherited them ignored.
 	sigint, sighup bool
@@ -744,7 +710,6 @@ type Runner struct {
 	endOnce sync.Once
 }
 
-// NewRunner is the runner of a process whose plugin runs take its signals: see exec.
 func NewRunner() *Runner {
 	return &Runner{sigint: signal.Ignored(os.Interrupt), sighup: signal.Ignored(syscall.SIGHUP), ending: make(chan struct{})}
 }
@@ -776,15 +741,12 @@ func (r *Runner) End() {
 	})
 }
 
-// A plugin run's timeout is its manifest's, else DefaultTimeout, and at most HookLimit for a
-// hook and CommandLimit for a command.
 const (
 	DefaultTimeout = 30 * time.Second
 	HookLimit      = time.Minute
 	CommandLimit   = 10 * time.Minute
 )
 
-// StatusCap is the most bytes of a tick's status, one line.
 const StatusCap = 200
 
 func timeout(m *Manifest, name string, command bool) time.Duration {
@@ -809,7 +771,6 @@ func (p *Host) env() []string {
 	return env
 }
 
-// maxOutput caps a plugin's stdout; a longer one is a contract violation.
 const maxOutput = 1 << 20
 
 // capped keeps the first max+1 bytes written to it, enough to tell an output over max.
@@ -893,8 +854,6 @@ func frame(plugin, text string) string {
 	return framePrefix + plugin + frameNotice + frameSuffix + "\n" + text
 }
 
-// Failure frames text, the failure of plugin name's hook h, as data: stripped, on one line, and
-// cut by Ends to its first 150 and last 250 runes.
 func Failure(name string, h hook.Hook, text string) string {
 	frame := name + " " + h.String() + " error"
 	return framePrefix + frame + frameSuffix + " " + Ends(strings.Join(strings.Fields(esc.Strip(text)), " "), 150, 250) + " [end of plugin " + frame + "]"
@@ -931,9 +890,6 @@ func Readdress(text, to string) string {
 	return framePrefix + name + frameNotice + " to " + esc.Strip(to) + frameSuffix + "\n" + body
 }
 
-// Provider returns the worktree provider of the plugin with that name, if the task's
-// snapshot holds it, for seat of the task with that uuid; each call's event key is <seat>.<op>,
-// and it hands its notices to notices.
 func (p *Host) Provider(name, project, uuid, seat string, snapshot []string, notices func([]Notice)) (worktree.Provider, bool) {
 	if m, _ := p.load(name); !slices.Contains(snapshot, name) || m != nil && !slices.Contains(m.Hooks, hook.Worktree.String()) {
 		return nil, false

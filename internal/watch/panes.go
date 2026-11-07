@@ -36,7 +36,6 @@ const (
 	gcWait = 10 * time.Minute
 )
 
-// seen is what the watcher knows of one seat generation.
 type seen struct {
 	started bool // a hook state or ready marker was seen
 	closed  bool // the attention window closed: started, or an ack of this generation
@@ -48,9 +47,6 @@ type seen struct {
 	away time.Time
 }
 
-// panes queues the 30s pass as a job, none while the last one still runs, which is logged once
-// it has run for a pass: every seat's pane that no 1s pass polls, then, as jobs, the tick hooks
-// and git gc --auto per primary.
 func (w *watcher) panes() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -117,14 +113,10 @@ type paneRead struct {
 	why, other string
 }
 
-// sameRun reports whether generation gen, run by id, is generation now, run by nid: a read of
-// one decides nothing for the other.
 func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 	return gen == now && id.PID == nid.PID && id.SameStart(nid)
 }
 
-// final reports whether seat s of t, with seat.yaml st, is a reader whose attention or verdict is
-// in, which a poll leaves alone.
 func final(t *task.Task, s string, st *taskdir.Seat) bool {
 	return t.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || t.ReaderDone(s))
 }
@@ -333,7 +325,6 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	return kept
 }
 
-// seenOf is what the watcher knows of seat s's generation gen, new from now.
 func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
 	k := seenKey(seatTag(t, s), gen)
 	if w.seen[k] == nil {
@@ -342,8 +333,6 @@ func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
 	return w.seen[k]
 }
 
-// kept saves rd, a read of seat s's pane, when its screen changed since the one sn last saw, a's
-// quiet_ignore lines aside, and dates the change now.
 func (w *watcher) kept(t *task.Task, s string, a *harness.Adapter, sn *seen, rd pane.Screen) {
 	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))); h != sn.hash {
 		sn.hash, sn.since = h, w.sys.now()
@@ -429,8 +418,6 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	return recorded
 }
 
-// answered clears the flag of live writer s, which went on past its code, and tells the
-// lead once the cleared seat.yaml is written.
 func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {
 	code, at := st.Attention, st.AttentionAt
 	st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
@@ -462,7 +449,6 @@ func (w *watcher) trustStep(t *task.Task, s string, st *taskdir.Seat) string {
 	return fmt.Sprintf("%s; the edit reaches tasks started after it, and task %s keeps the layout it started with.", step, t.ID)
 }
 
-// screenHash is the hash a needs_input flag keeps of the visible screen it was set on.
 func screenHash(screen []string) string {
 	h := sha256.Sum256([]byte(strings.Join(screen, "\n")))
 	return hex.EncodeToString(h[:])
@@ -502,7 +488,7 @@ func (w *watcher) tick(t *task.Task) {
 	})
 }
 
-// ticked records a tick's results; the caller holds the flock.
+// The caller holds the flock.
 func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 	for _, r := range rs {
 		if r.Failed != nil {
@@ -517,8 +503,6 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 	}
 }
 
-// pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once
-// per task and Class, so a tick that repeats it logs it once.
 func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 	for _, n := range t.Route(w.e, ns) {
 		if n.Refused != "" {
@@ -540,14 +524,14 @@ type bell struct {
 	told       time.Time           // the start of the busy spell the lead was told of
 }
 
-// waiting is when munsu first saw a mail and how often it rang the seat while that mail waited.
 type waiting struct {
 	seen time.Time
 	rung int
 }
 
 // wait is when the oldest waiting mail came, the rings it got, and the busy spell's start: the
-// later of that and the seat's last ring. A ring rings for all waiting mail, so the oldest got most.
+// later of that and the seat's last ring. A ring rings for all waiting mail, so the oldest got
+// most.
 func (bl *bell) wait() (since time.Time, rung int, start time.Time) {
 	for _, m := range bl.waits {
 		if since.IsZero() || m.seen.Before(since) {
@@ -571,8 +555,6 @@ const (
 	dead
 )
 
-// doorbells queues a step of the doorbell ladder for each inbox of t with unacked mail, none
-// while its last one is queued or runs.
 func (w *watcher) doorbells(t *task.Task) {
 	var boxes []box
 	if t.Parent == "" {
@@ -685,8 +667,9 @@ func (w *watcher) doorbell(b box) {
 		}
 		bl.rings = rings + 1
 	case busy, typed:
-		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if the
-		// rest came after the last ring; the spell is next read when the re-ring is due, 90s after a ring.
+		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if
+		// the rest came after the last ring; the spell is next read when the re-ring is due, 90s
+		// after a ring.
 		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
 			why := "it stayed busy"
 			if rs == typed {
@@ -711,8 +694,6 @@ func (w *watcher) doorbell(b box) {
 	}
 }
 
-// ended is why seat b never reads its mail again: its round is over, or it is retired; "" while
-// it may still read it.
 func ended(b box, st *taskdir.Seat) string {
 	if round, ok := b.t.EndedRound(b.seat); ok {
 		return fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader", round)
@@ -750,8 +731,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	return why, ok && !stale
 }
 
-// keep records why seat s's generation gen stopped, false when it cannot. The caller holds the
-// flock.
+// The caller holds the flock.
 func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	if err := w.seatDir(t, s).KeepExit(gen, why); err != nil {
 		w.once(t.ID, key{"exit", seatTag(t, s)}, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
@@ -760,9 +740,6 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	return true
 }
 
-// whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
-// gone; one it kept means the seat exited on its own, unless its process id still runs, as
-// another program.
 func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) string {
 	switch {
 	case errors.Is(err, pane.ErrGone):
@@ -773,8 +750,6 @@ func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) stri
 	return taskdir.ExitedOwn
 }
 
-// waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
-// revives it, else named to the lead once the seat ends; then the step Restart's rules give.
 func (w *watcher) waits(b box) string {
 	step, revives := w.e.DeadStep(b.t, b.seat)
 	if revives {
@@ -854,7 +829,6 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	return rang
 }
 
-// leadQuiet is the screen a lead pane's last proven read found, by hash, shown since since.
 type leadQuiet struct {
 	hash  [sha256.Size]byte
 	since time.Time
@@ -960,8 +934,6 @@ func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) err
 	return c.LeadRing, l, mail, true
 }
 
-// alive is the state of seat b's pane, read off mu, with the ident that proves it; Unknown when
-// its seat or host cannot be read, or the seat is retired.
 func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State) {
 	st, id, err := w.seatDir(b.t, b.seat).ReadSeat()
 	if err != nil || st.Retired {

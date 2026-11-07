@@ -26,11 +26,9 @@ import (
 //go:embed builtin
 var builtin embed.FS
 
-// Codes is the closed set of attention codes.
 var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
 	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit", "needs_input"}
 
-// places are where the types an adapter file decodes into sit in it.
 var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
 	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"}}
 
@@ -82,10 +80,8 @@ type Composer struct {
 	Busy       []string `yaml:",omitempty"`
 }
 
-// Adapters are the adapter files: <name>.yaml in the user dir, else built in.
 var Adapters = asset.Kind{Builtin: builtin, Dir: "builtin", Ext: ".yaml", Read: os.ReadFile}
 
-// Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
 func Load(name, userDir string) (*Adapter, error) {
 	data, isBuiltin, err := Adapters.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -146,10 +142,8 @@ func Load(name, userDir string) (*Adapter, error) {
 // on a placeholder outside that set or an asset the adapter lacks.
 var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
 
-// ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.
 var ErrNoHarness = errors.New("no such harness")
 
-// Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets go.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
 	Model, Effort                string
@@ -162,13 +156,13 @@ var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
 type expander struct {
 	a *Adapter
 	s Spawn
-	// key is the adapter key Load expands; a spawn leaves it empty.
+
 	key    string
 	assets []string
 	err    error
 }
 
-// expand substitutes placeholders in one template token. Values are never re-scanned.
+// Values are never re-scanned.
 func (x *expander) expand(tmpl string) string {
 	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
 		sub := placeholder.FindStringSubmatch(m)
@@ -216,9 +210,8 @@ func (x *expander) all(tmpls []string) []string {
 	return out
 }
 
-// Argv builds the argument order: command, session flags, approval, args, the role's model and
-// effort, the role's args, deny_tools, isolate.argv, prompt_arg. Role args are taken literally,
-// and deny_tools and isolate.argv come after them, so no role flag overrides theirs.
+// Role args are taken literally, and deny_tools and isolate.argv come after them, so no role
+// flag overrides theirs.
 func (a *Adapter) Argv(s Spawn) ([]string, error) {
 	x := &expander{a: a, s: s}
 	return x.argv(), x.err
@@ -240,7 +233,6 @@ func (x *expander) argv() []string {
 	return append(out, x.all(slices.Concat(a.DenyTools, iso, a.PromptArg))...)
 }
 
-// role is the adapter key a role's model or effort fills, and refuses one the adapter lacks.
 func (x *expander) role(key, val string, tmpl []string) []string {
 	if val == "" {
 		return nil
@@ -251,12 +243,10 @@ func (x *expander) role(key, val string, tmpl []string) []string {
 	return tmpl
 }
 
-// Takes reports whether the adapter has a key for the role key model or effort.
 func (a *Adapter) Takes(key string) bool {
 	return key == "model" && len(a.Model) > 0 || key == "effort" && len(a.Effort) > 0
 }
 
-// Env returns the adapter's env, env_pass from environ, and isolate env.
 func (a *Adapter) Env(s Spawn, environ []string) (map[string]string, error) {
 	x := &expander{a: a, s: s}
 	return x.env(environ), x.err
@@ -280,10 +270,8 @@ func (x *expander) env(environ []string) map[string]string {
 	return env
 }
 
-// BottomLines is how many of a screen's last lines its markers and composer are looked for in.
 const BottomLines = 12
 
-// bottom returns the last 12 lines after trailing blank lines.
 func bottom(lines []string) []string {
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
 		lines = lines[:len(lines)-1]
@@ -291,8 +279,6 @@ func bottom(lines []string) []string {
 	return lines[max(0, len(lines)-BottomLines):]
 }
 
-// ShowsAny reports whether one of markers shows in lines: a marker of several lines shows when
-// its lines show in order.
 func ShowsAny(lines, markers []string) bool {
 	for _, m := range markers {
 		parts := strings.Split(m, "\n")
@@ -376,13 +362,11 @@ func ParseBusy(data []byte, gen int) Busy {
 	return Unknown
 }
 
-// Ended reports a turn's end, done or failed, as generation gen's latest hook state.
 func Ended(data []byte, gen int) bool {
 	s := state(data, gen)
 	return s == "done" || s == "failed"
 }
 
-// Failed reports an API error ending a turn as generation gen's latest hook state.
 func Failed(data []byte, gen int) bool { return state(data, gen) == "failed" }
 
 func state(data []byte, gen int) string {
@@ -397,8 +381,8 @@ func state(data []byte, gen int) string {
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
 
-// Version runs version_cmd and returns the first dotted number it prints. What it printed by
-// a second after a successful exit counts, though a child of it still holds stdout.
+// What version_cmd printed by a second after a successful exit counts, though a child of it
+// still holds stdout.
 func (a *Adapter) Version() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -415,14 +399,11 @@ func (a *Adapter) Version() (string, error) {
 	return v, nil
 }
 
-// Problem is what Check finds: a note, and the step that clears it, a command to run when Run
-// is set.
 type Problem struct {
 	Note, Step string
 	Run        bool
 }
 
-// Next is the step as a clause.
 func (p *Problem) Next() string {
 	if p.Run {
 		return "run " + p.Step
@@ -432,9 +413,6 @@ func (p *Problem) Next() string {
 
 func (p *Problem) Error() string { return p.Note + "; " + p.Next() }
 
-// Check is the start gate: it refuses a version below min_version or a harness with
-// no live pass for k, and warns when the only pass is at another version. verify is the
-// command that takes the pass.
 func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn, err *Problem) {
 	if a.MinVersion != "" && older(version, a.MinVersion) {
 		return nil, &Problem{Note: fmt.Sprintf("%s %s is below min_version %s", a.Name, version, a.MinVersion), Step: "upgrade " + a.Name}

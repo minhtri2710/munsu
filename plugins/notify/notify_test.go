@@ -51,8 +51,6 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	return &http.Response{StatusCode: f.reply, Status: http.StatusText(f.reply), Body: io.NopCloser(strings.NewReader(""))}, nil
 }
 
-// setup fakes the desktop argv as the title, body and sound notify passes, refused when tool is
-// unset.
 func setup(t *testing.T, tool bool) *fake {
 	f := &fake{reply: 200}
 	a, r, c, d := desktopArgv, run, client, deadline
@@ -72,7 +70,6 @@ func setup(t *testing.T, tool bool) *fake {
 	return f
 }
 
-// secrets is notify's secrets dir in the test's home, and elem under it.
 func secrets(elem ...string) string {
 	h, _ := store.Open(os.Environ())
 	return h.Secrets(append([]string{"notify"}, elem...)...)
@@ -87,7 +84,6 @@ func token(t *testing.T, tok string, mode os.FileMode) {
 	os.Chmod(filepath.Join(dir, "ntfy-token"), mode)
 }
 
-// linkToken makes ntfy-token a symbolic link to an owner-only regular token file.
 func linkToken(t *testing.T, tok string) {
 	dir := secrets()
 	os.MkdirAll(dir, 0o700)
@@ -100,7 +96,6 @@ func linkToken(t *testing.T, tok string) {
 	}
 }
 
-// A token refusal keeps its cause for errors.Is.
 func TestTokenRefusalUnwraps(t *testing.T) {
 	setup(t, true)
 	linkToken(t, "tk")
@@ -115,7 +110,6 @@ func runHook(t *testing.T, h hook.Hook, config string) (string, error) {
 	return about(t, h, "exit", "soldier-1", config)
 }
 
-// about runs hook h for a notice of kind about seat of task t1 in project p.
 func about(t *testing.T, h hook.Hook, kind, seat, config string) (string, error) {
 	var out strings.Builder
 	in := `{"v":1,"hook":"` + h.String() + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"` + kind + `","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
@@ -123,7 +117,6 @@ func about(t *testing.T, h hook.Hook, kind, seat, config string) (string, error)
 	return strings.TrimSpace(out.String()), err
 }
 
-// The desktop shows only ids, and a desktop-only config sends no ntfy request.
 func TestDesktop(t *testing.T) {
 	f := setup(t, true)
 	if out, err := runHook(t, hook.Notice, `{"desktop":true}`); err != nil || out != `{"ok":true}` {
@@ -135,7 +128,6 @@ func TestDesktop(t *testing.T) {
 	}
 }
 
-// ntfy gets the same ids as the desktop; the notice text never leaves the machine.
 func TestNtfy(t *testing.T) {
 	f := setup(t, true)
 	token(t, "tk_secret\n", 0o600)
@@ -166,8 +158,6 @@ func TestNtfy(t *testing.T) {
 	}
 }
 
-// Only a notice the Human alone can clear makes a sound, on every channel; a notice with no
-// seat names its task.
 func TestSound(t *testing.T) {
 	for _, tc := range []struct {
 		name, kind, seat, title, priority string
@@ -192,7 +182,6 @@ func TestSound(t *testing.T) {
 	}
 }
 
-// mute sends nothing on any channel, and doctor says so.
 func TestMute(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
@@ -217,8 +206,6 @@ func TestMute(t *testing.T) {
 	}
 }
 
-// A notice refuses what doctor refuses, before anything is sent, and never follows a
-// redirect, so the token never reaches an http URL.
 func TestNoticeRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, redirect, refuse, tok string
@@ -258,7 +245,6 @@ func TestNoticeRefusals(t *testing.T) {
 	}
 }
 
-// A notice ends by its deadline when the desktop tool or the ntfy server hangs.
 func TestNoticeDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
@@ -280,11 +266,8 @@ func TestNoticeDeadline(t *testing.T) {
 	}
 }
 
-// fix is the next step of a refusal whose fix is the config.
 const fix = "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"
 
-// doctor checks locally: it never runs the desktop tool and never sends a request, and each
-// refusal carries exactly one next step.
 func TestDoctorRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, tok string

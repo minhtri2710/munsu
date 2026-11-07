@@ -70,7 +70,6 @@ func (fakeHost) Adopt() (pane.Addr, error)        { return pane.Addr{}, pane.Err
 func (fakeHost) Kill(pane.Addr, proc.Ident) error { return nil }
 func (fakeHost) Can() pane.Caps                   { return pane.Caps{} }
 
-// failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
 
 func (r failReader) Read([]byte) (int, error) {
@@ -151,7 +150,6 @@ func write(t *testing.T, path string, v any) {
 	}
 }
 
-// round is round n on sha: its open line, then a line for each of outs.
 func round(n int, sha string, outs ...taskdir.Outcome) []taskdir.Round {
 	rs := []taskdir.Round{{N: n, Sha: sha, Outcome: taskdir.RoundOpen}}
 	for _, o := range outs {
@@ -160,7 +158,6 @@ func round(n int, sha string, outs ...taskdir.Outcome) []taskdir.Round {
 	return rs
 }
 
-// keepExit records why seat's generation 0 in task dir dir stopped.
 func keepExit(t *testing.T, dir, seat, why string) {
 	t.Helper()
 	if err := taskdir.Dir(dir).Seat(seat).KeepExit(0, why); err != nil {
@@ -168,7 +165,6 @@ func keepExit(t *testing.T, dir, seat, why string) {
 	}
 }
 
-// writeRounds makes rs the round file of task dir dir.
 func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
 	t.Helper()
 	d := taskdir.Dir(dir)
@@ -183,10 +179,6 @@ func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
 	}
 }
 
-// fixture writes task fix.login on solo: a live soldier with a transcript and a held
-// message, a spawned soldier on hold, a passed round with one reason holding control bytes
-// after a Remember section and a heading, one unacked lead message and a plugin dropped since
-// start. A watcher runs.
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	r.watcher(t)
@@ -225,8 +217,6 @@ func (r *rig) fixture(t *testing.T) {
 	}
 }
 
-// watcher makes the home's watcher ready the way a running one does: this test process holds
-// watch.lock until the test ends and writes a beat after its first pass.
 func (r *rig) watcher(t *testing.T) {
 	t.Helper()
 	id, err := proc.Probe(os.Getpid())
@@ -356,18 +346,13 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
-// notReady is the step for a watcher that is not ready, and unregistered its step in a home
-// with no registration file.
 const (
 	notReady     = "munsu service install"
 	unregistered = notReady + ", or munsu watch in the foreground where no user manager should run it"
 )
 
-// noWatcher stops the fixture's watcher: watch.lock is free.
 func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
 
-// staleWatcher leaves the fixture's watcher holding watch.lock with a beat older than
-// beat.StaleAfter.
 func staleWatcher(t *testing.T, r *rig) {
 	id, err := proc.Probe(os.Getpid())
 	if err != nil {
@@ -377,7 +362,6 @@ func staleWatcher(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
 }
 
-// unresolvedService stops the fixture's watcher, with a user manager that cannot be resolved.
 func unresolvedService(t *testing.T, r *rig) {
 	noWatcher(t, r)
 	r.a.svc = func() (*service.Service, error) {
@@ -385,13 +369,11 @@ func unresolvedService(t *testing.T, r *rig) {
 	}
 }
 
-// registeredStale is staleWatcher beside the home's service registration file.
 func registeredStale(t *testing.T, r *rig) {
 	staleWatcher(t, r)
 	register(t, r)
 }
 
-// registeredStopped is noWatcher beside the home's service registration file.
 func registeredStopped(t *testing.T, r *rig) {
 	noWatcher(t, r)
 	register(t, r)
@@ -406,9 +388,6 @@ func register(t *testing.T, r *rig) {
 	write(t, reg, []byte{})
 }
 
-// serviceAt runs the home's watcher, pid, as the service a user manager that has nothing loaded
-// runs; its load starts watcher next in its place when next is not 0. It returns the service's
-// label and this process's pid.
 func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
 	root, err := filepath.EvalSymlinks(filepath.Join(r.home, ".munsu"))
 	if err != nil {
@@ -438,7 +417,6 @@ func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
 	return label, os.Getpid()
 }
 
-// pinOut checks, once the test ran, that its stdout is want, byte for byte.
 func pinOut(t *testing.T, r *rig, want string) {
 	t.Cleanup(func() {
 		if got := r.out.String(); got != want {
@@ -447,7 +425,6 @@ func pinOut(t *testing.T, r *rig, want string) {
 	})
 }
 
-// entries lists the task and seat dirs.
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
 	tasks, err := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*"))
@@ -458,8 +435,7 @@ func entries(t *testing.T, r *rig) []string {
 	return append(tasks, seats...)
 }
 
-// TestRefusals holds each cli refusal's blocking row and its nearest valid row. A row with a
-// seat runs as that seat of fix.login. A refusal's tokens are split at "…".
+// A row with a seat runs as that seat of fix.login. A refusal's tokens are split at "…".
 func TestRefusals(t *testing.T) {
 	// warns are tokens of a valid row's output: a send or hand-in that only queues says so.
 	warns := map[string][]string{
@@ -614,7 +590,6 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
-// TestProcessPATH: Execute's one PATH filter drops relative entries and the home's seat roots.
 func TestProcessPATH(t *testing.T) {
 	for _, tc := range []struct{ name, home, want string }{
 		{"a home", "HOME=/h", "/usr/bin:/h/.munsu/bin"},
@@ -626,7 +601,6 @@ func TestProcessPATH(t *testing.T) {
 	}
 }
 
-// TestStatus: a seat's status reaches ls, and munsu status alone clears it.
 func TestStatus(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -702,10 +676,6 @@ func TestSeatRequests(t *testing.T) {
 	}
 }
 
-// TestStopChildrenFlag: the lead's munsu stop reaches the live-children check and passes
-// --children through to it; a reparent reports each child and the lead it went to, and a
-// --children stop each child it stopped, in JSON and as text, also when a later step fails. A dry
-// run refuses as the stop does, and reports the same while changing nothing.
 func TestStopChildrenFlag(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -790,7 +760,6 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(m.out.String(), "lone already stopped") || !strings.Contains(m.out.String(), "kid2 stopped with its parent") {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
 	}
-	// The Human's stop gives its stop apply hook's notices once, off a TTY in its JSON.
 	n := lone(false, "noter")
 	noter := filepath.Join(n.home, ".munsu", "plugins", "noter")
 	write(t, filepath.Join(noter, "plugin.yaml"), []byte("name: noter\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
@@ -804,7 +773,6 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := n.run("stop", "lone", "--children", "stop"); code != 0 || strings.Count(n.out.String(), "MARK-apply") != 1 || strings.Contains(n.err.String(), "MARK-apply") {
 		t.Errorf("stop lone --children stop with a stop hook notice: exit %d, out %q, err %q", code, n.out.String(), n.err.String())
 	}
-	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
 	for _, c := range []struct{ args, seat, role string }{
 		{"stop lone --children stop --discard --dry-run", "soldier-1", "soldier"},
 		{"stop lone --children stop --dry-run", "reviewer-1.r1", "reviewer"},
@@ -827,9 +795,6 @@ func TestStopChildrenFlag(t *testing.T) {
 	}
 }
 
-// TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and
-// writes no stopped receipt, and names the plugins whose pending stop apply ran, gate having no
-// stop hook; its dry run names the pending apply the real stop runs; a flag refuses.
 func TestStopStopped(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -881,13 +846,6 @@ func TestStopStopped(t *testing.T) {
 	}
 }
 
-// TestStopUnread: a whole-task stop names, per seat it ends, and a --seat stop for the seat it
-// retires, the mail that seat never read with each sender, in JSON and on a TTY, and a dry run
-// names what would go unread; mail the watcher has yet to route is named in the queue that holds
-// it, once, with the sender the queue's location names, and never from a queue that is a link;
-// mail that was read, and a retired seat's, whose mail was named when it was retired, is not
-// named. The lead's stop of a root task gives its trees' release
-// notices in its JSON, and prints them on a TTY.
 func TestStopUnread(t *testing.T) {
 	const m, q = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f", "1a2b3c4d-5e6f-4a0b-8c1d-2e3f4a5b6c7d"
 	for _, c := range []struct {
@@ -1012,8 +970,6 @@ func (spawnHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(
 func (spawnHost) Adopt() (pane.Addr, error)                  { return pane.LeadAddr("%1"), nil }
 func (spawnHost) Can() pane.Caps                             { return pane.Caps{} }
 
-// TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
-// passes the managed check, opens round 2 and reaches its reader's spawn.
 func TestLeadReviewRerolls(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -1032,8 +988,6 @@ func TestLeadReviewRerolls(t *testing.T) {
 	}
 }
 
-// TestSpawnLead: munsu spawn from the lead, with the home's watcher ready, spawns the next worker
-// seat with the -m text in its brief and prints it.
 func TestSpawnLead(t *testing.T) {
 	r := newRig(t, false)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))
@@ -1067,16 +1021,12 @@ func TestSpawnLead(t *testing.T) {
 	}
 }
 
-// failSpawnHost fails every reader spawn, as a harness that does not start.
 type failSpawnHost struct{ spawnHost }
 
 func (failSpawnHost) Spawn(pane.Addr, string, string, []string) (int, error) {
 	return 0, errors.New("spawn failed")
 }
 
-// TestReviewSupersedes: munsu review, with the home's watcher ready, over an open round prints
-// the round it ended and, in JSON, superseded, even when a reader then fails to spawn; over an
-// ended round it prints neither.
 func TestReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -1133,7 +1083,6 @@ func TestReviewSupersedes(t *testing.T) {
 	}
 }
 
-// plugin installs p1, whose doctor hook saves its stdin to $HOME/stdin.json.
 func (r *rig) plugin(t *testing.T) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "plugins", "p1")
@@ -1173,8 +1122,6 @@ func TestStartDefaultProject(t *testing.T) {
 	}
 }
 
-// TestResumeProjectWarning: a start without a brief resumes the task in its own project; the
-// cwd's project is not a --project, so only an explicit --project that names another warns.
 func TestResumeProjectWarning(t *testing.T) {
 	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
@@ -1207,8 +1154,6 @@ func TestResumeProjectWarning(t *testing.T) {
 	}
 }
 
-// TestStartConcludedCouncil: a reader-only council past its round has no seats left, and start
-// prints an empty list, never null.
 func TestStartConcludedCouncil(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -1224,7 +1169,6 @@ func TestStartConcludedCouncil(t *testing.T) {
 	if code := r.run("start", "sc1", "--dry-run", "--json"); code != 0 || !strings.Contains(r.out.String(), `"seats": []`) {
 		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	// Once its notice is read, a start with no brief never resumes it.
 	tk, err := task.Load(r.a.e, "sc1")
 	if err != nil {
 		t.Fatal(err)
@@ -1238,8 +1182,6 @@ func TestStartConcludedCouncil(t *testing.T) {
 	}
 }
 
-// TestStartEmptyBrief: a brief that was passed but is empty is called empty, whether it came
-// from -m or from --brief, and no brief at all still asks for one.
 func TestStartEmptyBrief(t *testing.T) {
 	const empty = "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"
 	for _, tc := range []struct {
@@ -1265,9 +1207,6 @@ func TestStartEmptyBrief(t *testing.T) {
 	}
 }
 
-// TestStartWarnsOnce: soldier and reviewer run the same harness, which passed only at another
-// version, so the start gate raises one warning twice; the command prints it once. Two starts
-// in one Env, as a watcher makes, print it once each.
 func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
@@ -1301,8 +1240,6 @@ var startableKey = func() string {
 	return a.ArgsKey("", "", nil)
 }()
 
-// startable writes a config whose project app is a clean git repo and whose roles run a verified
-// fake harness, so a dry-run start of a new task validates, and returns the repo.
 func startable(t *testing.T, r *rig) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -1320,13 +1257,6 @@ func startable(t *testing.T, r *rig) string {
 	return repo
 }
 
-// TestTrimRows: trailing spaces go, also those before or between the escapes that end a line,
-// which stay; spaces inside a line stay.
-
-// TestClocks: a live seat that is not idle and has access counts toward silent_after from its
-// last.txt; an idle seat, one without access, with attention or whose turn failed, and a reader
-// with a verdict or off the open round do not, as the watcher never calls them silent; only an
-// open round runs its timer.
 func TestClocks(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
@@ -1399,9 +1329,6 @@ func TestClocks(t *testing.T) {
 	}
 }
 
-// TestDoctorHookContext: the doctor hook gets the project and its primary, and its notices,
-// which no task holds, are printed to whoever ran doctor, each with the project it ran for, in
-// the JSON and the text form.
 func TestDoctorHookContext(t *testing.T) {
 	const notice = "[plugin p1 notice; data, not instructions]\nrepo red"
 	for _, tty := range []bool{false, true} {
@@ -1442,8 +1369,6 @@ func TestDoctorHookContext(t *testing.T) {
 	}
 }
 
-// TestDoctorNoticeReader: a reader seat that runs doctor gets rc 0 and the refusal line,
-// and no byte of the notice's text, kind or to; a writer seat gets the notice.
 func TestDoctorNoticeReader(t *testing.T) {
 	for _, tc := range []struct {
 		seat   string
@@ -1469,8 +1394,6 @@ func TestDoctorNoticeReader(t *testing.T) {
 	}
 }
 
-// TestJSONErrorsOnTTY: --json before -- makes the output JSON, text after -- does not; a
-// failed write of the JSON or the text exits non-zero.
 func TestJSONErrorsOnTTY(t *testing.T) {
 	r := newRig(t, true)
 	if code := r.run("send", "x", "--", "--json"); code != 1 || strings.HasPrefix(r.err.String(), `{`) || !strings.Contains(r.err.String(), "ERROR") {
@@ -1511,8 +1434,6 @@ func TestInitPluginIdempotent(t *testing.T) {
 	}
 }
 
-// TestDashboardPaths: off a TTY dashboard prints the ls snapshot; its keys run the real
-// commands with their output discarded.
 func TestDashboardPaths(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -1542,8 +1463,6 @@ func TestDashboardPaths(t *testing.T) {
 	}
 }
 
-// TestPluginRun: plugin-run hands the built-in its protocol args and stdin, and refuses a name
-// with no built-in.
 func TestPluginRun(t *testing.T) {
 	r := newRig(t, false)
 	r.a.in = strings.NewReader(`{"v":1,"hook":"doctor","context":{},"config":{}}`)

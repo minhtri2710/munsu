@@ -136,7 +136,6 @@ func (m sim) run(e Env, h *simHost, stop <-chan struct{}, sawTasks *atomic.Bool)
 	}
 }
 
-// step plays one seat through its files once, if its pane is alive.
 func (m sim) step(h *simHost, id string, sd taskdir.SeatDir) {
 	s := filepath.Base(string(sd))
 	h.mu.Lock()
@@ -361,8 +360,6 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	return h
 }
 
-// verifyRun runs one verify, every seat taking every step, and returns the cwds its seats
-// spawned in.
 func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
 	h := verifyHost(t, f, worktree)
 	_, end := allSteps.start(f.e, h)
@@ -653,8 +650,6 @@ func TestNeedsLayoutMissing(t *testing.T) {
 	}
 }
 
-// TestNeeds: a role that lists the harness, or lists none, needs a pass at its key, args
-// included; a role that lists another harness needs none.
 func TestNeeds(t *testing.T) {
 	t.Parallel()
 	need := func(provider string, args ...string) Need {

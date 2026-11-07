@@ -1,5 +1,3 @@
-// Package notify is the built-in notify plugin: it tells the Human
-// about a notice on the desktop, through an ntfy topic, or both, unless muted.
 package notify
 
 import (
@@ -60,9 +58,6 @@ type call struct {
 // the cap holds until munsu release. Only these make a sound.
 var needsYou = []string{"attention", "held"}
 
-// Main answers munsu plugin-run notify hook notice|doctor, with the call on in. A notice
-// that fails exits non-zero, which the watcher logs. doctor checks the config locally and
-// sends nothing; a failed check refuses.
 func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	var c call
 	if err := json.NewDecoder(in).Decode(&c); err != nil {
@@ -104,13 +99,10 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(map[string]any{"ok": true})
 }
 
-// ownFix is a refusal that names its own next step.
 type ownFix struct{ error }
 
 func (e ownFix) Unwrap() error { return e.error }
 
-// refusal gives each failed check, one per line, exactly one next step: its own, or else
-// the config.
 func refusal(err error) string {
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		var lines []string
@@ -125,8 +117,6 @@ func refusal(err error) string {
 	return err.Error() + "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"
 }
 
-// channels checks the config without sending anything, and returns the desktop argv and the
-// ntfy request a notice runs, each with a sound only when sound is set.
 func channels(c config, title, body string, sound bool) (argv []string, req *http.Request, err error) {
 	if !c.Desktop && c.Ntfy == "" {
 		return nil, nil, errors.New("notify sets neither desktop: true nor ntfy: <topic URL>")
@@ -141,9 +131,8 @@ func channels(c config, title, body string, sound bool) (argv []string, req *htt
 	return argv, req, errors.Join(derr, nerr)
 }
 
-// ntfy builds the POST to the topic URL, with the token from ~/.munsu/secrets/notify/ntfy-token
-// when it exists. Priority low is ntfy's silent one. Errors never carry the URL: the topic
-// name is the secret on a public server.
+// Priority low is ntfy's silent one. Errors never carry the URL: the topic name is the secret
+// on a public server.
 func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 	u, err := url.Parse(topic)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {

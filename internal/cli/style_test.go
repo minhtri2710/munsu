@@ -13,9 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestNoTask: a lead command on a task with no dir refuses with the no-task sentence and its
-// verb's step in JSON and on a TTY, and on a stray dir with doctor's step; on a task that exists
-// it gets past the task lock to a later check.
 func TestNoTask(t *testing.T) {
 	const noTask = "no task nosuch; list the tasks with munsu ls"
 	const stray = "/tasks/half is not a task; munsu doctor names the step"
@@ -64,8 +61,6 @@ func TestNoTask(t *testing.T) {
 	}
 }
 
-// TestPluginDoctorEmpty: plugin doctor that runs no check says whether no plugin is enabled,
-// the named one is not, or the enabled ones have no doctor hook. p1 hooks only tick.
 func TestPluginDoctorEmpty(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -96,8 +91,6 @@ func TestPluginDoctorEmpty(t *testing.T) {
 	}
 }
 
-// reviewRepo points project app at a repo holding soldier-1's branch at a FAIL round's head,
-// so munsu review fix.login opens round 2 and reaches its reader's spawn.
 func reviewRepo(t *testing.T, r *rig) {
 	repo := t.TempDir()
 	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "a"}, {"branch", "munsu/fix.login-soldier-1"}} {
@@ -111,7 +104,6 @@ func reviewRepo(t *testing.T, r *rig) {
 	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"), round(1, sha, taskdir.RoundFail))
 }
 
-// TestStyleGolden pins the styled TTY lines of the task, seat and config commands.
 func TestStyleGolden(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
 	t.Setenv("COLORTERM", "truecolor")
@@ -167,12 +159,10 @@ func reviewer(t *testing.T, r *rig) {
 	}
 }
 
-// lockWatch names pid 4242 as the holder of the watch.lock the fixture's watcher holds.
 func lockWatch(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "watch.pid"), []byte("4242\n"))
 }
 
-// noTasks frees watch.lock and leaves the watcher no task to ring through the fake host.
 func noTasks(t *testing.T, r *rig) {
 	store.Unflock(r.lock)
 	if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
@@ -180,7 +170,6 @@ func noTasks(t *testing.T, r *rig) {
 	}
 }
 
-// pinned gives solo's roles harnesses in config.yaml.
 func pinned(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux", Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},

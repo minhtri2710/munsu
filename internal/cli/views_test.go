@@ -14,8 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestInboxGolden: the TTY inbox at 80 and 120 columns, each title naming its task, and an empty
-// one with no task; the inbox of one task names none.
 func TestInboxGolden(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -48,7 +46,6 @@ func TestInboxGolden(t *testing.T) {
 	}
 }
 
-// TestShowYAML: --yaml prints the same YAML on a TTY, off one and with --json.
 func TestShowYAML(t *testing.T) {
 	solo, err := layout.Load("solo", t.TempDir())
 	if err != nil {
@@ -79,7 +76,6 @@ func TestShowYAML(t *testing.T) {
 	}
 }
 
-// TestHarnessListTilde: a path under $HOME in a harness list note is written with ~.
 func TestHarnessListTilde(t *testing.T) {
 	r := newRig(t, true)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {app: {path: /src/app}}\n"))
@@ -91,8 +87,6 @@ func TestHarnessListTilde(t *testing.T) {
 	}
 }
 
-// TestInboxKeepsPaths: a TTY inbox never splits a token, so a path wider than the terminal is
-// on one line, whole, and every other line still fits the terminal.
 func TestInboxKeepsPaths(t *testing.T) {
 	path := "~/.munsu/tasks/fix.login/seats/reviewer-1.r1/files/" + strings.Repeat("deep-", 20) + "review.md"
 	if len(path) < 150 {
@@ -115,8 +109,6 @@ func TestInboxKeepsPaths(t *testing.T) {
 	}
 }
 
-// TestInboxWideRows: over-wide lines print whole in their own place, one per line, and text
-// holding private-use runes is not mistaken for a placeholder.
 func TestInboxWideRows(t *testing.T) {
 	p1 := "/" + strings.Repeat("a", 100)
 	p2 := "/" + strings.Repeat("b", 100)
@@ -150,7 +142,6 @@ func TestInboxWideRows(t *testing.T) {
 	}
 }
 
-// TestInboxDimsWrappedEnds: the first and last lines of a message are dim on every row they wrap to.
 func TestInboxDimsWrappedEnds(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
 	t.Setenv("COLORTERM", "truecolor")

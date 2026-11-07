@@ -30,14 +30,12 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// group is an admin command holding cmds.
 func group(use, short, example string, cmds ...*cobra.Command) *cobra.Command {
 	c := &cobra.Command{Use: use, Short: short, Example: example, GroupID: "admin"}
 	c.AddCommand(cmds...)
 	return c
 }
 
-// show prints v as one JSON object with v's YAML keys, its YAML with --yaml, or text on a TTY.
 func (a *app) show(v any, raw bool, text func(w io.Writer)) error {
 	y, err := yaml.Marshal(v)
 	if err != nil {
@@ -60,7 +58,6 @@ func yamlFlag(c *cobra.Command, raw *bool) *cobra.Command {
 	return c
 }
 
-// cut shortens s to n cells, ending in …; left cuts from the left instead.
 func cut(s string, n int, left bool) string {
 	rs := []rune(s)
 	if n < 2 || lipgloss.Width(s) <= n {
@@ -79,11 +76,8 @@ func cut(s string, n int, left bool) string {
 	return string(rs) + "…"
 }
 
-// src is a value's [set] or [default] mark.
 func src(set bool) string { return ui.Src(sourceOf(set)) }
 
-// kv renders rows of key, value and an optional mark, with the values cut to fit width w; it
-// sets short when it cuts one.
 func kv(w int, rows [][3]string, short *bool) string {
 	if len(rows) == 0 {
 		return ui.Mark(ui.Unset, "none")
@@ -110,13 +104,10 @@ func kv(w int, rows [][3]string, short *bool) string {
 	return ui.KV(w, out)
 }
 
-// panel is a cell holding a titled panel of kv rows; it sets short when it cuts a value.
 func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) ui.Cell {
 	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows, short), w, h, k...) }
 }
 
-// source is where k's file name in dir comes from: built-in, a user file, or a user file
-// shadowing the built-in of that name.
 func source(k asset.Kind, name, dir string) string {
 	if _, builtin, _ := k.Load(dir, name); builtin {
 		return "built-in"
@@ -127,7 +118,6 @@ func source(k asset.Kind, name, dir string) string {
 	return "user"
 }
 
-// list is s as one cell, comma-separated.
 func list[S ~string](s []S) string {
 	t := make([]string, len(s))
 	for i, v := range s {
@@ -136,7 +126,6 @@ func list[S ~string](s []S) string {
 	return esc.Strip(strings.Join(t, ", "))
 }
 
-// listed is each of k's names with its source, for the JSON of layout list and harness list.
 func listed(k asset.Kind, names []string, dir string) []map[string]string {
 	out := make([]map[string]string, len(names))
 	for i, n := range names {
@@ -184,8 +173,6 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 	return c
 }
 
-// layoutTable shows each layout's source, writer seats, harnesses and roles, then why each
-// invalid one fails.
 func (a *app) layoutTable(names []string, dir string) string {
 	r := a.r()
 	var rows [][]string
@@ -226,8 +213,6 @@ func (a *app) layoutTable(names []string, dir string) string {
 	return strings.Join(out, "\n")
 }
 
-// layoutView is a layout's roles in a table with the columns no role sets dropped, then its
-// limits, watch timings and children, each value marked set or default.
 func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) string {
 	r, short := a.r(), false
 	sub := []string{"[" + from + "]"}
@@ -359,7 +344,6 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Harnesses() }
 	var raw bool
-	// passes are ad's live passes, each with why it is stale.
 	passes := func(ad *harness.Adapter) ([]shownPass, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
@@ -432,9 +416,6 @@ type shownPass struct {
 	Stale               string `yaml:",omitempty"`
 }
 
-// harnessRow is one adapter in harness list: its installed version, its passes at that version
-// by provider, the providers a configured project needs with no live pass at any version, the
-// count of passes at other versions, and what the start gate says.
 type harnessRow struct {
 	name, source, version, min string
 	failed                     bool
@@ -444,7 +425,6 @@ type harnessRow struct {
 	notes, steps               []string
 }
 
-// harnessLine runs adapter n's version_cmd and checks each need against the start gate.
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
 	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}}
 	ad, err := harness.Load(n, dir)
@@ -507,8 +487,6 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 	return h
 }
 
-// harnessTable is one row per adapter with a column per provider: whether it passed at the
-// installed version, or whether a configured project needs a pass there that it lacks.
 func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	r := a.r()
 	providers := []string{worktree.Direct, worktree.Clone, worktree.GitWorktree}
@@ -587,7 +565,6 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), strings.Join(legend, "\n"), r.Footer(notes, steps)}, "\n")
 }
 
-// harnessView is an adapter's keys in panels, those with no value left out, then its passes.
 func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
 	r, short, name := a.r(), false, esc.Strip(ad.Name)
 	argv := func(s []string) string { return esc.Strip(strings.Join(s, " ")) }
@@ -667,7 +644,6 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	return strings.Join(out, "\n")
 }
 
-// userAdapterAt adds to an unknown-harness error where a user adapter file goes.
 func (a *app) userAdapterAt(err error) error {
 	return fmt.Errorf("%w, or add one as %s", err, ui.Tilde(a.e.Home.Harnesses("<name>.yaml")))
 }
@@ -765,8 +741,6 @@ munsu plugin doctor notify`, RunE: func(cmd *cobra.Command, as []string) error {
 		}})
 }
 
-// pluginTable is each plugin's source, scope, state and commands; a quarantined plugin's cause
-// and next step go in the footer, and so does the enable step of an installed user plugin.
 func (a *app) pluginTable(l []plugin.Status) string {
 	r := a.r()
 	head := r.Header("plugin list", task.Count(len(l), "plugin"))

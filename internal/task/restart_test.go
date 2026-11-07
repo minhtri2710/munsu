@@ -21,7 +21,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
 func TestRestartRefusals(t *testing.T) {
 	t.Parallel()
 	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
@@ -165,8 +164,6 @@ func TestRestartRefusals(t *testing.T) {
 	}
 }
 
-// TestRestartSession: a restart resumes the session with the restart line and clears
-// attention; --fresh starts a new session, with no session file.
 func TestRestartSession(t *testing.T) {
 	t.Parallel()
 	for _, fresh := range []bool{false, true} {

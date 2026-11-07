@@ -79,7 +79,7 @@ type fakeHost struct {
 	onRead, onAlive, onKill map[string]func()
 }
 
-// once runs and drops on[tag]; the caller holds mu, which it frees while the hook runs.
+// The caller holds mu, which once frees while the hook runs.
 func (h *fakeHost) once(on map[string]func(), tag string) {
 	if fn := on[tag]; fn != nil {
 		delete(on, tag)
@@ -109,8 +109,6 @@ func (h *fakeHost) Spawn(a pane.Addr, cwd, _ string, argv []string) (int, error)
 }
 func (h *fakeHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
 
-// proven reports that id is the ident in tag's seat dir, which picks the seat's pane; a lead's
-// tag names its pane alone.
 func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
 	var rec proc.Ident
@@ -218,8 +216,6 @@ func (h *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
 	return nil
 }
 
-// leadHost is fakeHost that rings its lead: each LeadRead answers lead and readErr, and each
-// LeadRing that types is a ring.
 type leadHost struct {
 	*fakeHost
 	lead             pane.LeadScreen
@@ -272,7 +268,6 @@ attention:
   needs_input: ["DIALOG?"]
 `
 
-// fakeKey is the fingerprint of a role with no model, effort or args under fakeHarness.
 var fakeKey = func() string {
 	a := &harness.Adapter{}
 	if err := store.DecodeYAML([]byte(fakeHarness), a); err != nil {
@@ -308,8 +303,6 @@ roles:
 council: true
 `
 
-// fakeScript answers each hook with <hook>.out, or ok, appends every stdin to <hook>.all,
-// copies the watcher's pid file as it was when the hook ran, and runs <hook>.sh when there is one.
 const fakeScript = `#!/bin/sh
 d=$(dirname "$0")
 cp "$HOME/.munsu/watch.pid" "$d/$2.pid" 2>/dev/null
@@ -342,7 +335,6 @@ func git(t *testing.T, dir string, args ...string) string {
 
 const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n"
 
-// repoTemplate is the primary each fixture copies, built once: main with one commit of a.txt.
 var repoTemplate string
 
 // atStart is a runner made before any test's signal.Notify, so it reads the signals the test
@@ -427,8 +419,6 @@ func (f *fixture) start(id, layout string) *task.Task {
 	return tk
 }
 
-// key is the file name of a notice of kind about task id, its parts as written on disk; a task
-// that is not live has no uuid.
 func (f *fixture) key(kind, id string, parts ...any) string {
 	tk := f.about(id)
 	s := []string{kind, tk.ID, tk.UUID}
@@ -438,12 +428,10 @@ func (f *fixture) key(kind, id string, parts ...any) string {
 	return strings.Join(s, "_")
 }
 
-// nk is the key of a notice of kind about task id.
 func (f *fixture) nk(kind task.NoticeKind, id, seat string, rest ...any) task.NoticeKey {
 	return f.about(id).NoticeKey(kind, seat, rest...)
 }
 
-// about is task id, or with only its id one that is not live.
 func (f *fixture) about(id string) *task.Task {
 	if k, err := task.Load(f.e, id); err == nil {
 		return k
@@ -451,7 +439,6 @@ func (f *fixture) about(id string) *task.Task {
 	return &task.Task{ID: id}
 }
 
-// advance moves the clock by d while a Run's jobs may read it.
 func (f *fixture) advance(d time.Duration) {
 	f.cmu.Lock()
 	defer f.cmu.Unlock()
@@ -486,7 +473,6 @@ func (f *fixture) path(elem ...string) string {
 	return f.e.Home.Tasks(elem...)
 }
 
-// dir is task id's dir under tasks/, and sd seat s's in it.
 func (f *fixture) dir(id string) taskdir.Dir       { return taskdir.Dir(f.e.Home.Tasks(id)) }
 func (f *fixture) sd(id, s string) taskdir.SeatDir { return f.dir(id).Seat(s) }
 func (f *fixture) read(p string) string            { data, _ := os.ReadFile(p); return string(data) }
@@ -499,7 +485,6 @@ func (f *fixture) seat(id, s string) *taskdir.Seat {
 	return st
 }
 
-// handIn commits in the writer's tree and runs munsu done there.
 func (f *fixture) handIn(id string) string { return f.handInAs(id, "soldier-1") }
 
 func (f *fixture) handInAs(id, seat string) string { return f.handInWith(id, seat, "summary of "+seat) }
@@ -516,7 +501,6 @@ func (f *fixture) handInWith(id, seat, body string) string {
 	return git(f.t, tree, "rev-parse", "HEAD")
 }
 
-// asSeat runs git in the primary under seat's committer identity.
 func (f *fixture) asSeat(id, seat string, args ...string) {
 	f.t.Helper()
 	tk, err := task.Load(f.e, id)
@@ -527,7 +511,6 @@ func (f *fixture) asSeat(id, seat string, args ...string) {
 	git(f.t, f.primary, append([]string{"-c", "user.name=" + n, "-c", "user.email=" + e}, args...)...)
 }
 
-// side commits c.txt as the Human on a new branch side of the primary, then returns to main.
 func (f *fixture) side() {
 	f.t.Helper()
 	git(f.t, f.primary, "switch", "-q", "-c", "side")
@@ -553,7 +536,6 @@ func (f *fixture) writeDone(id, seat string, h taskdir.Handin) {
 	}
 }
 
-// inbox lists the names in a seat's inbox.
 func (f *fixture) inbox(id, seat string) []string {
 	ents, _ := os.ReadDir(f.sd(id, seat).Inbox())
 	var n []string
@@ -563,7 +545,6 @@ func (f *fixture) inbox(id, seat string) []string {
 	return n
 }
 
-// notice reads a lead notice and fails unless it has every want and none of not.
 func (f *fixture) notice(id, name string, want, not []string) {
 	f.t.Helper()
 	n := f.read(filepath.Join(f.sd(id, taskdir.Lead).Inbox(), name))
@@ -579,7 +560,6 @@ func (f *fixture) notice(id, name string, want, not []string) {
 	}
 }
 
-// execs leaves t1/seat's pid running with its start time, as another program.
 func execs(f *fixture, seat string) {
 	f.t.Helper()
 	id, err := f.sd("t1", seat).ReadIdent()
@@ -606,8 +586,6 @@ func (f *fixture) plugin(name, hooks string, outs map[string]string) string {
 	return dir
 }
 
-// handins lists each consumed hand-in's result for a seat: each answered one's, then "" for
-// each still pending.
 func (f *fixture) handins(id, s string) []string {
 	var rs []string
 	for _, dir := range []string{f.sd(id, s).AnsweredHandin(), f.sd(id, s).Handin()} {
@@ -621,26 +599,16 @@ func (f *fixture) handins(id, s string) []string {
 	return rs
 }
 
-// files is one 1s pass, and every job it queued.
 func (f *fixture) files() {
 	f.w.files()
 	f.w.jobs.Wait()
 }
 
-// panes is one 30s pass, and every job it queued.
 func (f *fixture) panes() {
 	f.w.panes()
 	f.w.jobs.Wait()
 }
 
-// TestRoundSuperseded: a round still open when the next opens, by munsu review or by a hand-in
-// on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
-// its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
-// A round a FAIL decided, whose tally reads a screen while munsu review opens the next, or is
-// queued behind a hand-in's done hook on a new sha, ends FAIL in that write too, and its tally
-// posts its decide notice; one whose tally the signal skipped before munsu review gets it from
-// the next watcher, a PASS with the passed sha to push, and a decided STALLED its stalled
-// notice. A restarted watcher posts nothing for a round superseded undecided.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
@@ -648,7 +616,6 @@ func TestRoundSuperseded(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	// skipped votes reviewer-2.r1 v2, and reviewer-1.r1 v1 when given, on a watcher the signal ended.
 	skipped := func(v2 string, v1 ...string) func(f *fixture) string {
 		return func(f *fixture) string {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -716,11 +683,9 @@ func TestRoundSuperseded(t *testing.T) {
 			if tc.decide != (strings.Contains(lead, ": "+tc.out+".") && strings.Contains(lead, "reasons of reviewer-2.r1")) || (tc.decide && tc.out == "FAIL") != strings.Contains(soldier, ": FAIL.") {
 				t.Fatalf("decide notice: lead %q soldier %q", lead, soldier)
 			}
-			// The branch may have moved since the PASS, which no one read: the passed sha is pushed.
 			if tc.out == "PASS" && (!strings.Contains(lead, "push "+sha+", not the branch") || strings.Contains(lead, "Integrate it with")) {
 				t.Fatalf("PASS notice %q", lead)
 			}
-			// A decided PASS or STALLED took reviewer-1.r1's vote too.
 			voted, late := tc.decide && tc.out != "FAIL", []string{"late"}
 			if voted {
 				late = []string{"late", "ok"}
@@ -746,9 +711,6 @@ func TestRoundSuperseded(t *testing.T) {
 	}
 }
 
-// TestRoundLifecycle: a hand-in opens round 1 on its sha, a FAIL ends it at once, the lead
-// and the hand-in seat get decide with every reason, readers are killed, a late verdict is
-// ignored, and the ended round never respawns.
 func TestRoundLifecycle(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -788,7 +750,6 @@ func TestRoundLifecycle(t *testing.T) {
 		os.Chtimes(filepath.Join(r1, "handin", name), at, at)
 	}
 	os.Chmod(r1, 0o700)
-	// A tally whose outcome line fails to write ends nothing, logs once, and a later pass tallies again.
 	os.Chmod(f.path("t1"), 0o500)
 	f.files()
 	f.files()
@@ -834,10 +795,7 @@ func TestRoundLifecycle(t *testing.T) {
 	}
 }
 
-// TestHandinRefusals: one blocking and one nearest valid row per hand-in check. A refusal is
-// recorded once, tells the seat, and logs nothing on later passes. A "*" in a result splits
-// the wanted prefix from text the result must contain. A tip or committer read whose git hangs is
-// cut at tipWait, logged once, and leaves the hand-in pending, unrefused, for a later pass.
+// A "*" in a result splits the wanted prefix from text the result must contain.
 func TestHandinRefusals(t *testing.T) {
 	t.Parallel()
 	done := func(f *fixture, seat string, h taskdir.Handin) {
@@ -1069,10 +1027,6 @@ func TestHandinRefusals(t *testing.T) {
 	}
 }
 
-// TestRoundUnopened: a hand-in whose round does not open, here for a pane host that does not
-// load, is logged once and told to the lead once over many passes, stays pending, and opens its
-// round on the first pass after the host loads. Errors that differ only in a temp file's name
-// are one cause: one line, one notice.
 func TestRoundUnopened(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1093,7 +1047,6 @@ func TestRoundUnopened(t *testing.T) {
 	if r := f.read(f.dir("t1").Round()); r != "1 "+sha+" open\n" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
 		t.Fatalf("round %q, handins %q", r, f.handins("t1", "soldier-1"))
 	}
-	// Errors that differ only in a temp file's name are one cause.
 	for _, tmp := range []string{".tmp-1111", ".tmp-2222"} {
 		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.dir("t1").Round()))
 	}
@@ -1103,14 +1056,6 @@ func TestRoundUnopened(t *testing.T) {
 	}
 }
 
-// TestDoneHooks: a refusal stops the round and is recorded; a retry backs off from 30s,
-// doubling to 10m, is not recorded, tells the lead after an hour, and is re-asked with the
-// same event id, also by a new watcher after a restart. A hook still running stalls no other
-// task: the pass routes its mail, and the same sha handed in meanwhile is a duplicate that runs
-// no hook. A start request whose child's start hook still runs holds its task's flock: the pass
-// skips that task, logging it once after a pane poll's wait, and its next request waits for a
-// later pass. A pending hand-in a crash left beside its answer is not run again. An ok opens
-// the round.
 func TestDoneHooks(t *testing.T) {
 	t.Parallel()
 	for _, slow := range []bool{true, false} {
@@ -1257,7 +1202,6 @@ func TestDoneHooks(t *testing.T) {
 			t.Fatalf("events %v calls %d", events, strings.Count(string(all), `"event":`))
 		}
 		os.Remove(filepath.Join(dir, "done.out"))
-		// A restart keeps the backoff: no call before its next try, the call at it.
 		next := f.clock
 		f.clock = next.Add(-time.Second)
 		f.w = newWatcher(context.Background(), f.e, f.sys)
@@ -1277,10 +1221,6 @@ func TestDoneHooks(t *testing.T) {
 	})
 }
 
-// TestDoneNoticeRace: a done hook's notices are recorded under the flock after re-checking that
-// the id still holds the task's uuid, so a done that lost to a stop posts nothing, leaves no
-// tasks/<id> behind, and posts nothing into or opens no round on a later task started at the
-// id, also when that start happens in an earlier queued hand-in's hook.
 func TestDoneNoticeRace(t *testing.T) {
 	t.Parallel()
 	const mv = `mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/t1" "$HOME/.munsu/tasks/.done/t1.1700000000"`
@@ -1339,9 +1279,6 @@ func TestDoneNoticeRace(t *testing.T) {
 	}
 }
 
-// TestRequestActRace: a request queued behind an earlier one whose hook stops its task and a
-// later task takes the id acts on nothing, so the later task gets no child it never asked for;
-// the watcher log names it dropped, and the earlier one unanswered.
 func TestRequestActRace(t *testing.T) {
 	t.Parallel()
 	const later = `mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/boss" "$HOME/.munsu/tasks/.done/boss.1700000000" && cp -R "$HOME/.munsu/tasks/.done/boss.1700000000" "$HOME/.munsu/tasks/boss" && grep -v '^uuid:' "$HOME/.munsu/tasks/.done/boss.1700000000/task.yaml" > "$HOME/.munsu/tasks/boss/task.yaml" && echo 'uuid: 22222222-2222-4222-8222-222222222222' >> "$HOME/.munsu/tasks/boss/task.yaml"`
@@ -1399,17 +1336,12 @@ func TestRequestActRace(t *testing.T) {
 	}
 }
 
-// TestDoneHookFailureLog: each failed attempt of a done hook that retries is logged with its
-// plugin, seat, exit status, a bounded stderr tail and the time of the next try, and kept as the
-// hand-in's wait, framed, until the hook passes; the retry timing is the same as for a hook that
-// asks to retry.
 func TestDoneHookFailureLog(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, script string
 		want, not    []string
-		// unwritable is a retry/ the watcher cannot write: the backoff holds all the same, one
-		// call per next try, the delay doubling, and the failed write is logged once.
+		// unwritable is a retry/ the watcher cannot write.
 		unwritable bool
 	}{
 		{"exit status and stderr", "echo boom >&2\nexit 9\n", []string{"plugin forge done: exit status 9: boom", "t1/soldier-1"}, nil, false},
@@ -1506,8 +1438,6 @@ func TestDoneHookFailureLog(t *testing.T) {
 	}
 }
 
-// TestRecoverStopApply: a stop apply with no terminal result is re-delivered after a
-// restart, its notices into the record's lead inbox under one ring, and recovery never replays tick.
 func TestRecoverStopApply(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1572,7 +1502,6 @@ func TestRecoverStopApply(t *testing.T) {
 	}
 }
 
-// child makes kid a child of boss/captain-1, and gk a child of kid/soldier-1.
 func (f *fixture) child() {
 	f.start("boss", "stand")
 	for id, parent := range map[string]string{"kid": "boss/captain-1", "gk": "kid/soldier-1"} {
@@ -1584,7 +1513,6 @@ func (f *fixture) child() {
 	}
 }
 
-// unload is a host hook that makes task id not load, its task.yaml kept as <id>.yaml in HOME.
 func (f *fixture) unload(id string) func() {
 	return func() {
 		good, _ := os.ReadFile(f.dir(id).TaskYAML())
@@ -1595,9 +1523,6 @@ func (f *fixture) unload(id string) func() {
 
 const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 
-// TestRequestRefusals: one blocking and one nearest valid row per request check, and per
-// manage flag. A refusal restarts, stops, starts or spawns nothing and answers refused, logged
-// once; a valid manage request is managed, a valid spawn spawned, a valid start started.
 func TestRequestRefusals(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
@@ -1615,7 +1540,6 @@ func TestRequestRefusals(t *testing.T) {
 		os.WriteFile(filepath.Join(bin, "lsof"), []byte(sh), 0o700)
 		f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	}
-	// parent runs before, then sets the parent link in the task.yaml under tasks/ that glob names.
 	parent := func(link string, before func(f *fixture), glob ...string) func(f *fixture) {
 		return func(f *fixture) {
 			if before != nil {
@@ -1776,7 +1700,6 @@ func TestRequestRefusals(t *testing.T) {
 				os.WriteFile(p, []byte(tc.body), 0o600)
 			}
 			spawned := len(f.host.spawned)
-			// A managed stop names each branch it deleted, as the lead's stop prints it.
 			var deleted []string
 			if tc.gone != "" && !strings.HasPrefix(tc.row, "stop of a stopped descendant") {
 				for _, l := range strings.Split(git(t, f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/"+tc.gone+"-*"), "\n") {
@@ -1879,10 +1802,7 @@ func TestRequestRefusals(t *testing.T) {
 	}
 }
 
-// TestRequestOrder: a seat's answers reach its inbox, read in mtime order, in the order it wrote
-// its requests, whatever their uuids and whether each is acted on or refused, and so they do on a
-// clock that reads the same for every post of the pass, as a coarse kernel stamp does: post
-// stamps each answer 1µs past the last, whatever the kernel stamps.
+// A clock that ties reads the same for every post of the pass, as a coarse kernel stamp does.
 func TestRequestOrder(t *testing.T) {
 	t.Parallel()
 	for _, row := range []string{"a clock that moves", "a clock that ties"} {
@@ -1922,8 +1842,6 @@ func TestRequestOrder(t *testing.T) {
 	}
 }
 
-// TestManagedRetire: a seat's stop request with a seat retires that seat of a descendant,
-// answers with the seat it retired, and is logged, as the watcher acted.
 func TestManagedRetire(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
@@ -1946,11 +1864,6 @@ func TestManagedRetire(t *testing.T) {
 	}
 }
 
-// TestManagedReviewSupersedes: a seat's review request that ends an open round answers managed
-// with the superseded round and its outcome; over no open round, with the round it opened. When
-// gk does not load once the kill of its old readers began, the lead's notice of a reader that did
-// not start is keyed on the request, with munsu ls as the step, and the notice hooks run; a new
-// request with the same failure posts anew.
 func TestManagedReviewSupersedes(t *testing.T) {
 	t.Parallel()
 	const review = "kind: manage\nverb: review\ntarget: gk\n"
@@ -2037,8 +1950,6 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			if tc.unload == "" {
 				return
 			}
-			// m2, over a new commit, fails the same way in round 3, once the kill of round 2's
-			// readers began.
 			for i, m := range []string{m1, m2} {
 				if m == m2 {
 					os.Rename(filepath.Join(f.e.Home.Root, "gk.yaml"), f.dir("gk").TaskYAML())
@@ -2070,8 +1981,6 @@ func TestManagedReviewSupersedes(t *testing.T) {
 	}
 }
 
-// TestReasons: each tally reason names its own reader, for a voted reader and an absent one,
-// and a reader with no verdict has none.
 func TestReasons(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2106,10 +2015,6 @@ func TestReasons(t *testing.T) {
 	}
 }
 
-// TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
-// brief, and a spawn that task.Spawn refuses answers refused with its reason. A seat that is
-// recorded but fails to start answers spawned, naming the seat that did not start and that the
-// lead has the cause, since it respawns on resume.
 func TestSpawnRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2142,15 +2047,8 @@ func TestSpawnRequest(t *testing.T) {
 	}
 }
 
-// TestStartRequest: a child that is recorded but whose seat fails to spawn answers started,
-// naming the seat that did not start and that the lead has the cause, since its seats respawn
-// on resume; naming more than one, the causes. A resumed standing child's kid's failures are
-// named as the kid's, at any depth. A child that does not load once its start returns has its
-// notices keyed on the requester's task, once, and runs the notice hooks. The lead gets n spawn
-// and close notices.
 func TestStartRequest(t *testing.T) {
 	t.Parallel()
-	// child starts id on layout as a child of seat parent.
 	child := func(f *fixture, id, layout, parent string) {
 		f.start(id, layout)
 		var tk task.Task
@@ -2163,14 +2061,11 @@ func TestStartRequest(t *testing.T) {
 	}
 	one, more := ", and the lead has the cause and the step", ", and the lead has the causes and the steps"
 	const start = "kind: start\nid: c2\nlayout: duo\ntext: go\n"
-	// standing makes c2 a standing child whose captain-1 is dead, with kid gc.
 	standing := func(f *fixture) {
 		child(f, "c2", "stand", "boss/captain-1")
 		child(f, "gc", "", "c2/captain-1")
 		f.host.state["c2/captain-1"] = proc.Dead
 	}
-	// unload makes c2 not load, its task.yaml kept as c2.yaml in HOME, once its resume reaches
-	// gc/soldier-1, dead.
 	unload := func(f *fixture) {
 		f.host.state["gc/soldier-1"] = proc.Dead
 		f.host.onAlive = map[string]func(){"gc/soldier-1": f.unload("c2")}
@@ -2236,7 +2131,6 @@ func TestStartRequest(t *testing.T) {
 			if !strings.HasPrefix(r, "started c2; ") || !strings.HasSuffix(r, tc.want) || strings.ContainsAny(r, "\x1b\r") || strings.Contains(r, "boom") || strings.Contains(r, "directory") || strings.Contains(r, "munsu") {
 				t.Fatalf("a recorded start that failed answered %q", r)
 			}
-			// notices are the lead's spawn and close notices, and those of tc's key prefix.
 			notices := func() (all, got []string) {
 				for _, n := range f.inbox("boss", "lead") {
 					if strings.HasPrefix(n, "spawn_") || strings.HasPrefix(n, "close_") {
@@ -2265,8 +2159,6 @@ func TestStartRequest(t *testing.T) {
 					t.Fatalf("round notices %v of %v", round, all)
 				}
 				f.notice("boss", round[0], []string{"task c2 did not open its round cleanly: ", "is a directory", "check it with munsu ls c2"}, []string{"\x1b", "\r"})
-				// The same failures again: a replay of m1, by the next watcher, posts nothing new; a new
-				// request m2 posts one new notice per failure.
 				for _, m := range []string{m1, m2} {
 					good, _ := os.ReadFile(filepath.Join(f.e.Home.Root, "c2.yaml"))
 					os.WriteFile(f.dir("c2").TaskYAML(), good, 0o600)
@@ -2290,10 +2182,6 @@ func TestStartRequest(t *testing.T) {
 	}
 }
 
-// TestRestartRequest: a restart whose seat does not start after the kill is refused with no
-// cause or step in its text, and the lead gets the cause and the seat's dead step. When kid does
-// not load once the kill began (m2, m3), the lead gets the cause and munsu ls as the step, keyed
-// on the request, and the notice hooks run: a new request with the same failure posts anew.
 func TestRestartRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2334,8 +2222,6 @@ func TestRestartRequest(t *testing.T) {
 	}
 }
 
-// TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
-// nothing. boss/captain-1 manages its grandchild gk.
 func TestManageVerb(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ verb, err string }{
@@ -2358,16 +2244,9 @@ func TestManageVerb(t *testing.T) {
 	}
 }
 
-// TestRequestInterrupted: after a crash, a consumed request whose action ran is answered with
-// what it did, and one whose action never began gets refused ("interrupted"); a review or
-// restart that began, or a start whose child is gone, is refused as perhaps run. A replay
-// checks the request as the consumer does. One a crash left beside its answer is answered, and
-// only leaves req/. A crash ends the job in the host's spawn or kill. Crash "ctx" ends the
-// watcher's ctx after the pass consumed the request and queued its job and before the job runs,
-// which still acts, its hooks included, and leaves rw/req empty; "ctx first" ends it before that
-// pass, which leaves the request in rw/req for the next watcher to act on.
-// Either leaves kid's hand-in, whose job runs nothing, unanswered for the next watcher.
-// between lands after recovery queues the replay and before it runs.
+// A crash ends the job in the host's spawn or kill. Crash "ctx" ends the watcher's ctx after the
+// pass consumed the request and queued its job and before the job runs; "ctx first" ends it
+// before that pass. between lands after recovery queues the replay and before it runs.
 func TestRequestInterrupted(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
@@ -2377,12 +2256,10 @@ func TestRequestInterrupted(t *testing.T) {
 		return "acting: true\nrequest: |\n  " + strings.ReplaceAll(strings.TrimSuffix(req, "\n"), "\n", "\n  ") + "\n"
 	}
 	padded := func(n int) string { return stop + "#" + strings.Repeat("x", n-len(stop)-2) + "\n" }
-	// applied: gk is stopped and its stop hook ran to its end, the watcher's ctx ended or not.
 	applied := func(f *fixture) bool {
 		pending, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("gk.*")).PendingApply())
 		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Plugins("pager", "stop.all"))
 	}
-	// started: c2 is boss/captain-1's child and its start hook ran.
 	started := func(f *fixture) bool {
 		c2, err := task.Load(f.e, "c2")
 		all, _ := os.ReadFile(f.e.Home.Plugins("pager", "start.all"))
@@ -2537,8 +2414,6 @@ func TestRequestInterrupted(t *testing.T) {
 	}
 }
 
-// TestRequestDir: a seat-planted directory in rw/req is consumed and refused once; the loop
-// does not spam.
 func TestRequestDir(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2565,13 +2440,7 @@ const (
 	m8 = "88888888-8888-4888-8888-888888888888"
 )
 
-// TestRoute: the watcher links a message once its route checks, its from line stamped from
-// the outbox's owner. A reader route, a non-regular file and a non-UUID name (which could take a
-// notice's key) are refused and logged once, and the loop goes on; each refused message gives its
-// sender, or the lead for a retired one, one refused notice with the reason, and a delivered
-// message gives none, nor does one gone before its open; a notice cuts a long name, to and reason. A name already in the inbox is a
-// pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
-// A header longer than the watcher's read keeps one from: line, the stamp.
+// A non-UUID name could take a notice's key.
 func TestRoute(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2594,7 +2463,6 @@ func TestRoute(t *testing.T) {
 	long := "long-" + strings.Repeat("x", 250)
 	os.WriteFile(filepath.Join(out, long), []byte("to: t1/lead\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(f.sd("t1", "lead").Outbox(), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
-	// An outbox under a seat dir munsu could not have made is never read.
 	var strays []string
 	for _, s := range []string{"Not A Seat", "soldier-1.r0", "soldier-1\x1b[2J"} {
 		strays = append(strays, filepath.Join(f.sd("t1", s).Outbox(), m7))
@@ -2604,7 +2472,6 @@ func TestRoute(t *testing.T) {
 	for range 3 {
 		f.files()
 	}
-	// A message gone between SendOrder and its open, as when munsu stop moves the task dir, is not refused.
 	tk := f.load("t1")
 	f.w.deliver(tk, tk.Outboxes()[slices.IndexFunc(tk.Outboxes(), func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
 	mail := func(s string) []string {
@@ -2623,7 +2490,6 @@ func TestRoute(t *testing.T) {
 			}
 		}
 	}
-	// A name that is not a uuid, up to NAME_MAX long, is keyed by its sha256.
 	hashed := func(name string) string {
 		sum := sha256.Sum256([]byte(name))
 		return hex.EncodeToString(sum[:])[:16]
@@ -2730,9 +2596,6 @@ func TestRoute(t *testing.T) {
 	}
 }
 
-// TestSeatDirContainment holds one blocking row and its nearest valid row per seat-dir
-// containment refusal: an outbox or req dir the seat replaced with a link is
-// refused and nothing it points at is removed or moved.
 func TestSeatDirContainment(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2770,11 +2633,6 @@ func TestSeatDirContainment(t *testing.T) {
 	}
 }
 
-// TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
-// dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
-// The lead's own mail is never held. The newest are held, and the lead reads in send order,
-// though names, being uuids, sort in any order, and though messages lacking from: are rewritten
-// with it as they are delivered.
 func TestMailCap(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2848,8 +2706,6 @@ func TestMailCap(t *testing.T) {
 	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
 		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
-	// A message whose link fails on every pass is not counted against the cap: once its inbox
-	// is back, it and the next message are delivered, not held.
 	f.clock = f.clock.Add(time.Minute)
 	in := f.sd("t1", "lead").Inbox()
 	os.Rename(in, in+".keep")
@@ -2874,8 +2730,6 @@ func TestMailCap(t *testing.T) {
 	}
 }
 
-// TestChildHeld: a child task's held notice climbs to the root lead, who can release it,
-// past the parent seats that lead it.
 func TestChildHeld(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2914,8 +2768,6 @@ func TestChildHeld(t *testing.T) {
 	}
 }
 
-// TestLeadBoxParent: a child's notice goes to the parent seat's inbox; a parent that is not a
-// task and seat name has no lead box, so nothing is written and the root lead is not found.
 func TestLeadBoxParent(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2996,12 +2848,9 @@ func TestLeadBoxParent(t *testing.T) {
 	}
 }
 
-// TestChildOutcome: the seat that leads a child task gets each round outcome with no integrate
-// step and no ## Remember, and only steps its role can run; the root task's lead gets a PASS in
-// its own form and integrates it, from the child's primary. A reparented child's lead is the root
-// pane: one notice. captain replaces the captain role's can_manage, and noStart drops its
-// can_start; child "poll" is a council c2 under boss/captain-1, "pollh" one whose roles take
-// --harness fake, and "q" a duo c2 there in a second project whose primary is Q.
+// captain replaces the captain role's can_manage, and noStart drops its can_start; child "poll" is
+// a council c2 under boss/captain-1, "pollh" one whose roles take --harness fake, and "q" a duo c2
+// there in a second project whose primary is Q.
 func TestChildOutcome(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3114,8 +2963,6 @@ func TestChildOutcome(t *testing.T) {
 	}
 }
 
-// TestReusedChildID: a child task that reuses a stopped child's id gets its own decide notice in
-// the parent seat's inbox, which keeps the stopped child's notice and its ack.
 func TestReusedChildID(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -3142,9 +2989,6 @@ func TestReusedChildID(t *testing.T) {
 	}
 }
 
-// TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
-// ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
-// escalates its mail at once.
 func TestHoldMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3202,9 +3046,6 @@ func TestHoldMode(t *testing.T) {
 	}
 }
 
-// TestChildRoute: a seat acting as a child's lead reaches only that child's writers, never a
-// task it does not lead, and each refusal's notice tells the seat why; a child's mail to lead
-// lands in the parent seat's inbox.
 func TestChildRoute(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -3241,13 +3082,6 @@ func TestChildRoute(t *testing.T) {
 	}
 }
 
-// TestReportUp: a writer that is not the hand-in seat notifies the seat it reports to, or the
-// lead, and opens no round. Its branch reaches the primary from its clone. Only the hand-in seat
-// gets the git step, which merges the branch into its own tree, a clone's fetching it from the
-// primary first; the lead gets the step to name the branch to the hand-in seat, with the same git
-// step, and any other reader the branch alone. A hand-in of the task's base sha, which a worker may make, says there
-// is nothing to merge. Each notice ends its preview with the worker's screen, redacted, unless
-// its pane is dead, though the host kept it and reads it.
 func TestReportUp(t *testing.T) {
 	t.Parallel()
 	const (
@@ -3300,10 +3134,12 @@ func TestReportUp(t *testing.T) {
 				screen = append(screen[2:], "END-OF-WIDE")
 				tail, cut = task.ScreenFrame+strings.Join(screen[7:], "\n"), true
 			case "cut":
-				// One line, so the cut lands in it at a rune start: inside [redacted], as redaction runs first; cut first, inside abc123secret.
+				// One line, so the cut lands in it at a rune start: inside [redacted], as redaction
+				// runs first; cut first, inside abc123secret.
 				screen, tail, cut = []string{"token: abc123secret " + strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted] "+strings.Repeat("- ", 1019), true
 			case "wide":
-				// 600 4-byte runes then 3 ASCII bytes: the 2 KiB cut lands 3 bytes into rune 89, so the tail starts at rune 90.
+				// 600 4-byte runes then 3 ASCII bytes: the 2 KiB cut lands 3 bytes into rune 89, so
+				// the tail starts at rune 90.
 				screen, tail, cut = []string{strings.Repeat("𝐀", 600) + "END"}, task.ScreenFrame+strings.Repeat("𝐀", 511)+"END", true
 			}
 			f.host.screen["t1/helper-1"] = screen
@@ -3331,14 +3167,12 @@ func TestReportUp(t *testing.T) {
 			}
 			body := f.read(f.path("t1", "seats", n[0]))
 			if cut {
-				// A cut tail opens with a note of the cut and where the rest shows.
 				head, rest, _ := strings.Cut(body, task.ScreenFrame+"[")
 				note, rest, _ := strings.Cut(rest, "]\n")
 				if !strings.Contains(note, task.CutAt(task.Preview)) || !strings.Contains(note, "last lines") || !strings.Contains(note, "munsu ls t1/helper-1") || strings.Contains(body, "munsu attach") {
 					t.Fatalf("cut note %q in %q", note, body)
 				}
 				body = head + task.ScreenFrame + rest
-				// The rest that note names is the read it cut, kept before any pane poll.
 				if got := f.read(f.sd("t1", "helper-1").Last()); got != strings.Join(screen, "\n")+"\n" {
 					t.Fatalf("last.txt %q", got)
 				}
@@ -3365,12 +3199,6 @@ func TestReportUp(t *testing.T) {
 	}
 }
 
-// TestRemember: a body's ## Remember section reaches the task's lead once, framed and with who
-// may keep it, in every notice that carries the body, and the hand-in seat's in the round's
-// decide, before any seat's screen; one over its cap says so with where the whole text is. A seat
-// that gets the same notice gets the rest of the body but none of the section. The lead's
-// hand-in and the root lead's one-reader PASS decide, built at every bound a test can reach,
-// read whole from the inbox, inside task.NoticeCap, and inside task.NoticeText but their paths.
 func TestRemember(t *testing.T) {
 	t.Parallel()
 	const curate = "The lead or the Human may curate it into ~/.munsu/prompts/<file>; seats never write there, and neither does munsu."
@@ -3391,8 +3219,6 @@ func TestRemember(t *testing.T) {
 		os.WriteFile(f.e.Home.Layouts("big.yaml"), []byte("name: big\nroles:\n"+roles), 0o600)
 		return primary, base
 	}
-	// within checks that raw quotes each path as often as want says, and fits the cap, and its
-	// text but those paths NoticeText.
 	within := func(t *testing.T, raw string, want map[string]int) {
 		n := len(raw)
 		for p, c := range want {
@@ -3437,7 +3263,6 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the lead's notice: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 2})
-		// The body, its ## Remember and the screen tail are each cut, and the tail names its seat to ls.
 		if m := read(t, f, id, n[0]); strings.Count(m.Text, task.CutAt(task.Preview)) != 3 || !strings.Contains(m.Text, "munsu ls "+id+"/"+s+" shows the rest") || strings.Contains(m.Text, "munsu attach") ||
 			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) {
 			t.Fatalf("the lead's inbox: %q", m.Text)
@@ -3470,7 +3295,6 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the root lead's decide: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 3, primary: 1, base: 4})
-		// The killed reader's cut tail names its ls, which reads the last.txt its kill saved.
 		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 4 || !strings.Contains(m.Text, "munsu ls "+id+"/"+reader+" shows the rest") || strings.Contains(m.Text, "munsu attach") ||
 			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) || !strings.HasSuffix(f.read(f.sd(id, reader).Last()), "on screen\n") {
 			t.Fatalf("the root lead's inbox: %q", m.Text)
@@ -3530,11 +3354,6 @@ func TestRemember(t *testing.T) {
 	})
 }
 
-// TestSidebar: each seat's status and attention, and the count that needs the Human, reach the
-// host once per change, the count down to none once the host's last task ends; a failed call
-// logs one line and is not retried while the value holds, a host whose clear failed stays in
-// watch.needs until a clear succeeds, and a respawned seat gets its value again. A husk under
-// the seat's tag gets none of it.
 func TestSidebar(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3619,12 +3438,6 @@ func TestSidebar(t *testing.T) {
 	}
 }
 
-// TestRoundEnds: a PASS tells the lead which branch passed and to integrate it itself, a
-// direct task's already on its branch, whose passed sha it pushes, and, once the primary's branch is past or off the passed
-// sha, to integrate that sha or review the new head, a clone's later commits not fetched; a BLOCKED reader is absent and its reasons reach the
-// lead, its screen as the tally reads it after them; a reader's second verdict is late; a watcher
-// that starts after a crash between the deciding verdict and its tally concludes the round; a
-// git that hangs reading the branch is cut at gitWait, logged once, and the branch reads as unmoved.
 func TestRoundEnds(t *testing.T) {
 	t.Parallel()
 	branched := "passed.\nIntegrate it with your own git, gh or gh-axi: push munsu/t1-soldier-1 from the primary PRIMARY, open a PR into main and merge it with a merge commit, not a squash or rebase; munsu never pushes. Once it is merged, stop the task with munsu stop t1; stop reads main in the primary, so after a merge on a forge, pull it into main there first.\n"
@@ -3699,8 +3512,6 @@ func TestRoundEnds(t *testing.T) {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
 			start := time.Now()
 			if tc.move == "shutdown" {
-				// A tally job after the signal writes nothing; the next watcher's pass tallies the
-				// round, and its job, signalled while it reads a screen, still reads the branch.
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 				f.w.ctx = ctx
@@ -3743,8 +3554,6 @@ func TestRoundEnds(t *testing.T) {
 	}
 }
 
-// TestGC: the 30s pass runs git gc --auto in the primary, and Run's ctx ending cuts a gc that
-// hangs, unlogged.
 func TestGC(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -3790,12 +3599,6 @@ func TestGC(t *testing.T) {
 	}
 }
 
-// TestPluginNotices: a hook's notice reaches a layout seat of its task, a spawned seat not
-// retired, or the lead, never a reader or any other name, whether the watcher ran the hook or
-// a command did; a refusal is given once, and the watcher logs the same refusal of each seat
-// request's acquire once. A hook with no task to deliver to,
-// as a refused start has, gives it to whoever ran the command, never to a reader: printed to a
-// lead, or, for a seat's start request, posted to that seat.
 func TestPluginNotices(t *testing.T) {
 	t.Parallel()
 	const reader = "refused: *never a reader"
@@ -3919,12 +3722,6 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 	}
 }
 
-// TestRingGuards: no ring before the first hook state or ready marker, or while an attention
-// marker shows or its code is set. A ready husk under the seat's tag, as herdr restores after its
-// server restarts, is never read or rung: the seat's ident picks its pane. The lead's pane is read
-// once a pass and rung once for its unclaimed mail, its claim made first, only while its host
-// rings its lead and holds back no read of one screen over 10s; its Notify ladder runs beside it
-// on every host, and inbox still reads the claimed mail as unread.
 func TestRingGuards(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4112,9 +3909,6 @@ func TestRingGuards(t *testing.T) {
 	}
 }
 
-// TestLadder: the first ring and three re-rings 90s apart, then undelivered to the lead, at
-// most once per seat per hour; a dead endpoint escalates at once; an ack stops the ladder, and
-// new mail starts it over at once, also when an ack between two passes keeps the count.
 func TestLadder(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -4170,8 +3964,6 @@ func TestLadder(t *testing.T) {
 	}
 }
 
-// TestRungFour: a pane not proven alive in the gap after the fourth ring escalates without
-// the attach hint; a live reader whose verdict is final gets the step restart allows instead.
 func TestRungFour(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4233,11 +4025,6 @@ func TestRungFour(t *testing.T) {
 	}
 }
 
-// TestRetiredSeat: a retired seat has ended, so its mail escalates at once, even while its host
-// is unreadable, naming what it never read, and new mail escalates again within the hour; a live
-// seat's mail is rung, and waits while its host is unreadable. A seat whose stop killed its pane
-// and retired it while its doorbell read that pane gets only that notice, never one that its pane
-// is gone. A restarted seat is rung for the mail that waited.
 func TestRetiredSeat(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4316,16 +4103,6 @@ func TestRetiredSeat(t *testing.T) {
 	}
 }
 
-// TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
-// routed and escalates as undelivered. Its request, even one consumed while the seat was live
-// whose action runs after the retire, starts, spawns or manages nothing and runs no start hook,
-// and the lead is told the request is undelivered, as it is for an action of any kind that fails
-// once the seat has retired; that notice does not say nothing was done, and the log has the cause.
-// Every undelivered request is logged. The pane lead's notice gives its own command for a valid
-// request whose fields are plain words, with TEXT for the text, and the step to read the kept file
-// for any other; a seat leading the task gets no step. A request not named <uuid>.yaml is refused
-// into the seat's own inbox as ever, and never reaches the lead. A live seat's mail is rung, its
-// start request runs the start hook and starts the child, and its failed manage action is refused.
 func TestRetiredQueue(t *testing.T) {
 	t.Parallel()
 	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
@@ -4478,8 +4255,6 @@ func TestRetiredQueue(t *testing.T) {
 	}
 }
 
-// TestRetiredClimb: mail to a retired seat of a child escalates to its lead, the parent seat,
-// and from a retired parent seat on up to the root lead; a live parent seat is rung instead.
 func TestRetiredClimb(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4524,14 +4299,6 @@ func TestRetiredClimb(t *testing.T) {
 	}
 }
 
-// TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
-// pass, and its mail escalates once after silent_after from the first, also through another, a
-// partial ack and steady new mail, and again once the steady mail has waited silent_after after
-// the first is acked; so does an idle seat's whose host holds the ring while someone types in
-// its pane. The mail stays queued and rings once the seat is free; a seat busy again after that
-// ring escalates once more silent_after after it, with the rings the oldest waiting mail got,
-// four rings unacked, within the hour, escalates again, and new mail an hour later escalates
-// silent_after after it.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4596,7 +4363,6 @@ func TestBusyHold(t *testing.T) {
 				}
 				f.files()
 			}
-			// wait moves the clock on by d, sending plain mail every tc.every on the way.
 			wait := func(d time.Duration) {
 				for ; tc.every > 0 && d > tc.every; d -= tc.every {
 					f.clock = f.clock.Add(tc.every)
@@ -4615,7 +4381,6 @@ func TestBusyHold(t *testing.T) {
 				}
 				return "Unread: " + strings.Join(names, ", ") + "."
 			}
-			// held checks a held notice: the oldest mail's wait and the rings without an ack, if any.
 			held := func(name, waited, rung string) {
 				want := []string{"queued", "do not send them again. " + unread() + " Look with munsu ls t1/" + tc.seat}
 				if rung == "" {
@@ -4638,7 +4403,6 @@ func TestBusyHold(t *testing.T) {
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
 			held(n[busy], "20m0s", map[int]string{1: "once"}[tc.rings])
 			if tc.why == "" && (!tc.steer || tc.plain && !tc.ack) {
-				// free rings the seat once it is free; a ring ends the busy spell.
 				free := func(rung int) {
 					if !tc.held {
 						os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte("gen=1 state=idle"), 0o600)
@@ -4650,8 +4414,6 @@ func TestBusyHold(t *testing.T) {
 						t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
 					}
 				}
-				// spell makes the seat busy again, or typed in, and, with send, sends it new mail; it
-				// escalates once, silent_after later, giving the oldest mail's wait and its rings.
 				spell := func(row string, send bool, waited, rung string) {
 					if tc.held {
 						f.host.held = "t1/" + tc.seat
@@ -4677,9 +4439,6 @@ func TestBusyHold(t *testing.T) {
 					held(again[0], waited, rung)
 					n = f.inbox("t1", "lead")
 				}
-				// An ack of the first mail leaves the spell to the plain mail, which came with it and
-				// was told of, and ends it for steady mail, which came later: that escalates once it
-				// has waited silent_after.
 				if tc.plain || tc.every > 0 {
 					os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), first), nil, 0o600)
 					f.files()
@@ -4697,8 +4456,6 @@ func TestBusyHold(t *testing.T) {
 					f.notice("t1", m[0], []string{why + ", and munsu has waited to ring it for 20m0s;"}, []string{"without an ack"})
 					n = f.inbox("t1", "lead")
 				}
-				// The oldest waiting mail's wait and rings carry over the steady mail, which starts
-				// the ladder's rings over; the plain mail got the ring that a screen held for both.
 				free(1)
 				spell("second spell", false, map[bool]string{false: "1h0m30s", true: "55m30s"}[steady], map[bool]string{false: "once", true: "2 times"}[tc.shown != nil])
 				if !tc.steer {
@@ -4710,7 +4467,6 @@ func TestBusyHold(t *testing.T) {
 						f.files()
 					}
 					deaf := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
-					// The later spells' new mail, with every, starts the rings over after the first two.
 					if len(deaf) != 1 || len(f.host.rings) != rings+2*min(int(tc.every), 1) {
 						t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
 					}
@@ -4739,11 +4495,6 @@ func TestBusyHold(t *testing.T) {
 	}
 }
 
-// TestExitReason: a seat whose pane the host kept exited on its own; a seat whose pane is gone
-// lost it. Its exit notice and its mail's undelivered notice give the same reason, the first
-// read's, also from a restarted watcher after the kept pane was closed; a reason that cannot be
-// kept leaves the pane open. The mail waits, and a restart rings the seat for it once it can take
-// it.
 func TestExitReason(t *testing.T) {
 	t.Parallel()
 	gone := func(f *fixture) { f.host.readFail, f.host.gone = "", []string{"t1/soldier-1"} }
@@ -4815,9 +4566,6 @@ func TestExitReason(t *testing.T) {
 	}
 }
 
-// TestDeadStepMail: mail to a dead seat says what becomes of it by Restart's rules: a reader
-// that exited while its round is open is rung once revived, and one that is absent, which no
-// restart revives, has its mail named once it ends, with the step that is runnable instead.
 func TestDeadStepMail(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4850,21 +4598,13 @@ func TestDeadStepMail(t *testing.T) {
 	}
 }
 
-// TestPanes: attention sets seat.yaml and tells the lead; a writer that goes on past its code
-// is cleared and the lead told once; a reader at attention or past review_timeout is absent,
-// and one that exited without a verdict gets the lead an exit notice and stays a reader of its
-// round; munsu never restarts a seat on its own; a quiet, non-idle seat gets silent once, the
-// lines its quiet_ignore matches aside; a turn an API error ended, with no code, gets failed
-// once per generation in silent's place.
 func TestPanes(t *testing.T) {
 	t.Parallel()
-	// hookAt writes seat's hook state as written at the fixture's clock.
 	hookAt := func(f *fixture, seat, line string) {
 		p := f.sd("t1", seat).Busy()
 		os.WriteFile(p, []byte(line+"\n"), 0o600)
 		os.Chtimes(p, f.clock, f.clock)
 	}
-	// unwritable makes seat's dir, so its seat.yaml, unwritable until the test ends.
 	unwritable := func(f *fixture, seat string) {
 		dir := string(f.sd("t1", seat))
 		os.Chmod(dir, 0o500)
@@ -4879,7 +4619,8 @@ func TestPanes(t *testing.T) {
 		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
 		f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"}
 		f.host.screen["t1/reviewer-2.r1"] = []string{"LOGIN?"}
-		// Pins that locked takes a free flock under mu, so a pass's try never finds it held by a job waiting for mu.
+		// Pins that locked takes a free flock under mu, so a pass's try never finds it held by a
+		// job waiting for mu.
 		f.panes()
 		if s := f.seat("t1", "soldier-1"); s.Attention != "trust_gate" {
 			t.Fatalf("seat %+v", s)
@@ -4894,7 +4635,6 @@ func TestPanes(t *testing.T) {
 		f.notice("t1", f.key("attention", "t1", "soldier-1", "1", at), []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu hold t1/soldier-1,", "munsu attach t1/soldier-1", "munsu hold --off t1/soldier-1", "munsu clears its flag", "munsu restart t1/soldier-1 only if it exits"}, nil)
 		f.notice("t1", f.key("attention", "t1", "reviewer-1.r1", "1", at), []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart", "munsu hold"})
 		f.notice("t1", f.key("attention", "t1", "reviewer-2.r1", "1", at), []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
-		// A reader whose screen goes on stays absent: absence is final.
 		f.clock = f.clock.Add(time.Minute)
 		hookAt(f, "reviewer-1.r1", "gen=1 state=busy")
 		f.host.screen["t1/reviewer-1.r1"] = []string{"working"}
@@ -4955,7 +4695,6 @@ func TestPanes(t *testing.T) {
 			f.host.screen["boss/captain-2"] = []string{"TRUST?"}
 			f.host.onRead, f.host.onAlive = map[string]func(){"boss/captain-2": func() { tc.during(f) }}, map[string]func(){}
 			f.panes()
-			// A second stuck episode, after the first pass ended, is logged again.
 			if tc.row == "two pane passes come due" {
 				f.host.onRead["boss/captain-2"] = func() { tc.during(f) }
 				f.panes()
@@ -4984,11 +4723,8 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+s] = []string{"TRUST?"}
 		}
 		f.panes()
-		// Every advisor absent stalls the council, and its notice names the same re-run step.
 		f.notice("t1", f.key("council", "t1", "1"), []string{": STALLED.", "To run it again, run munsu start t1 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints."}, []string{"munsu review", "end this council"})
 		f.notice("t1", f.key("attention", "t1", "advisor-1.r1", "1", f.clock.UnixNano()), []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints."}, []string{"munsu restart", "munsu review"})
-		// The watcher keeps what it knows of a live task, a task dir that fails to load included,
-		// and drops it once the task is gone.
 		os.MkdirAll(f.path("t9"), 0o700)
 		os.WriteFile(f.dir("t9").TaskYAML(), []byte("{"), 0o600)
 		f.w.undel["t1/advisor-1.r1"], f.w.sent["t1/advisor-1.r1"] = f.clock, []time.Time{f.clock}
@@ -5013,7 +4749,6 @@ func TestPanes(t *testing.T) {
 		if k := known(); !slices.Equal(k, []string{"logged load t9", "seen t1/advisor-1.r1.1", "seen t1/advisor-2.r1.1", "seen t1/advisor-3.r1.1", "sent t1/advisor-1.r1", "undel t1/advisor-1.r1"}) {
 			t.Fatalf("a live task's memory %q", k)
 		}
-		// The step runs: a council stops, and the same id starts again with its round open.
 		os.RemoveAll(f.path("t9"))
 		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
@@ -5195,10 +4930,6 @@ func TestPanes(t *testing.T) {
 		}
 		f.notice("t1", key, []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"munsu hold", "only if it exits"})
 	})
-	// At exit the screen is read and saved, and an attention code there goes through
-	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen, and
-	// clears a code a live poll set. None restarts, and the pane is closed once. A code at exit is
-	// told even when seat.yaml cannot record it.
 	for _, tc := range []struct {
 		row, seat, screen, attention, notice string
 		age                                  time.Duration
@@ -5287,18 +5018,10 @@ func TestPanes(t *testing.T) {
 			}
 		})
 	}
-	// The attention window: the poll that first sees a hook state, ready marker or ack of
-	// this generation still matches its own screen; later polls do not. A code stays set while
-	// any code's marker shows and until a hook state other than failed, or an ack, written since
-	// it was set; a later code is set and told again, and a clear is told under answered. A code
-	// seat.yaml cannot record is told once and matched again in the same window until it is.
-	// needs_input also clears on proven reads ScreenClear apart that show no marker, on screens
-	// other than the one it was set on, which seat.yaml keeps by hash; the 1s pass reads it.
 	state := func(line string) func(f *fixture) {
 		return func(f *fixture) { hookAt(f, "soldier-1", line) }
 	}
 	hook := state("gen=1 state=idle")
-	// after is d on, with what happened since; later is a minute on.
 	after := func(d time.Duration, since ...func(f *fixture)) func(f *fixture) {
 		return func(f *fixture) {
 			f.clock = f.clock.Add(d)
@@ -5311,7 +5034,6 @@ func TestPanes(t *testing.T) {
 	reads := func(s proc.State, readFail string) func(f *fixture) {
 		return func(f *fixture) { f.host.state["t1/soldier-1"], f.host.readFail = s, readFail }
 	}
-	// recorded sets the hash seat.yaml keeps to screen's, or drops it for none.
 	recorded := func(screen ...string) func(f *fixture) {
 		return func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
@@ -5378,7 +5100,6 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	}
-	// writable checks a code seat.yaml could not record was told once, then makes it writable.
 	writable := func(code string) func(f *fixture) {
 		return func(f *fixture) {
 			k := f.key("attention", "t1", "soldier-1", 1, code, "unrecorded")
@@ -5611,10 +5332,6 @@ func TestPanes(t *testing.T) {
 	}
 }
 
-// TestTick: status is written per plugin, and notices are delivered; a refused notice the
-// tick repeats, whatever its text, is logged once per plugin, task, hook and to, naming the hook,
-// so a done hook's same refusal is logged too. The tick's same text is delivered once, and each
-// hand-in's done hook delivers it again.
 func TestTick(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -5647,12 +5364,6 @@ func TestTick(t *testing.T) {
 	}
 }
 
-// TestNoticeHook: a notice the Human must act on runs the notice hooks once, when it is first
-// linked into the pane lead's inbox, and off the watcher goroutine. Other kinds, other boxes
-// and a repeat run none. A hook the watcher's ctx ended before it ran, cut while it ran, or left
-// queued keeps its marker, and the next watcher's recover runs it once, also once the task the
-// notice is about stopped, and from a stopped task's record; a marker no active plugin runs is
-// removed. A failing or refusing hook is logged, keeps no marker and changes nothing.
 func TestNoticeHook(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("pager", "notice", nil)
@@ -5674,7 +5385,6 @@ func TestNoticeHook(t *testing.T) {
 		w.recover()
 		w.jobs.Wait()
 	}
-	// ended posts k into b on a watcher the signal ended, so its hooks only leave a marker.
 	ended := func(b box, k task.NoticeKey) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -5782,7 +5492,6 @@ func TestNoticeHook(t *testing.T) {
 			t.Fatalf("event %q context %q", in.Event, in.Context)
 		}
 	}
-	// A hook running when the signal comes, and one queued behind it, run again on the next watcher.
 	os.WriteFile(filepath.Join(dir, "notice.sh"), []byte(`while [ ! -e "$d/go" ]; do sleep 0.01; done`+"\n"), 0o600)
 	ctx, cancel := context.WithCancel(context.Background())
 	running, queued := f.key("failed", "t1", "soldier-1", 2), f.key("failed", "t1", "soldier-1", 3)
@@ -5802,8 +5511,6 @@ func TestNoticeHook(t *testing.T) {
 	if n := len(calls()); n != 16 || exists(f.dir("t1").Hook(running)) || exists(f.dir("t1").Hook(queued)) {
 		t.Fatalf("after a restart: %d calls", n)
 	}
-	// A refusing hook is logged with its key, keeps no marker and leaves the notice delivered; an
-	// ok hook logs none.
 	refused := f.key("attention", "t1", "soldier-1", 1)
 	os.WriteFile(filepath.Join(dir, "notice.out"), []byte(`{"refuse":"pager down"}`), 0o600)
 	f.w.notice(lead, f.nk(task.NoticeAttention, "t1", "soldier-1", 1), "blocked")
@@ -5829,8 +5536,6 @@ func TestNoticeHook(t *testing.T) {
 	}
 }
 
-// TestNoticeHookHost: a notice hook in flight runs on the plugin host the notice was raised
-// under, so the next pass's reload swapping in a changed config.yaml shares no field with it.
 // The hook's quarantine write waits on the config lock the test holds, so the reload lands
 // while the hook is in flight; -race flags a hook that reads w.e.Plugins itself.
 func TestNoticeHookHost(t *testing.T) {
@@ -5859,8 +5564,6 @@ func TestNoticeHookHost(t *testing.T) {
 	}
 }
 
-// TestRunWritesPIDFirst: watch.pid and watch.beat exist before recovery and the first pass
-// run, so hooks and spawns in that pass see the watcher's pid.
 func TestRunWritesPIDFirst(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -5878,10 +5581,6 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	}
 }
 
-// TestRunLogsWarnings: a warning from a request the watcher runs, here a child start whose
-// harness passed only at another version, is a watch.log line, stamped in UTC like the notices,
-// whatever the local zone. A watch.log that holds 1 MiB at the beat moves
-// to watch.log.1, and the watcher logs on in a new watch.log.
 func TestRunLogsWarnings(t *testing.T) {
 	for _, size := range []int{1<<20 - 1<<10, 1 << 20} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
@@ -5922,9 +5621,6 @@ func TestRunLogsWarnings(t *testing.T) {
 	}
 }
 
-// TestRunBeatsFirst: a watcher that holds watch.lock has written its beat before it reads
-// config.yaml, so ls and doctor never read a starting watcher as stopped; that beat is not ready,
-// and the beat after its first pass on the loaded config.yaml is, naming the service it runs for.
 func TestRunBeatsFirst(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -5959,8 +5655,7 @@ func TestRunBeatsFirst(t *testing.T) {
 	}
 }
 
-// TestRunServiceNoHome: the watcher a service runs for a home with no root creates the root,
-// logs to watch.log and runs its pass. It is not parallel: Run logs through the default logger.
+// It is not parallel: Run logs through the default logger.
 func TestRunServiceNoHome(t *testing.T) {
 	f := newFixture(t)
 	os.RemoveAll(f.e.Home.Root)
@@ -5977,11 +5672,6 @@ func TestRunServiceNoHome(t *testing.T) {
 	}
 }
 
-// TestRunLockHeld: with once, Run reports Held and runs no pass while another holds watch.lock,
-// and leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the
-// unlock, also when it fails. A readiness probe's LOCK_SH is no holder: a pass runs once it is
-// freed, and one never freed leaves Run to its ctx. Without once it waits for the lock, logging the holder once, and runs once the holder
-// frees it.
 func TestRunLockHeld(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ held, fail, wait, probe bool }{{true, false, false, false}, {false, false, false, false}, {false, true, false, false}, {true, false, true, false}, {false, false, false, true}, {false, false, true, true}} {
@@ -6070,11 +5760,6 @@ func TestRunLockHeld(t *testing.T) {
 	}
 }
 
-// TestRunStaysUp: the watcher never exits on its own. An empty home, a home whose last task
-// stopped, and one where a task appears after an idle stretch keep it up, and a task that appears
-// is routed with no lead call. Mail the lead sends while another seat's pane read hangs, until the
-// mail is routed or a host call's bound ends, is routed within routeBound. It returns only once ctx ends, after that pass, logging its start and stop, with watch.pid removed
-// and watch.lock free.
 func TestRunStaysUp(t *testing.T) {
 	t.Parallel()
 	// hostWait is pane's callWait, the bound of one host call; routeBound is what a pass that waits
@@ -6263,12 +5948,9 @@ func TestRunStaysUp(t *testing.T) {
 	}
 }
 
-// TestRunSIGTERM: a SIGTERM or SIGHUP, which the watcher takes as the end of Run's ctx, kills a
-// notice hook, or the stop apply hook recover re-delivers, in flight and Run returns Stopped once
-// the hook's result is logged, or the stop's pending-apply.yaml kept; with none in flight it returns after
-// that pass. A real signal must not reach the test binary, so each case runs the watcher in a
-// subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid
-// once the hook runs, pass once a pass after the dead pane's has run.
+// A real signal must not reach the test binary, so each case runs the watcher in a subprocess,
+// this test binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid once the hook
+// runs, pass once a pass after the dead pane's has run.
 func TestRunSIGTERM(t *testing.T) {
 	if dir := os.Getenv("MUNSU_TEST_SIGTERM"); dir != "" {
 		f := newFixture(t)
@@ -6280,8 +5962,6 @@ func TestRunSIGTERM(t *testing.T) {
 			pdir := f.plugin("pager", hook, nil)
 			os.WriteFile(filepath.Join(pdir, hook+".sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
 		}
-		// Two stops whose apply never ran: recover re-delivers gk's, the signal ends its hook, and
-		// recover re-delivers no more, kid's included.
 		if hook == "stop" {
 			f.child()
 			ended, cancel := context.WithCancel(context.Background())
@@ -6389,8 +6069,6 @@ func TestRunSIGTERM(t *testing.T) {
 	}
 }
 
-// TestRunIdleClears: a task that ends while its count is sent gets its sidebar clear on a later
-// pass, and the watcher stays up.
 func TestRunIdleClears(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -6422,10 +6100,6 @@ func TestRunIdleClears(t *testing.T) {
 	}
 }
 
-// TestCouncilVote: a council's round stays open past its majority until every advisor is in,
-// by a vote or an absence, then the lead gets council with the majority outcome, every reason,
-// the advisors' screens and the stop line. A watcher that starts after a crash between the last verdict and its tally
-// concludes the round.
 func TestCouncilVote(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -6483,8 +6157,6 @@ func TestCouncilVote(t *testing.T) {
 	}
 }
 
-// TestCouncilNoticeCap: a council notice whose advisors' previews and Remember sections pass the
-// message cap is cut to it, keeping the stop line.
 func TestCouncilNoticeCap(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -6504,9 +6176,6 @@ func TestCouncilNoticeCap(t *testing.T) {
 	}
 }
 
-// TestCouncilRetire: a concluded council stops itself once its council notice is acked, so
-// the result reaches the lead first. A refused stop is logged once, keeps the
-// council, and is tried again on the next pass.
 func TestCouncilRetire(t *testing.T) {
 	t.Parallel()
 	lead := func(f *fixture) (string, string) {
@@ -6576,19 +6245,6 @@ roles:
 council: true
 `
 
-// TestStopUnread: a stop the watcher relays or runs tells the stopped task's lead the mail each
-// seat it ended never read: a managed stop's tells the stopped task's lead seat, not the
-// requester; a root council's goes into the record's lead inbox, and the ring names that inbox,
-// where a live task's ring names munsu inbox. A root task's release notices go there too, under
-// the same one ring, rung even when the stop is acted after Run's ctx ended. Mail that was read, and a reader's of an ended round, named when its round
-// ended, is not named. A start by request retires a read child council once: a first stop that
-// refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
-// stop whose apply fails answers managed: the task is stopped, with the branches it deleted, and
-// its apply pending, which the requester's own munsu stop retries; a stop
-// hook's notices go where the unread notice goes, never to the log, one whose to names a seat of
-// the stopped task framed as sent to it, and one whose to is refused is logged once, a retried
-// apply's included. A start dry run of a read
-// council names the mail its stop would leave unread, and gives the refusal its stop gives the start.
 func TestStopUnread(t *testing.T) {
 	t.Parallel()
 	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
@@ -6795,8 +6451,6 @@ func TestStopUnread(t *testing.T) {
 					t.Fatalf("result %q, want %q...%q", c.Result, result, record)
 				}
 				if tc.hook == "fail" || tc.hook == "refused to" {
-					// A second managed stop retries the apply, whose notice goes to gk's lead too,
-					// or, to no seat, is refused again and not logged again.
 					out, mark := `{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`, "MARK-apply"
 					if tc.hook == "refused to" {
 						out, mark = `{"ok":true,"notices":[{"kind":"x","to":"nosuch","text":"MARK-to"}]}`, ""
@@ -6823,10 +6477,6 @@ func TestStopUnread(t *testing.T) {
 	}
 }
 
-// TestCouncilRerun: a start of a council's id after its notice is read, before the watcher's
-// pass retires it, stops it first and starts a fresh council, never a resume of the old one; the
-// lead's start and a parent seat's alike. A dry run says so and retires nothing, and with no brief
-// names the rerun step.
 func TestCouncilRerun(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
@@ -6907,9 +6557,6 @@ func TestCouncilRerun(t *testing.T) {
 	}
 }
 
-// TestCouncilTextSurvivesStop: a lead holding only the council notice reaches each whole text
-// after the council's stop moves the task dir, from the relative path the notice names and the
-// record path munsu ls prints.
 func TestCouncilTextSurvivesStop(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -6938,9 +6585,6 @@ func TestCouncilTextSurvivesStop(t *testing.T) {
 	}
 }
 
-// TestCouncilCorruptParent: a council whose parent is corrupt still names its conclusion
-// notice, so the log says whose notice has no lead; nothing is written outside tasks/t1 and the
-// council is not stopped, since no ack path exists for it.
 func TestCouncilCorruptParent(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -6965,8 +6609,6 @@ func TestCouncilCorruptParent(t *testing.T) {
 	}
 }
 
-// TestCapNotice: a notice over the message cap is cut to the cap on a rune boundary, whichever
-// byte the budget lands on, keeps its tail, and says where the rest is; one under it is joined as is.
 func TestCapNotice(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -6984,9 +6626,6 @@ func TestCapNotice(t *testing.T) {
 	}
 }
 
-// TestSpawnFailNotice: a reader or spawned seat that does not start gets one notice to the lead,
-// naming the seat, the cause and the seat's dead step, however many passes follow; the reader is
-// not marked absent. A hand-in whose readers start posts none.
 func TestSpawnFailNotice(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -7048,8 +6687,6 @@ func (f *fixture) load(id string) *task.Task {
 	return tk
 }
 
-// pass is the watcher's start of a poll: it reloads config.yaml, then runs the file pass when
-// the config loaded.
 func (f *fixture) pass() bool {
 	f.t.Helper()
 	ok := f.w.reload()
@@ -7059,16 +6696,12 @@ func (f *fixture) pass() bool {
 	return ok
 }
 
-// stale gives the watcher a view of the config as it was before want ran, as a watcher started
-// before `munsu plugin enable` has.
+// stale gives the watcher the older config before, as a watcher started before
+// `munsu plugin enable` has it.
 func (f *fixture) stale(before *config.Config) {
 	f.w.e.Config, f.w.e.Plugins = before, plugin.Open(f.e.Home, before, f.e.Environ, f.sys.runner)
 }
 
-// TestConfigReload: each pass reads config.yaml, and a view older than the file never decides
-// for it. A done hook for a plugin the Human enabled after the watcher started runs, with no
-// quarantine written; a disk that is truly unpinned quarantines, and a quarantine the Human
-// cleared on disk runs on the next pass.
 func TestConfigReload(t *testing.T) {
 	t.Parallel()
 	t.Run("an older view runs the hook", func(t *testing.T) {
@@ -7146,7 +6779,6 @@ func TestConfigReload(t *testing.T) {
 	})
 }
 
-// TestRunBadConfig: a pass whose config.yaml does not load writes the beat and acts on nothing.
 func TestRunBadConfig(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -7163,9 +6795,6 @@ func TestRunBadConfig(t *testing.T) {
 	}
 }
 
-// TestRunRecoversFirst: recovery runs before the file pass on the first pass whose config.yaml
-// loads, whether or not that pass is a beat pass. The beat pass found the config bad, and the
-// pass after it is not a beat pass.
 func TestRunRecoversFirst(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("forge", "stop, done", map[string]string{"stop": `{"refuse":"remote down"}`})
@@ -7189,7 +6818,6 @@ func TestRunRecoversFirst(t *testing.T) {
 		case 1:
 			os.WriteFile(f.e.Home.Config(), good, 0o600)
 		case 2:
-			// The done hook runs as a job; t2 stops once it has run.
 			for i := 0; i < 500 && !strings.Contains(f.read(f.e.Home.Plugins("forge", "order")), "done"); i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
@@ -7207,9 +6835,6 @@ func TestRunRecoversFirst(t *testing.T) {
 	}
 }
 
-// TestUndeliveredKey: the key of an undelivered notice comes from the seat's generation and its
-// unacked mail, so a restarted watcher links the same key and runs no notice hook again, while
-// new mail or a restart of the seat gives a new key and a second notice.
 func TestUndeliveredKey(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -7252,10 +6877,6 @@ func TestUndeliveredKey(t *testing.T) {
 	}
 }
 
-// TestEndedReaderRefusal: a refusal munsu wrote into a reader while its round was open is not
-// mail the reader waits for once the round ends: nothing escalates and nothing counts. A
-// message the lead sends it still counts, escalates at once with the ended-round reason, and
-// munsu posts no notice into it.
 func TestEndedReaderRefusal(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

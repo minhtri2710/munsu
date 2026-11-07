@@ -1,5 +1,3 @@
-// Package watch is the watcher: it routes mail, rings doorbells, consumes hand-ins and
-// seat requests, runs review rounds and plugin hooks, and watches the panes.
 package watch
 
 import (
@@ -33,16 +31,13 @@ import (
 const (
 	filePoll = time.Second
 	panePoll = beat.Interval
-	// logCap is the size at which watch.log moves to watch.log.1, replacing the one before.
-	logCap = 1 << 20
+	logCap   = 1 << 20
 	// workers is how many jobs run off the pass at once. Each may wait up to a hook's 60s or on
 	// git, so four leave room for other tasks while three hooks hang, and cap what the watcher
 	// forks at once.
 	workers = 4
 )
 
-// sys is what the watcher reaches past its home: its clocks, the process table, its log and the
-// signals its plugin runs meet.
 type sys struct {
 	now, stamp func() time.Time
 	sleep      func(time.Duration)
@@ -61,7 +56,7 @@ func realSys() *sys {
 // while it holds mu.
 type watcher struct {
 	mu     sync.Mutex
-	ctx    context.Context // Run's, which its hooks run under
+	ctx    context.Context
 	e      task.Env
 	sys    *sys
 	log    func(string)
@@ -101,9 +96,7 @@ func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	return w
 }
 
-// refuse logs refused plugin notice r of task t once per t's uuid and r's Class, whichever hook
-// or seat request ran it; kept keeps that past t's memory, so a retried stop apply of a stopped
-// task logs it once.
+// kept keeps r's log past t's memory, so a retried stop apply of a stopped task logs it once.
 func (w *watcher) refuse(t *task.Task, r task.Routed, kept bool) {
 	id := t.ID
 	if kept {
@@ -118,8 +111,6 @@ func (w *watcher) refuse(t *task.Task, r task.Routed, kept bool) {
 	}
 }
 
-// pool runs jobs off the pass, at most workers at once, and each key's jobs one at a time in the
-// order they were queued.
 type pool struct {
 	mu    sync.Mutex
 	slots chan struct{}
@@ -156,32 +147,24 @@ func (p *pool) drain(key string) {
 	}
 }
 
-// Wait returns once every job, and every job those queued, has run.
 func (p *pool) Wait() { p.all.Wait() }
 
-// key names what a job acts on, and what a once logs about: a kind, and what of.
 type key struct{ kind, of string }
 
-// hostJob is the queue key of host name's jobs.
 func hostJob(name string) string { return "host " + name }
 
-// pollKey is what a poll of seat s of t acts on.
 func pollKey(t *task.Task, s string) key { return key{"poll", seatTag(t, s)} }
 
-// seatTag is seat s of t as <task>/<seat>.
 func seatTag(t *task.Task, s string) string { return t.ID + "/" + s }
 
-// seenKey keys what the watcher keeps of generation gen of seat tag: its seen and its sidebar
-// value.
 func seenKey(tag string, gen int) string { return fmt.Sprintf("%s.%d", tag, gen) }
 
-// job queues f, which runs holding mu, on queue, unless a job that acts on what is queued
-// or running. A job that starts after Run's ctx ended runs nothing, as the next watcher redoes it
-// from disk: panes, gc, tick and a host's polls, rings and sidebar values run on its passes,
-// retire once it finds the notice acked, a hand-in's worker or done once it finds the hand-in
-// unanswered in handin/, a round's tally once it finds the round open and decided, and replay
-// once it finds the Acting record. A consumed request's act or refusal, and a stopped task's ring
-// of its record's lead inbox, which no watcher redoes, are queued by must instead.
+// A job that starts after Run's ctx ended runs nothing, as the next watcher redoes it from disk:
+// panes, gc, tick and a host's polls, rings and sidebar values run on its passes, retire once it
+// finds the notice acked, a hand-in's worker or done once it finds the hand-in unanswered in
+// handin/, a round's tally once it finds the round open and decided, and replay once it finds the
+// Acting record. A consumed request's act or refusal, and a stopped task's ring of its record's
+// lead inbox, which no watcher redoes, are queued by must instead.
 func (w *watcher) job(queue string, what key, f func()) {
 	if what != (key{}) {
 		if w.busy[what] {
@@ -211,7 +194,6 @@ func (w *watcher) must(queue string, f func()) {
 	})
 }
 
-// busyWhile runs f, which acts on what, unless a job that acts on it is queued or running.
 func (w *watcher) busyWhile(what key, f func()) {
 	if w.busy[what] {
 		return
@@ -229,7 +211,6 @@ func (w *watcher) off(f func()) {
 	f()
 }
 
-// End is why Run returned.
 type End int
 
 const (
@@ -241,16 +222,12 @@ const (
 	Stopped
 )
 
-// Run is munsu watch, which never exits on its own: it holds watch.lock and polls
-// files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
-// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass, its
+// Run is munsu watch, which never exits on its own. Once ctx ends it finishes its pass, its
 // running jobs and the acts and refusals of requests it consumed, and returns; its other queued
 // jobs run nothing, leaving their work on disk for the next watcher. ctx's end cuts the plugin
 // calls of its other jobs and of recover's stops; a consumed request's act runs its own to their
-// end or their hook's timeout. It takes its plugin runner's Signals itself, each ending ctx. Every return
-// after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
-// removed. It creates the home's root first. The watcher a service runs, named in e's env, then
-// logs to watch.log, as does a crash.
+// end or their hook's timeout. Every return after it writes watch.pid removes it before it frees
+// watch.lock, so a successor's pid is never removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
 	return serve(ctx, e, realSys(), once)
 }
@@ -345,7 +322,6 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 				w.panes()
 			}
 		}
-		// The beat after the first pass on a loaded config.yaml marks the watcher ready.
 		if ready := loaded && b.Ready.IsZero(); beating || ready {
 			b.Time = s.now()
 			if ready {
@@ -432,7 +408,6 @@ func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.WatchLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
-// logTo points l, and a crash, at watch.log, where the watcher a service runs logs.
 func logTo(h store.Home, l *log.Logger) error {
 	out, err := openLog(h)
 	if err != nil {
@@ -443,9 +418,6 @@ func logTo(h store.Home, l *log.Logger) error {
 	return nil
 }
 
-// rotate moves watch.log to watch.log.1 once it holds logCap bytes, replacing the one before,
-// when the watcher logs to it through l, as a service's watcher does; then l logs, and a crash
-// writes, to a new watch.log.
 func rotate(h store.Home, l *log.Logger) {
 	p := h.WatchLog()
 	out, ok := l.Writer().(*os.File)
@@ -471,14 +443,12 @@ func rotate(h store.Home, l *log.Logger) {
 	}
 }
 
-// Stamp sets l to write watch.log lines, stamped in UTC like the notices, and returns it.
 func Stamp(l *log.Logger) *log.Logger {
 	l.SetFlags(log.LstdFlags | log.LUTC)
 	return l
 }
 
-// once logs a refusal the first time it is seen, not on every poll; id is the task it is about,
-// "" for none.
+// id is the task k is about, "" for none.
 func (w *watcher) once(id string, k key, msg string) {
 	if _, ok := w.logged[k]; !ok {
 		w.logged[k] = id
@@ -486,8 +456,6 @@ func (w *watcher) once(id string, k key, msg string) {
 	}
 }
 
-// tasks loads every live task; one that fails to load is logged once and skipped, and a
-// stray is skipped silently. Then the memory of a task no longer in tasks/ is dropped.
 func (w *watcher) tasks() []*task.Task {
 	ents, _ := os.ReadDir(w.e.Home.Tasks())
 	var ts []*task.Task
@@ -535,9 +503,6 @@ func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
 	}
 }
 
-// try, for the pass, is locked without the wait: while another holds k's flock it runs
-// nothing and returns false, so a later pass takes k. A task held for a whole pane poll is
-// logged once per streak.
 func (w *watcher) try(k *task.Task, fn func(t *task.Task)) bool {
 	lk, err := store.TryLockTasks(w.e.Home, []string{k.ID})
 	if errors.Is(err, syscall.EWOULDBLOCK) {
@@ -566,13 +531,11 @@ func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 	}
 }
 
-// same reports that tasks/<id> still holds k, which a stop or a later task at the id ends.
 func (w *watcher) same(k *task.Task) bool {
 	t, err := task.Load(w.e, k.ID)
 	return err == nil && t.UUID == k.UUID
 }
 
-// taskDir is tasks/<id> in the watcher's home.
 func (w *watcher) taskDir(id string) taskdir.Dir { return taskdir.Dir(w.e.Home.Tasks(id)) }
 
 // seatDir is seat s's dir under tasks/<t.ID>, never under t's own dir, which a verify task or a
@@ -589,13 +552,11 @@ type box struct {
 
 func (b box) addr() string { return seatTag(b.t, b.seat) }
 
-// leadBox is the task's lead: the root pane's inbox, or the parent seat's for a child.
 func (w *watcher) leadBox(t *task.Task) (box, error) {
 	p, s, err := t.LeadBox(w.e)
 	return box{p, s}, err
 }
 
-// toLead sends a notice to t's lead; a lead that does not load gets none, and the log says so.
 func (w *watcher) toLead(t *task.Task, k task.NoticeKey, text string) {
 	lb, err := w.leadBox(t)
 	if err != nil {
@@ -605,15 +566,12 @@ func (w *watcher) toLead(t *task.Task, k task.NoticeKey, text string) {
 	w.notice(lb, k, text)
 }
 
-// notice is a core notice: post, then the notice hooks when it is first linked into the pane
-// lead's inbox.
 func (w *watcher) notice(b box, k task.NoticeKey, text string) {
 	if w.post(b, k, text) && b.seat == "lead" {
 		w.remote(b.t, k, text)
 	}
 }
 
-// post is task.Post into b's inbox on the watcher's clock, except into a reader of an ended round.
 func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
 		w.once(b.t.ID, key{"notice", k.String()}, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))

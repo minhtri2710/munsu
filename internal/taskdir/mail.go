@@ -26,7 +26,6 @@ const (
 // the busy hold.
 const Steer = "steer: yes"
 
-// Message is the message file from from to to with body.
 func Message(from, to string, steer bool, body []byte) []byte {
 	head := fromLine + from + "\n" + toLine + to + "\n"
 	if steer {
@@ -44,17 +43,12 @@ func IsMail(name string) bool { return uuidName.MatchString(name) }
 // or uuid holds.
 func NoticeName(parts ...string) string { return strings.Join(parts, "_") }
 
-// NoticeParts splits a notice's name back into the parts NoticeName joined.
 func NoticeParts(name string) []string { return strings.Split(name, "_") }
 
-// IsNotice is whether name is a notice's, a key NoticeName made.
 func IsNotice(name string) bool { return strings.Contains(name, "_") }
 
-// Head is a message's header, line by line.
 type Head []string
 
-// ParseHead splits message data at its first blank line into its header and body; found is
-// whether data has one.
 func ParseHead(data string) (h Head, body string, found bool) {
 	head, body, found := strings.Cut(data, "\n\n")
 	return strings.Split(head, "\n"), body, found
@@ -94,7 +88,6 @@ func (h Head) To() string {
 	return to
 }
 
-// Steered is whether the header holds Steer.
 func (h Head) Steered() bool { return slices.Contains(h, Steer) }
 
 // StampedBy is whether the header is as Stamp leaves it for sender: sender's from line first,

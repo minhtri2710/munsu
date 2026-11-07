@@ -18,10 +18,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// forge installs and enables plugin forge, whose command land saves its stdin to
-// $HOME/stdin.json, logs its argv to $HOME/calls.log, one call a line with each arg in [], and prints $HOME/out.json, else ok. With
-// $HOME/hang it starts a sleep in its group, writes its pid to $HOME/child.pid and waits; given
-// the arg fail it exits 1.
 func (r *rig) forge(t *testing.T) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "plugins", "forge")
@@ -46,9 +42,6 @@ func (r *rig) calls() []string {
 	return slices.DeleteFunc(strings.Split(string(data), "\n"), func(s string) bool { return s == "" })
 }
 
-// TestPluginCommand: a plugin command runs from the lead, once, and never from a seat;
-// the rows after the pair pin its usage, lookup, output, then: stop and the why ls gives it,
-// shell completion, and on a TTY the step each error ends with.
 func TestPluginCommand(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -186,8 +179,6 @@ func TestPluginCommand(t *testing.T) {
 	}
 }
 
-// TestPluginCommandCall: the lead's land gets the task's context with its round rows, a fresh
-// event, and its args verbatim but --json; it prints one object.
 func TestPluginCommandCall(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -241,7 +232,6 @@ func mustJSON(t *testing.T, v any) string {
 	return string(b)
 }
 
-// TestPluginCommandInterrupt: a Ctrl-C kills the plugin's process group, and nothing after it runs.
 func TestPluginCommandInterrupt(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)

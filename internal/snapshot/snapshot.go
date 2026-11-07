@@ -24,26 +24,18 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// Snapshot is the ls --json contract.
 type Snapshot struct {
 	Tasks []Task `json:"tasks"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
-	Watcher string `json:"watcher"`
-	// WatcherNote and WatcherStep are set by Build, with a live task and a watcher that is
-	// stopped or stale; the step is the caller's In.ServiceStep. ls and the dashboard print
-	// both, and ls --json carries only the step.
-	WatcherNote string   `json:"-"`
-	WatcherStep string   `json:"watcher_next,omitempty"`
-	Capture     []string `json:"capture,omitzero"`
-	// CaptureNote says why a seat that is not alive has no capture.
-	CaptureNote string `json:"capture_note,omitempty"`
-	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.
+	Watcher        string   `json:"watcher"`
+	WatcherNote    string   `json:"-"`
+	WatcherStep    string   `json:"watcher_next,omitempty"`
+	Capture        []string `json:"capture,omitzero"`
+	CaptureNote    string   `json:"capture_note,omitempty"`
 	Transcript     []string `json:"transcript,omitempty"`
 	TranscriptNote string   `json:"transcript_note,omitempty"`
-	// ConfigError is why config.yaml did not load (absent when it loads); ConfigStep is the
-	// caller's step, which ls prints and the JSON leaves out.
-	ConfigError string `json:"config_error,omitempty"`
-	ConfigStep  string `json:"-"`
+	ConfigError    string   `json:"config_error,omitempty"`
+	ConfigStep     string   `json:"-"`
 }
 
 type Task struct {
@@ -53,10 +45,8 @@ type Task struct {
 	Lead    string `json:"lead"`
 	Parent  string `json:"parent,omitempty"`
 	State   string `json:"state"` // live, or stopped for a tasks/.done record
-	// Done: the task has a seat, none alive, unknown or unreadable, no live child task, and its
-	// latest round has an outcome.
-	Done    bool `json:"done"`
-	Unacked int  `json:"unacked"`
+	Done    bool   `json:"done"`
+	Unacked int    `json:"unacked"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
 	// for: munsu inbox <id>, or a stopped task's record lead inbox.
 	UnackedNext string   `json:"unacked_next,omitempty"`
@@ -64,39 +54,31 @@ type Task struct {
 	Rounds      []Round  `json:"rounds"`
 	Plugins     []Plugin `json:"plugins"`
 	Stopped     *Stopped `json:"stopped,omitempty"`
-	// Older are the tasks/.done records of the same id stopped earlier, newest first: set, empty
-	// or not, by ls <id> only.
-	Older []Older `json:"older,omitzero"`
+	Older       []Older  `json:"older,omitzero"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
 	AllDead     bool   `json:"all_dead,omitempty"`
 	AllDeadNext string `json:"all_dead_next,omitempty"`
-	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
-	// watcher stop the task.
-	NoticeUnacked bool `json:"-"`
-	// Notices are not in ls --json: the line of each unacked notice in the lead's inbox, in send
-	// order, read only when In.Notices asks.
-	Notices []string `json:"-"`
+	// NoticeUnacked: a council's notice sits unread, and reading it makes the watcher stop the
+	// task.
+	NoticeUnacked bool     `json:"-"`
+	Notices       []string `json:"-"`
 }
 
-// Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
 type Stopped struct {
-	At      string          `json:"at"`
-	Why     string          `json:"why,omitempty"`
-	Outcome taskdir.Outcome `json:"outcome,omitempty"`
-	Path    string          `json:"path"`
-	// PendingApply are the plugins whose stop apply the record holds pending.
-	PendingApply []string `json:"pending_apply,omitempty"`
+	At           string          `json:"at"`
+	Why          string          `json:"why,omitempty"`
+	Outcome      taskdir.Outcome `json:"outcome,omitempty"`
+	Path         string          `json:"path"`
+	PendingApply []string        `json:"pending_apply,omitempty"`
 }
 
-// Older is an earlier tasks/.done record of a task id.
 type Older struct {
 	At   string `json:"at"`
 	Path string `json:"path"`
 }
 
-// SeatState is a seat's state in the snapshot.
 type SeatState string
 
 const (
@@ -107,8 +89,7 @@ const (
 	SeatRetired    SeatState = "retired"
 	SeatStarting   SeatState = "starting"
 	SeatEnded      SeatState = "ended"
-	// SeatStopped is every seat of a tasks/.done record.
-	SeatStopped SeatState = "stopped"
+	SeatStopped    SeatState = "stopped"
 )
 
 // The plugin states the snapshot adds to plugin's: a plugin of a task whose config.yaml does
@@ -118,7 +99,6 @@ const (
 	PluginNotInConfig plugin.State = "not in config"
 )
 
-// SeatKind is how ui shows seat state s.
 func SeatKind(s SeatState) ui.Kind {
 	switch s {
 	case SeatAlive:
@@ -132,7 +112,6 @@ func SeatKind(s SeatState) ui.Kind {
 	return ui.Unset
 }
 
-// OutcomeKind is how ui shows round outcome o.
 func OutcomeKind(o taskdir.Outcome) ui.Kind {
 	switch o {
 	case taskdir.RoundPass:
@@ -145,7 +124,6 @@ func OutcomeKind(o taskdir.Outcome) ui.Kind {
 	return ui.Warning
 }
 
-// VerdictKind is how ui shows reader verdict v.
 func VerdictKind(v taskdir.Verdict) ui.Kind {
 	switch v {
 	case taskdir.VerdictPass:
@@ -157,7 +135,6 @@ func VerdictKind(v taskdir.Verdict) ui.Kind {
 	return ui.Warning
 }
 
-// PluginKind is how ui shows plugin state s.
 func PluginKind(s plugin.State) ui.Kind {
 	switch s {
 	case plugin.Enabled:
@@ -181,29 +158,21 @@ type Seat struct {
 	Dynamic   bool      `json:"dynamic"`
 	Hold      bool      `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
-	Tree   string `json:"tree,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Held   int    `json:"held"` // its messages the mail cap holds
-	// Exit is why the seat's process is gone, as the watcher kept it for its generation.
-	Exit string `json:"exit,omitempty"`
-	// DeadStep is the runnable next step for a dead or retired seat.
-	DeadStep string `json:"dead_step,omitempty"`
-	// EndStep is the runnable next step for a reader of an ended round, which never runs again.
-	EndStep string `json:"-"`
-	// The seat's own munsu status; Next is the `## Next` lines of its latest body.
-	Status  string   `json:"status,omitempty"`
-	Percent *int     `json:"percent,omitempty"`
-	Next    []string `json:"next,omitempty"`
-	// Unreadable is an unreadable seat's seat.yaml error and the fix step.
-	Unreadable string `json:"unreadable,omitempty"`
-	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
-	HandinWaits []taskdir.HandinWait `json:"handin_waits,omitempty"`
-	// HandinQueued is a writer's munsu done that the watcher has not taken yet.
-	HandinQueued bool `json:"handin_queued,omitempty"`
-	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
-	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
-	Busy        bool          `json:"-"`
-	Revives     bool          `json:"-"` // DeadStep brings the seat back, so a message to it is read
+	Tree         string               `json:"tree,omitempty"`
+	Branch       string               `json:"branch,omitempty"`
+	Held         int                  `json:"held"` // its messages the mail cap holds
+	Exit         string               `json:"exit,omitempty"`
+	DeadStep     string               `json:"dead_step,omitempty"`
+	EndStep      string               `json:"-"`
+	Status       string               `json:"status,omitempty"`
+	Percent      *int                 `json:"percent,omitempty"`
+	Next         []string             `json:"next,omitempty"`
+	Unreadable   string               `json:"unreadable,omitempty"`
+	HandinWaits  []taskdir.HandinWait `json:"handin_waits,omitempty"`
+	HandinQueued bool                 `json:"handin_queued,omitempty"`
+	Busy         bool                 `json:"-"`
+	// Revives: DeadStep brings the seat back, so a message to it is read.
+	Revives     bool          `json:"-"`
 	Quiet       time.Duration `json:"-"`
 	SilentAfter time.Duration `json:"-"`
 }
@@ -213,9 +182,8 @@ type Round struct {
 	Sha     string          `json:"sha"`
 	Outcome taskdir.Outcome `json:"outcome"`
 	Reasons []Reason        `json:"reasons"`
-	// An open round's timer, not in ls --json: open for Age out of review_timeout.
-	Age     time.Duration `json:"-"`
-	Timeout time.Duration `json:"-"`
+	Age     time.Duration   `json:"-"`
+	Timeout time.Duration   `json:"-"`
 }
 
 type Reason struct {
@@ -235,8 +203,6 @@ type Plugin struct {
 
 const ConfigDoesNotLoad = "config.yaml does not load"
 
-// In is what only the caller knows: why config.yaml did not load, the step for it then, the
-// step for a watcher that is stopped or stale, and whether to read each live task's Notices.
 type In struct {
 	CfgErr      error
 	ConfigStep  string
@@ -244,8 +210,6 @@ type In struct {
 	Notices     bool
 }
 
-// Build reads every live task, or one, and with seat that seat's capture. A stopped id is
-// read from its newest record, its seats included.
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	s := Snapshot{Tasks: []Task{}}
 	var b beat.Beat
@@ -264,7 +228,6 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 			}
 		}
 	}
-	// one keeps only the asked seat of v, whose dir is d, and reads its capture.
 	one := func(v *Task, d taskdir.SeatDir, host pane.Host) error {
 		i := slices.IndexFunc(v.Seats, func(sv Seat) bool { return sv.Name == seat })
 		if i < 0 {
@@ -339,7 +302,6 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	return s, nil
 }
 
-// liveIDs are the ids of the live tasks.
 func liveIDs(ts []Task) []string {
 	var ids []string
 	for _, t := range ts {
@@ -363,9 +325,6 @@ func olderList(rs []task.DoneRecord) []Older {
 	return out
 }
 
-// stoppedView is a task that is no longer live, from its newest tasks/.done record: the lead's
-// unacked mail, and each seat that ran, stopped, with its last status, its unacked mail and why
-// it exited.
 func stoppedView(r *task.Record) Task {
 	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
 		Unacked: len(r.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
@@ -384,8 +343,6 @@ func stoppedView(r *task.Record) Task {
 	return v
 }
 
-// seatsDone is Task.Done but for its child tasks: v has a seat, none alive, unknown or
-// unreadable, and its latest round has an outcome.
 func seatsDone(v Task) bool {
 	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != taskdir.RoundOpen &&
 		!slices.ContainsFunc(v.Seats, func(sv Seat) bool {
@@ -393,9 +350,6 @@ func seatsDone(v Task) bool {
 		})
 }
 
-// seats is a row per seat of t but its lead, from the seat dirs under dir: none for a seat dir
-// not written yet, an unreadable row for a seat.yaml that does not read, else what a live and a
-// stopped seat share, in state, which more completes.
 func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) []Seat {
 	out := []Seat{}
 	for _, name := range dir.SeatNames() {
@@ -418,7 +372,6 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 	return out
 }
 
-// unreadable is the row of seat id/name, whose seat.yaml in d exists but does not read.
 func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 	return Seat{Name: name, State: SeatUnreadable,
 		Unreadable: esc.Strip(fmt.Sprintf("seat.yaml of %s/%s: %s; fix or remove %s", id, name, esc.OneLine(err.Error()), d.SeatYAML()))}
@@ -531,7 +484,6 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	return v, host
 }
 
-// reasons are the verdicts of round n's readers of t, live or a stopped record.
 func reasons(t *task.Task, n int) []Reason {
 	out := []Reason{}
 	for _, rd := range t.Readers(n) {
@@ -550,8 +502,6 @@ func reasons(t *task.Task, n int) []Reason {
 	return out
 }
 
-// reason is a verdict body's first line that is neither blank nor a heading, its Remember
-// sections left out.
 func reason(body string) string {
 	for _, l := range strings.Split(task.Without(body, "Remember"), "\n") {
 		l = strings.TrimSpace(l)
@@ -562,10 +512,6 @@ func reason(body string) string {
 	return ""
 }
 
-// Screen reads the pane at at while its seat is alive, else the last.txt saved in its seat dir,
-// else the pane a dead seat left open, which the watcher has yet to save; stripped of control
-// bytes, and empty when nothing is shown. kept reports that a dead seat's open pane was read. The
-// seat's ident in d picks its pane.
 func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool) {
 	var id proc.Ident
 	if host != nil {

@@ -21,7 +21,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// goneHost resolves only the panes in live; every other tag has no pane.
 type goneHost struct {
 	*fakeHost
 	live map[string]bool
@@ -52,8 +51,6 @@ var (
 	beatExe = beat.Exe{Dev: 1, Ino: 2, Size: 3, MTime: 4}
 )
 
-// beatAs makes f's watcher read as state: a stopped one writes no beat, a stale one beat at
-// beatID's start, an unknown one's process table fails.
 func beatAs(f *fixture, state string) {
 	f.t.Helper()
 	if state != beat.WatcherStopped {
@@ -69,8 +66,6 @@ func beatAs(f *fixture, state string) {
 	}
 }
 
-// TestDiagnose holds each stuck state doctor reports and the nearest state it does not, and the
-// note of a dead seat's pid that no pane holds.
 func TestDiagnose(t *testing.T) {
 	t.Parallel()
 	sha := "1111111111111111111111111111111111111111"
@@ -105,7 +100,6 @@ func TestDiagnose(t *testing.T) {
 		os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700)
 		store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), taskdir.Seat{Role: "soldier", Retired: true})
 	}
-	// parented makes t1 a child of parent, its seats alive.
 	parented := func(parent string) func(f *fixture) {
 		return func(f *fixture) {
 			tk, _ := Load(f.e, "t1")
@@ -113,8 +107,6 @@ func TestDiagnose(t *testing.T) {
 			tk.save()
 		}
 	}
-	// childExited makes t1's soldier-1 a dead seat of a child of parent, with its exit notice
-	// planted in inbox when that is set.
 	childExited := func(parent string, inbox func(f *fixture) string) func(f *fixture) {
 		return func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
@@ -134,7 +126,6 @@ func TestDiagnose(t *testing.T) {
 	stray := func(name string) func(f *fixture) {
 		return func(f *fixture) { os.WriteFile(f.e.Home.Tasks(name), nil, 0o600) }
 	}
-	// strayOf is the finding for a planted inbox's dir, which holds no task.yaml.
 	strayOf := func(n string) string {
 		return "stray_entry: %h/tasks/" + n + " is not a task, which is a dir holding task.yaml, so munsu skips it -> move it out of %h/tasks"
 	}
@@ -159,7 +150,6 @@ func TestDiagnose(t *testing.T) {
 			}
 		}
 	}
-	// badParent is the finding for t1's parent link that is not <task>/<seat>.
 	badParent := func(parent string) string {
 		return fmt.Sprintf("bad_parent: task t1: parent %q in its task.yaml is not <task>/<seat> -> fix that line, or end the task with munsu stop t1", parent)
 	}

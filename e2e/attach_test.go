@@ -17,8 +17,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 )
 
-// TestAttachStdin: on tmux, attach refuses when stdin is no terminal, before it selects
-// the seat's window, and attaches when stdin is a pty and stdout a pipe.
 func TestAttachStdin(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
@@ -102,8 +100,6 @@ func TestAttachStdin(t *testing.T) {
 	}
 }
 
-// TestDashboardEndsHook: whether q or a closed terminal ends munsu dashboard while a key's
-// action waits on a plugin hook, munsu exits and the hook is gone.
 func TestDashboardEndsHook(t *testing.T) {
 	t.Parallel()
 	// Named as hosts names its subtests, so the tmux lane's -run '/^tmux$' runs the rows.

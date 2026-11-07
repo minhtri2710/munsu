@@ -38,7 +38,6 @@ munsu help start`
 	}
 }
 
-// pluginExample is munsu plugin's example: a user plugin's manifest and the hook protocol.
 var pluginExample = `munsu plugin list
 munsu plugin enable notify
 # your own plugin: write ~/.munsu/plugins/forge/plugin.yaml, then munsu plugin enable forge
@@ -89,9 +88,7 @@ munsu plugin enable notify
 #               as path, git_dir and common_dir; release, with context.tree {path, git_dir,
 #               common_dir}, returns ok`
 
-// helpFunc prints c's description, usage, examples, commands by group and flags.
 func (a *app) helpFunc(c *cobra.Command, _ []string) {
-	// A terminal that reports no width gets 80.
 	w := cmp.Or(a.width, 80)
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n  %s\n", strings.ReplaceAll(lipgloss.Wrap(strings.TrimSpace(cmp.Or(c.Long, c.Short)), w-2, ""), "\n", "\n  "))
@@ -154,7 +151,6 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 	lipgloss.Fprintln(c.OutOrStdout(), b.String())
 }
 
-// usageLine is c's path and positional arguments, then [command] and [--flags] when it has them.
 func usageLine(c *cobra.Command) string {
 	u := c.CommandPath() + strings.TrimPrefix(c.Use, c.Name())
 	if c.HasAvailableSubCommands() {
@@ -186,13 +182,10 @@ func examples(c *cobra.Command) string {
 
 func title(s string) string { return "  " + ui.Bold(strings.ToUpper(s)) }
 
-// usageError keeps the refusal text one line; on a TTY the error also shows the command's examples.
 type usageError struct{ c *cobra.Command }
 
 func (e usageError) Error() string { return "usage: " + usageLine(e.c) }
 
-// fail prints err as JSON, or on a TTY styled with the next command to try: c's --help unless c
-// is nil or hidden.
 func (a *app) fail(c *cobra.Command, err error) {
 	if !a.tty {
 		writeJSON(a.err, map[string]string{"error": err.Error()})

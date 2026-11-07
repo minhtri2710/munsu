@@ -180,8 +180,6 @@ func tokenPaths(dirs []string, token string) ([]string, error) {
 
 var rexName = regexp.MustCompile(`(?i)^(rex|com\.superlogical\.)`)
 
-// TestRexName: the names the profile fences in the darwin cache and temp dirs, and names that start
-// with one, match; the temp dirs other tests make there do not.
 func TestRexName(t *testing.T) {
 	dirs, err := humanRexDirs(rexProfile, map[string]string{"human": "/h", "darwin-cache": "/c", "darwin-temp": "/t"})
 	if err != nil {
@@ -212,7 +210,6 @@ func topNames(dir string) ([]string, error) {
 	return names, err
 }
 
-// shq quotes s for sh.
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // TestRexLive is the rex live check, on a private Rex server: a block's label survives its

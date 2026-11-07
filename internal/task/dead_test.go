@@ -12,8 +12,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestDeadStep: for a seat with no live pane the helper names the command that is runnable, the
-// same state rules Restart applies; a restartable seat is the nearest valid row.
 func TestDeadStep(t *testing.T) {
 	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"

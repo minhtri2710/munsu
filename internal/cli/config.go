@@ -51,7 +51,6 @@ munsu config show --json`,
 munsu config edit --editor
 # off a terminal: write the whole new file, then apply it (- reads stdin)
 munsu config edit --file new-config.yaml`,
-		// --editor and --file can fix a config.yaml that does not parse, so they open the home without it.
 		Annotations: opens(openEdit),
 		RunE: func(*cobra.Command, []string) error {
 			if editor || file != "" {
@@ -93,8 +92,6 @@ func sourceOf(set bool) string {
 	return sourceDefault
 }
 
-// setting is a key's effective value and where it comes from: set in config.yaml (by the
-// project, for a project's keys), default (munsu's, or the defaults a project inherits), or unset.
 type setting[T any] struct {
 	Value  T      `json:"value"`
 	Source string `json:"source"`
@@ -131,8 +128,6 @@ type configProject struct {
 	PluginKeys      []string              `json:"plugin_keys"`
 }
 
-// configDoc holds each key where config.yaml takes it: defaults, then the top-level keys, then
-// the projects.
 type configDoc struct {
 	Path            string                   `json:"path"`
 	Defaults        configDefaults           `json:"defaults"`
@@ -165,8 +160,6 @@ func listSetting(s []string) setting[[]string] {
 	return setting[[]string]{names(s), sourceOf(len(s) > 0)}
 }
 
-// effectiveConfig is the defaults, the top-level keys and each project's effective values with
-// their sources, which configView renders and config show --json prints.
 func (a *app) effectiveConfig(path string) configDoc {
 	c := a.e.Config
 	pick := func(v, d string) setting[string] {
@@ -215,8 +208,6 @@ func (a *app) effectiveConfig(path string) configDoc {
 	return d
 }
 
-// configView is the defaults, the top-level keys and each project's effective values, each
-// marked set or default.
 func (a *app) configView(d configDoc) string {
 	r := a.r()
 	unset := ui.Mark(ui.Warning, "unset")
@@ -301,9 +292,6 @@ func (a *app) configView(d configDoc) string {
 	return strings.Join([]string{r.Header("config", cut(ui.Tilde(d.Path), r.W-24, true)), "", grid, r.Footer(nil, steps)}, "\n")
 }
 
-// configForm asks the settings form for the defaults or one project, then re-reads
-// config.yaml, applies the keys the form changed and writes it only if munsu check passes on
-// the result.
 func (a *app) configForm(project string) error {
 	if !a.prompt {
 		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --file PATH with the whole new file, or --editor")
@@ -321,7 +309,6 @@ func (a *app) configForm(project string) error {
 			return err
 		}
 	}
-	// keys are the host, provider and layout the form asks.
 	get := func(c *config.Config) [3]string {
 		if project == "" {
 			return [3]string{c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout}
@@ -420,8 +407,6 @@ func (a *app) configForm(project string) error {
 	return nil
 }
 
-// configFile replaces config.yaml whole through editFile, from file or else the Human's editor.
-// A config that does not parse skips the --project check.
 func (a *app) configFile(project, file string) error {
 	var argv []string
 	if file == "" {
@@ -452,7 +437,6 @@ func (a *app) checkConfig(data []byte) (errs, warns []string) {
 	return task.CheckConfig(a.e, data)
 }
 
-// editorArgv is $VISUAL or $EDITOR split into words; cmd is the edit command.
 func (a *app) editorArgv(cmd string) ([]string, error) {
 	argv := strings.Fields(cmp.Or(a.getenv("VISUAL"), a.getenv("EDITOR")))
 	if len(argv) == 0 {
@@ -461,7 +445,6 @@ func (a *app) editorArgv(cmd string) ([]string, error) {
 	return argv, nil
 }
 
-// editFlags refuses --file with --editor, since each gives the whole new file.
 func editFlags(cmd string, editor bool, file string) error {
 	if editor && file != "" {
 		return fmt.Errorf("--file and --editor each give the whole new file; run %s --file %s, or %s --editor", cmd, file, cmd)
@@ -469,7 +452,6 @@ func editFlags(cmd string, editor bool, file string) error {
 	return nil
 }
 
-// editAgain is cmd run again with file, or with --editor when file is empty.
 func editAgain(cmd, file string) string {
 	if file == "" {
 		return cmd + " --editor"
@@ -613,7 +595,6 @@ func writeIfSame(h store.Home, path string, before, after []byte, check func() e
 	return true, nil, store.WriteFile(path, after, 0o600)
 }
 
-// readFile is path's bytes, nil when it does not exist.
 func readFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -622,8 +603,6 @@ func readFile(path string) ([]byte, error) {
 	return data, err
 }
 
-// passesCheck refuses data as path when check, munsu check with data in its place, reports an
-// error munsu check does not report with the current file.
 func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string), data []byte, next string) error {
 	old, _ := task.CheckFiles(a.e)
 	errs, _ := check(data)
@@ -645,12 +624,10 @@ func (a *app) edited(changed bool) {
 	})
 }
 
-// settings is what init and config edit ask; a nil field is not asked.
 type settings struct {
 	name, host, worktree, layout *string
 	plugins                      *[]string
-	// offer is the plugins to offer for enabling.
-	offer []string
+	offer                        []string
 	// inherit is set for a project: each key then offers "", which takes the default.
 	inherit *config.Defaults
 }
@@ -724,8 +701,6 @@ func (a *app) roleForm(roles map[string]config.Role) (string, config.Role, error
 	return pick, r, nil
 }
 
-// harnessField is a multi-select of the adapters with hs selected; a name of hs that is no
-// adapter stays an option.
 func (a *app) harnessField(title string, hs *[]string) huh.Field {
 	opts := harness.Adapters.List(a.e.Home.Harnesses())
 	for _, h := range *hs {
@@ -737,7 +712,6 @@ func (a *app) harnessField(title string, hs *[]string) huh.Field {
 	return huh.NewMultiSelect[string]().Title(title).Options(huh.NewOptions(opts...)...).Height(len(opts) + 1).Value(hs)
 }
 
-// keepOrder is picked in was's order, then the names was lacks; nil when picked is empty.
 func keepOrder(was, picked []string) config.Names {
 	var out config.Names
 	for _, h := range slices.Concat(was, picked) {
@@ -748,8 +722,6 @@ func keepOrder(was, picked []string) config.Names {
 	return out
 }
 
-// modelEffort is the model input, suggesting what models_cmd lists for the harnesses hs, and the
-// effort select of their efforts, where default leaves effort out.
 func (a *app) modelEffort(hs []string, model, effort *string) []huh.Field {
 	var ads []*harness.Adapter
 	for _, h := range hs {

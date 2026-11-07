@@ -17,14 +17,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestAdminGolden pins the TTY renders of the layout, harness and plugin commands at 80 and
-// 120 columns. harness list runs each adapter's version_cmd: claude and pi are fakes on PATH,
-// codex and omp are absent. app runs solo, whose soldier config.yaml sets to claude and reviewer
-// to pi, so it needs claude on direct/off and pi on git-worktree/off; claude passed only on clone, pi
-// only at another version. The user layouts are
-// mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. The user adapter mine sets two ready markers, one of two lines, and a quiet_ignore regex with a quote, and only the user layouts own and lost, not app's solo, run it; lost names a prompt that does not exist, so check reads it broken and its verify step names own. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
-// config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -82,7 +74,6 @@ func TestAdminGolden(t *testing.T) {
 			if c.bare {
 				cfg.Plugins, cfg.Projects = config.PluginConfig{}, nil
 			}
-			// A cause a hook recorded, and a pin mismatch that enable pins again.
 			if cause := map[string]string{"admin-plugin-enable-quarantined.tty.golden": `output field "v" is not allowed`,
 				"admin-plugin-enable-quarantined.json.golden": `output field "v" is not allowed`,
 				"admin-plugin-enable-repin.tty.golden":        "manifest does not match its pin"}[c.name]; cause != "" {
@@ -133,8 +124,6 @@ func TestAdminGolden(t *testing.T) {
 	}
 }
 
-// TestPluginListInstalled: plugin list shows a plugin dir that config.yaml does not name as
-// installed, in JSON; a fresh home with no plugin dir lists only the built-in notify.
 func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
@@ -156,8 +145,6 @@ func TestPluginListInstalled(t *testing.T) {
 	}
 }
 
-// TestShowJSON: layout show and harness show print one object with the YAML keys (A6), and
-// harness list is an array of names with their sources.
 func TestShowJSON(t *testing.T) {
 	r := newRig(t, false)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
@@ -189,9 +176,6 @@ func TestShowJSON(t *testing.T) {
 	}
 }
 
-// TestHarnessShowStale: harness show marks a pass stale, saying why, once the adapter's command
-// or a role's model as config.yaml fills it in changes its fingerprint; with the command and
-// model it passed with, the pass is live.
 func TestHarnessShowStale(t *testing.T) {
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [%s]\n"
 	fp := func(model string) string {
@@ -216,8 +200,6 @@ func TestHarnessShowStale(t *testing.T) {
 	}
 }
 
-// TestShowJSONOmitsUnset: layout show and harness show print only the keys a file sets, for
-// every built-in, at any depth; the names list stays an array of strings.
 func TestShowJSONOmitsUnset(t *testing.T) {
 	r := newRig(t, false)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
@@ -329,8 +311,6 @@ children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 	}
 }
 
-// TestHarnessVersionReason: a version_cmd path that does not exist is not installed; one that
-// fails another way prints a short reason, not Go's exec chain.
 func TestHarnessVersionReason(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "noexec"), []byte("#!/bin/sh\necho 1.0.0\n"))
@@ -348,9 +328,6 @@ func TestHarnessVersionReason(t *testing.T) {
 	}
 }
 
-// TestListSource: layout list and harness list mark each entry built-in, user, or a user file
-// shadowing a built-in, in JSON for all and on a TTY for the user files. A dangling user link
-// reads as missing: one named like a built-in is the built-in, any other is a user entry.
 func TestListSource(t *testing.T) {
 	for _, c := range []struct {
 		args   []string
@@ -413,8 +390,6 @@ func TestListSource(t *testing.T) {
 	}
 }
 
-// TestLayoutShowErrors: layout show prints a user layout that check refuses, with its errors
-// in JSON and in a panel, and exits 0; a sound layout has none, and nor has --yaml.
 func TestLayoutShowErrors(t *testing.T) {
 	const cycle = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"
 	for _, c := range []struct {
@@ -464,8 +439,6 @@ func TestLayoutShowErrors(t *testing.T) {
 	}
 }
 
-// TestAdminErrors: each refusal of layout show, harness show and plugin enable names what
-// failed and the next step, beside its nearest valid row. b1 to b5 are broken plugins.
 func TestAdminErrors(t *testing.T) {
 	const fix = "; fix it, then run munsu plugin enable "
 	for _, c := range []struct {
@@ -519,8 +492,7 @@ func TestAdminErrors(t *testing.T) {
 	}
 }
 
-// TestHarnessListConcurrent: harness list runs every version_cmd at once and prints the
-// adapters in order. Each fake exits 1 unless all four have started within 5 s.
+// Each fake exits 1 unless all four have started within 5 s.
 func TestHarnessListConcurrent(t *testing.T) {
 	r := newRig(t, true)
 	bin, marks := t.TempDir(), t.TempDir()

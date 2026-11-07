@@ -37,8 +37,6 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		fs = append(fs, Finding{kind, fmt.Sprintf(format, a...), next})
 	}
 	probed := map[string]bool{}
-	// husks reports each pane under tag that id does not prove, once per tag,
-	// and says whether this call probed tag.
 	husks := func(host pane.Host, tag string, id proc.Ident) bool {
 		if probed[tag] {
 			return false
@@ -52,8 +50,6 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		}
 		return true
 	}
-	// orphan reports the pane of a seat that should have none, the one its ident proves, and
-	// its husks.
 	orphan := func(host pane.Host, tag string, id proc.Ident, why string) {
 		if !husks(host, tag, id) {
 			return

@@ -15,8 +15,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// cwd starts r's commands in a new git repository, or in a directory outside any repository,
-// and returns it.
 func (r *rig) cwd(t *testing.T, git bool) string {
 	t.Helper()
 	d, err := filepath.EvalSymlinks(t.TempDir())
@@ -32,7 +30,6 @@ func (r *rig) cwd(t *testing.T, git bool) string {
 	return d
 }
 
-// installPlugin installs the plugin name, its manifest holding the lines extra.
 func (r *rig) installPlugin(t *testing.T, name, extra string) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "plugins", name)
@@ -43,8 +40,6 @@ func (r *rig) installPlugin(t *testing.T, name, extra string) {
 	}
 }
 
-// TestInitProjectRefusals holds the refusals of init --project and --layout, each with the
-// nearest valid row.
 func TestInitProjectRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -112,8 +107,6 @@ func TestInitProjectRefusals(t *testing.T) {
 	}
 }
 
-// TestInitEnableSeesConfigWrittenDuringForm: a plugin enabled elsewhere while the form is open
-// counts when init enables its --plugin values, so a plugin whose command collides with it is refused.
 func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r := newRig(t, true)
 	r.cwd(t, true)
@@ -137,8 +130,6 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	}
 }
 
-// TestInitProjectFlags: with --project, --host, --worktree and --layout write that project;
-// without it they write the defaults. A config.yaml with no plugins key prints plugins as [].
 func TestInitProjectFlags(t *testing.T) {
 	for _, c := range []struct {
 		name     string
@@ -212,9 +203,6 @@ func TestInitProjectFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.check(t, got, repo)
-			// With no service and no ready watcher no task can start; a ready watcher, a
-			// foreground munsu watch, starts them, so the note keeps only the step; both name the
-			// install and a foreground munsu watch; a registered service ends the note.
 			s, _ := r.a.svc()
 			reg, err := s.Registration(r.a.e.Home, r.a.e.Environ)
 			if err != nil || !slices.ContainsFunc(out.Notes, func(n string) bool {
@@ -234,7 +222,6 @@ func TestInitProjectFlags(t *testing.T) {
 	}
 }
 
-// TestInitProjectNeverAsks: with --project the form asks neither the name nor the defaults.
 func TestInitProjectNeverAsks(t *testing.T) {
 	r := newRig(t, true)
 	r.cwd(t, true)

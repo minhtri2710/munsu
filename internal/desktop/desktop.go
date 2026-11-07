@@ -1,4 +1,3 @@
-// Package desktop builds the argv that shows a desktop notification.
 package desktop
 
 import (
@@ -11,9 +10,7 @@ var (
 	lookPath = exec.LookPath
 )
 
-// Argv is the argv that shows a desktop notification of title and body, with a sound only
-// when sound is set: osascript on darwin, notify-send elsewhere. Title and body are argv items,
-// never part of a script. The rex pane host runs it for its lead's Notify.
+// Title and body are argv items, never part of a script.
 func Argv(title, body string, sound bool) ([]string, error) {
 	if goos == "darwin" {
 		p, err := lookPath("/usr/bin/osascript")

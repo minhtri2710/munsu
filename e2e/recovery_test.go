@@ -14,7 +14,6 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// uuid reads task id's uuid from its task.yaml.
 func (r *rig) uuid(id string) string {
 	r.t.Helper()
 	var tk struct{ UUID string }
@@ -24,7 +23,6 @@ func (r *rig) uuid(id string) string {
 	return tk.UUID
 }
 
-// calls returns the fake plugin's logged calls that start with prefix.
 func (r *rig) calls(prefix string) []string {
 	var out []string
 	for _, l := range strings.Split(read(r.path("h", ".munsu", "plugins", "calls.log")), "\n") {
@@ -35,9 +33,6 @@ func (r *rig) calls(prefix string) []string {
 	return out
 }
 
-// TestDoneReplay kills the watcher inside the done hook, after the plugin's work and
-// before munsu records its result. The next watcher the controller runs re-delivers the same
-// done event, with no lead call, and the round opens once.
 func TestDoneReplay(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
@@ -58,9 +53,6 @@ func TestDoneReplay(t *testing.T) {
 	})
 }
 
-// TestStopApplyRetry fails the stop apply once. The task still moves to tasks/.done with a
-// pending-apply record, and the retry runs only the apply, with the same event id: through
-// munsu stop, or through the watcher the controller runs after a crash.
 func TestStopApplyRetry(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
@@ -208,10 +200,6 @@ func TestAttentionScrolled(t *testing.T) {
 	}
 }
 
-// TestFleetRecovery kills a fleet mid-work: the watcher, the captain's pane and its child's
-// soldier pane. munsu start on the fleet resumes the captain, then the child, each in its
-// own session. The captain does not start the child again, the child's unfinished work
-// passes, and its result reaches the captain.
 func TestFleetRecovery(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.write(munsuOf(r.home).Layouts("fleet.yaml"), `name: fleet

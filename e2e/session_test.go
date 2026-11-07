@@ -48,8 +48,6 @@ func findServers() realServers {
 	return s
 }
 
-// paneState is a pane's root process, probed by pid, or the error probing it, and its
-// foreground, as "pid command" items.
 type paneState struct {
 	root    proc.Ident
 	rootErr string
@@ -57,9 +55,6 @@ type paneState struct {
 	pid     int
 }
 
-// snapshot is every workspace, tab and pane on the real servers; a pane maps to its state,
-// the others to the zero state. notes name a server that was not running, errs one that runs
-// but could not be read.
 type snapshot struct {
 	units       map[string]paneState
 	notes, errs []string
@@ -224,8 +219,6 @@ func (s paneState) rootText() string {
 	return fmt.Sprintf("%d %s %s", s.pid, start, s.root.Program)
 }
 
-// diff fails each unit of before that is gone from after or whose pane runs another root
-// process, and notes each added unit and each changed foreground.
 func diff(before, after snapshot) (fails, infos []string) {
 	for _, k := range slices.Sorted(maps.Keys(before.units)) {
 		b := before.units[k]
@@ -304,7 +297,6 @@ func e2eBinary(exe string) bool {
 	return strings.HasPrefix(exe, runs+"/") || strings.HasPrefix(exe, "/private"+runs+"/")
 }
 
-// made lists the roots this run created, so the gate can prove each one ended.
 var made struct {
 	sync.Mutex
 	roots []string
@@ -330,7 +322,6 @@ func leftovers() []string {
 	return fails
 }
 
-// gate compares the real servers after the run with before, and prints each finding.
 func gate(s realServers, before snapshot) bool {
 	after := s.snap()
 	st, err := strays()
@@ -348,8 +339,6 @@ func gate(s realServers, before snapshot) bool {
 	return len(fails) == 0
 }
 
-// judge fails on a lost or changed unit, a server that runs but could not be read, an
-// escaped e2e binary and a left root; a server that was not running is only noted.
 func judge(before, after snapshot, strays, left []string) (fails, infos []string) {
 	fails, infos = diff(before, after)
 	for _, n := range before.notes {
@@ -359,8 +348,6 @@ func judge(before, after snapshot, strays, left []string) (fails, infos []string
 	return fails, infos
 }
 
-// TestSessionDiff: a real unit that is gone or runs another root process fails the run; an
-// added unit and a changed foreground are only noted.
 func TestSessionDiff(t *testing.T) {
 	sh := paneState{root: proc.Ident{PID: 7, Start: time.Date(2026, 10, 23, 10, 0, 0, 0, time.Local), Boot: "b1", Ticks: 500, Program: "-fish"}, fg: "7 fish", pid: 7}
 	pi := sh
@@ -403,8 +390,6 @@ func TestSessionDiff(t *testing.T) {
 	}
 }
 
-// TestE2EBinary: only paths under this run's dir, as given or under /private, are e2e binaries;
-// another run's are not.
 func TestE2EBinary(t *testing.T) {
 	other, err := newRun()
 	if err != nil {
@@ -425,9 +410,7 @@ func TestE2EBinary(t *testing.T) {
 	}
 }
 
-// TestStrays: a running process whose executable lies under the runs dir fails, and the same
-// program from elsewhere does not. The program is this test binary as the fake plugin, which
-// blocks reading its stdin.
+// The program is this test binary as the fake plugin, which blocks reading its stdin.
 func TestStrays(t *testing.T) {
 	self, err := os.Executable()
 	if err != nil {
@@ -481,8 +464,6 @@ func TestStrays(t *testing.T) {
 	}
 }
 
-// TestSnapNotes: a readable server yields its units, a server with no socket or one that is
-// not running is noted, and a server that runs but cannot be read is an error.
 func TestSnapNotes(t *testing.T) {
 	dir := t.TempDir()
 	script := func(name, body string) string {
@@ -493,7 +474,6 @@ func TestSnapNotes(t *testing.T) {
 		return p
 	}
 	sock := script("sock", "")
-	// herdrOne is a herdr with one workspace, tab and pane whose shell is pid, or none for 0.
 	herdrOne := func(pid int) string {
 		shell := "null"
 		if pid > 0 {
@@ -530,8 +510,6 @@ esac`
 	}
 }
 
-// TestJudge: an unreadable server, an escaped binary and a left root each fail the run; a
-// server that was not running is only noted.
 func TestJudge(t *testing.T) {
 	ok := snapshot{units: map[string]paneState{}}
 	for _, c := range []struct {
@@ -556,7 +534,6 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-// TestLeftovers: a root this run made fails while it exists, and not once it is gone.
 func TestLeftovers(t *testing.T) {
 	root := t.TempDir()
 	madeRoot(root)
