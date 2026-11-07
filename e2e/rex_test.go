@@ -522,13 +522,13 @@ func TestRexLive(t *testing.T) {
 	}
 	spawn := func(tag, script string) proc.Ident {
 		t.Helper()
-		pid, err := host.Spawn(tag, root, "", []string{"sh", "-c", script + "; exec sleep 60"})
+		pid, err := host.Spawn(pane.SeatAddr(tag), root, "", []string{"sh", "-c", script + "; exec sleep 60"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var id proc.Ident
 		until("block "+tag+" running sleep", func() bool {
-			p, err := host.PanePID(tag, proc.Ident{PID: pid})
+			p, err := host.PanePID(pane.SeatAddr(tag), proc.Ident{PID: pid})
 			if err == nil {
 				id, err = proc.Probe(p)
 			}
@@ -543,40 +543,40 @@ func TestRexLive(t *testing.T) {
 		t.Fatalf("seats went into session %q; the unrecorded munsu session is %s", s, decoy.SessionID)
 	}
 	ba := blockOf(a)
-	if pid, err := host.PanePID(a, id); err != nil || pid != id.PID {
+	if pid, err := host.PanePID(pane.SeatAddr(a), id); err != nil || pid != id.PID {
 		t.Fatalf("label %s after OSC title writes: pid %d, %v", a, pid, err)
 	}
-	if _, err := host.PanePID(b, id); err == nil {
+	if _, err := host.PanePID(pane.SeatAddr(b), id); err == nil {
 		t.Fatalf("an OSC title set to %s resolves as that label", b)
 	}
-	if pid, err := host.PanePID("lead:"+ba, proc.Ident{}); err != nil || pid != id.PID {
+	if pid, err := host.PanePID(pane.LeadAddr(ba), proc.Ident{}); err != nil || pid != id.PID {
 		t.Fatalf("lead:%s resolves to pid %d, %v", ba, pid, err)
 	}
 	var size struct{ Rows int }
 	rexJSON(&size, "block", "call", "-s", session(), "-b", ba, "size")
 	// The cursor's row below L100 is blank, so the screen shows rows-1 lines, L101-rows to L100.
-	if s, err := host.Read(a, id, 0); err != nil || size.Rows < 3 || len(s.Shown()) != size.Rows-1 ||
+	if s, err := host.Read(pane.SeatAddr(a), id, 0); err != nil || size.Rows < 3 || len(s.Shown()) != size.Rows-1 ||
 		s.Shown()[0] != "L"+strconv.Itoa(102-size.Rows) || s.Shown()[size.Rows-2] != "L100" || len(s.Lines) != s.Visible {
 		t.Fatalf("Read of %d rows = %q, shown %q, %v; want L%d to L100 shown and no scrollback", size.Rows, s.Lines, s.Shown(), err, 102-size.Rows)
 	}
-	if s, _ := host.Read(a, id, 5); len(s.Lines) != s.Visible+5 || s.Lines[0] != "L"+strconv.Itoa(97-size.Rows) {
+	if s, _ := host.Read(pane.SeatAddr(a), id, 5); len(s.Lines) != s.Visible+5 || s.Lines[0] != "L"+strconv.Itoa(97-size.Rows) {
 		t.Fatalf("Read with 5 lines of scrollback = %q", s.Lines)
 	}
-	if st := host.Alive(a, id); st != proc.Alive {
+	if st := host.Alive(pane.SeatAddr(a), id); st != proc.Alive {
 		t.Fatalf("recorded program sleep reads %v", st)
 	}
 	other := id
 	other.Program = "claude"
-	if st := host.Alive(a, other); st != proc.Dead {
+	if st := host.Alive(pane.SeatAddr(a), other); st != proc.Dead {
 		t.Fatalf("another program reads %v", st)
 	}
-	if err := host.Kill(a, other); !errors.Is(err, pane.ErrMismatch) {
+	if err := host.Kill(pane.SeatAddr(a), other); !errors.Is(err, pane.ErrMismatch) {
 		t.Fatalf("Kill with another program: %v", err)
 	}
-	if err := host.Kill(a, id); err != nil {
+	if err := host.Kill(pane.SeatAddr(a), id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.PanePID("lead:"+ba, proc.Ident{}); !errors.Is(err, pane.ErrGone) {
+	if _, err := host.PanePID(pane.LeadAddr(ba), proc.Ident{}); !errors.Is(err, pane.ErrGone) {
 		t.Fatalf("closed block %s resolves: %v", ba, err)
 	}
 	if blockOf(a) != "" {
@@ -587,21 +587,24 @@ func TestRexLive(t *testing.T) {
 	if bb := blockOf(b); bb == "" || bb == ba {
 		t.Fatalf("block %q after %s closed", bb, ba)
 	}
-	pid, err := host.Spawn(d, root, "", []string{"sh", "-c", "echo last words; exit 3"})
+	pid, err := host.Spawn(pane.SeatAddr(d), root, "", []string{"sh", "-c", "echo last words; exit 3"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	until("block "+d+" dead and kept", func() bool { p, err := host.PanePID(d, proc.Ident{PID: pid}); return err == nil && p == 0 })
-	if s, err := host.Read(d, proc.Ident{PID: pid}, 10); err != nil || !strings.Contains(strings.Join(s.Lines, "\n"), "last words") {
+	until("block "+d+" dead and kept", func() bool {
+		p, err := host.PanePID(pane.SeatAddr(d), proc.Ident{PID: pid})
+		return err == nil && p == 0
+	})
+	if s, err := host.Read(pane.SeatAddr(d), proc.Ident{PID: pid}, 10); err != nil || !strings.Contains(strings.Join(s.Lines, "\n"), "last words") {
 		t.Fatalf("the dead block's last screen = %q, %v", s.Lines, err)
 	}
-	if err := host.Kill(d, proc.Ident{PID: pid}); err != nil || blockOf(d) != "" {
+	if err := host.Kill(pane.SeatAddr(d), proc.Ident{PID: pid}); err != nil || blockOf(d) != "" {
 		t.Fatalf("Kill of the dead block: %v, block %q left", err, blockOf(d))
 	}
-	if st := host.Alive(b, idb); st != proc.Alive {
+	if st := host.Alive(pane.SeatAddr(b), idb); st != proc.Alive {
 		t.Fatalf("seat %s reads %v after %s and %s were killed", b, st, a, d)
 	}
-	if err := host.Kill(b, idb); err != nil {
+	if err := host.Kill(pane.SeatAddr(b), idb); err != nil {
 		t.Fatal(err)
 	}
 	if bs := blocks(decoy.SessionID); len(bs) != 1 || bs[0].BlockID != decoy.Windows[0].Blocks[0] || bs[0].Label != a {

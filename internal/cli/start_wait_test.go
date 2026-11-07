@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -39,7 +40,7 @@ func (r *rig) waiters(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := filepath.Join(r.home, ".munsu", "tasks", c.id)
-		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Parent: c.parent}
+		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
 			write(t, filepath.Join(d, "seats", pcSeat, "ident"), proc.Ident{PID: 1, Program: "claude"})

@@ -64,15 +64,15 @@ func (w *watcher) files() {
 	w.sidebar(ts)
 }
 
-// sidebar shows each seat's status beside its pane, and per host how many seats need the
-// Human, down to none once a host's last task ends. Only a changed value is sent, by a job of its
-// host; a failed call logs one line and is not tried again until the value changes. A call that
+// sidebar shows each seat's status beside its pane, and per host with a sidebar how many seats
+// need the Human, down to none once a host's last task ends. Only a changed value is sent, by a
+// job of its host; a failed call logs one line and is not tried again until the value changes. A call that
 // fails once its seat was stopped, retired or regenerated, or its host left the config, logs
 // nothing and its value counts as unsent. watch.needs
 // names the hosts that may show a count, kept until a clear succeeds, so a restarted watcher
 // clears the count on one that has no task left.
 func (w *watcher) sidebar(ts []*task.Task) {
-	hosts, needs, sends := map[string]pane.Host{}, map[string]int{}, map[string][]sideValue{}
+	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 {
 		data, _ := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
@@ -85,16 +85,17 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		}
 	}
 	for _, name := range names {
-		if host, err := w.e.Host(name); err == nil {
-			hosts[name] = host
+		if host, err := w.e.Host(name); err == nil && host.Can().Report != nil {
+			hosts[name] = host.Can()
 		}
 	}
 	for _, t := range ts {
 		host, err := w.e.Host(t.Host)
-		if err != nil {
+		if err != nil || host.Can().Report == nil {
 			continue
 		}
-		hosts[t.Host] = host
+		c := host.Can()
+		hosts[t.Host] = c
 		for _, s := range w.taskDir(t.ID).SeatNames() {
 			st, id, err := w.seatDir(t, s).ReadSeat()
 			if err != nil || st.Retired {
@@ -108,7 +109,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 				needs[t.Host]++
 				status.Text = "needs you: " + st.Attention
 			}
-			w.show(sends, t.Host, fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) }, func() bool {
+			w.show(sends, t.Host, fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return c.Report(pane.SeatAddr(tag), id, status.Text, progress) }, func() bool {
 				now, _, err := w.seatDir(t, s).ReadSeat()
 				return w.same(t) && err == nil && !now.Retired && now.Gen == st.Gen
 			})
@@ -116,12 +117,12 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	}
 	var showing []string
 	listed := strings.Fields(w.noted)
-	for name, host := range hosts {
+	for name, c := range hosts {
 		text := ""
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
 		}
-		w.show(sends, name, "needs "+name, text, func() error { return host.ReportNeeds(text) }, func() bool {
+		w.show(sends, name, "needs "+name, text, func() error { return c.ReportNeeds(text) }, func() bool {
 			_, err := w.e.Host(name)
 			return err == nil
 		})
@@ -583,11 +584,11 @@ func (w *watcher) glance(t *task.Task, s string) func() *paneRead {
 	if err != nil || herr != nil || st.Retired {
 		return nil
 	}
-	tag := t.ID + "/" + s
+	at := pane.SeatAddr(t.ID + "/" + s)
 	return func() *paneRead {
-		r := &paneRead{gen: st.Gen, id: id, state: host.Alive(tag, id)}
+		r := &paneRead{gen: st.Gen, id: id, state: host.Alive(at, id)}
 		if r.read = r.state == proc.Alive; r.read {
-			r.rd, r.err = host.Read(tag, id, 200)
+			r.rd, r.err = host.Read(at, id, 200)
 		}
 		return r
 	}
@@ -1252,7 +1253,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 			posted = w.post(lb, n.Key, n.Text) || posted
 		}
 	}
-	if host, err := w.e.Host(t.Host); err == nil && posted && t.Parent == "" && t.Lead != "" {
+	if host, err := w.e.Host(t.Host); err == nil && posted && t.Parent == "" && !t.Lead.IsZero() {
 		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir("lead").Inbox() + "/"
 		w.must("host "+t.Host, func() { w.off(func() { host.Notify(t.Lead, text) }) })
 	}

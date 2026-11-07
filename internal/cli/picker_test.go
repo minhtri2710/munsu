@@ -19,7 +19,7 @@ type attachHost struct {
 	got *string
 }
 
-func (h attachHost) Attach(tag string, _ proc.Ident) error { *h.got = tag; return nil }
+func (h attachHost) Attach(a pane.Addr, _ proc.Ident) error { *h.got = a.String(); return nil }
 
 // goneHost attaches only to the tags in live; any other tag has no pane.
 type goneHost struct {
@@ -28,11 +28,11 @@ type goneHost struct {
 	got  *string
 }
 
-func (h goneHost) Attach(tag string, _ proc.Ident) error {
-	if !h.live[tag] {
+func (h goneHost) Attach(a pane.Addr, _ proc.Ident) error {
+	if !h.live[a.String()] {
 		return pane.ErrGone
 	}
-	*h.got = tag
+	*h.got = a.String()
 	return nil
 }
 
@@ -40,18 +40,20 @@ func (h goneHost) Attach(tag string, _ proc.Ident) error {
 // lists each live pane under a tag its ident does not prove.
 type herdrHost struct{ goneHost }
 
-func (h herdrHost) Attach(tag string, id proc.Ident) error {
+func (h herdrHost) Attach(a pane.Addr, id proc.Ident) error {
 	if id.PID == 0 {
 		return pane.ErrGone
 	}
-	return h.goneHost.Attach(tag, id)
+	return h.goneHost.Attach(a, id)
 }
 
-func (h herdrHost) Husks(tag string, id proc.Ident) ([]string, error) {
-	if !h.live[tag] || id.PID != 0 {
-		return nil, nil
-	}
-	return []string{"herdr tab focus w1:t2"}, nil
+func (h herdrHost) Can() pane.Caps {
+	return pane.Caps{Husks: func(a pane.Addr, id proc.Ident) ([]string, error) {
+		if !h.live[a.String()] || id.PID != 0 {
+			return nil, nil
+		}
+		return []string{"herdr tab focus w1:t2"}, nil
+	}}
 }
 
 // TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
@@ -154,16 +156,16 @@ func TestAttach(t *testing.T) {
 // lookupHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
 type lookupHost struct{ goneHost }
 
-func (h lookupHost) AttachCmd(tag string, _ proc.Ident) (string, error) {
-	if !h.live[tag] {
+func (h lookupHost) AttachCmd(a pane.Addr, _ proc.Ident) (string, error) {
+	if !h.live[a.String()] {
 		return "", pane.ErrGone
 	}
-	return "attach " + tag, nil
+	return "attach " + a.String(), nil
 }
 
 type tmuxHost struct{ lookupHost }
 
-func (tmuxHost) AttachHandsOverTerminal() {}
+func (tmuxHost) Can() pane.Caps { return pane.Caps{Terminal: true} }
 
 // attachHosts builds the host of an attach test: soldier-1 has a pane whose seat reads as state,
 // Dead for a seat that died with its pane kept as tmux does with remain-on-exit, and the lead's

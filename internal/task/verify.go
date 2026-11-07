@@ -333,13 +333,13 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	wait := func(done func() bool) error {
 		err := waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
 			id, ierr := t.ident(name)
-			s, _ := host.Read(t.tag(name), id, 0)
+			s, _ := host.Read(t.addr(name), id, 0)
 			screen = s.Shown()
 			code, ok := a.Attention(screen, harness.Window{})
 			if gated = ok && code == "trust_gate"; ok && !gated {
 				return false, fmt.Errorf("attention code %s", code)
 			}
-			if err := ierr; err != nil || host.Alive(t.tag(name), id) == proc.Dead {
+			if err := ierr; err != nil || host.Alive(t.addr(name), id) == proc.Dead {
 				if r := proc.Replaced(id, e.Sys.probe); err == nil && r != "" {
 					return false, fmt.Errorf("the seat's %s; %s", r, CommandRule)
 				}
@@ -347,7 +347,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			}
 			if gated && !warned {
 				warned = true
-				cmd, err := host.AttachCmd(t.tag(name), id)
+				cmd, err := host.AttachCmd(t.addr(name), id)
 				if err != nil {
 					cmd = err.Error()
 				}
@@ -374,7 +374,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		if err == nil {
 			// A host holds the ring while someone types in the pane, as the Human may at a trust_gate.
 			err = waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
-				if err := host.Ring(t.tag(name), id); !errors.Is(err, pane.ErrHeld) {
+				if err := host.Ring(t.addr(name), id); !errors.Is(err, pane.ErrHeld) {
 					return true, err
 				}
 				return false, nil
@@ -432,7 +432,7 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string)
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}
-		if id, err := t.ident(name); err == nil && host.Alive(t.tag(name), id) == proc.Unknown {
+		if id, err := t.ident(name); err == nil && host.Alive(t.addr(name), id) == proc.Unknown {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(name), id.PID, id.PID, again)}
 		}
 	}

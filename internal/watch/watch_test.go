@@ -71,6 +71,8 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
+	// noSidebar makes it a host with no sidebar, as tmux and rex are.
+	noSidebar bool
 	// onRead, onAlive and onKill run once per tag, at the start of that tag's next Read, Alive or
 	// Kill, outside mu.
 	onRead, onAlive, onKill map[string]func()
@@ -86,7 +88,8 @@ func (h *fakeHost) once(on map[string]func(), tag string) {
 	}
 }
 
-func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
+func (h *fakeHost) Spawn(a pane.Addr, cwd, _ string, argv []string) (int, error) {
+	tag := a.String()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.fail != "" && strings.HasPrefix(tag, h.fail) {
@@ -103,7 +106,7 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	}
 	return os.Getpid(), err
 }
-func (h *fakeHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid(), nil }
+func (h *fakeHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
 
 // proven reports that id is the ident in tag's seat dir, which picks the seat's pane; a lead's
 // tag names its pane alone.
@@ -112,13 +115,14 @@ func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	var rec proc.Ident
 	return !ok || store.ReadYAML(taskdir.Dir(h.f.e.Home.Tasks(t)).Seat(seat).Ident(), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
 }
-func (h *fakeHost) Alive(tag string, _ proc.Ident) proc.State {
+func (h *fakeHost) Alive(a pane.Addr, _ proc.Ident) proc.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.once(h.onAlive, tag)
-	return h.state[tag]
+	h.once(h.onAlive, a.String())
+	return h.state[a.String()]
 }
-func (h *fakeHost) Read(tag string, id proc.Ident, _ int) (pane.Screen, error) {
+func (h *fakeHost) Read(a pane.Addr, id proc.Ident, _ int) (pane.Screen, error) {
+	tag := a.String()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.once(h.onRead, tag)
@@ -136,7 +140,8 @@ func (h *fakeHost) Read(tag string, id proc.Ident, _ int) (pane.Screen, error) {
 	}
 	return pane.Screen{Lines: append(slices.Clone(h.scroll[tag]), h.screen[tag]...), Visible: len(h.screen[tag])}, nil
 }
-func (h *fakeHost) Ring(tag string, id proc.Ident) error {
+func (h *fakeHost) Ring(a pane.Addr, id proc.Ident) error {
+	tag := a.String()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.proven(tag, id) {
@@ -151,13 +156,14 @@ func (h *fakeHost) Ring(tag string, id proc.Ident) error {
 	h.rings = append(h.rings, tag)
 	return nil
 }
-func (h *fakeHost) Notify(tag, text string) error {
+func (h *fakeHost) Notify(a pane.Addr, text string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.notifies, h.notes = append(h.notifies, tag), append(h.notes, text)
+	h.notifies, h.notes = append(h.notifies, a.String()), append(h.notes, text)
 	return nil
 }
-func (h *fakeHost) Report(tag string, id proc.Ident, summary, progress string) error {
+func (h *fakeHost) Report(a pane.Addr, id proc.Ident, summary, progress string) error {
+	tag := a.String()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.proven(tag, id) {
@@ -180,10 +186,17 @@ func (h *fakeHost) ReportNeeds(text string) error {
 	}
 	return err
 }
-func (h *fakeHost) Attach(string, proc.Ident) error              { return nil }
-func (h *fakeHost) AttachCmd(string, proc.Ident) (string, error) { return "", nil }
-func (h *fakeHost) Adopt() (string, error)                       { return "lead:%1", nil }
-func (h *fakeHost) Kill(tag string, id proc.Ident) error {
+func (h *fakeHost) Can() pane.Caps {
+	if h.noSidebar {
+		return pane.Caps{}
+	}
+	return pane.Caps{Report: h.Report, ReportNeeds: h.ReportNeeds}
+}
+func (h *fakeHost) Attach(pane.Addr, proc.Ident) error              { return nil }
+func (h *fakeHost) AttachCmd(pane.Addr, proc.Ident) (string, error) { return "", nil }
+func (h *fakeHost) Adopt() (pane.Addr, error)                       { return pane.LeadAddr("%1"), nil }
+func (h *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
+	tag := a.String()
 	// As tmux does, a pane whose process id runs another program is not closed.
 	if proc.Replaced(id, h.f.sys.probe) != "" {
 		return pane.ErrMismatch
@@ -204,17 +217,23 @@ func (h *fakeHost) Kill(tag string, id proc.Ident) error {
 	return nil
 }
 
-// leadHost is fakeHost as a LeadRinger: each LeadRead answers lead and readErr, and each
+// leadHost is fakeHost that rings its lead: each LeadRead answers lead and readErr, and each
 // LeadRing that types is a ring.
 type leadHost struct {
 	*fakeHost
-	lead             pane.Lead
+	lead             pane.LeadScreen
 	readErr, ringErr error
 	reads            int
 	onRead           func() // runs once, at the start of the next LeadRead, outside mu
 }
 
-func (h *leadHost) LeadRead(string) (pane.Lead, error) {
+func (h *leadHost) Can() pane.Caps {
+	c := h.fakeHost.Can()
+	c.LeadRead, c.LeadRing = h.LeadRead, h.LeadRing
+	return c
+}
+
+func (h *leadHost) LeadRead(pane.Addr) (pane.LeadScreen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if fn := h.onRead; fn != nil {
@@ -226,11 +245,11 @@ func (h *leadHost) LeadRead(string) (pane.Lead, error) {
 	h.reads++
 	return h.lead, h.readErr
 }
-func (h *leadHost) LeadRing(tag string, _ pane.Lead) error {
+func (h *leadHost) LeadRing(a pane.Addr, _ pane.LeadScreen) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ringErr == nil {
-		h.rings = append(h.rings, tag)
+		h.rings = append(h.rings, a.String())
 	}
 	return h.ringErr
 }
@@ -243,7 +262,6 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
 ready: [READY]
-composer: {herdr_empty: [">"]}
 attention:
   trust_gate: ["TRUST?"]
   login_required: ["LOGIN?"]
@@ -1556,7 +1574,7 @@ func (f *fixture) child() {
 		f.start(id, "")
 		var tk task.Task
 		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
-		tk.Lead, tk.Parent = "", parent
+		tk.Lead, tk.Parent = pane.Addr{}, parent
 		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 	}
 }
@@ -1684,7 +1702,7 @@ func TestRequestRefusals(t *testing.T) {
 			f.start("c2", "")
 			var tk task.Task
 			store.ReadYAML(f.dir("c2").TaskYAML(), 1<<20, &tk)
-			tk.Lead, tk.Parent = "", "boss/captain-1"
+			tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-1"
 			store.WriteYAML(f.dir("c2").TaskYAML(), &tk)
 			f.host.state["c2/soldier-1"] = proc.Dead
 		}, ""},
@@ -1829,7 +1847,7 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatalf("result %q spawned %v gone %s: %v", c.Result, f.host.spawned[spawned:], tc.gone, goneErr)
 			}
 			if kind == "started" {
-				if c2, err := task.Load(f.e, "c2"); err != nil || c2.Parent != tc.from || c2.Lead != "" {
+				if c2, err := task.Load(f.e, "c2"); err != nil || c2.Parent != tc.from || !c2.Lead.IsZero() {
 					t.Fatalf("child c2 %+v: %v", c2, err)
 				}
 			}
@@ -1909,7 +1927,7 @@ func TestManagedRetire(t *testing.T) {
 	f.start("kid", "stand")
 	var tk task.Task
 	store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &tk)
-	tk.Lead, tk.Parent = "", "boss/captain-1"
+	tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-1"
 	store.WriteYAML(f.dir("kid").TaskYAML(), &tk)
 	if _, err := task.Spawn(context.Background(), f.e, "kid", "captain", "", "lead", ""); err != nil {
 		t.Fatal(err)
@@ -2132,7 +2150,7 @@ func TestStartRequest(t *testing.T) {
 		f.start(id, layout)
 		var tk task.Task
 		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
-		tk.Lead, tk.Parent = "", parent
+		tk.Lead, tk.Parent = pane.Addr{}, parent
 		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 	}
 	spawned := func(tag string) []string {
@@ -3024,7 +3042,7 @@ func TestChildOutcome(t *testing.T) {
 			}
 			if tc.reparent {
 				kid := f.load("kid")
-				kid.Parent, kid.Lead = "", "lead:%1"
+				kid.Parent, kid.Lead = "", pane.LeadAddr("%1")
 				store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 			}
 			id, q := "kid", filepath.Join(filepath.Dir(f.primary), "q")
@@ -3046,7 +3064,7 @@ func TestChildOutcome(t *testing.T) {
 					t.Fatal(err)
 				}
 				c2 := f.load(id)
-				c2.Lead, c2.Parent = "", "boss/captain-1"
+				c2.Lead, c2.Parent = pane.Addr{}, "boss/captain-1"
 				store.WriteYAML(f.dir(id).TaskYAML(), c2)
 			}
 			if strings.HasPrefix(tc.child, "poll") {
@@ -3099,7 +3117,7 @@ func TestReusedChildID(t *testing.T) {
 	f.start("boss", "stand")
 	for range 2 {
 		kid := f.start("kid", "")
-		kid.Lead, kid.Parent = "", "boss/captain-1"
+		kid.Lead, kid.Parent = pane.Addr{}, "boss/captain-1"
 		store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 		f.handIn("kid")
 		f.files()
@@ -3429,7 +3447,7 @@ func TestRemember(t *testing.T) {
 		f.start(id, "big")
 		var tk task.Task
 		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
-		tk.Lead, tk.Parent = "", pid+"/"+hs
+		tk.Lead, tk.Parent = pane.Addr{}, pid+"/"+hs
 		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 		over := strings.Repeat("abcd ", task.Preview/5+100)
 		f.handInWith(id, hs, "summary\n## Remember\n"+over)
@@ -3460,7 +3478,7 @@ func TestRemember(t *testing.T) {
 		os.WriteFile(f.e.Home.Layouts("pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
 		f.start("pk", "pair")
 		pk := f.load("pk")
-		pk.Parent, pk.Lead = "boss/captain-1", ""
+		pk.Parent, pk.Lead = "boss/captain-1", pane.Addr{}
 		store.WriteYAML(f.dir("pk").TaskYAML(), pk)
 		f.handInWith("pk", "helper-1", "did it\n## Remember\nhelper lesson")
 		f.files()
@@ -3517,11 +3535,19 @@ func TestSidebar(t *testing.T) {
 	for _, tc := range []struct {
 		name, needs string
 		want        []string
+		noSidebar   bool // the host has no sidebar, and seat t1/soldier-1 needs you
 	}{
-		{"a restarted watcher with no watch.needs calls no host", "", nil},
-		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}},
+		{"a restarted watcher with no watch.needs calls no host", "", nil, false},
+		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}, false},
+		{"a restarted watcher calls a host with no sidebar in watch.needs never", "fake\n", nil, true},
 	} {
 		g := newFixture(t)
+		if g.host.noSidebar = tc.noSidebar; tc.noSidebar {
+			g.start("t1", "")
+			st := g.seat("t1", "soldier-1")
+			st.Attention = "trust_gate"
+			store.WriteYAML(g.sd("t1", "soldier-1").SeatYAML(), st)
+		}
 		if tc.needs != "" {
 			os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600)
 		}
@@ -3891,10 +3917,9 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 // TestRingGuards: no ring before the first hook state or ready marker, or while an attention
 // marker shows or its code is set. A ready husk under the seat's tag, as herdr restores after its
 // server restarts, is never read or rung: the seat's ident picks its pane. The lead's pane is read
-// once a pass and rung once for its unclaimed mail, its claim made first, only while its host is
-// a LeadRinger that reads the lead waiting for input and the adapter of the agent it names proves
-// one screen empty over 10s; its Notify ladder runs beside it on every host, and inbox still reads
-// the claimed mail as unread.
+// once a pass and rung once for its unclaimed mail, its claim made first, only while its host
+// rings its lead and holds back no read of one screen over 10s; its Notify ladder runs beside it
+// on every host, and inbox still reads the claimed mail as unread.
 func TestRingGuards(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3980,26 +4005,23 @@ func TestRingGuards(t *testing.T) {
 	}
 	idle := []string{"ok", "> "}
 	for _, tc := range []struct {
-		row, agent, held, logged   string
+		row, held, logged          string
 		lines, change              []string // the screen, nil is idle; the screen 5s in, before lines again at 10s
 		readErr, ringErr           error
-		bare, noClaim, gone, stop  bool // the host is no LeadRinger; rung/ is a file; the task leads no pane 5s in, then this one again at 10s; the task stops during the last read
+		bare, noClaim, gone, stop  bool // the host cannot ring its lead; rung/ is a file; the task leads no pane 5s in, then this one again at 10s; the task stops during the last read
 		tasks, ring, claims, reads int
 	}{
 		{row: "an empty composer read 10s apart", tasks: 1, ring: 1, claims: 1, reads: 2},
 		{row: "two tasks led from one pane", tasks: 2, ring: 1, claims: 2, reads: 2},
-		{row: "a draft", lines: []string{"ok", "> keep me"}, tasks: 1, reads: 2},
 		{row: "the screen changes inside the 10s", change: []string{"ok again", "> "}, tasks: 1, ring: 1, claims: 1, reads: 4},
 		{row: "a draft typed and cleared inside the 10s", change: []string{"ok", "> keep me"}, tasks: 1, ring: 1, claims: 1, reads: 4},
 		{row: "the pane led by no task inside the 10s", gone: true, tasks: 1, ring: 1, claims: 1, reads: 3},
-		{row: "an agent with no adapter", agent: "nosuch", tasks: 1, reads: 2},
-		{row: "an adapter without herdr_empty", agent: "codex", tasks: 1, reads: 2},
 		{row: "held", held: "herdr reads its agent working", tasks: 1, reads: 2},
 		{row: "a read error, logged once", readErr: errors.New("herdr down"), tasks: 1, reads: 2, logged: "read the lead's pane of task t1"},
 		{row: "the host typed nothing", ringErr: pane.ErrHeld, tasks: 1, claims: 1, reads: 2},
 		{row: "a ring error, never retried", ringErr: errors.New("herdr agent prompt did not answer"), tasks: 1, claims: 1, reads: 2, logged: "ring the lead's pane of task t1"},
 		{row: "no claim, no ring", noClaim: true, tasks: 1, reads: 2, logged: "claim the lead's mail of task t1"},
-		{row: "a host that is no LeadRinger", bare: true, tasks: 1},
+		{row: "a host that cannot ring its lead", bare: true, tasks: 1},
 		{row: "the task stopped while its lead pane is read", stop: true, tasks: 1, reads: 2},
 	} {
 		t.Run("lead: "+tc.row, func(t *testing.T) {
@@ -4008,7 +4030,7 @@ func TestRingGuards(t *testing.T) {
 			if tc.lines == nil {
 				tc.lines = idle
 			}
-			lh := &leadHost{fakeHost: f.host, lead: pane.Lead{Held: tc.held, Agent: cmp.Or(tc.agent, "fake"), Lines: tc.lines}, readErr: tc.readErr, ringErr: tc.ringErr}
+			lh := &leadHost{fakeHost: f.host, lead: pane.LeadScreen{Held: tc.held, Lines: tc.lines}, readErr: tc.readErr, ringErr: tc.ringErr}
 			if !tc.bare {
 				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
 			}
@@ -4025,21 +4047,21 @@ func TestRingGuards(t *testing.T) {
 			}
 			f.files()
 			if tc.change != nil || tc.gone {
-				lead := func(tag string) {
-					if tk.Lead = tag; store.WriteYAML(f.dir("t1").TaskYAML(), tk) != nil {
+				lead := func(a pane.Addr) {
+					if tk.Lead = a; store.WriteYAML(f.dir("t1").TaskYAML(), tk) != nil {
 						t.Fatal("task.yaml not written")
 					}
 				}
 				f.clock = f.clock.Add(5 * time.Second)
 				if tc.gone {
-					lead("")
+					lead(pane.Addr{})
 				} else {
 					lh.lead.Lines = tc.change
 				}
 				f.files()
 				f.clock = f.clock.Add(5 * time.Second)
 				if lh.lead.Lines = tc.lines; tc.gone {
-					lead("lead:%1")
+					lead(pane.LeadAddr("%1"))
 				}
 				if f.files(); len(f.host.rings) != 0 {
 					t.Fatalf("rings %v 10s after the first read, 5s after the change; want none", f.host.rings)
@@ -4343,7 +4365,7 @@ func TestRetiredQueue(t *testing.T) {
 				f.start("top", "stand")
 				var tk task.Task
 				store.ReadYAML(f.dir("boss").TaskYAML(), 1<<20, &tk)
-				tk.Lead, tk.Parent = "", "top/captain-1"
+				tk.Lead, tk.Parent = pane.Addr{}, "top/captain-1"
 				store.WriteYAML(f.dir("boss").TaskYAML(), &tk)
 				lid, ls = "top", "captain-1"
 			}
@@ -4364,7 +4386,7 @@ func TestRetiredQueue(t *testing.T) {
 				f.start("kid", "")
 				var tk task.Task
 				store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &tk)
-				tk.Lead, tk.Parent = "", "boss/captain-2"
+				tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-2"
 				store.WriteYAML(f.dir("kid").TaskYAML(), &tk)
 			}
 			hook := filepath.Join(f.plugin("gate", "start", nil), "start.all")
@@ -4477,7 +4499,7 @@ func TestRetiredClimb(t *testing.T) {
 			}
 			var kid task.Task
 			store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &kid)
-			kid.Lead, kid.Parent = "", "boss/"+tc.parent
+			kid.Lead, kid.Parent = pane.Addr{}, "boss/"+tc.parent
 			store.WriteYAML(f.dir("kid").TaskYAML(), &kid)
 			f.host.screen["boss/captain-1"] = []string{"READY"}
 			os.WriteFile(filepath.Join(f.sd("kid", "captain-2").Inbox(), "m1"), taskdir.Message("lead", "kid"+"/"+"captain-2", false, []byte("x")), 0o600)
@@ -5315,7 +5337,7 @@ func TestPanes(t *testing.T) {
 	dialog, working := []string{"DIALOG?"}, []string{"working"}
 	// cfg is omp's cfg:// dialog as herdr read it live, redrawn its next frame; omp gives the fake
 	// harness omp's shipped needs_input markers.
-	data, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "lead", "omp-cfg.txt"))
+	data, err := os.ReadFile(filepath.Join("..", "pane", "testdata", "lead", "omp-cfg.txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5496,7 +5518,7 @@ func TestPanes(t *testing.T) {
 	// claude-sleep-early and -late are frames 92s apart of one claude tool call that changes
 	// only its timers; quiet gives the fake harness claude's shipped quiet_ignore.
 	frame := func(name string) []string {
-		data, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "lead", name+".txt"))
+		data, err := os.ReadFile(filepath.Join("..", "pane", "testdata", "lead", name+".txt"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -6498,7 +6520,7 @@ func TestCouncilRetire(t *testing.T) {
 			f.start("boss", "stand")
 			var tk task.Task
 			store.ReadYAML(f.dir("t1").TaskYAML(), 1<<20, &tk)
-			tk.Lead, tk.Parent = "", "boss/captain-1"
+			tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-1"
 			store.WriteYAML(f.dir("t1").TaskYAML(), &tk)
 			return f.sd("boss", "captain-1").Inbox(), f.sd("boss", "captain-1").Ack()
 		}, true, false, 0},
@@ -6613,7 +6635,7 @@ func TestStopUnread(t *testing.T) {
 				if tc.kind == "request" {
 					var tk task.Task
 					store.ReadYAML(f.dir("t1").TaskYAML(), 1<<20, &tk)
-					tk.Lead, tk.Parent = "", "boss/captain-1"
+					tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-1"
 					store.WriteYAML(f.dir("t1").TaskYAML(), &tk)
 				}
 			} else {
@@ -6814,7 +6836,7 @@ func TestCouncilRerun(t *testing.T) {
 				p := f.dir("boss").LayoutYAML()
 				data, _ := os.ReadFile(p)
 				os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n        - poll\n", 1)), 0o600)
-				old.Lead, old.Parent = "", "boss/captain-1"
+				old.Lead, old.Parent = pane.Addr{}, "boss/captain-1"
 				store.WriteYAML(f.dir("t1").TaskYAML(), old)
 				ack = f.sd("boss", "captain-1").Ack()
 			}

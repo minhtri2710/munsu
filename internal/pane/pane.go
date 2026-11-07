@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -22,32 +23,68 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Host is a pane host. A seat's pane is the pane tagged tag whose process has id's pid: herdr
-// can hold another pane under the same tag, as after its server restarts, and that pane is
-// never the seat's. When none matches, the seat has no pane (ErrGone). Before the seat wrote
-// its ident, id is the pid Spawn returned. tmux keeps one pane per tag and ignores id; a lead's
-// tag names its pane alone, and its id is the zero proc.Ident.
+// Host is a pane host. A seat's pane is the pane tagged with its address whose process has id's
+// pid: herdr can hold another pane under the same tag, as after its server restarts, and that
+// pane is never the seat's. When none matches, the seat has no pane (ErrGone). Before the seat
+// wrote its ident, id is the pid Spawn returned. tmux keeps one pane per tag and ignores id; a
+// lead's address names its pane alone, and its id is the zero proc.Ident.
 type Host interface {
-	// Spawn runs argv in a new pane tagged tag and returns the pid of the pane's process, which
-	// the seat keeps through its exec. tmux appends the pane's output to the file transcript;
-	// herdr keeps none.
-	Spawn(tag, cwd, transcript string, argv []string) (int, error)
-	PanePID(tag string, id proc.Ident) (int, error)
-	Alive(tag string, id proc.Ident) proc.State
+	// Spawn runs argv in a new pane tagged with seat address a and returns the pid of the pane's
+	// process, which the seat keeps through its exec. tmux appends the pane's output to the file
+	// transcript; herdr keeps none.
+	Spawn(a Addr, cwd, transcript string, argv []string) (int, error)
+	PanePID(a Addr, id proc.Ident) (int, error)
+	Alive(a Addr, id proc.Ident) proc.State
 	// Read returns up to lines of the pane's scrollback, then its screen.
-	Read(tag string, id proc.Ident, lines int) (Screen, error)
-	Ring(tag string, id proc.Ident) error
-	Notify(tag, text string) error
-	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many
-	// seats need the Human beside munsu's workspace; "" clears one. Only herdr has a sidebar.
-	Report(tag string, id proc.Ident, summary, progress string) error
-	ReportNeeds(text string) error
-	Kill(tag string, id proc.Ident) error
-	Attach(tag string, id proc.Ident) error
+	Read(a Addr, id proc.Ident, lines int) (Screen, error)
+	Ring(a Addr, id proc.Ident) error
+	Notify(a Addr, text string) error
+	Kill(a Addr, id proc.Ident) error
+	Attach(a Addr, id proc.Ident) error
 	// AttachCmd is the shell line that does what Attach does.
-	AttachCmd(tag string, id proc.Ident) (string, error)
-	Adopt() (tag string, err error)
+	AttachCmd(a Addr, id proc.Ident) (string, error)
+	Adopt() (Addr, error)
+	// Can is what the host can do beyond Host.
+	Can() Caps
 }
+
+// Caps is what a host can do beyond Host; a nil func is an ability it lacks.
+type Caps struct {
+	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many seats
+	// need the Human beside munsu's workspace; "" clears one. Only herdr has a sidebar.
+	Report      func(a Addr, id proc.Ident, summary, progress string) error
+	ReportNeeds func(text string) error
+	// LeadRead reads a lead's pane through the host's own API; LeadRing types the doorbell and
+	// Enter as one submission, ErrHeld when it typed nothing. A host without them gives its lead
+	// Notify alone. See lead.go.
+	LeadRead func(a Addr) (LeadScreen, error)
+	LeadRing func(a Addr, l LeadScreen) error
+	// ReadJoined reads a pane's screen with its wrapped lines joined, as the program printed
+	// them. Read keeps the lines as drawn, which screen matching relies on.
+	ReadJoined func(a Addr, id proc.Ident, lines int) ([]string, error)
+	// Husks lists the panes under a seat's tag whose process is not the seat's, each as the shell
+	// line that focuses it, so munsu can report them; it never touches them. Only herdr holds
+	// such panes.
+	Husks func(a Addr, id proc.Ident) ([]string, error)
+	// Terminal is an Attach that hands the caller's terminal over, so it needs stdin and stdout
+	// to be terminals. herdr's Attach focuses the seat's tab through its own CLI.
+	Terminal bool
+}
+
+// RingsLead reports whether host name rings a lead's pane, which its Can().LeadRead says once
+// the host is open.
+func RingsLead(name string) bool { return name == Herdr }
+
+// Fence is the env that keeps a seat whose temp dir is tmp off every host's server: tmux's
+// default socket dir, herdr's socket and rex's server and its fallback.
+func Fence(tmp string) map[string]string {
+	return map[string]string{"TMUX_TMPDIR": tmp, "HERDR_SOCKET_PATH": filepath.Join(tmp, "herdr.sock"),
+		"REX_SERVER": noRex, "REX_HOME": noRex, "REX_RUNTIME_DIR": "/dev/null/rex"}
+}
+
+// noRex is a Rex endpoint under /dev/null, where no server can listen. rex falls back from an
+// unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
+const noRex = "unix:///dev/null/rex.sock"
 
 // Screen is a pane read without its trailing blank lines: scrollback, then the visible screen,
 // whose line count is Visible.
@@ -59,46 +96,8 @@ type Screen struct {
 // Shown is the visible screen, the only part markers match.
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
-// LeadRinger is implemented by a host whose own API reads its lead waiting for input and types a
-// whole line; a host without it gives its lead Notify alone. LeadRead holds,
-// Held "", only while the host's agent state reads the lead waiting for input; LeadRing types the
-// doorbell and Enter as one submission, ErrHeld when it typed nothing.
-type LeadRinger interface {
-	LeadRead(tag string) (Lead, error)
-	LeadRing(tag string, l Lead) error
-}
-
-// Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings once the
-// adapter of Agent, the harness the host recognizes in it, proves Lines, its visible screen with
-// SGR, empty. pane is the host's own: the pane it read.
-type Lead struct {
-	Held  string
-	Agent string
-	Lines []string
-	pane  string
-}
-
 // ErrHeld is Ring or LeadRing held by the host: the host typed nothing.
 var ErrHeld = errors.New("the host typed nothing")
-
-// JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
-// joined, as the program printed them. Read keeps the lines as drawn, which screen matching
-// relies on.
-type JoinedReader interface {
-	ReadJoined(tag string, id proc.Ident, lines int) ([]string, error)
-}
-
-// HuskLister is implemented by a host that can hold panes under a seat's tag whose process is
-// not the seat's: herdr. Husks lists them, each as the shell line
-// that focuses it, so munsu can report them; it never touches them.
-type HuskLister interface {
-	Husks(tag string, id proc.Ident) ([]string, error)
-}
-
-// TerminalAttacher is implemented by a host whose Attach hands the caller's terminal over, so
-// it needs stdin and stdout to be terminals. herdr's Attach focuses the seat's tab through its
-// own CLI and does not implement it.
-type TerminalAttacher interface{ AttachHandsOverTerminal() }
 
 // Doorbell is the only line munsu types into a running pane.
 const Doorbell = ": munsu message waiting, run munsu inbox"
@@ -110,7 +109,36 @@ var (
 	errBadTag   = errors.New("empty or malformed pane tag")
 )
 
+// Addr is a pane's address on its host: a seat's pane by its tag, or a lead's by the host's own
+// id for the pane Adopt found. Its text, "lead:<id>" for a lead, is how task.yaml records it.
+type Addr struct {
+	lead bool
+	id   string
+}
+
+// SeatAddr is the address of the seat pane tagged tag.
+func SeatAddr(tag string) Addr { return Addr{id: tag} }
+
+// LeadAddr is the address of the lead pane the host knows as id.
+func LeadAddr(id string) Addr { return Addr{lead: true, id: id} }
+
 const leadPrefix = "lead:"
+
+func (a Addr) String() string {
+	if a.lead {
+		return leadPrefix + a.id
+	}
+	return a.id
+}
+
+func (a Addr) IsZero() bool { return a == Addr{} }
+
+func (a Addr) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
+
+func (a *Addr) UnmarshalText(b []byte) error {
+	a.id, a.lead = strings.CutPrefix(string(b), leadPrefix)
+	return nil
+}
 
 // runner runs args[0] with args[1:]. With tty it hands over the terminal and returns no output.
 type runner func(tty bool, args ...string) ([]byte, error)
@@ -139,8 +167,8 @@ const (
 
 var Hosts = []string{Herdr, Tmux, Rex}
 
-// New opens host name. h is the munsu home, which holds the tmux seat server's socket and
-// herdr's and rex's ownership records.
+// New opens host name. h is the munsu home, which holds the tmux seat server's socket,
+// herdr's and rex's ownership records and the user's adapters herdr proves a lead's composer by.
 func New(name string, h store.Home) (Host, error) {
 	if !slices.Contains(Hosts, name) {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("unknown pane host %q", name), Step: "use tmux, herdr or rex"}
@@ -168,7 +196,7 @@ func New(name string, h store.Home) (Host, error) {
 		}
 		return &rex{d, rexRecord(h.RexRecord()), srv}, nil
 	}
-	return &herdr{d, herdrRecord(h.HerdrRecord())}, nil
+	return &herdr{d, herdrRecord(h.HerdrRecord()), h.Harnesses()}, nil
 }
 
 // record is a host's ownership record: for each server munsu ran seats on, the one place,
@@ -280,10 +308,33 @@ func execRun(wait time.Duration) runner {
 			return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), wait)
 		}
 		if err != nil {
-			return out, fmt.Errorf("%s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, bytes.TrimSpace(stderr.Bytes()))
+			return out, &callError{args, err, string(bytes.TrimSpace(stderr.Bytes()))}
 		}
 		return out, nil
 	}
+}
+
+// callError is a host call that ran and failed: what it ran, how it failed and what it wrote to
+// stderr, the only part of its text the host wrote. Each host decodes it once, in its own call.
+type callError struct {
+	argv   []string
+	err    error
+	stderr string
+}
+
+func (e *callError) Error() string {
+	return fmt.Sprintf("%s: %v: %s", strings.Join(e.argv[:min(2, len(e.argv))], " "), e.err, e.stderr)
+}
+
+func (e *callError) Unwrap() error { return e.err }
+
+// stderr is what a failed host call wrote to stderr; "" for one that did not run, or did not
+// answer in time.
+func stderr(err error) string {
+	if c, ok := errors.AsType[*callError](err); ok {
+		return c.stderr
+	}
+	return ""
 }
 
 // check compares the pane's pid and the live process with the recorded ident.

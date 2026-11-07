@@ -12,8 +12,8 @@ import (
 
 // tmux runs seats on a private server whose socket is in the munsu home, one window per seat
 // tagged @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
-// Kill closes it. The lead pane lives on the Human's server, tagged @munsu_lead; its tag is
-// "lead:<value>:<socket>".
+// Kill closes it. The lead pane lives on the Human's server, tagged @munsu_lead; its address's id
+// is "<value>:<socket>".
 type tmux struct {
 	deps
 	bin  string // the tmux munsu runs, resolved by New
@@ -37,14 +37,27 @@ type tpane struct {
 
 func (t *tmux) seats() []string { return []string{"tmux", "-S", t.sock} }
 
-func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
-	return t.run(false, append(append([]string{}, srv...), args...)...)
+// tmuxError is a failed tmux call, noServer when no server listens on the socket it named.
+type tmuxError struct {
+	error
+	noServer bool
 }
 
-func (t *tmux) resolve(tag string) (tpane, error) {
-	srv, opt, val := t.seats(), "@munsu_seat", tag
-	if rest, ok := strings.CutPrefix(tag, leadPrefix); ok {
-		v, sock, _ := strings.Cut(rest, ":")
+func (e *tmuxError) Unwrap() error { return e.error }
+
+func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
+	out, err := t.run(false, append(append([]string{}, srv...), args...)...)
+	if err != nil {
+		s := stderr(err)
+		err = &tmuxError{err, strings.Contains(s, "no server running") || strings.Contains(s, "No such file or directory")}
+	}
+	return out, err
+}
+
+func (t *tmux) resolve(a Addr) (tpane, error) {
+	srv, opt, val := t.seats(), "@munsu_seat", a.id
+	if a.lead {
+		v, sock, _ := strings.Cut(a.id, ":")
 		if sock == "" {
 			return tpane{}, errBadTag
 		}
@@ -54,10 +67,10 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 		return tpane{}, errBadTag
 	}
 	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
+	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
+		return tpane{}, ErrGone
+	}
 	if err != nil {
-		if s := err.Error(); strings.Contains(s, "no server running") || strings.Contains(s, "No such file or directory") {
-			return tpane{}, ErrGone
-		}
 		return tpane{}, err
 	}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -86,9 +99,9 @@ func pipeTo(p string) string {
 	return strings.ReplaceAll(fmt.Sprintf("exec /usr/bin/head -c %d >> %s", transcriptCap, quote(p)), "#", "##")
 }
 
-func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
+func (t *tmux) Spawn(a Addr, cwd, transcript string, argv []string) (int, error) {
 	// A dead pane left under this tag would shadow the new one.
-	if p, err := t.resolve(tag); err == nil && p.dead {
+	if p, err := t.resolve(a); err == nil && p.dead {
 		if _, err := t.tm(p.srv, "kill-pane", "-t", p.id); err != nil {
 			return 0, err
 		}
@@ -111,27 +124,29 @@ func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 		return 0, fmt.Errorf("tmux pane %s has pid %q", id, p)
 	}
 	// The seat already runs; untagged, nothing could find or end it.
-	if _, err := t.tm(t.seats(), "set-option", "-p", "-t", id, "@munsu_seat", tag); err != nil {
+	if _, err := t.tm(t.seats(), "set-option", "-p", "-t", id, "@munsu_seat", a.id); err != nil {
 		t.tm(t.seats(), "kill-pane", "-t", id)
 		return 0, err
 	}
 	return pid, nil
 }
 
-func (t *tmux) PanePID(tag string, _ proc.Ident) (int, error) {
-	p, err := t.resolve(tag)
+func (t *tmux) PanePID(a Addr, _ proc.Ident) (int, error) {
+	p, err := t.resolve(a)
 	return p.pid, err
 }
 
-func (t *tmux) Alive(tag string, id proc.Ident) proc.State {
-	p, err := t.resolve(tag)
+func (t *tmux) Alive(a Addr, id proc.Ident) proc.State {
+	p, err := t.resolve(a)
 	return check(p.pid, err, id, t.probe)
 }
 
+func (t *tmux) Can() Caps { return Caps{ReadJoined: t.readJoined, Terminal: true} }
+
 // Read takes the pane's height and its capture in one tmux call, so no resize falls between
 // them. capture-pane prints every visible row, blank ones too, after the scrollback.
-func (t *tmux) Read(tag string, _ proc.Ident, lines int) (Screen, error) {
-	p, err := t.resolve(tag)
+func (t *tmux) Read(a Addr, _ proc.Ident, lines int) (Screen, error) {
+	p, err := t.resolve(a)
 	if err != nil {
 		return Screen{}, err
 	}
@@ -147,10 +162,10 @@ func (t *tmux) Read(tag string, _ proc.Ident, lines int) (Screen, error) {
 	return split(text, height), nil
 }
 
-// ReadJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;
+// readJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;
 // those are trimmed.
-func (t *tmux) ReadJoined(tag string, _ proc.Ident, lines int) ([]string, error) {
-	p, err := t.resolve(tag)
+func (t *tmux) readJoined(a Addr, _ proc.Ident, lines int) ([]string, error) {
+	p, err := t.resolve(a)
 	if err != nil {
 		return nil, err
 	}
@@ -168,8 +183,8 @@ func (t *tmux) ReadJoined(tag string, _ proc.Ident, lines int) ([]string, error)
 // ringDead is what Ring's tmux call prints when the pane is dead.
 const ringDead = "munsu-ring-dead"
 
-func (t *tmux) Ring(tag string, _ proc.Ident) error {
-	p, err := t.resolve(tag)
+func (t *tmux) Ring(a Addr, _ proc.Ident) error {
+	p, err := t.resolve(a)
 	if err != nil {
 		return err
 	}
@@ -211,11 +226,8 @@ func (t *tmux) Ring(tag string, _ proc.Ident) error {
 	return nil
 }
 
-func (*tmux) Report(string, proc.Ident, string, string) error { return nil }
-func (*tmux) ReportNeeds(string) error                        { return nil }
-
-func (t *tmux) Notify(tag, text string) error {
-	p, err := t.resolve(tag)
+func (t *tmux) Notify(a Addr, text string) error {
+	p, err := t.resolve(a)
 	if err != nil {
 		return err
 	}
@@ -223,8 +235,8 @@ func (t *tmux) Notify(tag, text string) error {
 	return err
 }
 
-func (t *tmux) Kill(tag string, id proc.Ident) error {
-	p, err := t.resolve(tag)
+func (t *tmux) Kill(a Addr, id proc.Ident) error {
+	p, err := t.resolve(a)
 	if errors.Is(err, ErrGone) {
 		return nil
 	}
@@ -241,8 +253,8 @@ func (t *tmux) Kill(tag string, id proc.Ident) error {
 	return err
 }
 
-func (t *tmux) Attach(tag string, _ proc.Ident) error {
-	cmds, err := t.attach(tag)
+func (t *tmux) Attach(a Addr, _ proc.Ident) error {
+	cmds, err := t.attach(a)
 	if err != nil {
 		return err
 	}
@@ -253,34 +265,32 @@ func (t *tmux) Attach(tag string, _ proc.Ident) error {
 	return err
 }
 
-func (t *tmux) AttachHandsOverTerminal() {}
+func (t *tmux) AttachCmd(a Addr, _ proc.Ident) (string, error) { return shellLine(t.attach(a)) }
 
-func (t *tmux) AttachCmd(tag string, _ proc.Ident) (string, error) { return shellLine(t.attach(tag)) }
-
-func (t *tmux) attach(tag string) ([][]string, error) {
-	p, err := t.resolve(tag)
+func (t *tmux) attach(a Addr) ([][]string, error) {
+	p, err := t.resolve(a)
 	if err != nil {
 		return nil, err
 	}
 	return [][]string{append(slices.Clone(p.srv), "select-window", "-t", p.id), append(slices.Clone(p.srv), "attach-session", "-t", p.id)}, nil
 }
 
-func (t *tmux) Adopt() (string, error) {
+func (t *tmux) Adopt() (Addr, error) {
 	pane, sock := t.env("TMUX_PANE"), strings.Split(t.env("TMUX"), ",")[0]
 	if pane == "" || sock == "" {
-		return "", ErrNoPane
+		return Addr{}, ErrNoPane
 	}
 	srv := []string{"tmux", "-S", sock}
 	out, err := t.tm(srv, "show-options", "-p", "-q", "-v", "-t", pane, "@munsu_lead")
 	if err != nil {
-		return "", err
+		return Addr{}, err
 	}
 	v := strings.TrimSpace(string(out))
 	if v == "" {
 		v = randHex()
 		if _, err := t.tm(srv, "set-option", "-p", "-t", pane, "@munsu_lead", v); err != nil {
-			return "", err
+			return Addr{}, err
 		}
 	}
-	return leadPrefix + v + ":" + sock, nil
+	return LeadAddr(v + ":" + sock), nil
 }

@@ -124,6 +124,7 @@ type paneRead struct {
 // on what they found under the flock, which a pass would take, and the pane polled kept is closed.
 func (w *watcher) poll(k *task.Task, s string, full bool) {
 	tag := k.ID + "/" + s
+	at := pane.SeatAddr(tag)
 	st, id, err := w.seatDir(k, s).ReadSeat()
 	host, herr := w.e.Host(k.Host)
 	var r *paneRead
@@ -131,9 +132,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 		r = &paneRead{gen: st.Gen, id: id}
 		known, gone, probe := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
 		w.off(func() {
-			r.state = host.Alive(tag, id)
+			r.state = host.Alive(at, id)
 			if r.read = r.state == proc.Alive && full || r.state == proc.Dead && !gone; r.read {
-				r.rd, r.err = host.Read(tag, id, 200)
+				r.rd, r.err = host.Read(at, id, 200)
 			}
 			if r.state == proc.Dead && !gone {
 				if r.why = known; r.why == "" {
@@ -148,7 +149,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	kill := false
 	w.try(k, func(t *task.Task) { kill = w.polled(t, s, full, r) })
 	if kill {
-		w.off(func() { err = host.Kill(tag, id) })
+		w.off(func() { err = host.Kill(at, id) })
 		if err != nil && !errors.Is(err, pane.ErrMismatch) {
 			w.once(k.ID, "close "+tag, fmt.Sprintf("close the exited pane of %s: %v", tag, err))
 		}
@@ -727,7 +728,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	why, stale, probe := "", true, w.sys.probe
 	w.off(func() {
 		if err == nil {
-			_, err = host.Read(b.addr(), id, 1)
+			_, err = host.Read(pane.SeatAddr(b.addr()), id, 1)
 		}
 		why = whyFrom(err, id, probe)
 	})
@@ -790,7 +791,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
 	if b.seat == "lead" {
 		host, err := w.e.Host(t.Host)
-		if err != nil || t.Lead == "" {
+		if err != nil || t.Lead.IsZero() {
 			return wait
 		}
 		w.off(func() { err = host.Notify(t.Lead, "munsu: unread messages for task "+t.ID+"; run munsu inbox") })
@@ -819,7 +820,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	a, err := harness.Load(st.Harness, w.e.Home.Harnesses())
 	var rd pane.Screen
 	var rerr error
-	w.off(func() { rd, rerr = host.Read(b.addr(), id, 0) })
+	w.off(func() { rd, rerr = host.Read(pane.SeatAddr(b.addr()), id, 0) })
 	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
 		return hold
@@ -834,7 +835,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || now.Gen != st.Gen || now.Retired || now.Attention != "" || nid.PID != id.PID || !nid.SameStart(id) || exists(w.seatDir(t, b.seat).Hold()) {
 		return hold
 	}
-	w.off(func() { err = host.Ring(b.addr(), id) })
+	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })
 	switch {
 	case errors.Is(err, pane.ErrHeld):
 		return typed
@@ -856,15 +857,15 @@ const quiet = 10 * time.Second
 // leadPanes queues a ring of each lead pane, none while its last one is queued or runs, behind
 // the ring guards, for the mail no ring has claimed in the lead boxes of the live root tasks led
 // from it. It claims that mail before the ring, so a crash loses a ring and never doubles one. A
-// host that is no LeadRinger gives its lead Notify alone.
+// host that cannot ring its lead gives it Notify alone.
 func (w *watcher) leadPanes(ts []*task.Task) {
 	groups := map[[2]string][]*task.Task{}
 	var keys [][2]string
 	for _, t := range ts {
-		if t.Parent != "" || t.Lead == "" {
+		if t.Parent != "" || t.Lead.IsZero() {
 			continue
 		}
-		k := [2]string{t.Host, t.Lead}
+		k := [2]string{t.Host, t.Lead.String()}
 		if groups[k] == nil {
 			keys = append(keys, k)
 		}
@@ -887,7 +888,7 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 // starts the quiet time over.
 func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 	t, now := g[0], w.sys.now()
-	lr, l, mail, ok := w.leadRead(g)
+	ring, l, mail, ok := w.leadRead(g)
 	if !ok {
 		delete(w.leads, k)
 		return
@@ -912,21 +913,24 @@ func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 		return
 	}
 	var err error
-	w.off(func() { err = lr.LeadRing(t.Lead, l) })
+	w.off(func() { err = ring(t.Lead, l) })
 	if err != nil && !errors.Is(err, pane.ErrHeld) {
 		w.once(t.ID, "lead ring "+t.ID, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
 	}
 }
 
 // leadRead reads the pane of tasks g with each task's unclaimed mail; ok only when some mail is
-// unclaimed, the host is a LeadRinger that reads the lead waiting for input, and the adapter of
-// the agent it recognizes there proves the composer empty.
-func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]string, bool) {
+// unclaimed, the host can ring its lead, and its read holds nothing back: the lead waits for
+// input and the adapter of the agent there proves the composer empty.
+func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) error, pane.LeadScreen, [][]string, bool) {
 	t := g[0]
-	host, _ := w.e.Host(t.Host)
-	lr, ok := host.(pane.LeadRinger)
-	if !ok {
-		return nil, pane.Lead{}, nil, false
+	host, err := w.e.Host(t.Host)
+	if err != nil {
+		return nil, pane.LeadScreen{}, nil, false
+	}
+	c := host.Can()
+	if c.LeadRead == nil || c.LeadRing == nil {
+		return nil, pane.LeadScreen{}, nil, false
 	}
 	mail, unclaimed := make([][]string, len(g)), false
 	for i, t := range g {
@@ -934,19 +938,17 @@ func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]stri
 		unclaimed = unclaimed || len(mail[i]) > 0
 	}
 	if !unclaimed {
-		return nil, pane.Lead{}, nil, false
+		return nil, pane.LeadScreen{}, nil, false
 	}
-	var l pane.Lead
-	var err error
-	w.off(func() { l, err = lr.LeadRead(t.Lead) })
+	var l pane.LeadScreen
+	w.off(func() { l, err = c.LeadRead(t.Lead) })
 	if err != nil {
 		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
 	}
 	if err != nil || l.Held != "" || slices.ContainsFunc(g, func(t *task.Task) bool { return !w.same(t) }) {
-		return nil, pane.Lead{}, nil, false
+		return nil, pane.LeadScreen{}, nil, false
 	}
-	a, err := harness.Load(l.Agent, w.e.Home.Harnesses())
-	return lr, l, mail, err == nil && a.Empty(l.Lines)
+	return c.LeadRing, l, mail, true
 }
 
 // alive is the state of seat b's pane, read off mu, with the ident that proves it; Unknown when
@@ -961,7 +963,7 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 		return nil, st, id, proc.Unknown
 	}
 	s := proc.Unknown
-	w.off(func() { s = host.Alive(b.addr(), id) })
+	w.off(func() { s = host.Alive(pane.SeatAddr(b.addr()), id) })
 	return host, st, id, s
 }
 

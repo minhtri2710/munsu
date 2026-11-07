@@ -44,8 +44,8 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			return false
 		}
 		probed[tag] = true
-		if hl, ok := host.(pane.HuskLister); ok {
-			hs, _ := hl.Husks(tag, id)
+		if list := host.Can().Husks; list != nil {
+			hs, _ := list(pane.SeatAddr(tag), id)
 			for _, cmd := range hs {
 				add("orphan_pane", cmd, "%s is left open and is not this seat's process; close it by hand", tag)
 			}
@@ -58,10 +58,10 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		if !husks(host, tag, id) {
 			return
 		}
-		if _, err := host.PanePID(tag, id); err != nil {
+		if _, err := host.PanePID(pane.SeatAddr(tag), id); err != nil {
 			return
 		}
-		next, err := host.AttachCmd(tag, id)
+		next, err := host.AttachCmd(pane.SeatAddr(tag), id)
 		if err != nil {
 			next = "find the pane by hand"
 		}
@@ -146,7 +146,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 			husks(host, t.tag(s), id)
 			probed++
-			if host.Alive(t.tag(s), id) != proc.Dead {
+			if host.Alive(t.addr(s), id) != proc.Dead {
 				continue
 			}
 			dead = append(dead, s)

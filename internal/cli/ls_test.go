@@ -44,7 +44,7 @@ func taskDir(t *testing.T, dir, id, lay string, rounds []taskdir.Round) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{}})
+	write(t, filepath.Join(dir, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{}})
 	write(t, filepath.Join(dir, "layout.yaml"), l)
 	if rounds != nil {
 		writeRounds(t, dir, rounds)
@@ -935,11 +935,13 @@ func TestSeatPaneRefusals(t *testing.T) {
 // orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
 type orphanHost struct{ fakeHost }
 
-func (h orphanHost) PanePID(tag string, _ proc.Ident) (int, error) {
-	h.asked["pane "+tag]++
+func (h orphanHost) PanePID(a pane.Addr, _ proc.Ident) (int, error) {
+	h.asked["pane "+a.String()]++
 	return 1, nil
 }
-func (orphanHost) AttachCmd(tag string, _ proc.Ident) (string, error) { return "attach " + tag, nil }
+func (orphanHost) AttachCmd(a pane.Addr, _ proc.Ident) (string, error) {
+	return "attach " + a.String(), nil
+}
 
 // TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, since Env.Host
 // refuses in a seat. A seat with a pane reads unknown

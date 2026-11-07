@@ -19,7 +19,7 @@ import (
 // seat, and tags each block by its label. Only the record proves which session that is; its
 // "munsu" label is for readers. A seat's block runs the seat without a shell, so its process is
 // the seat's, and stays after that process exits, so its last screen can be read; Kill closes it.
-// Every call names the server and never starts one. The lead's tag is "lead:<block id>": Rex
+// Every call names the server and never starts one. The lead's address's id is its block id: Rex
 // never gives a new block a closed block's id. Rex has no server-side pipe of a block's output,
 // so a rex seat keeps no transcript.
 type rex struct {
@@ -49,8 +49,27 @@ type rproc struct {
 	LastExit *struct{} `json:"last_exit"`
 }
 
+// rexError is a failed rex call, notFound when Rex no longer knows the block or session it
+// named.
+type rexError struct {
+	error
+	notFound bool
+}
+
+func (e *rexError) Unwrap() error { return e.error }
+
+// argv is the rex command line for args: every call names the server and never starts one.
+func (r *rex) argv(args ...string) []string {
+	return slices.Concat([]string{"rex", "-S", r.server, "--autostart=false"}, args)
+}
+
 func (r *rex) rx(args ...string) ([]byte, error) {
-	return r.run(false, slices.Concat([]string{"rex", "-S", r.server, "--autostart=false"}, args)...)
+	out, err := r.run(false, r.argv(args...)...)
+	if err != nil {
+		s := stderr(err)
+		err = &rexError{err, strings.Contains(s, ` target "`) && strings.HasSuffix(s, `" not found`)}
+	}
+	return out, err
 }
 
 func rjson[T any](r *rex, args ...string) (T, error) {
@@ -80,22 +99,24 @@ func method[T any](r *rex, b rblock, name string, args any) (T, error) {
 
 // gone reports Rex's answer for a block or session that no longer exists.
 func gone(err error) bool {
-	return err != nil && strings.Contains(err.Error(), ` target "`) && strings.HasSuffix(err.Error(), `" not found`)
+	e, ok := errors.AsType[*rexError](err)
+	return ok && e.notFound
 }
 
-// resolve finds tag's block: a lead's by its block id, a seat's as the block labelled tag in
-// munsu's session whose process has id's pid, else a block there labelled tag whose process
-// exited, with pid 0. A live block under the label running another process is not the seat's:
-// any client can relabel a block.
-func (r *rex) resolve(tag string, id proc.Ident) (rblock, error) {
-	if blk, lead := strings.CutPrefix(tag, leadPrefix); lead {
-		if blk == "" {
+// resolve finds a's block: a lead's by its block id, a seat's as the block labelled with its tag
+// in munsu's session whose process has id's pid, else a block there labelled with its tag whose
+// process exited, with pid 0. A live block under the label running another process is not the
+// seat's: any client can relabel a block.
+func (r *rex) resolve(a Addr, id proc.Ident) (rblock, error) {
+	tag := a.id
+	if a.lead {
+		if a.id == "" {
 			return rblock{}, errBadTag
 		}
 		in, err := rjson[struct {
 			SessionID string `json:"session_id"`
 			Block     rinfo  `json:"block"`
-		}](r, "block", "inspect", blk, "--json")
+		}](r, "block", "inspect", a.id, "--json")
 		if gone(err) {
 			return rblock{}, ErrGone
 		}
@@ -147,10 +168,10 @@ func (r *rex) resolve(tag string, id proc.Ident) (rblock, error) {
 	return rblock{}, ErrGone
 }
 
-// proven is resolve with the block's pid, which resolve does not read for a lead's tag.
-func (r *rex) proven(tag string, id proc.Ident) (rblock, error) {
-	b, err := r.resolve(tag, id)
-	if err == nil && strings.HasPrefix(tag, leadPrefix) {
+// proven is resolve with the block's pid, which resolve does not read for a lead's address.
+func (r *rex) proven(a Addr, id proc.Ident) (rblock, error) {
+	b, err := r.resolve(a, id)
+	if err == nil && a.lead {
 		var p rproc
 		if p, err = method[rproc](r, b, "process", nil); gone(err) {
 			err = ErrGone
@@ -162,7 +183,8 @@ func (r *rex) proven(tag string, id proc.Ident) (rblock, error) {
 	return b, err
 }
 
-func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
+func (r *rex) Spawn(a Addr, cwd, _ string, argv []string) (int, error) {
+	tag := a.id
 	// A block without a shell gets the Rex server's environment, whose PATH is not the caller's.
 	if !strings.Contains(argv[0], "/") {
 		p, err := exec.LookPath(argv[0])
@@ -172,7 +194,7 @@ func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 		argv = append([]string{p}, argv[1:]...)
 	}
 	// A dead block left under this tag would shadow the new one.
-	if b, err := r.resolve(tag, proc.Ident{}); err == nil && b.dead {
+	if b, err := r.resolve(a, proc.Ident{}); err == nil && b.dead {
 		if _, err := r.rx("block", "close", "-s", b.session, b.id); err != nil {
 			return 0, err
 		}
@@ -229,21 +251,23 @@ func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	return p.Child.PID, nil
 }
 
-func (r *rex) PanePID(tag string, id proc.Ident) (int, error) {
-	b, err := r.proven(tag, id)
+func (r *rex) PanePID(a Addr, id proc.Ident) (int, error) {
+	b, err := r.proven(a, id)
 	return b.pid, err
 }
 
-func (r *rex) Alive(tag string, id proc.Ident) proc.State {
-	b, err := r.proven(tag, id)
+func (r *rex) Alive(a Addr, id proc.Ident) proc.State {
+	b, err := r.proven(a, id)
 	return check(b.pid, err, id, r.probe)
 }
+
+func (r *rex) Can() Caps { return Caps{ReadJoined: r.readJoined} }
 
 // Read reads the vt format, which keeps every row of the screen after the scrollback; the text
 // format drops the trailing blank rows, so it cannot say where the screen starts. The size is
 // read before and after, so no resize falls between.
-func (r *rex) Read(tag string, id proc.Ident, lines int) (Screen, error) {
-	b, err := r.resolve(tag, id)
+func (r *rex) Read(a Addr, id proc.Ident, lines int) (Screen, error) {
+	b, err := r.resolve(a, id)
 	if err != nil {
 		return Screen{}, err
 	}
@@ -274,9 +298,9 @@ func (r *rex) Read(tag string, id proc.Ident, lines int) (Screen, error) {
 	return s, nil
 }
 
-// ReadJoined reads the text format with wrapped rows joined and trailing spaces trimmed.
-func (r *rex) ReadJoined(tag string, id proc.Ident, lines int) ([]string, error) {
-	b, err := r.resolve(tag, id)
+// readJoined reads the text format with wrapped rows joined and trailing spaces trimmed.
+func (r *rex) readJoined(a Addr, id proc.Ident, lines int) ([]string, error) {
+	b, err := r.resolve(a, id)
 	if err != nil {
 		return nil, err
 	}
@@ -396,8 +420,8 @@ func plain(row string) (string, error) {
 }
 
 // Ring writes the doorbell, then Enter as a key: two writes, as tmux makes them.
-func (r *rex) Ring(tag string, id proc.Ident) error {
-	b, err := r.resolve(tag, id)
+func (r *rex) Ring(a Addr, id proc.Ident) error {
+	b, err := r.resolve(a, id)
 	if err != nil {
 		return err
 	}
@@ -410,8 +434,8 @@ func (r *rex) Ring(tag string, id proc.Ident) error {
 
 // Notify posts a desktop notification once the lead's block resolves; it never writes to the
 // block. Rex has no notification a client outside the block can raise.
-func (r *rex) Notify(tag, text string) error {
-	if _, err := r.resolve(tag, proc.Ident{}); err != nil {
+func (r *rex) Notify(a Addr, text string) error {
+	if _, err := r.resolve(a, proc.Ident{}); err != nil {
 		return err
 	}
 	argv, err := desktop.Argv("munsu", text, false)
@@ -421,11 +445,8 @@ func (r *rex) Notify(tag, text string) error {
 	return err
 }
 
-func (*rex) Report(string, proc.Ident, string, string) error { return nil }
-func (*rex) ReportNeeds(string) error                        { return nil }
-
-func (r *rex) Kill(tag string, id proc.Ident) error {
-	b, err := r.proven(tag, id)
+func (r *rex) Kill(a Addr, id proc.Ident) error {
+	b, err := r.proven(a, id)
 	if errors.Is(err, ErrGone) {
 		return nil
 	}
@@ -442,8 +463,8 @@ func (r *rex) Kill(tag string, id proc.Ident) error {
 	return err
 }
 
-func (r *rex) Attach(tag string, id proc.Ident) error {
-	cmds, err := r.attach(tag, id)
+func (r *rex) Attach(a Addr, id proc.Ident) error {
+	cmds, err := r.attach(a, id)
 	for _, c := range cmds {
 		if err == nil {
 			_, err = r.run(false, c...)
@@ -452,39 +473,38 @@ func (r *rex) Attach(tag string, id proc.Ident) error {
 	return err
 }
 
-func (r *rex) AttachCmd(tag string, id proc.Ident) (string, error) {
-	return shellLine(r.attach(tag, id))
+func (r *rex) AttachCmd(a Addr, id proc.Ident) (string, error) {
+	return shellLine(r.attach(a, id))
 }
 
 // attach focuses the block in its window, then has Rex's app show that window: a client action,
 // so it needs exactly one app client connected, or REX_CLIENT.
-func (r *rex) attach(tag string, id proc.Ident) ([][]string, error) {
-	b, err := r.resolve(tag, id)
+func (r *rex) attach(a Addr, id proc.Ident) ([][]string, error) {
+	b, err := r.resolve(a, id)
 	if err != nil {
 		return nil, err
 	}
-	rx := []string{"rex", "-S", r.server, "--autostart=false"}
-	return [][]string{slices.Concat(rx, []string{"focus", "-s", b.session, b.id}),
-		slices.Concat(rx, []string{"do", "session.select", "session_id=" + b.session, "window_id=" + b.window})}, nil
+	return [][]string{r.argv("focus", "-s", b.session, b.id),
+		r.argv("do", "session.select", "session_id="+b.session, "window_id="+b.window)}, nil
 }
 
 // Adopt takes the block REX_BLOCK names, once this server says it is that block; one it does not
 // know, as from another server's terminal, leaves the lead inbox-only.
-func (r *rex) Adopt() (string, error) {
+func (r *rex) Adopt() (Addr, error) {
 	blk := r.env("REX_BLOCK")
 	if blk == "" {
-		return "", ErrNoPane
+		return Addr{}, ErrNoPane
 	}
 	in, err := rjson[struct {
 		Block rinfo `json:"block"`
 	}](r, "block", "inspect", blk, "--json")
 	switch {
 	case gone(err):
-		return "", ErrNoPane
+		return Addr{}, ErrNoPane
 	case err != nil:
-		return "", err
+		return Addr{}, err
 	case in.Block.BlockID != blk:
-		return "", ErrNoPane
+		return Addr{}, ErrNoPane
 	}
-	return leadPrefix + blk, nil
+	return LeadAddr(blk), nil
 }

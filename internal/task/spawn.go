@@ -212,7 +212,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, "not respawned")
 	}
 	if ran {
-		switch host.Alive(t.tag(name), id) {
+		switch host.Alive(t.addr(name), id) {
 		case proc.Alive:
 			return nil
 		case proc.Unknown:
@@ -293,7 +293,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			return 0, err
 		}
 		defer store.Unflock(lf)
-		return host.Spawn(t.tag(name), sp.Cwd, t.SeatDir(name).Transcript(), []string{"munsu", "exec-seat", t.ID, name})
+		return host.Spawn(t.addr(name), sp.Cwd, t.SeatDir(name).Transcript(), []string{"munsu", "exec-seat", t.ID, name})
 	}()
 	if err != nil {
 		return err
@@ -434,9 +434,6 @@ func (t *Task) resumeErr(name string, err error) error {
 	return err
 }
 
-// noRex is a Rex endpoint under /dev/null, where no server can listen.
-const noRex = "unix:///dev/null/rex.sock"
-
 var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
 
 // seatEnv is the one core seat env: the spawner builds it to fail before the
@@ -472,10 +469,8 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 		return nil, err
 	}
 	env[harness.BusyEnv] = t.SeatDir(name).Busy()
-	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
-	env["HERDR_SOCKET_PATH"] = filepath.Join(s.Tmp, "herdr.sock")
-	// rex falls back from an unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
-	env["REX_SERVER"], env["REX_HOME"], env["REX_RUNTIME_DIR"] = noRex, noRex, "/dev/null/rex"
+	env["TMPDIR"] = s.Tmp
+	maps.Copy(env, pane.Fence(s.Tmp))
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.SeatDir(name).GitConfig()
 	if t.Layout.Roles[s.Role].Access == "write" {
 		n, m := t.Identity(name)
@@ -588,11 +583,11 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 	var asked time.Time
 	for end := time.Now().Add(e.Sys.identWait); ; time.Sleep(50 * time.Millisecond) {
 		if time.Since(asked) >= panePoll {
-			pid, err := host.PanePID(t.tag(name), spawned)
+			pid, err := host.PanePID(t.addr(name), spawned)
 			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
 		}
 		if id, err := t.ident(name); err == nil {
-			pid, err := host.PanePID(t.tag(name), spawned)
+			pid, err := host.PanePID(t.addr(name), spawned)
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
@@ -604,14 +599,14 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			return err
 		}
 		if died {
-			read := func(tag string, id proc.Ident, n int) ([]string, error) {
-				s, err := host.Read(tag, id, n)
+			read := func(a pane.Addr, id proc.Ident, n int) ([]string, error) {
+				s, err := host.Read(a, id, n)
 				return s.Lines, err
 			}
-			if j, ok := host.(pane.JoinedReader); ok {
-				read = j.ReadJoined
+			if j := host.Can().ReadJoined; j != nil {
+				read = j
 			}
-			screen, err := read(t.tag(name), spawned, 200)
+			screen, err := read(t.addr(name), spawned, 200)
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
@@ -623,7 +618,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			return fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
 		}
 		if time.Now().After(end) {
-			look, err := host.AttachCmd(t.tag(name), spawned)
+			look, err := host.AttachCmd(t.addr(name), spawned)
 			if err != nil {
 				look = "munsu attach " + t.tag(name)
 			}
@@ -719,7 +714,7 @@ func (t *Task) proof(e Env, host pane.Host, name string) (proc.Ident, bool, erro
 		return rec, false, err
 	}
 	id, s := proc.Now(rec, e.Sys.probe)
-	if id.Program != rec.Program && host.Alive(t.tag(name), id) != proc.Alive {
+	if id.Program != rec.Program && host.Alive(t.addr(name), id) != proc.Alive {
 		return rec, false, nil
 	}
 	return id, s == proc.Alive, nil
@@ -732,10 +727,10 @@ func (t *Task) proof(e Env, host pane.Host, name string) (proc.Ident, bool, erro
 func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) error {
 	state := proc.Dead
 	if id.PID != 0 {
-		state = host.Alive(t.tag(name), id)
+		state = host.Alive(t.addr(name), id)
 	}
-	if hl, ok := host.(pane.HuskLister); ok && state != proc.Unknown {
-		husks, _ := hl.Husks(t.tag(name), id)
+	if list := host.Can().Husks; list != nil && state != proc.Unknown {
+		husks, _ := list(t.addr(name), id)
 		for _, cmd := range husks {
 			e.warn(fmt.Sprintf("seat %s: %s is left open and is not this seat's process; close it by hand: %s", t.tag(name), t.tag(name), cmd))
 		}
@@ -747,10 +742,10 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) erro
 				e.warn(fmt.Sprintf("seat %s: %s", t.tag(name), left))
 			}
 		}
-		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
+		if err := host.Kill(t.addr(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return err
 		}
-		cmd, err := host.AttachCmd(t.tag(name), id)
+		cmd, err := host.AttachCmd(t.addr(name), id)
 		if err != nil {
 			cmd = err.Error()
 		}
@@ -759,10 +754,10 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) erro
 	case proc.Unknown:
 		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
 	}
-	if s, err := host.Read(t.tag(name), id, 200); err == nil {
+	if s, err := host.Read(t.addr(name), id, 200); err == nil {
 		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
-	return host.Kill(t.tag(name), id)
+	return host.Kill(t.addr(name), id)
 }
 
 // killGroup ends every process of the process group led by pid.

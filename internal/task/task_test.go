@@ -40,7 +40,7 @@ type fakeHost struct {
 	spawned []string
 	killed  []string
 	pid     int
-	lead    string
+	lead    pane.Addr
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
@@ -67,7 +67,8 @@ type fakeHost struct {
 	attachPID int
 }
 
-func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
+func (f *fakeHost) Spawn(a pane.Addr, cwd, transcript string, argv []string) (int, error) {
+	tag := a.String()
 	lf, err := os.Open(f.e.Home.SpawnLock())
 	if err == nil {
 		defer lf.Close()
@@ -105,7 +106,8 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error
 	}
 	return f.pid, nil
 }
-func (f *fakeHost) PanePID(tag string, _ proc.Ident) (int, error) {
+func (f *fakeHost) PanePID(a pane.Addr, _ proc.Ident) (int, error) {
+	tag := a.String()
 	f.asked++
 	if f.flaky > 0 {
 		f.flaky--
@@ -118,14 +120,15 @@ func (f *fakeHost) PanePID(tag string, _ proc.Ident) (int, error) {
 	}
 	return f.pid, nil
 }
-func (f *fakeHost) Alive(tag string, id proc.Ident) proc.State {
+func (f *fakeHost) Alive(a pane.Addr, id proc.Ident) proc.State {
+	tag := a.String()
 	if f.probed[tag] && f.state[tag] == proc.Alive {
 		return proc.Running(id, f.e.Sys.probe)
 	}
 	return f.state[tag]
 }
-func (f *fakeHost) Read(tag string, _ proc.Ident, _ int) (pane.Screen, error) {
-	l, err := f.lines(tag)
+func (f *fakeHost) Read(a pane.Addr, _ proc.Ident, _ int) (pane.Screen, error) {
+	l, err := f.lines(a.String())
 	return pane.Screen{Lines: l, Visible: len(l)}, err
 }
 func (f *fakeHost) lines(tag string) ([]string, error) {
@@ -146,30 +149,30 @@ func (f *fakeHost) lines(tag string) ([]string, error) {
 	}
 	return []string{"last screen"}, nil
 }
-func (f *fakeHost) ReadJoined(tag string, _ proc.Ident, _ int) ([]string, error) {
-	if screen, ok := f.died[tag]; ok && screen != nil {
+func (f *fakeHost) ReadJoined(a pane.Addr, _ proc.Ident, _ int) ([]string, error) {
+	if screen, ok := f.died[a.String()]; ok && screen != nil {
 		return screen, nil
 	}
-	return f.lines(tag)
+	return f.lines(a.String())
 }
-func (f *fakeHost) Ring(string, proc.Ident) error                   { return nil }
-func (f *fakeHost) Notify(string, string) error                     { return nil }
-func (f *fakeHost) Report(string, proc.Ident, string, string) error { return nil }
-func (f *fakeHost) ReportNeeds(string) error                        { return nil }
-func (f *fakeHost) Attach(string, proc.Ident) error                 { return nil }
-func (f *fakeHost) AttachCmd(tag string, id proc.Ident) (string, error) {
+func (f *fakeHost) Ring(pane.Addr, proc.Ident) error   { return nil }
+func (f *fakeHost) Notify(pane.Addr, string) error     { return nil }
+func (f *fakeHost) Attach(pane.Addr, proc.Ident) error { return nil }
+func (f *fakeHost) AttachCmd(a pane.Addr, id proc.Ident) (string, error) {
 	if f.attachPID != 0 && id.PID != f.attachPID {
 		return "", pane.ErrGone
 	}
-	return "fake-attach " + tag, nil
+	return "fake-attach " + a.String(), nil
 }
-func (f *fakeHost) Husks(tag string, _ proc.Ident) ([]string, error) {
-	if tag != f.husk {
+func (f *fakeHost) Husks(a pane.Addr, _ proc.Ident) ([]string, error) {
+	if a.String() != f.husk {
 		return nil, nil
 	}
-	return []string{"fake-focus husk " + tag}, nil
+	return []string{"fake-focus husk " + a.String()}, nil
 }
-func (f *fakeHost) Kill(tag string, id proc.Ident) error {
+func (f *fakeHost) Can() pane.Caps { return pane.Caps{ReadJoined: f.ReadJoined, Husks: f.Husks} }
+func (f *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
+	tag := a.String()
 	if f.killErr != nil && (f.killAt == "" || f.killAt == tag) {
 		return f.killErr
 	}
@@ -184,12 +187,12 @@ func (f *fakeHost) Kill(tag string, id proc.Ident) error {
 	f.state[tag] = proc.Dead
 	return nil
 }
-func (f *fakeHost) Adopt() (string, error) {
+func (f *fakeHost) Adopt() (pane.Addr, error) {
 	if f.adopting != nil {
 		f.adopting()
 	}
-	if f.lead == "" {
-		return "", pane.ErrNoPane
+	if f.lead.IsZero() {
+		return pane.Addr{}, pane.ErrNoPane
 	}
 	return f.lead, nil
 }
@@ -325,7 +328,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
-	f.host = &fakeHost{e: &f.e, state: map[string]proc.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: "lead:%1"}
+	f.host = &fakeHost{e: &f.e, state: map[string]proc.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: pane.LeadAddr("%1")}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
@@ -854,9 +857,12 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.UUID != tk.UUID || got.Lead != "lead:%1" || got.BaseBranch != "main" || got.BaseSha != git(t, f.primary, "rev-parse", "main") ||
+	if got.UUID != tk.UUID || got.Lead != pane.LeadAddr("%1") || got.BaseBranch != "main" || got.BaseSha != git(t, f.primary, "rev-parse", "main") ||
 		!slices.Equal(got.Plugins, []string{"data"}) || got.Layout.Roles["reviewer"].Count != 2 {
 		t.Fatalf("task.yaml %+v", got)
+	}
+	if b, _ := os.ReadFile(got.dir.TaskYAML()); !strings.Contains(string(b), "\nlead: lead:%1\n") {
+		t.Fatalf("task.yaml records its lead as %q", b)
 	}
 	if !slices.Equal(f.host.spawned, []string{"t1/soldier-1"}) {
 		t.Fatalf("spawned %v; readers spawn only at a round", f.host.spawned)
@@ -1074,7 +1080,7 @@ func TestResume(t *testing.T) {
 	tk.SeatDir("reviewer-2.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Dead, "t1/reviewer-2.r1": proc.Dead}
-	f.host.spawned, f.host.lead = nil, "lead:%9"
+	f.host.spawned, f.host.lead = nil, pane.LeadAddr("%9")
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1094,7 +1100,7 @@ func TestResume(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r1.Tree.Path, "planted")); !os.IsNotExist(err) {
 		t.Fatal("reader not respawned in a fresh tree")
 	}
-	if got, _ := Load(f.e, "t1"); got.Lead != "lead:%9" {
+	if got, _ := Load(f.e, "t1"); got.Lead != pane.LeadAddr("%9") {
 		t.Fatalf("lead not rebound: %s", got.Lead)
 	}
 
@@ -1534,13 +1540,13 @@ func TestResumeKeepsParent(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
-	tk.Parent, tk.Lead = "t0/captain-1", ""
+	tk.Parent, tk.Lead = "t0/captain-1", pane.Addr{}
 	tk.save()
-	f.host.lead, f.host.state["t1/soldier-1"] = "lead:%9", proc.Dead
+	f.host.lead, f.host.state["t1/soldier-1"] = pane.LeadAddr("%9"), proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := Load(f.e, "t1"); got.Parent != "t0/captain-1" || got.Lead != "" {
+	if got, _ := Load(f.e, "t1"); got.Parent != "t0/captain-1" || !got.Lead.IsZero() {
 		t.Fatalf("parent %q lead %q after resume", got.Parent, got.Lead)
 	}
 }

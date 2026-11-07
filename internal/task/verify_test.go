@@ -67,38 +67,38 @@ type simHost struct {
 	crash bool
 }
 
-func (h *simHost) Read(tag string, id proc.Ident, n int) (pane.Screen, error) {
+func (h *simHost) Read(a pane.Addr, id proc.Ident, n int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.crash {
 		panic("verify interrupted")
 	}
-	if h.reads[tag]++; h.answer > 0 && h.reads[tag] > h.answer {
+	if h.reads[a.String()]++; h.answer > 0 && h.reads[a.String()] > h.answer {
 		return pane.Screen{Lines: []string{"last screen"}, Visible: 1}, nil
 	}
-	return h.fakeHost.Read(tag, id, n)
+	return h.fakeHost.Read(a, id, n)
 }
 
-func (h *simHost) Ring(tag string, id proc.Ident) error {
+func (h *simHost) Ring(a pane.Addr, id proc.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.reads["ring "+tag]++; h.reads["ring "+tag] <= h.answer {
+	if h.reads["ring "+a.String()]++; h.reads["ring "+a.String()] <= h.answer {
 		return pane.ErrHeld
 	}
-	return h.fakeHost.Ring(tag, id)
+	return h.fakeHost.Ring(a, id)
 }
 
-func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
+func (h *simHost) Spawn(a pane.Addr, cwd, transcript string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.cwds = append(h.cwds, cwd)
-	return h.fakeHost.Spawn(tag, cwd, transcript, argv)
+	return h.fakeHost.Spawn(a, cwd, transcript, argv)
 }
 
-func (h *simHost) Kill(tag string, id proc.Ident) error {
+func (h *simHost) Kill(a pane.Addr, id proc.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.fakeHost.Kill(tag, id)
+	return h.fakeHost.Kill(a, id)
 }
 
 // start plays every verify seat through its files until end, which waits out the step in

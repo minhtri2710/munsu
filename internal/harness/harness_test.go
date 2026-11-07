@@ -294,43 +294,11 @@ func TestAttention(t *testing.T) {
 	if !a.Ready(screen("READY>", 11, 5)) || a.Ready(screen("READY>", 12, 0)) {
 		t.Fatal("ready markers must match in the bottom 12 lines only")
 	}
-	box := func(mid ...string) []string {
-		return append(append([]string{"● ok", "", "──────────"}, mid...), "──────────", "  ⏵⏵ auto mode on")
-	}
-	tall := func(top string) []string {
-		return append(append([]string{top}, screen("...", 20, 0)...), box("❯")...)
-	}
-	for _, r := range []struct {
-		row    string
-		empty  []string
-		screen []string
-		want   bool
-	}{
-		{"an empty composer between borders", []string{"─", "❯", "─"}, box("❯"), true},
-		{"SGR kept, a reverse-video cursor cell", []string{"─", "❯", "─"}, box("\x1b[2m❯ \x1b[7m \x1b[0m"), true},
-		{"a blank composer line", []string{"─", "", "─"}, box(""), true},
-		{"a one-line draft", []string{"─", "❯", "─"}, box("❯ keep me"), false},
-		{"a wrapped draft", []string{"─", "❯", "─"}, box("❯ keep me and more", "  of it"), false},
-		{"ghost text, read with SGR", []string{"─", "❯", "─"}, box("❯ \x1b[2mTry \"fix lint\"\x1b[0m"), false},
-		{"a busy line high above", []string{"─", "❯", "─"}, tall("✻ Working… (esc to interrupt)"), false},
-		{"an attention marker high above", []string{"─", "❯", "─"}, tall("Yes, I trust this folder"), false},
-		{"a quiet line high above", []string{"─", "❯", "─"}, tall("● ok"), true},
-		{"a border line with text in it", []string{"─", "❯", "─"}, []string{"── title ──", "❯", "──────────"}, false},
-		{"the composer above the bottom 12", []string{"─", "❯", "─"}, append(box("❯"), screen("...", 12, 0)...), false},
-		{"no empty markers", nil, box("❯"), false},
-	} {
-		a.Composer = Composer{Border: "─", HerdrEmpty: r.empty, Busy: []string{"esc to interrupt"}}
-		if got := a.Empty(r.screen); got != r.want {
-			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
-		}
-	}
 }
 
 // TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
-// it, and not the nearest line that does not stop the seat. Its composer markers prove empty only
-// the idle screens of testdata/lead: captures of each harness's lead on tmux, with no SGR, as herdr
-// reads a screen drawn in the default style, and claude's on herdr, as herdr's visible read gave
-// them.
+// it, and not the nearest line that does not stop the seat; pane's TestLeadScreens checks them
+// on whole lead screens. claude's quiet_ignore keeps a line that only looks like a timer.
 func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		harness, code, line string
@@ -365,161 +333,11 @@ func TestMarkers(t *testing.T) {
 			t.Errorf("%s %q: %q %v, want %s %v", tc.harness, tc.line, code, ok, tc.code, tc.want)
 		}
 	}
-	read := func(name string) []string {
-		b, err := os.ReadFile(filepath.Join("testdata", "lead", name+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
-	}
-	adapters := map[string]*Adapter{}
-	for _, h := range []string{"claude", "pi", "omp", "codex"} {
-		adapters[h] = load(t, h)
-	}
-	ghost, running := read("claude-idle"), read("claude-busy-late")
-	running[13] = ghost[13]
-	boxed, emptied, picker := read("pi-fresh"), read("omp-multi"), append(read("omp-idle"), "  /model   Select model", "  /new     Start a new session")
-	asked := read("omp-idle")
-	asked[10], asked[11] = "  Always for this session", "  Allow once"
-	emptied[13] = "\x1b[38;2;244;76;43m╰─ \x1b[39m"
-	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
-	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
-	for _, r := range []struct {
-		row    string
-		screen []string
-		herdr  bool
-	}{
-		{"claude idle after a turn", read("claude-idle"), true},
-		{"claude idle, read again", read("claude-idle-2"), true},
-		{"claude fresh", read("claude-fresh"), true},
-		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), true},
-		{"claude ghost text after the prompt", ghost, false},
-		{"claude draft", read("claude-draft"), false},
-		{"claude wrapped draft", read("claude-wrap"), false},
-		{"claude multi-line draft", read("claude-multi"), false},
-		{"claude turn running, early", read("claude-busy-early"), false},
-		{"claude turn running, late", read("claude-busy-late"), false},
-		{"claude turn running, its prompt drawn as when idle", running, false},
-		{"claude permission dialog", read("claude-perm"), false},
-		{"claude elicitation form", read("claude-elicit-form"), false},
-		{"claude elicitation url", read("claude-elicit-url"), false},
-		{"claude gone, its shell", read("claude-shell"), false},
-		{"pi idle after a turn", read("pi-idle"), true},
-		{"pi idle, read again", read("pi-idle-2"), true},
-		{"pi fresh under an update box", read("pi-fresh"), true},
-		{"pi has no dialog: the gated command ran and pi is idle", read("pi-perm"), true},
-		{"pi draft", read("pi-draft"), false},
-		{"pi draft under an update box", boxed, false},
-		{"pi wrapped draft", read("pi-wrap"), false},
-		{"pi multi-line draft", read("pi-multi"), false},
-		{"pi turn running, early", read("pi-busy-early"), false},
-		{"pi turn running, late", read("pi-busy-late"), false},
-		{"pi gone, its last frame above the shell", read("pi-shell"), true},
-		{"omp idle after a turn", read("omp-idle"), true},
-		{"omp idle, read again", read("omp-idle-2"), true},
-		{"omp fresh under an update box", read("omp-fresh"), true},
-		{"omp draft", read("omp-draft"), false},
-		{"omp wrapped draft", read("omp-wrap"), false},
-		{"omp multi-line draft", read("omp-multi"), false},
-		{"omp multi-line draft, its first line emptied", emptied, false},
-		{"omp picker below an empty composer", picker, false},
-		{"omp turn running, early", read("omp-busy-early"), false},
-		{"omp turn running, late", read("omp-busy-late"), false},
-		{"omp approval dialog", read("omp-perm"), false},
-		{"omp approval dialog for a cfg:// change, always for this session", read("omp-cfg"), false},
-		{"omp approval dialog's last lines above an empty composer", asked, false},
-		{"omp gone, its last frame above the shell", read("omp-shell"), false},
-	} {
-		plain := make([]string, len(r.screen))
-		for i, l := range r.screen {
-			plain[i] = sgr.ReplaceAllString(l, "")
-		}
-		for h, a := range adapters {
-			own := strings.HasPrefix(r.row, h+" ")
-			if got := a.Empty(plain); got != (own && r.herdr) {
-				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
-			}
-			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || strings.HasPrefix(r.row, "omp approval dialog") || strings.HasPrefix(r.row, "claude elicitation"))) {
-				t.Errorf("%s: %s reads attention %q", r.row, h, code)
-			}
-		}
-	}
-	idle := read("claude-herdr-idle")
-	at := func(l string) []string { s := slices.Clone(idle); s[41] = l; return s }
-	above := func(l1, l2 string) []string { s := slices.Clone(idle); s[38], s[39] = l1, l2; return s }
-	for _, r := range []struct {
-		row    string
-		screen []string
-		want   bool
-	}{
-		{"claude idle after a turn", idle, true},
-		{"claude fresh, a placeholder dim after the prompt", read("claude-herdr-fresh"), false},
-		{"claude draft", at("❯\u00a0zqx draft 7731\r"), false},
-		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m\r"), false},
-		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m\r"), false},
-		{"claude resume dialog above an empty composer", above("    Start a new conversation\r", "  Enter to confirm · Esc to dismiss\r"), false},
-		{"claude resume dialog's lines out of order", above("  Enter to confirm · Esc to dismiss\r", "    Start a new conversation\r"), true},
-	} {
-		for h, a := range adapters {
-			if got := a.Empty(r.screen); got != (h == "claude" && r.want) {
-				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
-			}
-		}
-	}
-	// quiet_ignore leaves out of the silent hash only the lines that tick while a turn runs. The
-	// claude-sleep and claude-list fixtures are frames 006, 052 and 061 of a live tmux capture of
-	// a 100s tool call and the list after it; tmux gives a fixture as a seat's tmux read gives it.
-	tmux := func(name string) []string {
-		s := read(name)
-		for i, l := range s {
-			s[i] = strings.TrimRight(sgr.ReplaceAllString(l, ""), " ")
-		}
-		return s
-	}
-	with := func(s []string, i int, l string) []string { s = slices.Clone(s); s[i] = l; return s }
-	// spaced is s as herdr's read gives it, each line's trailing spaces kept.
-	spaced := func(s []string) []string {
-		s = slices.Clone(s)
-		for i := range s {
-			s[i] += " "
-		}
-		return s
-	}
-	early, late, list := read("claude-sleep-early"), read("claude-sleep-late"), read("claude-list")
-	ended := with(with(with(late, 12, "⏺ Running the sleep script and waiting for it to finish"), 13, "  ⎿  $ sh /tmp/work.XXXXX/ga-sleep.sh"), 14, "")
-	omp, ompLate := tmux("omp-busy-early"), tmux("omp-busy-late")
-	for _, r := range []struct {
-		harness, row string
-		a, b         []string
-		same         bool
-	}{
-		{"claude", "a tool call 92s apart, only timers changed", early, late, true},
-		{"claude", "a tool call, its spinner drawn as * (claude's other frame table)", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
-		{"claude", "a tool call off macOS in reduced motion, its ⎿ with a no-break space",
-			with(with(with(early, 12, strings.Replace(early[12], "⏺", "●", 1)), 13, strings.Replace(early[13], "⎿  ", "⎿  ", 1)), 45, strings.Replace(early[45], "✻", "●", 1)),
-			with(late, 45, strings.Replace(late[45], "✽", "●", 1)), true},
-		{"claude", "a tool call, a line outside its timers changed", late, with(late, 10, "⏺ I'll run it now."), false},
-		{"claude", "a list streaming, a line in its middle changed", list, with(list, 24, "  40. Dams hold back lakes."), false},
-		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
-		{"claude", "a tool's header blinking with no timer, after the tool ends", ended, with(ended, 12, "  Running the sleep script and waiting for it to finish"), false},
-		{"pi", "a turn running, early and late: its spinner and tool timer changed", tmux("pi-busy-early"), tmux("pi-busy-late"), true},
-		{"pi", "a turn running, its lines as herdr gives them, trailing spaces kept", spaced(tmux("pi-busy-early")), spaced(tmux("pi-busy-late")), true},
-		{"omp", "a turn running, early with late's status line and tool footer", omp, with(with(omp, 11, ompLate[11]), 14, ompLate[14]), true},
-		{"omp", "a turn running, early and late: a task label showed", omp, ompLate, false},
-		{"codex", "claude's tool call, no quiet_ignore", early, late, false},
-	} {
-		a := adapters[r.harness]
-		if got := slices.Equal(a.Loud(r.a), a.Loud(r.b)); got != r.same {
-			t.Errorf("%s %s: the same to the silent hash %v, want %v", r.harness, r.row, got, r.same)
-		}
-	}
+	claude := load(t, "claude")
 	for _, l := range []string{"  Rivers · 5s) of silt, then more", "⏺ It took · 5s to start", "  ⎿  $ sleep (5s) && echo", "* Working… (5s) later"} {
-		if got := adapters["claude"].Loud([]string{l}); len(got) != 1 {
+		if got := claude.Loud([]string{l}); len(got) != 1 {
 			t.Errorf("claude left out %q", l)
 		}
-	}
-	if got := adapters["codex"].Loud(early); !slices.Equal(got, early) {
-		t.Error("an adapter with no quiet_ignore left out lines")
 	}
 }
 

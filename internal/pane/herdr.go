@@ -12,13 +12,15 @@ import (
 
 // herdr runs seats in the workspace munsu created on this herdr server, each in its own tab, so
 // each has the workspace's full width, and tags each pane by its label. Only the record proves
-// which workspace that is; its "munsu" label is for readers. The lead's tag is "lead:<pane id>":
-// herdr never gives a new pane a closed pane's id, though a server restart restores a pane, its
-// id and label with a new shell. herdr has no server-side pipe of a pane's output, so a herdr
+// which workspace that is; its "munsu" label is for readers. The lead's address's id is its pane
+// id: herdr never gives a new pane a closed pane's id, though a server restart restores a pane,
+// its id and label with a new shell. herdr has no server-side pipe of a pane's output, so a herdr
 // seat keeps no transcript.
 type herdr struct {
 	deps
 	record record
+	// harnesses is the user's adapter dir, whose adapters prove a lead's composer empty.
+	harnesses string
 }
 
 const herdrWorkspace = "munsu"
@@ -30,11 +32,39 @@ type hpane struct {
 	Label       string `json:"label"`
 }
 
+// herdrError is a failed herdr call, with the error code herdr answered: workspace_not_found or
+// pane_not_found for one that no longer exists. herdr closes a pane with its process and a
+// workspace with its last pane, so one a list named can be gone by the next call.
+type herdrError struct {
+	error
+	code string
+}
+
+func (e *herdrError) Unwrap() error { return e.error }
+
+// hr runs herdr with args. herdr answers a failed call with a JSON error on stderr, whose code
+// it decodes.
+func (h *herdr) hr(args ...string) ([]byte, error) {
+	out, err := h.run(false, append([]string{"herdr"}, args...)...)
+	if err != nil {
+		_, code, _ := strings.Cut(stderr(err), `"code":"`)
+		code, _, _ = strings.Cut(code, `"`)
+		err = &herdrError{err, code}
+	}
+	return out, err
+}
+
+// answered reports err as herdr's answer with code.
+func answered(err error, code string) bool {
+	e, ok := errors.AsType[*herdrError](err)
+	return ok && e.code == code
+}
+
 func call[T any](h *herdr, args ...string) (T, error) {
 	var r struct {
 		Result T `json:"result"`
 	}
-	out, err := h.run(false, append([]string{"herdr"}, args...)...)
+	out, err := h.hr(args...)
 	if err != nil {
 		return r.Result, err
 	}
@@ -75,19 +105,12 @@ func (h *herdr) panes(ws string) ([]hpane, error) {
 	return r.Panes, err
 }
 
-// answered reports herdr's error code: workspace_not_found or pane_not_found for one that no
-// longer exists. herdr closes a pane with its process and a workspace with its last pane, so
-// one a list named can be gone by the next call.
-func answered(err error, code string) bool {
-	return err != nil && strings.Contains(err.Error(), `"code":"`+code+`"`)
-}
-
-// resolve finds tag's pane: a lead's by its pane id, a seat's as the pane labelled tag whose
-// process has id's pid, which it returns too. A pane under the label running another process,
-// as one herdr restores with a new shell after its server restarts, is not the seat's.
-func (h *herdr) resolve(tag string, id proc.Ident) (hpane, int, error) {
-	if pane, lead := strings.CutPrefix(tag, leadPrefix); lead {
-		if pane == "" {
+// resolve finds a's pane: a lead's by its pane id, a seat's as the pane labelled with its tag
+// whose process has id's pid, which it returns too. A pane under the label running another
+// process, as one herdr restores with a new shell after its server restarts, is not the seat's.
+func (h *herdr) resolve(a Addr, id proc.Ident) (hpane, int, error) {
+	if a.lead {
+		if a.id == "" {
 			return hpane{}, 0, errBadTag
 		}
 		ps, err := h.panes("")
@@ -95,14 +118,14 @@ func (h *herdr) resolve(tag string, id proc.Ident) (hpane, int, error) {
 			return hpane{}, 0, err
 		}
 		for _, p := range ps {
-			if p.PaneID == pane {
+			if p.PaneID == a.id {
 				return p, 0, nil
 			}
 		}
 		return hpane{}, 0, ErrGone
 	}
 	var found hpane
-	pid, err := h.labelled(tag, func(p hpane, pid int) bool {
+	pid, err := h.labelled(a.id, func(p hpane, pid int) bool {
 		if pid != id.PID {
 			return false
 		}
@@ -112,10 +135,10 @@ func (h *herdr) resolve(tag string, id proc.Ident) (hpane, int, error) {
 	return found, pid, err
 }
 
-// proven is resolve with the pane's pid, which resolve does not read for a lead's tag.
-func (h *herdr) proven(tag string, id proc.Ident) (hpane, int, error) {
-	p, pid, err := h.resolve(tag, id)
-	if err == nil && strings.HasPrefix(tag, leadPrefix) {
+// proven is resolve with the pane's pid, which resolve does not read for a lead's address.
+func (h *herdr) proven(a Addr, id proc.Ident) (hpane, int, error) {
+	p, pid, err := h.resolve(a, id)
+	if err == nil && a.lead {
 		pid, err = h.pid(p.PaneID)
 	}
 	return p, pid, err
@@ -161,9 +184,13 @@ func (h *herdr) labelled(tag string, match func(hpane, int) bool) (int, error) {
 	return 0, cmp.Or(failed, ErrGone)
 }
 
-func (h *herdr) Husks(tag string, id proc.Ident) ([]string, error) {
+func (h *herdr) Can() Caps {
+	return Caps{Report: h.report, ReportNeeds: h.reportNeeds, LeadRead: h.leadRead, LeadRing: h.leadRing, Husks: h.husks}
+}
+
+func (h *herdr) husks(a Addr, id proc.Ident) ([]string, error) {
 	var lines []string
-	_, err := h.labelled(tag, func(p hpane, pid int) bool {
+	_, err := h.labelled(a.id, func(p hpane, pid int) bool {
 		if pid != id.PID {
 			l, _ := shellLine([][]string{{"herdr", "tab", "focus", p.TabID}}, nil)
 			lines = append(lines, l)
@@ -194,7 +221,7 @@ func (h *herdr) pid(id string) (int, error) {
 	return *r.ProcessInfo.ShellPID, nil
 }
 
-func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
+func (h *herdr) Spawn(a Addr, cwd, _ string, argv []string) (int, error) {
 	ws, err := h.workspace()
 	if err != nil {
 		return 0, err
@@ -204,7 +231,7 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	}
 	var p hpane
 	if ws != "" {
-		r, err := call[created](h, "tab", "create", "--workspace", ws, "--cwd", cwd, "--label", tag, "--no-focus")
+		r, err := call[created](h, "tab", "create", "--workspace", ws, "--cwd", cwd, "--label", a.id, "--no-focus")
 		if answered(err, "workspace_not_found") {
 			ws = ""
 		} else if err != nil {
@@ -218,15 +245,15 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 			return 0, err
 		}
 		if err := h.record.own(h.env("HERDR_SOCKET_PATH"), r.RootPane.WorkspaceID); err != nil {
-			h.run(false, "herdr", "workspace", "close", r.RootPane.WorkspaceID)
+			h.hr("workspace", "close", r.RootPane.WorkspaceID)
 			return 0, err
 		}
 		p = r.RootPane
-		if _, err := h.run(false, "herdr", "tab", "rename", p.TabID, tag); err != nil {
+		if _, err := h.hr("tab", "rename", p.TabID, a.id); err != nil {
 			return 0, err
 		}
 	}
-	if _, err := h.run(false, "herdr", "pane", "rename", p.PaneID, tag); err != nil {
+	if _, err := h.hr("pane", "rename", p.PaneID, a.id); err != nil {
 		return 0, err
 	}
 	// The pane's shell execs the seat, which keeps its pid.
@@ -234,28 +261,28 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	_, err = h.run(false, "herdr", "pane", "run", p.PaneID, "exec "+shellJoin(argv))
+	_, err = h.hr("pane", "run", p.PaneID, "exec "+shellJoin(argv))
 	return pid, err
 }
 
-func (h *herdr) PanePID(tag string, id proc.Ident) (int, error) {
-	_, pid, err := h.proven(tag, id)
+func (h *herdr) PanePID(a Addr, id proc.Ident) (int, error) {
+	_, pid, err := h.proven(a, id)
 	return pid, err
 }
 
-func (h *herdr) Alive(tag string, id proc.Ident) proc.State {
-	_, pid, err := h.proven(tag, id)
+func (h *herdr) Alive(a Addr, id proc.Ident) proc.State {
+	_, pid, err := h.proven(a, id)
 	return check(pid, err, id, h.probe)
 }
 
 // Read reads only the viewport: no herdr read gives scrollback with a known viewport boundary.
-func (h *herdr) Read(tag string, id proc.Ident, _ int) (Screen, error) {
-	p, _, err := h.resolve(tag, id)
+func (h *herdr) Read(a Addr, id proc.Ident, _ int) (Screen, error) {
+	p, _, err := h.resolve(a, id)
 	if err != nil {
 		return Screen{}, err
 	}
 	// pane read prints the screen text, not JSON.
-	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "visible")
+	out, err := h.hr("pane", "read", p.PaneID, "--source", "visible")
 	if err != nil {
 		return Screen{}, err
 	}
@@ -264,123 +291,42 @@ func (h *herdr) Read(tag string, id proc.Ident, _ int) (Screen, error) {
 }
 
 // Ring uses `pane run`, which sends the text and Enter in one call.
-func (h *herdr) Ring(tag string, id proc.Ident) error {
-	p, _, err := h.resolve(tag, id)
+func (h *herdr) Ring(a Addr, id proc.Ident) error {
+	p, _, err := h.resolve(a, id)
 	if err != nil {
 		return err
 	}
-	_, err = h.run(false, "herdr", "pane", "run", p.PaneID, Doorbell)
+	_, err = h.hr("pane", "run", p.PaneID, Doorbell)
 	return err
 }
 
-// LeadRead holds unless herdr reads the agent it recognizes in the lead's pane idle or done, then
-// reads its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and
-// just after it: a viewer scrolled up moves what the visible read shows.
-func (h *herdr) LeadRead(tag string) (Lead, error) {
-	id, err := leadPane(tag)
-	if err != nil {
-		return Lead{}, err
-	}
-	r, err := call[struct {
-		Agent struct {
-			Agent  *string `json:"agent"`
-			Status string  `json:"agent_status"`
-		} `json:"agent"`
-	}](h, "agent", "get", id)
-	switch {
-	case answered(err, "agent_not_found") || err == nil && r.Agent.Agent == nil:
-		return Lead{Held: "herdr recognizes no agent in it"}, nil
-	case err != nil:
-		return Lead{}, err
-	case r.Agent.Status != "idle" && r.Agent.Status != "done":
-		return Lead{Held: "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")}, nil
-	}
-	before, err := h.offset(id)
-	if err != nil {
-		return Lead{}, err
-	}
-	out, err := h.run(false, "herdr", "pane", "read", id, "--source", "visible", "--format", "ansi")
-	if err != nil {
-		return Lead{}, err
-	}
-	after, err := h.offset(id)
-	if err != nil {
-		return Lead{}, err
-	}
-	l := Lead{Agent: *r.Agent.Agent, Lines: screenLines(string(out)), pane: id}
-	if before != 0 || after != 0 {
-		l.Held = "a viewer has scrolled it"
-	}
-	return l, nil
-}
-
-// offset is how far a viewer has scrolled pane id up from its bottom.
-func (h *herdr) offset(id string) (int, error) {
-	r, err := call[struct {
-		Pane struct {
-			Scroll struct {
-				Offset *int `json:"offset_from_bottom"`
-			} `json:"scroll"`
-		} `json:"pane"`
-	}](h, "pane", "get", id)
-	if err == nil && r.Pane.Scroll.Offset == nil {
-		err = fmt.Errorf("herdr pane %s reports no scroll offset", id)
-	}
-	if err != nil {
-		return 0, err
-	}
-	return *r.Pane.Scroll.Offset, nil
-}
-
-// LeadRing types the doorbell with agent prompt, which writes it and Enter as one submission and
-// refuses before any byte while the agent waits at a dialog herdr recognizes. It is never
-// retried: herdr says a timeout does not prove nothing was delivered.
-func (h *herdr) LeadRing(tag string, l Lead) error {
-	if id, err := leadPane(tag); err != nil || id != l.pane {
-		return ErrHeld
-	}
-	_, err := h.run(false, "herdr", "agent", "prompt", l.pane, Doorbell)
-	if answered(err, "agent_blocked") {
-		return ErrHeld
-	}
-	return err
-}
-
-// leadPane is the pane id in a lead's tag.
-func leadPane(tag string) (string, error) {
-	if id, ok := strings.CutPrefix(tag, leadPrefix); ok && id != "" {
-		return id, nil
-	}
-	return "", errBadTag
-}
-
-func (h *herdr) Notify(tag, text string) error {
-	if _, _, err := h.resolve(tag, proc.Ident{}); err != nil {
+func (h *herdr) Notify(a Addr, text string) error {
+	if _, _, err := h.resolve(a, proc.Ident{}); err != nil {
 		return err
 	}
-	_, err := h.run(false, "herdr", "notification", "show", "munsu", "--body", text)
+	_, err := h.hr("notification", "show", "munsu", "--body", text)
 	return err
 }
 
 // herdrSource names munsu's metadata in herdr's sidebar.
 const herdrSource = "munsu"
 
-func (h *herdr) Report(tag string, id proc.Ident, summary, progress string) error {
-	p, _, err := h.resolve(tag, id)
+func (h *herdr) report(a Addr, id proc.Ident, summary, progress string) error {
+	p, _, err := h.resolve(a, id)
 	if err != nil {
 		return err
 	}
-	_, err = h.run(false, append(append([]string{"herdr", "pane", "report-metadata", p.PaneID, "--source", herdrSource}, token("summary", summary)...), token("progress", progress)...)...)
+	_, err = h.hr(append(append([]string{"pane", "report-metadata", p.PaneID, "--source", herdrSource}, token("summary", summary)...), token("progress", progress)...)...)
 	return err
 }
 
-// ReportNeeds writes only to the recorded workspace; with none there is nothing to show it on.
-func (h *herdr) ReportNeeds(text string) error {
+// reportNeeds writes only to the recorded workspace; with none there is nothing to show it on.
+func (h *herdr) reportNeeds(text string) error {
 	ws, err := h.workspace()
 	if err != nil || ws == "" {
 		return err
 	}
-	_, err = h.run(false, append([]string{"herdr", "workspace", "report-metadata", ws, "--source", herdrSource}, token("summary", text)...)...)
+	_, err = h.hr(append([]string{"workspace", "report-metadata", ws, "--source", herdrSource}, token("summary", text)...)...)
 	return err
 }
 
@@ -391,8 +337,8 @@ func token(name, value string) []string {
 	return []string{"--token", name + "=" + value}
 }
 
-func (h *herdr) Kill(tag string, id proc.Ident) error {
-	p, pid, err := h.proven(tag, id)
+func (h *herdr) Kill(a Addr, id proc.Ident) error {
+	p, pid, err := h.proven(a, id)
 	if errors.Is(err, ErrGone) {
 		return nil
 	}
@@ -403,36 +349,36 @@ func (h *herdr) Kill(tag string, id proc.Ident) error {
 		return err
 	}
 	// herdr closes a tab with its last pane.
-	_, err = h.run(false, "herdr", "pane", "close", p.PaneID)
+	_, err = h.hr("pane", "close", p.PaneID)
 	return err
 }
 
-func (h *herdr) Attach(tag string, id proc.Ident) error {
-	cmds, err := h.attach(tag, id)
+func (h *herdr) Attach(a Addr, id proc.Ident) error {
+	cmds, err := h.attach(a, id)
 	for _, c := range cmds {
 		if err == nil {
-			_, err = h.run(false, c...)
+			_, err = h.hr(c[1:]...)
 		}
 	}
 	return err
 }
 
-func (h *herdr) AttachCmd(tag string, id proc.Ident) (string, error) {
-	return shellLine(h.attach(tag, id))
+func (h *herdr) AttachCmd(a Addr, id proc.Ident) (string, error) {
+	return shellLine(h.attach(a, id))
 }
 
-func (h *herdr) attach(tag string, id proc.Ident) ([][]string, error) {
-	p, _, err := h.resolve(tag, id)
+func (h *herdr) attach(a Addr, id proc.Ident) ([][]string, error) {
+	p, _, err := h.resolve(a, id)
 	if err != nil {
 		return nil, err
 	}
 	return [][]string{{"herdr", "tab", "focus", p.TabID}}, nil
 }
 
-func (h *herdr) Adopt() (string, error) {
+func (h *herdr) Adopt() (Addr, error) {
 	id := h.env("HERDR_PANE_ID")
 	if id == "" {
-		return "", ErrNoPane
+		return Addr{}, ErrNoPane
 	}
-	return leadPrefix + id, nil
+	return LeadAddr(id), nil
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -111,9 +112,9 @@ func TestPluginCommand(t *testing.T) {
 				t.Fatal(err)
 			}
 			tasks := filepath.Join(r.home, ".munsu", "tasks")
-			write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+			write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, filepath.Join(tasks, "t2", "layout.yaml"), l)
-			write(t, filepath.Join(tasks, "t3", "task.yaml"), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+			write(t, filepath.Join(tasks, "t3", "task.yaml"), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, filepath.Join(tasks, "t3", "layout.yaml"), l)
 			if err := os.Mkdir(filepath.Join(tasks, "t3", "round"), 0o700); err != nil {
 				t.Fatal(err)
@@ -150,7 +151,7 @@ func TestPluginCommand(t *testing.T) {
 				if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil || r.run("plugin", "enable", "tidy") != 0 {
 					t.Fatalf("enable tidy: %v %s", err, r.err.String())
 				}
-				write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{"tidy"}})
+				write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{"tidy"}})
 			case "then stop with unread mail":
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "inbox", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "t2/soldier-2", false, []byte("hi\n")))
@@ -249,7 +250,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "t2", "layout.yaml"), l)
 	write(t, filepath.Join(r.home, "hang"), []byte{})
 	write(t, filepath.Join(r.home, "out.json"), []byte(`{"ok": true, "then": "stop"}`))

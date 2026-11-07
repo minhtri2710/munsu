@@ -42,13 +42,13 @@ func TestHerdrLive(t *testing.T) {
 	const a, b = "live/a", "live/b"
 	spawn := func(tag, script string) proc.Ident {
 		t.Helper()
-		pid, err := host.Spawn(tag, r.root, "", []string{"sh", "-c", script + "; exec sleep 60"})
+		pid, err := host.Spawn(pane.SeatAddr(tag), r.root, "", []string{"sh", "-c", script + "; exec sleep 60"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var id proc.Ident
 		r.waitFor("pane "+tag+" running sleep", 15*time.Second, func() bool {
-			p, err := host.PanePID(tag, proc.Ident{PID: pid})
+			p, err := host.PanePID(pane.SeatAddr(tag), proc.Ident{PID: pid})
 			if err == nil {
 				id, err = proc.Probe(p)
 			}
@@ -60,24 +60,24 @@ func TestHerdrLive(t *testing.T) {
 
 	id := spawn(a, `printf '\033]0;`+b+`\007\033]2;`+b+`\007'`)
 	pa := r.paneOf(a)
-	if pid, err := host.PanePID(a, id); err != nil || pid != id.PID {
+	if pid, err := host.PanePID(pane.SeatAddr(a), id); err != nil || pid != id.PID {
 		t.Fatalf("label %s after OSC title writes: pid %d, %v", a, pid, err)
 	}
-	if _, err := host.PanePID(b, id); err == nil {
+	if _, err := host.PanePID(pane.SeatAddr(b), id); err == nil {
 		t.Fatalf("an OSC title set to %s resolves as that label", b)
 	}
-	if pid, err := host.PanePID("lead:"+pa, proc.Ident{}); err != nil || pid != id.PID {
+	if pid, err := host.PanePID(pane.LeadAddr(pa), proc.Ident{}); err != nil || pid != id.PID {
 		t.Fatalf("lead:%s resolves to pid %d, %v", pa, pid, err)
 	}
-	if st := host.Alive(a, id); st != proc.Alive {
+	if st := host.Alive(pane.SeatAddr(a), id); st != proc.Alive {
 		t.Fatalf("recorded program sleep reads %v", st)
 	}
 	other := id
 	other.Program = "claude"
-	if st := host.Alive(a, other); st != proc.Dead {
+	if st := host.Alive(pane.SeatAddr(a), other); st != proc.Dead {
 		t.Fatalf("another program reads %v", st)
 	}
-	if err := host.Report(a, id, "k=v=w", ""); err != nil {
+	if err := host.Can().Report(pane.SeatAddr(a), id, "k=v=w", ""); err != nil {
 		t.Fatal(err)
 	}
 	var tokens struct {
@@ -96,13 +96,13 @@ func TestHerdrLive(t *testing.T) {
 	if summary != "k=v=w" {
 		t.Fatalf("summary k=v=w on pane %s reads %q", pa, summary)
 	}
-	if err := host.Kill(a, other); !errors.Is(err, pane.ErrMismatch) {
+	if err := host.Kill(pane.SeatAddr(a), other); !errors.Is(err, pane.ErrMismatch) {
 		t.Fatalf("Kill with another program: %v", err)
 	}
-	if err := host.Kill(a, id); err != nil {
+	if err := host.Kill(pane.SeatAddr(a), id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.PanePID("lead:"+pa, proc.Ident{}); err == nil {
+	if _, err := host.PanePID(pane.LeadAddr(pa), proc.Ident{}); err == nil {
 		t.Fatalf("closed pane %s still resolves", pa)
 	}
 
@@ -166,19 +166,19 @@ func TestHerdrLive(t *testing.T) {
 		}
 		return active, ids
 	}
-	if err := host.Attach(c, idc); err != nil {
+	if err := host.Attach(pane.SeatAddr(c), idc); err != nil {
 		t.Fatal(err)
 	}
 	if active, _ := tabs(); active != tc.TabID {
 		t.Fatalf("Attach %s: the focused tab is %q, want %s", c, active, tc.TabID)
 	}
-	if err := host.Kill(c, idc); err != nil {
+	if err := host.Kill(pane.SeatAddr(c), idc); err != nil {
 		t.Fatal(err)
 	}
 	if _, ids := tabs(); slices.Contains(ids, tc.TabID) || !slices.Contains(ids, tb.TabID) {
 		t.Fatalf("after Kill %s the tabs are %v, want %s gone and %s kept", c, ids, tc.TabID, tb.TabID)
 	}
-	if st := host.Alive(b, idb); st != proc.Alive {
+	if st := host.Alive(pane.SeatAddr(b), idb); st != proc.Alive {
 		t.Fatalf("seat %s reads %v after %s was killed", b, st, c)
 	}
 	var ps struct {

@@ -173,15 +173,15 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
 type Task struct {
-	ID         string   `yaml:"id"`
-	UUID       string   `yaml:"uuid"`
-	Project    string   `yaml:"project"`
-	Host       string   `yaml:"host"`
-	BaseBranch string   `yaml:"base_branch"`
-	BaseSha    string   `yaml:"base_sha"`
-	Lead       string   `yaml:"lead,omitempty"`
-	Parent     string   `yaml:"parent,omitempty"`
-	Plugins    []string `yaml:"plugins"`
+	ID         string    `yaml:"id"`
+	UUID       string    `yaml:"uuid"`
+	Project    string    `yaml:"project"`
+	Host       string    `yaml:"host"`
+	BaseBranch string    `yaml:"base_branch"`
+	BaseSha    string    `yaml:"base_sha"`
+	Lead       pane.Addr `yaml:"lead,omitempty"`
+	Parent     string    `yaml:"parent,omitempty"`
+	Plugins    []string  `yaml:"plugins"`
 	// Harness is start's --harness when it gave a role its harness, so a rerun passes it again.
 	Harness string `yaml:"harness,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
@@ -298,6 +298,8 @@ func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
 
+func (t *Task) addr(seat string) pane.Addr { return pane.SeatAddr(t.tag(seat)) }
+
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
@@ -334,7 +336,7 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 // munsu's sight, and is never signalled. It is "" otherwise. open is whether the seat's pane
 // holds that pid.
 func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, bool) {
-	pid, err := host.PanePID(t.tag(seat), id)
+	pid, err := host.PanePID(t.addr(seat), id)
 	open := err == nil && pid == id.PID
 	r := proc.Replaced(id, e.Sys.probe)
 	if open || r == "" || err != nil && !errors.Is(err, pane.ErrGone) {

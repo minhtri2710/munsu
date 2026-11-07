@@ -47,26 +47,27 @@ type fakeHost struct {
 	kept map[string]bool
 }
 
-func (f fakeHost) Alive(tag string, _ proc.Ident) proc.State {
+func (f fakeHost) Alive(a pane.Addr, _ proc.Ident) proc.State {
 	if f.asked != nil {
-		f.asked[tag]++
+		f.asked[a.String()]++
 	}
-	return f.alive[tag]
+	return f.alive[a.String()]
 }
-func (f fakeHost) Read(tag string, _ proc.Ident, _ int) (pane.Screen, error) {
-	if f.alive[tag] != proc.Alive && !f.kept[tag] {
+func (f fakeHost) Read(a pane.Addr, _ proc.Ident, _ int) (pane.Screen, error) {
+	if f.alive[a.String()] != proc.Alive && !f.kept[a.String()] {
 		return pane.Screen{}, pane.ErrGone
 	}
 	return pane.Screen{Lines: f.screen, Visible: len(f.screen)}, nil
 }
-func (f fakeHost) PanePID(tag string, _ proc.Ident) (int, error) {
-	if f.alive[tag] != proc.Alive && !f.kept[tag] {
+func (f fakeHost) PanePID(a pane.Addr, _ proc.Ident) (int, error) {
+	if f.alive[a.String()] != proc.Alive && !f.kept[a.String()] {
 		return 0, pane.ErrGone
 	}
 	return 42, nil
 }
-func (fakeHost) Adopt() (string, error)        { return "", pane.ErrNoPane }
-func (fakeHost) Kill(string, proc.Ident) error { return nil }
+func (fakeHost) Adopt() (pane.Addr, error)        { return pane.Addr{}, pane.ErrNoPane }
+func (fakeHost) Kill(pane.Addr, proc.Ident) error { return nil }
+func (fakeHost) Can() pane.Caps                   { return pane.Caps{} }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
@@ -196,7 +197,7 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
-		Lead: "lead:%1", Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
+		Lead: pane.LeadAddr("%1"), Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
@@ -725,7 +726,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	lone := func(tty bool, plugins ...string) *rig {
 		r := newRig(t, tty)
 		r.fixture(t)
-		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: plugins},
+		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: plugins},
 			"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
 			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"), k)
 			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "layout.yaml"), l)
@@ -918,7 +919,7 @@ func TestStopUnread(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
-			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}},
+			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Dynamic: map[string]int{"soldier-2": 1}},
 				taskdir.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
 			if strings.HasPrefix(c.name, "release notice") {
 				tree, dir := filepath.Join(r.home, ".munsu", "trees", "lone", "soldier-2"), filepath.Join(r.home, ".munsu", "plugins", "tree")
@@ -960,9 +961,9 @@ func TestStopUnread(t *testing.T) {
 				}
 			}
 			if strings.HasPrefix(c.queued, "par/") {
-				k.Parent, k.Lead = "par/soldier-1", ""
+				k.Parent, k.Lead = "par/soldier-1", pane.Addr{}
 				write(t, filepath.Join(d, "task.yaml"), k)
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "layout.yaml"), l)
 			}
 			code := r.run(strings.Fields(c.args)...)
@@ -1002,12 +1003,13 @@ type spawnHost struct {
 	home string
 }
 
-func (h spawnHost) Spawn(tag, _, _ string, _ []string) (int, error) {
-	id, seat, _ := strings.Cut(tag, "/")
+func (h spawnHost) Spawn(a pane.Addr, _, _ string, _ []string) (int, error) {
+	id, seat, _ := strings.Cut(a.String(), "/")
 	return os.Getpid(), store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid()})
 }
-func (spawnHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid(), nil }
-func (spawnHost) Adopt() (string, error)                  { return "lead:%1", nil }
+func (spawnHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
+func (spawnHost) Adopt() (pane.Addr, error)                  { return pane.LeadAddr("%1"), nil }
+func (spawnHost) Can() pane.Caps                             { return pane.Caps{} }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check, opens round 2 and reaches its reader's spawn.
@@ -1067,7 +1069,7 @@ func TestSpawnLead(t *testing.T) {
 // failSpawnHost fails every reader spawn, as a harness that does not start.
 type failSpawnHost struct{ spawnHost }
 
-func (failSpawnHost) Spawn(string, string, string, []string) (int, error) {
+func (failSpawnHost) Spawn(pane.Addr, string, string, []string) (int, error) {
 	return 0, errors.New("spawn failed")
 }
 
@@ -1193,7 +1195,7 @@ func TestResumeProjectWarning(t *testing.T) {
 				t.Fatal(err)
 			}
 			d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
-			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			sha := strings.Repeat("a", 40)
 			writeRounds(t, d, round(1, sha, taskdir.RoundPass))
@@ -1214,7 +1216,7 @@ func TestStartConcludedCouncil(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
-	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))

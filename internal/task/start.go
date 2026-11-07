@@ -684,14 +684,14 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	return h, "your pick", err
 }
 
-// adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then
-// inbox-only.
-func adopt(host pane.Host) (string, error) {
-	tag, err := host.Adopt()
+// adopt returns the caller's pane address, or the zero Addr when it runs in no pane: the lead
+// is then inbox-only.
+func adopt(host pane.Host) (pane.Addr, error) {
+	a, err := host.Adopt()
 	if errors.Is(err, pane.ErrNoPane) {
-		return "", nil
+		return pane.Addr{}, nil
 	}
-	return tag, err
+	return a, err
 }
 
 // provider returns a seat's worktree provider: the recorded one, else the role's, the

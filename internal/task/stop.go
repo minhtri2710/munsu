@@ -85,7 +85,7 @@ func (o StopOpts) Typed(id string) string {
 }
 
 // reparent hands child task id to the root task's lead.
-func reparent(e Env, id, lead string) error {
+func reparent(e Env, id string, lead pane.Addr) error {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
 		return err
@@ -361,7 +361,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			return nil, nil
 		}
 		id, err := t.ident(name)
-		if err == nil && host.Alive(t.tag(name), id) == proc.Unknown {
+		if err == nil && host.Alive(t.addr(name), id) == proc.Unknown {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -536,10 +536,10 @@ func (e Env) rootLead(root *Task) string {
 	if l := e.Config.Labels["lead"]; l != "" {
 		as = append(as, l)
 	}
-	if root.Lead == "" {
+	if root.Lead.IsZero() {
 		as = append(as, "no pane")
 	} else {
-		as = append(as, "pane "+root.Lead)
+		as = append(as, "pane "+root.Lead.String())
 	}
 	return fmt.Sprintf("the lead of root task %s (%s)", root.ID, strings.Join(as, ", "))
 }

@@ -17,8 +17,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/desktop"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 type fake struct {
@@ -44,6 +46,11 @@ func (f *fake) last() []string {
 }
 
 const seatTag = "t1/soldier-1"
+
+var seatAt = SeatAddr(seatTag)
+
+// hungLead is a lead pane id holding herdr's error-code text, whose agent get does not answer.
+const hungLead = `w9:"code":"agent_not_found"`
 
 // seatSock is the seat server's socket in a munsu home whose path holds a space and a comma.
 const seatSock = "/h/my home,1/.munsu/tmux.sock"
@@ -160,31 +167,67 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			}
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"%s","shell_pid":%d}}}`, a[4], panePID), nil
 		case "pane read":
+			// A lead's read with SGR shows its composer: empty, but in p10 holding a draft.
+			if slices.Contains(a, "ansi") {
+				return map[bool]string{true: "ok\n> keep me\n", false: "ok\n> \n"}[a[3] == "w9:p10"], nil
+			}
 			return "a\nb\nc\nd\n", nil
 		case "pane get":
 			off := map[bool]string{true: "3", false: "0"}[a[3] == "w9:p5"]
 			return `{"result":{"type":"pane_info","pane":{"pane_id":"` + a[3] + `","scroll":{"offset_from_bottom":` + off + `,"max_offset_from_bottom":252,"viewport_rows":49}}}}`, nil
 		case "agent get":
-			// Each lead pane's agent: p0 none, p6 one herdr no longer has, p9 a pane gone; p5 is
-			// scrolled up.
-			agent, status := `"claude"`, map[string]string{"w9:p1": "working", "w9:p3": "done", "w9:p4": "blocked"}[a[3]]
+			// Each lead pane's agent: p0 none, p6 one herdr no longer has, p9 a pane gone, p7 one
+			// with no adapter, p8 codex, whose adapter has no herdr_empty; p5 is scrolled up.
+			agent, status := `"fake"`, map[string]string{"w9:p1": "working", "w9:p3": "done", "w9:p4": "blocked"}[a[3]]
 			switch a[3] {
 			case "w9:p0":
 				agent = "null"
+			case "w9:p7":
+				agent = `"nosuch"`
+			case "w9:p8":
+				agent = `"codex"`
 			case "w9:p6":
-				return "", errors.New(`herdr agent: exit status 1: {"error":{"code":"agent_not_found","message":"no agent"}}`)
+				return "", failed("herdr agent", 1, `{"error":{"code":"agent_not_found","message":"no agent"}}`)
 			case "w9:p9":
-				return "", errors.New(`herdr agent: exit status 1: {"error":{"code":"pane_not_found","message":"no pane"}}`)
+				return "", failed("herdr agent", 1, `{"error":{"code":"pane_not_found","message":"no pane"}}`)
+			case hungLead:
+				return "", errors.New("herdr agent get " + a[3] + " did not answer within 10s")
 			}
 			return `{"result":{"type":"agent_info","agent":{"agent":` + agent + `,"agent_status":"` + cmp.Or(status, "idle") + `","pane_id":"` + a[3] + `"}}}`, nil
 		case "agent prompt":
 			if a[3] == "w9:p3" {
-				return "", errors.New(`herdr agent: exit status 1: {"error":{"code":"agent_blocked","message":"blocked"}}`)
+				return "", failed("herdr agent", 1, `{"error":{"code":"agent_blocked","message":"blocked"}}`)
 			}
 		}
 		return `{"id":"1","result":{}}`, nil
 	}
-	return &herdr{d, owns(t, "herdr", "w9")}, f
+	return &herdr{d, owns(t, "herdr", "w9"), adapters(t)}, f
+}
+
+// adapters is a user adapter dir holding fake, whose empty composer is a lone ">".
+func adapters(t *testing.T) string {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "fake.yaml"), []byte(fakeHarness), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+const fakeHarness = `name: fake
+version_cmd: [echo, "1.0"]
+command: [fakeagent]
+session_new: [--session, "{session}"]
+session_resume: [--resume, "{session}"]
+prompt_arg: ["{prompt}"]
+composer: {herdr_empty: [">"]}
+attention:
+  needs_input: ["DIALOG?"]
+`
+
+// failed is a host call to cmd, its first two words, that exited with status after writing
+// stderr.
+func failed(cmd string, status int, stderr string) error {
+	return &callError{strings.Fields(cmd), fmt.Errorf("exit status %d", status), stderr}
 }
 
 func TestAliveAndKill(t *testing.T) {
@@ -194,7 +237,7 @@ func TestAliveAndKill(t *testing.T) {
 	}
 	rows := []struct {
 		name    string
-		tag     string
+		tag     Addr
 		panePID int
 		listErr error
 		probe   func(int) (proc.Ident, error)
@@ -205,20 +248,20 @@ func TestAliveAndKill(t *testing.T) {
 		replaced string
 		execd    bool
 	}{
-		{"matching ident kills", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), proc.Alive, "", "", false},
-		{"interpreter-run program matches", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), proc.Alive, "", "", false},
-		{"start time mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, "process identity does not match the recorded seat; not signalled", "", false},
-		{"program mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
-		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
-		{"another program in another pane never signals", seatTag, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
-		{"pane pid differs never signals", seatTag, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, ErrMismatch.Error(), "", false},
-		{"process gone never signals", seatTag, 4242, nil, is(proc.Ident{}, proc.ErrNoProcess), proc.Dead, ErrMismatch.Error(), "", false},
-		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Dead, "", "", false},
-		{"process table error reads unknown", seatTag, 4242, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Unknown, "cannot read the seat process", "", false},
-		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, "Permission denied", "", false},
-		{"pane gone reads dead", "t1/gone", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, "-", "", false},
-		{"empty tag matches no untagged pane", "", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
-		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
+		{"matching ident kills", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), proc.Alive, "", "", false},
+		{"interpreter-run program matches", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), proc.Alive, "", "", false},
+		{"start time mismatch never signals", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, "process identity does not match the recorded seat; not signalled", "", false},
+		{"program mismatch never signals", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
+		{"a script an interpreter runs is the program", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
+		{"another program in another pane never signals", seatAt, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
+		{"pane pid differs never signals", seatAt, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, ErrMismatch.Error(), "", false},
+		{"process gone never signals", seatAt, 4242, nil, is(proc.Ident{}, proc.ErrNoProcess), proc.Dead, ErrMismatch.Error(), "", false},
+		{"dead kept pane reads dead and closes without a probe", seatAt, -1, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Dead, "", "", false},
+		{"process table error reads unknown", seatAt, 4242, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Unknown, "cannot read the seat process", "", false},
+		{"host error reads unknown", seatAt, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, "Permission denied", "", false},
+		{"pane gone reads dead", SeatAddr("t1/gone"), 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, "-", "", false},
+		{"empty tag matches no untagged pane", SeatAddr(""), 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
+		{"empty lead tag matches no untagged pane", LeadAddr(""), 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
 	}
 	for _, kind := range []string{"tmux", "herdr", "rex"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"},
@@ -274,8 +317,8 @@ func TestAliveAndKill(t *testing.T) {
 // Host answers that are not a plain listing: which read as gone (Alive dead, PanePID ErrGone,
 // Kill a no-op), which as unknown (each an error).
 func TestHostStates(t *testing.T) {
-	tmuxErr := func(msg string) func([]string) (string, error) {
-		return func([]string) (string, error) { return "", errors.New(msg) }
+	tmuxErr := func(err error) func([]string) (string, error) {
+		return func([]string) (string, error) { return "", err }
 	}
 	// The Human's own workspace holds a pane carrying the seat's label; it must never match.
 	herdrNoWS := func(a []string) (string, error) {
@@ -307,7 +350,7 @@ func TestHostStates(t *testing.T) {
 			if a[1] == "workspace" {
 				return `{"result":{"workspaces":[{"workspace_id":"w9","label":"munsu"}]}}`, nil
 			}
-			return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + code + `","message":"workspace w9 not found"},"id":"cli:pane:list"}`)
+			return "", failed("herdr pane", 1, `{"error":{"code":"`+code+`","message":"workspace w9 not found"},"id":"cli:pane:list"}`)
 		}
 	}
 	// herdrInfoErr fails the seat pane's process-info with herdr's error code, as when the pane
@@ -320,7 +363,7 @@ func TestHostStates(t *testing.T) {
 			case "pane list":
 				return `{"result":{"panes":[{"pane_id":"w9:p2","workspace_id":"w9","label":"` + seatTag + `"}]}}`, nil
 			}
-			return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + code + `","message":"pane not found"},"id":"cli:pane:process_info"}`)
+			return "", failed("herdr pane", 1, `{"error":{"code":"`+code+`","message":"pane not found"},"id":"cli:pane:process_info"}`)
 		}
 	}
 	// rexAnswer answers the block list, then the process read of the seat block b2 listed there.
@@ -345,32 +388,34 @@ func TestHostStates(t *testing.T) {
 		}
 	}
 	rexGone := func(kind, id string) error {
-		return errors.New(`rex -S: exit status 3: Error: ` + kind + ` target "` + id + `" not found`)
+		return failed("rex -S", 3, `Error: `+kind+` target "`+id+`" not found`)
 	}
 	live := proc.Ident{PID: 1, Start: start, Program: "claude"}
 	rows := []struct {
-		name, kind, tag string
-		reply           func([]string) (string, error)
-		want            proc.State
+		name, kind string
+		tag        Addr
+		reply      func([]string) (string, error)
+		want       proc.State
 	}{
-		{"tmux no server reads dead", "tmux", seatTag, tmuxErr("no server running on " + seatSock), proc.Dead},
-		{"tmux missing socket reads dead", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (No such file or directory)"), proc.Dead},
-		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (Permission denied)"), proc.Unknown},
-		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 0 1 \n"), proc.Unknown},
-		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 0 1 ab12\n"), proc.Unknown},
-		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, proc.Dead},
-		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, proc.Unknown},
-		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, proc.Dead},
-		{"herdr workspace gone since workspace list reads dead", "herdr", seatTag, herdrListErr("workspace_not_found"), proc.Dead},
-		{"herdr pane list failing with another code reads unknown", "herdr", seatTag, herdrListErr("pane_not_found"), proc.Unknown},
-		{"herdr pane closed since pane list reads dead", "herdr", seatTag, herdrInfoErr("pane_not_found"), proc.Dead},
-		{"herdr process-info failing with another code reads unknown", "herdr", seatTag, herdrInfoErr("workspace_not_found"), proc.Unknown},
-		{"rex seat in an unrecorded munsu-labelled session reads dead", "rex", seatTag, rexAnswer(nil, nil), proc.Dead},
-		{"rex session gone reads dead", "rex", seatTag, rexAnswer(rexGone("session", "s9"), nil), proc.Dead},
-		{"rex block list failing otherwise reads unknown", "rex", seatTag, rexAnswer(errors.New("rex -S: exit status 1: Error: dial unix /h/rex.sock: connect: connection refused"), nil), proc.Unknown},
-		{"rex block closed since the block list reads dead", "rex", seatTag, rexAnswer(nil, rexGone("block", "b2")), proc.Dead},
-		{"rex process read failing otherwise reads unknown", "rex", seatTag, rexAnswer(nil, errors.New("rex -S: exit status 1: Error: internal: busy")), proc.Unknown},
-		{"rex dead block beside one whose process read fails reads unknown", "rex", seatTag, rexBeside(errors.New("rex -S: exit status 1: Error: internal: busy")), proc.Unknown},
+		{"tmux no server reads dead", "tmux", seatAt, tmuxErr(failed("tmux -S", 1, "no server running on "+seatSock)), proc.Dead},
+		{"tmux missing socket reads dead", "tmux", seatAt, tmuxErr(failed("tmux -S", 1, "error connecting to "+seatSock+" (No such file or directory)")), proc.Dead},
+		{"tmux socket permission denied reads unknown", "tmux", seatAt, tmuxErr(failed("tmux -S", 1, "error connecting to "+seatSock+" (Permission denied)")), proc.Unknown},
+		{"tmux list-panes timeout under a home path holding No such file or directory reads unknown", "tmux", seatAt, tmuxErr(errors.New("tmux -S /h/No such file or directory/.munsu/tmux.sock list-panes did not answer within 10s")), proc.Unknown},
+		{"tmux lead tag without value reads unknown", "tmux", LeadAddr(":/tmp/tmux-501/default"), tmuxList("%0 0 1 \n"), proc.Unknown},
+		{"tmux lead tag without socket reads unknown", "tmux", LeadAddr("ab12:"), tmuxList("%0 0 1 ab12\n"), proc.Unknown},
+		{"herdr without the recorded workspace reads dead", "herdr", seatAt, herdrNoWS, proc.Dead},
+		{"herdr pane without a process reads unknown", "herdr", seatAt, herdrNullPID, proc.Unknown},
+		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatAt, herdrNullPID, proc.Dead},
+		{"herdr workspace gone since workspace list reads dead", "herdr", seatAt, herdrListErr("workspace_not_found"), proc.Dead},
+		{"herdr pane list failing with another code reads unknown", "herdr", seatAt, herdrListErr("pane_not_found"), proc.Unknown},
+		{"herdr pane closed since pane list reads dead", "herdr", seatAt, herdrInfoErr("pane_not_found"), proc.Dead},
+		{"herdr process-info failing with another code reads unknown", "herdr", seatAt, herdrInfoErr("workspace_not_found"), proc.Unknown},
+		{"rex seat in an unrecorded munsu-labelled session reads dead", "rex", seatAt, rexAnswer(nil, nil), proc.Dead},
+		{"rex session gone reads dead", "rex", seatAt, rexAnswer(rexGone("session", "s9"), nil), proc.Dead},
+		{"rex block list failing otherwise reads unknown", "rex", seatAt, rexAnswer(failed("rex -S", 1, "Error: dial unix /h/rex.sock: connect: connection refused"), nil), proc.Unknown},
+		{"rex block closed since the block list reads dead", "rex", seatAt, rexAnswer(nil, rexGone("block", "b2")), proc.Dead},
+		{"rex process read failing otherwise reads unknown", "rex", seatAt, rexAnswer(nil, failed("rex -S", 1, "Error: internal: busy")), proc.Unknown},
+		{"rex dead block beside one whose process read fails reads unknown", "rex", seatAt, rexBeside(failed("rex -S", 1, "Error: internal: busy")), proc.Unknown},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
@@ -379,7 +424,7 @@ func TestHostStates(t *testing.T) {
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
 		}
-		h := map[string]Host{"tmux": &tmux{d, "", seatSock}, "herdr": &herdr{d, herdrRec}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
+		h := map[string]Host{"tmux": &tmux{d, "", seatSock}, "herdr": &herdr{d, herdrRec, ""}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
@@ -488,7 +533,7 @@ func TestCommands(t *testing.T) {
 	readLong := func(at string, short bool, refusal string) func(Host) error {
 		return func(h Host) error {
 			serve(h, long(at, "\r\n", rexScreen), short)
-			s, err := h.Read(seatTag, seat, 3)
+			s, err := h.Read(seatAt, seat, 3)
 			if refusal != "" {
 				if err == nil || !strings.Contains(err.Error(), refusal) {
 					return fmt.Errorf("Read = %q, %v; want %q", s.Lines, err, refusal)
@@ -503,7 +548,7 @@ func TestCommands(t *testing.T) {
 	}
 	attachCmd := func(want string) func(Host) error {
 		return func(h Host) error {
-			if got, err := h.AttachCmd(seatTag, seat); err != nil || got != want {
+			if got, err := h.AttachCmd(seatAt, seat); err != nil || got != want {
 				return fmt.Errorf("AttachCmd = %q, %v; want %q", got, err, want)
 			}
 			return nil
@@ -527,11 +572,11 @@ func TestCommands(t *testing.T) {
 				}
 				return out, err
 			}
-			if err := h.Ring(seatTag, seat); err != nil {
+			if err := h.Ring(seatAt, seat); err != nil {
 				return err
 			}
 			keys = fmt.Sprintf("0 %d %%7\n", now-2)
-			if err := h.Ring(seatTag, seat); !errors.Is(err, ErrHeld) {
+			if err := h.Ring(seatAt, seat); !errors.Is(err, ErrHeld) {
 				return fmt.Errorf("Ring after a key 2s ago = %v, want ErrHeld", err)
 			}
 			return nil
@@ -554,15 +599,15 @@ func TestCommands(t *testing.T) {
 				return out, err
 			}
 			for range 2 {
-				if err := h.Ring(seatTag, seat); !errors.Is(err, proc.ErrNoProcess) {
+				if err := h.Ring(seatAt, seat); !errors.Is(err, proc.ErrNoProcess) {
 					return fmt.Errorf("Ring into a dead pane = %v, want ErrNoProcess", err)
 				}
 			}
 			return nil
 		}, [][]string{resolveT, resolveT, tm(clients...), tm(ring(Doorbell)...)}},
-		{"herdr", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveH,
+		{"herdr", func(h Host) error { return h.Ring(seatAt, seat) }, append(resolveH,
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
-		{"rex", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveR,
+		{"rex", func(h Host) error { return h.Ring(seatAt, seat) }, append(resolveR,
 			rexCall("b2", "write", `{"data":": munsu message waiting, run munsu inbox"}`), rexArgs("send-key", "-s", "s9", "-b", "b2", "enter"))},
 		// A husk whose process herdr cannot read hides no seat pane after it.
 		{"herdr", func(h Host) error {
@@ -571,21 +616,21 @@ func TestCommands(t *testing.T) {
 			hd.run = func(tty bool, a ...string) ([]byte, error) {
 				out, err := run(tty, a...)
 				if len(a) > 4 && a[2] == "process-info" && a[4] == "w9:p5" {
-					return nil, errors.New(`herdr pane: exit status 1: {"error":{"code":"internal","message":"busy"}}`)
+					return nil, failed("herdr pane", 1, `{"error":{"code":"internal","message":"busy"}}`)
 				}
 				return out, err
 			}
-			return h.Ring(seatTag, seat)
+			return h.Ring(seatAt, seat)
 		}, append(resolveH, []string{"herdr", "pane", "run", "w9:p2", Doorbell})},
-		{"tmux", func(h Host) error { _, err := h.Read(seatTag, seat, 3); return err }, [][]string{resolveT,
+		{"tmux", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, [][]string{resolveT,
 			tm("display-message", "-p", "-t", "%7", "#{pane_height}", ";", "capture-pane", "-p", "-t", "%7", "-S", "-3")}},
-		{"tmux", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); return err }, [][]string{resolveT,
+		{"tmux", func(h Host) error { _, err := h.Can().ReadJoined(seatAt, seat, 3); return err }, [][]string{resolveT,
 			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
-		{"herdr", func(h Host) error { _, err := h.Read(seatTag, seat, 3); return err }, append(resolveH,
+		{"herdr", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "visible"})},
-		{"rex", func(h Host) error { _, err := h.Read(seatTag, seat, 3); return err }, append(resolveR,
+		{"rex", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, append(resolveR,
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`), blob(1, 0), rexCall("b2", "size"))},
-		{"rex", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); return err }, append(resolveR,
+		{"rex", func(h Host) error { _, err := h.Can().ReadJoined(seatAt, seat, 3); return err }, append(resolveR,
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`), blob(2, 0))},
 		// Output over one reply is read from its last reply's worth, in two parts, without the
 		// line the cut split. The cut moves on to a character boundary: past the 2 stray bytes of
@@ -594,7 +639,7 @@ func TestCommands(t *testing.T) {
 		{"rex", readLong("😀�", false, ""), slices.Concat(resolveR, vtProbe, tailed(6, 2), [][]string{rexCall("b2", "size")})},
 		{"rex", func(h Host) error {
 			serve(h, long("y�", "\n", rexOutput[2]), false)
-			if l, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); err != nil || !slices.Equal(l, []string{"scrolled", "a", "b", "c", "d"}) {
+			if l, err := h.Can().ReadJoined(seatAt, seat, 3); err != nil || !slices.Equal(l, []string{"scrolled", "a", "b", "c", "d"}) {
 				return fmt.Errorf("ReadJoined = %q, %v; want the tail without its cut line", l, err)
 			}
 			return nil
@@ -603,70 +648,82 @@ func TestCommands(t *testing.T) {
 		// total, fails the read.
 		{"rex", readLong("y���", false, "no character starts within 8 bytes"), slices.Concat(resolveR, vtProbe, tailed(8, 0))},
 		{"rex", readLong("─", true, "not its 1000000"), slices.Concat(resolveR, vtProbe, tailed(2, 1))},
-		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,
+		{"tmux", func(h Host) error { return h.Notify(seatAt, "50# done") }, [][]string{resolveT,
 			tm("display-message", "-t", "%7", "50## done")}},
-		{"herdr", func(h Host) error { return h.Notify("lead:w9:p2", "50# done") }, [][]string{{"herdr", "pane", "list"},
+		{"herdr", func(h Host) error { return h.Notify(LeadAddr("w9:p2"), "50# done") }, [][]string{{"herdr", "pane", "list"},
 			{"herdr", "notification", "show", "munsu", "--body", "50# done"}}},
 		// A rex lead's Notify is a desktop notification: nothing is written or keyed to its block.
-		{"rex", func(h Host) error { return h.Notify("lead:b7", "50# done") }, [][]string{rexArgs("block", "inspect", "b7", "--json"), notice}},
-		{"tmux", func(h Host) error { return h.Attach(seatTag, seat) }, [][]string{resolveT,
+		{"rex", func(h Host) error { return h.Notify(LeadAddr("b7"), "50# done") }, [][]string{rexArgs("block", "inspect", "b7", "--json"), notice}},
+		{"tmux", func(h Host) error { return h.Attach(seatAt, seat) }, [][]string{resolveT,
 			tm("select-window", "-t", "%7"), tm("attach-session", "-t", "%7")}},
-		{"herdr", func(h Host) error { return h.Attach(seatTag, seat) }, append(resolveH,
+		{"herdr", func(h Host) error { return h.Attach(seatAt, seat) }, append(resolveH,
 			[]string{"herdr", "tab", "focus", "w9:t3"})},
-		{"rex", func(h Host) error { return h.Attach(seatTag, seat) }, append(resolveR,
+		{"rex", func(h Host) error { return h.Attach(seatAt, seat) }, append(resolveR,
 			rexArgs("focus", "-s", "s9", "b2"), rexArgs("do", "session.select", "session_id=s9", "window_id=w2"))},
 		{"rex", attachCmd("rex -S unix:///h/rex.sock --autostart=false focus -s s9 b2 && rex -S unix:///h/rex.sock --autostart=false do session.select session_id=s9 window_id=w2"), resolveR},
 		{"tmux", attachCmd("tmux -S '/h/my home,1/.munsu/tmux.sock' select-window -t %7 && tmux -S '/h/my home,1/.munsu/tmux.sock' attach-session -t %7"), [][]string{resolveT}},
 		{"herdr", attachCmd("herdr tab focus w9:t3"), resolveH},
 		{"herdr", func(h Host) error {
-			if got, err := h.(HuskLister).Husks(seatTag, seat); err != nil || !slices.Equal(got, []string{"herdr tab focus w9:t5"}) {
+			if got, err := h.Can().Husks(seatAt, seat); err != nil || !slices.Equal(got, []string{"herdr tab focus w9:t5"}) {
 				return fmt.Errorf("Husks = %q, %v; want only the husk w9:p5's tab", got, err)
 			}
 			return nil
 		}, resolveH},
-		{"tmux", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, [][]string{resolveT}},
-		{"herdr", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveH},
-		{"rex", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveR},
-		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, proc.Ident{}) }, [][]string{
+		{"tmux", func(h Host) error { _, err := h.PanePID(seatAt, seat); return err }, [][]string{resolveT}},
+		{"herdr", func(h Host) error { _, err := h.PanePID(seatAt, seat); return err }, resolveH},
+		{"rex", func(h Host) error { _, err := h.PanePID(seatAt, seat); return err }, resolveR},
+		{"tmux", func(h Host) error { return h.Ring(LeadAddr("ab12:"+sock), proc.Ident{}) }, [][]string{
 			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
 			append([]string{"tmux", "-S", sock}, clients...), append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
-		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", proc.Ident{}) }, [][]string{
+		{"herdr", func(h Host) error { return h.Ring(LeadAddr("w9:p2"), proc.Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
-		// it; any other agent state holds before the screen read, and herdr's agent_blocked on the
-		// send types nothing.
+		// it once that agent's adapter proves its composer empty; any other agent state holds
+		// before the screen read, and herdr's agent_blocked on the send types nothing. A timeout
+		// whose own text holds herdr's code is no answer of herdr's.
 		{"herdr", func(h Host) error {
-			lr := h.(LeadRinger)
+			lr := h.Can()
 			for _, r := range [][2]string{{"w9:p1", "herdr reads its agent working"}, {"w9:p4", "herdr reads its agent blocked"},
 				{"w9:p0", "herdr recognizes no agent in it"}, {"w9:p6", "herdr recognizes no agent in it"}} {
-				if l, err := lr.LeadRead("lead:" + r[0]); err != nil || l.Held != r[1] {
+				if l, err := lr.LeadRead(LeadAddr(r[0])); err != nil || l.Held != r[1] {
 					return fmt.Errorf("LeadRead %s = %+v, %v; want held %q", r[0], l, err, r[1])
 				}
 			}
-			if l, err := lr.LeadRead("lead:w9:p9"); err == nil || !answered(err, "pane_not_found") {
+			if l, err := lr.LeadRead(LeadAddr("w9:p9")); err == nil || !answered(err, "pane_not_found") {
 				return fmt.Errorf("LeadRead of a gone pane = %+v, %v; want herdr's error", l, err)
 			}
-			idle, err := lr.LeadRead("lead:w9:p2")
-			done, derr := lr.LeadRead("lead:w9:p3")
-			for _, l := range []Lead{idle, done} {
-				if err != nil || derr != nil || l.Held != "" || l.Agent != "claude" || !slices.Equal(l.Lines, []string{"a", "b", "c", "d"}) {
-					return fmt.Errorf("LeadRead idle = %+v, %v; done = %+v, %v; want both an unheld claude and the visible lines", idle, err, done, derr)
+			if l, err := lr.LeadRead(LeadAddr(hungLead)); err == nil || !strings.Contains(err.Error(), "did not answer") {
+				return fmt.Errorf("LeadRead of a lead whose agent get timed out = %+v, %v; want the timeout", l, err)
+			}
+			idle, err := lr.LeadRead(LeadAddr("w9:p2"))
+			done, derr := lr.LeadRead(LeadAddr("w9:p3"))
+			for _, l := range []LeadScreen{idle, done} {
+				if err != nil || derr != nil || l.Held != "" || !slices.Equal(l.Lines, []string{"ok", ">"}) {
+					return fmt.Errorf("LeadRead idle = %+v, %v; done = %+v, %v; want both unheld with the visible lines", idle, err, done, derr)
 				}
 			}
-			if l, err := lr.LeadRead("lead:w9:p5"); err != nil || l.Held != "a viewer has scrolled it" {
+			// A draft, an agent with no adapter, and an adapter without herdr_empty prove nothing.
+			for _, r := range [][2]string{{"w9:p10", "its composer is not proven empty"}, {"w9:p7", "no adapter of its agent nosuch"},
+				{"w9:p8", "its composer is not proven empty"}} {
+				if l, err := lr.LeadRead(LeadAddr(r[0])); err != nil || l.Held != r[1] {
+					return fmt.Errorf("LeadRead %s = %+v, %v; want held %q", r[0], l, err, r[1])
+				}
+			}
+			if l, err := lr.LeadRead(LeadAddr("w9:p5")); err != nil || l.Held != "a viewer has scrolled it" {
 				return fmt.Errorf("LeadRead of a pane scrolled up = %+v, %v; want it held", l, err)
 			}
-			if err := lr.LeadRing("lead:w9:p2", idle); err != nil {
+			if err := lr.LeadRing(LeadAddr("w9:p2"), idle); err != nil {
 				return err
 			}
-			if err := lr.LeadRing("lead:w9:p3", done); !errors.Is(err, ErrHeld) {
+			if err := lr.LeadRing(LeadAddr("w9:p3"), done); !errors.Is(err, ErrHeld) {
 				return fmt.Errorf("LeadRing on agent_blocked = %v, want ErrHeld", err)
 			}
-			if err := lr.LeadRing("lead:w9:p3", idle); !errors.Is(err, ErrHeld) {
+			if err := lr.LeadRing(LeadAddr("w9:p3"), idle); !errors.Is(err, ErrHeld) {
 				return fmt.Errorf("LeadRing of another pane's read = %v, want ErrHeld", err)
 			}
 			return nil
-		}, slices.Concat(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9"), leadReadH("w9:p2"), leadReadH("w9:p3"), leadReadH("w9:p5"),
+		}, slices.Concat(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9", hungLead), leadReadH("w9:p2"), leadReadH("w9:p3"),
+			leadReadH("w9:p10"), leadReadH("w9:p7"), leadReadH("w9:p8"), leadReadH("w9:p5"),
 			[][]string{{"herdr", "agent", "prompt", "w9:p2", Doorbell}, {"herdr", "agent", "prompt", "w9:p3", Doorbell}})},
 		// A viewer scrolls during the read, so only the second offset moves; then one scrolled before
 		// it returns to the bottom, so only the first does; then herdr answers with no offset.
@@ -685,27 +742,29 @@ func TestCommands(t *testing.T) {
 				return out, err
 			}
 			for _, when := range []string{"during", "before"} {
-				if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err != nil || l.Held != "a viewer has scrolled it" {
+				if l, err := h.Can().LeadRead(LeadAddr("w9:p2")); err != nil || l.Held != "a viewer has scrolled it" {
 					return fmt.Errorf("LeadRead of a pane scrolled %s the read = %+v, %v; want it held", when, l, err)
 				}
 			}
-			if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err == nil || !strings.Contains(err.Error(), "no scroll offset") {
+			if l, err := h.Can().LeadRead(LeadAddr("w9:p2")); err == nil || !strings.Contains(err.Error(), "no scroll offset") {
 				return fmt.Errorf("LeadRead with no scroll offset = %+v, %v; want an error", l, err)
 			}
 			return nil
 		}, slices.Concat(leadReadH("w9:p2"), leadReadH("w9:p2"), leadReadH("w9:p2")[:2])},
-		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "needs you: trust_gate", "40%") }, append(resolveH,
+		{"herdr", func(h Host) error { return h.Can().Report(seatAt, seat, "needs you: trust_gate", "40%") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
-		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "", "") }, append(resolveH,
+		{"herdr", func(h Host) error { return h.Can().Report(seatAt, seat, "", "") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--clear-token", "summary", "--clear-token", "progress"})},
-		{"herdr", func(h Host) error { return h.ReportNeeds("2 need you") }, [][]string{{"herdr", "workspace", "list"},
+		{"herdr", func(h Host) error { return h.Can().ReportNeeds("2 need you") }, [][]string{{"herdr", "workspace", "list"},
 			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--token", "summary=2 need you"}}},
-		{"herdr", func(h Host) error { return h.ReportNeeds("") }, [][]string{{"herdr", "workspace", "list"},
+		{"herdr", func(h Host) error { return h.Can().ReportNeeds("") }, [][]string{{"herdr", "workspace", "list"},
 			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--clear-token", "summary"}}},
 	}
-	for _, kind := range []string{"tmux", "rex"} {
-		if h, _ := fakeHost(t, kind, 4242, nil, nil, nil); func() bool { _, ok := h.(LeadRinger); return ok }() {
-			t.Errorf("%s is a LeadRinger; a %[1]s lead gets Notify alone", kind)
+	// Only herdr rings a lead; RingsLead, which needs no open host, says what each host's Can does.
+	for _, kind := range Hosts {
+		h, _ := fakeHost(t, kind, 4242, nil, nil, nil)
+		if c := h.Can(); (c.LeadRead != nil) != (kind == Herdr) || (c.LeadRing != nil) != (kind == Herdr) || RingsLead(kind) != (kind == Herdr) {
+			t.Errorf("%s: LeadRead %v, RingsLead %v; a lead is rung only on herdr, and gets Notify alone elsewhere", kind, c.LeadRead != nil, RingsLead(kind))
 		}
 	}
 	for i, r := range rows {
@@ -745,9 +804,13 @@ func TestSidebarOnlyHerdr(t *testing.T) {
 		if hd, ok := h.(*herdr); ok {
 			os.WriteFile(hd.record.path, []byte(r.record), 0o600)
 		}
-		err := h.ReportNeeds("1 need you")
-		if r.kind != "herdr" {
-			err = errors.Join(err, h.Report(seatTag, proc.Ident{}, "x", "1%"))
+		c := h.Can()
+		if (c.Report != nil || c.ReportNeeds != nil) != (r.kind == "herdr") {
+			t.Fatalf("%s: a sidebar %v", r.name, c.Report != nil)
+		}
+		var err error
+		if r.kind == "herdr" {
+			err = c.ReportNeeds("1 need you")
 		}
 		n := 0
 		for _, c := range f.calls {
@@ -766,7 +829,7 @@ func TestRead(t *testing.T) {
 		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
 		// herdr reads only its viewport.
 		want := map[string][]string{"tmux": {"scrolled", "a", "b", "c", "d"}, "herdr": {"a", "b", "c", "d"}, "rex": {"scrolled", "a", "b", "c", "d"}}[kind]
-		got, err := h.Read(seatTag, proc.Ident{PID: 1}, 3)
+		got, err := h.Read(seatAt, proc.Ident{PID: 1}, 3)
 		if err != nil || !reflect.DeepEqual(got.Lines, want) || !reflect.DeepEqual(got.Shown(), []string{"a", "b", "c", "d"}) {
 			t.Errorf("%s Read = %q shown %q, %v; want %q without the blank tail, shown without scrollback", kind, got.Lines, got.Shown(), err, want)
 		}
@@ -774,7 +837,7 @@ func TestRead(t *testing.T) {
 	// -J keeps trailing spaces, which ReadJoined trims.
 	for _, kind := range []string{"tmux", "rex"} {
 		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
-		if got, err := h.(JoinedReader).ReadJoined(seatTag, proc.Ident{PID: 1}, 3); err != nil || !reflect.DeepEqual(got, []string{"scrolled", "a", "b", "c", "d"}) {
+		if got, err := h.Can().ReadJoined(seatAt, proc.Ident{PID: 1}, 3); err != nil || !reflect.DeepEqual(got, []string{"scrolled", "a", "b", "c", "d"}) {
 			t.Errorf("%s ReadJoined = %q, %v; want the lines without trailing spaces", kind, got, err)
 		}
 	}
@@ -831,7 +894,7 @@ func TestSpawn(t *testing.T) {
 			}
 			return "%5 88\n", nil
 		}
-		pid, err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux", seatSock}).Spawn(seatTag, "/w", "/h/it's #1/transcript", argv)
+		pid, err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux", seatSock}).Spawn(seatAt, "/w", "/h/it's #1/transcript", argv)
 		if r.err == "" && (err != nil || pid != 88) || r.err != "" && (err == nil || !strings.Contains(err.Error(), r.err)) {
 			t.Fatalf("tmux %s: pid %d, %v", r.name, pid, err)
 		}
@@ -944,13 +1007,13 @@ func TestPaneRecordOwner(t *testing.T) {
 					return `{"result":{"process_info":{"shell_pid":88}}}`, nil
 				case "tab create":
 					if r.code != "" {
-						return "", errors.New(`herdr tab: exit status 1: {"error":{"code":"` + r.code + `","message":"workspace w9 not found"},"id":"cli:tab:create"}`)
+						return "", failed("herdr tab", 1, `{"error":{"code":"`+r.code+`","message":"workspace w9 not found"},"id":"cli:tab:create"}`)
 					}
 					return `{"result":{"root_pane":{"pane_id":"w9:p4","workspace_id":"w9","tab_id":"w9:t4"}}}`, nil
 				}
 				return `{}`, nil
 			}
-			gone := errors.New(`rex -S: exit status 3: Error: session target "s7" not found`)
+			gone := failed("rex -S", 3, `Error: session target "s7" not found`)
 			rexReply := func(a []string) (string, error) {
 				switch strings.Join(a[4:6], " ") {
 				case "block ls":
@@ -975,7 +1038,7 @@ func TestPaneRecordOwner(t *testing.T) {
 					return `{"session_id":"s5","initial_windows":[{"window_id":"w1","block_ids":["b1"]}]}`, nil
 				case "block rename":
 					if r.code == "rename" {
-						return "", errors.New("rex -S: exit status 1: Error: rename refused")
+						return "", failed("rex -S", 1, "Error: rename refused")
 					}
 				}
 				return `{}`, nil
@@ -987,9 +1050,9 @@ func TestPaneRecordOwner(t *testing.T) {
 				rec, argv, server = rexRecord(path), []string{"munsu", "exec-seat", "t1", "soldier-1"}, rexSrv
 				h = &rex{deps{run: f.run}, rec, rexSrv}
 			} else {
-				h = &herdr{deps{run: f.run, env: func(string) string { return "" }}, rec}
+				h = &herdr{deps{run: f.run, env: func(string) string { return "" }}, rec, ""}
 			}
-			pid, err := h.Spawn(seatTag, "/w", "/h/transcript", argv)
+			pid, err := h.Spawn(seatAt, "/w", "/h/transcript", argv)
 			if r.refusal == "permission denied" {
 				undo := map[string][][]string{"herdr": {create[0], {"herdr", "workspace", "close", "w5"}}, "rex": {session[0], rexArgs("kill", "s5")}}[r.kind]
 				if err == nil || !strings.Contains(err.Error(), r.refusal) || !reflect.DeepEqual(f.calls, undo) {
@@ -1036,8 +1099,8 @@ func TestAdopt(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, gotSock, _ := strings.Cut(strings.TrimPrefix(tag, leadPrefix), ":")
-		if gotSock != sock || (existing != "" && v != existing) || (existing == "" && len(v) != 8) {
+		v, gotSock, _ := strings.Cut(tag.id, ":")
+		if !tag.lead || gotSock != sock || (existing != "" && v != existing) || (existing == "" && len(v) != 8) {
 			t.Errorf("existing %q: tag %q", existing, tag)
 		}
 		if set := f.last(); (existing == "") != (set[3] == "set-option") || (existing == "" && !reflect.DeepEqual(set,
@@ -1046,20 +1109,39 @@ func TestAdopt(t *testing.T) {
 		}
 	}
 	h := &herdr{deps: deps{env: func(k string) string { return map[string]string{"HERDR_PANE_ID": "w1:p4"}[k] }}}
-	if tag, err := h.Adopt(); tag != "lead:w1:p4" || err != nil {
+	tag, err := h.Adopt()
+	if tag != LeadAddr("w1:p4") || err != nil {
 		t.Errorf("herdr Adopt = %q, %v", tag, err)
+	}
+	// task.yaml records an address as its text, a lead's as "lead:<id>", and reads it back; an
+	// empty one is left out.
+	type rec struct {
+		Lead Addr `yaml:"lead,omitempty"`
+	}
+	for _, r := range []struct {
+		at   Addr
+		yaml string
+	}{{tag, "lead: lead:w1:p4\n"}, {LeadAddr("ab12:/tmp/tmux-501/default"), "lead: lead:ab12:/tmp/tmux-501/default\n"}, {seatAt, "lead: t1/soldier-1\n"}, {Addr{}, "{}\n"}} {
+		var back rec
+		data, err := yaml.Marshal(rec{r.at})
+		if err == nil {
+			err = yaml.Unmarshal(data, &back)
+		}
+		if err != nil || string(data) != r.yaml || back.Lead != r.at {
+			t.Errorf("%v: yaml %q, read back %v, %v; want %q", r.at, data, back.Lead, err, r.yaml)
+		}
 	}
 	// rex adopts the block REX_BLOCK names only once its server answers with that block's id: an
 	// id it does not know, or a short name it resolves to another id, leaves the lead inbox-only.
-	for blk, want := range map[string]string{"block:b4": "lead:block:b4", "block:gone": "", "b4": ""} {
+	for blk, want := range map[string]Addr{"block:b4": LeadAddr("block:b4"), "block:gone": {}, "b4": {}} {
 		f := &fake{reply: func(a []string) (string, error) {
 			if a[6] == "block:gone" {
-				return "", errors.New(`rex -S: exit status 3: Error: block target "block:gone" not found`)
+				return "", failed("rex -S", 3, `Error: block target "block:gone" not found`)
 			}
 			return `{"block":{"block_id":"block:` + strings.TrimPrefix(a[6], "block:") + `"}}`, nil
 		}}
 		tag, err := (&rex{deps: deps{run: f.run, env: func(string) string { return blk }}, server: rexSrv}).Adopt()
-		if tag != want || (want == "") != errors.Is(err, ErrNoPane) || !reflect.DeepEqual(f.calls, [][]string{rexArgs("block", "inspect", blk, "--json")}) {
+		if tag != want || want.IsZero() != errors.Is(err, ErrNoPane) || !reflect.DeepEqual(f.calls, [][]string{rexArgs("block", "inspect", blk, "--json")}) {
 			t.Errorf("rex Adopt with REX_BLOCK %q = %q, %v after %q; want %q", blk, tag, err, f.calls, want)
 		}
 	}
@@ -1142,9 +1224,10 @@ func TestDetect(t *testing.T) {
 // A host call that does not answer within callWait is a failed call naming the host, the
 // command and the bound, even when the hung host leaves a child holding its output.
 func TestCallWait(t *testing.T) {
-	for _, r := range []struct{ name, script, out, err string }{
-		{"hung host", "sleep 30", "", "herdr pane read p1 did not answer within 2s"},
-		{"host that answers", "echo screen", "screen\n", ""},
+	for _, r := range []struct{ name, script, out, err, stderr string }{
+		{"hung host", "echo boom >&2; sleep 30", "", "herdr pane read p1 did not answer within 2s", ""},
+		{"host that answers", "echo screen", "screen\n", "", ""},
+		{"host that fails", "echo out; echo ' boom ' >&2; exit 3", "out\n", "herdr pane: exit status 3: boom", "boom"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -1154,7 +1237,7 @@ func TestCallWait(t *testing.T) {
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 			start := time.Now()
 			out, err := execRun(2*time.Second)(false, "herdr", "pane", "read", "p1")
-			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || time.Since(start) > 10*time.Second {
+			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || stderr(err) != r.stderr || time.Since(start) > 10*time.Second {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}
 		})
@@ -1173,8 +1256,220 @@ func TestAttachNeedsTerminal(t *testing.T) {
 		{"herdr", &herdr{}, false},
 		{"rex", &rex{}, false},
 	} {
-		if _, got := tc.host.(TerminalAttacher); got != tc.want {
+		if got := tc.host.Can().Terminal; got != tc.want {
 			t.Errorf("%s: needs a terminal %v, want %v", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestLeadScreens: a composer proves empty only between its own lines, with no busy or attention
+// marker anywhere on the screen. Each built-in's composer and markers prove empty only the idle
+// screens of testdata/lead: captures of each harness's lead on tmux, with no SGR, as herdr reads
+// a screen drawn in the default style, and claude's on herdr, as herdr's visible read gave them.
+// Its markers read needs_input only on its dialogs there, and its quiet_ignore leaves out of the
+// silent hash only the lines that tick while a turn runs.
+func TestLeadScreens(t *testing.T) {
+	load := func(name string) *harness.Adapter {
+		a, err := harness.Load(name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	screen := func(marker string, above int, blanks int) []string {
+		var s []string
+		for range 20 {
+			s = append(s, "...")
+		}
+		s = append(s, marker)
+		for range above {
+			s = append(s, "...")
+		}
+		for range blanks {
+			s = append(s, "   ")
+		}
+		return s
+	}
+	box := func(mid ...string) []string {
+		return append(append([]string{"● ok", "", "──────────"}, mid...), "──────────", "  ⏵⏵ auto mode on")
+	}
+	tall := func(top string) []string {
+		return append(append([]string{top}, screen("...", 20, 0)...), box("❯")...)
+	}
+	a := load("claude")
+	for _, r := range []struct {
+		row    string
+		empty  []string
+		screen []string
+		want   bool
+	}{
+		{"an empty composer between borders", []string{"─", "❯", "─"}, box("❯"), true},
+		{"SGR kept, a reverse-video cursor cell", []string{"─", "❯", "─"}, box("\x1b[2m❯ \x1b[7m \x1b[0m"), true},
+		{"a blank composer line", []string{"─", "", "─"}, box(""), true},
+		{"a one-line draft", []string{"─", "❯", "─"}, box("❯ keep me"), false},
+		{"a wrapped draft", []string{"─", "❯", "─"}, box("❯ keep me and more", "  of it"), false},
+		{"ghost text, read with SGR", []string{"─", "❯", "─"}, box("❯ \x1b[2mTry \"fix lint\"\x1b[0m"), false},
+		{"a busy line high above", []string{"─", "❯", "─"}, tall("✻ Working… (esc to interrupt)"), false},
+		{"an attention marker high above", []string{"─", "❯", "─"}, tall("Yes, I trust this folder"), false},
+		{"a quiet line high above", []string{"─", "❯", "─"}, tall("● ok"), true},
+		{"a border line with text in it", []string{"─", "❯", "─"}, []string{"── title ──", "❯", "──────────"}, false},
+		{"the composer above the bottom 12", []string{"─", "❯", "─"}, append(box("❯"), screen("...", 12, 0)...), false},
+		{"no empty markers", nil, box("❯"), false},
+	} {
+		a.Composer = harness.Composer{Border: "─", HerdrEmpty: r.empty, Busy: []string{"esc to interrupt"}}
+		if got := emptyComposer(a, r.screen); got != r.want {
+			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
+		}
+	}
+	read := func(name string) []string {
+		b, err := os.ReadFile(filepath.Join("testdata", "lead", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	}
+	adapters := map[string]*harness.Adapter{}
+	for _, h := range []string{"claude", "pi", "omp", "codex"} {
+		adapters[h] = load(h)
+	}
+	ghost, running := read("claude-idle"), read("claude-busy-late")
+	running[13] = ghost[13]
+	boxed, emptied, picker := read("pi-fresh"), read("omp-multi"), append(read("omp-idle"), "  /model   Select model", "  /new     Start a new session")
+	asked := read("omp-idle")
+	asked[10], asked[11] = "  Always for this session", "  Allow once"
+	emptied[13] = "\x1b[38;2;244;76;43m╰─ \x1b[39m"
+	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
+	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
+	for _, r := range []struct {
+		row    string
+		screen []string
+		herdr  bool
+	}{
+		{"claude idle after a turn", read("claude-idle"), true},
+		{"claude idle, read again", read("claude-idle-2"), true},
+		{"claude fresh", read("claude-fresh"), true},
+		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), true},
+		{"claude ghost text after the prompt", ghost, false},
+		{"claude draft", read("claude-draft"), false},
+		{"claude wrapped draft", read("claude-wrap"), false},
+		{"claude multi-line draft", read("claude-multi"), false},
+		{"claude turn running, early", read("claude-busy-early"), false},
+		{"claude turn running, late", read("claude-busy-late"), false},
+		{"claude turn running, its prompt drawn as when idle", running, false},
+		{"claude permission dialog", read("claude-perm"), false},
+		{"claude elicitation form", read("claude-elicit-form"), false},
+		{"claude elicitation url", read("claude-elicit-url"), false},
+		{"claude gone, its shell", read("claude-shell"), false},
+		{"pi idle after a turn", read("pi-idle"), true},
+		{"pi idle, read again", read("pi-idle-2"), true},
+		{"pi fresh under an update box", read("pi-fresh"), true},
+		{"pi has no dialog: the gated command ran and pi is idle", read("pi-perm"), true},
+		{"pi draft", read("pi-draft"), false},
+		{"pi draft under an update box", boxed, false},
+		{"pi wrapped draft", read("pi-wrap"), false},
+		{"pi multi-line draft", read("pi-multi"), false},
+		{"pi turn running, early", read("pi-busy-early"), false},
+		{"pi turn running, late", read("pi-busy-late"), false},
+		{"pi gone, its last frame above the shell", read("pi-shell"), true},
+		{"omp idle after a turn", read("omp-idle"), true},
+		{"omp idle, read again", read("omp-idle-2"), true},
+		{"omp fresh under an update box", read("omp-fresh"), true},
+		{"omp draft", read("omp-draft"), false},
+		{"omp wrapped draft", read("omp-wrap"), false},
+		{"omp multi-line draft", read("omp-multi"), false},
+		{"omp multi-line draft, its first line emptied", emptied, false},
+		{"omp picker below an empty composer", picker, false},
+		{"omp turn running, early", read("omp-busy-early"), false},
+		{"omp turn running, late", read("omp-busy-late"), false},
+		{"omp approval dialog", read("omp-perm"), false},
+		{"omp approval dialog for a cfg:// change, always for this session", read("omp-cfg"), false},
+		{"omp approval dialog's last lines above an empty composer", asked, false},
+		{"omp gone, its last frame above the shell", read("omp-shell"), false},
+	} {
+		plain := make([]string, len(r.screen))
+		for i, l := range r.screen {
+			plain[i] = sgr.ReplaceAllString(l, "")
+		}
+		for h, a := range adapters {
+			own := strings.HasPrefix(r.row, h+" ")
+			if got := emptyComposer(a, plain); got != (own && r.herdr) {
+				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
+			}
+			if code, _ := a.Attention(plain, harness.Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || strings.HasPrefix(r.row, "omp approval dialog") || strings.HasPrefix(r.row, "claude elicitation"))) {
+				t.Errorf("%s: %s reads attention %q", r.row, h, code)
+			}
+		}
+	}
+	idle := read("claude-herdr-idle")
+	at := func(l string) []string { s := slices.Clone(idle); s[41] = l; return s }
+	above := func(l1, l2 string) []string { s := slices.Clone(idle); s[38], s[39] = l1, l2; return s }
+	for _, r := range []struct {
+		row    string
+		screen []string
+		want   bool
+	}{
+		{"claude idle after a turn", idle, true},
+		{"claude fresh, a placeholder dim after the prompt", read("claude-herdr-fresh"), false},
+		{"claude draft", at("❯\u00a0zqx draft 7731\r"), false},
+		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m\r"), false},
+		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m\r"), false},
+		{"claude resume dialog above an empty composer", above("    Start a new conversation\r", "  Enter to confirm · Esc to dismiss\r"), false},
+		{"claude resume dialog's lines out of order", above("  Enter to confirm · Esc to dismiss\r", "    Start a new conversation\r"), true},
+	} {
+		for h, a := range adapters {
+			if got := emptyComposer(a, r.screen); got != (h == "claude" && r.want) {
+				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
+			}
+		}
+	}
+	// quiet_ignore leaves out of the silent hash only the lines that tick while a turn runs. The
+	// claude-sleep and claude-list fixtures are frames 006, 052 and 061 of a live tmux capture of
+	// a 100s tool call and the list after it; tmux gives a fixture as a seat's tmux read gives it.
+	tmux := func(name string) []string {
+		s := read(name)
+		for i, l := range s {
+			s[i] = strings.TrimRight(sgr.ReplaceAllString(l, ""), " ")
+		}
+		return s
+	}
+	with := func(s []string, i int, l string) []string { s = slices.Clone(s); s[i] = l; return s }
+	// spaced is s as herdr's read gives it, each line's trailing spaces kept.
+	spaced := func(s []string) []string {
+		s = slices.Clone(s)
+		for i := range s {
+			s[i] += " "
+		}
+		return s
+	}
+	early, late, list := read("claude-sleep-early"), read("claude-sleep-late"), read("claude-list")
+	ended := with(with(with(late, 12, "⏺ Running the sleep script and waiting for it to finish"), 13, "  ⎿  $ sh /tmp/work.XXXXX/ga-sleep.sh"), 14, "")
+	omp, ompLate := tmux("omp-busy-early"), tmux("omp-busy-late")
+	for _, r := range []struct {
+		harness, row string
+		a, b         []string
+		same         bool
+	}{
+		{"claude", "a tool call 92s apart, only timers changed", early, late, true},
+		{"claude", "a tool call, its spinner drawn as * (claude's other frame table)", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
+		{"claude", "a tool call off macOS in reduced motion, its ⎿ with a no-break space",
+			with(with(with(early, 12, strings.Replace(early[12], "⏺", "●", 1)), 13, strings.Replace(early[13], "⎿  ", "⎿  ", 1)), 45, strings.Replace(early[45], "✻", "●", 1)),
+			with(late, 45, strings.Replace(late[45], "✽", "●", 1)), true},
+		{"claude", "a tool call, a line outside its timers changed", late, with(late, 10, "⏺ I'll run it now."), false},
+		{"claude", "a list streaming, a line in its middle changed", list, with(list, 24, "  40. Dams hold back lakes."), false},
+		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
+		{"claude", "a tool's header blinking with no timer, after the tool ends", ended, with(ended, 12, "  Running the sleep script and waiting for it to finish"), false},
+		{"pi", "a turn running, early and late: its spinner and tool timer changed", tmux("pi-busy-early"), tmux("pi-busy-late"), true},
+		{"pi", "a turn running, its lines as herdr gives them, trailing spaces kept", spaced(tmux("pi-busy-early")), spaced(tmux("pi-busy-late")), true},
+		{"omp", "a turn running, early with late's status line and tool footer", omp, with(with(omp, 11, ompLate[11]), 14, ompLate[14]), true},
+		{"omp", "a turn running, early and late: a task label showed", omp, ompLate, false},
+		{"codex", "claude's tool call, no quiet_ignore", early, late, false},
+	} {
+		a := adapters[r.harness]
+		if got := slices.Equal(a.Loud(r.a), a.Loud(r.b)); got != r.same {
+			t.Errorf("%s %s: the same to the silent hash %v, want %v", r.harness, r.row, got, r.same)
+		}
+	}
+	if got := adapters["codex"].Loud(early); !slices.Equal(got, early) {
+		t.Error("an adapter with no quiet_ignore left out lines")
 	}
 }

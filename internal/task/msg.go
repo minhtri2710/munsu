@@ -14,6 +14,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -95,9 +96,9 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	if steer && seat == "lead" && t.Parent == "" {
 		how := "is only notified on " + t.Host + ", never rung"
 		switch {
-		case t.Lead == "":
+		case t.Lead.IsZero():
 			how = "has no pane, so nothing rings or notifies it"
-		case t.Host == "herdr":
+		case pane.RingsLead(t.Host):
 			how = "pane is rung only at an idle, empty composer"
 		}
 		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead %s; send it with munsu send %s TEXT", how, to)
@@ -194,7 +195,7 @@ func (e Env) DeadNote(to string) string {
 	}
 	ident, ierr := t.ident(seat)
 	host, herr := e.Host(t.Host)
-	if ierr != nil || herr != nil || host.Alive(t.tag(seat), ident) != proc.Dead {
+	if ierr != nil || herr != nil || host.Alive(t.addr(seat), ident) != proc.Dead {
 		return ""
 	}
 	step, revives := e.DeadStep(t, seat)

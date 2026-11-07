@@ -27,11 +27,11 @@ type goneHost struct {
 	live map[string]bool
 }
 
-func (g goneHost) PanePID(tag string, id proc.Ident) (int, error) {
-	if !g.live[tag] {
+func (g goneHost) PanePID(a pane.Addr, id proc.Ident) (int, error) {
+	if !g.live[a.String()] {
 		return 0, pane.ErrGone
 	}
-	return g.fakeHost.PanePID(tag, id)
+	return g.fakeHost.PanePID(a, id)
 }
 
 // watching holds f's watch.lock until the test ends, as a running watcher does.

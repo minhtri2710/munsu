@@ -787,10 +787,12 @@ func (a *app) attachCmd() *cobra.Command {
 				return err
 			}
 			tag := id + "/" + seat
+			at := pane.SeatAddr(tag)
 			if seat == "lead" {
-				if tag = t.Lead; tag == "" {
+				if at = t.Lead; at.IsZero() {
 					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
 				}
+				tag = at.String()
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
@@ -802,8 +804,8 @@ func (a *app) attachCmd() *cobra.Command {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
 				}
 				// With no ident to prove one, each pane under the seat's label is named, never acted on.
-				if hl, ok := h.(pane.HuskLister); ok && noIdent {
-					husks, _ := hl.Husks(tag, ident)
+				if list := h.Can().Husks; list != nil && noIdent {
+					husks, _ := list(at, ident)
 					for _, cmd := range husks {
 						a.warn(fmt.Sprintf("%s is left open and is not this seat's process; close it by hand: %s", tag, cmd))
 					}
@@ -817,17 +819,17 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := a.e.DeadStep(t, seat)
 				ls := "munsu ls " + tag
-				if lines, _ := snapshot.Screen(sd, tag, snapshot.SeatDead, nil); !strings.Contains(step, ls) && len(lines) > 0 {
+				if lines, _ := snapshot.Screen(sd, at, snapshot.SeatDead, nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 			}
-			if _, ok := h.(pane.TerminalAttacher); ok && !a.terminal {
+			if h.Can().Terminal && !a.terminal {
 				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT, or run munsu attach %[2]s/%[3]s from a terminal", t.Host, id, seat)
 				if seat == "lead" {
 					noTerminal = fmt.Errorf("munsu attach on %s needs a terminal; run munsu attach %s/lead from one", t.Host, id)
 					// A lead pane that is gone keeps its message below.
-					switch _, err := h.AttachCmd(tag, ident); {
+					switch _, err := h.AttachCmd(at, ident); {
 					case err == nil:
 						return noTerminal
 					case !errors.Is(err, pane.ErrGone):
@@ -835,13 +837,13 @@ func (a *app) attachCmd() *cobra.Command {
 					}
 				} else {
 					// Alive, starting, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
-					if noIdent || h.Alive(tag, ident) == proc.Dead {
+					if noIdent || h.Alive(at, ident) == proc.Dead {
 						return dead()
 					}
 					return noTerminal
 				}
 			}
-			if err := h.Attach(tag, ident); !errors.Is(err, pane.ErrGone) {
+			if err := h.Attach(at, ident); !errors.Is(err, pane.ErrGone) {
 				return err
 			}
 			if seat == "lead" {

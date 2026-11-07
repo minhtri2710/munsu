@@ -273,7 +273,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		v.Seats = v.Seats[i : i+1]
 		tag, state := id+"/"+seat, v.Seats[0].State
 		var kept bool
-		s.Capture, kept = Screen(d, tag, state, host)
+		s.Capture, kept = Screen(d, pane.SeatAddr(tag), state, host)
 		switch {
 		case state == SeatAlive || state == SeatUnknown || len(s.Capture) > 0:
 		case state == SeatStarting:
@@ -367,7 +367,7 @@ func olderList(rs []task.DoneRecord) []Older {
 // unacked mail, and each seat that ran, stopped, with its last status, its unacked mail and why
 // it exited.
 func stoppedView(r *task.Record) Task {
-	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, State: "stopped",
+	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
 		Unacked: len(r.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
 		Stopped: &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, PendingApply: r.PendingApply()},
 		Older:   olderList(r.Older)}
@@ -427,7 +427,7 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
 	dir := taskdir.Dir(e.Home.Tasks(t.ID))
 	mail := t.UnackedMail("lead")
-	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
+	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
 		Unacked: len(mail), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
@@ -456,7 +456,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case herr != nil:
 			sv.State = SeatUnknown
 		default:
-			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[host.Alive(t.ID+"/"+sv.Name, ss.Ident)]
+			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)]
 			asked[sv.Name] = true
 		}
 		// The watcher's silent rule: a seat with access that is not idle and whose capture,
@@ -562,17 +562,17 @@ func reason(body string) string {
 	return ""
 }
 
-// Screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir, else
-// the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
-// and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
-// ident in d picks its pane.
-func Screen(d taskdir.SeatDir, tag string, state SeatState, host pane.Host) (lines []string, kept bool) {
+// Screen reads the pane at at while its seat is alive, else the last.txt saved in its seat dir,
+// else the pane a dead seat left open, which the watcher has yet to save; stripped of control
+// bytes, and empty when nothing is shown. kept reports that a dead seat's open pane was read. The
+// seat's ident in d picks its pane.
+func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool) {
 	var id proc.Ident
 	if host != nil {
 		id, _ = d.ReadIdent()
 	}
 	if state == SeatAlive {
-		s, _ := host.Read(tag, id, 200)
+		s, _ := host.Read(at, id, 200)
 		lines = s.Lines
 	}
 	if lines == nil {
@@ -582,7 +582,7 @@ func Screen(d taskdir.SeatDir, tag string, state SeatState, host pane.Host) (lin
 		}
 	}
 	if lines == nil && state == SeatDead && host != nil {
-		s, err := host.Read(tag, id, 200)
+		s, err := host.Read(at, id, 200)
 		lines, kept = s.Lines, err == nil
 	}
 	if !shown(lines) {

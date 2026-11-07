@@ -102,7 +102,7 @@ func (e Env) dead(t *Task) map[string]string {
 	}
 	dead := map[string]string{}
 	for _, s := range t.Readers(r.N) {
-		if id, err := t.ident(s); err == nil && !t.voted(s) && host.Alive(t.tag(s), id) == proc.Dead {
+		if id, err := t.ident(s); err == nil && !t.voted(s) && host.Alive(t.addr(s), id) == proc.Dead {
 			dead[s], _ = e.DeadStep(t, s)
 		}
 	}

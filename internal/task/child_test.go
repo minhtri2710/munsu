@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -190,7 +191,7 @@ func TestChildRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got.Parent != by || got.Lead != "" || got.Project != cmp.Or(tc.o.Project, "p") || !slices.Equal(f.host.spawned[n:], []string{"kid/soldier-1"}) {
+			if got.Parent != by || !got.Lead.IsZero() || got.Project != cmp.Or(tc.o.Project, "p") || !slices.Equal(f.host.spawned[n:], []string{"kid/soldier-1"}) {
 				t.Fatalf("child %+v spawned %v", got, f.host.spawned[n:])
 			}
 		})
@@ -309,7 +310,7 @@ func TestStopChildren(t *testing.T) {
 			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			b, _ := Load(f.e, "boss")
-			b.Lead, f.e.Config.Labels = "", map[string]string{"lead": "general"}
+			b.Lead, f.e.Config.Labels = pane.Addr{}, map[string]string{"lead": "general"}
 			b.save()
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "boss/captain-2 has live children k2; stop them too with munsu stop boss --seat captain-2 --children stop, or hand them to the lead of root task boss (general, no pane) with munsu stop boss --seat captain-2 --children reparent", []string{"boss", "k2", "kid"}, nil},
@@ -318,7 +319,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-2", "k2", "duo")
 			return "boss", StopOpts{Seat: "captain-2", Children: "reparent"}
 		}, "", []string{"boss", "k2", "kid"}, func(f *fixture, r StopResult) {
-			if k, _ := Load(f.e, "k2"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"k2": "the lead of root task boss (pane lead:%1)"}) {
+			if k, _ := Load(f.e, "k2"); k.Parent != "" || k.Lead != pane.LeadAddr("%1") || !maps.Equal(r.Reparented, map[string]string{"k2": "the lead of root task boss (pane lead:%1)"}) {
 				f.t.Errorf("reparented k2 %+v, reported %v", k, r.Reparented)
 			}
 		}},
@@ -336,7 +337,7 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Children: "reparent"}
 		}, "", []string{"gk", "k1", "kid"}, func(f *fixture, _ StopResult) {
 			k, _ := Load(f.e, "kid")
-			if k.Parent != "" || k.Lead != "lead:%1" {
+			if k.Parent != "" || k.Lead != pane.LeadAddr("%1") {
 				f.t.Errorf("reparented kid %+v", k)
 			}
 			if g, _ := Load(f.e, "gk"); g.Parent != "k1/captain-1" {
@@ -350,7 +351,7 @@ func TestStopChildren(t *testing.T) {
 			b.save()
 			return "boss", StopOpts{Children: "reparent"}
 		}, "task boss is stopped and its stop apply is pending in HOME/tasks/.done/boss.SECS/pending-apply.yaml, which munsu stop boss retries: stop apply failed for forge; retry it with munsu stop boss; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]", []string{"kid"}, func(f *fixture, r StopResult) {
-			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
+			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != pane.LeadAddr("%1") || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
 				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
 			}
 		}},
@@ -399,7 +400,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("k1/captain-1", "gk", "duo")
 			return "k1", StopOpts{Children: "reparent"}
 		}, "", []string{"boss", "gk", "kid"}, func(f *fixture, _ StopResult) {
-			if g, _ := Load(f.e, "gk"); g.Parent != "" || g.Lead != "lead:%1" {
+			if g, _ := Load(f.e, "gk"); g.Parent != "" || g.Lead != pane.LeadAddr("%1") {
 				f.t.Errorf("grandchild %+v, want the root pane as lead", g)
 			}
 		}},
@@ -594,7 +595,7 @@ func TestManageLock(t *testing.T) {
 		err            string
 	}{
 		{"a child reparented before the act", func(f *fixture) {
-			if err := reparent(f.e, "kid", "lead:%1"); err != nil {
+			if err := reparent(f.e, "kid", pane.LeadAddr("%1")); err != nil {
 				f.t.Fatal(err)
 			}
 		}, nil, "task kid does not descend from boss/captain-1"},

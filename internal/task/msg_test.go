@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -83,9 +84,9 @@ func TestSendRoutes(t *testing.T) {
 	// stops are the rows whose task stops between send's checks and its outbox, so a dry run passes.
 	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true, "parent stopped between Load and the outbox mkdir": true}
 	// lead sets t1's host and lead pane.
-	lead := func(host, tag string) func(*fixture, *Task) {
+	lead := func(host string, a pane.Addr) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
-			tk.Host, tk.Lead = host, tag
+			tk.Host, tk.Lead = host, a
 			if err := tk.save(); err != nil {
 				f.t.Fatal(err)
 			}
@@ -118,8 +119,8 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a name of no role", "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
 		{"reader steers lead", "t1", "reviewer-1.r1", "lead", "--steer…only notified on fake, never rung…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
-		{"reader steers a herdr lead", "t1", "reviewer-1.r1", "lead", "--steer…rung only at an idle, empty composer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("herdr", "lead:%1")},
-		{"reader steers a lead with no pane", "t1", "reviewer-1.r1", "lead", "--steer…has no pane…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("fake", "")},
+		{"reader steers a herdr lead", "t1", "reviewer-1.r1", "lead", "--steer…rung only at an idle, empty composer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("herdr", pane.LeadAddr("%1"))},
+		{"reader steers a lead with no pane", "t1", "reviewer-1.r1", "lead", "--steer…has no pane…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("fake", pane.Addr{})},
 		{"lead steers a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
@@ -180,7 +181,7 @@ func TestSendRoutes(t *testing.T) {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")
-			child.Parent, child.Lead = "t1/soldier-1", ""
+			child.Parent, child.Lead = "t1/soldier-1", pane.Addr{}
 			child.save()
 			if tc.setup != nil {
 				tc.setup(f, tk)
