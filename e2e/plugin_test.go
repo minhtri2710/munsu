@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/proc"
-	"go.yaml.in/yaml/v3"
 )
 
 var fakeHooks = []string{"start", "done", "tick", "stop", "doctor", "worktree"}
@@ -46,7 +45,7 @@ func fakePlugin() int {
 	}
 	var f *os.File
 	if err == nil {
-		f, err = os.OpenFile(filepath.Join(filepath.Dir(dir), "calls.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+		f, err = os.OpenFile(munsuOf(os.Getenv("HOME")).Plugins("calls.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -170,15 +169,11 @@ func fakePlugin() int {
 }
 
 func watcher(home string) (proc.Ident, error) {
-	var beat struct{ Ident proc.Ident }
-	data, err := os.ReadFile(munsuOf(home).WatchBeat())
-	if err == nil {
-		err = yaml.Unmarshal(data, &beat)
+	b, err := beatOf(home)
+	if err == nil && state(b.Ident) != proc.Alive {
+		err = fmt.Errorf("watcher pid %d is not proven to run", b.Ident.PID)
 	}
-	if err == nil && state(beat.Ident) != proc.Alive {
-		err = fmt.Errorf("watcher pid %d is not proven to run", beat.Ident.PID)
-	}
-	return beat.Ident, err
+	return b.Ident, err
 }
 
 func killWatcher(home string) error {
@@ -210,8 +205,8 @@ func (r *rig) install(name string) {
 	if name == "fake" {
 		manifest += "commands: [land]\n"
 	}
-	r.write(r.path("h/.munsu/plugins/"+name+"/plugin.yaml"), manifest)
-	dst, err := os.OpenFile(r.path("h", ".munsu", "plugins", name, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
+	r.write(munsuOf(r.home).Plugins(name, "plugin.yaml"), manifest)
+	dst, err := os.OpenFile(munsuOf(r.home).Plugins(name, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
 	if err == nil {
 		_, err = io.Copy(dst, src)
 	}
@@ -236,17 +231,12 @@ func TestFullLoop(t *testing.T) {
 			"soldier: printf 'full\\n' > full.txt && git add full.txt && git commit -qm full && munsu done -m full",
 			`reviewer: [ "$(cat full.txt)" = full ] && munsu done PASS -m "full.txt says full" || munsu done FAIL -m "full.txt is wrong"`,
 		}, "\n"))
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("full1", 1); return o != "" })
 		const branch = "munsu/full1-soldier-1"
 		o, sha := r.outcome("full1", 1)
 		if pushed := r.git(r.root, "--git-dir", "remote.git", "rev-parse", "refs/heads/"+branch); o != "PASS" || pushed != sha {
 			t.Fatalf("round 1 %s at %s, remote branch at %s\n%s", o, sha, pushed, r.evidence())
 		}
-		var inbox string
-		r.waitFor("the plugin's notice to the lead", 30*time.Second, func() bool {
-			inbox += r.must("inbox")
-			return strings.Contains(inbox, "pushed "+sha)
-		})
+		r.inbox("the plugin's notice to the lead", 30*time.Second, func(in string) bool { return strings.Contains(in, "pushed "+sha) })
 		r.waitFor("the tick status in ls", 45*time.Second, func() bool {
 			tk, _ := r.task("full1")
 			return slices.ContainsFunc(tk.Plugins, func(p plugin) bool { return p.Name == "fake" && p.Status == "fake ok" })
@@ -259,7 +249,7 @@ func TestFullLoop(t *testing.T) {
 		req := strings.TrimSuffix(filepath.Base(reqs[0]), ".md")
 		r.git(r.repo, "merge", "-q", "--no-edit", sha)
 		r.must("stop", "full1")
-		calls := read(r.path("h", ".munsu", "plugins", "calls.log"))
+		calls := read(munsuOf(r.home).Plugins("calls.log"))
 		for _, want := range []string{"start " + uuid + "/start/create fake", "done " + uuid + "/done/" + req + " fake", "tick " + uuid + "/tick/",
 			"stop " + uuid + "/stop/apply fake"} {
 			if !strings.Contains(calls, want) {
@@ -276,7 +266,6 @@ func TestPluginCommand(t *testing.T) {
 			"soldier: printf 'pc\\n' > pc.txt && git add pc.txt && git commit -qm pc && munsu done -m pc",
 			"reviewer: munsu done PASS -m pc",
 		}, "\n"))
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("pc1", 1); return o != "" })
 		const branch = "munsu/pc1-soldier-1"
 		o, sha := r.outcome("pc1", 1)
 		if o != "PASS" {
@@ -292,13 +281,13 @@ func TestPluginCommand(t *testing.T) {
 			{"stop refuses while land leaves the round off main", false},
 			{"land merges the round and the task stops", true},
 		} {
-			nomerge := r.path("h", ".munsu", "plugins", "fake", "nomerge")
+			nomerge := munsuOf(r.home).Plugins("fake", "nomerge")
 			if tc.merge {
 				if err := os.Remove(nomerge); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				r.write(r.path("h/.munsu/plugins/fake/nomerge"), "")
+				r.write(nomerge, "")
 			}
 			out, err := r.munsu("land", "pc1")
 			var res struct {
@@ -339,9 +328,8 @@ func TestPluginCommand(t *testing.T) {
 				t.Fatalf("%s: pc1 live %v", tc.name, live)
 			}
 		}
-		why, _ := filepath.Glob(munsuOf(r.home).Done("pc1.*", "stop-reason"))
-		if len(why) != 1 || strings.TrimSpace(read(why[0])) != `plugin "fake" "land"` {
-			t.Fatalf("stop-reason files %v", why)
+		if pc1 := r.stopped("pc1"); !strings.Contains(pc1.Stopped.Why, "plugin fake") || !strings.Contains(pc1.Stopped.Why, "munsu land") || len(pc1.Older) != 0 {
+			t.Fatalf("pc1 stopped %q, older records %v", pc1.Stopped.Why, pc1.Older)
 		}
 	})
 }

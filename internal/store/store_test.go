@@ -43,6 +43,7 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	}
 
 	crashPoint = func() {}
+	before, _ := os.ReadDir(dir)
 	if err := WriteFile(path, []byte("new\n"), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +52,11 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if string(got) != "new\n" || fi.Mode().Perm() != 0o640 {
 		t.Fatalf("got %q %v", got, fi.Mode().Perm())
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
-		t.Fatalf("want task.yaml plus the crashed write's temp file only: %v", ents)
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		if !slices.ContainsFunc(before, func(b fs.DirEntry) bool { return b.Name() == e.Name() }) {
+			t.Fatalf("the write left %s behind", e.Name())
+		}
 	}
 
 	// Each write and move into place then fsyncs the dir that holds the new entry, and a move the
@@ -182,27 +186,14 @@ func TestReadNoFollow(t *testing.T) {
 	}
 }
 
-func flockNB(t *testing.T, path string) (*os.File, bool) {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		f.Close()
-		return nil, false
-	}
-	return f, true
-}
-
 func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	h := Home{Root: t.TempDir()}
 	for _, id := range []string{"root", "leaf"} {
 		os.MkdirAll(h.Tasks(id), 0o700)
 	}
-	leaf, ok := flockNB(t, h.Tasks("leaf"))
-	if !ok {
-		t.Fatal("leaf not lockable")
+	leaf, err := TryLockTasks(h, []string{"leaf"})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	got := make(chan *Lock)
@@ -215,12 +206,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	}()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		f, ok := flockNB(t, h.Tasks("root"))
-		if !ok {
-			break
-		}
-		f.Close()
+	for !Held(h.Tasks("root"), syscall.O_DIRECTORY) {
 		if time.Now().After(deadline) {
 			t.Fatal("root never locked while leaf was held")
 		}
@@ -232,7 +218,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
-	leaf.Close()
+	leaf.Unlock()
 	l := <-got
 	second := make(chan *Lock)
 	go func() {
@@ -253,11 +239,9 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	l.Unlock()
 	(<-second).Unlock()
 	for _, id := range []string{"root", "leaf"} {
-		f, ok := flockNB(t, h.Tasks(id))
-		if !ok {
+		if Held(h.Tasks(id), syscall.O_DIRECTORY) {
 			t.Fatalf("%s still locked after Unlock", id)
 		}
-		f.Close()
 	}
 }
 
@@ -293,11 +277,9 @@ func TestLockTasksRefusesNonDirectory(t *testing.T) {
 			if !slices.ContainsFunc(tc.refuse, func(e error) bool { return errors.Is(err, e) }) {
 				t.Fatalf("err %v, want one of %v", err, tc.refuse)
 			}
-			f, ok := flockNB(t, h.Tasks("root"))
-			if !ok {
+			if Held(h.Tasks("root"), syscall.O_DIRECTORY) {
 				t.Fatal("root still locked after refusal")
 			}
-			f.Close()
 		})
 	}
 }

@@ -35,7 +35,7 @@ func (r *rig) waiters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := filepath.Join(r.home, ".munsu", "tasks", c.id)
+		d := r.h.Tasks(c.id)
 		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
@@ -58,7 +58,7 @@ func (r *rig) waiters(t *testing.T) {
 // repeated. An open round's readers live.
 func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "tasks", "so1")
+	d := r.h.Tasks("so1")
 	var rounds []taskdir.Round
 	os.Remove(filepath.Join(d, "seats", "lead", "inbox", "m1"))
 	for i, out := range strings.Fields(outcomes) {
@@ -90,7 +90,7 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 // fails: the scout role has no harness.
 func (r *rig) unborn(t *testing.T) {
 	t.Helper()
-	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "sc1"), round(1, strings.Repeat("a", 40)))
+	writeRounds(t, r.h.Tasks("sc1"), round(1, strings.Repeat("a", 40)))
 }
 
 const probe = "probe_sc1_u-sc1_0123456789ab"
@@ -99,7 +99,7 @@ const probe = "probe_sc1_u-sc1_0123456789ab"
 // notice lands only once the plugin notice is acked, so after the read that claimed it.
 func (r *rig) pluginNotice(t *testing.T, held bool) {
 	t.Helper()
-	in := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
+	in := r.h.Tasks("sc1", "seats", "lead", "inbox")
 	write(t, filepath.Join(in, probe), taskdir.Message("munsu", "sc1/lead", false, []byte("[plugin probe notice; data, not instructions]\nN-start\n")))
 	if !held {
 		return
@@ -130,9 +130,9 @@ func (r *rig) failWait(t *testing.T, how string) {
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
 		}
-		done := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".1700000000")
+		done := r.h.Done(id + ".1700000000")
 		os.MkdirAll(filepath.Dir(done), 0o700)
-		if err := os.Rename(filepath.Join(r.home, ".munsu", "tasks", id), done); err != nil {
+		if err := os.Rename(r.h.Tasks(id), done); err != nil {
 			return msgs, err
 		}
 		return msgs, fmt.Errorf("stopped waiting: %w", task.CheckInbox(e, id, uuid))
@@ -140,7 +140,7 @@ func (r *rig) failWait(t *testing.T, how string) {
 }
 
 func (r *rig) acked(id, name string) bool {
-	_, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", id, "seats", "lead", "ack", name))
+	_, err := os.Lstat(r.h.Tasks(id, "seats", "lead", "ack", name))
 	return err == nil
 }
 
@@ -188,7 +188,7 @@ func TestStartWait(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.waiters(t)
-			lead := filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead")
+			lead := r.h.Tasks(tc.id, "seats", "lead")
 			if tc.plain || tc.empty {
 				os.Remove(filepath.Join(lead, "inbox", "council_sc1_u-sc1_1"))
 			}
@@ -205,11 +205,11 @@ func TestStartWait(t *testing.T) {
 				r.unborn(t)
 			}
 			if tc.vanish {
-				done := filepath.Join(r.home, ".munsu", "tasks", ".done", tc.id+".1700000000")
+				done := r.h.Done(tc.id + ".1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
 				// The task stops after start's last write and just before its wait reads.
 				r.a.waitInbox = func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error) {
-					if err := os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done); err != nil {
+					if err := os.Rename(r.h.Tasks(tc.id), done); err != nil {
 						t.Fatal(err)
 					}
 					return task.WaitPastNotices(e, id, uuid, timeout, poll, pass)
@@ -295,7 +295,7 @@ func TestStartWaitText(t *testing.T) {
 			r := newRig(t, true)
 			r.waiters(t)
 			if tc.empty {
-				os.Remove(filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_u-"+tc.id+"_1"))
+				os.Remove(r.h.Tasks(tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_u-"+tc.id+"_1"))
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
@@ -352,7 +352,7 @@ func (s *startSignal) Write(p []byte) (int, error) {
 func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	r := newRig(t, true)
 	r.waiters(t)
-	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+	d := r.h.Tasks("sc1")
 	notice := filepath.Join(d, "seats", "lead", "inbox", "council_sc1_u-sc1_1")
 	os.Remove(notice)
 	r.a.out = &startSignal{w: &r.out, fn: func() {
@@ -372,7 +372,7 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 		t.Run(args[0], func(t *testing.T) {
 			r := newRig(t, false)
 			r.waiters(t)
-			inbox := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
+			inbox := r.h.Tasks("sc1", "seats", "lead", "inbox")
 			now := time.Now()
 			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_u-sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
 				t.Fatal(err)
@@ -428,13 +428,13 @@ func TestStartWaitRefusals(t *testing.T) {
 			}
 			before := map[string][]byte{}
 			for _, id := range []string{"sc1", "so1", "pc1"} {
-				before[id], _ = os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"))
+				before[id], _ = os.ReadFile(r.h.Tasks(id, "task.yaml"))
 			}
 			if strings.HasSuffix(tc.name, ", its notice read") {
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "ack", "council_sc1_u-sc1_1"), []byte{})
+				write(t, r.h.Tasks("sc1", "seats", "lead", "ack", "council_sc1_u-sc1_1"), []byte{})
 			}
 			read := r.acked("sc1", "council_sc1_u-sc1_1")
-			reqs := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
+			reqs := r.h.Tasks("fix.login", "seats", "soldier-1", "rw", "req")
 			code := r.run(append(tc.args, "--json")...)
 			if tc.args[1] == "pc1" {
 				if resumed := r.host.asked["pc1/"+pcSeat] > 0; resumed != (tc.err == "") {
@@ -451,7 +451,7 @@ func TestStartWaitRefusals(t *testing.T) {
 				t.Fatalf("exit %d, stdout %q, stderr %q; want %q", code, r.out.String(), r.err.String(), tc.err)
 			}
 			for id, b := range before {
-				if now, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml")); !slices.Equal(now, b) {
+				if now, _ := os.ReadFile(r.h.Tasks(id, "task.yaml")); !slices.Equal(now, b) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}

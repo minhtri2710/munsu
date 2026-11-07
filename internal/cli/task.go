@@ -868,7 +868,7 @@ func (a *app) execSeatCmd() *cobra.Command {
 }
 
 // pickArgs is args(lo, hi), except that the lead on a TTY may leave out the first argument,
-// the target, and pick it with target (E4).
+// the target, and pick it with target.
 func (a *app) pickArgs(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
 		if len(as) == lo-1 && a.prompt && a.caller.seat == "" {
@@ -913,7 +913,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 	return append([]string{v}, as...), err
 }
 
-// spin runs f under a spinner on a TTY, holding the warnings f raises until it ends (E5). f
+// spin runs f under a spinner on a TTY, holding the warnings f raises until it ends. f
 // must read a.e inside, so it gets the held Warn. It only draws frames: a bubbletea program
 // would query the terminal, and a fast f leaves the replies on the shell's line.
 func (a *app) spin(title string, f func() error) error {

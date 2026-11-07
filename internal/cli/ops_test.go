@@ -20,7 +20,6 @@ import (
 )
 
 func TestDoctorStuckState(t *testing.T) {
-	beat := filepath.Join(".munsu", "watch.beat")
 	for _, tc := range []struct {
 		name, cmd, kind, next string
 		setup                 func(t *testing.T, r *rig)
@@ -28,21 +27,21 @@ func TestDoctorStuckState(t *testing.T) {
 	}{
 		{name: "a watcher runs", cmd: "doctor"},
 		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: unregistered, setup: func(t *testing.T, r *rig) {
-			os.Remove(filepath.Join(r.home, beat))
+			os.Remove(r.h.WatchBeat())
 		}},
 		{name: "no watcher, the service unresolved", cmd: "doctor", kind: "no_watcher", next: unregistered, setup: unresolvedService},
 		{name: "a stale watcher of a registered service", cmd: "doctor", kind: "no_watcher", next: "munsu service restart", setup: registeredStale},
 		{name: "no home", cmd: "doctor", gone: true, setup: func(t *testing.T, r *rig) {
-			os.RemoveAll(filepath.Join(r.home, ".munsu"))
+			os.RemoveAll(r.h.Root)
 		}},
 		{name: "a stray file", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
-			write(t, r.tasks("notes.txt"), []byte("x"))
+			write(t, r.h.Tasks("notes.txt"), []byte("x"))
 		}},
 		{name: "a stray dir", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
-			os.MkdirAll(r.tasks("half"), 0o700)
+			os.MkdirAll(r.h.Tasks("half"), 0o700)
 		}},
 		{name: "ls beside a stray file", cmd: "ls", setup: func(t *testing.T, r *rig) {
-			write(t, r.tasks("notes.txt"), []byte("x"))
+			write(t, r.h.Tasks("notes.txt"), []byte("x"))
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -52,7 +51,7 @@ func TestDoctorStuckState(t *testing.T) {
 				tc.setup(t, r)
 			}
 			code := r.run(tc.cmd)
-			if _, err := os.Lstat(filepath.Join(r.home, ".munsu")); tc.gone != errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Lstat(r.h.Root); tc.gone != errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("home after %s: %v", tc.cmd, err)
 			}
 			if tc.gone {
@@ -79,7 +78,7 @@ func TestDoctorStuckState(t *testing.T) {
 			}
 			next := tc.next
 			if next == "" {
-				next = "move it out of " + filepath.Join(r.home, ".munsu", "tasks")
+				next = "move it out of " + r.h.Tasks()
 			}
 			if code == 0 || len(out.Findings) != 1 || out.Findings[0].Kind != tc.kind || out.Findings[0].Next != next || !strings.Contains(r.err.String(), "doctor found 1 stuck state;") {
 				t.Errorf("exit %d, findings %+v, want one %s with %q: %s", code, out.Findings, tc.kind, next, r.err.String())
@@ -106,13 +105,13 @@ func TestDoctorExit(t *testing.T) {
 	}
 	config := func(projects string) func(*testing.T, *rig) {
 		return func(t *testing.T, r *rig) {
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: tmux}\nprojects: {"+projects+"}\n"))
+			write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\nprojects: {"+projects+"}\n"))
 		}
 	}
 	enable := func(reply string) func(*testing.T, *rig) {
 		return func(t *testing.T, r *rig) {
 			r.plugin(t)
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\necho '"+reply+"'\n"))
+			write(t, r.h.Plugins("p1", "run"), []byte("#!/bin/sh\necho '"+reply+"'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {
 				t.Fatalf("enable: %s", r.err.String())
 			}
@@ -120,7 +119,7 @@ func TestDoctorExit(t *testing.T) {
 	}
 	tamper := func(t *testing.T, r *rig) {
 		enable(`{"ok": true}`)(t, r)
-		write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\n# changed\necho '{\"ok\": true}'\n"))
+		write(t, r.h.Plugins("p1", "run"), []byte("#!/bin/sh\n# changed\necho '{\"ok\": true}'\n"))
 	}
 	reenable := func(t *testing.T, r *rig) {
 		if code := r.run("plugin", "enable", "p1"); code != 0 {
@@ -143,7 +142,7 @@ func TestDoctorExit(t *testing.T) {
 		{"provider unknown", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: nope}")}, false, 1,
 			`"fix": "munsu plugin enable nope, or set worktree with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`, 0, "doctor found 1 failed check;"},
 		{"host not installed", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){func(t *testing.T, r *rig) {
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: herdr}\nprojects: {app: {path: /src/app}}\n"))
+			write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: herdr}\nprojects: {app: {path: /src/app}}\n"))
 		}}, false, 1, `"fix": "install herdr, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`, 0,
 			"pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
 		{"host home too long for a tmux socket", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){func(t *testing.T, r *rig) {
@@ -169,7 +168,7 @@ func TestDoctorExit(t *testing.T) {
 			"→ pick one from munsu layout list and set it with munsu config edit --file", 1, "doctor found 1 failed check;"},
 		{"project layout a built-in", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: squad}")}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"project layout a user layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: mine}"), func(t *testing.T, r *rig) {
-			write(t, filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"), []byte(mineYAML))
+			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 		}}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
 		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
@@ -292,7 +291,7 @@ func TestCheck(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			for f, body := range tc.files {
-				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
+				write(t, filepath.Join(r.h.Root, f), []byte(body))
 			}
 			code := r.run("check")
 			if out := strings.ReplaceAll(r.out.String(), r.home, "$HOME"); code != tc.code || !strings.Contains(out, tc.report) {
@@ -323,9 +322,9 @@ func TestDoctorPrompts(t *testing.T) {
 				t.Setenv("MUNSU_TASK", "t1")
 				t.Setenv("MUNSU_SEAT", tc.seat)
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprompts: [{file: rules.md, roles: [soldier]}]\n"))
+			write(t, r.h.Config(), []byte("defaults: {host: tmux}\nprompts: [{file: rules.md, roles: [soldier]}]\n"))
 			for f, body := range tc.files {
-				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
+				write(t, filepath.Join(r.h.Root, f), []byte(body))
 			}
 			args := []string{"doctor", "--json"}
 			if tty {
@@ -344,13 +343,13 @@ func TestGCDefault(t *testing.T) {
 	young := "t2." + strconv.FormatInt(time.Now().Add(-29*24*time.Hour).Unix(), 10)
 	for _, name := range []string{"t1.1700000000", young} {
 		id, _, _ := strings.Cut(name, ".")
-		write(t, filepath.Join(r.home, ".munsu", "tasks", ".done", name, "task.yaml"), task.Task{ID: id})
+		write(t, r.h.Done(name, "task.yaml"), task.Task{ID: id})
 	}
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1"`) || strings.Contains(r.out.String(), `"t2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	if _, err := os.Stat(filepath.Join(r.home, ".munsu", "tasks", ".done", young)); err != nil {
+	if _, err := os.Stat(r.h.Done(young)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -406,7 +405,7 @@ func TestFailedExitStdout(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			if strings.HasPrefix(tc.name, "check") {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("max_lode: 1\n"))
+				write(t, r.h.Config(), []byte("max_lode: 1\n"))
 			}
 			code := r.run(tc.args...)
 			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) {
@@ -430,11 +429,11 @@ func TestOpsGolden(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = c.width
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(map[bool]string{true: "max_lode: 1\n", false: "{}\n"}[c.args[0] == "check"]))
-			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
+			write(t, r.h.Config(), []byte(map[bool]string{true: "max_lode: 1\n", false: "{}\n"}[c.args[0] == "check"]))
+			write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
 			for _, name := range []string{"fix.login.1700000000", "fix.docs.1700000100"} {
 				id, _, _ := strings.Cut(name, ".1")
-				write(t, filepath.Join(r.home, ".munsu", "tasks", ".done", name, "task.yaml"), task.Task{ID: id})
+				write(t, r.h.Done(name, "task.yaml"), task.Task{ID: id})
 			}
 			code := r.run(c.args...)
 			if code != map[bool]int{true: 1}[c.args[0] == "check"] {

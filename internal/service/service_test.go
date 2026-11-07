@@ -389,7 +389,7 @@ func TestLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := child(t)
-			L, P, N := u.Label, s.m.path(u.Label), "munsu-watch-"+strings.TrimPrefix(u.Label, "munsu.watch.")+".service"
+			L, P, N := u.Label, s.m.path(u.Label), filepath.Base(s.m.path(u.Label))
 			darwin := goos == "darwin"
 			pick := func(d, l []string) []string {
 				if darwin {

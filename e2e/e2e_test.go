@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -199,8 +200,7 @@ func proof(id proc.Ident) (proc.State, error) {
 	case err != nil:
 		return proc.Unknown, err
 	}
-	tok, name := strings.Fields(got.Program), filepath.Base(id.Program)
-	if got.Program == id.Program || len(tok) > 0 && filepath.Base(tok[0]) == name || len(tok) > 1 && filepath.Base(tok[1]) == name {
+	if got.Program == id.Program || proc.SameProgram(got.Program, id.Program) {
 		return proc.Alive, nil
 	}
 	return proc.Unknown, nil
@@ -396,12 +396,10 @@ func recorded(root string) []proc.Ident {
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
 		ids = append(ids, id)
 	}
-	h := munsuOf(filepath.Join(root, "h"))
-	var beat struct{ Ident proc.Ident }
-	if data, err := os.ReadFile(h.WatchBeat()); err == nil && yaml.Unmarshal(data, &beat) == nil {
-		ids = append(ids, beat.Ident)
+	if b, err := beatOf(filepath.Join(root, "h")); err == nil {
+		ids = append(ids, b.Ident)
 	}
-	seats, _ := filepath.Glob(taskdir.Dir(h.Tasks("*")).Seat("*").Ident())
+	seats, _ := filepath.Glob(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("*")).Seat("*").Ident())
 	for _, p := range seats {
 		var id proc.Ident
 		if data, err := os.ReadFile(p); err == nil && yaml.Unmarshal(data, &id) == nil {
@@ -446,6 +444,17 @@ func leadSession(root string) string { return "munsu-e2e-" + filepath.Base(root)
 func munsuOf(home string) store.Home {
 	h, _ := store.Open([]string{"HOME=" + home})
 	return h
+}
+
+// beatOf reads the watch.beat of the munsu home under home, leniently: end reads a beat
+// that may lack any field but the ident.
+func beatOf(home string) (beat.Beat, error) {
+	var b beat.Beat
+	data, err := os.ReadFile(munsuOf(home).WatchBeat())
+	if err == nil {
+		err = yaml.Unmarshal(data, &b)
+	}
+	return b, err
 }
 
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
@@ -545,16 +554,13 @@ func (r *rig) watch() {
 func (r *rig) ready(old int) {
 	r.t.Helper()
 	r.waitFor("a ready watcher", 30*time.Second, func() bool {
-		var b struct {
-			Ident proc.Ident
-			Ready time.Time
-		}
-		data, err := os.ReadFile(munsuOf(r.home).WatchBeat())
-		return err == nil && yaml.Unmarshal(data, &b) == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == proc.Alive
+		b, err := beatOf(r.home)
+		return err == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == proc.Alive
 	})
 }
 
-func hostRig(t *testing.T, host string) *rig {
+// newRoot makes a root this test owns in the run's dir, ended at the test's cleanup.
+func newRoot(t *testing.T) string {
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
 		// Resolved, so the repo path matches the git toplevel munsu compares it with.
@@ -572,6 +578,11 @@ func hostRig(t *testing.T, host string) *rig {
 			t.Errorf("end %s: %v", root, err)
 		}
 	})
+	return root
+}
+
+func hostRig(t *testing.T, host string) *rig {
+	root := newRoot(t)
 	r := &rig{t: t, host: host, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
 	bin := r.path("bin")
 	hostBin, _ := exec.LookPath(host)
@@ -771,11 +782,13 @@ type plugin struct{ Name, State, Status string }
 type task struct {
 	ID      string
 	Plugins []plugin
-	Seats   []struct{ Name, State string }
+	Seats   []struct{ Name, State, Attention string }
 	Rounds  []struct {
 		N            int
 		Sha, Outcome string
 	}
+	Stopped *struct{ Why string }
+	Older   []struct{ Path string }
 }
 
 func (r *rig) task(id string) (task, bool) {
@@ -791,14 +804,40 @@ func (r *rig) task(id string) (task, bool) {
 	return ls.Tasks[i], true
 }
 
-func (r *rig) outcome(id string, n int) (string, string) {
-	t, _ := r.task(id)
-	for _, rd := range t.Rounds {
-		if rd.N == n && rd.Outcome != "open" {
-			return rd.Outcome, rd.Sha
-		}
+// stopped is stopped task id as munsu ls <id> shows it.
+func (r *rig) stopped(id string) task {
+	r.t.Helper()
+	var ls struct{ Tasks []task }
+	if err := json.Unmarshal([]byte(r.must("ls", id)), &ls); err != nil || len(ls.Tasks) != 1 || ls.Tasks[0].Stopped == nil {
+		r.t.Fatalf("munsu ls %s: %+v, %v", id, ls.Tasks, err)
 	}
-	return "", ""
+	return ls.Tasks[0]
+}
+
+// outcome waits for round n of id to end, and returns its outcome and sha.
+func (r *rig) outcome(id string, n int) (o, sha string) {
+	r.t.Helper()
+	r.waitFor(fmt.Sprintf("%s round %d outcome", id, n), 2*time.Minute, func() bool {
+		t, _ := r.task(id)
+		for _, rd := range t.Rounds {
+			if rd.N == n && rd.Outcome != "open" {
+				o, sha = rd.Outcome, rd.Sha
+			}
+		}
+		return o != ""
+	})
+	return o, sha
+}
+
+// inbox reads the lead inbox until ok holds for all it printed; each read acks what it prints.
+func (r *rig) inbox(what string, d time.Duration, ok func(string) bool) string {
+	r.t.Helper()
+	var inbox string
+	r.waitFor(what, d, func() bool {
+		inbox += r.must("inbox")
+		return ok(inbox)
+	})
+	return inbox
 }
 
 func (r *rig) taskDir(id string) taskdir.Dir           { return taskdir.Dir(munsuOf(r.home).Tasks(id)) }

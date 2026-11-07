@@ -48,9 +48,9 @@ func TestInboxWait(t *testing.T) {
 			if down {
 				noWatcher(t, r)
 			}
-			lead := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead")
+			lead := r.h.Tasks("fix.login", "seats", "lead")
 			if tc.seat != "" {
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "inbox", "m1"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("hi\n")))
+				write(t, r.h.Tasks("fix.login", "seats", "soldier-1", "inbox", "m1"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("hi\n")))
 				t.Setenv("MUNSU_TASK", tc.seat)
 				t.Setenv("MUNSU_SEAT", "soldier-1")
 			}
@@ -106,7 +106,7 @@ func TestInboxWaitNoTask(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
+			os.RemoveAll(r.h.Tasks("fix.login"))
 			code := r.run(append([]string{"inbox", "--json"}, tc.args...)...)
 			var e map[string]string
 			if code != 1 || json.Unmarshal(r.err.Bytes(), &e) != nil || e["error"] != tc.err {

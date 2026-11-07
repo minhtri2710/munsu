@@ -12,7 +12,6 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/config"
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 func (r *rig) cwd(t *testing.T, git bool) string {
@@ -32,7 +31,7 @@ func (r *rig) cwd(t *testing.T, git bool) string {
 
 func (r *rig) installPlugin(t *testing.T, name, extra string) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "plugins", name)
+	d := r.h.Plugins(name)
 	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\n"+extra+"platforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
 	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
@@ -87,9 +86,9 @@ func TestInitProjectRefusals(t *testing.T) {
 			if c.plugin {
 				r.installPlugin(t, "p", "")
 			}
-			path := filepath.Join(r.home, ".munsu", "config.yaml")
+			path := r.h.Config()
 			write(t, path, cfg)
-			write(t, filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"), []byte(mineYAML))
+			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.typed)), true, true
@@ -112,7 +111,7 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r.cwd(t, true)
 	r.installPlugin(t, "forge", "commands: [pr]\n")
 	r.installPlugin(t, "forge2", "commands: [pr]\n")
-	path := filepath.Join(r.home, ".munsu", "config.yaml")
+	path := r.h.Config()
 	write(t, path, config.Config{})
 	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader("fresh\n2\n1\n6\n")), func() {
 		write(t, path, config.Config{Plugins: config.PluginConfig{Enabled: []string{"forge2"}}})
@@ -121,7 +120,7 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	if code := r.run("init", "--plugin", "forge"); code == 0 || !strings.Contains(r.err.String(), `plugin forge command "pr" collides with plugin forge2`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	got, err := config.Load(r.h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +178,7 @@ func TestInitProjectFlags(t *testing.T) {
 			if c.recorded != "" {
 				cfg.Projects[c.recorded] = config.Project{Path: repo}
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
+			write(t, r.h.Config(), cfg)
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
@@ -198,7 +197,7 @@ func TestInitProjectFlags(t *testing.T) {
 			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
 				t.Errorf("notes %q, want %q", out.Notes, note)
 			}
-			got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
+			got, err := config.Load(r.h)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -229,7 +228,7 @@ func TestInitProjectNeverAsks(t *testing.T) {
 	if code := r.run("init", "--project", "web", "--layout", "fleet"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	got, err := config.Load(r.h)
 	if err != nil {
 		t.Fatal(err)
 	}

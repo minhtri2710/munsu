@@ -17,6 +17,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/config"
 )
 
 // A row with in runs on a terminal with that stdin; a row with editor sets $EDITOR to write that
@@ -82,12 +84,12 @@ func TestConfigRefusals(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			cfg := r.h.Config()
 			if c.config != "" {
 				write(t, cfg, []byte(c.config))
 			}
 			for f, body := range c.files {
-				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
+				write(t, filepath.Join(r.h.Root, f), []byte(body))
 			}
 			t.Setenv("VISUAL", "")
 			t.Setenv("EDITOR", "")
@@ -138,9 +140,9 @@ func TestFormKeepsConcurrentWrite(t *testing.T) {
 	for _, args := range [][]string{{"config", "edit"}, {"init"}} {
 		r := newRig(t, false)
 		r.a.cwd = t.TempDir()
-		cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+		cfg := r.h.Config()
 		write(t, cfg, []byte("plugins: {enabled: [p1]}\n"))
-		write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
+		write(t, r.h.Plugins("p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
 		quarantine := func() { write(t, cfg, []byte("plugins: {enabled: [p1], pins: {p1: {quarantine: exec changed}}}\n")) }
 		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
 		r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader("2\n1\n6\n")), quarantine}, true, true
@@ -172,7 +174,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 			r := newRig(t, false)
 			r.a.cwd = t.TempDir()
 			r.plugin(t)
-			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			cfg := r.h.Config()
 			during := func() { write(t, cfg, []byte(c.during)) }
 			var err error
 			if c.args[0] == "config" || c.args[0] == "init" {
@@ -215,14 +217,21 @@ func (o *onRead) Read(p []byte) (int, error) {
 
 func TestOffer(t *testing.T) {
 	r := newRig(t, false)
-	for _, n := range []string{"notify", "p1"} {
-		write(t, filepath.Join(r.home, ".munsu", "plugins", n, "plugin.yaml"), []byte("name: "+n+"\nhooks: [doctor]\n"))
+	r.a.cwd = t.TempDir()
+	r.plugin(t)
+	write(t, r.h.Plugins("notify", "plugin.yaml"), []byte("name: notify\nhooks: [doctor]\n"))
+	write(t, r.h.Config(), config.Config{})
+	// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo, then the first plugin offered.
+	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("2\n1\n6\n1\n0\n")), true, true
+	if code := r.run("config", "edit"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
-	if err := r.a.open(openConfig); err != nil {
+	got, err := config.Load(r.h)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := r.a.offer(""); !slices.Equal(got, []string{"p1"}) {
-		t.Errorf("offer %v, want [p1]", got)
+	if !slices.Equal(got.Plugins.Enabled, []string{"p1"}) {
+		t.Errorf("enabled %v, want [p1]", got.Plugins.Enabled)
 	}
 }
 
@@ -239,7 +248,7 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			cfg := r.h.Config()
 			write(t, cfg, []byte("max_tasks: 2\n"))
 			tmp, dir := t.TempDir(), t.TempDir()
 			t.Setenv("TMPDIR", tmp)
@@ -259,7 +268,7 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 			}
 			_, after, _ := strings.Cut(r.err.String(), "your edit is kept in ")
 			kept, _, _ := strings.Cut(after, ";")
-			edits := filepath.Join(r.home, ".munsu", "edits")
+			edits := r.h.Edits()
 			data, err := os.ReadFile(kept)
 			if err != nil || filepath.Dir(kept) != edits || string(data) != c.edit+"\n" {
 				t.Fatalf("kept copy %q: %q %v", kept, data, err)
@@ -307,7 +316,7 @@ func TestConfigEditEditsDir(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			cfg := r.h.Config()
 			write(t, cfg, []byte("max_tasks: 2\n"))
 			dir, out := t.TempDir(), t.TempDir()
 			in := filepath.Join(dir, "cand.yaml")
@@ -316,8 +325,8 @@ func TestConfigEditEditsDir(t *testing.T) {
 			write(t, filepath.Join(dir, "ed"), []byte("echo '"+c.edit+"' > \"$1\"\necho \"$1\" > "+opened+"\n"))
 			t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
 			r.a.in = strings.NewReader("")
-			edits := filepath.Join(r.home, ".munsu", "edits")
-			write(t, filepath.Join(r.home, ".munsu", "prompts", "rules.md"), []byte("in the home\n"))
+			edits := r.h.Edits()
+			write(t, r.h.Prompts("rules.md"), []byte("in the home\n"))
 			write(t, filepath.Join(out, "keep.txt"), []byte("out of the home\n"))
 			target := map[string]string{"in": "prompts", "out": out, "file": filepath.Join(out, "keep.txt"), "dangling": filepath.Join(out, "gone")}[c.link]
 			if c.link == "fifo" {
@@ -329,7 +338,7 @@ func TestConfigEditEditsDir(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			before := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}
+			before := map[string]map[string]string{"prompts": readDir(t, r.h.Prompts()), "out": readDir(t, out)}
 			args := []string{"config", "edit"}
 			for _, a := range c.args {
 				args = append(args, strings.ReplaceAll(a, "$IN", in))
@@ -360,7 +369,7 @@ func TestConfigEditEditsDir(t *testing.T) {
 			} else if c.link != "fifo" && (!fi.IsDir() || fi.Mode().Perm() != 0o700) {
 				t.Errorf("edits is %v, want a 0700 dir", fi.Mode())
 			}
-			if after := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}; !reflect.DeepEqual(after, before) {
+			if after := map[string]map[string]string{"prompts": readDir(t, r.h.Prompts()), "out": readDir(t, out)}; !reflect.DeepEqual(after, before) {
 				t.Errorf("the link's target changed:\n%v\nwant\n%v", after, before)
 			}
 			if p, err := os.ReadFile(opened); slices.Contains(c.args, "--editor") && (err != nil || filepath.Dir(strings.TrimSpace(string(p))) != edits) {
@@ -401,9 +410,9 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 			// --file c.yaml reads from the process cwd.
 			r.a.cwd = t.TempDir()
 			t.Chdir(r.a.cwd)
-			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			cfg := r.h.Config()
 			write(t, cfg, []byte("max_tasks: 2\n"))
-			mine := filepath.Join(r.home, ".munsu", "layouts", "mine.yaml")
+			mine := r.h.Layouts("mine.yaml")
 			write(t, mine, []byte(mineYAML))
 			write(t, "c.yaml", []byte("max_tasks: 2\ndefaults: {layout: mine}\n"))
 			if c.in != "" {
@@ -460,7 +469,7 @@ func TestConfigShowGolden(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.a.width = c.width
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(strings.ReplaceAll(cfg, "$HOME", r.home)))
+			write(t, r.h.Config(), []byte(strings.ReplaceAll(cfg, "$HOME", r.home)))
 			if code := r.run("config", "show"); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
@@ -491,9 +500,9 @@ func TestDoctorGolden(t *testing.T) {
 			r.a.width = c.width
 			if c.failing {
 				// Project x's name carries an OSC 52 that no render may pass on.
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: tmux}\n"+
+				write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\n"+
 					`projects: {app: {path: /src/app}, web: {path: /src/web, worktree: nope}, "x\e]52;c;cGF3bmVk\a": {path: /src/x}}`+"\n"))
-				os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+				os.Remove(r.h.WatchBeat())
 			}
 			if code := r.run("doctor"); code != map[bool]int{true: 1}[c.failing] {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -520,7 +529,7 @@ func TestRepoProjectSymlink(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux, worktree: direct, layout: solo}\nlabels: {lead: general}\nprojects: {app: {path: "+path+"}}\n"))
+		write(t, r.h.Config(), []byte("defaults: {host: tmux, worktree: direct, layout: solo}\nlabels: {lead: general}\nprojects: {app: {path: "+path+"}}\n"))
 		if err := os.Mkdir(filepath.Join(repo, "sub"), 0o700); err != nil {
 			t.Fatal(err)
 		}

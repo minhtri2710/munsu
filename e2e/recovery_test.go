@@ -25,7 +25,7 @@ func (r *rig) uuid(id string) string {
 
 func (r *rig) calls(prefix string) []string {
 	var out []string
-	for _, l := range strings.Split(read(r.path("h", ".munsu", "plugins", "calls.log")), "\n") {
+	for _, l := range strings.Split(read(munsuOf(r.home).Plugins("calls.log")), "\n") {
 		if strings.HasPrefix(l, prefix) {
 			out = append(out, l)
 		}
@@ -36,18 +36,18 @@ func (r *rig) calls(prefix string) []string {
 func TestDoneReplay(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
-		marker := r.path("h", ".munsu", "plugins", "fake", "kill-watcher-at-done")
-		r.write(r.path("h/.munsu/plugins/fake/kill-watcher-at-done"), "")
+		marker := munsuOf(r.home).Plugins("fake", "kill-watcher-at-done")
+		r.write(marker, "")
 		r.must("start", "replay1", "-m", strings.Join([]string{
 			"soldier: printf 'r\\n' > r.txt && git add r.txt && git commit -qm r && munsu done -m r",
 			"reviewer: munsu done PASS -m ok",
 		}, "\n"))
 		uuid := r.uuid("replay1")
 		r.waitFor("the watcher killed in the done hook", time.Minute, func() bool { _, err := os.Lstat(marker); return err != nil })
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("replay1", 1); return o != "" })
+		o, _ := r.outcome("replay1", 1)
 		done := r.calls("done " + uuid + "/done/")
 		opens := strings.Count(read(r.taskDir("replay1").Round()), " open\n")
-		if o, _ := r.outcome("replay1", 1); o != "PASS" || len(done) != 2 || done[0] != done[1] || opens != 1 {
+		if o != "PASS" || len(done) != 2 || done[0] != done[1] || opens != 1 {
 			t.Fatalf("round 1 %s, opened %d times; done calls %q\n%s", o, opens, done, r.evidence())
 		}
 	})
@@ -65,7 +65,7 @@ func TestStopApplyRetry(t *testing.T) {
 		} {
 			r.must("start", tc.id, "-m", "no steps")
 			uuid := r.uuid(tc.id)
-			r.write(r.path("h/.munsu/plugins/fake/fail.stop.once"), "")
+			r.write(munsuOf(r.home).Plugins("fake", "fail.stop.once"), "")
 			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
 				t.Fatalf("%s: the failed apply: %v", tc.name, err)
 			}
@@ -121,11 +121,7 @@ roles:
 		if r.host == "herdr" {
 			want = "the pane of seat die1/soldier-1 is gone"
 		}
-		var inbox string
-		r.waitFor("the exit notice", time.Minute, func() bool {
-			inbox += r.must("inbox")
-			return strings.Contains(inbox, want)
-		})
+		inbox := r.inbox("the exit notice", time.Minute, func(in string) bool { return strings.Contains(in, want) })
 		if r.host == "tmux" && !strings.Contains(inbox, "fake: unknown option --nope") {
 			t.Fatalf("exit notice without the harness's last line:\n%s\n%s", inbox, r.evidence())
 		}
@@ -146,10 +142,18 @@ func TestAttentionScrolled(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
 	r := newRig(t, "tmux")
-	seat := func(id string) taskdir.SeatDir { return r.seatDir(id, "soldier-1") }
+	attention := func(id string) string {
+		tk, _ := r.task(id)
+		for _, s := range tk.Seats {
+			if s.Name == "soldier-1" {
+				return s.Attention
+			}
+		}
+		return ""
+	}
 	for _, c := range [][3]string{{"scr1", "attn: ATTN trust this folder?", "trust_gate"}, {"scr2", "attn: ATTN trust this folder?", "trust_gate"}, {"scr3", "need: NEED approve the tool call?", "needs_input"}} {
 		r.must("start", c[0], "-m", c[1]+"\nsoldier: true")
-		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return strings.Contains(read(seat(c[0]).SeatYAML()), "attention: "+c[2]) })
+		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return attention(c[0]) == c[2] })
 	}
 	r.must("send", "scr3/soldier-1", "hello scr3")
 	mail := r.seatDir("scr3", "soldier-1").Inbox()
@@ -159,11 +163,7 @@ func TestAttentionScrolled(t *testing.T) {
 	})
 	// The beat is written as each 30s pane pass is queued, not once it has run, so two beats after
 	// the delivery span at least one 30s pane cycle, while the 1s doorbell steps hold the ring.
-	beat := func() time.Time {
-		var b struct{ Time time.Time }
-		yaml.Unmarshal([]byte(read(munsuOf(r.home).WatchBeat())), &b)
-		return b.Time
-	}
+	beat := func() time.Time { b, _ := beatOf(r.home); return b.Time }
 	for after, i := time.Now(), 0; i < 2; i++ {
 		r.waitFor("beat "+strconv.Itoa(i+1)+" after scr3's mail", time.Minute, func() bool { return beat().After(after) })
 		after = beat()
@@ -177,24 +177,22 @@ func TestAttentionScrolled(t *testing.T) {
 	r.seats("send-keys", "-t", r.paneOf("scr2/soldier-1"), "exit", "Enter")
 	r.seats("send-keys", "-t", r.paneOf("scr3/soldier-1"), "ok", "Enter")
 	answered := time.Now()
-	r.waitFor("scr3 unflagged", 30*time.Second, func() bool { return !strings.Contains(read(seat("scr3").SeatYAML()), "attention:") })
+	r.waitFor("scr3 unflagged", 30*time.Second, func() bool { return attention("scr3") == "" })
 	t.Logf("scr3 unflagged %s after its answer", time.Since(answered).Round(time.Second))
 	r.waitFor("scr3's held mail rung", time.Minute, func() bool { return bells() > 0 })
-	var inbox string
-	r.waitFor("the answered and exit notices", 2*time.Minute, func() bool {
-		inbox += r.must("inbox")
-		return strings.Contains(inbox, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(inbox, "seat scr2/soldier-1 exited on its own") && strings.Contains(inbox, "seat scr3/soldier-1 went on past needs_input")
+	inbox := r.inbox("the answered and exit notices", 2*time.Minute, func(in string) bool {
+		return strings.Contains(in, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(in, "seat scr2/soldier-1 exited on its own") && strings.Contains(in, "seat scr3/soldier-1 went on past needs_input")
 	})
 	// fake writes a hook state only once rung, after the date it logs for the bell.
 	rung, _ := strconv.ParseInt(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))[0], 10, 64)
 	if fi, err := os.Lstat(r.seatDir("scr3", "soldier-1").Busy()); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Unix() < rung || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
 		t.Fatalf("scr3: hook state written before its ring (%v), rung %d times\n%s", err, bells(), r.evidence())
 	}
-	if strings.Contains(inbox, "exited while") || strings.Contains(read(seat("scr1").SeatYAML()), "attention:") || strings.Contains(read(seat("scr2").SeatYAML()), "attention:") {
+	if strings.Contains(inbox, "exited while") || attention("scr1") != "" || attention("scr2") != "" {
 		t.Fatalf("a scrolled-off code still counts; lead inbox:\n%s\n%s", inbox, r.evidence())
 	}
 	for _, id := range []string{"scr1", "scr2"} {
-		if l := read(seat(id).Last()); !strings.Contains(l, "ATTN trust this folder?") {
+		if l := read(r.seatDir(id, "soldier-1").Last()); !strings.Contains(l, "ATTN trust this folder?") {
 			t.Fatalf("%s last.txt lost the scrolled-off code:\n%s", id, l)
 		}
 	}
@@ -231,7 +229,6 @@ children: {layouts: [solo], max: 4, depth: 1}
 		if err := os.WriteFile(r.fake("kid1", "soldier-1", "release"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		r.waitFor("kid1 round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("kid1", 1); return o != "" })
 		o, sha := r.outcome("kid1", 1)
 		r.waitFor("the child's result in the captain's inbox", time.Minute, func() bool {
 			return strings.Contains(read(r.fake("fleet1", "captain-1", "inbox")), sha)

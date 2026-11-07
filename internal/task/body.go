@@ -39,7 +39,7 @@ func split(body, name string) (in, out string) {
 	return strings.Join(ins, "\n"), strings.Join(outs, "\n")
 }
 
-// NextLines are the lines of a body's `## Next` section, one action each.
+// NextLines are the first nine lines of a body's `## Next` section, one action each.
 func NextLines(body string) []string {
 	var out []string
 	for _, l := range strings.Split(esc.Strip(Section(body, "Next")), "\n") {

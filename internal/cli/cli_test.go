@@ -39,6 +39,10 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
+// atStart is a runner made before any test's signal.Notify, so it reads the signals the test
+// binary inherited ignored.
+var atStart = plugin.NewRunner()
+
 type fakeHost struct {
 	pane.Host
 	alive  map[string]proc.State
@@ -81,6 +85,7 @@ type rig struct {
 	a        *app
 	out, err bytes.Buffer
 	home     string
+	h        store.Home
 	host     fakeHost
 	// lock is watch.lock, held while a watcher runs (watcher).
 	lock *os.File
@@ -100,7 +105,11 @@ func newRig(t *testing.T, tty bool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &rig{home: home}
+	h, err := store.Open([]string{"HOME=" + home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{home: home, h: h}
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
 	t.Setenv("MUNSU_SEAT", "")
@@ -120,7 +129,7 @@ func newRig(t *testing.T, tty bool) *rig {
 				return r.managerErr
 			}), nil
 		},
-		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitPastNotices, sys: task.OS(), runner: plugin.NewRunner(), cwd: cwd, environ: os.Environ()}
+		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitPastNotices, sys: task.OS(), runner: atStart, cwd: cwd, environ: os.Environ()}
 	return r
 }
 
@@ -182,12 +191,12 @@ func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	r.watcher(t)
-	d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+	d := r.h.Tasks("fix.login")
 	l, err := layout.Load("solo", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+	write(t, r.h.Config(), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
 		Lead: pane.LeadAddr("%1"), Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
@@ -224,11 +233,11 @@ func (r *rig) watcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Ready: now, Time: now, Exe: beat.Exe{Ino: 1}})
+	write(t, r.h.WatchBeat(), beat.Beat{Ident: id, Ready: now, Time: now, Exe: beat.Exe{Ino: 1}})
 	if r.lock != nil {
 		return
 	}
-	if r.lock, err = os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+	if r.lock, err = os.OpenFile(r.h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
 		err = syscall.Flock(int(r.lock.Fd()), syscall.LOCK_EX)
 	}
 	if err != nil {
@@ -321,7 +330,7 @@ func TestInitPrompting(t *testing.T) {
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
-			cfg, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
+			cfg, err := config.Load(r.h)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -334,12 +343,12 @@ func TestInitPrompting(t *testing.T) {
 			if c.in != nil && cfg.Projects["demo"].Path == "" {
 				t.Errorf("prompted project name not recorded: %v", cfg.Projects)
 			}
-			before, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "config.yaml"))
+			before, _ := os.ReadFile(r.h.Config())
 			r.a.in, r.a.prompt = failReader{t}, false
 			if code := r.run("init", "--json"); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) {
 				t.Errorf("re-run: exit %d %s", code, r.out.String())
 			}
-			if after, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "config.yaml")); !bytes.Equal(before, after) {
+			if after, _ := os.ReadFile(r.h.Config()); !bytes.Equal(before, after) {
 				t.Errorf("re-run changed config:\n%s\n%s", before, after)
 			}
 		})
@@ -359,7 +368,7 @@ func staleWatcher(t *testing.T, r *rig) {
 		t.Fatal(err)
 	}
 	at := time.Now().Add(-2 * beat.StaleAfter)
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
+	write(t, r.h.WatchBeat(), beat.Beat{Ident: id, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
 }
 
 func unresolvedService(t *testing.T, r *rig) {
@@ -381,7 +390,7 @@ func registeredStopped(t *testing.T, r *rig) {
 
 func register(t *testing.T, r *rig) {
 	s, _ := r.a.svc()
-	reg, err := s.Registration(store.Home{Root: filepath.Join(r.home, ".munsu")}, os.Environ())
+	reg, err := s.Registration(r.h, os.Environ())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +398,7 @@ func register(t *testing.T, r *rig) {
 }
 
 func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
-	root, err := filepath.EvalSymlinks(filepath.Join(r.home, ".munsu"))
+	root, err := filepath.EvalSymlinks(r.h.Root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -400,7 +409,7 @@ func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
 			t.Fatal(err)
 		}
 		at := time.Now()
-		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Service: label, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
+		write(t, r.h.WatchBeat(), beat.Beat{Ident: id, Service: label, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
 	}
 	beats(pid)
 	r.a.svc = func() (*service.Service, error) {
@@ -427,8 +436,8 @@ func pinOut(t *testing.T, r *rig, want string) {
 
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
-	tasks, err := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*"))
-	seats, err2 := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*", "seats", "*"))
+	tasks, err := filepath.Glob(r.h.Tasks("*"))
+	seats, err2 := filepath.Glob(r.h.Tasks("*", "seats", "*"))
 	if err != nil || err2 != nil {
 		t.Fatal(err, err2)
 	}
@@ -502,22 +511,22 @@ func TestRefusals(t *testing.T) {
 		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
 		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
 			// fix.login's direct writer would hold the new task's primary.
-			if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+			if err := os.RemoveAll(r.h.Tasks("fix.login")); err != nil {
 				t.Fatal(err)
 			}
 			startable(t, r)
-			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 		}},
 		{"start on a dirty primary repeats its flags", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix it's login", "--layout", "solo", "--harness", "fake", "--wait", "--timeout", "1m"},
 			`then run munsu start new1 --harness fake --layout solo -m 'fix it'\\''s login' --project app --timeout 1m --wait`, func(t *testing.T, r *rig) {
-				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+				if err := os.RemoveAll(r.h.Tasks("fix.login")); err != nil {
 					t.Fatal(err)
 				}
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
 		{"start on a dirty primary names a multi-line -m as a brief file, on a TTY", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix\nlogin"},
 			"munsu start new1 --brief FILE --project app…FILE holding the text you gave -m", func(t *testing.T, r *rig) {
-				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+				if err := os.RemoveAll(r.h.Tasks("fix.login")); err != nil {
 					t.Fatal(err)
 				}
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
@@ -528,7 +537,7 @@ func TestRefusals(t *testing.T) {
 		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; restart its service with munsu service restart", registeredStopped},
 		{"spawn with no home beside a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; install its service with " + unregistered, func(t *testing.T, r *rig) {
 			registeredStopped(t, r)
-			os.RemoveAll(filepath.Join(r.home, ".munsu"))
+			os.RemoveAll(r.h.Root)
 		}},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
@@ -545,7 +554,7 @@ func TestRefusals(t *testing.T) {
 		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			// soldier-1 hands in from a repo of its own, never the test's cwd.
-			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "seat.yaml"),
+			write(t, r.h.Tasks("fix.login", "seats", "soldier-1", "seat.yaml"),
 				taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Tree: worktree.Tree{Path: startable(t, r)}})
 		}},
 		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
@@ -557,7 +566,7 @@ func TestRefusals(t *testing.T) {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", c.seat)
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: c.host,
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: c.host,
 				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
 				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			if c.setup != nil {
@@ -652,7 +661,7 @@ func TestSeatRequests(t *testing.T) {
 		{[]string{"stop", "child", "--children", "stop"}, task.ManageReq{Kind: "manage", Verb: "stop", Target: "child", Children: "stop"}},
 		{[]string{"stop", "child", "--dry-run"}, task.ManageReq{Kind: "manage", Verb: "stop", Target: "child", DryRun: true}},
 	} {
-		dir := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
+		dir := r.h.Tasks("fix.login", "seats", "soldier-1", "rw", "req")
 		ents, _ := os.ReadDir(dir)
 		for _, e := range ents {
 			os.Remove(filepath.Join(dir, e.Name()))
@@ -679,7 +688,7 @@ func TestSeatRequests(t *testing.T) {
 func TestStopChildrenFlag(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	d := filepath.Join(r.home, ".munsu", "tasks", "kid")
+	d := r.h.Tasks("kid")
 	l, _ := layout.Load("solo", t.TempDir())
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
 	write(t, filepath.Join(d, "layout.yaml"), l)
@@ -699,8 +708,8 @@ func TestStopChildrenFlag(t *testing.T) {
 		r.fixture(t)
 		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: plugins},
 			"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
-			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"), k)
-			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "layout.yaml"), l)
+			write(t, r.h.Tasks(id, "task.yaml"), k)
+			write(t, r.h.Tasks(id, "layout.yaml"), l)
 		}
 		return r
 	}
@@ -722,7 +731,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		if code != 0 || !strings.Contains(r.out.String(), c.want) {
 			t.Errorf("%s, tty %v: exit %d, want %q in %s%s", c.args, c.tty, code, c.want, r.out.String(), r.err.String())
 		}
-		ids, _ := os.ReadDir(filepath.Join(r.home, ".munsu", "tasks"))
+		ids, _ := os.ReadDir(r.h.Tasks())
 		var names []string
 		for _, e := range ids {
 			names = append(names, e.Name())
@@ -730,7 +739,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
 			t.Errorf("%s: tasks %v after the stop", c.args, names)
 		}
-		if k, err := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", "kid2", "task.yaml")); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
+		if k, err := os.ReadFile(r.h.Tasks("kid2", "task.yaml")); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
 			t.Errorf("%s: kid2 %s, %v", c.args, k, err)
 		}
 	}
@@ -747,7 +756,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	// A stop that finds lone moved by another stop after it stopped kid2 still says so on a TTY:
 	// kid2's stop apply, by plugin mover, moves lone to tasks/.done.
 	m := lone(true)
-	mover := filepath.Join(m.home, ".munsu", "plugins", "mover")
+	mover := m.h.Plugins("mover")
 	write(t, filepath.Join(mover, "plugin.yaml"), []byte("name: mover\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(mover, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv \"$HOME/.munsu/tasks/lone\" \"$HOME/.munsu/tasks/.done/lone.100\"\necho '{\"ok\": true}'\n"))
 	if err := os.Chmod(filepath.Join(mover, "run"), 0o755); err != nil {
@@ -756,12 +765,12 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := m.run("plugin", "enable", "mover"); code != 0 {
 		t.Fatalf("enable mover: %s", m.err.String())
 	}
-	write(t, filepath.Join(m.home, ".munsu", "tasks", "kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
+	write(t, m.h.Tasks("kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(m.out.String(), "lone already stopped") || !strings.Contains(m.out.String(), "kid2 stopped with its parent") {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
 	}
 	n := lone(false, "noter")
-	noter := filepath.Join(n.home, ".munsu", "plugins", "noter")
+	noter := n.h.Plugins("noter")
 	write(t, filepath.Join(noter, "plugin.yaml"), []byte("name: noter\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(noter, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"x\", \"text\": \"MARK-apply\"}]}'\n"))
 	if err := os.Chmod(filepath.Join(noter, "run"), 0o755); err != nil {
@@ -779,15 +788,15 @@ func TestStopChildrenFlag(t *testing.T) {
 		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
 	} {
 		r := lone(false)
-		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), taskdir.Seat{Role: c.role, Harness: "claude"})
-		cache := filepath.Join(r.home, ".munsu", "cache", "lone", c.seat)
+		write(t, r.h.Tasks("lone", "seats", c.seat, "seat.yaml"), taskdir.Seat{Role: c.role, Harness: "claude"})
+		cache := r.h.Cache("lone", c.seat)
 		os.MkdirAll(filepath.Dir(cache), 0o700)
 		if err := os.Symlink(r.home, cache); err != nil {
 			t.Fatal(err)
 		}
 		code := r.run(strings.Fields(c.args)...)
-		k, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", "kid2", "task.yaml"))
-		_, lerr := os.Stat(filepath.Join(r.home, ".munsu", "tasks", "lone", "task.yaml"))
+		k, _ := os.ReadFile(r.h.Tasks("kid2", "task.yaml"))
+		_, lerr := os.Stat(r.h.Tasks("lone", "task.yaml"))
 		if code != 1 || !strings.Contains(r.err.String(), "seat lone/"+c.seat+": ") || strings.Contains(r.err.String(), "stopped with its parent") ||
 			strings.Contains(r.err.String(), "handed to") || strings.Contains(r.err.String(), "deleted branch") || lerr != nil || !strings.Contains(string(k), "lone/soldier-1") {
 			t.Errorf("%s: exit %d, lone %v, kid2 %s, stderr %s", c.args, code, lerr, k, r.err.String())
@@ -799,7 +808,7 @@ func TestStopStopped(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
 	for name, hooks := range map[string]string{"tidy": "stop", "gate": "done"} {
-		d := filepath.Join(r.home, ".munsu", "plugins", name)
+		d := r.h.Plugins(name)
 		write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\nhooks: ["+hooks+"]\nplatforms: [darwin, linux]\n"))
 		write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true}'\n"))
 		if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
@@ -811,7 +820,7 @@ func TestStopStopped(t *testing.T) {
 	}
 	l, _ := layout.Load("solo", t.TempDir())
 	for _, id := range []string{"old", "pend", "pendj"} {
-		d := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".100")
+		d := r.h.Done(id + ".100")
 		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
 		write(t, filepath.Join(d, "layout.yaml"), l)
 		write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
@@ -877,11 +886,11 @@ func TestStopUnread(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
-			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
+			d := r.h.Tasks("lone")
 			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Dynamic: map[string]int{"soldier-2": 1}},
 				taskdir.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
 			if strings.HasPrefix(c.name, "release notice") {
-				tree, dir := filepath.Join(r.home, ".munsu", "trees", "lone", "soldier-2"), filepath.Join(r.home, ".munsu", "plugins", "tree")
+				tree, dir := r.h.Trees("lone", "soldier-2"), r.h.Plugins("tree")
 				write(t, filepath.Join(dir, "plugin.yaml"), []byte("name: tree\nversion: 1\nexec: run\nhooks: [worktree]\nplatforms: [darwin, linux]\n"))
 				write(t, filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-release\"}]}'\n"))
 				if err := os.Chmod(filepath.Join(dir, "run"), 0o755); err != nil {
@@ -911,10 +920,10 @@ func TestStopUnread(t *testing.T) {
 			}
 			if c.queued != "" {
 				// The from line is the sender's own; the queue's location names the sender.
-				write(t, filepath.Join(r.home, ".munsu", "tasks", c.queued, q), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
+				write(t, r.h.Tasks(c.queued, q), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
 			}
 			if c.name == "queued in an outbox that is a link" {
-				out := filepath.Join(r.home, ".munsu", "tasks", c.queued)
+				out := r.h.Tasks(c.queued)
 				if err := cmp.Or(os.Rename(out, filepath.Join(r.home, "elsewhere")), os.Symlink(filepath.Join(r.home, "elsewhere"), out)); err != nil {
 					t.Fatal(err)
 				}
@@ -922,11 +931,11 @@ func TestStopUnread(t *testing.T) {
 			if strings.HasPrefix(c.queued, "par/") {
 				k.Parent, k.Lead = "par/soldier-1", pane.Addr{}
 				write(t, filepath.Join(d, "task.yaml"), k)
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "layout.yaml"), l)
+				write(t, r.h.Tasks("par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+				write(t, r.h.Tasks("par", "layout.yaml"), l)
 			}
 			code := r.run(strings.Fields(c.args)...)
-			out := strings.ReplaceAll(r.out.String(), filepath.Join(r.home, ".munsu"), "HOME")
+			out := strings.ReplaceAll(r.out.String(), r.h.Root, "HOME")
 			for _, w := range c.want {
 				if code != 0 || !strings.Contains(out, w) {
 					t.Fatalf("exit %d, want %q in %s%s", code, w, out, r.err.String())
@@ -959,12 +968,12 @@ func TestStopUnread(t *testing.T) {
 // spawnHost writes the ident exec-seat would write, so a lead spawn completes.
 type spawnHost struct {
 	pane.Host
-	home string
+	h store.Home
 }
 
 func (h spawnHost) Spawn(a pane.Addr, _, _ string, _ []string) (int, error) {
 	id, seat, _ := strings.Cut(a.String(), "/")
-	return os.Getpid(), store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid()})
+	return os.Getpid(), store.WriteYAML(h.h.Tasks(id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid()})
 }
 func (spawnHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
 func (spawnHost) Adopt() (pane.Addr, error)                  { return pane.LeadAddr("%1"), nil }
@@ -981,8 +990,8 @@ func TestLeadReviewRerolls(t *testing.T) {
 	}
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"), round(1, sha, taskdir.RoundFail))
+	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
+	writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundFail))
 	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "seat fix.login/reviewer-1.r2: role reviewer has no harness") {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -999,24 +1008,23 @@ func TestSpawnLead(t *testing.T) {
 			t.Fatalf("git %v: %s", args, out)
 		}
 	}
-	m := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(m, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
+	write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n" +
 		"  worker: {harness: fake, count: 1, access: write}\n  reviewer: {harness: fake, count: 1, access: read}\nlimits: {max_seats: 4, max_depth: 1}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
-	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
-	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
-	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
-	r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+	write(t, r.h.Tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+	write(t, r.h.Tasks("t1", "layout.yaml"), l)
+	write(t, r.h.Tasks("t1", "brief.md"), []byte("do it\n"))
+	write(t, r.h.Tasks("t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+	r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 	r.watcher(t)
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	if b, _ := os.ReadFile(filepath.Join(m, "tasks", "t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" {
+	if b, _ := os.ReadFile(r.h.Tasks("t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" {
 		t.Fatalf("brief %q", b)
 	}
 }
@@ -1055,21 +1063,20 @@ func TestReviewSupersedes(t *testing.T) {
 			}
 			out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 			sha := strings.TrimSpace(string(out))
-			m := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(m, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-			write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
+			write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 			l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n  reviewer: {harness: fake, count: 1, access: read}\n"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
-			write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
-			write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
-			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
-			writeRounds(t, filepath.Join(m, "tasks", "t1"), round(1, sha, tc.round...))
-			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			write(t, r.h.Tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+			write(t, r.h.Tasks("t1", "layout.yaml"), l)
+			write(t, r.h.Tasks("t1", "brief.md"), []byte("do it\n"))
+			write(t, r.h.Tasks("t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+			writeRounds(t, r.h.Tasks("t1"), round(1, sha, tc.round...))
+			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 			if tc.fail {
-				r.a.host = func(string, store.Home) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
+				r.a.host = func(string, store.Home) (pane.Host, error) { return failSpawnHost{spawnHost{h: r.h}}, nil }
 			}
 			r.watcher(t)
 			args := []string{"review", "t1"}
@@ -1085,7 +1092,7 @@ func TestReviewSupersedes(t *testing.T) {
 
 func (r *rig) plugin(t *testing.T) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "plugins", "p1")
+	d := r.h.Plugins("p1")
 	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: p1\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true}'\n"))
 	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
@@ -1105,7 +1112,7 @@ func TestStartDefaultProject(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
 				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}}})
 			if c.outside {
 				r.a.cwd = t.TempDir()
@@ -1136,13 +1143,13 @@ func TestResumeProjectWarning(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
 				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
 			l, err := layout.Load("scout", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
-			d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+			d := r.h.Tasks("sc1")
 			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			sha := strings.Repeat("a", 40)
@@ -1161,7 +1168,7 @@ func TestStartConcludedCouncil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+	d := r.h.Tasks("sc1")
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
@@ -1211,7 +1218,7 @@ func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
 	r.watcher(t)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+startableKey+"}\n"+
+	write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+startableKey+"}\n"+
 		"- {harness: fake, version: \"0.9\", provider: direct, args: "+startableKey+"}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
@@ -1248,10 +1255,9 @@ func startable(t *testing.T, r *rig) string {
 			t.Fatal(string(out))
 		}
 	}
-	root := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte(startableHarness))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"))
-	write(t, filepath.Join(root, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
+	write(t, r.h.Harnesses("fake.yaml"), []byte(startableHarness))
+	write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"))
+	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]config.Role{"soldier": {Harness: config.Names{"fake"}}, "reviewer": {Harness: config.Names{"fake"}}}},
 		Projects: map[string]config.Project{"app": {Path: repo}}})
 	return repo
@@ -1281,7 +1287,7 @@ func TestClocks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+			d := r.h.Tasks("fix.login")
 			if tc.attention != "" {
 				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
 			}
@@ -1319,10 +1325,10 @@ func TestClocks(t *testing.T) {
 				t.Fatal(err)
 			}
 			sv, rv := s.Tasks[0].Seats[0], s.Tasks[0].Rounds[0]
-			if sv.Busy != tc.busyOut || (sv.SilentAfter == 20*time.Minute) != tc.silent || tc.silent && (sv.Quiet < 2*time.Minute || sv.Quiet > 2*time.Minute+5*time.Second) {
+			if sv.Busy != tc.busyOut || (sv.SilentAfter == layout.DefaultSilentAfter) != tc.silent || tc.silent && (sv.Quiet < 2*time.Minute || sv.Quiet > 2*time.Minute+5*time.Second) {
 				t.Errorf("busy %v quiet %s of %s", sv.Busy, sv.Quiet, sv.SilentAfter)
 			}
-			if open := tc.round != nil; (rv.Timeout == 45*time.Minute) != open || open && (rv.Age < 2*time.Minute || rv.Age > 2*time.Minute+5*time.Second) {
+			if open := tc.round != nil; (rv.Timeout == layout.DefaultReviewTimeout) != open || open && (rv.Age < 2*time.Minute || rv.Age > 2*time.Minute+5*time.Second) {
 				t.Errorf("round %s age %s of %s", rv.Outcome, rv.Age, rv.Timeout)
 			}
 		})
@@ -1335,10 +1341,10 @@ func TestDoctorHookContext(t *testing.T) {
 		t.Run(map[bool]string{false: "json", true: "tty"}[tty], func(t *testing.T) {
 			r := newRig(t, tty)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
 				Projects: map[string]config.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
 			r.plugin(t)
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat >> \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
+			write(t, r.h.Plugins("p1", "run"), []byte("#!/bin/sh\ncat >> \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {
 				t.Fatalf("enable: %s", r.err.String())
 			}
@@ -1378,7 +1384,7 @@ func TestDoctorNoticeReader(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			r.plugin(t)
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > /dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"mk7f3e-kind\", \"to\": \"mk7f3e-to\", \"text\": \"mk7f3e-text\"}]}'\n"))
+			write(t, r.h.Plugins("p1", "run"), []byte("#!/bin/sh\ncat > /dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"mk7f3e-kind\", \"to\": \"mk7f3e-to\", \"text\": \"mk7f3e-text\"}]}'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {
 				t.Fatalf("enable: %s", r.err.String())
 			}
@@ -1423,7 +1429,7 @@ func TestInitPluginIdempotent(t *testing.T) {
 	if code := r.run("init", "--plugin", "p1"); code != 0 {
 		t.Fatalf("init: %s", r.err.String())
 	}
-	cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+	cfg := r.h.Config()
 	before, _ := os.Stat(cfg)
 	time.Sleep(10 * time.Millisecond)
 	if code := r.run("init", "--plugin", "p1"); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) {
@@ -1448,7 +1454,7 @@ func TestDashboardPaths(t *testing.T) {
 			t.Errorf("quiet send %q: %v, out %q", text, err, r.out.String())
 		}
 	}
-	sent, _ := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "outbox", "*"))
+	sent, _ := filepath.Glob(r.h.Tasks("fix.login", "seats", "lead", "outbox", "*"))
 	var bodies []string
 	for _, f := range sent {
 		b, _ := os.ReadFile(f)

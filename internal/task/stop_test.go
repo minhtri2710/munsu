@@ -1213,10 +1213,8 @@ func TestStopApplyRetry(t *testing.T) {
 	if len(f.stopped("t1")) != 1 {
 		t.Fatalf("task not moved: %v", f.stopped("t1"))
 	}
-	var p pendingApply
-	if err := store.ReadYAML(taskdir.Dir(f.stopped("t1")[0]).PendingApply(), 1<<20, &p); err != nil ||
-		!slices.Equal(p.Plugins, []string{"forge"}) || !p.Discard || p.Event != tk.UUID+"/stop/apply" {
-		t.Fatalf("pending apply %+v: %v", p, err)
+	if rec, err := Stopped(f.e, "t1"); err != nil || rec == nil || !slices.Equal(rec.PendingApply(), []string{"forge"}) {
+		t.Fatalf("record %+v: %v; want forge's apply pending", rec, err)
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")

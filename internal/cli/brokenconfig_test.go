@@ -86,7 +86,7 @@ func TestBrokenConfig(t *testing.T) {
 			if c.args[0] == "land" {
 				r.forge(t)
 			}
-			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+			d := r.h.Tasks("fix.login")
 			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), taskdir.Seat{Role: "reviewer", Harness: "pi"})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
 				t.Fatal(err)
@@ -100,7 +100,7 @@ func TestBrokenConfig(t *testing.T) {
 				write(t, filepath.Join(d, "layout.yaml"), l)
 			}
 			if c.broken {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cmp.Or(c.config, brokenConfig)))
+				write(t, r.h.Config(), []byte(cmp.Or(c.config, brokenConfig)))
 			}
 			if c.config == noHome {
 				t.Setenv("HOME", "")
@@ -135,7 +135,7 @@ func TestBrokenConfig(t *testing.T) {
 func TestBrokenConfigViews(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(`max_tasks: "\x1b]0;x\x07"`+"\n"))
+	write(t, r.h.Config(), []byte(`max_tasks: "\x1b]0;x\x07"`+"\n"))
 	if code := r.run("ls", "--json"); code != 0 {
 		t.Fatalf("ls exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -192,7 +192,7 @@ func TestBrokenConfigViews(t *testing.T) {
 func TestBrokenConfigNextStep(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("max_load: -1\n"))
+	write(t, r.h.Config(), []byte("max_load: -1\n"))
 	if code := r.run("inbox", "--json"); code != 0 {
 		t.Fatalf("inbox exit %d: %s", code, r.err.String())
 	}

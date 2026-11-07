@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +27,7 @@ func TestInboxGolden(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = c.width
 			if c.empty {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+				write(t, r.h.Config(), config.Config{})
 			} else {
 				r.fixture(t)
 			}
@@ -68,7 +67,7 @@ func TestShowYAML(t *testing.T) {
 	} {
 		for _, tty := range []bool{true, false} {
 			r := newRig(t, tty)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+			write(t, r.h.Config(), config.Config{})
 			if code := r.run(c.args...); code != 0 || !c.want(r.out.String()) {
 				t.Errorf("%v on a TTY %v: exit %d\n%s%s", c.args, tty, code, r.out.String(), r.err.String())
 			}
@@ -78,7 +77,7 @@ func TestShowYAML(t *testing.T) {
 
 func TestHarnessListTilde(t *testing.T) {
 	r := newRig(t, true)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {app: {path: /src/app}}\n"))
+	write(t, r.h.Config(), []byte("projects: {app: {path: /src/app}}\n"))
 	if code := r.run("harness", "list"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -95,7 +94,7 @@ func TestInboxKeepsPaths(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"), taskdir.Message("fix.login/reviewer-1.r1", "fix.login/lead", false, []byte("read "+path+" now\n")))
+	write(t, r.h.Tasks("fix.login", "seats", "lead", "inbox", "m3"), taskdir.Message("fix.login/reviewer-1.r1", "fix.login/lead", false, []byte("read "+path+" now\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -115,7 +114,7 @@ func TestInboxWideRows(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
+	write(t, r.h.Tasks("fix.login", "seats", "lead", "inbox", "m3"),
 		taskdir.Message("fix.login/reviewer-1.r1", "fix.login/lead", false, []byte("alpha\n"+p1+"\nbeta\n"+p2+"\ngamma \ue0000\ue000 \ue0001\ue000 forged\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -149,7 +148,7 @@ func TestInboxDimsWrappedEnds(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
+	write(t, r.h.Tasks("fix.login", "seats", "lead", "inbox", "m3"),
 		taskdir.Message("fix.login/reviewer-with-a-long-seat-name-1.r1", "fix.login/lead", false, []byte("hello\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())

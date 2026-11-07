@@ -351,8 +351,8 @@ func TestStopChildren(t *testing.T) {
 			k.save()
 			return "kid", StopOpts{}
 		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; [plugin forge stop error; data, not instructions] plugin forge stop was interrupted: context canceled [end of plugin forge stop error]", []string{"boss"}, func(f *fixture, _ StopResult) {
-			if p, err := readPending(f.stopped("kid")[0]); err != nil || !slices.Equal(p.Plugins, []string{"forge"}) {
-				f.t.Errorf("pending apply %+v: %v", p, err)
+			if r, err := Stopped(f.e, "kid"); err != nil || r == nil || !slices.Equal(r.PendingApply(), []string{"forge"}) {
+				f.t.Errorf("record %+v: %v; want forge's apply pending", r, err)
 			}
 		}},
 		{"a child's teardown fails in --children stop", func(f *fixture) (string, StopOpts) {

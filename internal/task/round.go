@@ -14,10 +14,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Thresholds are the majority rule's over n readers.
 func Thresholds(n int) (pass, fail int) { return n/2 + 1, n - n/2 }
 
-// Tally is the majority rule over n readers.
 func Tally(n, pass, fail int, allIn bool) taskdir.Outcome {
 	needPass, needFail := Thresholds(n)
 	switch {

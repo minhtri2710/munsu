@@ -64,13 +64,13 @@ func TestAttach(t *testing.T) {
 		// herdr acts by ident, as herdr does.
 		herdr bool
 		live  []string
-		setup func(t *testing.T, dir string)
+		setup func(t *testing.T, h store.Home, dir string)
 		want  string
 	}{
 		{"the lead by its recorded tag", "fix.login/lead", false, []string{"lead:%1"}, nil, "attached lead:%1"},
 		{"a seat with a pane", "fix.login/soldier-1", false, []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
 		{"a lead with no pane", "fix.login/lead", false, nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
-		{"a task with no lead recorded", "fix.login/lead", false, nil, func(t *testing.T, dir string) {
+		{"a task with no lead recorded", "fix.login/lead", false, nil, func(t *testing.T, h store.Home, dir string) {
 			p := filepath.Join(dir, "task.yaml")
 			b, err := os.ReadFile(p)
 			if err != nil {
@@ -79,10 +79,10 @@ func TestAttach(t *testing.T) {
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
 		{"a dead seat that saved no screen", "fix.login/soldier-2", false, nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
-		{"a dead seat whose process runs another program", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
+		{"a dead seat whose process runs another program", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			keepExit(t, dir, "soldier-2", taskdir.RunsOther)
 		}, "dead: " + taskdir.RunsOther},
-		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
+		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			id, err := proc.Probe(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
@@ -90,26 +90,26 @@ func TestAttach(t *testing.T) {
 			id.Program = "claude"
 			write(t, filepath.Join(dir, "seats", "soldier-2", "ident"), id)
 		}, "dead: " + taskdir.RunsOther},
-		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
+		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
-		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
-			holdStart(t, store.Home{Root: filepath.Dir(filepath.Dir(dir))}, "fix.login")
+		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
+			holdStart(t, h, "fix.login")
 		}, "seat fix.login/soldier-2 is starting: munsu start has not spawned it yet; attach once munsu ls fix.login/soldier-2 reads it alive"},
-		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
-			lk, err := store.LockTasks(store.Home{Root: filepath.Dir(filepath.Dir(dir))}, []string{"fix.login"})
+		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
+			lk, err := store.LockTasks(h, []string{"fix.login"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(lk.Unlock)
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
-		{"a dead seat whose state cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
+		{"a dead seat whose state cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},
 		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", false, nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
 		{"a herdr seat with no ident whose label holds a pane", "fix.login/soldier-2", true, []string{"fix.login/soldier-2"}, nil, "seat fix.login/soldier-2" + dead},
 		{"a seat the task does not have", "fix.login/bogus", false, nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
-		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
+		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
 				t.Fatal(err)
 			}
@@ -119,7 +119,7 @@ func TestAttach(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			if c.setup != nil {
-				c.setup(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
+				c.setup(t, r.h, r.h.Tasks("fix.login"))
 			}
 			var attached string
 			live := map[string]bool{}
@@ -283,7 +283,7 @@ func TestPickers(t *testing.T) {
 			}()
 			r := newRig(t, c.tty)
 			r.fixture(t)
-			gone := r.tasks(".done", "gone.100")
+			gone := r.h.Done("gone.100")
 			taskDir(t, gone, "gone", "solo", nil)
 			seatYAML(t, gone, "soldier-1", taskdir.Seat{}, false)
 			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
@@ -296,7 +296,7 @@ func TestPickers(t *testing.T) {
 				r.a.in = iotest.OneByteReader(strings.NewReader(c.in))
 			}
 			if c.other {
-				d := filepath.Join(r.home, ".munsu", "tasks")
+				d := r.h.Tasks()
 				b, err := os.ReadFile(filepath.Join(d, "fix.login", "layout.yaml"))
 				if err != nil {
 					t.Fatal(err)
@@ -314,7 +314,7 @@ func TestPickers(t *testing.T) {
 			if attached != "" {
 				got += "attached " + attached
 			}
-			msgs, _ := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*", "seats", "lead", "outbox", "*"))
+			msgs, _ := filepath.Glob(r.h.Tasks("*", "seats", "lead", "outbox", "*"))
 			for _, m := range msgs {
 				b, err := os.ReadFile(m)
 				if err != nil {
@@ -342,7 +342,7 @@ func TestPickerRefusals(t *testing.T) {
 			r := newRig(t, true)
 			r.fixture(t)
 			if !c.tasks {
-				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
+				if err := os.RemoveAll(r.h.Tasks()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -387,16 +387,13 @@ func TestSpinner(t *testing.T) {
 		})
 	}
 	r := newRig(t, true)
-	r.a.accessible = true
-	r.a.e.Warn = r.a.warn
-	err := r.a.spin("working", func() error {
-		r.a.e.Warn("late")
-		if r.err.Len() != 0 {
-			t.Errorf("warning printed under the spinner: %q", r.err.String())
-		}
-		return nil
-	})
-	if err != nil || !strings.Contains(r.err.String(), "warning: late") {
-		t.Errorf("err %v, held warning not printed: %q", err, r.err.String())
+	r.fixture(t)
+	r.a.err = &r.out
+	if code := r.run("start", "fix.login", "--layout", "solo", "--dry-run"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+	out := r.out.String()
+	if cleared, warned := strings.LastIndex(out, "\r\x1b[K"), strings.Index(out, "warning: task fix.login exists"); cleared < 0 || warned < cleared {
+		t.Errorf("warning not held until the spinner ends: %q", out)
 	}
 }

@@ -84,7 +84,6 @@ type manager interface {
 	unload(label string) error
 	// reload tells the manager a registration file is gone.
 	reload() error
-	// bound is whether uninstall must unload the job.
 	bound(label string) bool
 	stop(label string) error
 	// settle returns once a stopped watcher exited, as exited, which waits up to d, reports;

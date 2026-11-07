@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
@@ -76,26 +77,24 @@ func TestEndProvesOwnership(t *testing.T) {
 		}
 		return read(p)
 	}
-	// recordAt writes pid, passed through recycle when set, the way its writer records it: the
-	// rig's server record, watch.beat with the full command line under ident, and a seat's
-	// ident naming the harness.
-	recordAt := func(path string, pid int, recycle func(proc.Ident) proc.Ident) {
+	// identOf is pid's ident, naming program when set, as a seat's ident names its harness, and
+	// passed through recycle when set.
+	identOf := func(pid int, program string, recycle func(proc.Ident) proc.Ident) proc.Ident {
 		id, err := proc.Probe(pid)
-		if filepath.Base(path) == "ident" {
-			id.Program = "sleep"
+		if err != nil {
+			t.Fatal(err)
+		}
+		if program != "" {
+			id.Program = program
 		}
 		if recycle != nil {
 			id = recycle(id)
 		}
-		var v any = identRecord{identFormat, id}
-		switch filepath.Base(path) {
-		case "watch.beat":
-			v = map[string]any{"ident": id, "version": "e2e"}
-		case "ident":
-			v = id
-		}
-		data, merr := yaml.Marshal(v)
-		for _, err := range []error{err, merr, os.MkdirAll(filepath.Dir(path), 0o700)} {
+		return id
+	}
+	recordAt := func(path string, v any) {
+		data, err := yaml.Marshal(v)
+		for _, err := range []error{err, os.MkdirAll(filepath.Dir(path), 0o700)} {
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -150,9 +149,9 @@ func TestEndProvesOwnership(t *testing.T) {
 		watcher, watcherExited := sleep(nil)
 		seat, seatExited := sleep(&syscall.SysProcAttr{Setpgid: true})
 		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
-		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
-		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), watcher.Process.Pid, tc.recycle)
-		recordAt(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), seat.Process.Pid, tc.recycle)
+		recordAt(filepath.Join(root, "server"), identRecord{identFormat, identOf(srv.Process.Pid, "", tc.recycle)})
+		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), beat.Beat{Ident: identOf(watcher.Process.Pid, "", tc.recycle)})
+		recordAt(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), identOf(seat.Process.Pid, "sleep", tc.recycle))
 		if tc.owner != "" {
 			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
 				t.Fatal(err)
@@ -347,9 +346,9 @@ func TestEndSignals(t *testing.T) {
 		}
 		return root
 	}
-	beat := func(pid int) []byte {
+	beatData := func(pid int) []byte {
 		id, err := proc.Probe(pid)
-		data, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
+		data, merr := yaml.Marshal(beat.Beat{Ident: id})
 		for _, err := range []error{err, merr} {
 			if err != nil {
 				t.Fatal(err)
@@ -392,7 +391,7 @@ func TestEndSignals(t *testing.T) {
 		{"a hook that works in the root, recorded nowhere, and runs on", nil, nil, true, "", func(root string) { sleepIn(root, "60", nil) }},
 		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, starting, func(root string) {
 			prep, dst := filepath.Join(root, "beat"), munsuOf(filepath.Join(root, "h")).WatchBeat()
-			write(prep, beat(startingWatcher))
+			write(prep, beatData(startingWatcher))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -407,7 +406,7 @@ func TestEndSignals(t *testing.T) {
 		}},
 		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
 			prep, dst := filepath.Join(root, "beat"), munsuOf(filepath.Join(root, "h")).WatchBeat()
-			write(prep, beat(watcher))
+			write(prep, beatData(watcher))
 			write(filepath.Join(root, "tmux", "lead"), nil)
 			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {

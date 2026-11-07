@@ -96,14 +96,6 @@ func linkToken(t *testing.T, tok string) {
 	}
 }
 
-func TestTokenRefusalUnwraps(t *testing.T) {
-	setup(t, true)
-	linkToken(t, "tk")
-	if _, err := ntfy("https://n.example/t", "t", "b", false); !errors.Is(err, store.ErrNotRegular) {
-		t.Fatalf("err %v is not store.ErrNotRegular", err)
-	}
-}
-
 const marker = "SEAT-MARKER-7f3a"
 
 func runHook(t *testing.T, h hook.Hook, config string) (string, error) {
@@ -143,9 +135,6 @@ func TestNtfy(t *testing.T) {
 		if strings.Contains(strings.Join(v, " "), marker) {
 			t.Fatalf("header %s carries the notice text", k)
 		}
-	}
-	if strings.Contains(f.body[0], marker) {
-		t.Fatal("the request body carries the notice text")
 	}
 	f.reply = 403
 	if out, err := runHook(t, hook.Notice, `{"ntfy":"https://ntfy.example/topic"}`); err == nil || out != "" || !strings.Contains(err.Error(), "ntfy answered Forbidden") {

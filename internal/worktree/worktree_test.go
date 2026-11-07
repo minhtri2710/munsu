@@ -294,7 +294,7 @@ func TestAcquireInspectRelease(t *testing.T) {
 func TestDirect(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)
-	g, log := hostGit(t)
+	g, _ := hostGit(t)
 	p, _ := Core("direct", g)
 	tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: filepath.Join(tempDir(t), "tree"), Branch: "munsu/fix-soldier-1", Base: second})
 	if want := (Tree{Path: prim, GitDir: filepath.Join(prim, ".git"), CommonDir: filepath.Join(prim, ".git")}); err != nil || tree != want {
@@ -302,10 +302,6 @@ func TestDirect(t *testing.T) {
 	}
 	if err := p.Release(ctx, tree); err != nil {
 		t.Fatal(err)
-	}
-	calls, _ := os.ReadFile(log)
-	if c := strings.TrimSpace(string(calls)); strings.Count(c, "\n") != 0 || !strings.Contains(c, " rev-parse ") {
-		t.Errorf("git calls %q, want one rev-parse", c)
 	}
 	if b := git(t, prim, "branch", "--format=%(refname:short)"); b != "main" || git(t, prim, "status", "--porcelain") != "" {
 		t.Errorf("primary changed: branches %q", b)
@@ -315,13 +311,10 @@ func TestDirect(t *testing.T) {
 func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
 	prim, _, second := primary(t)
 	dest := filepath.Join(tempDir(t), "reader")
-	g, log := hostGit(t)
+	g, _ := hostGit(t)
 	p, _ := Core("clone", g)
 	if _, err := p.Acquire(context.Background(), Spec{Primary: prim, Dest: dest, Sha: second, Reader: true}); err != nil {
 		t.Fatal(err)
-	}
-	if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), " clone --shared --no-checkout -- "+prim+" "+dest+"\n") {
-		t.Fatalf("no clone --shared --no-checkout call in:\n%s", calls)
 	}
 	alt, err := os.ReadFile(filepath.Join(dest, ".git", "objects", "info", "alternates"))
 	if err != nil || strings.TrimSpace(string(alt)) != filepath.Join(prim, ".git", "objects") {

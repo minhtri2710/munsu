@@ -10,7 +10,6 @@ var (
 	lookPath = exec.LookPath
 )
 
-// Title and body are argv items, never part of a script.
 func Argv(title, body string, sound bool) ([]string, error) {
 	if goos == "darwin" {
 		p, err := lookPath("/usr/bin/osascript")

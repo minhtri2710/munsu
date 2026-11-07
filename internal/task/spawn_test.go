@@ -69,7 +69,9 @@ func TestSpawnRefusals(t *testing.T) {
 			delete(tk.Layout.Roles, "soldier")
 			delete(tk.Layout.Roles, "reviewer")
 			tk.Layout.Limits.MaxSeats = 1
-			store.WriteYAML(tk.dir.LayoutYAML(), tk.Layout)
+			if err := store.WriteYAML(tk.dir.LayoutYAML(), tk.Layout); err != nil {
+				f.t.Fatal(err)
+			}
 		}, "lead", "worker", "1 seat fills max_seats 1; only a spawned seat can be retired", "", 0},
 		{"slot freed by a retired seat, index not reused", fit, retire, "lead", "worker", "", "worker-3", 1},
 		{"max_depth unset, the lead spawns at depth 1", "limits: {max_seats: 4}\n", nil, "lead", "worker", "", "worker-2", 1},

@@ -20,7 +20,7 @@ import (
 
 func (r *rig) forge(t *testing.T) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "plugins", "forge")
+	d := r.h.Plugins("forge")
 	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: forge\nversion: 1\nexec: run\ncommands: [land]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte(`#!/bin/sh
 cat > "$HOME/stdin.json"
@@ -104,7 +104,7 @@ func TestPluginCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tasks := filepath.Join(r.home, ".munsu", "tasks")
+			tasks := r.h.Tasks()
 			write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, filepath.Join(tasks, "t2", "layout.yaml"), l)
 			write(t, filepath.Join(tasks, "t3", "task.yaml"), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
@@ -119,7 +119,7 @@ func TestPluginCommand(t *testing.T) {
 			if c.out != "" {
 				write(t, filepath.Join(r.home, "out.json"), []byte(c.out))
 			}
-			manifest := filepath.Join(r.home, ".munsu", "plugins", "forge", "plugin.yaml")
+			manifest := r.h.Plugins("forge", "plugin.yaml")
 			switch c.name {
 			case "declared only in another project":
 				if r.run("plugin", "disable", "forge", "--project", "app") != 0 {
@@ -138,7 +138,7 @@ func TestPluginCommand(t *testing.T) {
 				t.Chdir(cwd)
 				t.Setenv("HOME", "")
 			case "then stop with a stop hook notice":
-				d := filepath.Join(r.home, ".munsu", "plugins", "tidy")
+				d := r.h.Plugins("tidy")
 				write(t, filepath.Join(d, "plugin.yaml"), []byte("name: tidy\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
 				write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"x\", \"text\": \"MARK-apply\"}]}'\n"))
 				if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil || r.run("plugin", "enable", "tidy") != 0 {
@@ -149,10 +149,10 @@ func TestPluginCommand(t *testing.T) {
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "inbox", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "t2/soldier-2", false, []byte("hi\n")))
 			case "no plugin enabled":
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+				write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			}
 			if c.broken {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(brokenConfig))
+				write(t, r.h.Config(), []byte(brokenConfig))
 			}
 			if c.seat {
 				t.Setenv("MUNSU_TASK", "fix.login")
@@ -218,7 +218,7 @@ func TestPluginCommandCall(t *testing.T) {
 	if got, w := mustJSON(t, res), mustJSON(t, map[string]any{"plugin": "forge", "command": "land", "task": "fix.login", "event": in.Event, "ok": true, "notices": notices, "stopped": false, "unread": []task.Unread{}, "unpassed": []any{}, "switched": "", "stop_notices": []any{}}); got != w {
 		t.Errorf("result %s, want %s", got, w)
 	}
-	if ents, _ := os.ReadDir(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox")); len(ents) != 1 {
+	if ents, _ := os.ReadDir(r.h.Tasks("fix.login", "seats", "lead", "inbox")); len(ents) != 1 {
 		t.Errorf("a notice reached the lead's inbox: %d messages", len(ents))
 	}
 }
@@ -240,8 +240,8 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "t2", "layout.yaml"), l)
+	write(t, r.h.Tasks("t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+	write(t, r.h.Tasks("t2", "layout.yaml"), l)
 	write(t, filepath.Join(r.home, "hang"), []byte{})
 	write(t, filepath.Join(r.home, "out.json"), []byte(`{"ok": true, "then": "stop"}`))
 	done := make(chan int, 1)
@@ -273,7 +273,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 			t.Fatalf("the plugin's child %d outlived the Ctrl-C", pid)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(r.home, ".munsu", "tasks", "t2")); r.out.Len() != 0 || err != nil {
+	if _, err := os.Stat(r.h.Tasks("t2")); r.out.Len() != 0 || err != nil {
 		t.Errorf("stdout %q; t2: %v", r.out.String(), err)
 	}
 }

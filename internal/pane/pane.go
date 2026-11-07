@@ -147,7 +147,6 @@ func NotInstalled(name string) error {
 	return &refusal.Refusal{Why: "pane host " + name + " is not installed", Step: "install it", Cause: ErrNotInstalled}
 }
 
-// The pane hosts, in the order a picker offers them.
 const (
 	Herdr = "herdr"
 	Tmux  = "tmux"
@@ -282,6 +281,7 @@ func execRun(wait time.Duration) runner {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		c := exec.CommandContext(ctx, args[0], args[1:]...)
+		// A child of the host that holds its stdout would hold Output past ctx's end.
 		c.WaitDelay = time.Second
 		var stderr bytes.Buffer
 		c.Stderr = &stderr

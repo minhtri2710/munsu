@@ -36,7 +36,6 @@ func TestHookOrder(t *testing.T) {
 			"reviewer: munsu done PASS -m ok",
 		}, "\n"))
 		uuid := r.uuid("ord1")
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("ord1", 1); return o != "" })
 		_, sha := r.outcome("ord1", 1)
 		r.waitFor("a tick of both plugins", 45*time.Second, func() bool {
 			for ev, ps := range r.order() {
@@ -70,10 +69,10 @@ func TestHookOrder(t *testing.T) {
 func TestHookErrors(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
-		marker := func(name string) { r.write(r.path("h/.munsu/plugins/fake/"+name), "") }
+		marker := func(name string) { r.write(munsuOf(r.home).Plugins("fake", name), "") }
 		clear := func() {
 			for _, m := range []string{"fail.start", "fail.tick", "fail.doctor"} {
-				os.Remove(r.path("h", ".munsu", "plugins", "fake", m))
+				os.Remove(munsuOf(r.home).Plugins("fake", m))
 			}
 		}
 		for _, tc := range []struct {
@@ -111,9 +110,9 @@ func TestHookErrors(t *testing.T) {
 		}, "\n"))
 		uuid := r.uuid("loop1")
 		begun := time.Now()
-		r.waitFor("round 1 outcome after the done retry", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
+		o, sha := r.outcome("loop1", 1)
 		done := r.calls("done " + uuid + "/done/")
-		if o, sha := r.outcome("loop1", 1); o != "PASS" || len(done) != 2 || done[0] != done[1] || time.Since(begun) < 25*time.Second {
+		if o != "PASS" || len(done) != 2 || done[0] != done[1] || time.Since(begun) < 25*time.Second {
 			t.Fatalf("round 1 %s at %s after %s; done calls %q", o, sha, time.Since(begun), done)
 		}
 		if len(r.calls("tick "+uuid+"/tick/")) == 0 {

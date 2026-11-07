@@ -264,6 +264,10 @@ const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco =
 
 var repoTemplate string
 
+// runner is made before any test's signal.Notify, so it reads the signals the test binary
+// inherited ignored.
+var runner = plugin.NewRunner()
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "task-repo")
 	if err != nil {
@@ -324,7 +328,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]proc.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: pane.LeadAddr("%1")}
-	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ, plugin.NewRunner()), Environ: environ, Host: func(name string) (pane.Host, error) {
+	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ, runner), Environ: environ, Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
 			return f.host, nil
@@ -445,6 +449,8 @@ func want(t *testing.T, err error, sub string) {
 }
 
 func TestCheckID(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
 	for id, sub := range map[string]string{
 		"fix.login":                     "",
 		"fix-login":                     "",
@@ -478,7 +484,10 @@ func TestCheckID(t *testing.T) {
 		"":                              "for example task1",
 		"---":                           "for example task1",
 	} {
-		t.Run(id, func(t *testing.T) { want(t, checkID(id), sub) })
+		t.Run(id, func(t *testing.T) {
+			_, err := Start(context.Background(), f.e, StartOpts{ID: id, Brief: "do it", Project: f.project, DryRun: true})
+			want(t, err, sub)
+		})
 	}
 }
 
@@ -688,7 +697,15 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Tasks("t2"), 0o700) }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
-		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
+		}, "t1", "prompts file rules.md for role reviewer….munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
+		{"prompts file is a symlink", func(f *fixture) {
+			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
+			os.MkdirAll(f.e.Home.Prompts(), 0o700)
+			os.Symlink("/etc/hosts", f.e.Home.Prompts("rules.md"))
+		}, "t1", "prompts file rules.md for role reviewer….munsu/prompts/rules.md is a symbolic link"},
+		{"prompts file named by a bare slash", func(f *fixture) {
+			f.e.Config.Prompts = []config.Prompt{{File: "/", Roles: []string{"reviewer"}}}
+		}, "t1", `prompts file / for role reviewer…"/" is not a plain file name in …/.munsu/prompts`},
 		{"--layout names no layout", func(f *fixture) { f.layout = "nosuch" }, "t1", `--layout: no layout "nosuch" in `},
 		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
 			`projects.p.layout in config.yaml: no layout "nosuch" in `},
@@ -1999,7 +2016,7 @@ func TestStartInterrupted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ, plugin.NewRunner())
+		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ, runner)
 		if by := os.Getenv("MUNSU_TEST_START_BY"); by != "" {
 			_, err = Child(context.Background(), f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
 		} else {

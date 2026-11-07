@@ -240,8 +240,6 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 	return key, box.Inbox(), box.Ack(), true
 }
 
-// OutcomeKey keys the lead's notice of round n of a task that is not a council, which ended in
-// o.
 func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
 	if o == taskdir.RoundStalled {
 		return t.NoticeKey(NoticeStalled, "", n)

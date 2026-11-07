@@ -89,7 +89,6 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 	return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 }
 
-// NewRound reports whether DeadStep's step for seat opens a new round.
 func (t *Task) NewRound(seat string) bool {
 	return t.HandinSeat() != "" && errors.As(t.restartable(seat), new(lostReader))
 }

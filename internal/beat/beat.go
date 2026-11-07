@@ -50,7 +50,6 @@ func ReadBeat(h store.Home) (Beat, error) {
 	return b, err
 }
 
-// Interval is how often a watcher beats, and polls the panes, as it beats.
 const Interval = 30 * time.Second
 
 const StaleAfter = 3 * Interval

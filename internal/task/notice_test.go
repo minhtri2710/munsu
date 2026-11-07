@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 )
 
@@ -13,7 +14,7 @@ import (
 // task, seat and bytes. hooks and seated are the remote rules of its kind.
 func TestNoticeKey(t *testing.T) {
 	t.Parallel()
-	by, about := &Task{ID: "t1", UUID: "u1"}, &Task{ID: "t2", UUID: "u2"}
+	by, about := &Task{ID: "t1", UUID: "u1", Layout: &layout.Layout{}}, &Task{ID: "t2", UUID: "u2"}
 	const u, h = "11111111-1111-4111-8111-111111111111", "abcdef012345"
 	boom := errors.New("boom") // its sha256 starts 81f52337ebb4
 	for _, c := range []struct {
@@ -61,7 +62,7 @@ func TestNoticeKey(t *testing.T) {
 		}
 	}
 	for kind, want := range map[string]string{"-Build!": `^uild_t1_u1_[0-9a-f]{12}$`, "": `^notice_t1_u1_[0-9a-f]{12}$`} {
-		got := by.noticeKey(plugin.Notice{Plugin: "p", Kind: kind, Text: "x"}).String()
+		got := by.Route(Env{}, []plugin.Notice{{Plugin: "p", Kind: kind, Text: "x"}})[0].Key.String()
 		k, ok := ParseNoticeKey(got)
 		if !regexp.MustCompile(want).MatchString(got) || !ok || k.String() != got || k.Kind.Hooks() || k.Kind.Seated() {
 			t.Errorf("plugin kind %q: %q, parsed %+v %v", kind, got, k, ok)

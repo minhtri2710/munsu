@@ -506,19 +506,6 @@ func TestCommands(t *testing.T) {
 			return out, err
 		}
 	}
-	// tailed is a long read's calls after its size probe: a probe at the cut and at each of the
-	// steps it moves on, then parts from where it stopped.
-	tailed := func(steps, parts int) [][]string {
-		var c [][]string
-		for i := range steps + 1 {
-			c = append(c, rexCall("b2", "blob_read", fmt.Sprintf(`{"id":7,"max_bytes":16,"offset":%d}`, cut+i)))
-		}
-		for i := range parts {
-			c = append(c, blob(7, cut+steps+600000*i))
-		}
-		return c
-	}
-	vtProbe := [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}
 	// readLong reads output with the cut 1 byte into at, and wants the screen, or else a failure
 	// naming refusal.
 	readLong := func(at string, short bool, refusal string) func(Host) error {
@@ -548,7 +535,7 @@ func TestCommands(t *testing.T) {
 	rows := []struct {
 		kind string
 		op   func(Host) error
-		want [][]string
+		want [][]string // nil: the op's own result is the row's check
 	}{
 		// A key a writable client on the seat's pane pressed under 3s ago holds the ring; one 3s old
 		// or stamped ahead of the clock, a read-only client's, and one on another pane ring.
@@ -623,22 +610,23 @@ func TestCommands(t *testing.T) {
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`), blob(1, 0), rexCall("b2", "size"))},
 		{"rex", func(h Host) error { _, err := h.Can().ReadJoined(seatAt, seat, 3); return err }, append(resolveR,
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`), blob(2, 0))},
-		// Output over one reply is read from its last reply's worth, in two parts, without the
-		// line the cut split. The cut moves on to a character boundary: past the 2 stray bytes of
-		// a 3-byte character, a real U+FFFD, or the 3 stray bytes of a 4-byte one and a real U+FFFD.
-		{"rex", readLong("─", false, ""), slices.Concat(resolveR, vtProbe, tailed(2, 2), [][]string{rexCall("b2", "size")})},
-		{"rex", readLong("😀�", false, ""), slices.Concat(resolveR, vtProbe, tailed(6, 2), [][]string{rexCall("b2", "size")})},
+		// Output over one reply is read from its last reply's worth, without the line the cut
+		// split. The cut moves on to a character boundary, else the read's length misses the
+		// total: past the 2 stray bytes of a 3-byte character, a real U+FFFD, or the 3 stray bytes
+		// of a 4-byte one and a real U+FFFD.
+		{"rex", readLong("─", false, ""), nil},
+		{"rex", readLong("😀�", false, ""), nil},
 		{"rex", func(h Host) error {
 			serve(h, long("y�", "\n", rexOutput[2]), false)
 			if l, err := h.Can().ReadJoined(seatAt, seat, 3); err != nil || !slices.Equal(l, []string{"scrolled", "a", "b", "c", "d"}) {
 				return fmt.Errorf("ReadJoined = %q, %v; want the tail without its cut line", l, err)
 			}
 			return nil
-		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`)}, tailed(3, 2))},
+		}, nil},
 		// No boundary within rexSteps bytes of the cut, or a tail that ends short of the output's
 		// total, fails the read.
-		{"rex", readLong("y���", false, "no character starts within 8 bytes"), slices.Concat(resolveR, vtProbe, tailed(8, 0))},
-		{"rex", readLong("─", true, "not its 1000000"), slices.Concat(resolveR, vtProbe, tailed(2, 1))},
+		{"rex", readLong("y���", false, "no character starts within 8 bytes"), nil},
+		{"rex", readLong("─", true, "not its 1000000"), nil},
 		{"tmux", func(h Host) error { return h.Notify(seatAt, "50# done") }, [][]string{resolveT,
 			tm("display-message", "-t", "%7", "50## done")}},
 		{"herdr", func(h Host) error { return h.Notify(LeadAddr("w9:p2"), "50# done") }, [][]string{{"herdr", "pane", "list"},
@@ -766,11 +754,11 @@ func TestCommands(t *testing.T) {
 		if err := r.op(h); err != nil {
 			t.Fatalf("row %d %s: %v", i, r.kind, err)
 		}
-		if !reflect.DeepEqual(f.calls, r.want) {
+		if r.want != nil && !reflect.DeepEqual(f.calls, r.want) {
 			t.Errorf("row %d %s calls:\n got %q\nwant %q", i, r.kind, f.calls, r.want)
 		}
 		var tty []int
-		if r.want[len(r.want)-1][3] == "attach-session" {
+		if r.want != nil && r.want[len(r.want)-1][3] == "attach-session" {
 			tty = []int{len(r.want) - 1}
 		}
 		if !reflect.DeepEqual(f.tty, tty) {

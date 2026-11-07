@@ -17,6 +17,14 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 )
 
+// script runs the sh line under script(1), on a pty of its own.
+func script(line string) *exec.Cmd {
+	if runtime.GOOS == "darwin" {
+		return exec.Command("script", "-q", "/dev/null", "/bin/sh", "-c", line)
+	}
+	return exec.Command("script", "-qec", line, "/dev/null")
+}
+
 func TestAttachStdin(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
@@ -58,13 +66,7 @@ func TestAttachStdin(t *testing.T) {
 		t.Fatalf("stdin /dev/null: exit %d, window %s (att1's %s), want %q in:\n%s", exit.ExitCode(), current(), first, want, out)
 	}
 
-	bin := "'" + strings.ReplaceAll(r.path("bin", "munsu"), "'", `'\''`) + "'"
-	line := fmt.Sprintf(`/bin/sh -c '{ "$0" attach "$1"; echo "munsu exit $?"; } 2>&1 | cat' %s att2/soldier-1`, bin)
-	argv := []string{"-qec", line, "/dev/null"}
-	if runtime.GOOS == "darwin" {
-		argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}
-	}
-	c = exec.Command("script", argv...)
+	c = script(fmt.Sprintf(`/bin/sh -c '{ "$0" attach "$1"; echo "munsu exit $?"; } 2>&1 | cat' %s att2/soldier-1`, shq(r.path("bin", "munsu"))))
 	c.Env, c.Dir = r.env, r.repo
 	// An open, silent stdin: an EOF would reach the attached seat as a keystroke.
 	in, hold, err := os.Pipe()
@@ -151,15 +153,9 @@ func TestDashboardEndsHook(t *testing.T) {
 					tk, _ := r.task("dash1")
 					return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
 				})
-				r.write(r.path("h/.munsu/plugins/fake/hang.worktree"), "")
+				r.write(munsuOf(r.home).Plugins("fake", "hang.worktree"), "")
 
-				quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
-				line := "stty cols 120 rows 40; echo $$ > " + quote(r.path("dash.pid")) + "; exec " + quote(r.path("bin", "munsu")) + " dashboard"
-				argv := []string{"-qec", line, "/dev/null"}
-				if runtime.GOOS == "darwin" {
-					argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}
-				}
-				c = exec.Command("script", argv...)
+				c = script("stty cols 120 rows 40; echo $$ > " + shq(r.path("dash.pid")) + "; exec " + shq(r.path("bin", "munsu")) + " dashboard")
 				c.Env, c.Dir = r.env, r.repo
 				in, keys, err := os.Pipe()
 				if err != nil {
@@ -198,7 +194,7 @@ func TestDashboardEndsHook(t *testing.T) {
 				keys.WriteString("y")
 				var hook proc.Ident
 				r.waitFor("the hung worktree hook's pid", 30*time.Second, func() bool {
-					hook = hold(r.path("h", ".munsu", "plugins", "fake", "pid"))
+					hook = hold(munsuOf(r.home).Plugins("fake", "pid"))
 					return hook.PID > 0
 				})
 				// Killing script closes the pty, which sends SIGHUP to munsu, its session leader.

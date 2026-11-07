@@ -253,6 +253,7 @@ func TestPinQuarantine(t *testing.T) {
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
 		{name: "platform mismatch quarantines", manifest: "platforms: [plan9]", cause: "is not in the manifest"},
 		{name: "output over 1 MiB quarantines", cause: "output is over 1 MiB", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 1<<20-10)) }},
+		{name: "output of 4 MiB quarantines", cause: "output is over 1 MiB", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 4<<20)) }},
 		{name: "output of 1 MiB runs", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 1<<20-11)) }},
 		{name: "matching pin runs"},
 	} {
@@ -481,13 +482,6 @@ func TestDecodeContract(t *testing.T) {
 		if _, cause := decode("a", hookOf(tc.kind), []byte(tc.out)); !strings.Contains(cause, tc.cause) || (tc.cause == "") != (cause == "") {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
-	}
-	c := &capped{max: maxOutput}
-	for range 64 {
-		c.Write(make([]byte, 64<<10))
-	}
-	if len(c.b) != maxOutput+1 {
-		t.Errorf("a 4 MiB stdout kept %d bytes, want %d", len(c.b), maxOutput+1)
 	}
 }
 

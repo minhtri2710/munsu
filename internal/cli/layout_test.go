@@ -13,7 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -28,24 +27,23 @@ roles:
 // PATH holds no harness, so no models_cmd runs.
 func layoutHome(t *testing.T, r *rig, config string) string {
 	t.Helper()
-	munsu := filepath.Join(r.home, ".munsu")
 	if config == "" {
 		config = "projects: {app: {path: /src/app}, web: {path: /src/web, roles: {r: {harness: omp}}}}\n"
 	}
-	write(t, filepath.Join(munsu, "config.yaml"), []byte(config))
-	claude, err := harness.Load("claude", filepath.Join(munsu, "harnesses"))
+	write(t, r.h.Config(), []byte(config))
+	claude, err := harness.Load("claude", r.h.Harnesses())
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(munsu, "verified.yaml"), []byte("rows:\n"+
+	write(t, r.h.Verified(), []byte("rows:\n"+
 		"- {harness: claude, version: \"1\", provider: direct, args: x, date: \"2026-10-23\"}\n"+
 		"- {harness: pi, version: \"1\", provider: clone, args: x, date: \"2026-10-23\"}\n"+
 		"- {harness: claude, version: \"0\", provider: direct, args: "+claude.ArgsKey("", "", nil)+", date: \"2026-10-23\"}\n"))
-	write(t, filepath.Join(munsu, "layouts", "mine.yaml"), []byte(mineYAML))
+	write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", "")
-	return filepath.Join(munsu, "layouts")
+	return r.h.Layouts()
 }
 
 func fakeEditor(t *testing.T, edit, during, path string) {
@@ -345,7 +343,7 @@ func TestLayoutLead(t *testing.T) {
 	t.Setenv("COLORTERM", "truecolor")
 	t.Setenv("TERM", "xterm-256color")
 	r := newRig(t, true)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	for _, args := range [][]string{{"layout", "show", "solo"}, {"layout", "list"}} {
 		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), ui.Dim("lead")) {
 			t.Errorf("%v: exit %d, no dim lead:\n%q", args, code, r.out.String())
@@ -356,7 +354,7 @@ func TestLayoutLead(t *testing.T) {
 func TestConfigEditRoles(t *testing.T) {
 	r := newRig(t, false)
 	layoutHome(t, r, "labels: {lead: general}\n")
-	os.Remove(filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"))
+	os.Remove(r.h.Layouts("mine.yaml"))
 	// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo; role 4 = reviewer
 	// after none, advisor and captain; harness 4 = pi, 1 = claude, 0 ends; model empty; effort
 	// 4 = high after default, low and medium. Then 5 = clear role reviewer, listed after it.
@@ -371,7 +369,7 @@ func TestConfigEditRoles(t *testing.T) {
 		if code := r.run("config", "edit"); code != 0 {
 			t.Fatalf("exit %d: %s", code, r.err.String())
 		}
-		got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
+		got, err := config.Load(r.h)
 		if err != nil || len(got.Defaults.Roles)+len(c.want) > 0 && !reflect.DeepEqual(got.Defaults.Roles, c.want) {
 			t.Errorf("roles %+v %v, want %+v", got.Defaults.Roles, err, c.want)
 		}

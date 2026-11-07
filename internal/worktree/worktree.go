@@ -46,7 +46,6 @@ const (
 	Clone       = "clone"
 )
 
-// Names are the core providers, in the order a picker offers them.
 var Names = []string{Direct, GitWorktree, Clone}
 
 type Caps struct {

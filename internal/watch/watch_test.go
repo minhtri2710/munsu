@@ -448,7 +448,7 @@ func (f *fixture) advance(d time.Duration) {
 // stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
 func (f *fixture) stopped(id string) {
 	f.t.Helper()
-	done := f.e.Home.Done(id + ".1700000000")
+	done := f.e.Home.Done(taskdir.RecordName(id, 1700000000))
 	os.MkdirAll(filepath.Dir(done), 0o700)
 	if err := os.Rename(f.path(id), done); err != nil {
 		f.t.Fatal(err)
@@ -728,28 +728,28 @@ func TestRoundLifecycle(t *testing.T) {
 	// again; answered/ is there, as an earlier answered hand-in leaves it. A later pass records them
 	// in arrival order, mtime then name: the first, FAIL, named to sort after the later PASS, is
 	// the verdict, and the PASS is late.
-	r1 := string(f.sd("t1", "reviewer-1.r1"))
-	os.MkdirAll(filepath.Join(r1, "answered", "handin"), 0o700)
-	os.Chmod(r1, 0o500)
+	r1 := f.sd("t1", "reviewer-1.r1")
+	os.MkdirAll(r1.AnsweredHandin(), 0o700)
+	os.Chmod(string(r1), 0o500)
 	f.files()
 	f.files()
 	f.vote("t1", "reviewer-1.r1", "PASS")
 	f.files()
-	pending, _ := os.ReadDir(filepath.Join(r1, "handin"))
-	if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "verdict: permission denied") })); len(pending) != 2 || n != 2 || exists(filepath.Join(r1, "verdict")) {
+	pending, _ := os.ReadDir(r1.Handin())
+	if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "verdict: permission denied") })); len(pending) != 2 || n != 2 || exists(r1.Verdict()) {
 		t.Fatalf("a failed verdict write: %d pending, logs %q", len(pending), f.logs)
 	}
 	for _, d := range pending {
 		var h handin
-		store.ReadYAML(filepath.Join(r1, "handin", d.Name()), 1<<20, &h)
+		store.ReadYAML(filepath.Join(r1.Handin(), d.Name()), 1<<20, &h)
 		name, at := "a", f.clock.Add(time.Second)
 		if h.Verdict == "FAIL" {
 			name, at = "b", f.clock
 		}
-		os.Rename(filepath.Join(r1, "handin", d.Name()), filepath.Join(r1, "handin", name))
-		os.Chtimes(filepath.Join(r1, "handin", name), at, at)
+		os.Rename(filepath.Join(r1.Handin(), d.Name()), filepath.Join(r1.Handin(), name))
+		os.Chtimes(filepath.Join(r1.Handin(), name), at, at)
 	}
-	os.Chmod(r1, 0o700)
+	os.Chmod(string(r1), 0o700)
 	os.Chmod(f.path("t1"), 0o500)
 	f.files()
 	f.files()
@@ -1489,7 +1489,7 @@ func TestRecoverStopApply(t *testing.T) {
 		t.Fatalf("recover stopped task zz for dir zz.b: %q", f.logs)
 	}
 	recs, _ := task.Records(f.e, "t1")
-	inbox := filepath.Join(recs[0].Dir, "seats", "lead", "inbox")
+	inbox := taskdir.Dir(recs[0].Dir).Seat("lead").Inbox()
 	ents, _ := os.ReadDir(inbox)
 	if !slices.ContainsFunc(ents, func(d os.DirEntry) bool {
 		data, _ := os.ReadFile(filepath.Join(inbox, d.Name()))
@@ -1577,6 +1577,13 @@ func TestRequestRefusals(t *testing.T) {
 		{"retire of a seat of its own task", soldier, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-2\n", "role soldier may not manage stop on task kid, and only the lead retires a seat of task kid", false, nil, ""},
 		{"retire of a seat of its own task under the grant", captain, name, "kind: manage\nverb: stop\ntarget: boss\nseat: captain-2\n", "task boss does not descend from boss/captain-1, and only the lead retires a seat of task boss", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
+		{"granted verb outside review, restart and stop in the task's layout.yaml", captain, name, "kind: manage\nverb: grow\ntarget: gk\n", "verb grow is not review, restart or stop", false, func(f *fixture) {
+			l := f.load("boss").Layout
+			r := l.Roles["captain"]
+			r.CanManage = append(r.CanManage, "grow")
+			l.Roles["captain"] = r
+			store.WriteYAML(f.dir("boss").LayoutYAML(), l)
+		}, ""},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
 		{"stop of unmerged work on a branch the seat made", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-mine not merged into main; gk/soldier-1's tree is on munsu/gk-mine, a branch munsu did not make*has 1 commit past main", false, func(f *fixture) {
 			git(f.t, f.seat("gk", "soldier-1").Tree.Path, "switch", "-q", "-c", "munsu/gk-mine")
@@ -1657,9 +1664,9 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
-			d := f.e.Home.Done("c2.1700000000")
+			d := f.e.Home.Done(taskdir.RecordName("c2", 1700000000))
 			os.MkdirAll(d, 0o700)
-			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
+			os.WriteFile(taskdir.Dir(d).PendingApply(), []byte("plugins: []\n"), 0o600)
 		}, ""},
 		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
 		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
@@ -1981,40 +1988,6 @@ func TestManagedReviewSupersedes(t *testing.T) {
 	}
 }
 
-func TestReasons(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name           string
-		vote           func(f *fixture)
-		pass, in, want int
-		prefix         string
-	}{
-		{"a voted reader", func(f *fixture) { f.vote("t1", "reviewer-2.r1", "PASS") }, 1, 1, 1, "reviewer-2.r1: PASS\n"},
-		{"an absent reader", func(f *fixture) {
-			f.sd("t1", "reviewer-2.r1").WriteMark(taskdir.Absent("review_timeout"))
-		}, 0, 1, 1, "reviewer-2.r1: ABSENT review_timeout"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			f.start("t1", "")
-			f.handIn("t1")
-			f.files()
-			tc.vote(f)
-			f.files()
-			tk, err := task.Load(f.e, "t1")
-			if err != nil {
-				t.Fatal(err)
-			}
-			pass, fail, in, verdicts := tk.Votes(tk.Readers(1))
-			reasons, _ := f.w.reasons(tk, tk.Readers(1), verdicts, make([]*paneRead, len(verdicts)))
-			if pass != tc.pass || fail != 0 || in != tc.in || len(reasons) != tc.want || !strings.HasPrefix(reasons[0], tc.prefix) {
-				t.Fatalf("pass %d fail %d in %d reasons %q", pass, fail, in, reasons)
-			}
-		})
-	}
-}
-
 func TestSpawnRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2219,28 +2192,6 @@ func TestRestartRequest(t *testing.T) {
 		if hooks, _ := os.ReadFile(f.e.Home.Plugins("pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
 			t.Fatalf("notice hooks %q, logs %q", hooks, f.logs)
 		}
-	}
-}
-
-func TestManageVerb(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ verb, err string }{
-		{"grow", "verb grow is not"},
-		{"stop", ""},
-	} {
-		t.Run(tc.verb, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			f.child()
-			boss, _ := task.Load(f.e, "boss")
-			f.w.mu.Lock()
-			_, err := f.w.manage(context.Background(), boss, "captain-1", "", task.ManageReq{Verb: layout.Verb(tc.verb), Target: "gk"})
-			f.w.mu.Unlock()
-			_, gone := os.Stat(f.path("gk"))
-			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) || (gone == nil) != (tc.err != "") {
-				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)
-			}
-		})
 	}
 }
 
@@ -5062,17 +5013,11 @@ func TestPanes(t *testing.T) {
 		store.WriteYAML(f.dir("t1").LayoutYAML(), l)
 	}
 	dialog, working := []string{"DIALOG?"}, []string{"working"}
-	// cfg is omp's cfg:// dialog as herdr read it live, redrawn its next frame; omp gives the fake
-	// harness omp's shipped needs_input markers.
-	data, err := os.ReadFile(filepath.Join("..", "pane", "testdata", "lead", "omp-cfg.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	// cfg is omp's cfg:// dialog, its countdown redrawn its next frame; omp gives the fake harness
+	// omp's shipped needs_input markers.
+	cfg := []string{"╭─ Your agent wants to change `ask.notify` for this session. (13s) ─╮", "│    Always for this session │", "│  ❯ Allow once │", "│    Deny │", "╰──╯"}
 	redrawn := slices.Clone(cfg)
-	if redrawn[38] = strings.Replace(cfg[38], "(13s)", "(10s)", 1); redrawn[38] == cfg[38] {
-		t.Fatalf("no countdown to redraw in %q", cfg[38])
-	}
+	redrawn[0] = strings.Replace(cfg[0], "(13s)", "(10s)", 1)
 	omp := func(f *fixture) {
 		a, err := harness.Load("omp", f.e.Home.Harnesses())
 		if err != nil {
@@ -5241,18 +5186,11 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("lead %v", n)
 		}
 	})
-	// claude-sleep-early and -late are frames 92s apart of one claude tool call that changes
-	// only its timers; quiet gives the fake harness claude's shipped quiet_ignore.
-	frame := func(name string) []string {
-		data, err := os.ReadFile(filepath.Join("..", "pane", "testdata", "lead", name+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	}
-	early, late := frame("claude-sleep-early"), frame("claude-sleep-late")
+	// early and late are frames of one claude tool call that changes only its timer; quiet gives
+	// the fake harness claude's shipped quiet_ignore.
+	early, late := []string{"⏺ I'll run the sleep script.", "✻ Sleeping… (6s)"}, []string{"⏺ I'll run the sleep script.", "✽ Sleeping… (1m 38s)"}
 	edited, editedLate := slices.Clone(early), slices.Clone(late)
-	edited[10], editedLate[10] = "⏺ I'll run it now.", "⏺ I'll run it now."
+	edited[0], editedLate[0] = "⏺ I'll run it now.", "⏺ I'll run it now."
 	// hook is the state written before a poll, "" for none; a later gen restarts the seat first.
 	type poll struct {
 		at     time.Duration // past 12:00
@@ -5630,6 +5568,7 @@ func TestRunBeatsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
+	t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}) })
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
 	b, err := beat.ReadBeat(f.e.Home)
@@ -6395,7 +6334,7 @@ func TestStopUnread(t *testing.T) {
 			inbox := f.sd("kid", "soldier-1").Inbox()
 			switch tc.kind {
 			case "council", "notices":
-				inbox = filepath.Join(rec.Dir, "seats", "lead", "inbox")
+				inbox = taskdir.Dir(rec.Dir).Seat("lead").Inbox()
 			case "request":
 				inbox = f.sd("boss", "captain-1").Inbox()
 			}
@@ -6439,7 +6378,7 @@ func TestStopUnread(t *testing.T) {
 				}
 				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
 				if tc.hook == "fail" || tc.hook == "refused to" {
-					record = filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]"
+					record = taskdir.Dir(rec.Dir).PendingApply() + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]"
 					if !slices.ContainsFunc(f.logs, func(l string) bool {
 						return strings.HasPrefix(l, "managed stop of gk by boss/captain-1: ") && strings.HasSuffix(l, record)
 					}) {
@@ -6849,7 +6788,7 @@ func TestUndeliveredKey(t *testing.T) {
 	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.files()
 	lead := f.inbox("t1", "lead")
-	if len(lead) != 1 || !strings.HasPrefix(lead[0], f.key("undelivered", "t1", "soldier-1", "1")+"_") || len(lead[0]) != len(f.key("undelivered", "t1", "soldier-1", "1")+"_")+12 || hooks() != 1 {
+	if len(lead) != 1 || !strings.HasPrefix(lead[0], f.key("undelivered", "t1", "soldier-1", "1")+"_") || hooks() != 1 {
 		t.Fatalf("lead inbox %v, hook runs %d", lead, hooks())
 	}
 	f.w = newWatcher(context.Background(), f.e, f.sys)

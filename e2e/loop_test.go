@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -84,18 +83,13 @@ func TestLocalLoop(t *testing.T) {
 		if err := os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
 		const branch = "munsu/loop1-soldier-1"
 		o, sha := r.outcome("loop1", 1)
 		if tip := r.git(r.repo, "rev-parse", branch); o != "PASS" || sha != tip {
 			t.Fatalf("round 1 %s at %s, branch tip %s\n%s", o, sha, tip, r.evidence())
 		}
-		// The decide notice lands after the outcome, and each read acks what it prints.
-		var inbox string
-		r.waitFor("a lead notice naming "+sha, 30*time.Second, func() bool {
-			inbox += r.must("inbox")
-			return strings.Contains(inbox, sha)
-		})
+		// The decide notice lands after the outcome.
+		r.inbox("a lead notice naming "+sha, 30*time.Second, func(in string) bool { return strings.Contains(in, sha) })
 		wid, err := watcher(r.home)
 		if err != nil {
 			t.Fatal(err)
@@ -126,20 +120,16 @@ func TestLocalLoop(t *testing.T) {
 		if _, ok := r.task("loop1"); ok {
 			t.Fatal("loop1 is still listed after stop")
 		}
-		if done, _ := filepath.Glob(munsuOf(r.home).Done("loop1.*")); len(done) != 1 {
-			t.Fatalf("tasks/.done holds %v", done)
+		if older := r.stopped("loop1").Older; len(older) != 0 {
+			t.Fatalf("loop1 has older stop records %v", older)
 		}
 		if out := r.git(r.repo, "branch", "--list", branch); out != "" {
 			t.Fatalf("branch %s survived stop", branch)
 		}
 		after := time.Now()
 		r.waitFor("a beat after the last stop from the same watcher", 45*time.Second, func() bool {
-			var b struct {
-				Ident proc.Ident
-				Time  time.Time
-			}
-			data, err := os.ReadFile(munsuOf(r.home).WatchBeat())
-			return err == nil && yaml.Unmarshal(data, &b) == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == proc.Alive
+			b, err := beatOf(r.home)
+			return err == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == proc.Alive
 		})
 	})
 }
@@ -165,7 +155,7 @@ func TestResumeMidWork(t *testing.T) {
 		if err := os.WriteFile(r.fake("resume1", "soldier-1", "release"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("resume1", 1); return o != "" })
+		o, sha := r.outcome("resume1", 1)
 
 		lines := strings.Split(strings.TrimSpace(read(log)), "\n")
 		s, _, _ := strings.Cut(lines[0], " ")
@@ -174,7 +164,6 @@ func TestResumeMidWork(t *testing.T) {
 			"start resume", "step 2 begin", "step 2 rc=0", "step 3 begin", "step 3 rc=0"} {
 			want = append(want, s+" "+l)
 		}
-		o, sha := r.outcome("resume1", 1)
 		if !slices.Equal(lines, want) || o != "PASS" {
 			t.Fatalf("round 1 %s; soldier log:\n%s\nwant:\n%s\n%s", o, read(log), strings.Join(want, "\n"), r.evidence())
 		}
@@ -213,10 +202,8 @@ func TestDoorbellLadder(t *testing.T) {
 		}
 		r.must("send", "deaf1/soldier-1", "hello deaf1")
 		r.must("send", "hear1/soldier-1", "hello hear1")
-		var inbox string
-		r.waitFor("the undelivered notice", 11*time.Minute, func() bool {
-			inbox += r.must("inbox")
-			return strings.Contains(inbox, "messages to deaf1/soldier-1 are undelivered: rung four times without an ack")
+		inbox := r.inbox("the undelivered notice", 11*time.Minute, func(in string) bool {
+			return strings.Contains(in, "messages to deaf1/soldier-1 are undelivered: rung four times without an ack")
 		})
 		bells := func(id string) []int {
 			var at []int
@@ -268,9 +255,9 @@ func TestRepoMunsuIgnored(t *testing.T) {
 			"soldier: test -x .munsu/plugins/fake/run && printf 'p\\n' > p.txt && git add p.txt && git commit -qm p && munsu done -m p",
 			"reviewer: test -f .munsu/config.yaml && munsu done PASS -m ok",
 		}, "\n"))
-		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("plant1", 1); return o != "" })
+		o, _ := r.outcome("plant1", 1)
 		_, err := os.Lstat(planted)
-		if o, _ := r.outcome("plant1", 1); o != "PASS" || err == nil || len(r.calls("done ")) != 1 {
+		if o != "PASS" || err == nil || len(r.calls("done ")) != 1 {
 			t.Fatalf("round 1 %s, planted exec ran %v, done calls %q\n%s", o, err == nil, r.calls("done "), r.evidence())
 		}
 	})

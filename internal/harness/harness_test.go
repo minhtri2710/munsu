@@ -42,6 +42,18 @@ func userAdapter(t *testing.T, name, body string) (*Adapter, error) {
 	return Load(name, dir)
 }
 
+// inOrder reports whether s holds want's "…"-separated tokens in order.
+func inOrder(s, want string) bool {
+	for _, tok := range strings.Split(want, "…") {
+		i := strings.Index(s, tok)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(tok):]
+	}
+	return true
+}
+
 func TestArgvGolden(t *testing.T) {
 	t.Setenv("PATH", "")
 	cfg := "/s/cfg"
@@ -168,13 +180,8 @@ prompt_arg: ["{prompt}"]
 				}
 				return
 			}
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(tt.want, "…") {
-				i := strings.Index(rest, tok)
-				if err == nil || i < 0 {
-					t.Fatalf("err = %v, want %q", err, tt.want)
-				}
-				rest = rest[i+len(tok):]
+			if err == nil || !inOrder(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
 		})
 	}
@@ -209,16 +216,7 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := userAdapter(t, tt.file, tt.body)
-			bad := (tt.want == "") != (err == nil) || errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness")
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(tt.want, "…") {
-				i := strings.Index(rest, tok)
-				if bad = bad || i < 0; bad {
-					break
-				}
-				rest = rest[i+len(tok):]
-			}
-			if bad {
+			if (tt.want == "") != (err == nil) || errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness") || !inOrder(fmt.Sprint(err), tt.want) {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
 		})
@@ -371,9 +369,10 @@ func TestBusyHooks(t *testing.T) {
 		{"codex notify", "", append(argv, `{"type":"agent-turn-complete"}`), Idle, true, false},
 	} {
 		busy := filepath.Join(t.TempDir(), "busy")
-		os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600)
 		old := time.Now().Add(-time.Hour)
-		os.Chtimes(busy, old, old)
+		if err := errors.Join(os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600), os.Chtimes(busy, old, old)); err != nil {
+			t.Fatal(err)
+		}
 		argvs := [][]string{tc.argv}
 		if tc.argv == nil {
 			argvs = nil
@@ -431,6 +430,9 @@ func TestBusyHooks(t *testing.T) {
 }
 
 func TestParseBusy(t *testing.T) {
+	hook := func(s string) string {
+		return os.Expand(HookLine(s), func(k string) string { return map[string]string{GenEnv: "3"}[k] }) + "\n"
+	}
 	tests := []struct {
 		data  string
 		want  Busy
@@ -451,6 +453,10 @@ func TestParseBusy(t *testing.T) {
 		{"gen=3 state=done extra", Unknown, false},
 		{"gen=3 busy", Unknown, false},
 		{"gen=3 done", Unknown, false},
+		{hook("busy"), Working, false},
+		{hook("idle"), Idle, false},
+		{hook("done"), Idle, true},
+		{hook("failed"), Unknown, true},
 	}
 	for _, tt := range tests {
 		d := []byte(tt.data)
@@ -499,16 +505,7 @@ func TestCheckRefusals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args)}, "munsu harness verify claude --layout l --project p")
-			bad := (tt.wantErr == "") != (err == nil)
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(tt.wantErr, "…") {
-				i := strings.Index(rest, tok)
-				if bad = bad || i < 0; bad {
-					break
-				}
-				rest = rest[i+len(tok):]
-			}
-			if bad {
+			if (tt.wantErr == "") != (err == nil) || !inOrder(fmt.Sprint(err), tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
 			if tt.wantWarn == "" && warn != nil || tt.wantWarn != "" && (warn == nil || !strings.Contains(warn.Error(), tt.wantWarn)) {

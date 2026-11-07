@@ -48,7 +48,7 @@ func TestNoTask(t *testing.T) {
 				r := newRig(t, tty)
 				r.fixture(t)
 				reviewRepo(t, r)
-				os.MkdirAll(r.tasks("half"), 0o700)
+				os.MkdirAll(r.h.Tasks("half"), 0o700)
 				want := 0
 				if c.want != "" {
 					want = 1
@@ -75,8 +75,8 @@ func TestPluginDoctorEmpty(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
-			d := filepath.Join(r.home, ".munsu", "plugins", "p1")
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}})
+			d := r.h.Plugins("p1")
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}})
 			write(t, filepath.Join(d, "plugin.yaml"), []byte("name: p1\nversion: 1\nexec: run\nhooks: [tick]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
 			if c.enable {
@@ -100,8 +100,8 @@ func reviewRepo(t *testing.T, r *rig) {
 	}
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"), round(1, sha, taskdir.RoundFail))
+	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
+	writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundFail))
 }
 
 func TestStyleGolden(t *testing.T) {
@@ -151,32 +151,32 @@ func seat(t *testing.T, _ *rig) {
 func reviewer(t *testing.T, r *rig) {
 	t.Setenv("MUNSU_TASK", "fix.login")
 	t.Setenv("MUNSU_SEAT", "reviewer-1.r1")
-	if err := os.MkdirAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
+	if err := os.MkdirAll(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "verdict")); err != nil {
+	if err := os.Remove(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "verdict")); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func lockWatch(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "watch.pid"), []byte("4242\n"))
+	write(t, r.h.WatchPID(), []byte("4242\n"))
 }
 
 func noTasks(t *testing.T, r *rig) {
 	store.Unflock(r.lock)
-	if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
+	if err := os.RemoveAll(r.h.Tasks()); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func pinned(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+	write(t, r.h.Config(), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux", Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
 		Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 }
 
 func initOnce(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+	write(t, r.h.Config(), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux", Worktree: "direct", Layout: "solo"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 }

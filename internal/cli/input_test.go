@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"syscall"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/watch"
 )
@@ -62,19 +62,18 @@ func TestWatchInSeat(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
-			root := filepath.Join(r.home, ".munsu")
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", tc.seat)
 			} else {
 				// A watcher that already runs keeps the lead's call from running a pass.
-				holdWatchLock(t, root)
+				holdWatchLock(t, r.h)
 			}
 			code := r.run("watch", "--once")
 			if tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) || tc.refusal == "" && code != 0 {
 				t.Errorf("exit %d, want refusal %q, got %s", code, tc.refusal, r.err.String())
 			}
-			if ents, _ := os.ReadDir(root); tc.seat != "" && len(ents) != 0 {
+			if ents, _ := os.ReadDir(r.h.Root); tc.seat != "" && len(ents) != 0 {
 				t.Errorf("%s wrote %v", tc.name, ents)
 			}
 		})
@@ -88,23 +87,22 @@ func TestWatchHeld(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
-			root := filepath.Join(r.home, ".munsu")
-			holdWatchLock(t, root)
+			holdWatchLock(t, r.h)
 			if tc.pid != "" {
-				write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
+				write(t, r.h.WatchPID(), []byte(tc.pid))
 			}
 			if code := r.run("watch", "--once"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
-			want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
+			want := map[string]any{"ran": false, "note": "another watcher holds " + r.h.WatchLock() + ", so no pass ran"}
 			if tc.pid != "" {
-				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
+				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+r.h.WatchLock()+", so no pass ran"
 			}
 			var got map[string]any
 			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
 			}
-			if b, _ := os.ReadFile(filepath.Join(root, "watch.pid")); string(b) != tc.pid {
+			if b, _ := os.ReadFile(r.h.WatchPID()); string(b) != tc.pid {
 				t.Errorf("left watch.pid %q, want %q", b, tc.pid)
 			}
 		})
@@ -125,12 +123,12 @@ func TestWatchEnd(t *testing.T) {
 	}
 }
 
-func holdWatchLock(t *testing.T, root string) {
+func holdWatchLock(t *testing.T, h store.Home) {
 	t.Helper()
-	if err := os.MkdirAll(root, 0o700); err != nil {
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	lk, err := os.OpenFile(filepath.Join(root, "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -524,6 +524,7 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 	if lines == nil {
 		lines = task.LastScreen(d)
 	}
+	// A dead seat's pane stays open until the watcher saves last.txt.
 	if lines == nil && state == SeatDead && host != nil {
 		s, err := host.Read(at, id, task.ScreenLines)
 		lines, kept = s.Lines, err == nil

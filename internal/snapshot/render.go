@@ -52,7 +52,6 @@ func Render(w io.Writer, s Snapshot, title string, labels map[string]string, r u
 	}
 }
 
-// indent is the columns a tree draws before the text of a node depth levels under its root.
 func indent(depth int) int { return 4 * depth }
 
 func Mark(s Seat) string {

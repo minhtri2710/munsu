@@ -3,23 +3,21 @@ package cli
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
 func TestConfigRoleKeyWarns(t *testing.T) {
 	r := newRig(t, false)
-	munsu := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(munsu, "harnesses", "bare.yaml"), []byte("name: bare\nversion_cmd: [echo, \"1.0\"]\ncommand: [bare]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+	write(t, r.h.Harnesses("bare.yaml"), []byte("name: bare\nversion_cmd: [echo, \"1.0\"]\ncommand: [bare]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	t.Setenv("VISUAL", "")
 	const edit = "defaults: {roles: {captain: {harness: bare, effort: high}}}\n"
-	fakeEditor(t, edit, "", filepath.Join(munsu, "config.yaml"))
+	fakeEditor(t, edit, "", r.h.Config())
 	r.a.in = strings.NewReader("")
 	if code := r.run("config", "edit", "--editor"); code != 0 {
 		t.Fatalf("config edit --editor exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	if got, _ := os.ReadFile(filepath.Join(munsu, "config.yaml")); !strings.Contains(string(got), "effort: high") {
+	if got, _ := os.ReadFile(r.h.Config()); !strings.Contains(string(got), "effort: high") {
 		t.Errorf("config.yaml not written:\n%s", got)
 	}
 	if code := r.run("check", "--json"); code != 0 {

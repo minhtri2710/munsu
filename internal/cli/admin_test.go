@@ -14,7 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"go.yaml.in/yaml/v3"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 func TestAdminGolden(t *testing.T) {
@@ -79,39 +79,38 @@ func TestAdminGolden(t *testing.T) {
 				"admin-plugin-enable-repin.tty.golden":        "manifest does not match its pin"}[c.name]; cause != "" {
 				cfg.Plugins.Pins = map[string]config.Pin{"p1": {Quarantine: cause}}
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
-			layouts := filepath.Join(r.home, ".munsu", "layouts")
-			write(t, filepath.Join(layouts, "mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write, model: opus, "+
+			write(t, r.h.Config(), cfg)
+			write(t, r.h.Layouts("mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write, model: opus, "+
 				"args: [--settings, /very/long/path/to/settings/file.json]}\n  r: {harness: pi, count: 1, access: read}\nlimits: {max_seats: 4}\nwatch: {silent_after: 5m}\n"))
-			write(t, filepath.Join(layouts, "broken.yaml"), []byte("roles: [\n"))
+			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
 			if strings.Contains(c.name, "-deep-") {
-				write(t, filepath.Join(layouts, "deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
+				write(t, r.h.Layouts("deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
 			}
 			if strings.Contains(c.name, "-user-") {
-				write(t, filepath.Join(r.home, ".munsu", "harnesses", "mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\nquiet_ignore: ['^it''s \\d+s$']\n"))
+				write(t, r.h.Harnesses("mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\nquiet_ignore: ['^it''s \\d+s$']\n"))
 				for n, prompt := range map[string]string{"own": "soldier.md", "lost": "lost.md"} {
-					write(t, filepath.Join(layouts, n+".yaml"), []byte("name: "+n+"\nroles:\n  w: {harness: mine, count: 1, access: write, hand_in: true, prompt: "+prompt+"}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"))
+					write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  w: {harness: mine, count: 1, access: write, hand_in: true, prompt: "+prompt+"}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"))
 				}
 			}
 			builtin, err := os.ReadFile(filepath.Join("..", "layout", "builtin", "layouts", "council-review.yaml"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			write(t, filepath.Join(layouts, "council-review.yaml"), builtin)
+			write(t, r.h.Layouts("council-review.yaml"), builtin)
 			key := func(h string) string {
-				a, err := harness.Load(h, filepath.Join(r.home, ".munsu", "harnesses"))
+				a, err := harness.Load(h, r.h.Harnesses())
 				if err != nil {
 					t.Fatal(err)
 				}
 				return a.ArgsKey("", "", nil)
 			}
-			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
+			write(t, r.h.Verified(), []byte("rows:\n"+
 				"- {harness: claude, version: \"2.1.400\", provider: clone, args: "+key("claude")+", date: \"2026-10-20\"}\n"+
 				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, args: "+key("pi")+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "run"), []byte("#!/bin/sh\n"))
+			write(t, r.h.Plugins("p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
+			write(t, r.h.Plugins("p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))
+			write(t, r.h.Plugins("p4", "run"), []byte("#!/bin/sh\n"))
 			if code := r.run(c.args...); code != c.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, c.code, r.out.String(), r.err.String())
 			}
@@ -126,7 +125,7 @@ func TestAdminGolden(t *testing.T) {
 
 func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	notify := `{"name": "notify", "source": "built-in", "project": "", "state": "installed"}`
 	for _, c := range []struct {
 		name, want string
@@ -147,7 +146,7 @@ func TestPluginListInstalled(t *testing.T) {
 
 func TestShowJSON(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	for _, c := range []struct {
 		args []string
 		path []string
@@ -189,9 +188,9 @@ func TestHarnessShowStale(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"soldier": {Model: c.model}}}})
-			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
-			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp(c.passed)+"}\n"))
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"soldier": {Model: c.model}}}})
+			write(t, r.h.Harnesses("fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
+			write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp(c.passed)+"}\n"))
 			var got struct{ Verified []map[string]any }
 			if code := r.run("harness", "show", "fake"); code != 0 || json.Unmarshal(r.out.Bytes(), &got) != nil || len(got.Verified) != 1 || cmp.Or(got.Verified[0]["stale"], any("")) != c.stale {
 				t.Fatalf("exit %d, want stale %q: %s%s", code, c.stale, r.out.String(), r.err.String())
@@ -202,7 +201,7 @@ func TestHarnessShowStale(t *testing.T) {
 
 func TestShowJSONOmitsUnset(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	var empty func(path string, v any)
 	empty = func(path string, v any) {
 		switch v := v.(type) {
@@ -271,90 +270,66 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 	}
 }
 
-// TestFrozenLayoutRoundTrip: a task's layout.yaml is the marshalled layout, so the omitted zero
-// keys must parse back to the same layout: for every built-in, a layout setting every key and one
-// setting only a role.
-func TestFrozenLayoutRoundTrip(t *testing.T) {
-	const full = `name: full
-standing: true
-council: true
-roles:
-  soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
-    worktree: clone, project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
-  helper: {count: 2, access: read}
-limits: {max_seats: 3, max_depth: 2}
-watch: {silent_after: 10m, review_timeout: 1h}
-children: {layouts: [solo], projects: [app], max: 2, depth: 2}
-`
-	const minimal = "roles: {soldier: {count: 1, access: write, hand_in: true}}\n"
-	docs := map[string][]byte{"full": []byte(full), "minimal": []byte(minimal)}
-	for _, n := range layout.Layouts.Builtins() {
-		data, _, err := layout.Source(n, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		docs[n] = data
-	}
-	for n, data := range docs {
-		l, err := layout.Parse(data)
-		if err != nil {
-			t.Fatalf("%s: %v", n, err)
-		}
-		frozen, err := yaml.Marshal(l)
-		if err != nil {
-			t.Fatal(err)
-		}
-		back, err := layout.Parse(frozen)
-		if err != nil || !reflect.DeepEqual(l, back) {
-			t.Errorf("%s: parsed back %+v, %v; want %+v\n%s", n, back, err, l, frozen)
-		}
-	}
-}
-
 func TestHarnessVersionReason(t *testing.T) {
+	r := newRig(t, true)
+	r.a.width = 400
 	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	write(t, r.h.Config(), config.Config{})
 	write(t, filepath.Join(dir, "noexec"), []byte("#!/bin/sh\necho 1.0.0\n"))
 	write(t, filepath.Join(dir, "exits"), []byte("#!/bin/sh\nexit 3\n"))
 	if err := os.Chmod(filepath.Join(dir, "exits"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]string{"noexec": dir + "/noexec --version: permission denied",
-		"exits": dir + "/exits --version: exit status 3", "missing": "not installed"} {
-		write(t, filepath.Join(dir, name+".yaml"), []byte("name: "+name+"\nversion_cmd: ["+filepath.Join(dir, name)+", --version]\ncommand: [x]\n"))
-		h := harnessLine(name, dir, &harness.Verified{}, nil)
-		if got := h.version + "\n" + strings.Join(h.notes, "\n"); !strings.Contains(got, want) || strings.Contains(got, "fork/exec") || strings.Count(got, "not installed") != strings.Count(want, "not installed") {
-			t.Errorf("%s: got %q, want %q", name, got, want)
+	for _, name := range []string{"noexec", "exits", "missing"} {
+		write(t, r.h.Harnesses(name+".yaml"), []byte("name: "+name+"\nversion_cmd: ["+filepath.Join(dir, name)+", --version]\ncommand: [x]\n"))
+	}
+	if code := r.run("harness", "list"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	out := r.out.String()
+	rows := map[string]string{}
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(strings.Trim(l, "│ ")); len(f) > 0 {
+			rows[f[0]] = l
+		}
+	}
+	for name, version := range map[string]string{"noexec": "no version", "exits": "no version", "missing": "not installed"} {
+		if !strings.Contains(rows[name], version) {
+			t.Errorf("%s row %q, want %q", name, rows[name], version)
+		}
+	}
+	for _, want := range []string{dir + "/noexec --version: permission denied", dir + "/exits --version: exit status 3"} {
+		if !strings.Contains(out, want) || strings.Contains(out, "fork/exec") {
+			t.Errorf("notes lack %q or name fork/exec:\n%s", want, out)
 		}
 	}
 }
 
 func TestListSource(t *testing.T) {
 	for _, c := range []struct {
-		args   []string
-		dir    string
-		file   string
-		name   string
-		linked string // a built-in the user dir holds a dangling link of, as does gone
-		want   map[string]string
+		args    []string
+		builtin string
+		user    func(store.Home, ...string) string
+		file    string
+		name    string
+		linked  string // a built-in the user dir holds a dangling link of, as does gone
+		want    map[string]string
 	}{
-		{[]string{"layout", "list"}, "layouts", "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
-		{[]string{"harness", "list"}, "harnesses", "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
+		{[]string{"layout", "list"}, filepath.Join("..", "layout", "builtin", "layouts"), store.Home.Layouts, "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
+		{[]string{"harness", "list"}, filepath.Join("..", "harness", "builtin"), store.Home.Harnesses, "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			r := newRig(t, false)
-			munsu := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(munsu, "config.yaml"), config.Config{})
-			builtin, err := os.ReadFile(filepath.Join("..", c.args[0], "builtin", c.dir, c.file))
-			if c.args[0] == "harness" {
-				builtin, err = os.ReadFile(filepath.Join("..", "harness", "builtin", c.file))
-			}
+			write(t, r.h.Config(), config.Config{})
+			builtin, err := os.ReadFile(filepath.Join(c.builtin, c.file))
 			if err != nil {
 				t.Fatal(err)
 			}
-			write(t, filepath.Join(munsu, c.dir, c.file), builtin)
-			write(t, filepath.Join(munsu, c.dir, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))
+			write(t, c.user(r.h, c.file), builtin)
+			write(t, c.user(r.h, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))
 			for _, n := range []string{c.linked, "gone"} {
-				if err := os.Symlink(filepath.Join(munsu, "nowhere"), filepath.Join(munsu, c.dir, n+".yaml")); err != nil {
+				if err := os.Symlink(filepath.Join(r.h.Root, "nowhere"), c.user(r.h, n+".yaml")); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -377,8 +352,8 @@ func TestListSource(t *testing.T) {
 			if c.args[0] == "harness" {
 				tty := newRig(t, true)
 				tty.a.width = 120
-				write(t, filepath.Join(tty.home, ".munsu", "config.yaml"), config.Config{})
-				write(t, filepath.Join(tty.home, ".munsu", c.dir, c.file), builtin)
+				write(t, tty.h.Config(), config.Config{})
+				write(t, c.user(tty.h, c.file), builtin)
 				if code := tty.run(c.args...); code != 0 {
 					t.Fatalf("exit %d: %s", code, tty.err.String())
 				}
@@ -406,9 +381,9 @@ func TestLayoutShowErrors(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+			write(t, r.h.Config(), config.Config{})
 			if c.body != "" {
-				write(t, filepath.Join(r.home, ".munsu", "layouts", "cyc.yaml"), []byte(c.body))
+				write(t, r.h.Layouts("cyc.yaml"), []byte(c.body))
 			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
@@ -468,16 +443,15 @@ func TestAdminErrors(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.plugin(t)
-			munsu := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(munsu, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
-			write(t, filepath.Join(munsu, "layouts", "broken.yaml"), []byte("roles: [\n"))
-			write(t, filepath.Join(munsu, "harnesses", "broken.yaml"), []byte("colour: red\n"))
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
+			write(t, r.h.Harnesses("broken.yaml"), []byte("colour: red\n"))
 			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
 				"b5": "exec: run\ncommands: [stop]\n", "b6": "exec: run\ncommands: [__complete]\n", "b7": "exec: run\ncommands: [stops]\n"} {
 				if name != "b1" {
-					write(t, filepath.Join(munsu, "plugins", name, "run"), []byte("#!/bin/sh\n"))
+					write(t, r.h.Plugins(name, "run"), []byte("#!/bin/sh\n"))
 				}
-				write(t, filepath.Join(munsu, "plugins", name, "plugin.yaml"), []byte(m+"name: "+name+"\nplatforms: [darwin, linux]\n"))
+				write(t, r.h.Plugins(name, "plugin.yaml"), []byte(m+"name: "+name+"\nplatforms: [darwin, linux]\n"))
 			}
 			code := r.run(c.args...)
 			var got struct{ Error string }
@@ -492,7 +466,6 @@ func TestAdminErrors(t *testing.T) {
 	}
 }
 
-// Each fake exits 1 unless all four have started within 5 s.
 func TestHarnessListConcurrent(t *testing.T) {
 	r := newRig(t, true)
 	bin, marks := t.TempDir(), t.TempDir()
@@ -513,7 +486,7 @@ echo 1.0.0
 		}
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
+	write(t, r.h.Config(), config.Config{})
 	if code := r.run("harness", "list"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}

@@ -52,7 +52,7 @@ type model struct {
 	find            textinput.Model // the / filter over tasks and seats
 	form            *huh.Form       // the confirm of a stop, a restart or a review
 	yes             bool
-	then            tea.Cmd // what a confirmed form runs
+	then            tea.Cmd
 	spin            spinner.Model
 	spinning        bool
 	timers          map[string]timer.Model

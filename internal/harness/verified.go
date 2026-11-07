@@ -24,6 +24,7 @@ func (k Key) Describe() string {
 	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
 }
 
+// fmt prints maps sorted by key, so the fingerprint is stable.
 func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []any{a.Command, a.VersionCmd, a.SessionNew, a.SessionResume, a.PromptArg,
 		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, a.Model, a.Effort, a.ReadyMarkers, a.Markers,

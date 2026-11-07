@@ -348,22 +348,7 @@ func TestRexLive(t *testing.T) {
 	for _, d := range bare {
 		t.Logf("info: %s holds no regular file; the create control alone covers it", d)
 	}
-	root, err := os.MkdirTemp(runs, "")
-	if err == nil {
-		root, err = filepath.EvalSymlinks(root)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	madeRoot(root)
-	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := end(root); err != nil {
-			t.Errorf("end %s: %v", root, err)
-		}
-	})
+	root := newRoot(t)
 	home := filepath.Join(root, "h")
 	rexBin, _ := exec.LookPath("rex")
 	for _, err := range []error{os.MkdirAll(munsuOf(home).Root, 0o700), os.MkdirAll(filepath.Join(root, "state"), 0o700),

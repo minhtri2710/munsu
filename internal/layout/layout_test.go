@@ -5,10 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 
 	"github.com/minhtri2710/munsu/internal/config"
 )
@@ -24,6 +27,18 @@ const (
 )
 
 func roles(lines ...string) string { return "roles:\n  " + strings.Join(lines, "  ") }
+
+// inOrder reports whether s holds want's "…"-separated tokens in order.
+func inOrder(s, want string) bool {
+	for _, tok := range strings.Split(want, "…") {
+		i := strings.Index(s, tok)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(tok):]
+	}
+	return true
+}
 
 // One row per refusal blocks; the row after it is the nearest valid case (want "").
 func TestValidateRefusals(t *testing.T) {
@@ -121,13 +136,8 @@ func TestValidateRefusals(t *testing.T) {
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
 			}
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(c.want, "…") {
-				i := strings.Index(rest, tok)
-				if c.want != "" && (err == nil || i < 0) {
-					t.Fatalf("want refusal %q, got %v", c.want, err)
-				}
-				rest = rest[i+len(tok):]
+			if c.want != "" && (err == nil || !inOrder(err.Error(), c.want)) {
+				t.Fatalf("want refusal %q, got %v", c.want, err)
 			}
 		})
 	}
@@ -135,23 +145,14 @@ func TestValidateRefusals(t *testing.T) {
 	// names that role.
 	for _, c := range []struct{ name, yaml, want string }{
 		{"a reader named lead", roles(w, rd, "lead: {harness: a, count: 1, access: read}\n", "x: {harness: a, count: 1, access: write, reports_to: lead}\n"), `role "lead"…reserved`},
-		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role ""…must match ` + roleRE.String()},
+		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role ""…must match ^[a-z][a-z0-9]{0,15}$`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			l, err := Parse([]byte(c.yaml))
 			if err == nil {
 				err = l.Validate(facts{})
 			}
-			bad := err == nil || strings.Contains(err.Error(), "\n")
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(c.want, "…") {
-				i := strings.Index(rest, tok)
-				if bad = bad || i < 0; bad {
-					break
-				}
-				rest = rest[i+len(tok):]
-			}
-			if bad {
+			if err == nil || strings.Contains(err.Error(), "\n") || !inOrder(err.Error(), c.want) {
 				t.Fatalf("want one violation %q, got %v", c.want, err)
 			}
 		})
@@ -211,6 +212,9 @@ func TestBuiltins(t *testing.T) {
 			if len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
 				t.Errorf("%s: role %s sets harness %v model %q effort %q; built-in roles inherit them", name, rn, r.Harness, r.Model, r.Effort)
 			}
+			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
+				t.Errorf("%s: role %s prompt %s: %v", name, rn, r.Prompt, err)
+			}
 		}
 	}
 	for name, readers := range map[string]int{"solo": 1, "council-review": 3} {
@@ -225,9 +229,6 @@ func TestBuiltins(t *testing.T) {
 		for _, r := range l.Roles {
 			if r.Access == "read" {
 				n += r.Count
-			}
-			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
-				t.Errorf("%s: prompt %s: %v", name, r.Prompt, err)
 			}
 		}
 		if n != readers {
@@ -290,13 +291,8 @@ func TestValueSource(t *testing.T) {
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
 			}
-			rest := fmt.Sprint(err)
-			for _, tok := range strings.Split(c.want, "…") {
-				i := strings.Index(rest, tok)
-				if c.want != "" && (err == nil || i < 0) {
-					t.Fatalf("want refusal %q, got %v", c.want, err)
-				}
-				rest = rest[i+len(tok):]
+			if c.want != "" && (err == nil || !inOrder(err.Error(), c.want)) {
+				t.Fatalf("want refusal %q, got %v", c.want, err)
 			}
 		})
 	}
@@ -316,11 +312,6 @@ func TestSquad(t *testing.T) {
 	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "" {
 		t.Fatalf("roles %+v", l.Roles)
 	}
-	for _, r := range l.Roles {
-		if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
-			t.Errorf("prompt %s: %v", r.Prompt, err)
-		}
-	}
 }
 
 func TestFleet(t *testing.T) {
@@ -335,9 +326,6 @@ func TestFleet(t *testing.T) {
 	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []Verb{"review", "restart", "stop"}) ||
 		ch == nil || !slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) || ch.Max != 4 || ch.Depth != 1 {
 		t.Fatalf("fleet %+v children %+v", l, ch)
-	}
-	if p, err := Prompt(c.Prompt, t.TempDir()); err != nil || len(p) == 0 {
-		t.Fatalf("prompt %s: %v", c.Prompt, err)
 	}
 }
 
@@ -408,16 +396,7 @@ func TestNotFound(t *testing.T) {
 			_, err = Prompt(c.name, dir)
 		}
 		missing := c.kind == "layout" && strings.HasPrefix(c.want, "no layout")
-		bad := (c.want == "") != (err == nil)
-		rest := fmt.Sprint(err)
-		for _, tok := range strings.Split(c.want, "…") {
-			i := strings.Index(rest, tok)
-			if bad = bad || i < 0; bad {
-				break
-			}
-			rest = rest[i+len(tok):]
-		}
-		if bad || errors.Is(err, ErrNoLayout) != missing {
+		if (c.want == "") != (err == nil) || !inOrder(fmt.Sprint(err), c.want) || errors.Is(err, ErrNoLayout) != missing {
 			t.Errorf("%s %q: %v, want %q", c.kind, c.name, err, c.want)
 		}
 	}
@@ -448,10 +427,45 @@ func TestCouncilBuiltins(t *testing.T) {
 		if !l.Council || l.Slots() != c.readers || l.Limits.MaxSeats != c.readers || len(l.Seats()) != 0 {
 			t.Errorf("%s: council %v, %d slots, max_seats %d, seats %v", c.name, l.Council, l.Slots(), l.Limits.MaxSeats, l.Seats())
 		}
-		for name, r := range l.Roles {
-			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
-				t.Errorf("%s: role %s prompt %s: %v", c.name, name, r.Prompt, err)
-			}
+	}
+}
+
+// TestFrozenLayoutRoundTrip: a task's layout.yaml is the marshalled layout, so the omitted zero
+// keys must parse back to the same layout: for every built-in, a layout setting every key and one
+// setting only a role.
+func TestFrozenLayoutRoundTrip(t *testing.T) {
+	const full = `name: full
+standing: true
+council: true
+roles:
+  soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
+    worktree: clone, project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
+  helper: {count: 2, access: read}
+limits: {max_seats: 3, max_depth: 2}
+watch: {silent_after: 10m, review_timeout: 1h}
+children: {layouts: [solo], projects: [app], max: 2, depth: 2}
+`
+	const minimal = "roles: {soldier: {count: 1, access: write, hand_in: true}}\n"
+	docs := map[string][]byte{"full": []byte(full), "minimal": []byte(minimal)}
+	for _, n := range Layouts.Builtins() {
+		data, _, err := Source(n, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs[n] = data
+	}
+	for n, data := range docs {
+		l, err := Parse(data)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		frozen, err := yaml.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := Parse(frozen)
+		if err != nil || !reflect.DeepEqual(l, back) {
+			t.Errorf("%s: parsed back %+v, %v; want %+v\n%s", n, back, err, l, frozen)
 		}
 	}
 }

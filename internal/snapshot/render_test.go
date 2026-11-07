@@ -14,18 +14,16 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 func plain(s string) string { return ansi.ReplaceAllString(s, "") }
 
 func TestLines(t *testing.T) {
-	labels := map[string]string{"lead": "general"}
-	for _, tc := range []struct{ got, want string }{
-		{taskLine(labels, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
-		{taskLine(labels, Task{ID: "a", Parent: "b/soldier-1"}), " · lead b/soldier-1"},
-		{taskLine(labels, Task{ID: "a"}), "general has no pane"},
-		{roundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
-		{roundLine(Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
-		{roundLine(Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
-		{roundLine(Round{N: 2, Outcome: "open"}), ui.Badge(ui.Held, "OPEN")},
-	} {
-		if !strings.HasSuffix(tc.got, tc.want) && !strings.HasSuffix(plain(tc.got), tc.want) {
-			t.Errorf("%q does not end in %q", tc.got, tc.want)
+	var b strings.Builder
+	Render(&b, Snapshot{Tasks: []Task{
+		{ID: "a", Lead: "lead:%1", Rounds: []Round{{N: 2, Sha: "abc", Outcome: "PASS"}}},
+		{ID: "b", Parent: "x/soldier-1", Rounds: []Round{{N: 3, Outcome: "open"}}},
+		{ID: "c"},
+	}}, "", map[string]string{"lead": "general"}, ui.R{W: 120})
+	got := plain(b.String())
+	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS ", "round 3     ‖ OPEN "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("ls lacks %q:\n%s", want, got)
 		}
 	}
 }

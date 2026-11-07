@@ -75,7 +75,6 @@ func (h Home) Prompts(elem ...string) string { return h.join(append([]string{"pr
 func (h Home) Secrets(elem ...string) string { return h.join(append([]string{"secrets"}, elem...)...) }
 func (h Home) Edits(elem ...string) string   { return h.join(append([]string{"edits"}, elem...)...) }
 
-// SeatRoots are the home dirs that hold seat-writable paths.
 func (h Home) SeatRoots() []string {
 	return []string{h.Tasks(), h.Trees(), h.Tmp(), h.Cache(), h.Verify()}
 }

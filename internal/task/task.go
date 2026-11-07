@@ -356,7 +356,6 @@ func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, 
 	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
 }
 
-// DeadWhy is why seat's dead generation gen stopped.
 func (e Env) DeadWhy(t *Task, seat string, gen int, id proc.Ident) string {
 	if why := t.SeatDir(seat).ExitWhy(gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
 		return why

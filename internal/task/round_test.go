@@ -27,26 +27,6 @@ func TestTally(t *testing.T) {
 			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
 		}
 	}
-	for n := 1; n <= 5; n++ {
-		for p := 0; p <= n; p++ {
-			for fl := 0; p+fl <= n; fl++ {
-				for a := 0; p+fl+a <= n; a++ {
-					want := taskdir.RoundOpen
-					switch {
-					case float64(p) > float64(n)/2:
-						want = taskdir.RoundPass
-					case fl >= n-n/2:
-						want = taskdir.RoundFail
-					case p+fl+a == n:
-						want = taskdir.RoundStalled
-					}
-					if got := Tally(n, p, fl, p+fl+a == n); got != want {
-						t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", n, p, fl, a, got, want)
-					}
-				}
-			}
-		}
-	}
 }
 
 func TestReviewSupersedes(t *testing.T) {

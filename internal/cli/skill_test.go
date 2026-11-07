@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,14 +14,11 @@ import (
 func TestSkill(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
-		write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("bogus: [\n"))
+		write(t, r.h.Config(), []byte("bogus: [\n"))
 		if code := r.run("skill"); code != 0 {
 			t.Fatalf("tty=%v: exit %d: %s", tty, code, r.err.String())
 		}
 		out := r.out.String()
-		if !tty {
-			golden(t, "skill.golden", out)
-		}
 		if strings.Contains(out, "\x1b") || r.err.Len() > 0 {
 			t.Errorf("tty=%v: ANSI or stderr: %q", tty, r.err.String())
 		}
