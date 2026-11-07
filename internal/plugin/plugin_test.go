@@ -483,6 +483,14 @@ func TestDecodeContract(t *testing.T) {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
+	// The memory bound is not observable from outside: TestPinQuarantine's 4 MiB row passes uncapped too.
+	c := &capped{max: maxOutput}
+	for range 64 {
+		c.Write(make([]byte, 64<<10))
+	}
+	if len(c.b) != maxOutput+1 {
+		t.Errorf("a 4 MiB stdout kept %d bytes, want %d", len(c.b), maxOutput+1)
+	}
 }
 
 func TestBuiltin(t *testing.T) {

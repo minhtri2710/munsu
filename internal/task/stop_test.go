@@ -1259,8 +1259,8 @@ func TestStopApplyRetry(t *testing.T) {
 	if n, m := strings.Count(string(tidy), ev), strings.Count(string(forge), ev); n != 1 || m != 3 {
 		t.Fatalf("apply calls: tidy %d, forge %d", n, m)
 	}
-	if !strings.Contains(string(forge), `"discard":true`) {
-		t.Fatalf("retry lost discard: %s", forge)
+	if strings.Count(string(forge), `"discard":true`) != 3 {
+		t.Fatalf("a retry lost discard: %s", forge)
 	}
 	_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	want(t, err, "")

@@ -389,8 +389,11 @@ func TestLifecycle(t *testing.T) {
 				t.Fatal(err)
 			}
 			first := child(t)
-			L, P, N := u.Label, s.m.path(u.Label), filepath.Base(s.m.path(u.Label))
+			L, P, N := u.Label, s.m.path(u.Label), "munsu-watch-"+strings.TrimPrefix(u.Label, "munsu.watch.")+".service"
 			darwin := goos == "darwin"
+			if !darwin && P != filepath.Join(dir, ".config", "systemd", "user", N) {
+				t.Fatalf("unit file %s", P)
+			}
 			pick := func(d, l []string) []string {
 				if darwin {
 					return d

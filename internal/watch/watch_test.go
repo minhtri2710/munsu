@@ -1582,7 +1582,9 @@ func TestRequestRefusals(t *testing.T) {
 			r := l.Roles["captain"]
 			r.CanManage = append(r.CanManage, "grow")
 			l.Roles["captain"] = r
-			store.WriteYAML(f.dir("boss").LayoutYAML(), l)
+			if err := store.WriteYAML(f.dir("boss").LayoutYAML(), l); err != nil {
+				f.t.Fatal(err)
+			}
 		}, ""},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
 		{"stop of unmerged work on a branch the seat made", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-mine not merged into main; gk/soldier-1's tree is on munsu/gk-mine, a branch munsu did not make*has 1 commit past main", false, func(f *fixture) {
