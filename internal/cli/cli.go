@@ -60,6 +60,9 @@ type app struct {
 	models map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
 	draw *sync.Mutex
+	// caller is the seat munsu runs in, its MUNSU_TASK and MUNSU_SEAT, read once in run; both are
+	// empty for the lead.
+	caller struct{ task, seat string }
 	// cfgErr is why config.yaml did not load, for a config-optional command, which then runs
 	// with e.Config and e.Plugins nil.
 	cfgErr error
@@ -97,6 +100,7 @@ func processPATH(environ []string) string {
 func (a *app) run(args []string) int {
 	// Checked before parsing, so flag and argument errors are JSON too; words after -- are text.
 	a.outErr = nil
+	a.caller.task, a.caller.seat = a.getenv("MUNSU_TASK"), a.getenv("MUNSU_SEAT")
 	if flags := flagWords(args); slices.Contains(flags, "--json") || slices.Contains(flags, "--json=true") {
 		a.tty, a.prompt = false, false
 	}
@@ -157,14 +161,13 @@ func (a *app) run(args []string) int {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
-		Long:    "Drive coding-agent harnesses in terminal panes. Plugin commands run as munsu <name> <id>; munsu plugin list names them.",
+		Long: "Drive coding-agent harnesses in terminal panes. Plugin commands run as munsu <name> <id>; munsu plugin list names them.",
+		Example: `munsu init --project app
+munsu start fix.login --project app -m "fix the login redirect"
+munsu ls
+munsu dashboard`,
 		Version: version(buildVersion, buildCommit), SilenceErrors: true, SilenceUsage: true,
-		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
-			if how, ok := c.Annotations[configOptional]; ok {
-				return a.openOptional(how)
-			}
-			return a.open()
-		}}
+		PersistentPreRunE: func(c *cobra.Command, _ []string) error { return a.open(modeOf(c)) }}
 	root.SetHelpFunc(a.helpFunc)
 	root.PersistentFlags().Bool("json", false, "print JSON")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
@@ -173,57 +176,77 @@ func (a *app) root() *cobra.Command {
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
 		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.execSeatCmd(), a.pluginRunCmd())
-	// cobra adds these at Execute; adding them here lets describe and the help table see them.
+	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
-	// help reads no config, so a config.yaml that does not load never stops it.
-	h, _, _ := root.Find([]string{"help"})
-	h.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
-	describe(root)
+	cobraCommands(root)
 	return root
 }
 
-// configOptional annotates the commands that run when config.yaml does not load: with
-// configWarns they warn once on stderr, with configReports they report it themselves.
+// openMode is how a command opens the home before it runs, set in its Annotations by opens.
+type openMode string
+
 const (
-	configOptional = "config"
-	configWarns    = "warn"
-	configReports  = "report"
+	// openConfig, the default, needs config.yaml to load.
+	openConfig openMode = ""
+	// openNone reads no home, so a config.yaml that does not load never stops the command.
+	openNone openMode = "none"
+	// openHome opens the home and reads no config.yaml.
+	openHome openMode = "home"
+	// openWarn and openReport run on a config.yaml that does not load, with no config and no
+	// plugin host: openWarn warns once on stderr, openReport leaves the report to the command.
+	openWarn   openMode = "warn"
+	openReport openMode = "report"
+	// openEdit is openHome with --editor or --file, which can fix a config.yaml that does not
+	// parse, else openConfig.
+	openEdit openMode = "edit"
 )
 
-// open builds the env.
-func (a *app) open() error {
+const openKey = "open"
+
+// opens is the Annotations of a command that opens the home as m.
+func opens(m openMode) map[string]string { return map[string]string{openKey: string(m)} }
+
+// modeOf is how c opens the home.
+func modeOf(c *cobra.Command) openMode {
+	m := openMode(c.Annotations[openKey])
+	if m == openEdit {
+		editor, _ := c.Flags().GetBool("editor")
+		file, _ := c.Flags().GetString("file")
+		if m = openConfig; editor || file != "" {
+			m = openHome
+		}
+	}
+	return m
+}
+
+// open opens the home as m and builds the env.
+func (a *app) open(m openMode) error {
+	if m == openNone {
+		return nil
+	}
 	h, err := store.Open(a.environ)
 	if err != nil {
 		return err
 	}
-	c, err := config.Load(h)
+	var c *config.Config
+	if m != openHome {
+		c, err = config.Load(h)
+	}
 	switch {
-	case err != nil && a.getenv("MUNSU_SEAT") != "":
-		e := task.Env{Home: h, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Environ: a.environ, Sys: a.sys}
-		return errors.New("config.yaml does not load, so munsu takes no request now; " + task.Step(e.Up(), "tell %s"))
+	case err == nil:
+	case m == openWarn || m == openReport:
+		a.cfgErr = err
+	case a.caller.seat != "":
+		a.env(h, nil)
+		return errors.New("config.yaml does not load, so munsu takes no request now; " + task.Step(a.e.Up(), "tell %s"))
 	case errors.Is(err, store.ErrNextStep):
 		return err
-	case err != nil:
+	default:
 		return fmt.Errorf("%w; %s", err, configFix(err))
 	}
 	a.env(h, c)
-	return nil
-}
-
-// openOptional is open for a config-optional command: a config.yaml that does not load is
-// kept in cfgErr and the command runs with no config and no plugin host.
-func (a *app) openOptional(how string) error {
-	h, err := store.Open(a.environ)
-	if err != nil {
-		return err
-	}
-	c, err := config.Load(h)
-	if err != nil {
-		a.cfgErr, c = err, nil
-	}
-	a.env(h, c)
-	if a.cfgErr != nil && how == configWarns {
+	if a.cfgErr != nil && m == openWarn {
 		if a.e.Seat != "" {
 			a.warn("config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then")
 		} else {
@@ -254,7 +277,7 @@ func (a *app) configStep() string {
 }
 
 func (a *app) env(h store.Home, c *config.Config) {
-	a.e = task.Env{Home: h, Config: c, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
+	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}

@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -19,7 +20,9 @@ import (
 
 func (a *app) holdCmd() *cobra.Command {
 	var off bool
-	c := &cobra.Command{Use: "hold <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it", Args: a.pickArgs(1, 1),
+	c := &cobra.Command{Use: "hold <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it", Args: a.pickArgs(1, 1), GroupID: "seat",
+		Example: `munsu hold fix.login/soldier-1
+munsu hold --off fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, map[bool]string{true: "Take which seat off hold?", false: "Hold which seat?"}[off], true, "")
 			if err != nil {
@@ -42,7 +45,8 @@ func (a *app) holdCmd() *cobra.Command {
 }
 
 func (a *app) releaseCmd() *cobra.Command {
-	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Args: a.pickArgs(1, 1),
+	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Args: a.pickArgs(1, 1), GroupID: "seat",
+		Example: `munsu release fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Release which seat's held messages?", true, "")
 			if err != nil {
@@ -57,11 +61,7 @@ func (a *app) releaseCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(as[0]), ui.Dim("has no held messages"))
 					return
 				}
-				msgs := "messages"
-				if n == 1 {
-					msgs = "message"
-				}
-				fmt.Fprintf(w, "%s %s %d held %s%s\n", ui.Bold(as[0]), ui.Good("released"), n, msgs, ui.Dim("; the watcher delivers them"))
+				fmt.Fprintf(w, "%s %s %s%s\n", ui.Bold(as[0]), ui.Good("released"), task.Count(n, "held message"), ui.Dim("; the watcher delivers them"))
 			})
 			return nil
 		}}
@@ -75,7 +75,7 @@ func transcript(d taskdir.SeatDir, tag string) ([]string, error) {
 	p := d.Transcript()
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("seat %s has no transcript: herdr and rex seats keep none, and a tmux seat has one once it spawns; read its screen with munsu ls %s", tag, tag)
+		return nil, fmt.Errorf("seat %s has no transcript: %s and %s seats keep none, and a %s seat has one once it spawns; read its screen with munsu ls %s", tag, pane.Herdr, pane.Rex, pane.Tmux, tag)
 	}
 	if err != nil {
 		return nil, err

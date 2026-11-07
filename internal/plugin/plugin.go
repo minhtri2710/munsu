@@ -776,13 +776,24 @@ func (r *Runner) End() {
 	})
 }
 
+// A plugin run's timeout is its manifest's, else DefaultTimeout, and at most HookLimit for a
+// hook and CommandLimit for a command.
+const (
+	DefaultTimeout = 30 * time.Second
+	HookLimit      = time.Minute
+	CommandLimit   = 10 * time.Minute
+)
+
+// StatusCap is the most bytes of a tick's status, one line.
+const StatusCap = 200
+
 func timeout(m *Manifest, name string, command bool) time.Duration {
-	d, limit := m.Timeouts[name], time.Minute
+	d, limit := m.Timeouts[name], HookLimit
 	if command {
-		limit = 10 * time.Minute
+		limit = CommandLimit
 	}
 	if d <= 0 {
-		d = 30 * time.Second
+		d = DefaultTimeout
 	}
 	return min(d, limit)
 }
@@ -860,8 +871,8 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {
 		return o, "output needs exactly one of ok, refuse or retry"
 	}
-	if len(o.Status) > 200 || strings.Contains(o.Status, "\n") {
-		return o, "status is not one line of at most 200 bytes"
+	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
+		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)
 	}
 	if o.Then != "" && o.Then != "stop" {
 		return o, fmt.Sprintf("then %q is not stop", o.Then)

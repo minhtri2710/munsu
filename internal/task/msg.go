@@ -73,6 +73,17 @@ func Step(up, how string) string {
 	return fmt.Sprintf(how, who) + " with munsu send " + up + " TEXT"
 }
 
+// Plural is one when n is 1, else many.
+func Plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// Count is n and noun, plural unless n is 1.
+func Count(n int, noun string) string { return fmt.Sprintf("%d %s", n, Plural(n, noun, noun+"s")) }
+
 // ShellArg is s as one shell word: bare when it holds only characters no shell reads, else in
 // single quotes. A leading = is quoted too, which zsh expands to a command's path.
 func ShellArg(s string) string {

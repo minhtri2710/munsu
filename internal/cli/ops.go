@@ -9,29 +9,25 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) checkCmd() *cobra.Command {
-	return &cobra.Command{Use: "check", Short: "Validate every user file in ~/.munsu offline", Args: args(0, 0),
-		// check reports a config.yaml that does not parse, so it skips open.
-		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
+	return &cobra.Command{Use: "check", Short: "Validate every user file in ~/.munsu offline", Args: args(0, 0), GroupID: "admin",
+		Example: `munsu check
+munsu check --json`,
+		// check reports a config.yaml that does not parse, so its open reads none.
+		Annotations: opens(openHome),
 		RunE: func(*cobra.Command, []string) error {
-			h, err := store.Open(a.environ)
-			if err != nil {
-				return err
-			}
-			e := task.Env{Home: h, Environ: a.environ, Sys: a.sys}
-			errs, warns := task.CheckFiles(e)
-			if c, err := config.Load(h); err == nil {
-				warns = append(warns, task.NoLeadHarness(e, c)...)
+			errs, warns := task.CheckFiles(a.e)
+			if c, err := config.Load(a.e.Home); err == nil {
+				warns = append(warns, task.NoLeadHarness(a.e, c)...)
 			}
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()
-				out := []string{r.Header("check", ui.Tilde(h.Root), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}
+				out := []string{r.Header("check", ui.Tilde(a.e.Home.Root), countBadge(ui.Failed, len(errs), strings.ToUpper(task.Count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(task.Count(len(warns), "warning")))), ""}
 				var steps []string
 				if len(errs) > 0 {
 					out = append(out, r.Panel("Errors", ui.List(ui.Failed, r.W-6, clean(errs)...), r.W, 0, ui.Failed))
@@ -45,7 +41,7 @@ func (a *app) checkCmd() *cobra.Command {
 				fmt.Fprintln(w, strings.Join(out, "\n"))
 			})
 			if len(errs) > 0 {
-				return fmt.Errorf("check found %s; fix %s, then run munsu check", count(len(errs), "error"), map[bool]string{true: "it", false: "them"}[len(errs) == 1])
+				return fmt.Errorf("check found %s; fix %s, then run munsu check", task.Count(len(errs), "error"), task.Plural(len(errs), "it", "them"))
 			}
 			return nil
 		}}
@@ -54,7 +50,9 @@ func (a *app) checkCmd() *cobra.Command {
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Args: args(0, 0),
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Args: args(0, 0), GroupID: "admin",
+		Example: `munsu gc --dry-run
+munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			older, err := olderFlag(typed)
 			if err != nil {
@@ -77,7 +75,7 @@ func (a *app) gcCmd() *cobra.Command {
 				for i, g := range gone {
 					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g)}
 				}
-				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(count(len(gone), "task")))), "",
+				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
 				if dry {
 					run := "munsu gc"

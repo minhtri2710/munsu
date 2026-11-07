@@ -38,7 +38,8 @@ func layoutName(name string) error {
 func (a *app) layoutWriteCmds() []*cobra.Command {
 	dir := func() string { return a.e.Home.Layouts() }
 	var from string
-	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Args: args(1, 1), Example: `munsu layout new mine
+munsu layout new big-review --from council-review`, RunE: func(_ *cobra.Command, as []string) error {
 		name := as[0]
 		if err := layoutName(name); err != nil {
 			return err
@@ -80,6 +81,15 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 	var editor bool
 	var file string
 	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR or from --file", Args: args(1, 1),
+		Example: `# edit only a layout that exists: make yours with layout new first
+munsu layout new mine
+munsu layout edit mine
+# a built-in: the write makes a user file that overrides it
+munsu layout edit solo
+# edit the YAML in $EDITOR; an invalid file is refused
+munsu layout edit mine --editor
+# off a terminal: write the whole new file, then apply it (- reads stdin)
+munsu layout edit mine --file new-mine.yaml`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			name := as[0]
 			if err := layoutName(name); err != nil {
@@ -123,7 +133,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		}}
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
 	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
-	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Args: args(1, 1), Example: `munsu layout rm mine`, RunE: func(_ *cobra.Command, as []string) error {
 		name := as[0]
 		if err := layoutName(name); err != nil {
 			return err

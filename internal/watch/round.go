@@ -175,7 +175,7 @@ func (w *watcher) silenced(t *task.Task) {
 		}
 		k := council
 		if !t.Layout.Council {
-			k = t.NoticeKey(map[bool]task.NoticeKind{false: task.NoticeDecide, true: task.NoticeStalled}[rd.Outcome == taskdir.RoundStalled], "", rd.N)
+			k = t.OutcomeKey(rd.N, rd.Outcome)
 		}
 		switch {
 		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k.String())):
@@ -257,10 +257,6 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
 	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
-	kind := task.NoticeDecide
-	if out == taskdir.RoundStalled {
-		kind = task.NoticeStalled
-	}
 	rest := strings.TrimPrefix(msg, head)
 	if r, ok := strings.CutPrefix(rest, " "); ok {
 		rest = "\n" + r
@@ -274,7 +270,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		body += w.remember(t, hs, req)
 	}
 	body += screens
-	k, tail := t.NoticeKey(kind, "", rd.N), ""
+	k, tail := t.OutcomeKey(rd.N, out), ""
 	if t.Layout.Council {
 		k, _, _, _ = t.CouncilNotice(w.e)
 		tail = concluded(t)
@@ -295,7 +291,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
 	if out == taskdir.RoundFail && hs != "" {
-		w.notice(box{t, hs}, t.NoticeKey(kind, "", rd.N), msg+screens)
+		w.notice(box{t, hs}, t.OutcomeKey(rd.N, out), msg+screens)
 	}
 }
 

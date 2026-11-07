@@ -34,24 +34,25 @@ import (
 
 func (a *app) configCmd() *cobra.Command {
 	var raw bool
-	show := yamlFlag(&cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0),
+	show := yamlFlag(&cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0), Example: `munsu config show
+munsu config show --json`,
 		RunE: func(*cobra.Command, []string) error { return a.configShow(raw) }}, &raw)
 	var project, file string
 	var editor bool
 	edit := &cobra.Command{Use: "edit", Short: "Edit the defaults or one project's keys in a form, or the whole file in $EDITOR or from --file",
-		Args: args(0, 0),
-		// --editor and --file can fix a config.yaml that does not parse, so they open the home without it.
-		PersistentPreRunE: func(*cobra.Command, []string) error {
-			if err := editFlags("munsu config edit", editor, file); err != nil {
+		Args: func(c *cobra.Command, as []string) error {
+			if err := args(0, 0)(c, as); err != nil {
 				return err
 			}
-			if !editor && file == "" {
-				return a.open()
-			}
-			h, err := store.Open(a.environ)
-			a.e = task.Env{Home: h, Environ: a.environ, Sys: a.sys}
-			return err
+			return editFlags("munsu config edit", editor, file)
 		},
+		Example: `munsu config edit
+# edit the YAML in $EDITOR; an invalid file is refused
+munsu config edit --editor
+# off a terminal: write the whole new file, then apply it (- reads stdin)
+munsu config edit --file new-config.yaml`,
+		// --editor and --file can fix a config.yaml that does not parse, so they open the home without it.
+		Annotations: opens(openEdit),
 		RunE: func(*cobra.Command, []string) error {
 			if editor || file != "" {
 				return a.configFile(project, file)
@@ -61,7 +62,8 @@ func (a *app) configCmd() *cobra.Command {
 	edit.Flags().StringVar(&project, "project", "", "project to edit (default: ask, or the defaults)")
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
 	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
-	return group("config", "Show or edit config.yaml", show, edit)
+	return group("config", "Show or edit config.yaml", `munsu config show
+munsu config edit`, show, edit)
 }
 
 func (a *app) configShow(raw bool) error {

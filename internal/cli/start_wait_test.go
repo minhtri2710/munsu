@@ -66,6 +66,8 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 	var rounds []taskdir.Round
 	os.Remove(filepath.Join(d, "seats", "lead", "inbox", "m1"))
 	for i, out := range strings.Fields(outcomes) {
+		// OUT:kind names the notice kind itself, whatever the outcome.
+		out, kind, _ := strings.Cut(out, ":")
 		n := strconv.Itoa(i + 1)
 		sha := strings.Repeat(n, 40)
 		if out == "open" {
@@ -82,7 +84,7 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 			continue
 		}
 		rounds = append(rounds, round(i+1, sha, taskdir.Outcome(out))...)
-		kind := map[bool]string{true: "stalled", false: "decide"}[out == "STALLED"]
+		kind = cmp.Or(kind, map[bool]string{true: "stalled", false: "decide"}[out == "STALLED"])
 		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_u-so1_"+n), taskdir.Message("munsu", "so1/lead", false, []byte("task so1 round "+n+": "+out+".\n")))
 	}
 	writeRounds(t, d, rounds)
@@ -180,6 +182,7 @@ func TestStartWait(t *testing.T) {
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
 		{name: "a passed round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "PASS", msgs: 1, ackName: "decide_so1_u-so1_1"},
 		{name: "a stalled round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "STALLED", msgs: 1, ackName: "stalled_so1_u-so1_1"},
+		{name: "a stalled notice of a passed round drops next", id: "so1", args: []string{"--wait"}, outcome: "PASS:stalled", msgs: 1, ackName: "stalled_so1_u-so1_1"},
 		{name: "a failed round's notice keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL", msgs: 1, next: true, ackName: "decide_so1_u-so1_1"},
 		{name: "a passed round's notice keeps next while a later round is open", id: "so1", args: []string{"--wait"}, outcome: "PASS open", msgs: 1, next: true, ackName: "decide_so1_u-so1_1"},
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_u-so1_2"},

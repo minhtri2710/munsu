@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
-	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -243,7 +242,7 @@ func TestLsDeadStep(t *testing.T) {
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
-			if pills := strings.Join(dashboard.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
+			if pills := strings.Join(snapshot.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
 			if s, err = r.a.snapshot("t1", tc.seat, false); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
@@ -348,7 +347,7 @@ func TestLsSeatNotes(t *testing.T) {
 			if tc.wait == "held" {
 				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "handin", "r1"), taskdir.Handin{Sha: sha, Body: "x"})
 			}
-			if err := r.a.open(); err != nil {
+			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
 			if tc.wait != "" {
@@ -655,7 +654,7 @@ func TestLsStopped(t *testing.T) {
 			// the JSON too, as a lead with no pane is never rung with it.
 			step := fmt.Sprintf("%s has 1 message unacked: its lead mail is in ~/.munsu/tasks/.done/%s.%d/seats/lead/inbox/", id, id, tc.at.Unix())
 			next := fmt.Sprintf(`"unacked_next": "its lead mail is in %s/"`, filepath.Join(want.Path, "seats", "lead", "inbox"))
-			if steps := dashboard.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) ||
+			if steps := snapshot.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) ||
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}

@@ -189,7 +189,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 				json.Unmarshal(r.err.Bytes(), &out)
 				err = errors.New(out.Error)
 			} else {
-				if err := r.a.open(); err != nil {
+				if err := r.a.open(openConfig); err != nil {
 					t.Fatal(err)
 				}
 				during()
@@ -226,7 +226,7 @@ func TestOffer(t *testing.T) {
 	for _, n := range []string{"notify", "p1"} {
 		write(t, filepath.Join(r.home, ".munsu", "plugins", n, "plugin.yaml"), []byte("name: "+n+"\nhooks: [doctor]\n"))
 	}
-	if err := r.a.open(); err != nil {
+	if err := r.a.open(openConfig); err != nil {
 		t.Fatal(err)
 	}
 	if got := r.a.offer(""); !slices.Equal(got, []string{"p1"}) {

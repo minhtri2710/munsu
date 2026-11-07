@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -29,8 +30,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func group(use, short string, cmds ...*cobra.Command) *cobra.Command {
-	c := &cobra.Command{Use: use, Short: short}
+// group is an admin command holding cmds.
+func group(use, short, example string, cmds ...*cobra.Command) *cobra.Command {
+	c := &cobra.Command{Use: use, Short: short, Example: example, GroupID: "admin"}
 	c.AddCommand(cmds...)
 	return c
 }
@@ -75,11 +77,6 @@ func cut(s string, n int, left bool) string {
 		return "…" + string(rs)
 	}
 	return string(rs) + "…"
-}
-
-// count is n and noun, plural unless n is 1.
-func count(n int, noun string) string {
-	return fmt.Sprintf("%d %s%s", n, noun, map[bool]string{true: "s"}[n != 1])
 }
 
 // src is a value's [set] or [default] mark.
@@ -151,13 +148,16 @@ func listed(k asset.Kind, names []string, dir string) []map[string]string {
 func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Layouts() }
 	var raw bool
-	c := group("layout", "Layouts",
-		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+	c := group("layout", "Layouts", `munsu layout list
+munsu layout show squad
+munsu layout new mine --from squad`,
+		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), Example: `munsu layout list`, RunE: func(*cobra.Command, []string) error {
 			names := layout.Layouts.List(dir())
 			a.emit(listed(layout.Layouts, names, dir()), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
-		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
+munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error {
 			l, err := layout.Load(as[0], dir())
 			if errors.Is(err, layout.ErrNoLayout) {
 				return err
@@ -218,7 +218,7 @@ func (a *app) layoutTable(names []string, dir string) string {
 		rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, strconv.Itoa(writers), strings.Join(hs, ", "),
 			esc.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", "))})
 	}
-	head := r.Header("layout list", count(len(names), "layout"))
+	head := r.Header("layout list", task.Count(len(names), "layout"))
 	out := []string{head, "", r.Table([]string{"NAME", "SOURCE", "WRITERS", "HARNESSES", "ROLES"}, rows)}
 	if len(notes) > 0 {
 		out = append(out, r.Footer(notes, []string{"fix each invalid layout, then run munsu check"}))
@@ -359,45 +359,23 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Harnesses() }
 	var raw bool
-	// passes are ad's live passes, each stale when no layout role's model, effort and args, as
-	// config.yaml fills them in each project, give its fingerprint under ad's spawn keys, so start
-	// refuses it for every role.
+	// passes are ad's live passes, each with why it is stale.
 	passes := func(ad *harness.Adapter) ([]shownPass, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
 			return nil, err
 		}
-		ps := []string{""}
-		if c := a.e.Config; c != nil && len(c.Projects) > 0 {
-			ps = slices.Collect(maps.Keys(c.Projects))
-		}
-		fps, ldir := map[string]bool{}, a.e.Home.Layouts()
-		for _, n := range layout.Layouts.List(ldir) {
-			for _, p := range ps {
-				if l, err := layout.Load(n, ldir); err == nil {
-					if a.e.Config != nil {
-						l = l.Apply(a.e.Config, p)
-					}
-					for _, r := range l.Roles {
-						fps[ad.ArgsKey(r.Model, r.Effort, r.Args)] = true
-					}
-				}
-			}
-		}
-		rows := []shownPass{}
+		stale, rows := task.PassStale(a.e, ad), []shownPass{}
 		for _, r := range v.Rows {
 			if r.Harness == ad.Name {
-				p := shownPass{VerifiedRow: r}
-				if !fps[r.Args] {
-					p.Stale = "no layout role's model, effort and args under " + ad.Name + "'s spawn keys give its fingerprint " + r.Args + ", so start refuses it"
-				}
-				rows = append(rows, p)
+				rows = append(rows, shownPass{VerifiedRow: r, Stale: stale(r.Args)})
 			}
 		}
 		return rows, nil
 	}
-	c := group("harness", "Adapters and live passes",
-		&cobra.Command{Use: "list", Short: "List adapters and their sources; the text view adds versions and live passes", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+	c := group("harness", "Adapters and live passes", `munsu harness list
+munsu harness verify claude --project app`,
+		&cobra.Command{Use: "list", Short: "List adapters and their sources; the text view adds versions and live passes", Args: args(0, 0), Example: `munsu harness list`, RunE: func(*cobra.Command, []string) error {
 			v, err := harness.LoadVerified(a.e.Home)
 			if err != nil {
 				return err
@@ -426,7 +404,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 			return nil
 		}},
-		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), Example: `munsu harness show claude`, RunE: func(_ *cobra.Command, as []string) error {
 			ad, err := harness.Load(as[0], dir())
 			if errors.Is(err, harness.ErrNoHarness) {
 				return a.userAdapterAt(err)
@@ -443,7 +421,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 		}}, &raw),
 		a.verifyCmd())
-	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them. " +
+	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a " + pane.Tmux + " seat server the watcher service started first has only the service's env, so its seats get none of them. " +
 		"A seat reports its hook state by writing the one line " + harness.HookLine("<s>") + " to the file $" + harness.BusyEnv + ", <s> being busy, idle, done (a turn ended) or failed (an API error ended it). " +
 		"An adapter with needs_input markers should write it once its dialog closes; without that, the watcher clears the flag about " + harness.ScreenClear.String() + " after the dialog leaves the screen, as a slower fallback."
 	return c
@@ -696,7 +674,7 @@ func (a *app) userAdapterAt(err error) error {
 
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
-	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring tmux holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review", RunE: func(cmd *cobra.Command, as []string) error {
 		if project == "" {
 			project, _, _ = a.repoProject(cmd.Context())
 		}
@@ -732,8 +710,8 @@ func (a *app) verifyCmd() *cobra.Command {
 
 func (a *app) pluginCmd() *cobra.Command {
 	var project string
-	toggle := func(use, short string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
-		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	toggle := func(use, short, example string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
+		c := &cobra.Command{Use: use + " <name>", Short: short, Example: example, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			n := esc.Strip(as[0])
 			var was string
 			if use == "enable" {
@@ -772,15 +750,17 @@ func (a *app) pluginCmd() *cobra.Command {
 		c.Flags().StringVar(&project, "project", "", "one project only")
 		return c
 	}
-	return group("plugin", "Plugins",
-		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+	return group("plugin", "Plugins", pluginExample,
+		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), Example: `munsu plugin list`, RunE: func(*cobra.Command, []string) error {
 			l := a.e.Plugins.List()
 			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},
-		toggle("enable", "Enable a plugin and pin it", func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) }),
-		toggle("disable", "Disable a plugin", (*plugin.Host).Disable),
-		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), RunE: func(cmd *cobra.Command, as []string) error {
+		toggle("enable", "Enable a plugin and pin it", `munsu plugin enable notify
+munsu plugin enable notify --project app`, func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) }),
+		toggle("disable", "Disable a plugin", `munsu plugin disable notify --project app`, (*plugin.Host).Disable),
+		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), Example: `munsu plugin doctor
+munsu plugin doctor notify`, RunE: func(cmd *cobra.Command, as []string) error {
 			return a.doctor(cmd.Context(), true, strings.Join(as, ""))
 		}})
 }
@@ -789,7 +769,7 @@ func (a *app) pluginCmd() *cobra.Command {
 // and next step go in the footer, and so does the enable step of an installed user plugin.
 func (a *app) pluginTable(l []plugin.Status) string {
 	r := a.r()
-	head := r.Header("plugin list", count(len(l), "plugin"))
+	head := r.Header("plugin list", task.Count(len(l), "plugin"))
 	var rows [][]string
 	var notes, steps []string
 	for _, s := range l {

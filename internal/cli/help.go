@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"strconv"
 	"strings"
+	"time"
 
 	"charm.land/lipgloss/v2"
-	"github.com/minhtri2710/munsu/internal/service"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -16,131 +18,28 @@ import (
 
 var groups = []*cobra.Group{{ID: "task", Title: "Tasks"}, {ID: "seat", Title: "Seats"}, {ID: "review", Title: "Review"}, {ID: "admin", Title: "Admin"}}
 
-// help holds each visible command's root-help group (top level only) and examples, by command path.
-var help = map[string]struct{ group, example string }{
-	"munsu": {"", `munsu init --project app
-munsu start fix.login --project app -m "fix the login redirect"
-munsu ls
-munsu dashboard`},
-	"munsu start": {"task", `# start a task from a one-line brief
-munsu start fix.login --project app -m "fix the login redirect"
-# start from a brief file with another layout
-munsu start fix.login --project app --brief brief.md --layout council-review
-# run the roles that set no harness on pi
-munsu start fix.login --project app -m "fix it" --harness pi
-# validate only
-munsu start fix.login --project app -m "fix it" --dry-run
-# start a council without waiting, then wait on every task's inbox (10m by default; start's wait is 5m)
-munsu start sc1 --project app --layout scout -m "which way?" --wait=false
-munsu inbox --wait`},
-	"munsu spawn": {"task", `# squad's soldier role spawns; solo has no role that does
-munsu start fix.api --project app --layout squad -m "split the API work"
-munsu spawn fix.api soldier
-munsu spawn fix.api soldier -m "take the API half"`},
-	"munsu stop": {"task", `munsu stop fix.login
-# retire one dynamic seat
-munsu stop fix.api --seat soldier-2
-# see what a stop would stop and delete, stopping and deleting nothing
-munsu stop fix.login --children stop --dry-run
-# drop this task's unmerged work and uncommitted changes and stop its live children; a child's needs munsu stop <child> --discard first
-munsu stop fix.login --discard --children stop`},
-	"munsu ls": {"task", `munsu ls
-munsu ls fix.login
-# a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom; or its transcript
-munsu ls fix.login/soldier-1
-munsu ls fix.login/soldier-1 --transcript
-munsu ls --json`},
-	"munsu dashboard": {"task", `munsu dashboard`},
-	"munsu send": {"seat", `munsu send fix.login/soldier-1 "merge main in first"
-# a reader, once its round is open
-git diff | munsu send fix.login/reviewer-1.r1 -
-# explain the route, send nothing
-munsu send fix.login/soldier-1 hi --dry-run
-# inside a seat only: ask the lead
-munsu send lead "which config file wins?"`},
-	"munsu inbox": {"seat", `munsu inbox
-munsu inbox fix.login --all
-# wait for a message: 10m by default
-munsu inbox --wait --timeout 5m`},
-	"munsu attach": {"seat", `munsu attach fix.login/soldier-1`},
-	"munsu hold": {"seat", `munsu hold fix.login/soldier-1
-munsu hold --off fix.login/soldier-1`},
-	"munsu release": {"seat", `munsu release fix.login/soldier-1`},
-	"munsu restart": {"seat", `munsu restart fix.login/soldier-1
-munsu restart fix.login/soldier-1 --fresh
-munsu restart fix.login/soldier-1 --harness claude`},
-	"munsu status": {"seat", `# inside a seat
-munsu status -m "tests green, writing the hand-in" --percent 80
-# clear it
-munsu status`},
-	"munsu review": {"review", `munsu review fix.login`},
-	"munsu done": {"review", `# inside a seat only; a writer hands in
-munsu done -m "login redirect fixed; tests added"
-# a reader ends its round
-munsu done PASS -m "diff matches the brief"
-munsu done FAIL -m "redirect loops on expired sessions"`},
-	"munsu init": {"admin", `munsu init
-munsu init --project app --host tmux --worktree git-worktree --layout council-review
-munsu init --plugin notify`},
-	"munsu help": {"admin", `munsu help
-munsu help start`},
-	"munsu completion": {"admin", `munsu completion zsh > "${fpath[1]}/_munsu"
-munsu completion fish | source`},
-	"munsu completion bash":       {"", `source <(munsu completion bash)`},
-	"munsu completion zsh":        {"", `munsu completion zsh > "${fpath[1]}/_munsu"`},
-	"munsu completion fish":       {"", `munsu completion fish | source`},
-	"munsu completion powershell": {"", `munsu completion powershell | Out-String | Invoke-Expression`},
-	"munsu config": {"admin", `munsu config show
-munsu config edit`},
-	"munsu config show": {"", `munsu config show
-munsu config show --json`},
-	"munsu config edit": {"", `munsu config edit
-# edit the YAML in $EDITOR; an invalid file is refused
-munsu config edit --editor
-# off a terminal: write the whole new file, then apply it (- reads stdin)
-munsu config edit --file new-config.yaml`},
-	"munsu doctor": {"admin", `munsu doctor
-munsu doctor --json`},
-	"munsu check": {"admin", `munsu check
-munsu check --json`},
-	"munsu gc": {"admin", `munsu gc --dry-run
-munsu gc --older 168h`},
-	"munsu skill": {"admin", `# save it where your agent reads skills
-mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md`},
-	"munsu watch": {"admin", `munsu watch
-munsu watch --once`},
-	"munsu service": {"admin", `munsu service install
-munsu service status`},
-	"munsu service install":   {"", service.Step{Verb: service.Reinstall}.String()},
-	"munsu service restart":   {"", "# after installing a new munsu binary\n" + service.Step{Verb: service.Restart}.String()},
-	"munsu service uninstall": {"", `munsu service uninstall`},
-	"munsu service status": {"", `munsu service status
-munsu service status --json`},
-	"munsu layout": {"admin", `munsu layout list
-munsu layout show squad
-munsu layout new mine --from squad`},
-	"munsu layout list": {"", `munsu layout list`},
-	"munsu layout show": {"", `munsu layout show council-review
-munsu layout show squad --json`},
-	"munsu layout new": {"", `munsu layout new mine
-munsu layout new big-review --from council-review`},
-	"munsu layout edit": {"", `# edit only a layout that exists: make yours with layout new first
-munsu layout new mine
-munsu layout edit mine
-# a built-in: the write makes a user file that overrides it
-munsu layout edit solo
-# edit the YAML in $EDITOR; an invalid file is refused
-munsu layout edit mine --editor
-# off a terminal: write the whole new file, then apply it (- reads stdin)
-munsu layout edit mine --file new-mine.yaml`},
-	"munsu layout rm": {"", `munsu layout rm mine`},
-	"munsu harness": {"admin", `munsu harness list
-munsu harness verify claude --project app`},
-	"munsu harness list": {"", `munsu harness list`},
-	"munsu harness show": {"", `munsu harness show claude`},
-	"munsu harness verify": {"", `munsu harness verify claude --project app
-munsu harness verify pi --project app --layout council-review`},
-	"munsu plugin": {"admin", `munsu plugin list
+// cobraCommands sets the groups, and the group and examples of help and completion, which cobra
+// adds; help opens no home, so a config.yaml that does not load never stops it.
+func cobraCommands(root *cobra.Command) {
+	root.AddGroup(groups...)
+	h, _, _ := root.Find([]string{"help"})
+	h.GroupID, h.Annotations, h.Example = "admin", opens(openNone), `munsu help
+munsu help start`
+	ex := map[string]string{
+		"bash":       `source <(munsu completion bash)`,
+		"zsh":        `munsu completion zsh > "${fpath[1]}/_munsu"`,
+		"fish":       `munsu completion fish | source`,
+		"powershell": `munsu completion powershell | Out-String | Invoke-Expression`,
+	}
+	c, _, _ := root.Find([]string{"completion"})
+	c.GroupID, c.Example = "admin", ex["zsh"]+"\n"+ex["fish"]
+	for _, s := range c.Commands() {
+		s.Example = ex[s.Name()]
+	}
+}
+
+// pluginExample is munsu plugin's example: a user plugin's manifest and the hook protocol.
+var pluginExample = `munsu plugin list
 munsu plugin enable notify
 # your own plugin: write ~/.munsu/plugins/forge/plugin.yaml, then munsu plugin enable forge
 #   name: forge
@@ -149,7 +48,7 @@ munsu plugin enable notify
 #   hooks: [start, done, tick, notice, stop, doctor, worktree]
 #   commands: [pr]                 # run as munsu pr <id> [args]
 #   platforms: [darwin, linux]
-#   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command
+#   timeouts: {done: 60s, pr: 5m}  # ` + ui.Dur(plugin.DefaultTimeout) + ` by default, at most ` + fmt.Sprintf("%ds", plugin.HookLimit/time.Second) + ` for a hook and ` + ui.Dur(plugin.CommandLimit) + ` for a command
 # a hook reads one JSON object on stdin (v, hook, event, context, config, git_argv) and prints
 # one: ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
 # names, or its lead when to is empty or lead, a to naming a reader, neither a layout seat nor a
@@ -169,7 +68,7 @@ munsu plugin enable notify
 #   start       ok or refuse
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
-#   tick        status, one line of at most 200 bytes that munsu ls shows
+#   tick        status, one line of at most ` + strconv.Itoa(plugin.StatusCap) + ` bytes that munsu ls shows
 #   notice      runs once per exit, attention, answered, silent, failed, decide, stalled, council,
 #               undelivered, held, spawn or close notice first linked into the root task's
 #               lead's inbox, never for handin or any other kind, nor for a child's notice to
@@ -188,28 +87,7 @@ munsu plugin enable notify
 #               tip) and gets sha empty, a reader (reader: true) checks out sha detached and
 #               gets no branch or base; acquire and inspect, with context.path, return the tree
 #               as path, git_dir and common_dir; release, with context.tree {path, git_dir,
-#               common_dir}, returns ok`},
-	"munsu plugin list": {"", `munsu plugin list`},
-	"munsu plugin enable": {"", `munsu plugin enable notify
-munsu plugin enable notify --project app`},
-	"munsu plugin disable": {"", `munsu plugin disable notify --project app`},
-	"munsu plugin doctor": {"", `munsu plugin doctor
-munsu plugin doctor notify`},
-}
-
-// describe sets every command's group and examples from help.
-func describe(root *cobra.Command) {
-	root.AddGroup(groups...)
-	var walk func(*cobra.Command)
-	walk = func(c *cobra.Command) {
-		h := help[c.CommandPath()]
-		c.GroupID, c.Example = h.group, h.example
-		for _, s := range c.Commands() {
-			walk(s)
-		}
-	}
-	walk(root)
-}
+#               common_dir}, returns ok`
 
 // helpFunc prints c's description, usage, examples, commands by group and flags.
 func (a *app) helpFunc(c *cobra.Command, _ []string) {

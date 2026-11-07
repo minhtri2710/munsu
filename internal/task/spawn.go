@@ -604,7 +604,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			if j := host.Can().ReadJoined; j != nil {
 				read = j
 			}
-			screen, err := read(t.addr(name), spawned, 200)
+			screen, err := read(t.addr(name), spawned, ScreenLines)
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
@@ -752,7 +752,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) erro
 	case proc.Unknown:
 		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
 	}
-	if s, err := host.Read(t.addr(name), id, 200); err == nil {
+	if s, err := host.Read(t.addr(name), id, ScreenLines); err == nil {
 		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
 	return host.Kill(t.addr(name), id)

@@ -547,9 +547,9 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	case !slices.Contains(projects, o.Project):
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("project %s is not in children.projects %v", o.Project, projects), Step: "start the child in one of those"}
 	case live >= p.Layout.ChildMax():
-		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d live descendants of task %s fill children.max %d", live, chain[len(chain)-1].ID, p.Layout.ChildMax()))
+		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%s of task %s %s children.max %d", Count(live, "live descendant"), chain[len(chain)-1].ID, Plural(live, "fills", "fill"), p.Layout.ChildMax()))
 	case len(ts) >= e.Config.MaxTasks:
-		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d tasks fill max_tasks %d", len(ts), e.Config.MaxTasks))
+		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%s %s max_tasks %d", Count(len(ts), "task"), Plural(len(ts), "fills", "fill"), e.Config.MaxTasks))
 	case len(chain) > depth:
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("a child of %s would be at depth %d, past children.depth %d", by, len(chain), depth), Step: "ask the lead to start it"}
 	}
@@ -704,6 +704,32 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 	r := t.Layout.Roles[role]
 	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args)}
+}
+
+// PassStale is why start refuses, for every role, a's live pass whose spawn fingerprint is args:
+// no layout role's model, effort and args, as config.yaml fills them in each project, give it
+// under a's spawn keys. It is empty for a fingerprint some role gives.
+func PassStale(e Env, a *harness.Adapter) func(args string) string {
+	ps := []string{""}
+	if len(e.Config.Projects) > 0 {
+		ps = slices.Collect(maps.Keys(e.Config.Projects))
+	}
+	fps, ldir := map[string]bool{}, e.Home.Layouts()
+	for _, n := range layout.Layouts.List(ldir) {
+		for _, p := range ps {
+			if l, err := layout.Load(n, ldir); err == nil {
+				for _, r := range l.Apply(e.Config, p).Roles {
+					fps[a.ArgsKey(r.Model, r.Effort, r.Args)] = true
+				}
+			}
+		}
+	}
+	return func(args string) string {
+		if fps[args] {
+			return ""
+		}
+		return "no layout role's model, effort and args under " + a.Name + "'s spawn keys give its fingerprint " + args + ", so start refuses it"
+	}
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {

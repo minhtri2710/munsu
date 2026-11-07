@@ -3,9 +3,9 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -17,9 +17,15 @@ import (
 
 const brokenConfig = "projects: [broken\n"
 
+// noHome as a row's config runs it with HOME unset, so no home opens.
+const (
+	noHome    = "no HOME"
+	noHomeErr = "$HOME is not defined"
+)
+
 // TestBrokenConfig: a config-optional command runs on a config.yaml that does not load and
 // warns or reports it; every other command refuses before it writes. Each blocking row has
-// the same command on a config that loads.
+// the same command on a config that loads. With no HOME, each open mode but none refuses.
 func TestBrokenConfig(t *testing.T) {
 	const doesNotLoad = "config.yaml does not load"
 	seatWords := "config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead TEXT"
@@ -65,6 +71,17 @@ func TestBrokenConfig(t *testing.T) {
 		{"start in a worker seat", "fix.login/helper-1", true, []string{"start", "kid", "-m", "t", "--json"}, 1,
 			"config.yaml does not load, so munsu takes no request now; tell soldier-1 with munsu send soldier-1 TEXT", "", ""},
 		{"send in a worker seat to its reports_to seat", "fix.login/helper-1", true, []string{"send", "soldier-1", "hi", "--json"}, 0, seatWarn, `"sent": true`, ""},
+		{"check", "", true, []string{"check", "--json"}, 1, "check found", `"errors"`, ""},
+		{"check loads", "", false, []string{"check", "--json"}, 0, "", `"errors": []`, ""},
+		{"help with no HOME", "", false, []string{"help", "start"}, 0, "", "Create or resume a task", noHome},
+		{"check with no HOME", "", false, []string{"check", "--json"}, 1, noHomeErr, "", noHome},
+		{"ls with no HOME", "", false, []string{"ls", "--json"}, 1, noHomeErr, "", noHome},
+		{"inbox with no HOME", "", false, []string{"inbox", "--json"}, 1, noHomeErr, "", noHome},
+		{"stop with no HOME", "", false, []string{"stop", "fix.login", "--json"}, 1, noHomeErr, "", noHome},
+		{"plugin command with no HOME", "", false, []string{"land", "fix.login", "--json"}, 1, noHomeErr, "", noHome},
+		{"config edit with no HOME", "", false, []string{"config", "edit", "--json"}, 1, noHomeErr, "", noHome},
+		{"config edit --editor with no HOME", "", false, []string{"config", "edit", "--editor", "--json"}, 1, noHomeErr, "", noHome},
+		{"config edit --editor --file with no HOME", "", false, []string{"config", "edit", "--editor", "--file", "x", "--json"}, 1, "--file and --editor each give the whole new file", "", noHome},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -88,6 +105,9 @@ func TestBrokenConfig(t *testing.T) {
 			if c.broken {
 				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cmp.Or(c.config, brokenConfig)))
 			}
+			if c.config == noHome {
+				t.Setenv("HOME", "")
+			}
 			if id, seat, ok := strings.Cut(c.seat, "/"); ok {
 				t.Setenv("MUNSU_TASK", id)
 				t.Setenv("MUNSU_SEAT", seat)
@@ -103,7 +123,7 @@ func TestBrokenConfig(t *testing.T) {
 			if !strings.Contains(out, c.stdout) {
 				t.Errorf("stdout %q, want %q", out, c.stdout)
 			}
-			if c.args[0] == "land" && (len(r.calls()) == 1) == c.broken {
+			if c.args[0] == "land" && c.config != noHome && (len(r.calls()) == 1) == c.broken {
 				t.Errorf("forge ran %d times", len(r.calls()))
 			}
 			if c.broken && strings.Contains(c.name, "start in a seat") {
@@ -194,22 +214,24 @@ func TestBrokenConfigNextStep(t *testing.T) {
 	}
 }
 
-// TestConfigOptionalSet pins the commands that run on a config.yaml that does not load; a new
+// TestOpenModes pins every command that opens the home other than by loading config.yaml; a new
 // command is closed by default.
-func TestConfigOptionalSet(t *testing.T) {
-	var got []string
+func TestOpenModes(t *testing.T) {
+	got := map[string]openMode{}
 	var walk func(c *cobra.Command)
 	walk = func(c *cobra.Command) {
-		if _, ok := c.Annotations[configOptional]; ok {
-			got = append(got, c.CommandPath())
+		if m := openMode(c.Annotations[openKey]); m != openConfig {
+			got[c.CommandPath()] = m
 		}
 		for _, k := range c.Commands() {
 			walk(k)
 		}
 	}
 	walk(newRig(t, false).a.root())
-	want := []string{"munsu doctor", "munsu done", "munsu inbox", "munsu ls", "munsu send", "munsu status", "munsu watch"}
-	if slices.Sort(got); !slices.Equal(got, want) {
-		t.Errorf("config-optional commands %v, want %v", got, want)
+	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu doctor": openReport, "munsu done": openWarn,
+		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu send": openWarn, "munsu skill": openNone,
+		"munsu status": openWarn, "munsu watch": openReport}
+	if !maps.Equal(got, want) {
+		t.Errorf("open modes %v, want %v", got, want)
 	}
 }

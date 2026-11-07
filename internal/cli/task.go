@@ -83,8 +83,19 @@ func (a *app) startCmd() *cobra.Command {
 	var file string
 	var wait bool
 	var timeout time.Duration
-	c := &cobra.Command{Use: "start <id>",
+	c := &cobra.Command{Use: "start <id>", GroupID: "task",
 		Short: "Create or resume a task", Args: args(1, 1),
+		Example: `# start a task from a one-line brief
+munsu start fix.login --project app -m "fix the login redirect"
+# start from a brief file with another layout
+munsu start fix.login --project app --brief brief.md --layout council-review
+# run the roles that set no harness on pi
+munsu start fix.login --project app -m "fix it" --harness pi
+# validate only
+munsu start fix.login --project app -m "fix it" --dry-run
+# start a council without waiting, then wait on every task's inbox (` + ui.Dur(inboxWait) + ` by default; start's wait is ` + ui.Dur(startWait) + `)
+munsu start sc1 --project app --layout scout -m "which way?" --wait=false
+munsu inbox --wait`,
 		RunE: func(c *cobra.Command, as []string) error {
 			o.ID = as[0]
 			waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
@@ -214,7 +225,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
 			res["messages"] = msgs
-			step, held := outcomeStep(t, msgs)
+			step, held := t.OutcomeStep(msgs)
 			// A wait that ended in an error on a task no longer live has no inbox left to wait on.
 			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
 			if gone {
@@ -258,33 +269,6 @@ func (a *app) startCmd() *cobra.Command {
 	return c
 }
 
-// outcomeStep reports whether msgs hold the outcome notice of t's latest such round, that round
-// is the task's latest, and it passed or stalled, so that waiting on the inbox helps no more;
-// step names what the lead does instead. A FAIL goes back to the hand-in seat, which hands in
-// again, and a later round is already under way, so neither counts.
-func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
-	rs, _ := t.Dir().Rounds()
-	var held taskdir.Round
-	for _, r := range rs {
-		if slices.ContainsFunc(msgs, func(m task.Message) bool {
-			b := filepath.Base(m.Path)
-			return b == t.NoticeKey(task.NoticeDecide, "", r.N).String() || b == t.NoticeKey(task.NoticeStalled, "", r.N).String()
-		}) {
-			held = r
-		}
-	}
-	if held.N != len(rs) {
-		return "", false
-	}
-	switch held.Outcome {
-	case taskdir.RoundPass:
-		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
-	case taskdir.RoundStalled:
-		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
-	}
-	return "", false
-}
-
 // pick asks the Human for the harness of the roles that set none, pausing the spinner it runs under.
 func (a *app) pick(choices []string) (string, error) {
 	if a.draw != nil {
@@ -313,7 +297,7 @@ func (a *app) request(req any) error {
 	if err != nil {
 		return err
 	}
-	next := "munsu inbox --wait --timeout 5m"
+	next := "munsu inbox --wait --timeout " + ui.Dur(startWait)
 	a.emit(map[string]string{"request": name, "next": next}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; the result lands in your inbox: "+next))
 	})
@@ -361,7 +345,11 @@ func (a *app) registered() bool {
 
 func (a *app) spawnCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
+	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2), GroupID: "task",
+		Example: `# squad's soldier role spawns; solo has no role that does
+munsu start fix.api --project app --layout squad -m "split the API work"
+munsu spawn fix.api soldier
+munsu spawn fix.api soldier -m "take the API half"`,
 		RunE: func(c *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
 				return a.request(task.SpawnReq{Kind: task.RequestSpawn, ID: as[0], Role: as[1], Text: msg})
@@ -386,7 +374,14 @@ func (a *app) spawnCmd() *cobra.Command {
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry, steer bool
-	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2), Annotations: map[string]string{configOptional: configWarns},
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
+		Example: `munsu send fix.login/soldier-1 "merge main in first"
+# a reader, once its round is open
+git diff | munsu send fix.login/reviewer-1.r1 -
+# explain the route, send nothing
+munsu send fix.login/soldier-1 hi --dry-run
+# inside a seat only: ask the lead
+munsu send lead "which config file wins?"`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			lone := len(as) == 1
 			var amb *task.AmbiguousError
@@ -480,7 +475,11 @@ func (e exitError) Unwrap() error { return e.error }
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool
 	var timeout time.Duration
-	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
+	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+		Example: `munsu inbox
+munsu inbox fix.login --all
+# wait for a message: ` + ui.Dur(inboxWait) + ` by default
+munsu inbox --wait --timeout 5m`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id := strings.Join(as, "")
 			// A seat's inbox ignores the id, so its steps never echo one.
@@ -535,7 +534,7 @@ func (a *app) inboxCmd() *cobra.Command {
 // names its message's task.
 func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 	r := a.r()
-	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
+	out := []string{r.Header("inbox", task.Count(len(msgs), "message")), ""}
 	for _, m := range msgs {
 		logical := strings.Split(m.Text, "\n")
 		logical[len(logical)-1] = ui.Tilde(logical[len(logical)-1])
@@ -572,7 +571,12 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 
 func (a *app) doneCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
+	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "review",
+		Example: `# inside a seat only; a writer hands in
+munsu done -m "login redirect fixed; tests added"
+# a reader ends its round
+munsu done PASS -m "diff matches the brief"
+munsu done FAIL -m "redirect loops on expired sessions"`,
 		RunE: func(cmd *cobra.Command, as []string) error {
 			if err := task.Done(cmd.Context(), a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
@@ -588,7 +592,11 @@ func (a *app) doneCmd() *cobra.Command {
 func (a *app) statusCmd() *cobra.Command {
 	var msg string
 	var pct int
-	c := &cobra.Command{Use: "status", Short: "Report your seat's progress in one line", Args: args(0, 0), Annotations: map[string]string{configOptional: configWarns},
+	c := &cobra.Command{Use: "status", Short: "Report your seat's progress in one line", Args: args(0, 0), Annotations: opens(openWarn), GroupID: "seat",
+		Example: `# inside a seat
+munsu status -m "tests green, writing the hand-in" --percent 80
+# clear it
+munsu status`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			var p *int
 			if c.Flags().Changed("percent") {
@@ -606,7 +614,8 @@ func (a *app) statusCmd() *cobra.Command {
 }
 
 func (a *app) reviewCmd() *cobra.Command {
-	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: a.pickArgs(1, 1),
+	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: a.pickArgs(1, 1), GroupID: "review",
+		Example: `munsu review fix.login`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Open a round on which task?", false, "")
 			if err != nil {
@@ -644,7 +653,10 @@ func (a *app) reviewCmd() *cobra.Command {
 func (a *app) restartCmd() *cobra.Command {
 	var fresh bool
 	var harn string
-	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat", Args: a.pickArgs(1, 1),
+	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat", Args: a.pickArgs(1, 1), GroupID: "seat",
+		Example: `munsu restart fix.login/soldier-1
+munsu restart fix.login/soldier-1 --fresh
+munsu restart fix.login/soldier-1 --harness claude`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Restart which seat?", true, "")
 			if err != nil {
@@ -673,7 +685,14 @@ func (a *app) restartCmd() *cobra.Command {
 
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
-	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1),
+	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1), GroupID: "task",
+		Example: `munsu stop fix.login
+# retire one dynamic seat
+munsu stop fix.api --seat soldier-2
+# see what a stop would stop and delete, stopping and deleting nothing
+munsu stop fix.login --children stop --dry-run
+# drop this task's unmerged work and uncommitted changes and stop its live children; a child's needs munsu stop <child> --discard first
+munsu stop fix.login --discard --children stop`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Stop which task?", false, "")
 			if err != nil {
@@ -767,7 +786,8 @@ func (a *app) stopCmd() *cobra.Command {
 }
 
 func (a *app) attachCmd() *cobra.Command {
-	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Take over a seat", Args: a.pickArgs(1, 1),
+	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Take over a seat", Args: a.pickArgs(1, 1), GroupID: "seat",
+		Example: `munsu attach fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Attach to which seat?", true, "")
 			if err != nil {
@@ -795,34 +815,9 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
-			sd := t.SeatDir(seat)
-			ss := sd.Read()
+			ss := t.SeatDir(seat).Read()
 			ident, noIdent := ss.Ident, ss.IdentErr != nil
-			dead := func() error {
-				if noIdent && task.Spawning(a.e.Home, id) {
-					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
-				}
-				// With no ident to prove one, each pane under the seat's label is named, never acted on.
-				if list := h.Can().Husks; list != nil && noIdent {
-					husks, _ := list(at, ident)
-					for _, cmd := range husks {
-						a.warn(fmt.Sprintf("%s is left open and is not this seat's process; close it by hand: %s", tag, cmd))
-					}
-				}
-				why := "its process exited or its pane was closed"
-				if ss.SeatErr == nil && a.e.DeadWhy(t, seat, ss.Seat.Gen, ident) == taskdir.RunsOther {
-					why = taskdir.RunsOther
-				}
-				if err := a.ready(); err != nil {
-					return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
-				}
-				step, _ := a.e.DeadStep(t, seat)
-				ls := "munsu ls " + tag
-				if lines, _ := snapshot.Screen(sd, at, snapshot.SeatDead, nil); !strings.Contains(step, ls) && len(lines) > 0 {
-					step += "; or read its last screen with " + ls
-				}
-				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
-			}
+			dead := func() error { return a.e.DeadSeat(t, seat, h, at, ss, a.ready) }
 			if h.Can().Terminal && !a.terminal {
 				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT, or run munsu attach %[2]s/%[3]s from a terminal", t.Host, id, seat)
 				if seat == "lead" {
@@ -854,7 +849,9 @@ func (a *app) attachCmd() *cobra.Command {
 
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
-	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
+	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: opens(openReport), GroupID: "admin",
+		Example: `munsu watch
+munsu watch --once`,
 		Long: "Run the home's watcher in the foreground until SIGTERM, SIGHUP or Ctrl-C, logging to stderr. The service is the usual way to run it: munsu service install registers it with the real user's launchd or systemd --user, whatever HOME is, and its watcher logs to ~/.munsu/watch.log. Run munsu watch where no user manager should: CI, a container or a sandbox HOME. One watcher runs per home; another waits for watch.lock, and with --once runs no pass.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.e.Seat != "" {
@@ -898,7 +895,7 @@ func (a *app) execSeatCmd() *cobra.Command {
 // the target, and pick it with target (E4).
 func (a *app) pickArgs(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
-		if len(as) == lo-1 && a.prompt && a.getenv("MUNSU_SEAT") == "" {
+		if len(as) == lo-1 && a.prompt && a.caller.seat == "" {
 			return nil
 		}
 		return args(lo, hi)(c, as)
@@ -922,7 +919,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 		}
 		for _, sv := range t.Seats {
 			if seats && sv.State != snapshot.SeatRetired {
-				notes := []string{string(sv.State), a.label(sv.Role)}
+				notes := []string{string(sv.State), snapshot.Label(a.labels(), sv.Role)}
 				if sv.Hold {
 					notes = append(notes, "on hold")
 				}

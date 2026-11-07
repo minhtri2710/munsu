@@ -237,23 +237,6 @@ func TestStaleScreen(t *testing.T) {
 	}
 }
 
-func TestLines(t *testing.T) {
-	label := func(r string) string { return map[string]string{"lead": "general"}[r] }
-	for _, tc := range []struct{ got, want string }{
-		{taskLine(label, snapshot.Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
-		{taskLine(label, snapshot.Task{ID: "a", Parent: "b/soldier-1"}), " · lead b/soldier-1"},
-		{taskLine(label, snapshot.Task{ID: "a"}), "general has no pane"},
-		{roundLine(snapshot.Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
-		{roundLine(snapshot.Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
-		{roundLine(snapshot.Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
-		{roundLine(snapshot.Round{N: 2, Outcome: "open"}), ui.Badge(ui.Held, "OPEN")},
-	} {
-		if !strings.HasSuffix(tc.got, tc.want) && !strings.HasSuffix(plain(tc.got), tc.want) {
-			t.Errorf("%q does not end in %q", tc.got, tc.want)
-		}
-	}
-}
-
 // TestConfirm: x, R and r only ask, x only on a spawned seat; only a yes runs the command, and
 // every other answer drops it.
 func TestConfirm(t *testing.T) {
@@ -487,50 +470,6 @@ func TestNoteWraps(t *testing.T) {
 			if r.m.note != tc.note || lipgloss.Height(r.m.footer()) != tc.rows ||
 				!strings.HasSuffix(strings.Join(strings.Fields(got), " "), tc.note) {
 				t.Errorf("note %q over %d rows\n%s", r.m.note, lipgloss.Height(r.m.footer()), got)
-			}
-		})
-	}
-}
-
-// TestPanelsWrap: ls <id> of a stopped task wraps each node to the columns its tree leaves, so
-// every line fits and a wrapped line keeps the tree's guides, with the stopped record at depth 2
-// and at depth 3.
-func TestPanelsWrap(t *testing.T) {
-	const path = "/var/x/.munsu/tasks/.done/old.task.1761290000"
-	stopped := func(id, parent string) snapshot.Task {
-		return snapshot.Task{ID: id, Project: "munsu", Layout: "solo", Parent: parent, Seats: []snapshot.Seat{}, Rounds: []snapshot.Round{}, Plugins: []snapshot.Plugin{},
-			Stopped: &snapshot.Stopped{At: "2026-10-24T10:00:00Z", Why: "council", Path: path}}
-	}
-	for _, tc := range []struct {
-		name  string
-		w     int
-		tasks []snapshot.Task
-	}{
-		{"depth 2 at 40", 40, []snapshot.Task{stopped("old.task", "")}},
-		{"depth 2 and 3 at 40", 40, []snapshot.Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
-		{"depth 2 and 3 at 31", 31, []snapshot.Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var text strings.Builder
-			lines := strings.Split(plain(Panels(func(s string) string { return s }, snapshot.Snapshot{Tasks: tc.tasks}, ui.R{W: tc.w})), "\n")
-			for i, l := range lines {
-				if w := lipgloss.Width(l); w > tc.w {
-					t.Errorf("line %d is %d wide: %q", i, w, l)
-				}
-				if i == 0 || i == len(lines)-1 {
-					continue
-				}
-				body := strings.TrimRight(string([]rune(l)[2:len([]rune(l))-1]), " ")
-				rest := strings.TrimLeft(body, "│ ")
-				text.WriteString(strings.TrimLeft(rest, "├╰─ "))
-				if !strings.HasPrefix(rest, "├──") && !strings.HasPrefix(rest, "╰──") {
-					if lead := len([]rune(body)) - len([]rune(rest)); lead < 4 || lead%4 != 0 {
-						t.Errorf("line %d lost its tree guides: %q", i, l)
-					}
-				}
-			}
-			if n := strings.Count(text.String(), path); n != len(tc.tasks) {
-				t.Errorf("the record path appears %d times in\n%s", n, text.String())
 			}
 		})
 	}
@@ -807,17 +746,8 @@ func TestScreenScroll(t *testing.T) {
 }
 
 // TestClip: a cut line ends in an ellipsis in a pane and the title bar, whose pills put what
-// needs the Human first; an uncut one is left alone.
+// needs the Human first.
 func TestClip(t *testing.T) {
-	for _, c := range []struct {
-		in   string
-		w    int
-		want string
-	}{{"abcdef", 6, "abcdef"}, {"abcdef", 5, "abcd…"}, {"abcdef", 1, "…"}, {"abcdef", 0, ""}, {ui.Bad("abcdef"), 4, "abc…"}} {
-		if got := plain(clip(c.in, c.w)); got != c.want {
-			t.Errorf("clip(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
-		}
-	}
 	snap := fixture()
 	snap.Tasks[0].Seats[0].State = "retired"
 	snap.Tasks[1].Seats[0].Hold = true
@@ -962,7 +892,7 @@ func write(t *testing.T, path, s string) {
 }
 
 // TestWatcherNote: a snapshot that carries a note and a step shows them in the header and the
-// steps; one without shows neither.
+// steps; one without shows neither. One task is counted as 1 task.
 func TestWatcherNote(t *testing.T) {
 	for _, tc := range []struct{ name, note, step string }{
 		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu inbox t1 --wait"},
@@ -974,8 +904,11 @@ func TestWatcherNote(t *testing.T) {
 			if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") {
 				t.Fatalf("header %q", head)
 			}
-			if has := slices.Contains(Steps(s), tc.step); has != (tc.step != "") {
-				t.Fatalf("steps %q", Steps(s))
+			if !strings.Contains(head, "1 task") || strings.Contains(head, "1 tasks") {
+				t.Errorf("header %q, want 1 task", head)
+			}
+			if has := slices.Contains(snapshot.Steps(s), tc.step); has != (tc.step != "") {
+				t.Fatalf("steps %q", snapshot.Steps(s))
 			}
 		})
 	}

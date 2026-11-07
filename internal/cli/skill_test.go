@@ -23,6 +23,9 @@ func TestSkill(t *testing.T) {
 			t.Fatalf("tty=%v: exit %d: %s", tty, code, r.err.String())
 		}
 		out := r.out.String()
+		if !tty {
+			golden(t, "skill.golden", out)
+		}
 		if strings.Contains(out, "\x1b") || r.err.Len() > 0 {
 			t.Errorf("tty=%v: ANSI or stderr: %q", tty, r.err.String())
 		}

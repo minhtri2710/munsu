@@ -125,7 +125,7 @@ func TestChildRefusals(t *testing.T) {
 				f.t.Fatalf("doctor findings %v", fs)
 			}
 		}, "", StartOpts{}, ""},
-		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
+		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 task fills max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
 		{"children.max full under a grant without stop", "children: {layouts: [duo], max: 1}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "duo")
 			tk, _ := Load(f.e, "boss")
@@ -134,7 +134,7 @@ func TestChildRefusals(t *testing.T) {
 			tk.Layout.Roles["captain"] = r
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
-		}, "", StartOpts{}, "1 live descendants of task boss fill children.max 1; ask the lead to stop one with munsu send lead TEXT"},
+		}, "", StartOpts{}, "1 live descendant of task boss fills children.max 1; ask the lead to stop one with munsu send lead TEXT"},
 		{"max_tasks full beside a child of its own", "children: {layouts: [duo]}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "duo")
 			f.e.Config.MaxTasks = 2

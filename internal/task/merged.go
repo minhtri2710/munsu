@@ -189,11 +189,11 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		bs := heldBy[r.N]
 		merges++
 		steps = append(steps, fmt.Sprintf("round %d passed %s, which holds %s: merge that sha in the primary %s%s, or, if it was squash-merged (a squash reads as unmerged), drop %s with %s",
-			r.N, r.Sha, and(bs), proj.Path, pull(r.Sha), plural(bs, "the branch", "the branches"), o.cmd(t.ID)))
+			r.N, r.Sha, and(bs), proj.Path, pull(r.Sha), Plural(len(bs), "the branch", "the branches"), o.cmd(t.ID)))
 	}
 	for _, r := range past {
 		bs := pastBy[r.N]
-		has := plural(bs, "has", "have")
+		has := Plural(len(bs), "has", "have")
 		var named []string
 		for _, b := range bs {
 			named = append(named, b+commits(b, r.Sha))
@@ -222,10 +222,9 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		}
 	}
 	if len(unpassed) > 0 {
-		it := plural(unpassed, "it", "them")
-		after := map[bool]string{false: "", true: "after the merge, "}[merges == 1]
-		if merges > 1 {
-			after = "after the merges, "
+		it, after := Plural(len(unpassed), "it", "them"), ""
+		if merges > 0 {
+			after = "after the " + Plural(merges, "merge", "merges") + ", "
 		}
 		step := fmt.Sprintf("no round passed %s: %sdrop %s with %s", and(named), after, it, o.cmd(t.ID))
 		if round != "" {
@@ -248,7 +247,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			step += " for your own git"
 		}
 		if round != "" && len(unreviewed) > 0 {
-			step += ", or have a round pass " + plural(unreviewed, "it", "them") + " first"
+			step += ", or have a round pass " + Plural(len(unreviewed), "it", "them") + " first"
 		}
 		steps = append(steps, step)
 	}
@@ -261,7 +260,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	// its refusal leads with that merge; a clone's lives in its clone alone.
 	if hs := t.HandinSeat(); o.Seat != "" && hs != "" && hbErr == nil {
 		if hsb := t.Branch(hs); hsb != t.BaseBranch {
-			rule = fmt.Sprintf("%s %s commits that neither %s, the hand-in seat's branch, nor %s holds", strings.Join(open, ", "), plural(open, "has", "have"), hsb, t.BaseBranch)
+			rule = fmt.Sprintf("%s %s commits that neither %s, the hand-in seat's branch, nor %s holds", strings.Join(open, ", "), Plural(len(open), "has", "have"), hsb, t.BaseBranch)
 		}
 		if role, _, _ := t.role(o.Seat); worktree.CapsOf(cmp.Or(p.ss[o.Seat].Provider, t.defaultProvider(e, role))).Branches {
 			var merges []string
@@ -337,12 +336,4 @@ func (a ancestry) ancestor(x, y string) bool {
 		}
 	}
 	return false
-}
-
-// plural is one when xs holds one item, else many.
-func plural(xs []string, one, many string) string {
-	if len(xs) == 1 {
-		return one
-	}
-	return many
 }

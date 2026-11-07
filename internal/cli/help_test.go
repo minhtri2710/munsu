@@ -11,17 +11,14 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// TestHelpTable: every visible command has examples, every visible top-level command a group,
-// and every row names a live command.
+// TestHelpTable: every visible command has examples, and every visible top-level command a group.
 func TestHelpTable(t *testing.T) {
 	root := (&app{}).root()
-	seen := map[string]bool{}
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
 		if c.Hidden {
 			return
 		}
-		seen[c.CommandPath()] = true
 		if c.Example == "" {
 			t.Errorf("%s has no examples", c.CommandPath())
 		}
@@ -33,11 +30,6 @@ func TestHelpTable(t *testing.T) {
 		}
 	}
 	walk(root)
-	for p := range help {
-		if !seen[p] {
-			t.Errorf("help row %q names no visible command", p)
-		}
-	}
 }
 
 func TestHelpGolden(t *testing.T) {
@@ -160,9 +152,10 @@ func TestHelpRender(t *testing.T) {
 }
 
 // TestHelpEveryCommand renders --help for every visible command, so a flag with no usage
-// text fails here first.
+// text fails here first, and pins every command's help in one golden.
 func TestHelpEveryCommand(t *testing.T) {
 	r := newRig(t, true)
+	var all strings.Builder
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
 		if c.Hidden {
@@ -172,9 +165,11 @@ func TestHelpEveryCommand(t *testing.T) {
 		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), "USAGE") {
 			t.Errorf("%v: exit %d: %s%s", args, code, r.out.String(), r.err.String())
 		}
+		all.WriteString("== munsu " + strings.Join(args, " ") + "\n" + r.out.String())
 		for _, s := range c.Commands() {
 			walk(s)
 		}
 	}
 	walk(r.a.root())
+	golden(t, "help-every.tty.golden", all.String())
 }

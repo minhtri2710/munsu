@@ -3,7 +3,6 @@
 package dashboard
 
 import (
-	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -447,7 +446,7 @@ func (m *model) shown() snapshot.Snapshot {
 // seatsOf lists every selectable row, a seat as <id>/<seat> and a done task as <id>, in the
 // order the list draws them.
 func seatsOf(s snapshot.Snapshot) []string {
-	return grow(func(r string) string { return r }, nil, s, 0, true).seats
+	return snapshot.Grow(nil, s, 0, folded{}).Rows
 }
 
 // survivor is the row the selection moves to when sel leaves the list: a seat whose task folded
@@ -509,9 +508,9 @@ func (m *model) click(x, y int) tea.Cmd {
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
 		return nil
 	}
-	g, row := grow(m.label, m, m.shown(), bw-6, true), m.list.YOffset()+y-by-1
-	if i := slices.IndexFunc(g.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
-		return m.pick(g.seats[i])
+	g, row := snapshot.Grow(m.d.Labels, m.shown(), bw-6, rows{m: m}), m.list.YOffset()+y-by-1
+	if i := slices.IndexFunc(g.At, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
+		return m.pick(g.Rows[i])
 	}
 	return nil
 }
@@ -548,5 +547,3 @@ func (m *model) clocks() {
 		}
 	}
 }
-
-func (m *model) label(role string) string { return cmp.Or(m.d.Labels[role], role) }

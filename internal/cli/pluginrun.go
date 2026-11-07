@@ -12,7 +12,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -48,15 +47,15 @@ func dropJSON(args []string) []string {
 // does not load, since then no refusal can be told; a seat runs none, refused before
 // config is read.
 func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as []string) error {
-	if a.getenv("MUNSU_SEAT") != "" {
+	if a.caller.seat != "" {
 		up := "lead"
-		if h, err := store.Open(a.environ); err == nil {
-			up = task.Env{Home: h, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Environ: a.environ, Sys: a.sys}.Up()
+		if a.open(openHome) == nil {
+			up = a.e.Up()
 		}
 		return addTo(unknown, errors.New("a seat runs no plugin command; "+task.Step(up, "ask %s to run it")))
 	}
 	help := len(as) > 0 && (as[0] == "-h" || as[0] == "--help")
-	err := a.open()
+	err := a.open(openConfig)
 	if err != nil && !help {
 		return err
 	}

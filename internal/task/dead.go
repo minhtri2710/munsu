@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -40,6 +42,53 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 		return r.Step, false
 	}
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
+}
+
+// ScreenLines is how many lines munsu reads of a pane: its visible screen at the bottom and the
+// scrollback above it.
+const ScreenLines = 200
+
+// LastScreen is the screen saved in seat dir d, as it was saved; nil when none was.
+func LastScreen(d taskdir.SeatDir) []string {
+	b, _ := store.ReadNoFollow(d.Last(), 1<<20)
+	if saved := strings.TrimRight(string(b), "\n"); saved != "" {
+		return strings.Split(saved, "\n")
+	}
+	return nil
+}
+
+// Shown reports whether a screen has a line that is not blank.
+func Shown(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
+}
+
+// DeadSeat is why seat of t, at at on host h and read as ss, cannot be attached once its
+// process is gone: it is starting when munsu start has not spawned it yet, else dead, with why
+// and its step. With no ident to prove one, each pane under the seat's label is named, never
+// acted on. ready is the caller's check that a watcher runs, which a revive needs.
+func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdir.SeatState, ready func() error) error {
+	tag, noIdent := t.ID+"/"+seat, ss.IdentErr != nil
+	if noIdent && Spawning(e.Home, t.ID) {
+		return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
+	}
+	if list := h.Can().Husks; list != nil && noIdent {
+		husks, _ := list(at, ss.Ident)
+		for _, cmd := range husks {
+			e.Warn(fmt.Sprintf("%s is left open and is not this seat's process; close it by hand: %s", tag, cmd))
+		}
+	}
+	why := "its process exited or its pane was closed"
+	if ss.SeatErr == nil && e.DeadWhy(t, seat, ss.Seat.Gen, ss.Ident) == taskdir.RunsOther {
+		why = taskdir.RunsOther
+	}
+	if err := ready(); err != nil {
+		return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
+	}
+	step, _ := e.DeadStep(t, seat)
+	if ls := "munsu ls " + tag; !strings.Contains(step, ls) && Shown(LastScreen(t.SeatDir(seat))) {
+		step += "; or read its last screen with " + ls
+	}
+	return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 }
 
 // NewRound reports whether DeadStep's step for seat opens a new round: seat is a reader that

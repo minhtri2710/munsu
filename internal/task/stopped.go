@@ -249,6 +249,42 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 	return key, box.Inbox(), box.Ack(), true
 }
 
+// OutcomeKey keys the lead's notice of round n of a task that is not a council, which ended in
+// o: stalled for a stall, else decide.
+func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
+	if o == taskdir.RoundStalled {
+		return t.NoticeKey(NoticeStalled, "", n)
+	}
+	return t.NoticeKey(NoticeDecide, "", n)
+}
+
+// OutcomeStep reports whether msgs hold the outcome notice of t's latest such round, of either
+// kind, that round is the task's latest, and it passed or stalled, so that waiting on the inbox
+// helps no more; step names what the lead does instead. A FAIL goes back to the hand-in seat,
+// which hands in again, and a later round is already under way, so neither counts.
+func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool) {
+	rs, _ := t.dir.Rounds()
+	var held taskdir.Round
+	for _, r := range rs {
+		if slices.ContainsFunc(msgs, func(m Message) bool {
+			b := filepath.Base(m.Path)
+			return b == t.OutcomeKey(r.N, taskdir.RoundPass).String() || b == t.OutcomeKey(r.N, taskdir.RoundStalled).String()
+		}) {
+			held = r
+		}
+	}
+	if held.N != len(rs) {
+		return "", false
+	}
+	switch held.Outcome {
+	case taskdir.RoundPass:
+		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
+	case taskdir.RoundStalled:
+		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
+	}
+	return "", false
+}
+
 // CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
 // no ack: the watcher stops the council once the lead reads it.
 func (t *Task) CouncilNoticeUnacked(e Env) bool {

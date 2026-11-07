@@ -143,7 +143,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 		w.off(func() {
 			r.state = host.Alive(at, id)
 			if r.read = r.state == proc.Alive && full || r.state == proc.Dead && !gone; r.read {
-				r.rd, r.err = host.Read(at, id, 200)
+				r.rd, r.err = host.Read(at, id, task.ScreenLines)
 			}
 			if r.state == proc.Dead && !gone {
 				if r.why = known; r.why == "" {

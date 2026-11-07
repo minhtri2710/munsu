@@ -595,7 +595,7 @@ func (w *watcher) glance(t *task.Task, s string) func() *paneRead {
 	return func() *paneRead {
 		r := &paneRead{gen: st.Gen, id: id, state: host.Alive(at, id)}
 		if r.read = r.state == proc.Alive; r.read {
-			r.rd, r.err = host.Read(at, id, 200)
+			r.rd, r.err = host.Read(at, id, task.ScreenLines)
 		}
 		return r
 	}
@@ -829,10 +829,7 @@ func (w *watcher) seatsFailed(by *task.Task, req, id string, n int, err error) s
 	for _, id := range ids {
 		parts = append(parts, "task "+id+" did not open its round cleanly")
 	}
-	if len(seats)+len(ids) == 1 {
-		return parts[0] + ", and the lead has the cause and the step"
-	}
-	return strings.Join(parts, " and ") + ", and the lead has the causes and the steps"
+	return strings.Join(parts, " and ") + ", and the lead has " + task.Plural(len(seats)+len(ids), "the cause and the step", "the causes and the steps")
 }
 
 // failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not

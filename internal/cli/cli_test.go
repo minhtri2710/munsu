@@ -1381,7 +1381,7 @@ func TestClocks(t *testing.T) {
 			write(t, filepath.Join(d, "seats", seat, "last.txt"), []byte("screen\n"))
 			os.Chtimes(filepath.Join(d, "seats", seat, "last.txt"), ago, ago)
 			os.Chtimes(filepath.Join(d, "round"), ago, ago)
-			if err := r.a.open(); err != nil {
+			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
 			s, err := r.a.snapshot("fix.login", seat, false)

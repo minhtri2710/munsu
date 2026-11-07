@@ -146,11 +146,8 @@ func UnreadMail(inbox string, mail []string) string {
 			names = append(names, m+sender(filepath.Join(inbox, m)))
 		}
 	}
-	switch n := len(mail) - len(names); {
-	case n == 1:
-		names = append(names, "1 notice from munsu")
-	case n > 1:
-		names = append(names, fmt.Sprintf("%d notices from munsu", n))
+	if n := len(mail) - len(names); n > 0 {
+		names = append(names, Count(n, "notice")+" from munsu")
 	}
 	return strings.Join(names, ", ")
 }

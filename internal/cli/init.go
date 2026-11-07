@@ -52,7 +52,10 @@ func (a *app) initCmd() *cobra.Command {
 	var project, host, wt, ly string
 	var plugins []string
 	c := &cobra.Command{Use: "init",
-		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
+		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0), GroupID: "admin",
+		Example: `munsu init
+munsu init --project app --host tmux --worktree git-worktree --layout council-review
+munsu init --plugin notify`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			was := a.e.Config.Defaults
 			repo, top, gerr := a.repoProject(cmd.Context())
@@ -201,9 +204,9 @@ func (a *app) initCmd() *cobra.Command {
 			return nil
 		}}
 	c.Flags().StringVar(&project, "project", "", "project to set up (default: the repo directory name); --host, --worktree and --layout then write that project, not the defaults")
-	c.Flags().StringVar(&host, "host", "", "pane host: tmux, herdr or rex (default: rex in a Rex terminal, else herdr when present)")
-	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: direct)")
-	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
+	c.Flags().StringVar(&host, "host", "", "pane host: "+pane.Tmux+", "+pane.Herdr+" or "+pane.Rex+" (default: "+pane.Rex+" in a Rex terminal, else "+pane.Herdr+" when present)")
+	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: "+worktree.Direct+")")
+	c.Flags().StringVar(&ly, "layout", "", "layout (default: "+layout.Solo+")")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
 }
@@ -227,8 +230,11 @@ type doctorNotice struct {
 const paneChecksSkipped = "pane checks skipped: a seat cannot reach munsu's pane server"
 
 func (a *app) doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
-		RunE: func(cmd *cobra.Command, _ []string) error { return a.doctor(cmd.Context(), false, "") }}
+	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0), GroupID: "admin",
+		Example: `munsu doctor
+munsu doctor --json`,
+		Annotations: opens(openReport),
+		RunE:        func(cmd *cobra.Command, _ []string) error { return a.doctor(cmd.Context(), false, "") }}
 }
 
 // doctor runs the core checks unless pluginsOnly, then the doctor hook of every active
@@ -329,7 +335,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		if s.State == plugin.Quarantined && (only == "" || s.Name == only) {
 			// The doctor hook of a quarantined plugin only repeats its quarantine.
 			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
-			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: "quarantined"})
+			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: string(plugin.Quarantined)})
 		}
 	}
 	failed := 0
@@ -341,14 +347,11 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		}
 	}
 	if failed > 0 {
-		s, them, name, run := "s", "them", "doctor", "doctor"
-		if failed == 1 {
-			s, them = "", "it"
-		}
+		name, run := "doctor", "doctor"
 		if pluginsOnly {
 			name, run = "plugin doctor", strings.TrimSpace("plugin doctor "+esc.Strip(only))
 		}
-		refusal = cmp.Or(refusal, fmt.Errorf("%s found %d failed check%s; fix %s, then run munsu %s", name, failed, s, them, run))
+		refusal = cmp.Or(refusal, fmt.Errorf("%s found %s; fix %s, then run munsu %s", name, task.Count(failed, "failed check"), task.Plural(failed, "it", "them"), run))
 	}
 	fs := []task.Finding{}
 	inSeat := !pluginsOnly && a.e.Seat != ""
@@ -359,7 +362,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		found, left, err := task.Diagnose(a.e, a.serviceText)
 		notes = append(notes, left...)
 		if len(found) > 0 {
-			fs, err = found, fmt.Errorf("doctor found %d stuck state%s; run the next command of each", len(found), map[bool]string{true: "s"}[len(found) != 1])
+			fs, err = found, fmt.Errorf("doctor found %s; run the next command of each", task.Count(len(found), "stuck state"))
 		}
 		refusal = cmp.Or(refusal, err)
 	}

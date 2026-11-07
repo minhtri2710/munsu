@@ -572,20 +572,17 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		id, _ = d.ReadIdent()
 	}
 	if state == SeatAlive {
-		s, _ := host.Read(at, id, 200)
+		s, _ := host.Read(at, id, task.ScreenLines)
 		lines = s.Lines
 	}
 	if lines == nil {
-		b, _ := store.ReadNoFollow(d.Last(), 1<<20)
-		if saved := strings.TrimRight(string(b), "\n"); saved != "" {
-			lines = strings.Split(saved, "\n")
-		}
+		lines = task.LastScreen(d)
 	}
 	if lines == nil && state == SeatDead && host != nil {
-		s, err := host.Read(at, id, 200)
+		s, err := host.Read(at, id, task.ScreenLines)
 		lines, kept = s.Lines, err == nil
 	}
-	if !shown(lines) {
+	if !task.Shown(lines) {
 		return []string{}, kept
 	}
 	lines = slices.Clone(lines)
@@ -593,9 +590,4 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		lines[i] = esc.Strip(lines[i])
 	}
 	return lines, kept
-}
-
-// shown reports whether a screen has a line that is not blank.
-func shown(lines []string) bool {
-	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
 }

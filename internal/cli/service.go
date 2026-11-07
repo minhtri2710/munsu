@@ -14,8 +14,8 @@ import (
 
 // serviceCmd is munsu service, the home's watcher service. A seat runs status only.
 func (a *app) serviceCmd() *cobra.Command {
-	act := func(use, short string, do func(*service.Service) (any, func(io.Writer), error)) *cobra.Command {
-		return &cobra.Command{Use: use, Short: short, Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+	act := func(use, short, example string, do func(*service.Service) (any, func(io.Writer), error)) *cobra.Command {
+		return &cobra.Command{Use: use, Short: short, Example: example, Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
 				return errors.New("a seat cannot manage the watcher service; ask your lead")
 			}
@@ -31,8 +31,9 @@ func (a *app) serviceCmd() *cobra.Command {
 			return nil
 		}}
 	}
-	return group("service", "The home's watcher service",
-		act("install", "Register the watcher with the user manager and wait until it is ready", func(s *service.Service) (any, func(io.Writer), error) {
+	return group("service", "The home's watcher service", `munsu service install
+munsu service status`,
+		act("install", "Register the watcher with the user manager and wait until it is ready", service.Step{Verb: service.Reinstall}.String(), func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Install(a.e.Home, a.e.Environ)
 			return r, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s\n%s\n", ui.Good("ready"), r.Service, ui.Dim(fmt.Sprintf("pid %d, %s", r.PID, r.Manager)), ui.Dim(r.Registration))
@@ -41,13 +42,13 @@ func (a *app) serviceCmd() *cobra.Command {
 				}
 			}, err
 		}),
-		act("restart", "Stop the service's watcher and wait until the next is ready, which can take up to about 3 minutes", func(s *service.Service) (any, func(io.Writer), error) {
+		act("restart", "Stop the service's watcher and wait until the next is ready, which can take up to about 3 minutes", "# after installing a new munsu binary\n"+service.Step{Verb: service.Restart}.String(), func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Restart(a.e.Home, a.e.Environ)
 			return r, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s\n", ui.Good("restarted"), r.Service, ui.Dim(fmt.Sprintf("pid %d, was %d", r.PID, r.PreviousPID)))
 			}, err
 		}),
-		act("uninstall", "Unload the service and remove its registration; tasks, panes and config stay", func(s *service.Service) (any, func(io.Writer), error) {
+		act("uninstall", "Unload the service and remove its registration; tasks, panes and config stay", "munsu service uninstall", func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Uninstall(a.e.Home, a.e.Environ)
 			return r, func(w io.Writer) {
 				head := ui.Good("removed")
@@ -57,7 +58,8 @@ func (a *app) serviceCmd() *cobra.Command {
 				fmt.Fprintf(w, "%s %s\n%s\n", head, r.Service, ui.Dim(r.Registration))
 			}, err
 		}),
-		&cobra.Command{Use: "status", Short: "Show the service, its registration and its watcher's readiness", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+		&cobra.Command{Use: "status", Short: "Show the service, its registration and its watcher's readiness", Args: args(0, 0), Example: `munsu service status
+munsu service status --json`, RunE: func(*cobra.Command, []string) error {
 			s, err := a.svc()
 			if err != nil {
 				return err

@@ -217,11 +217,8 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 		r.Already = true
 	case err != nil && len(r.Stopped) > 0:
 		// A later failure leads with the children already stopped, as after leads with seats.
-		kids, are := slices.Sorted(slices.Values(r.Stopped)), "child task %s is stopped: %w"
-		if len(kids) > 1 {
-			are = "child tasks %s are stopped: %w"
-		}
-		err = fmt.Errorf(are, and(kids), err)
+		kids := slices.Sorted(slices.Values(r.Stopped))
+		err = fmt.Errorf("%s %s %s stopped: %w", Plural(len(kids), "child task", "child tasks"), and(kids), Plural(len(kids), "is", "are"), err)
 	}
 	return r, err
 }
@@ -992,10 +989,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 		did = append(did, "the release of "+t.tag(names[released])+" failed")
 		tree = "every other tree"
 	}
-	of := "the tree of "
-	if len(freed) > 1 {
-		of = "the trees of "
-	}
+	of := "the " + Plural(len(freed), "tree", "trees") + " of "
 	switch {
 	case len(freed) == 0 && (len(kept) > 0 || !failed):
 		did = append(did, tree+" is kept")
@@ -1016,10 +1010,7 @@ func (t *Task) are(ns []string) string {
 	for i, n := range ns {
 		tags[i] = t.tag(n)
 	}
-	if len(tags) == 1 {
-		return tags[0] + " is"
-	}
-	return and(tags) + " are"
+	return and(tags) + " " + Plural(len(tags), "is", "are")
 }
 
 // and joins xs with commas and a last "and".
@@ -1375,11 +1366,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 			why = " (" + r.Why + ")"
 		}
 		slices.Sort(flags)
-		list, verb := flags[0], "has"
-		if n := len(flags); n > 1 {
-			list, verb = strings.Join(flags[:n-1], ", ")+" and "+flags[n-1], "have"
-		}
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb), Step: "see its record with munsu ls " + id}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, and(flags), Plural(len(flags), "has", "have")), Step: "see its record with munsu ls " + id}
 	}
 	if !pend {
 		return nil, nil

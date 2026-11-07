@@ -85,10 +85,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		for i, t := range ts {
 			ids[i] = t.ID
 		}
-		which := "task " + ids[0] + " is"
-		if len(ids) > 1 {
-			which = "tasks " + strings.Join(ids, ", ") + " are"
-		}
+		which := Plural(len(ids), "task ", "tasks ") + strings.Join(ids, ", ") + Plural(len(ids), " is", " are")
 		add("no_watcher", step(w, b), "%s live and %s%s", which, none, waitingOnWatcher(ts))
 	}
 	for _, t := range ts {
@@ -230,7 +227,7 @@ func waitingOnWatcher(ts []*Task) string {
 		{reqs, "request"},
 	} {
 		if c.n > 0 {
-			parts = append(parts, fmt.Sprintf("%d %s%s", c.n, c.what, map[bool]string{true: "s"}[c.n != 1]))
+			parts = append(parts, Count(c.n, c.what))
 		}
 	}
 	if len(parts) == 0 {
