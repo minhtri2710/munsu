@@ -13,6 +13,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -22,8 +23,7 @@ func endRound(f *fixture, tk *Task) {
 	if !ok {
 		f.t.Fatal("no open round")
 	}
-	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
-	if err := os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "%d %s PASS\n", r.N, r.Sha), 0o600); err != nil {
+	if err := tk.dir.AppendRounds(taskdir.Round{N: r.N, Sha: r.Sha, Outcome: taskdir.RoundPass}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -40,7 +40,7 @@ func dynamic(id string, retired bool) func(*fixture, *Task) {
 		tk.Layout.Limits.MaxSeats = 9
 		data, err := yaml.Marshal(tk.Layout)
 		os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700)
-		if err := errors.Join(err, tk.save(), os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), data, 0o600), store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), Seat{Role: "soldier", Retired: retired})); err != nil {
+		if err := errors.Join(err, tk.save(), os.WriteFile(tk.dir.LayoutYAML(), data, 0o600), store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), taskdir.Seat{Role: "soldier", Retired: retired})); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -102,7 +102,7 @@ func TestSendRoutes(t *testing.T) {
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
 		{"lead to a dead absent reader", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("ABSENT timeout\n"), 0o600)
+			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Absent("timeout"))
 			f.host.state["t1/reviewer-1.r1"] = proc.Dead
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
@@ -181,7 +181,7 @@ func TestSendRoutes(t *testing.T) {
 			f.warns = nil
 			e := f.e
 			e.Task, e.Seat = tc.task, tc.seat
-			body := strings.Repeat("x", MaxBody)
+			body := strings.Repeat("x", taskdir.MaxBody)
 			_, err := Send(e, tc.to, []byte(body), true, steers[tc.name])
 			want(t, err, map[bool]string{false: tc.err}[stops[tc.name]])
 			if tc.err != "" {
@@ -216,11 +216,7 @@ func TestSendRoutes(t *testing.T) {
 			if !qualified {
 				id, seat = "t1", tc.to
 			}
-			head := "from: " + tc.from + "\nto: " + id + "/" + seat + "\n"
-			if steers[tc.name] {
-				head += "steer: yes\n"
-			}
-			if want := head + "\n" + body; string(data) != want {
+			if want := string(taskdir.Message(tc.from, id+"/"+seat, steers[tc.name], []byte(body))); string(data) != want {
 				t.Fatalf("message head %q, %d bytes, want %d", data[:min(len(data), 80)], len(data), len(want))
 			}
 			if got := strings.Join(f.warns, "\n"); got != warns[tc.name] {
@@ -317,8 +313,8 @@ func TestInboxPreview(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
-			msg := "from: " + tc.from + "\nto: t1/lead\n\n" + tc.body
-			os.WriteFile(filepath.Join(tk.SeatDir("lead").Inbox(), "m1"), []byte(msg), 0o600)
+			msg := taskdir.Message(tc.from, "t1/lead", false, []byte(tc.body))
+			os.WriteFile(filepath.Join(tk.SeatDir("lead").Inbox(), "m1"), msg, 0o600)
 			msgs, err := Inbox(f.e, "t1", false)
 			if err != nil || len(msgs) != 1 {
 				t.Fatalf("inbox %+v: %v", msgs, err)
@@ -328,7 +324,7 @@ func TestInboxPreview(t *testing.T) {
 			if want := frame + "\n" + tc.preview + "\n" + tc.end + msgs[0].Path + ";"; !strings.HasPrefix(msgs[0].Text, want) {
 				t.Fatalf("text %q, want prefix %q", msgs[0].Text, want)
 			}
-			if data, _ := os.ReadFile(msgs[0].Path); string(data) != msg {
+			if data, _ := os.ReadFile(msgs[0].Path); string(data) != string(msg) {
 				t.Fatalf("stored message changed: %q", data)
 			}
 		})
@@ -449,7 +445,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.stop {
 				done := f.e.Home.Done("t1.1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
-				time.AfterFunc(30*time.Millisecond, func() { os.Rename(tk.dir, done) })
+				time.AfterFunc(30*time.Millisecond, func() { os.Rename(string(tk.dir), done) })
 			}
 			timeout := 5 * time.Second
 			if tc.timesOut {
@@ -620,14 +616,14 @@ func TestInboxStoppedTask(t *testing.T) {
 			if tc.record {
 				done := f.e.Home.Done("t1.1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
-				if err := os.Rename(tk.dir, done); err != nil {
+				if err := os.Rename(string(tk.dir), done); err != nil {
 					t.Fatal(err)
 				}
 				if tc.reason != "" {
-					os.WriteFile(filepath.Join(done, whyFile), []byte(tc.reason+"\n"), 0o600)
+					os.WriteFile(taskdir.Dir(done).StopReason(), []byte(tc.reason+"\n"), 0o600)
 				}
 			} else {
-				os.RemoveAll(tk.dir)
+				os.RemoveAll(string(tk.dir))
 			}
 			var err error
 			switch tc.verb {
@@ -676,14 +672,14 @@ func TestWaitInboxReplaced(t *testing.T) {
 				if tc.replaced {
 					done := f.e.Home.Done("t1.1700000000")
 					os.MkdirAll(filepath.Dir(done), 0o700)
-					if err := os.Rename(tk.dir, done); err != nil {
+					if err := os.Rename(string(tk.dir), done); err != nil {
 						t.Fatal(err)
 					}
-					os.WriteFile(filepath.Join(done, whyFile), []byte("stop\n"), 0o600)
+					os.WriteFile(taskdir.Dir(done).StopReason(), []byte("stop\n"), 0o600)
 					later = &Task{dir: tk.dir}
-					os.MkdirAll(later.dir, 0o700)
+					os.MkdirAll(string(later.dir), 0o700)
 					layout, _ := os.ReadFile(filepath.Join(done, "layout.yaml"))
-					os.WriteFile(filepath.Join(later.dir, "layout.yaml"), layout, 0o600)
+					os.WriteFile(later.dir.LayoutYAML(), layout, 0o600)
 					next := *tk
 					next.dir, next.UUID = later.dir, "later-uuid"
 					if err := next.save(); err != nil {

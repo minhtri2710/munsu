@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 const (
@@ -63,7 +64,7 @@ func (w *watcher) panes() {
 		}()
 		gc := map[string][]string{}
 		for _, t := range w.tasks() {
-			for _, s := range task.SeatNames(w.taskDir(t.ID)) {
+			for _, s := range w.taskDir(t.ID).SeatNames() {
 				if k := "poll " + t.ID + "/" + s; !w.busy[k] {
 					w.busy[k] = true
 					w.poll(t, s, true)
@@ -128,7 +129,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	var r *paneRead
 	if err == nil && herr == nil && !st.Retired && !(k.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || k.ReaderDone(s))) {
 		r = &paneRead{gen: st.Gen, id: id}
-		known, gone, probe := k.ExitWhy(s, st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
+		known, gone, probe := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
 		w.off(func() {
 			r.state = host.Alive(tag, id)
 			if r.read = r.state == proc.Alive && full || r.state == proc.Dead && !gone; r.read {
@@ -138,7 +139,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 				if r.why = known; r.why == "" {
 					r.why = whyFrom(r.err, id, probe)
 				}
-				if r.why == task.RunsOther {
+				if r.why == taskdir.RunsOther {
 					r.other = proc.Replaced(id, probe)
 				}
 			}
@@ -256,18 +257,12 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	return false
 }
 
-// timesOut is when the round whose file this is passes review_timeout: the file's mtime is the
-// round's start.
-func timesOut(t *task.Task, round os.FileInfo) time.Time {
-	return round.ModTime().Add(t.Layout.Watch.ReviewTimeout)
-}
-
 // lapsed marks seat s absent for why when the open round has passed review_timeout, whatever its
 // pane: alive, dead or never started. absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
-	fi, err := os.Stat(filepath.Join(w.taskDir(t.ID), "round"))
-	if err != nil || w.sys.now().Before(timesOut(t, fi)) {
+	due, err := t.RoundDue()
+	if err != nil || w.sys.now().Before(due) {
 		return false
 	}
 	w.absent(t, s, why)
@@ -285,8 +280,8 @@ func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 // reason is kept in seats/<s>/exit, so a restarted watcher, which finds the pane it closed gone,
 // still gives the one the lead was told. A reason that could not be kept leaves the pane open,
 // so a later read still finds it kept.
-func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapter, r *paneRead) (kill bool) {
-	why, kept := t.ExitWhy(s, st.Gen), true
+func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Adapter, r *paneRead) (kill bool) {
+	why, kept := t.SeatDir(s).ExitWhy(st.Gen), true
 	rd, err, other := r.rd, r.err, r.other
 	last := rd.Shown()
 	if why == "" {
@@ -295,10 +290,10 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapt
 	}
 	head, next := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s), fmt.Sprintf("Restart it with munsu restart %s/%s", t.ID, s)
 	switch why {
-	case task.PaneGone:
+	case taskdir.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
-	case task.RunsOther:
-		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(other, task.RunsOther), task.CommandRule)
+	case taskdir.RunsOther:
+		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(other, taskdir.RunsOther), task.CommandRule)
 	}
 	next = w.e.RestartStep(t, s, next)
 	if err == nil && len(rd.Lines) > 0 {
@@ -320,8 +315,8 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapt
 	}
 	text := head + task.Evidence(last) + "\n" + next
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
-		if fi, err := os.Stat(filepath.Join(w.taskDir(t.ID), "round")); err == nil {
-			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
+		if due, err := t.RoundDue(); err == nil {
+			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}
 	}
 	w.toLead(t, t.NoticeKey("exit", s, st.Gen), text)
@@ -356,16 +351,16 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 // attention is the attention-code path: the seat's attention is set and the lead gets the
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
 // a live one. It reports whether seat.yaml recorded the code.
-func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) bool {
+func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string) bool {
 	st.Attention, st.AttentionAt, st.AttentionHash = code, w.sys.now(), screenHash(screen)
 	recorded := w.saveSeat(t, s, st)
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
 	case "":
-	case task.PaneGone:
+	case taskdir.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s is gone; %s last showed %s.", tag, st.Harness, code)
-	case task.RunsOther:
+	case taskdir.RunsOther:
 		head = fmt.Sprintf("seat %s no longer runs %s, which last showed %s.", tag, st.Harness, code)
 	default:
 		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
@@ -426,7 +421,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 
 // answered clears the flag of live writer s, which went on past its code, and tells the
 // lead once the cleared seat.yaml is written.
-func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
+func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {
 	code, at := st.Attention, st.AttentionAt
 	st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
 	if !w.saveSeat(t, s, st) {
@@ -440,7 +435,7 @@ func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
 // its own root, so its role must move to git-worktree, which only a task started after the
 // layout edit picks up, since a task keeps the layout it started with. A council has no round
 // to review again, so it is stopped and started again.
-func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
+func (w *watcher) trustStep(t *task.Task, s string, st *taskdir.Seat) string {
 	primary := w.e.Config.Projects[t.Project].Path
 	trust := fmt.Sprintf("run %s once in %s and accept", st.Harness, primary)
 	rerun := "munsu review " + t.ID
@@ -475,7 +470,7 @@ func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
 	return false
 }
 
-func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) bool {
+func (w *watcher) saveSeat(t *task.Task, s string, st *taskdir.Seat) bool {
 	if err := store.WriteYAML(w.seatDir(t, s).SeatYAML(), st); err != nil {
 		w.log(err.Error())
 		return false
@@ -504,8 +499,9 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 			w.log(r.Failed.Error())
 		}
 		if r.Status != "" {
-			os.MkdirAll(filepath.Join(w.taskDir(t.ID), "status"), 0o700)
-			store.WriteFile(filepath.Join(w.taskDir(t.ID), "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
+			p := w.taskDir(t.ID).Status(r.Plugin)
+			os.MkdirAll(filepath.Dir(p), 0o700)
+			store.WriteFile(p, []byte(r.Status+"\n"), 0o600)
 		}
 		w.pluginNotices(t, r.Notices)
 	}
@@ -572,7 +568,7 @@ func (w *watcher) doorbells(t *task.Task) {
 	if t.Parent == "" {
 		boxes = append(boxes, box{t, "lead"})
 	}
-	for _, s := range task.SeatNames(w.taskDir(t.ID)) {
+	for _, s := range w.taskDir(t.ID).SeatNames() {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
@@ -707,7 +703,7 @@ func (w *watcher) doorbell(b box) {
 
 // ended is why seat b never reads its mail again: its round is over, or it is retired; "" while
 // it may still read it.
-func ended(b box, st *task.Seat) string {
+func ended(b box, st *taskdir.Seat) string {
 	if round, ok := b.t.EndedRound(b.seat); ok {
 		return fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader", round)
 	}
@@ -723,7 +719,7 @@ func ended(b box, st *task.Seat) string {
 // flock, for a task stopped or replaced, and for a seat retired or run again since the caller
 // read it, as a stop that killed its pane retires it.
 func (w *watcher) gone(b box, gen int) (string, bool) {
-	if why := b.t.ExitWhy(b.seat, gen); why != "" {
+	if why := b.t.SeatDir(b.seat).ExitWhy(gen); why != "" {
 		return why, true
 	}
 	_, id, _ := w.seatDir(b.t, b.seat).ReadSeat()
@@ -747,7 +743,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 // keep records why seat s's generation gen stopped, false when it cannot. The caller holds the
 // flock.
 func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
-	if err := store.WriteFile(w.seatDir(t, s).Exit(), []byte(fmt.Sprintf("%d %s\n", gen, why)), 0o600); err != nil {
+	if err := w.seatDir(t, s).KeepExit(gen, why); err != nil {
 		w.once(t.ID, "exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
 		return false
 	}
@@ -760,11 +756,11 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) string {
 	switch {
 	case errors.Is(err, pane.ErrGone):
-		return task.PaneGone
+		return taskdir.PaneGone
 	case proc.Replaced(id, probe) != "":
-		return task.RunsOther
+		return taskdir.RunsOther
 	}
-	return task.ExitedOwn
+	return taskdir.ExitedOwn
 }
 
 // waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
@@ -955,7 +951,7 @@ func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]stri
 
 // alive is the state of seat b's pane, read off mu, with the ident that proves it; Unknown when
 // its seat or host cannot be read, or the seat is retired.
-func (w *watcher) alive(b box) (pane.Host, *task.Seat, proc.Ident, proc.State) {
+func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State) {
 	st, id, err := w.seatDir(b.t, b.seat).ReadSeat()
 	if err != nil || st.Retired {
 		return nil, st, id, proc.Unknown

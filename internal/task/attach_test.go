@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestDeadStep: for a seat with no live pane the helper names the command that is runnable, the
@@ -17,15 +18,15 @@ func TestDeadStep(t *testing.T) {
 	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	reviewed := func(f *fixture, tk *Task) {
-		if rs, _ := tk.Rounds(); len(rs) == 0 {
+		if rs, _ := tk.dir.Rounds(); len(rs) == 0 {
 			f.work(tk)
 		}
 		Review(context.Background(), f.e, "t1", "")
 	}
-	verdict := func(seat, text string) func(*fixture, *Task) {
+	verdict := func(seat string, m taskdir.Mark) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
 			reviewed(f, tk)
-			os.WriteFile(tk.SeatDir(seat).Verdict(), []byte(text), 0o600)
+			tk.SeatDir(seat).WriteMark(m)
 		}
 	}
 	gone := func(f *fixture, _ *Task) { f.host.died["t1/soldier-1"] = nil }
@@ -33,7 +34,7 @@ func TestDeadStep(t *testing.T) {
 	// with its pane.
 	goneKept := func(f *fixture, tk *Task) {
 		gone(f, tk)
-		os.WriteFile(tk.SeatDir("soldier-1").Exit(), []byte("1 "+RunsOther+"\n"), 0o600)
+		tk.SeatDir("soldier-1").KeepExit(1, taskdir.RunsOther)
 	}
 	fitted := strings.Replace(crew, "name: crew", "name: board", 1) + "limits: {max_seats: 4, max_depth: 1}\n"
 	for _, tc := range []struct {
@@ -47,11 +48,11 @@ func TestDeadStep(t *testing.T) {
 		{"a writer whose pid runs another program, its pane gone", "", "soldier-1", gone, "the seat's pid PID now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill PID, then revive it with munsu restart t1/soldier-1", true},
 		{"a writer whose pid ran another program, gone with its pane", "", "soldier-1", goneKept, "revive it with munsu restart t1/soldier-1", true},
 		{"a reader of the open round", "", "reviewer-1.r2", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
-		{"a reader of the open round that voted", "", "reviewer-1.r1", verdict("reviewer-1.r1", "PASS ok\n"), "its verdict counts in round 1, so wait for the round with munsu inbox t1 --wait, or revive it with munsu restart t1/reviewer-1.r1 if you need it again", true},
+		{"a reader of the open round that voted", "", "reviewer-1.r1", verdict("reviewer-1.r1", taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "ok"}), "its verdict counts in round 1, so wait for the round with munsu inbox t1 --wait, or revive it with munsu restart t1/reviewer-1.r1 if you need it again", true},
 		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
 		{"a reader of an ended round, readers only", scout, "scout-1.r1", func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
 		{"an absent council advisor", board, "advisor-1.r1", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("advisor-1.r1").Verdict(), []byte("BLOCKED\n"), 0o600)
+			tk.SeatDir("advisor-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictBlocked})
 		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
 		{"a seat the layout lacks", "", "soldier-99", nil, "list the seats with munsu ls t1", false},
 		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", func(f *fixture, tk *Task) {

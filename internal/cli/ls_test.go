@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -36,8 +37,8 @@ func mustLayout(t *testing.T, name string) *layout.Layout {
 	return l
 }
 
-// taskDir writes the task id on the named layout into dir, with the rounds file text.
-func taskDir(t *testing.T, dir, id, lay, rounds string) {
+// taskDir writes the task id on the named layout into dir, with rounds as its round file.
+func taskDir(t *testing.T, dir, id, lay string, rounds []taskdir.Round) {
 	t.Helper()
 	l, err := layout.Load(lay, t.TempDir())
 	if err != nil {
@@ -45,8 +46,8 @@ func taskDir(t *testing.T, dir, id, lay, rounds string) {
 	}
 	write(t, filepath.Join(dir, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{}})
 	write(t, filepath.Join(dir, "layout.yaml"), l)
-	if rounds != "" {
-		write(t, filepath.Join(dir, "round"), []byte(rounds))
+	if rounds != nil {
+		writeRounds(t, dir, rounds)
 	}
 }
 
@@ -54,12 +55,13 @@ func (r *rig) tasks(elem ...string) string {
 	return filepath.Join(append([]string{r.home, ".munsu", "tasks"}, elem...)...)
 }
 
-func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
+func seatYAML(t *testing.T, dir, name string, s taskdir.Seat, ident bool) {
 	t.Helper()
 	s.Role, s.Harness = cmp.Or(s.Role, "soldier"), "claude"
-	write(t, filepath.Join(dir, "seats", name, "seat.yaml"), s)
+	sd := taskdir.Dir(dir).Seat(name)
+	write(t, sd.SeatYAML(), s)
 	if ident {
-		write(t, filepath.Join(dir, "seats", name, "ident"), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+		write(t, sd.Ident(), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
 	}
 }
 
@@ -68,29 +70,29 @@ func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 // task and its stopped record alike, and offers no Next line; a seat dir with no seat.yaml, a dir
 // whose name munsu could not have made, or a file in seats/, is not listed.
 func TestLsDone(t *testing.T) {
-	passed, open := "1 "+sha+" open\n1 "+sha+" PASS\n", "1 "+sha+" open\n"
+	passed, open := round(1, sha, taskdir.RoundPass), round(1, sha)
 	for _, tc := range []struct {
 		name    string
-		rounds  string
-		seats   map[string]task.Seat
+		rounds  []taskdir.Round
+		seats   map[string]taskdir.Seat
 		unknown string // the seat given an ident the fake host does not know
 		child   bool   // a live task t2 is a child of t1's soldier-1
 		done    bool
 		raw     map[string]string // paths under seats/ by hand, to their text; a path ending in / is a dir
 	}{
-		{"a dead seat and a passed round", passed, map[string]task.Seat{"soldier-1": {}}, "", false, true, nil},
-		{"a retired seat and a failed round", "1 " + sha + " open\n1 " + sha + " FAIL\n", map[string]task.Seat{"soldier-1": {Retired: true}}, "", false, true, nil},
-		{"an open latest round", open, map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
-		{"a second round open after a passed one", passed + "2 " + sha + " open\n", map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
-		{"no round", "", map[string]task.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"a dead seat and a passed round", passed, map[string]taskdir.Seat{"soldier-1": {}}, "", false, true, nil},
+		{"a retired seat and a failed round", round(1, sha, taskdir.RoundFail), map[string]taskdir.Seat{"soldier-1": {Retired: true}}, "", false, true, nil},
+		{"an open latest round", open, map[string]taskdir.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"a second round open after a passed one", slices.Concat(passed, round(2, sha)), map[string]taskdir.Seat{"soldier-1": {}}, "", false, false, nil},
+		{"no round", nil, map[string]taskdir.Seat{"soldier-1": {}}, "", false, false, nil},
 		{"no seat", passed, nil, "", false, false, nil},
-		{"an unknown seat", passed, map[string]task.Seat{"soldier-1": {}}, "soldier-1", false, false, nil},
-		{"one dead seat and one unknown", passed, map[string]task.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false, nil},
-		{"a live child task", passed, map[string]task.Seat{"soldier-1": {}}, "", true, false, nil},
-		{"a dead seat and one whose seat.yaml does not parse", passed, map[string]task.Seat{"soldier-2": {}}, "", false, false, map[string]string{"soldier-1/seat.yaml": "role: [\n"}},
-		{"a dead seat and a seat dir with no seat.yaml", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{"soldier-1/": ""}},
-		{"a dead seat and a file in seats/", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
-		{"a dead seat and dirs munsu could not name, each with a seat.yaml", passed, map[string]task.Seat{"soldier-2": {}}, "", false, true,
+		{"an unknown seat", passed, map[string]taskdir.Seat{"soldier-1": {}}, "soldier-1", false, false, nil},
+		{"one dead seat and one unknown", passed, map[string]taskdir.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false, nil},
+		{"a live child task", passed, map[string]taskdir.Seat{"soldier-1": {}}, "", true, false, nil},
+		{"a dead seat and one whose seat.yaml does not parse", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, false, map[string]string{"soldier-1/seat.yaml": "role: [\n"}},
+		{"a dead seat and a seat dir with no seat.yaml", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true, map[string]string{"soldier-1/": ""}},
+		{"a dead seat and a file in seats/", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
+		{"a dead seat and dirs munsu could not name, each with a seat.yaml", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true,
 			map[string]string{"Not A Seat/seat.yaml": "role: [\n", "Soldier-1/seat.yaml": "role: [\n", "soldier-1.r0/seat.yaml": "role: [\n", "soldier-1\x1b[2J/seat.yaml": "role: [\n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -132,7 +134,7 @@ func TestLsDone(t *testing.T) {
 				for p := range tc.raw {
 					name, file, _ := strings.Cut(p, "/")
 					i := slices.IndexFunc(got.Seats, func(sv snapshot.Seat) bool { return sv.Name == name })
-					if file != "seat.yaml" || !layout.SeatRE.MatchString(name) {
+					if _, ok := taskdir.ParseName(name); file != "seat.yaml" || !ok {
 						if i >= 0 {
 							t.Errorf("%s: %q is listed: %+v", state, p, got.Seats[i])
 						}
@@ -174,15 +176,16 @@ func TestLsDone(t *testing.T) {
 // holds only another reader's probe of start.lock. ls <id>/<seat> notes a seat with no screen: one
 // starting, or one neither alive nor unknown that saved none.
 func TestLsDeadStep(t *testing.T) {
-	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	passed := round(1, sha, taskdir.RoundPass)
 	for _, tc := range []struct {
-		name, seat, role, rounds string
-		unknown, started         bool // started: the seat wrote an ident and its pane reads dead
-		holder                   string
-		state                    snapshot.SeatState
-		step, end                string
-		revives                  bool
-		last, note               string // last: the seat's saved capture; note: ls <id>/<seat>'s capture note
+		name, seat, role string
+		rounds           []taskdir.Round
+		unknown, started bool // started: the seat wrote an ident and its pane reads dead
+		holder           string
+		state            snapshot.SeatState
+		step, end        string
+		revives          bool
+		last, note       string // last: the seat's saved capture; note: ls <id>/<seat>'s capture note
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
@@ -191,7 +194,7 @@ func TestLsDeadStep(t *testing.T) {
 		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved capture: "},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false, "", ""},
 	} {
@@ -200,7 +203,7 @@ func TestLsDeadStep(t *testing.T) {
 			r.watcher(t)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", "solo", tc.rounds)
-			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown || tc.started)
+			seatYAML(t, r.tasks("t1"), tc.seat, taskdir.Seat{Role: tc.role}, tc.unknown || tc.started)
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
@@ -273,59 +276,60 @@ func holdStart(t *testing.T, h store.Home, id string) {
 // is the pane server gone, with one step; a writer carries its tree and branch, a reader its tree;
 // a hand-in a done hook holds, or one the watcher has not taken, shows in JSON and on a TTY.
 func TestLsSeatNotes(t *testing.T) {
-	open := "1 " + sha + " open\n"
+	open := round(1, sha)
 	dead, alive := proc.Dead, proc.Alive
 	for _, tc := range []struct {
-		name, lay, rounds string
-		seats             map[string]task.Seat
-		states            map[string]proc.State
-		allDead           bool
-		step              string
-		tree              string // soldier-1's tree and branch
-		exit              string // soldier-1's exit file
-		why, note         string // soldier-1's exit reason and ls t1/soldier-1's screen note
-		kept              bool   // soldier-1's dead pane is still open, its capture not saved yet
-		blank             bool   // and that pane shows nothing
-		wait              string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after; "queued" is a hand-in the watcher has not taken
+		name, lay string
+		rounds    []taskdir.Round
+		seats     map[string]taskdir.Seat
+		states    map[string]proc.State
+		allDead   bool
+		step      string
+		tree      string // soldier-1's tree and branch
+		exit      string // soldier-1's exit file
+		why, note string // soldier-1's exit reason and ls t1/soldier-1's screen note
+		kept      bool   // soldier-1's dead pane is still open, its capture not saved yet
+		blank     bool   // and that pane shows nothing
+		wait      string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after; "queued" is a hand-in the watcher has not taken
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
-			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			seats:   map[string]taskdir.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states:  map[string]proc.State{"soldier-1": dead, "reviewer-1.r1": dead},
 			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1"},
 		{name: "one seat alive", lay: "solo", rounds: open,
-			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			seats:  map[string]taskdir.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]proc.State{"soldier-1": alive, "reviewer-1.r1": dead}},
 		{name: "two seats dead, one alive", lay: "solo", rounds: open,
-			seats:  map[string]task.Seat{"soldier-1": {}, "soldier-2": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			seats:  map[string]taskdir.Seat{"soldier-1": {}, "soldier-2": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]proc.State{"soldier-1": dead, "soldier-2": alive, "reviewer-1.r1": dead}},
 		{name: "one seat dead", lay: "solo", rounds: open,
-			seats:  map[string]task.Seat{"soldier-1": {}},
+			seats:  map[string]taskdir.Seat{"soldier-1": {}},
 			states: map[string]proc.State{"soldier-1": dead}},
-		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
-			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: round(1, sha, taskdir.RoundPass),
+			seats:  map[string]taskdir.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]proc.State{"soldier-1": dead, "reviewer-1.r1": dead}},
 		{name: "a writer that exited on its own", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: "0 it exited on its own\n",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: taskdir.ExitedOwn,
 			why: "it exited on its own", note: "t1/soldier-1 has no saved capture; it ran and stopped: it exited on its own"},
 		{name: "a writer whose pane was killed", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: "0 its pane is gone\n",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: taskdir.PaneGone,
 			why: "its pane is gone", note: "t1/soldier-1 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a writer that just exited, its pane still open", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true},
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true},
 		{name: "a writer that just exited, its pane still open and blank", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true, blank: true,
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true, blank: true,
 			note: "t1/soldier-1 has no saved capture: its pane is still open but shows nothing"},
 		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]proc.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
+			seats: map[string]taskdir.Seat{"soldier-1": {Gen: 1}}, states: map[string]proc.State{"soldier-1": alive}, exit: taskdir.ExitedOwn},
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
-			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
+			seats:  map[string]taskdir.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]proc.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
 		{name: "a hand-in held by a failed done hook", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "held"},
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "held"},
 		{name: "a done hook's wait after its hand-in was answered", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "answered"},
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "answered"},
 		{name: "a hand-in the watcher has not taken", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -337,12 +341,12 @@ func TestLsSeatNotes(t *testing.T) {
 				r.host.alive["t1/"+name] = tc.states[name]
 			}
 			if tc.wait == "queued" {
-				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
-				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "retry", "r1"), task.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "retry", "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
 			}
 			if tc.wait == "held" {
-				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "handin", "r1"), task.Handin{Sha: sha, Body: "x"})
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "handin", "r1"), taskdir.Handin{Sha: sha, Body: "x"})
 			}
 			if err := r.a.open(); err != nil {
 				t.Fatal(err)
@@ -352,7 +356,7 @@ func TestLsSeatNotes(t *testing.T) {
 				code := r.run("ls", "t1")
 				var js struct{ Tasks []snapshot.Task }
 				json.Unmarshal(r.out.Bytes(), &js)
-				var ws []task.HandinWait
+				var ws []taskdir.HandinWait
 				for _, sv := range js.Tasks[0].Seats {
 					ws = append(ws, sv.HandinWaits...)
 				}
@@ -391,7 +395,7 @@ func TestLsSeatNotes(t *testing.T) {
 				r.a.host = func(string, store.Home) (pane.Host, error) { return r.host, nil }
 			}
 			if tc.exit != "" {
-				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "exit"), []byte(tc.exit))
+				keepExit(t, r.tasks("t1"), "soldier-1", tc.exit)
 			}
 			if code := r.run("ls", "t1/soldier-1"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
@@ -420,7 +424,7 @@ func TestLsSeatNotes(t *testing.T) {
 // TestLsNotice: a council task's notice is unacked while it sits in its lead's inbox, in the
 // parent seat's for a child task, with no ack; reading it is what makes the watcher stop the task.
 func TestLsNotice(t *testing.T) {
-	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	passed := round(1, sha, taskdir.RoundPass)
 	for _, tc := range []struct {
 		name, lay    string
 		parent       string
@@ -442,7 +446,7 @@ func TestLsNotice(t *testing.T) {
 			inbox, ack := r.tasks("t1", "seats", "lead", "inbox"), r.tasks("t1", "seats", "lead", "ack")
 			if tc.parent != "" {
 				write(t, r.tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u-t1", Project: "app", Host: "tmux", BaseBranch: "main", Parent: tc.parent, Plugins: []string{}})
-				taskDir(t, r.tasks("boss"), "boss", "solo", "")
+				taskDir(t, r.tasks("boss"), "boss", "solo", nil)
 				inbox, ack = r.tasks("boss", "seats", "captain-1", "inbox"), r.tasks("boss", "seats", "captain-1", "rw", "ack")
 			}
 			if tc.posted {
@@ -465,22 +469,23 @@ func TestLsNotice(t *testing.T) {
 // TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id;
 // ls <id>/<seat> of a seat with no saved capture says why, in the JSON and on a TTY.
 func TestLsStopped(t *testing.T) {
-	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	passed := round(1, sha, taskdir.RoundPass)
 	type rec struct {
-		name, lay, rounds, reason string
-		seats                     map[string]task.Seat
-		mail                      string // soldier-1's sent mail: "unread", or "read" with its ack
-		leadRead                  bool   // the lead acked the mail in its inbox
-		exit                      string // soldier-2's exit file
-		pending                   []string
-		running                   bool // the stop running its apply holds the record's flock
-		dynamic                   map[string]int
+		name, lay, reason string
+		rounds            []taskdir.Round
+		seats             map[string]taskdir.Seat
+		mail              string // soldier-1's sent mail: "unread", or "read" with its ack
+		leadRead          bool   // the lead acked the mail in its inbox
+		exit              string // soldier-2's exit file
+		pending           []string
+		running           bool // the stop running its apply holds the record's flock
+		dynamic           map[string]int
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name string, reason task.StopReason) rec {
 		return rec{name: name, lay: "scout", rounds: passed, reason: string(reason)}
 	}
-	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
+	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]taskdir.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
 	soldier := snapshot.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40)}
 	for _, tc := range []struct {
 		name       string
@@ -493,7 +498,7 @@ func TestLsStopped(t *testing.T) {
 		older      []int64
 		at         time.Time
 		why        string
-		outcome    task.Outcome
+		outcome    taskdir.Outcome
 		seats      []snapshot.Seat
 		screen     []string
 		transcript []string
@@ -534,7 +539,7 @@ func TestLsStopped(t *testing.T) {
 			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose seat read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "read"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []snapshot.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
-		{name: "a seat the record keeps that exited with no saved capture", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
+		{name: "a seat the record keeps that exited with no saved capture", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: taskdir.PaneGone}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []snapshot.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, note: "gone/soldier-2 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []snapshot.Seat{soldier}, transcript: []string{"typed"}},
@@ -554,12 +559,12 @@ func TestLsStopped(t *testing.T) {
 			}
 			if tc.verify {
 				vdir := filepath.Join(r.home, ".munsu", "verify", "task")
-				taskDir(t, vdir, "verify-0123abcd", "solo", "")
-				seatYAML(t, vdir, "soldier-1", task.Seat{}, false)
+				taskDir(t, vdir, "verify-0123abcd", "solo", nil)
+				seatYAML(t, vdir, "soldier-1", taskdir.Seat{}, false)
 			}
 			for _, rc := range tc.records {
 				dir := r.tasks(".done", rc.name)
-				id := rc.name[:strings.LastIndex(rc.name, ".")]
+				id, _, _ := taskdir.ParseRecord(rc.name)
 				taskDir(t, dir, id, rc.lay, rc.rounds)
 				if rc.dynamic != nil {
 					var k task.Task
@@ -577,20 +582,20 @@ func TestLsStopped(t *testing.T) {
 					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "status"), []byte("text: tests red\npercent: 40\n"))
 					write(t, filepath.Join(dir, "seats", "soldier-1", "last.txt"), []byte("saved \x1b[1mscreen\x1b[0m\n"))
 					write(t, filepath.Join(dir, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jtyped\r\n"))
-					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), []byte("from: gone/soldier-1\n\nhi\n"))
+					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), taskdir.Message("gone/soldier-1", "gone/lead", false, []byte("hi\n")))
 				}
 				if rc.leadRead {
 					write(t, filepath.Join(dir, "seats", "lead", "ack", "m1"), []byte{})
 				}
 				const uuid = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 				if rc.mail != "" {
-					write(t, filepath.Join(dir, "seats", "soldier-1", "inbox", uuid), []byte("from: lead\n\nx\n"))
+					write(t, filepath.Join(dir, "seats", "soldier-1", "inbox", uuid), taskdir.Message("lead", "gone/soldier-1", false, []byte("x\n")))
 				}
 				if rc.mail == "read" {
 					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "ack", uuid), []byte{})
 				}
 				if rc.exit != "" {
-					write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte(rc.exit))
+					keepExit(t, dir, "soldier-2", rc.exit)
 				}
 				if rc.pending != nil {
 					write(t, filepath.Join(dir, "pending-apply.yaml"), map[string]any{"plugins": rc.pending, "discard": false, "event": "u/stop/apply"})
@@ -669,7 +674,7 @@ func TestLsStopped(t *testing.T) {
 func TestLsLiveOlderTTY(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
-	taskDir(t, r.tasks(".done", "fix.login.100"), "fix.login", "solo", "")
+	taskDir(t, r.tasks(".done", "fix.login.100"), "fix.login", "solo", nil)
 	if code := r.run("ls", "fix.login"); code != 0 || !strings.Contains(r.out.String(), "older  1970-01-01T00:01:40Z  ~/.munsu/tasks/.done/fix.login.100") {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -680,9 +685,11 @@ func TestLsStoppedReasons(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	dir := r.tasks(".done", "gone.100")
-	taskDir(t, dir, "gone", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
-	write(t, filepath.Join(dir, "seats", "scout-1.r1", "verdict"), []byte("PASS req1\n"))
+	taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
 	write(t, filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md"), []byte("# Report\n\nanswered\n"))
+	if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
+		t.Fatal(err)
+	}
 	if code := r.run("ls", "gone"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -711,10 +718,10 @@ func TestLsStoppedGolden(t *testing.T) {
 			r.a.width = 80
 			r.fixture(t)
 			for _, n := range []string{"scout.q.100", "scout.q.200"} {
-				taskDir(t, r.tasks(".done", n), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+				taskDir(t, r.tasks(".done", n), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 			}
 			write(t, r.tasks(".done", "scout.q.200", "stop-reason"), []byte("council\n"))
-			seatYAML(t, r.tasks(".done", "scout.q.200"), "scout-1.r1", task.Seat{Role: "scout"}, false)
+			seatYAML(t, r.tasks(".done", "scout.q.200"), "scout-1.r1", taskdir.Seat{Role: "scout"}, false)
 			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
@@ -773,7 +780,7 @@ func TestLsWatcher(t *testing.T) {
 				}
 				args := []string{"ls"}
 				if tc.done {
-					taskDir(t, r.tasks(".done", "scout.q.100"), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+					taskDir(t, r.tasks(".done", "scout.q.100"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 					args = append(args, "scout.q")
 				}
 				if !tty {
@@ -826,7 +833,7 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	in := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "inbox")
-	write(t, filepath.Join(in, "refused_fix.login_reviewer-1.r1_req1"), []byte("from: munsu\n\nrefused\n"))
+	write(t, filepath.Join(in, "refused_fix.login_reviewer-1.r1_req1"), taskdir.Message("munsu", "fix.login/reviewer-1.r1", false, []byte("refused\n")))
 	if code := r.run("ls", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -853,7 +860,7 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	if n := unacked(); n != 0 {
 		t.Fatalf("a refusal counts: unacked %d", n)
 	}
-	write(t, filepath.Join(in, "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), []byte("from: lead\n\nx\n"))
+	write(t, filepath.Join(in, "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "fix.login/reviewer-1.r1", false, []byte("x\n")))
 	r.out.Reset()
 	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 {
 		t.Fatalf("exit %d: %s", code, r.out.String())
@@ -944,7 +951,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			asked, built := map[string]int{}, 0
 			host := orphanHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Dead}, asked: asked}}
 			write(t, r.tasks(".done", "gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
-			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
+			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
 			r.a.host = func(string, store.Home) (pane.Host, error) { built++; return host, nil }
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")

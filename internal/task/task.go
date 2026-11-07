@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -94,17 +94,17 @@ var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
 
 // taskDir is tasks/<id>, or verify/task for a harness verify task, whose id form no task id
 // can take, so stop, ls and the watcher never see it.
-func (e Env) taskDir(id string) (string, error) {
+func (e Env) taskDir(id string) (taskdir.Dir, error) {
 	if verifyRE.MatchString(id) {
-		return e.Home.Verify("task"), nil
+		return taskdir.Dir(e.Home.Verify("task")), nil
 	}
-	return TaskDir(e.Home, id), checkID(id)
+	return taskdir.Dir(e.Home.Tasks(id)), checkID(id)
 }
 
 // treesDir holds the task's trees; a verify task keeps them in its verify dir.
 func (t *Task) treesDir(e Env) string {
 	if verifyRE.MatchString(t.ID) {
-		return filepath.Join(filepath.Dir(t.dir), "trees")
+		return filepath.Join(filepath.Dir(string(t.dir)), "trees")
 	}
 	return e.Home.Trees(t.ID)
 }
@@ -116,7 +116,7 @@ func (t *Task) primary(e Env) (string, error) {
 	if !verifyRE.MatchString(t.ID) {
 		return p, nil
 	}
-	if _, err := store.Inside(p, filepath.Dir(t.dir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := store.Inside(p, filepath.Dir(string(t.dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("the verify repo %w", err)
 	}
 	return p, nil
@@ -170,35 +170,8 @@ type Task struct {
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
-	dir    string
+	dir    taskdir.Dir
 }
-
-// Seat is the watcher-owned seats/<s>/seat.yaml.
-type Seat struct {
-	Role      string        `yaml:"role"`
-	Harness   string        `yaml:"harness"`
-	Provider  string        `yaml:"provider,omitempty"`
-	Tree      worktree.Tree `yaml:"tree,omitempty"`
-	Branch    string        `yaml:"branch,omitempty"`
-	Session   string        `yaml:"session"`
-	Resume    bool          `yaml:"resume"`
-	Prompt    string        `yaml:"prompt"`
-	Gen       int           `yaml:"gen"`
-	Tmp       string        `yaml:"tmp"`
-	Attention string        `yaml:"attention,omitempty"`
-	// AttentionAt is when Attention was set: it keys the code's notice, and only progress after
-	// it clears the code.
-	AttentionAt time.Time `yaml:"attention_at,omitempty"`
-	// AttentionHash is the sha256, in hex, of the visible screen Attention was set on; a
-	// needs_input flag clears by screen only on screens that differ from it.
-	AttentionHash string `yaml:"attention_hash,omitempty"`
-	Retired       bool   `yaml:"retired,omitempty"`
-	// Request is the uuid of the seat request that spawned it.
-	Request string `yaml:"request,omitempty"`
-}
-
-// Caps are the capabilities of the seat's recorded provider.
-func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
 
 var (
 	idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,39}$`)
@@ -220,7 +193,7 @@ func checkID(id string) error {
 // parent and for a parent that is not a task id and a seat name, so no path is built from it.
 func (t *Task) ParentSeat() (pid, ps string, ok bool) {
 	pid, ps, ok = strings.Cut(t.Parent, "/")
-	if !ok || checkID(pid) != nil || ps != "lead" && !layout.SeatRE.MatchString(ps) {
+	if _, seat := taskdir.ParseName(ps); !ok || checkID(pid) != nil || ps != taskdir.Lead && !seat {
 		return "", "", false
 	}
 	return pid, ps, true
@@ -276,18 +249,18 @@ func load(e Env, id string, locked bool) (*Task, error) {
 		return nil, err
 	}
 	t, err := loadAt(dir, id)
-	if err != nil && dir == TaskDir(e.Home, id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
-		if _, lerr := os.Lstat(dir); lerr == nil {
-			return nil, &refusal{dir + " is not a task", "munsu doctor names the step"}
+	if err != nil && string(dir) == e.Home.Tasks(id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
+		if _, lerr := os.Lstat(string(dir)); lerr == nil {
+			return nil, &refusal{string(dir) + " is not a task", "munsu doctor names the step"}
 		}
 	}
 	return t, err
 }
 
 // loadAt loads the task id from dir: tasks/<id>, or a tasks/.done record of it.
-func loadAt(dir, id string) (*Task, error) {
+func loadAt(dir taskdir.Dir, id string) (*Task, error) {
 	t := &Task{dir: dir}
-	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
+	if err := store.ReadYAML(t.dir.TaskYAML(), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, &store.NoTask{ID: id}
 		}
@@ -296,25 +269,16 @@ func loadAt(dir, id string) (*Task, error) {
 	if t.ID != id {
 		return nil, fmt.Errorf("no task %s: %s holds task %s; the seat that asked outlived its task, so end it", id, t.dir, t.ID)
 	}
-	data, err := store.ReadNoFollow(filepath.Join(t.dir, "layout.yaml"), 1<<20)
+	data, err := store.ReadNoFollow(t.dir.LayoutYAML(), 1<<20)
 	if err == nil {
 		t.Layout, err = layout.Parse(data)
 	}
 	return t, err
 }
 
-func (t *Task) save() error { return store.WriteYAML(filepath.Join(t.dir, "task.yaml"), t) }
+func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
-
-// Answered is where the watcher keeps consumed hand-in or request p, in a seat's handin/ or
-// req/, once it is answered: seats/<s>/answered/<handin|req>/<name>. A p left beside its answer
-// is answered too.
-func Answered(p string) string {
-	dir, name := filepath.Split(p)
-	seat, kind := filepath.Split(filepath.Clean(dir))
-	return filepath.Join(seat, "answered", kind, name)
-}
 
 // RequestKind is a seat request's kind: key.
 type RequestKind string
@@ -363,14 +327,6 @@ type StartReq struct {
 	DryRun bool `yaml:"dry_run,omitempty"`
 }
 
-// PaneGone, ExitedOwn and RunsOther are why a seat stopped: its pane is gone, the host kept it
-// after the seat exited, or the seat's process still runs but as another program.
-const (
-	PaneGone  = "its pane is gone"
-	ExitedOwn = "it exited on its own"
-	RunsOther = "its process runs another program, not the adapter's command"
-)
-
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
@@ -390,7 +346,7 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 	}
 	left, open := e.left(t, host, seat, id)
 	switch {
-	case open && e.DeadWhy(t, seat, st.Gen, id) == RunsOther:
+	case open && e.DeadWhy(t, seat, st.Gen, id) == taskdir.RunsOther:
 		return step + ", " + RestartCloses
 	case left != "":
 		s := left + ", then " + strings.ToLower(step[:1]) + step[1:]
@@ -416,24 +372,13 @@ func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, 
 	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
 }
 
-// ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
-// seats/<seat>/exit, "" before one.
-func (t *Task) ExitWhy(seat string, gen int) string {
-	data, _ := store.ReadNoFollow(t.SeatDir(seat).Exit(), 256)
-	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
-	if g != strconv.Itoa(gen) || !slices.Contains([]string{PaneGone, ExitedOwn, RunsOther}, why) {
-		return ""
-	}
-	return why
-}
-
 // DeadWhy is why seat's dead generation gen stopped: the reason the watcher kept, else
 // RunsOther while its process id still runs as another program, else "".
 func (e Env) DeadWhy(t *Task, seat string, gen int, id proc.Ident) string {
-	if why := t.ExitWhy(seat, gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
+	if why := t.SeatDir(seat).ExitWhy(gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
 		return why
 	}
-	return RunsOther
+	return taskdir.RunsOther
 }
 
 func (t *Task) role(seat string) (string, layout.Role, error) {
@@ -441,58 +386,24 @@ func (t *Task) role(seat string) (string, layout.Role, error) {
 	return name, t.Layout.Roles[name], err
 }
 
-func (t *Task) seat(name string) (*Seat, error) {
-	s := &Seat{}
-	return s, store.ReadYAML(t.SeatDir(name).SeatYAML(), 1<<20, s)
-}
+func (t *Task) seat(name string) (*taskdir.Seat, error) { return t.SeatDir(name).Seat() }
 
-func (t *Task) ident(seat string) (proc.Ident, error) {
-	var id proc.Ident
-	return id, store.ReadYAML(t.SeatDir(seat).Ident(), 1<<20, &id)
-}
-
-// Round is one review round; Outcome is RoundOpen while it is open.
-type Round struct {
-	N       int
-	Sha     string
-	Outcome Outcome
-}
-
-// Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
-// line after it ends it.
-func (t *Task) Rounds() ([]Round, error) {
-	// A task not yet written, as a dry run's, has no dir and no round file.
-	if t.dir == "" {
-		return nil, nil
-	}
-	data, err := os.ReadFile(filepath.Join(t.dir, "round"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	var rs []Round
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) != 3 {
-			continue
-		}
-		n, _ := strconv.Atoi(f[0])
-		switch out := Outcome(f[2]); {
-		case out == RoundOpen && n == len(rs)+1:
-			rs = append(rs, Round{n, f[1], RoundOpen})
-		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == RoundOpen && out != RoundOpen:
-			rs[n-1].Outcome = out
-		}
-	}
-	return rs, err
-}
+func (t *Task) ident(seat string) (proc.Ident, error) { return t.SeatDir(seat).ReadIdent() }
 
 // CurrentRound is the open round, if there is one.
-func (t *Task) CurrentRound() (Round, bool) {
-	rs, _ := t.Rounds()
-	if len(rs) == 0 || rs[len(rs)-1].Outcome != RoundOpen {
-		return Round{}, false
+func (t *Task) CurrentRound() (taskdir.Round, bool) {
+	rs, _ := t.dir.Rounds()
+	if len(rs) == 0 || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
+		return taskdir.Round{}, false
 	}
 	return rs[len(rs)-1], true
+}
+
+// RoundDue is when the open round passes review_timeout: its open time, the round file's
+// mtime, plus the layout's review_timeout.
+func (t *Task) RoundDue() (time.Time, error) {
+	at, err := t.dir.RoundOpened()
+	return at.Add(t.Layout.Watch.ReviewTimeout), err
 }
 
 // ReaderDone reports whether reader seat is past its turn, so the watcher no longer checks it:
@@ -506,16 +417,17 @@ func (t *Task) ReaderDone(seat string) bool {
 }
 
 // readerRound is the open round, if reader seat belongs to it.
-func (t *Task) readerRound(seat string) (Round, bool) {
+func (t *Task) readerRound(seat string) (taskdir.Round, bool) {
 	r, ok := t.CurrentRound()
-	return r, ok && strings.HasSuffix(seat, fmt.Sprintf(".r%d", r.N))
+	n, _ := taskdir.ParseName(seat)
+	return r, ok && n.Round == r.N
 }
 
 func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
-			s = append(s, fmt.Sprintf("%s-%d.r%d", name, i, n))
+			s = append(s, taskdir.ReaderName(name, i, n))
 		}
 	}
 	return s
@@ -535,7 +447,7 @@ func (t *Task) seats() []string {
 // readers while it has no round, as convene opens one. A resume skips the live and finished ones.
 func (t *Task) Spawns() []string {
 	s := t.seats()
-	if rs, _ := t.Rounds(); len(rs) == 0 && t.Layout.Council {
+	if rs, _ := t.dir.Rounds(); len(rs) == 0 && t.Layout.Council {
 		s = append(s, t.Readers(1)...)
 	}
 	return s
@@ -602,7 +514,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	chain := func() ([]string, error) {
 		t, err := Load(e, id)
 		if rec != "" {
-			t, err = loadAt(rec, id)
+			t, err = loadAt(taskdir.Dir(rec), id)
 		}
 		if err != nil {
 			return nil, err
@@ -629,9 +541,8 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 		return nil, err
 	}
 	now, err := chain()
-	s := &Seat{}
-	switch {
-	case store.ReadYAML(SeatAt(TaskDir(e.Home, pid), seat).SeatYAML(), 1<<20, s) == nil && s.Retired:
+	switch s, serr := taskdir.Dir(e.Home.Tasks(pid)).Seat(seat).Seat(); {
+	case serr == nil && s.Retired:
 		err = ErrRetired
 	case err != nil:
 		err = notDescendant{err}

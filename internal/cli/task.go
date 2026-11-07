@@ -28,6 +28,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/spf13/cobra"
@@ -264,8 +265,8 @@ func (a *app) startCmd() *cobra.Command {
 // step names what the lead does instead. A FAIL goes back to the hand-in seat, which hands in
 // again, and a later round is already under way, so neither counts.
 func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
-	rs, _ := t.Rounds()
-	var held task.Round
+	rs, _ := t.Dir().Rounds()
+	var held taskdir.Round
 	for _, r := range rs {
 		if slices.ContainsFunc(msgs, func(m task.Message) bool {
 			b := filepath.Base(m.Path)
@@ -278,9 +279,9 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 		return "", false
 	}
 	switch held.Outcome {
-	case task.RoundPass:
+	case taskdir.RoundPass:
 		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
-	case task.RoundStalled:
+	case taskdir.RoundStalled:
 		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
 	}
 	return "", false
@@ -306,7 +307,7 @@ func (a *app) request(req any) error {
 		return err
 	}
 	name := task.NewUUID() + ".yaml"
-	err = store.WriteFile(filepath.Join(task.SeatAt(task.TaskDir(a.e.Home, a.e.Task), a.e.Seat).ReqIn(), name), data, 0o600)
+	err = store.WriteFile(filepath.Join(taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).ReqIn(), name), data, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("MUNSU_TASK and MUNSU_SEAT name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
 			esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
@@ -438,7 +439,7 @@ func (a *app) sendCmd() *cobra.Command {
 			} else if as, err = a.target(as, 2, "Send to which seat?", true, ""); err == nil {
 				body = []byte(as[1])
 				if as[1] == "-" {
-					body, err = io.ReadAll(io.LimitReader(a.in, task.MaxBody+1))
+					body, err = io.ReadAll(io.LimitReader(a.in, taskdir.MaxBody+1))
 				}
 			}
 			if err != nil {
@@ -456,7 +457,7 @@ func (a *app) sendCmd() *cobra.Command {
 				a.queued("the message waits")
 				// The cap counts in the watcher, so a seat's send knows only what it holds now.
 				if a.e.Seat != "" {
-					if hs, _ := os.ReadDir(task.SeatAt(task.TaskDir(a.e.Home, a.e.Task), a.e.Seat).Held()); len(hs) > 0 {
+					if hs, _ := os.ReadDir(taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Held()); len(hs) > 0 {
 						res["held"] = len(hs)
 						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", len(hs))
 					}
@@ -638,7 +639,7 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			}
 			var n int
-			var sup task.Round
+			var sup taskdir.Round
 			err = a.spin("opening a round on "+as[0], func() (err error) {
 				n, sup, err = task.Review(c.Context(), a.e, as[0], "")
 				return err
@@ -827,8 +828,8 @@ func (a *app) attachCmd() *cobra.Command {
 					}
 				}
 				why := "its process exited or its pane was closed"
-				if ss.SeatErr == nil && a.e.DeadWhy(t, seat, ss.Seat.Gen, ident) == task.RunsOther {
-					why = task.RunsOther
+				if ss.SeatErr == nil && a.e.DeadWhy(t, seat, ss.Seat.Gen, ident) == taskdir.RunsOther {
+					why = taskdir.RunsOther
 				}
 				if err := a.ready(); err != nil {
 					return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)

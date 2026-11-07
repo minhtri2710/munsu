@@ -10,7 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/snapshot"
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -34,17 +34,17 @@ func (a *app) lsCmd() *cobra.Command {
 			if err == nil && tr {
 				// The snapshot holds at most id's task; a task ls does not list, such as a harness
 				// verify task, has no transcript under tasks/.
-				dir, tag := task.TaskDir(a.e.Home, id), id+"/"+seat
+				dir, tag := taskdir.Dir(a.e.Home.Tasks(id)), id+"/"+seat
 				for _, t := range s.Tasks {
 					if t.Stopped != nil {
-						dir = t.Stopped.Path
+						dir = taskdir.Dir(t.Stopped.Path)
 					}
 					if slices.ContainsFunc(t.Seats, func(v snapshot.Seat) bool { return v.State == snapshot.SeatAlive }) {
 						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its capture with munsu ls %[1]s", tag)
 					}
 				}
 				s.Capture, s.CaptureNote = nil, ""
-				s.Transcript, err = transcript(task.SeatAt(dir, seat), tag)
+				s.Transcript, err = transcript(dir.Seat(seat), tag)
 			}
 			if err != nil {
 				return err

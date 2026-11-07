@@ -10,6 +10,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestNoTask: a lead command on a task with no dir refuses with the no-task sentence and its
@@ -107,7 +108,7 @@ func reviewRepo(t *testing.T, r *rig) {
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
+	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"), round(1, sha, taskdir.RoundFail))
 }
 
 // TestStyleGolden pins the styled TTY lines of the task, seat and config commands.

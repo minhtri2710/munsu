@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // Finding is one stuck state munsu doctor reports, with the command to run next.
@@ -77,7 +78,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		return nil, nil, err
 	}
 	for _, n := range strays {
-		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", TaskDir(e.Home, n))
+		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Tasks(n))
 	}
 	if !watching && len(ts) > 0 {
 		ids := make([]string, len(ts))
@@ -94,14 +95,14 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			fi, err := os.Stat(filepath.Join(t.dir, "round"))
-			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
+			due, err := t.RoundDue()
+			if r, open := t.CurrentRound(); open && err == nil && time.Now().After(due) {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
-			for _, s := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+			for _, s := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
 				reqs, _ := filepath.Glob(filepath.Join(t.SeatDir(s).Req(), "*"))
 				for _, p := range reqs {
-					if _, err := os.Lstat(Answered(p)); errors.Is(err, os.ErrNotExist) {
+					if _, err := os.Lstat(taskdir.Answered(p)); errors.Is(err, os.ErrNotExist) {
 						add("unanswered_request", start, "request %s was consumed and has no result", p)
 					}
 				}
@@ -116,7 +117,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if t.Parent != "" {
 			inbox = ""
 			if pid, ps, ok := t.ParentSeat(); ok {
-				inbox = SeatAt(TaskDir(e.Home, pid), ps).Inbox()
+				inbox = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps).Inbox()
 			} else {
 				r := t.badParent()
 				add("bad_parent", r.step, "%s", r.why)
@@ -154,7 +155,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			}
 			if st.Attention == "" && verr != nil && nerr != nil {
 				what := "exited"
-				if e.DeadWhy(t, s, st.Gen, id) == RunsOther {
+				if e.DeadWhy(t, s, st.Gen, id) == taskdir.RunsOther {
 					what = "runs another program, not the adapter's command,"
 				}
 				unreported = append(unreported, [2]string{s, what})
@@ -174,21 +175,20 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 	ents, _ := os.ReadDir(e.Home.Done())
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
-		dir, t := e.Home.Done(d.Name()), Task{}
+		dir, t := taskdir.Dir(e.Home.Done(d.Name())), Task{}
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if applyOf(dir, nil) == applyPending {
+		if applyOf(string(dir), nil) == applyPending {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
-		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
+		if live[id] || store.ReadYAML(dir.TaskYAML(), 1<<20, &t) != nil {
 			continue
 		}
 		host, err := e.Host(t.Host)
-		for _, s := range SeatNames(dir) {
+		for _, s := range dir.SeatNames() {
 			if err == nil {
-				var ident proc.Ident
-				store.ReadYAML(SeatAt(dir, s).Ident(), 1<<20, &ident)
+				ident, _ := dir.Seat(s).ReadIdent()
 				orphan(host, id+"/"+s, ident, "task "+id+" is stopped")
 			}
 		}
@@ -204,9 +204,9 @@ func waitingOnWatcher(ts []*Task) string {
 	for _, t := range ts {
 		count := func(dir string) int {
 			m, _ := filepath.Glob(filepath.Join(dir, "*"))
-			return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
+			return len(slices.DeleteFunc(m, func(p string) bool { return taskdir.IsTemp(filepath.Base(p)) }))
 		}
-		for _, s := range append(SeatNames(t.dir), "lead") {
+		for _, s := range append(t.dir.SeatNames(), "lead") {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
 				if _, r, _ := t.role(s); r.Access == "read" {

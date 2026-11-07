@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -36,7 +37,7 @@ func TestRestartRefusals(t *testing.T) {
 			r.Harness = []string{"fake"}
 			tk.Layout.Roles["soldier"] = r
 			ly, _ := yaml.Marshal(tk.Layout)
-			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
 		}, "on fake alone"},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
@@ -54,10 +55,10 @@ func TestRestartRefusals(t *testing.T) {
 			*tk = *c
 		}, "reader advisor-1.r1 belongs to an ended round; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("BLOCKED\n"), 0o600)
+			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictBlocked})
 		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("ABSENT timeout\n"), 0o600)
+			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Absent("timeout"))
 		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader at attention", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			s, _ := tk.seat("reviewer-1.r1")
@@ -65,7 +66,7 @@ func TestRestartRefusals(t *testing.T) {
 			store.WriteYAML(tk.SeatDir("reviewer-1.r1").SeatYAML(), s)
 		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("PASS\n"), 0o600)
+			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 		}, ""},
 		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600)
@@ -104,7 +105,7 @@ func TestRestartRefusals(t *testing.T) {
 			r.HandIn, r.Harness = false, []string{"fake"}
 			tk.Layout.Roles["worker"], tk.Layout.Limits = r, layout.Limits{MaxSeats: 9, MaxDepth: 1}
 			ly, _ := yaml.Marshal(tk.Layout)
-			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
 			held := filepath.Join(f.t.TempDir(), "held")
 			git(f.t, f.primary, "worktree", "add", "-q", "-b", "munsu/t1-worker-2", held)
 			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err == nil || !strings.Contains(err.Error(), "branch munsu/t1-worker-2 is checked out in the worktree") {
@@ -124,7 +125,7 @@ func TestRestartRefusals(t *testing.T) {
 				tk.Layout.Roles[name] = r
 			}
 			ly, _ := yaml.Marshal(tk.Layout)
-			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
 			f.work(tk)
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)

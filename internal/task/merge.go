@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -115,11 +116,11 @@ func (p *stopping) merged(e Env) error {
 		return errors.Join(bad...)
 	}
 	o.Discard = true
-	rs, _ := t.Rounds()
-	var passed []Round
+	rs, _ := t.dir.Rounds()
+	var passed []taskdir.Round
 	shas := []string{}
 	for _, r := range rs {
-		if r.Outcome == RoundPass {
+		if r.Outcome == taskdir.RoundPass {
 			passed, shas = append(passed, r), append(shas, r.Sha)
 		}
 	}
@@ -143,14 +144,14 @@ func (p *stopping) merged(e Env) error {
 	}
 	// held are the rounds whose sha holds every tip of a branch, and past those whose sha a branch
 	// holds with commits beyond it: each with its branches, newest round first per branch.
-	var held, past []Round
+	var held, past []taskdir.Round
 	heldBy, pastBy := map[int][]string{}, map[int][]string{}
 	var unpassed []string
 	for _, b := range open {
 		if slices.Contains(keeps, b) {
 			continue
 		}
-		var in, under *Round
+		var in, under *taskdir.Round
 		for _, c := range slices.Backward(passed) {
 			if !slices.ContainsFunc(tipsOf[b], func(tip string) bool { return !anc.ancestor(tip, c.Sha) }) {
 				in = &c
@@ -242,7 +243,7 @@ func (p *stopping) merged(e Env) error {
 	if len(keeps) > 0 {
 		// A kept branch is unreviewed unless a round passed its head.
 		unreviewed := slices.DeleteFunc(slices.Clone(keeps), func(b string) bool {
-			return slices.ContainsFunc(passed, func(r Round) bool { return r.Sha == heads[b] })
+			return slices.ContainsFunc(passed, func(r taskdir.Round) bool { return r.Sha == heads[b] })
 		})
 		step := fmt.Sprintf("%s stops the task and keeps %s", o.cmd(t.ID), and(keeps))
 		switch {

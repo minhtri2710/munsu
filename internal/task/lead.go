@@ -35,10 +35,11 @@ func (t *Task) ClaimLead(names []string) (bool, error) {
 
 // claim creates the lead's rung/name exclusively, false when another ring holds it.
 func (t *Task) claim(name string) (bool, error) {
-	if err := MkdirIn(t.dir, "seats", "lead", "rung"); err != nil {
+	rung := t.SeatDir("lead").Rung()
+	if err := t.dir.Mkdir(rung); err != nil {
 		return false, err
 	}
-	err := store.WriteFileExcl(filepath.Join(t.SeatDir("lead").Rung(), name), nil, 0o600)
+	err := store.WriteFileExcl(filepath.Join(rung, name), nil, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}

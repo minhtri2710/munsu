@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
 )
@@ -145,9 +146,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 		council = k
 	}
-	if _, err := os.Lstat(TaskDir(e.Home, o.ID)); err == nil && council == nil {
+	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil && council == nil {
 		if !IsTask(e.Home, o.ID) {
-			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", TaskDir(e.Home, o.ID), o.ID), "munsu doctor names the step"}
+			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Tasks(o.ID), o.ID), "munsu doctor names the step"}
 		}
 		if o.Brief != "" {
 			return nil, taskExists(e, o.ID)
@@ -227,7 +228,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	for _, ref := range strings.Fields(refs) {
-		if !layout.SeatRE.MatchString(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")) {
+		if _, ok := taskdir.ParseName(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")); !ok {
 			continue
 		}
 		n, cerr := g.Run(gctx, "rev-list", "--count", "refs/heads/"+ref, "^"+t.BaseSha)
@@ -295,7 +296,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if o.DryRun {
 		return t, nil
 	}
-	t.dir = TaskDir(e.Home, o.ID)
+	t.dir = taskdir.Dir(e.Home.Tasks(o.ID))
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
@@ -311,14 +312,14 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 		defer lk.Unlock()
 		_, seat, _ := strings.Cut(t.Parent, "/")
-		s := &Seat{}
-		if _, err := os.Lstat(filepath.Join(TaskDir(e.Home, chain[0]), "task.yaml")); err != nil {
+		parent := taskdir.Dir(e.Home.Tasks(chain[0]))
+		if _, err := os.Lstat(parent.TaskYAML()); err != nil {
 			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
-		if store.ReadYAML(SeatAt(TaskDir(e.Home, chain[0]), seat).SeatYAML(), 1<<20, s) == nil && s.Retired {
+		if s, err := parent.Seat(seat).Seat(); err == nil && s.Retired {
 			return nil, ErrRetired
 		}
-		if _, err := os.Lstat(t.dir); err == nil {
+		if _, err := os.Lstat(string(t.dir)); err == nil {
 			return nil, taskExists(e, o.ID)
 		}
 	}
@@ -345,19 +346,19 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(t.dir, 0o700); err != nil {
+	if err := os.Mkdir(string(t.dir), 0o700); err != nil {
 		return nil, taskExists(e, o.ID)
 	}
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
-		os.Remove(t.dir)
+		os.Remove(string(t.dir))
 		return nil, err
 	}
 	defer lk.Unlock()
 	e.Sys.beforeStartLock()
-	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
+	sl, err := lockFile(t.dir.StartLock())
 	if err != nil {
-		os.RemoveAll(t.dir)
+		os.RemoveAll(string(t.dir))
 		return nil, err
 	}
 	defer store.Unflock(sl)
@@ -380,12 +381,12 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 // its cause and, for a reader of the open round, when that round counts it absent.
 func (t *Task) unstarted(err error) error {
 	r, open := t.CurrentRound()
-	fi, ferr := os.Stat(filepath.Join(t.dir, "round"))
+	due, derr := t.RoundDue()
 	var errs []error
 	for _, f := range SpawnFailures(err) {
 		at := ""
-		if open && ferr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
-			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, fi.ModTime().Add(t.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339))
+		if open && derr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
+			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, due.UTC().Format(time.RFC3339))
 		}
 		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
 	}
@@ -408,7 +409,7 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		err = t.shared(e)
 	}
 	if err != nil {
-		os.RemoveAll(t.dir)
+		os.RemoveAll(string(t.dir))
 	}
 	if lf != nil {
 		store.Unflock(lf)
@@ -417,19 +418,19 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 }
 
 func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
-	if err := os.MkdirAll(filepath.Join(t.dir, "roles"), 0o700); err != nil {
+	if err := os.MkdirAll(t.dir.Roles(), 0o700); err != nil {
 		return err
 	}
 	for name, p := range prompts {
-		if err := store.WriteFile(filepath.Join(t.dir, "roles", name+".md"), p, 0o600); err != nil {
+		if err := store.WriteFile(t.dir.Role(name), p, 0o600); err != nil {
 			return err
 		}
 	}
 	if err := t.record(t.Layout.Seats()...); err != nil {
 		return err
 	}
-	return errors.Join(store.WriteFile(filepath.Join(t.dir, "layout.yaml"), ly, 0o600),
-		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
+	return errors.Join(store.WriteFile(t.dir.LayoutYAML(), ly, 0o600),
+		store.WriteFile(t.dir.Brief(), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
 // resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
@@ -453,7 +454,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		return nil, err
 	}
-	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
+	sl, err := lockFile(t.dir.StartLock())
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +510,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(TaskDir(e.Home, o.ID)); err == nil {
+	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
@@ -730,7 +731,7 @@ func (t *Task) direct(e Env) bool {
 	for _, s := range slices.Concat(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))) {
 		role, r, _ := t.role(s)
 		// A task not yet written has no dir and no seat records.
-		st := &Seat{}
+		st := &taskdir.Seat{}
 		if t.dir != "" {
 			st, _ = t.seat(s)
 		}
@@ -863,8 +864,7 @@ func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 		return "", false, nil
 	}
 	for _, d := range ents {
-		sec, ok := strings.CutPrefix(d.Name(), id+".")
-		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
+		if rid, _, ok := taskdir.ParseRecord(d.Name()); !ok || rid != id {
 			continue
 		}
 		dir = h.Done(d.Name())

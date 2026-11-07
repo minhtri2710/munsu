@@ -23,6 +23,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -842,14 +843,14 @@ func TestNotices(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			in := h.Tasks("t2", "seats", "lead", "inbox")
+			in := taskdir.Dir(h.Tasks("t2")).Seat(taskdir.Lead).Inbox()
 			if tc.link {
-				write(t, filepath.Join(in, "target"), "from: munsu\n\ntext\n")
+				write(t, filepath.Join(in, "target"), string(taskdir.Message("munsu", "t2/lead", false, []byte("text\n"))))
 				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
 					t.Fatal(err)
 				}
 			} else {
-				write(t, filepath.Join(in, tc.file), "from: munsu\nto: t2/lead\n\n"+tc.body)
+				write(t, filepath.Join(in, tc.file), string(taskdir.Message("munsu", "t2/lead", false, []byte(tc.body))))
 			}
 			got := notices(h, snapshot.Snapshot{Tasks: []snapshot.Task{{ID: "t2"}}})
 			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
@@ -862,9 +863,9 @@ func TestNotices(t *testing.T) {
 // TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does.
 func TestNoticesSendOrder(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	in := h.Tasks("t2", "seats", "lead", "inbox")
-	write(t, filepath.Join(in, "exit_t2_a_1"), "from: munsu\n\nsent second\n")
-	write(t, filepath.Join(in, "exit_t2_b_1"), "from: munsu\n\nsent first\n")
+	in := taskdir.Dir(h.Tasks("t2")).Seat(taskdir.Lead).Inbox()
+	write(t, filepath.Join(in, "exit_t2_a_1"), string(taskdir.Message("munsu", "t2/lead", false, []byte("sent second\n"))))
+	write(t, filepath.Join(in, "exit_t2_b_1"), string(taskdir.Message("munsu", "t2/lead", false, []byte("sent first\n"))))
 	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -975,11 +976,11 @@ func TestGolden(t *testing.T) {
 			r := newRig(t, snap)
 			h := r.m.d.Home
 			write(t, h.WatchLog(), strings.Repeat("x", 9000)+"\nrequest a.yaml refused: unknown kind\nnotice exit_fix.login_soldier-1 sent\n")
-			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "attention_fix.login_reviewer-1.r1"),
-				"from: munsu\nto: fix.login/lead\n\nseat fix.login/reviewer-1.r1 needs you: permission prompt\nRun munsu attach fix.login/reviewer-1.r1\n")
-			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-2"), "")
-			write(t, h.Tasks("fix.login", "seats", "lead", "ack", "exit_fix.login_soldier-2"), "")
-			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")
+			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "attention_fix.login_reviewer-1.r1"),
+				string(taskdir.Message("munsu", "fix.login/lead", false, []byte("seat fix.login/reviewer-1.r1 needs you: permission prompt\nRun munsu attach fix.login/reviewer-1.r1\n"))))
+			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "exit_fix.login_soldier-2"), "")
+			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Ack(), "exit_fix.login_soldier-2"), "")
+			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")
 			r.m.Update(r.m.fetch()())
 			r.m.Update(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
 			r.press(tc.keys...)

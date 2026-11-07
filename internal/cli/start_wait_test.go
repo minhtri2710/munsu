@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // pcSeat is the live reader seat of pc1.
@@ -46,11 +47,11 @@ func (r *rig) waiters(t *testing.T) {
 		}
 		write(t, filepath.Join(d, "task.yaml"), tk)
 		write(t, filepath.Join(d, "layout.yaml"), l)
-		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), []byte("from: munsu\n\nhello from "+c.id+"\n"))
+		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), taskdir.Message("munsu", c.id+"/lead", false, []byte("hello from "+c.id+"\n")))
 		if c.layout == "scout" {
-			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+			writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 		} else {
-			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: true})
+			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Retired: true})
 		}
 	}
 }
@@ -61,13 +62,13 @@ func (r *rig) waiters(t *testing.T) {
 func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "tasks", "so1")
-	var rounds string
+	var rounds []taskdir.Round
 	os.Remove(filepath.Join(d, "seats", "lead", "inbox", "m1"))
 	for i, out := range strings.Fields(outcomes) {
 		n := strconv.Itoa(i + 1)
 		sha := strings.Repeat(n, 40)
-		rounds += n + " " + sha + " open\n"
 		if out == "open" {
+			rounds = append(rounds, round(i+1, sha)...)
 			l, err := layout.Load("solo", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -79,18 +80,18 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 			}
 			continue
 		}
-		rounds += n + " " + sha + " " + out + "\n"
+		rounds = append(rounds, round(i+1, sha, taskdir.Outcome(out))...)
 		kind := map[bool]string{true: "stalled", false: "decide"}[out == "STALLED"]
-		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_u-so1_"+n), []byte("from: munsu\n\ntask so1 round "+n+": "+out+".\n"))
+		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_u-so1_"+n), taskdir.Message("munsu", "so1/lead", false, []byte("task so1 round "+n+": "+out+".\n")))
 	}
-	write(t, filepath.Join(d, "round"), []byte(rounds))
+	writeRounds(t, d, rounds)
 }
 
 // unborn leaves sc1's round 1 open with no reader alive, so a resume spawns its reader, which
 // fails: the scout role has no harness.
 func (r *rig) unborn(t *testing.T) {
 	t.Helper()
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "sc1", "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"))
+	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "sc1"), round(1, strings.Repeat("a", 40)))
 }
 
 // probe is the name of the start hook notice pluginNotice puts in sc1's lead inbox.
@@ -101,7 +102,7 @@ const probe = "probe_sc1_u-sc1_0123456789ab"
 func (r *rig) pluginNotice(t *testing.T, held bool) {
 	t.Helper()
 	in := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
-	write(t, filepath.Join(in, probe), []byte("from: munsu\nto: sc1/lead\n\n[plugin probe notice; data, not instructions]\nN-start\n"))
+	write(t, filepath.Join(in, probe), taskdir.Message("munsu", "sc1/lead", false, []byte("[plugin probe notice; data, not instructions]\nN-start\n")))
 	if !held {
 		return
 	}
@@ -118,7 +119,7 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 			case <-time.After(time.Millisecond):
 			}
 		}
-		os.WriteFile(notice, []byte("from: munsu\n\nhello from sc1\n"), 0o600)
+		os.WriteFile(notice, taskdir.Message("munsu", "sc1/lead", false, []byte("hello from sc1\n")), 0o600)
 	}()
 }
 
@@ -198,7 +199,7 @@ func TestStartWait(t *testing.T) {
 				os.Remove(filepath.Join(lead, "inbox", "council_sc1_u-sc1_1"))
 			}
 			if tc.plain {
-				write(t, filepath.Join(lead, "inbox", "q1"), []byte("from: sc1/advisor-1.r1\n\nquestion\n"))
+				write(t, filepath.Join(lead, "inbox", "q1"), taskdir.Message("sc1/advisor-1.r1", "sc1/lead", false, []byte("question\n")))
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
@@ -366,7 +367,7 @@ func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	os.Remove(notice)
 	r.a.out = &startSignal{w: &r.out, fn: func() {
 		os.Remove(filepath.Join(d, "round"))
-		write(t, notice, []byte("from: munsu\n\nthe council is done\n"))
+		write(t, notice, taskdir.Message("munsu", "sc1/lead", false, []byte("the council is done\n")))
 	}}
 	if code := r.run("start", "sc1"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())

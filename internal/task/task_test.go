@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -520,11 +521,11 @@ func TestStartRefusals(t *testing.T) {
 		{"branch of task t1 with role b does not block t1-b", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-1") }, "t1-b", ""},
 		{"pending apply", func(f *fixture) {
 			os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700)
-			os.WriteFile(f.e.Home.Done("t1.1700000000", "pending-apply.yaml"), nil, 0o600)
+			os.WriteFile(taskdir.Dir(f.e.Home.Done("t1.1700000000")).PendingApply(), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700) }, "t1", ""},
 		{"stopped with an apply that ends before the start looks again", func(f *fixture) {
-			rec := f.e.Home.Done("t1.1700000000", "pending-apply.yaml")
+			rec := taskdir.Dir(f.e.Home.Done("t1.1700000000")).PendingApply()
 			os.MkdirAll(filepath.Dir(rec), 0o700)
 			os.WriteFile(rec, nil, 0o600)
 			lf, _ := lockFile(rec)
@@ -738,7 +739,7 @@ func TestStartWaitsForCreate(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
-			yml := filepath.Join(tk.dir, "task.yaml")
+			yml := tk.dir.TaskYAML()
 			os.Rename(yml, yml+".x")
 			lk, err := store.LockTasks(f.e.Home, []string{"t1"})
 			if err != nil {
@@ -832,7 +833,7 @@ func TestStartBriefProtocol(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if b, _ := os.ReadFile(filepath.Join(tk.dir, "brief.md")); string(b) != tc.want {
+			if b, _ := os.ReadFile(tk.dir.Brief()); string(b) != tc.want {
 				t.Fatalf("brief.md %q, want %q", b, tc.want)
 			}
 		})
@@ -873,7 +874,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 		t.Fatalf("seat PATH %q keeps a relative or seat-writable entry", x.env["PATH"])
 	}
 	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
-		"MUNSU_BUSY": tk.SeatDir("soldier-1").Busy(), "MUNSU_BRIEF": filepath.Join(tk.dir, "brief.md"), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
+		"MUNSU_BUSY": tk.SeatDir("soldier-1").Busy(), "MUNSU_BRIEF": tk.dir.Brief(), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
 		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.SeatDir("soldier-1").GitConfig(), "HOME": f.e.getenv("HOME")} {
 		if x.env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
@@ -981,8 +982,8 @@ func TestReviewRounds(t *testing.T) {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
-	rs, _ := tk.Rounds()
-	if len(rs) != 2 || rs[0] != (Round{1, sha, RoundStalled}) || rs[1] != (Round{2, sha, RoundOpen}) {
+	rs, _ := tk.dir.Rounds()
+	if len(rs) != 2 || rs[0] != (taskdir.Round{N: 1, Sha: sha, Outcome: taskdir.RoundStalled}) || rs[1] != (taskdir.Round{N: 2, Sha: sha, Outcome: taskdir.RoundOpen}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"}) {
@@ -1019,7 +1020,7 @@ func TestReviewRefusals(t *testing.T) {
 	}{
 		{"an open council", board, nil, "task t1 has no hand-in seat to review; council t1's round 1 is open and waits for advisor-1.r1, advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion"},
 		{"an open council with a dead advisor", board, func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("advisor-1.r1").Verdict(), []byte("PASS ok\n"), 0o600)
+			tk.SeatDir("advisor-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "ok"})
 			f.host.state["t1/advisor-2.r1"] = proc.Dead
 		}, "waits for advisor-2.r1; advisor-2.r1 is dead, and unless it is restarted the round counts it absent at %t: revive it with munsu restart t1/advisor-2.r1"},
 		{"a concluded council", board, func(f *fixture, tk *Task) { endRound(f, tk) }, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
@@ -1039,14 +1040,14 @@ func TestReviewRefusals(t *testing.T) {
 				tc.prep(f, tk)
 			}
 			at := ""
-			if fi, err := os.Stat(filepath.Join(tk.dir, "round")); err == nil {
+			if fi, err := os.Stat(tk.dir.Round()); err == nil {
 				at = fi.ModTime().Add(tk.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339)
 			}
-			before, _ := tk.Rounds()
+			before, _ := tk.dir.Rounds()
 			spawned := len(f.host.spawned)
 			_, _, err = Review(context.Background(), f.e, "t1", "")
 			want(t, err, strings.NewReplacer("%s", tk.BaseSha, "%t", at).Replace(tc.err))
-			if rs, _ := tk.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
+			if rs, _ := tk.dir.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
 				t.Fatalf("rounds %v, spawned %v", rs, f.host.spawned[spawned:])
 			}
 		})
@@ -1070,7 +1071,7 @@ func TestResume(t *testing.T) {
 	os.Chtimes(fresh, time.Now().Add(time.Hour), time.Now().Add(time.Hour))
 	r1, _ := tk.seat("reviewer-1.r1")
 	os.WriteFile(filepath.Join(r1.Tree.Path, "planted"), nil, 0o600)
-	os.WriteFile(tk.SeatDir("reviewer-2.r1").Verdict(), []byte("PASS\n"), 0o600)
+	tk.SeatDir("reviewer-2.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Dead, "t1/reviewer-2.r1": proc.Dead}
 	f.host.spawned, f.host.lead = nil, "lead:%9"
@@ -1156,7 +1157,7 @@ func TestResumeRefusals(t *testing.T) {
 			r := tk.Layout.Roles["soldier"]
 			r.Harness = nil
 			tk.Layout.Roles["soldier"] = r
-			store.WriteYAML(filepath.Join(tk.dir, "layout.yaml"), tk.Layout)
+			store.WriteYAML(tk.dir.LayoutYAML(), tk.Layout)
 			s, _ := tk.seat("soldier-1")
 			s.Harness = ""
 			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
@@ -1165,7 +1166,7 @@ func TestResumeRefusals(t *testing.T) {
 			r := tk.Layout.Roles["soldier"]
 			r.Harness = nil
 			tk.Layout.Roles["soldier"] = r
-			store.WriteYAML(filepath.Join(tk.dir, "layout.yaml"), tk.Layout)
+			store.WriteYAML(tk.dir.LayoutYAML(), tk.Layout)
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1241,9 +1242,9 @@ func TestDone(t *testing.T) {
 			}
 		}
 	}
-	recorded := func(seat, line string) func(*testing.T, *fixture, string) {
+	recorded := func(seat string, m taskdir.Mark) func(*testing.T, *fixture, string) {
 		return func(t *testing.T, f *fixture, _ string) {
-			if err := os.WriteFile(f.e.Home.Tasks("t1", "seats", seat, "verdict"), []byte(line), 0o600); err != nil {
+			if err := taskdir.Dir(f.e.Home.Tasks("t1")).Seat(seat).WriteMark(m); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1256,8 +1257,8 @@ func TestDone(t *testing.T) {
 	}{
 		{"access none seat", "captain-1", "", 10, nil, "seat captain-1 has access none, which refuses munsu done"},
 		{"outside a seat", "", "", 10, nil, "munsu done runs inside a seat"},
-		{"body over 256 KiB", "soldier-1", "", MaxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
-		{"body at the cap", "soldier-1", "", MaxBody, commit, ""},
+		{"body over 256 KiB", "soldier-1", "", taskdir.MaxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
+		{"body at the cap", "soldier-1", "", taskdir.MaxBody, commit, ""},
 		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.Remove(filepath.Join(tree, ".git")) },
 			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead TEXT"},
 		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, f *fixture, _ string) { f.setenv("PATH", t.TempDir()) },
@@ -1288,14 +1289,14 @@ func TestDone(t *testing.T) {
 		{"writer with verdict", "soldier-1", "PASS", 10, nil, "a writer hands in with munsu done -m summary"},
 		{"reader's second verdict while the first waits", "reviewer-1.r1", "FAIL", 10, doneAs("reviewer-1.r1", "PASS", "one"),
 			"your verdict PASS waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
-		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", "PASS req1\n"),
+		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}),
 			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
 		{"reader's verdict while a hand-written done without one waits", "reviewer-1.r1", "FAIL", 10, func(t *testing.T, f *fixture, _ string) {
-			if err := store.WriteYAML(f.e.Home.Tasks("t1", "seats", "reviewer-1.r1", "rw", "done"), Handin{Body: "one"}); err != nil {
+			if err := store.WriteYAML(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("reviewer-1.r1").Done(), taskdir.Handin{Body: "one"}); err != nil {
 				t.Fatal(err)
 			}
 		}, "your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
-		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", "ABSENT superseded by round 2\n"),
+		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", taskdir.SupersededBy(2)),
 			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead TEXT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1328,7 +1329,7 @@ func TestDone(t *testing.T) {
 				}
 				return
 			}
-			var h Handin
+			var h taskdir.Handin
 			rerr := store.ReadYAML(tk.SeatDir(tc.seat).Done(), 1<<20, &h)
 			s, _ := tk.seat(tc.seat)
 			wantSha := ""
@@ -1339,20 +1340,6 @@ func TestDone(t *testing.T) {
 				t.Fatalf("rw/done %v %+v", rerr, h)
 			}
 		})
-	}
-}
-
-func TestRounds(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	tk := f.mustStart("t1")
-	os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600)
-	rs, _ := tk.Rounds()
-	if want := []Round{{1, "aa", RoundFail}, {2, "bb", RoundStalled}, {3, "cc", RoundOpen}}; !slices.Equal(rs, want) {
-		t.Fatalf("rounds %+v", rs)
-	}
-	if r, ok := tk.CurrentRound(); !ok || r.N != 3 {
-		t.Fatalf("open round %+v %v", r, ok)
 	}
 }
 
@@ -1403,7 +1390,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 					if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 						t.Fatal(err)
 					}
-					os.WriteFile(tk.SeatDir(tc.seat).Verdict(), []byte("PASS\n"), 0o600)
+					tk.SeatDir(tc.seat).WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 				}
 				os.Remove(agent)
 				err, head, step = Restart(context.Background(), f.e, "t1", tc.seat, false, "", ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
@@ -1412,7 +1399,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 				t.Fatalf("task %v, err %v", tk, err)
 			}
 			at := ""
-			if fi, rerr := os.Stat(filepath.Join(tk.dir, "round")); tc.layout == "board" && rerr == nil {
+			if fi, rerr := os.Stat(tk.dir.Round()); tc.layout == "board" && rerr == nil {
 				at = "; round 1 counts it absent at " + fi.ModTime().Add(45*time.Minute).UTC().Format(time.RFC3339)
 			}
 			check := func(head, step string, tk *Task, err error) {
@@ -1497,7 +1484,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
-	rs, _ := tk.Rounds()
+	rs, _ := tk.dir.Rounds()
 	if sha := git(t, s.Tree.Path, "rev-parse", "HEAD"); len(rs) != 1 || rs[0].Sha != sha || git(t, f.primary, "rev-parse", "munsu/t1-soldier-1") != sha {
 		t.Fatalf("rounds %+v, want the clone's head", rs)
 	}
@@ -1793,7 +1780,7 @@ func TestCouncilStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := git(t, f.primary, "rev-parse", "main")
-	if rs, _ := tk.Rounds(); len(rs) != 1 || rs[0] != (Round{1, base, RoundOpen}) {
+	if rs, _ := tk.dir.Rounds(); len(rs) != 1 || rs[0] != (taskdir.Round{N: 1, Sha: base, Outcome: taskdir.RoundOpen}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
@@ -1816,18 +1803,18 @@ func TestCouncilResume(t *testing.T) {
 		name    string
 		setup   func(f *fixture, tk *Task)
 		spawned []string
-		outcome Outcome
+		outcome taskdir.Outcome
 		seats   []string
 	}{
 		{"crash before the round line", func(f *fixture, tk *Task) {
-			for _, d := range []string{filepath.Join(tk.dir, "round"), filepath.Join(tk.dir, "seats"), f.e.Home.Trees("t1")} {
+			for _, d := range []string{tk.dir.Round(), tk.dir.Seats(), f.e.Home.Trees("t1")} {
 				os.RemoveAll(d)
 			}
-		}, advisors, RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
-		{"open round", func(*fixture, *Task) {}, nil, RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
+		}, advisors, taskdir.RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
+		{"open round", func(*fixture, *Task) {}, nil, taskdir.RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
 		{"after the tally", func(f *fixture, tk *Task) {
 			conclude(t, f, tk)
-		}, nil, RoundPass, nil},
+		}, nil, taskdir.RoundPass, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1844,7 +1831,7 @@ func TestCouncilResume(t *testing.T) {
 				t.Fatal(err)
 			}
 			base := git(t, f.primary, "rev-parse", "main")
-			if rs, _ := tk.Rounds(); len(rs) != 1 || rs[0] != (Round{1, base, tc.outcome}) {
+			if rs, _ := tk.dir.Rounds(); len(rs) != 1 || rs[0] != (taskdir.Round{N: 1, Sha: base, Outcome: tc.outcome}) {
 				t.Fatalf("rounds %+v", rs)
 			}
 			if got := f.host.spawned[n:]; !slices.Equal(got, tc.spawned) {
@@ -1860,8 +1847,7 @@ func TestCouncilResume(t *testing.T) {
 // conclude ends the advisors' round and leaves every seat dead.
 func conclude(t *testing.T, f *fixture, tk *Task) {
 	t.Helper()
-	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
-	os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "1 %s PASS\n", tk.BaseSha), 0o600)
+	tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: tk.BaseSha, Outcome: taskdir.RoundPass})
 	for tag := range f.host.state {
 		f.host.state[tag] = proc.Dead
 	}
@@ -2206,8 +2192,8 @@ func TestStartGate(t *testing.T) {
 		{"re-create of a read council, which recorded a seat of the new writer's name, as a direct task on an untracked file", false, true, false, false, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
-			os.MkdirAll(f.e.Home.Tasks("t1", "seats", "soldier-1"), 0o700)
-			store.WriteYAML(f.e.Home.Tasks("t1", "seats", "soldier-1", "seat.yaml"), Seat{Role: "advisor", Provider: "git-worktree"})
+			os.MkdirAll(string(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("soldier-1")), 0o700)
+			store.WriteYAML(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "advisor", Provider: "git-worktree"})
 		}, "has uncommitted or untracked files"},
 		{"re-create of a read council the watcher stops during the checks, its stop apply left pending", false, true, false, true, func(f *fixture) {
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
@@ -2232,7 +2218,7 @@ func TestStartGate(t *testing.T) {
 				}
 				f.round(old, old.BaseSha, "PASS")
 				old.Parent = "boss/captain-1"
-				ack := f.e.Home.Tasks("boss", "seats", "captain-1", "rw", "ack")
+				ack := taskdir.Dir(f.e.Home.Tasks("boss")).Seat("captain-1").Ack()
 				if err := errors.Join(old.save(), os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, old.NoticeKey("council", 1)), nil, 0o600)); err != nil {
 					t.Fatal(err)
 				}

@@ -141,7 +141,7 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatal("worker-1 did not fork from the hand-in branch at start")
 	}
 	brief, _ := os.ReadFile(f.execs["worker-2"].env["MUNSU_BRIEF"])
-	shared, _ := os.ReadFile(filepath.Join(tk.dir, "brief.md"))
+	shared, _ := os.ReadFile(tk.dir.Brief())
 	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") || strings.Contains(string(shared), "parser") {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
@@ -160,7 +160,7 @@ func TestSpawnedSeat(t *testing.T) {
 	}
 	os.MkdirAll(string(tk.SeatDir("worker-4")), 0o700)
 	os.WriteFile(tk.SeatDir("worker-4").Brief(), []byte("stale\n"), 0o600)
-	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
+	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != tk.dir.Brief() {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
 }
@@ -197,7 +197,7 @@ func TestUserPrompts(t *testing.T) {
 	tk := f.mustStart("t1")
 	for role, extra := range map[string]string{"soldier": "\n## rules.md\n\nkeep it small\n\n## style.md\n\ngofmt\n", "reviewer": "\n## rules.md\n\nkeep it small\n"} {
 		own, _ := layout.Prompt(role+".md", t.TempDir())
-		got, _ := os.ReadFile(filepath.Join(tk.dir, "roles", role+".md"))
+		got, _ := os.ReadFile(tk.dir.Role(role))
 		if len(own) == 0 || string(got) != string(own)+extra {
 			t.Errorf("roles/%s.md = %q, want its prompt then %q", role, got, extra)
 		}

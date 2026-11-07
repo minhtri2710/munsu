@@ -14,6 +14,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // StopReason is what stopped a task, which its tasks/.done record keeps in whyFile: one of the
@@ -26,9 +27,6 @@ const (
 	StopCouncil StopReason = "council"
 	StopParent  StopReason = "parent"
 )
-
-// whyFile is the file in a tasks/.done record that holds its StopReason.
-const whyFile = "stop-reason"
 
 // requestWhy and pluginWhy are the forms of a managed stop's reason and a plugin command's.
 const (
@@ -52,14 +50,14 @@ var whys = map[StopReason]string{
 	StopParent:  "stopped with its parent task, munsu stop <parent> --children stop",
 }
 
-// write records r in the whyFile of task dir dir.
-func (r StopReason) write(dir string) error {
-	return store.WriteFile(filepath.Join(dir, whyFile), []byte(r+"\n"), 0o600)
+// write records r in task dir dir's stop-reason.
+func (r StopReason) write(dir taskdir.Dir) error {
+	return store.WriteFile(dir.StopReason(), []byte(r+"\n"), 0o600)
 }
 
 // readReason is the StopReason the record at dir keeps, empty when it has none.
-func readReason(dir string) StopReason {
-	f, err := store.OpenNoFollow(filepath.Join(dir, whyFile))
+func readReason(dir taskdir.Dir) StopReason {
+	f, err := store.OpenNoFollow(dir.StopReason())
 	if err != nil {
 		return ""
 	}
@@ -126,7 +124,7 @@ func Stopped(e Env, id string) (*Record, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
-	if _, err := os.Lstat(TaskDir(e.Home, id)); err == nil {
+	if _, err := os.Lstat(e.Home.Tasks(id)); err == nil {
 		return nil, nil
 	}
 	recs, err := Records(e, id)
@@ -169,18 +167,18 @@ func LoadRecord(e Env, name string) (*Task, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
 	}
-	return loadAt(e.Home.Done(name), id)
+	return loadAt(taskdir.Dir(e.Home.Done(name)), id)
 }
 
 // record loads recs[i], a record of id, with the records older than it.
 func record(id string, recs []DoneRecord, i int) (*Record, error) {
 	dir := recs[i].Dir
-	t, err := loadAt(dir, id)
+	t, err := loadAt(taskdir.Dir(dir), id)
 	if err != nil {
 		return nil, err
 	}
 	r := &Record{Task: t, Dir: dir, At: recs[i].At, Older: recs[i+1:]}
-	r.Why = readReason(dir).Text(t.Parent)
+	r.Why = readReason(t.dir).Text(t.Parent)
 	return r, nil
 }
 
@@ -229,7 +227,7 @@ func (r *Record) mailNotice() error {
 // or has no round yet, and for a parent that is not a task and seat name: that one still has
 // its name but no dirs.
 func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
-	rs, _ := t.Rounds()
+	rs, _ := t.dir.Rounds()
 	if !t.Layout.Council || len(rs) == 0 {
 		return "", "", "", false
 	}
@@ -239,7 +237,7 @@ func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 		if !ok {
 			return name, "", "", false
 		}
-		box = SeatAt(TaskDir(e.Home, pid), ps)
+		box = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps)
 	}
 	return name, box.Inbox(), box.Ack(), true
 }

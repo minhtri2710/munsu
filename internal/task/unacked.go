@@ -2,30 +2,24 @@ package task
 
 import (
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
-
-// UUIDName is the form of a name the lead's send gives a message.
-var UUIDName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // EndedRound is the round of a reader seat whose round has an outcome, which never runs again.
 func (t *Task) EndedRound(seat string) (int, bool) {
-	if !t.ReaderEnded(seat) {
+	n, ok := taskdir.ParseName(seat)
+	if !ok || !t.ReaderEnded(seat) {
 		return 0, false
 	}
-	_, n, _ := strings.Cut(seat, ".r")
-	round, err := strconv.Atoi(n)
-	return round, err == nil
+	return n.Round, true
 }
 
 // UnackedMail lists, oldest first as SendOrder orders them, the messages in a seat's inbox, or
@@ -34,10 +28,10 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 // are not waiting for it.
 func (t *Task) UnackedMail(seat string) []string {
 	_, ended := t.EndedRound(seat)
-	ents, _ := SendOrder(t.SeatDir(seat).Inbox())
+	ents, _ := taskdir.SendOrder(t.SeatDir(seat).Inbox())
 	var names []string
 	for _, d := range ents {
-		if !t.acked(seat, d.Name()) && (!ended || UUIDName.MatchString(d.Name())) {
+		if !t.acked(seat, d.Name()) && (!ended || taskdir.IsMail(d.Name())) {
 			names = append(names, d.Name())
 		}
 	}
@@ -63,7 +57,7 @@ type Outbox struct {
 func (t *Task) Outboxes() []Outbox {
 	lead := t.SeatDir("lead")
 	obs := []Outbox{{lead.Outbox(), "lead", "lead", string(lead), false}}
-	for _, s := range SeatNames(t.dir) {
+	for _, s := range t.dir.SeatNames() {
 		sd := t.SeatDir(s)
 		obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})
 	}
@@ -95,10 +89,10 @@ func (t *Task) queued(e Env) map[string][]queuedMail {
 		}
 		ents, _ := os.ReadDir(o.Dir)
 		for _, m := range ents {
-			if !UUIDName.MatchString(m.Name()) {
+			if !taskdir.IsMail(m.Name()) {
 				continue
 			}
-			_, to := header(filepath.Join(o.Dir, m.Name()))
+			to := taskdir.ReadHead(filepath.Join(o.Dir, m.Name())).To()
 			if id, seat, _ := strings.Cut(to, "/"); id == t.ID {
 				q[seat] = append(q[seat], queuedMail{o.Dir, m.Name(), o.Sender})
 			}
@@ -112,7 +106,7 @@ func (t *Task) queued(e Env) map[string][]queuedMail {
 func UnreadMail(inbox string, mail []string) string {
 	var names []string
 	for _, m := range mail {
-		if UUIDName.MatchString(m) {
+		if taskdir.IsMail(m) {
 			names = append(names, m+sender(filepath.Join(inbox, m)))
 		}
 	}
@@ -128,7 +122,7 @@ func UnreadMail(inbox string, mail []string) string {
 // sender is " from <sender>" for the message at path, as its header's from line names it, or
 // "" when it names none.
 func sender(path string) string {
-	if from, _ := header(path); from != "" {
+	if from := taskdir.ReadHead(path).From(); from != "" {
 		return " from " + esc.Strip(from)
 	}
 	return ""
@@ -137,34 +131,8 @@ func sender(path string) string {
 // Steered reports whether any of mail, messages in seat's inbox, was sent with send --steer.
 func (t *Task) Steered(seat string, mail []string) bool {
 	return slices.ContainsFunc(mail, func(m string) bool {
-		return slices.Contains(headLines(filepath.Join(t.SeatDir(seat).Inbox(), m)), steerLine)
+		return taskdir.ReadHead(filepath.Join(t.SeatDir(seat).Inbox(), m)).Steered()
 	})
-}
-
-// headLines is the header of the message at path, line by line, read as the watcher's deliver
-// reads it: never through a link, and only its first 4 KiB.
-func headLines(path string) []string {
-	f, err := store.OpenNoFollow(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	data, _ := io.ReadAll(io.LimitReader(f, 4<<10))
-	head, _, _ := strings.Cut(string(data), "\n\n")
-	return strings.Split(head, "\n")
-}
-
-// header is the from and to lines of the header of the message at path: its first from line,
-// and its last to line, the one the watcher routes by.
-func header(path string) (from, to string) {
-	for _, l := range headLines(path) {
-		if v, ok := strings.CutPrefix(l, "from: "); ok && from == "" {
-			from = v
-		} else if v, ok := strings.CutPrefix(l, "to: "); ok {
-			to = v
-		}
-	}
-	return from, to
 }
 
 // Unread is the mail seat Seat, "<task>/<seat>", never read: Mail, as UnreadMail names it, in
@@ -204,7 +172,7 @@ func (u Unread) Would() string { return u.Seat + " would never read, " + u.Where
 // an ended round are left out: the watcher named their mail when they ended. The queues are
 // read first: the watcher links a message into the inbox before it removes it from its queue, so
 // one in both is named in the inbox.
-func (t *Task) neverRead(e Env, ss map[string]*Seat) []Unread {
+func (t *Task) neverRead(e Env, ss map[string]*taskdir.Seat) []Unread {
 	qs := t.queued(e)
 	var us []Unread
 	for _, name := range slices.Sorted(maps.Keys(ss)) {

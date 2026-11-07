@@ -5,6 +5,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestSendText holds one blocking row and its nearest valid row per send text refusal: empty
@@ -22,9 +24,9 @@ func TestSendText(t *testing.T) {
 		{"blank text", " \n\t ", false, empty},
 		{"one character", "x", false, ""},
 		{"empty text on a dry run", "", true, ""},
-		{"text over the cap", strings.Repeat("x", MaxBody+1), false, over},
-		{"text over the cap on a dry run", strings.Repeat("x", MaxBody+1), true, over},
-		{"text at the cap", strings.Repeat("x", MaxBody), false, ""},
+		{"text over the cap", strings.Repeat("x", taskdir.MaxBody+1), false, over},
+		{"text over the cap on a dry run", strings.Repeat("x", taskdir.MaxBody+1), true, over},
+		{"text at the cap", strings.Repeat("x", taskdir.MaxBody), false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

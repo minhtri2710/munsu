@@ -1,0 +1,108 @@
+// Package taskdir is the file protocol of a task dir: the files seats, task and the watcher
+// exchange there, each with its one writer and reader.
+package taskdir
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Dir is a task dir: tasks/<id>, a tasks/.done record or a verify task's. Each method is the path
+// of one file or dir in it.
+type Dir string
+
+func (d Dir) at(elem ...string) string {
+	return filepath.Join(append([]string{string(d)}, elem...)...)
+}
+
+func (d Dir) TaskYAML() string     { return d.at("task.yaml") }
+func (d Dir) LayoutYAML() string   { return d.at("layout.yaml") }
+func (d Dir) Brief() string        { return d.at("brief.md") }
+func (d Dir) Roles() string        { return d.at("roles") }
+func (d Dir) StartLock() string    { return d.at("start.lock") }
+func (d Dir) Round() string        { return d.at("round") }
+func (d Dir) PendingApply() string { return d.at("pending-apply.yaml") }
+func (d Dir) StopReason() string   { return d.at("stop-reason") }
+func (d Dir) Seats() string        { return d.at("seats") }
+
+// Role is roles/<role>.md, the role's prompt.
+func (d Dir) Role(role string) string { return d.at("roles", role+".md") }
+
+// Status is status/<plugin>, the status line of plugin's last tick.
+func (d Dir) Status(plugin string) string { return d.at("status", plugin) }
+
+// Hooks holds the markers of notices whose notice hooks have yet to end, each hooks/<key>
+// holding its notice's text; it moves with the task dir into its record.
+func (d Dir) Hooks() string { return d.at("hooks") }
+
+// Hook is the marker of the notice under key k.
+func (d Dir) Hook(k string) string { return d.at("hooks", k) }
+
+// Seat is seat's dir in d.
+func (d Dir) Seat(seat string) SeatDir { return SeatDir(d.at("seats", seat)) }
+
+// SeatNames lists the seat dirs in d, the lead's excepted; a dir whose name is not a seat name
+// munsu could have made is no seat.
+func (d Dir) SeatNames() []string {
+	ents, _ := os.ReadDir(d.Seats())
+	var s []string
+	for _, e := range ents {
+		if _, ok := ParseName(e.Name()); e.IsDir() && ok {
+			s = append(s, e.Name())
+		}
+	}
+	return s
+}
+
+// Mkdir makes p, a dir inside d, one dir below d at a time, but never d, so a call on a task a
+// stop moved away fails with fs.ErrNotExist and makes no ghost dir at its old place.
+func (d Dir) Mkdir(p string) error {
+	rel, err := filepath.Rel(string(d), p)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is not inside task dir %s", p, d)
+	}
+	root := string(d)
+	for _, e := range strings.Split(rel, string(filepath.Separator)) {
+		root = filepath.Join(root, e)
+		if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// tempPrefix starts the name of a file being written, which no reader of its dir takes.
+const tempPrefix = ".tmp-"
+
+// Temp creates a file in dir that readers of dir skip until it is renamed or linked.
+func Temp(dir string) (*os.File, error) { return os.CreateTemp(dir, tempPrefix+"*") }
+
+// IsTemp is whether name is a file Temp made.
+func IsTemp(name string) bool { return strings.HasPrefix(name, tempPrefix) }
+
+// Answered is where the watcher keeps consumed hand-in or request p, in a seat's handin/ or
+// req/, once it is answered: seats/<s>/answered/<handin|req>/<name>. A p left beside its answer
+// is answered too.
+func Answered(p string) string {
+	dir, name := filepath.Split(p)
+	seat, kind := filepath.Split(filepath.Clean(dir))
+	return filepath.Join(seat, "answered", kind, name)
+}
+
+// RecordName is the name of the tasks/.done record of task id stopped at sec, in UTC seconds.
+func RecordName(id string, sec int64) string { return fmt.Sprintf("%s.%d", id, sec) }
+
+// ParseRecord splits a tasks/.done record name, <id>.<UTC seconds>.
+func ParseRecord(name string) (id string, sec int64, ok bool) {
+	i := strings.LastIndex(name, ".")
+	if i < 0 || strings.Trim(name[i+1:], "0123456789") != "" {
+		return "", 0, false
+	}
+	sec, err := strconv.ParseInt(name[i+1:], 10, 64)
+	return name[:i], sec, err == nil
+}

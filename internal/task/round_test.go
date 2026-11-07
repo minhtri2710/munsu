@@ -8,18 +8,20 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestTally(t *testing.T) {
 	for _, tc := range []struct {
 		n, p, f, a int
-		want       Outcome
+		want       taskdir.Outcome
 	}{
-		{1, 1, 0, 0, RoundPass}, {1, 0, 1, 0, RoundFail}, {1, 0, 0, 1, RoundStalled}, {1, 0, 0, 0, RoundOpen},
-		{2, 1, 0, 0, RoundOpen}, {2, 2, 0, 0, RoundPass}, {2, 0, 1, 0, RoundFail}, {2, 1, 0, 1, RoundStalled},
-		{3, 2, 0, 0, RoundPass}, {3, 1, 1, 0, RoundOpen}, {3, 0, 2, 0, RoundFail}, {3, 1, 1, 1, RoundStalled},
-		{4, 2, 0, 2, RoundStalled}, {4, 3, 0, 0, RoundPass}, {4, 0, 2, 0, RoundFail}, {4, 2, 1, 1, RoundStalled},
-		{5, 3, 0, 0, RoundPass}, {5, 2, 2, 1, RoundStalled}, {5, 0, 3, 0, RoundFail}, {5, 2, 2, 0, RoundOpen},
+		{1, 1, 0, 0, taskdir.RoundPass}, {1, 0, 1, 0, taskdir.RoundFail}, {1, 0, 0, 1, taskdir.RoundStalled}, {1, 0, 0, 0, taskdir.RoundOpen},
+		{2, 1, 0, 0, taskdir.RoundOpen}, {2, 2, 0, 0, taskdir.RoundPass}, {2, 0, 1, 0, taskdir.RoundFail}, {2, 1, 0, 1, taskdir.RoundStalled},
+		{3, 2, 0, 0, taskdir.RoundPass}, {3, 1, 1, 0, taskdir.RoundOpen}, {3, 0, 2, 0, taskdir.RoundFail}, {3, 1, 1, 1, taskdir.RoundStalled},
+		{4, 2, 0, 2, taskdir.RoundStalled}, {4, 3, 0, 0, taskdir.RoundPass}, {4, 0, 2, 0, taskdir.RoundFail}, {4, 2, 1, 1, taskdir.RoundStalled},
+		{5, 3, 0, 0, taskdir.RoundPass}, {5, 2, 2, 1, taskdir.RoundStalled}, {5, 0, 3, 0, taskdir.RoundFail}, {5, 2, 2, 0, taskdir.RoundOpen},
 	} {
 		if got := Tally(tc.n, tc.p, tc.f, tc.p+tc.f+tc.a == tc.n); got != tc.want {
 			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
@@ -30,14 +32,14 @@ func TestTally(t *testing.T) {
 		for p := 0; p <= n; p++ {
 			for fl := 0; p+fl <= n; fl++ {
 				for a := 0; p+fl+a <= n; a++ {
-					want := RoundOpen
+					want := taskdir.RoundOpen
 					switch {
 					case float64(p) > float64(n)/2:
-						want = RoundPass
+						want = taskdir.RoundPass
 					case fl >= n-n/2:
-						want = RoundFail
+						want = taskdir.RoundFail
 					case p+fl+a == n:
-						want = RoundStalled
+						want = taskdir.RoundStalled
 					}
 					if got := Tally(n, p, fl, p+fl+a == n); got != want {
 						t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", n, p, fl, a, got, want)
@@ -56,7 +58,7 @@ func TestReviewSupersedes(t *testing.T) {
 	const tri = "name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 3, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name     string
-		verdicts map[string]string
+		verdicts map[string]taskdir.Mark
 		decided  string
 		want     string
 		absent   []string
@@ -67,9 +69,9 @@ func TestReviewSupersedes(t *testing.T) {
 		killFails string
 	}{
 		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", ""},
-		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, "", ""},
-		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}, "", ""},
-		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}, "", ""},
+		{"a PASS vote is kept but the round stalls", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, "", ""},
+		{"two PASS votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictPass, Rest: "q2"}}, "", "PASS", []string{"reviewer-3.r1"}, "", ""},
+		{"two FAIL votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictFail, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictFail, Rest: "q2"}}, "", "FAIL", []string{"reviewer-3.r1"}, "", ""},
 		{"a round already decided", nil, "FAIL", "FAIL", nil, "", ""},
 		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1", ""},
 		{"a reader whose kill fails", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", "reviewer-1.r1"},
@@ -92,13 +94,12 @@ func TestReviewSupersedes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			for r, v := range tc.verdicts {
-				os.WriteFile(tk.SeatDir(r).Verdict(), []byte(v+"\n"), 0o600)
+			for r, m := range tc.verdicts {
+				tk.SeatDir(r).WriteMark(m)
 			}
 			if tc.decided != "" {
 				rd, _ := tk.CurrentRound()
-				data, _ := os.ReadFile(tk.dir + "/round")
-				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
+				tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: rd.Sha, Outcome: taskdir.Outcome(tc.decided)})
 			}
 			var trees []string
 			var kept string
@@ -130,23 +131,23 @@ func TestReviewSupersedes(t *testing.T) {
 			if tc.unspawned != "" && (!slices.Contains(f.host.killed, "t1/reviewer-1.r1") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1")) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
-			rs, _ := tk.Rounds()
-			if len(rs) != 2 || string(rs[0].Outcome) != tc.want || rs[1].Outcome != RoundOpen {
+			rs, _ := tk.dir.Rounds()
+			if len(rs) != 2 || string(rs[0].Outcome) != tc.want || rs[1].Outcome != taskdir.RoundOpen {
 				t.Fatalf("rounds %+v", rs)
 			}
-			if data, _ := os.ReadFile(tk.dir + "/round"); strings.Count(string(data), "\n") != 3 {
+			if data, _ := os.ReadFile(tk.dir.Round()); strings.Count(string(data), "\n") != 3 {
 				t.Fatalf("round file %q", data)
 			}
 			if wantSup := (tc.decided == ""); (sup.N == 1) != wantSup || wantSup && string(sup.Outcome) != tc.want {
 				t.Fatalf("superseded %+v", sup)
 			}
 			for _, r := range tk.Readers(1) {
-				v, _ := os.ReadFile(tk.SeatDir(r).Verdict())
-				if slices.Contains(tc.absent, r) != (string(v) == "ABSENT superseded by round 2\n") {
-					t.Fatalf("%s verdict %q", r, v)
+				m, _ := tk.SeatDir(r).ReadMark()
+				if slices.Contains(tc.absent, r) != (m == taskdir.SupersededBy(2)) {
+					t.Fatalf("%s verdict %q", r, m)
 				}
-				if kept, ok := tc.verdicts[r]; ok && string(v) != kept+"\n" {
-					t.Fatalf("%s verdict %q was rewritten", r, v)
+				if kept, ok := tc.verdicts[r]; ok && m != kept {
+					t.Fatalf("%s verdict %q was rewritten", r, m)
 				}
 			}
 		})

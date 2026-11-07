@@ -1,0 +1,257 @@
+package taskdir
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
+)
+
+// Lead is the lead's seat name.
+const Lead = "lead"
+
+// RolePattern is the form of a role name.
+const RolePattern = `[a-z][a-z0-9]{0,15}`
+
+var nameRE = regexp.MustCompile(`^(` + RolePattern + `)-([1-9][0-9]*)(?:\.r([1-9][0-9]*))?$`)
+
+// Name is a seat name: <role>-<index>, with .r<round> for a reader. Round is 0 for a writer or
+// access none seat.
+type Name struct {
+	Role         string
+	Index, Round int
+}
+
+// ParseName parses a seat name; the lead's is none. An index or round too large for an int
+// reads as the largest.
+func ParseName(s string) (Name, bool) {
+	m := nameRE.FindStringSubmatch(s)
+	if m == nil {
+		return Name{}, false
+	}
+	n := Name{Role: m[1]}
+	n.Index, _ = strconv.Atoi(m[2])
+	if m[3] != "" {
+		n.Round, _ = strconv.Atoi(m[3])
+	}
+	return n, true
+}
+
+func (n Name) String() string {
+	if n.Round > 0 {
+		return fmt.Sprintf("%s-%d.r%d", n.Role, n.Index, n.Round)
+	}
+	return fmt.Sprintf("%s-%d", n.Role, n.Index)
+}
+
+// ReaderName is the name of reader i of role in round n.
+func ReaderName(role string, i, n int) string { return Name{role, i, n}.String() }
+
+// SeatDir is a seat's dir, seats/<seat>; each method is the path of one file or dir in it.
+type SeatDir string
+
+func (d SeatDir) at(elem ...string) string {
+	return filepath.Join(append([]string{string(d)}, elem...)...)
+}
+
+// lead is whether d is the lead's, which keeps its ack and outbox outside rw/.
+func (d SeatDir) lead() bool { return filepath.Base(string(d)) == Lead }
+
+func (d SeatDir) SeatYAML() string   { return d.at("seat.yaml") }
+func (d SeatDir) Ident() string      { return d.at("ident") }
+func (d SeatDir) Hold() string       { return d.at("hold") }
+func (d SeatDir) Held() string       { return d.at("held") }
+func (d SeatDir) Released() string   { return d.at("released") }
+func (d SeatDir) Exit() string       { return d.at("exit") }
+func (d SeatDir) Last() string       { return d.at("last.txt") }
+func (d SeatDir) Screen() string     { return d.at("screen.txt") }
+func (d SeatDir) Transcript() string { return d.at("transcript") }
+func (d SeatDir) Brief() string      { return d.at("brief.md") }
+func (d SeatDir) Work() string       { return d.at("work") }
+func (d SeatDir) Cfg() string        { return d.at("cfg") }
+func (d SeatDir) GitConfig() string  { return d.at("gitconfig") }
+func (d SeatDir) Inbox() string      { return d.at("inbox") }
+func (d SeatDir) Handin() string     { return d.at("handin") }
+func (d SeatDir) Req() string        { return d.at("req") }
+func (d SeatDir) Retry() string      { return d.at("retry") }
+func (d SeatDir) Files() string      { return d.at("files") }
+func (d SeatDir) Verdict() string    { return d.at("verdict") }
+
+// Body is files/<req>.md, the body of the seat's hand-in or verdict req.
+func (d SeatDir) Body(req string) string { return d.at("files", req+".md") }
+
+func (d SeatDir) Rung() string   { return d.at("rung") }
+func (d SeatDir) Busy() string   { return d.at("rw", "busy") }
+func (d SeatDir) Done() string   { return d.at("rw", "done") }
+func (d SeatDir) Status() string { return d.at("rw", "status") }
+
+// AnsweredHandin is answered/handin, where the watcher keeps the seat's answered hand-ins.
+func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
+
+// ReqIn is rw/req, where the seat's munsu writes its requests.
+func (d SeatDir) ReqIn() string { return d.at("rw", "req") }
+
+// Ack is rw/ack, or the lead's ack.
+func (d SeatDir) Ack() string {
+	if d.lead() {
+		return d.at("ack")
+	}
+	return d.at("rw", "ack")
+}
+
+// Outbox is rw/outbox, or the lead's outbox.
+func (d SeatDir) Outbox() string {
+	if d.lead() {
+		return d.at("outbox")
+	}
+	return d.at("rw", "outbox")
+}
+
+// Seat is the watcher-owned seats/<s>/seat.yaml.
+type Seat struct {
+	Role      string        `yaml:"role"`
+	Harness   string        `yaml:"harness"`
+	Provider  string        `yaml:"provider,omitempty"`
+	Tree      worktree.Tree `yaml:"tree,omitempty"`
+	Branch    string        `yaml:"branch,omitempty"`
+	Session   string        `yaml:"session"`
+	Resume    bool          `yaml:"resume"`
+	Prompt    string        `yaml:"prompt"`
+	Gen       int           `yaml:"gen"`
+	Tmp       string        `yaml:"tmp"`
+	Attention string        `yaml:"attention,omitempty"`
+	// AttentionAt is when Attention was set: it keys the code's notice, and only progress after
+	// it clears the code.
+	AttentionAt time.Time `yaml:"attention_at,omitempty"`
+	// AttentionHash is the sha256, in hex, of the visible screen Attention was set on; a
+	// needs_input flag clears by screen only on screens that differ from it.
+	AttentionHash string `yaml:"attention_hash,omitempty"`
+	Retired       bool   `yaml:"retired,omitempty"`
+	// Request is the uuid of the seat request that spawned it.
+	Request string `yaml:"request,omitempty"`
+}
+
+// Caps are the capabilities of the seat's recorded provider.
+func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
+
+// Seat reads d's seat.yaml; on an error the seat holds what decoded.
+func (d SeatDir) Seat() (*Seat, error) {
+	s := &Seat{}
+	return s, store.ReadYAML(d.SeatYAML(), 1<<20, s)
+}
+
+// ReadIdent reads d's ident.
+func (d SeatDir) ReadIdent() (proc.Ident, error) {
+	var id proc.Ident
+	return id, store.ReadYAML(d.Ident(), 1<<20, &id)
+}
+
+// ReadSeat reads d's seat.yaml, then its ident, and nothing more: the watcher's read on each
+// tick.
+func (d SeatDir) ReadSeat() (*Seat, proc.Ident, error) {
+	st, err := d.Seat()
+	id := proc.Ident{}
+	if err == nil {
+		id, err = d.ReadIdent()
+	}
+	return st, id, err
+}
+
+// SeatState is what ls and attach read of a seat's dir. Each Err is its read's error, a missing
+// file's included, so the caller decides; Hold and Done are whether hold and rw/done exist.
+// Status is ReadStatus's, which reads a status that does not parse as none.
+type SeatState struct {
+	Seat     Seat
+	SeatErr  error
+	Ident    proc.Ident
+	IdentErr error
+	Hold     bool
+	HoldErr  error
+	Held     int
+	HeldErr  error
+	Busy     []byte
+	BusyErr  error
+	Done     bool
+	DoneErr  error
+	Status   SeatStatus
+	// Last is last.txt's mod time.
+	Last    time.Time
+	LastErr error
+}
+
+// Read reads d's SeatState.
+func (d SeatDir) Read() SeatState {
+	var s SeatState
+	s.SeatErr = store.ReadYAML(d.SeatYAML(), 1<<20, &s.Seat)
+	s.Ident, s.IdentErr = d.ReadIdent()
+	_, s.HoldErr = os.Lstat(d.Hold())
+	held, err := os.ReadDir(d.Held())
+	s.Held, s.HeldErr = len(held), err
+	s.Busy, s.BusyErr = store.ReadNoFollow(d.Busy(), 256)
+	_, s.DoneErr = os.Lstat(d.Done())
+	s.Hold, s.Done = s.HoldErr == nil, s.DoneErr == nil
+	s.Status = d.ReadStatus()
+	if fi, err := os.Stat(d.Last()); err == nil {
+		s.Last = fi.ModTime()
+	} else {
+		s.LastErr = err
+	}
+	return s
+}
+
+// StatusCap is the byte cap on a seat's status line.
+const StatusCap = 200
+
+// SeatStatus is rw/status, a seat's own report of its progress (munsu status).
+type SeatStatus struct {
+	Text    string `yaml:"text,omitempty"`
+	Percent *int   `yaml:"percent,omitempty"`
+}
+
+// ReadStatus reads the rw/status in d, which the seat may also write by hand: a file that does
+// not parse reads as none, the text keeps its first line within the cap, stripped of control
+// bytes, and a percent outside 0..100 is dropped.
+func (d SeatDir) ReadStatus() SeatStatus {
+	var s SeatStatus
+	if store.ReadYAML(d.Status(), 1<<10, &s) != nil {
+		return SeatStatus{}
+	}
+	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
+	s.Text = strings.TrimSpace(strings.ToValidUTF8(line[:min(len(line), StatusCap)], ""))
+	if s.Percent != nil && (*s.Percent < 0 || *s.Percent > 100) {
+		s.Percent = nil
+	}
+	return s
+}
+
+// PaneGone, ExitedOwn and RunsOther are why a seat stopped: its pane is gone, the host kept it
+// after the seat exited, or the seat's process still runs but as another program.
+const (
+	PaneGone  = "its pane is gone"
+	ExitedOwn = "it exited on its own"
+	RunsOther = "its process runs another program, not the adapter's command"
+)
+
+// ExitWhy is the reason the watcher's first read of d's dead pane kept for generation gen in
+// exit, "" before one.
+func (d SeatDir) ExitWhy(gen int) string {
+	data, _ := store.ReadNoFollow(d.Exit(), 256)
+	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
+	if g != strconv.Itoa(gen) || why != PaneGone && why != ExitedOwn && why != RunsOther {
+		return ""
+	}
+	return why
+}
+
+// KeepExit records in exit why d's generation gen stopped.
+func (d SeatDir) KeepExit(gen int, why string) error {
+	return store.WriteFile(d.Exit(), fmt.Appendf(nil, "%d %s\n", gen, why), 0o600)
+}

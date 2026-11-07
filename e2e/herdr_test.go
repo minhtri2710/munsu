@@ -288,7 +288,7 @@ func TestSeatHerdrIsolated(t *testing.T) {
 	var seat struct {
 		Tmp string `yaml:"tmp"`
 	}
-	if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", "sock1", "seats", "soldier-1", "seat.yaml"))), &seat); err != nil || seat.Tmp == "" {
+	if err := yaml.Unmarshal([]byte(read(r.seatDir("sock1", "soldier-1").SeatYAML())), &seat); err != nil || seat.Tmp == "" {
 		t.Fatalf("seat.yaml tmp %q: %v", seat.Tmp, err)
 	}
 	sock := filepath.Join(seat.Tmp, "herdr.sock")

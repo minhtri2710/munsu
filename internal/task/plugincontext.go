@@ -13,7 +13,7 @@ func (t *Task) PluginContext(e Env) map[string]any {
 // CommandContext is a plugin command's context: PluginContext plus the round rows, an unended
 // round's outcome being open.
 func (t *Task) CommandContext(e Env) (map[string]any, error) {
-	rs, err := t.Rounds()
+	rs, err := t.dir.Rounds()
 	if err != nil {
 		return nil, err
 	}

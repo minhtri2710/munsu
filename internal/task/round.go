@@ -6,117 +6,87 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/proc"
-	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Outcome is how a review round ended: PASS, FAIL or STALLED, or RoundOpen while it has no
-// outcome. Each is its word in the round file.
-type Outcome string
+// Thresholds are the majority rule's over n readers: a PASS needs more than N/2 PASS verdicts,
+// a FAIL N - floor(N/2) FAIL verdicts.
+func Thresholds(n int) (pass, fail int) { return n/2 + 1, n - n/2 }
 
-const (
-	RoundOpen    Outcome = "open"
-	RoundPass    Outcome = "PASS"
-	RoundFail    Outcome = "FAIL"
-	RoundStalled Outcome = "STALLED"
-)
-
-// Verdict is the first word of a reader's verdict file: PASS, FAIL or BLOCKED from munsu done,
-// or ABSENT for a reader munsu counted absent.
-type Verdict string
-
-const (
-	VerdictPass    Verdict = "PASS"
-	VerdictFail    Verdict = "FAIL"
-	VerdictBlocked Verdict = "BLOCKED"
-	VerdictAbsent  Verdict = "ABSENT"
-)
-
-// Verdicts are the verdicts a reader ends with.
-var Verdicts = []Verdict{VerdictPass, VerdictFail, VerdictBlocked}
-
-// Tally is the majority rule over n readers: PASS when P > N/2, FAIL when
-// F >= N - floor(N/2), STALLED when neither holds and every reader is in.
-func Tally(n, pass, fail int, allIn bool) Outcome {
+// Tally is the majority rule over n readers, by Thresholds, STALLED when neither holds and every
+// reader is in.
+func Tally(n, pass, fail int, allIn bool) taskdir.Outcome {
+	needPass, needFail := Thresholds(n)
 	switch {
-	case 2*pass > n:
-		return RoundPass
-	case fail >= n-n/2:
-		return RoundFail
+	case pass >= needPass:
+		return taskdir.RoundPass
+	case fail >= needFail:
+		return taskdir.RoundFail
 	case allIn:
-		return RoundStalled
+		return taskdir.RoundStalled
 	}
-	return RoundOpen
+	return taskdir.RoundOpen
 }
 
 // Votes reads the verdict of each of readers: the PASS and FAIL counts, how many are in, and
-// each reader's verdict fields, nil for a reader with none.
-func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string) {
-	verdicts = make([][]string, len(readers))
+// each reader's mark, the zero Mark for a reader with none.
+func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark) {
+	marks = make([]taskdir.Mark, len(readers))
 	for i, r := range readers {
-		v, _ := store.ReadNoFollow(t.SeatDir(r).Verdict(), 1<<10)
-		f := strings.Fields(string(v))
-		if len(f) == 0 {
+		m, _ := t.SeatDir(r).ReadMark()
+		if m.Verdict == "" {
 			continue
 		}
-		verdicts[i] = f
+		marks[i] = m
 		in++
-		switch Verdict(f[0]) {
-		case VerdictPass:
+		switch m.Verdict {
+		case taskdir.VerdictPass:
 			pass++
-		case VerdictFail:
+		case taskdir.VerdictFail:
 			fail++
 		}
 	}
-	return pass, fail, in, verdicts
+	return pass, fail, in, marks
 }
-
-// absentBy is the verdict OpenRound gives each reader with none of the round that round n
-// supersedes.
-func absentBy(n int) string { return fmt.Sprintf("%s superseded by round %d", VerdictAbsent, n) }
-
-// Superseded reports whether verdict fields f are the one OpenRound gave a reader of round n.
-func Superseded(f []string, n int) bool { return strings.Join(f, " ") == absentBy(n+1) }
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
 // there first from a clone tree, refused while that tip is the base sha. A
 // managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL. A
 // round still open ends first, and is returned as the superseded round (OpenRound).
-func Review(ctx context.Context, e Env, id, by string) (n int, superseded Round, err error) {
+func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdir.Round, err error) {
 	if err := checkID(id); err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
-		return 0, Round{}, stopped(e, id, err)
+		return 0, taskdir.Round{}, stopped(e, id, err)
 	}
 	defer lk.Unlock()
 	t, err := loadLocked(e, id)
 	if err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
 	s := t.HandinSeat()
 	if s == "" {
-		return 0, Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep(e.dead(t)))
+		return 0, taskdir.Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep(e.dead(t)))
 	}
 	sha, err := t.Tip(ctx, e, s)
 	if err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
 	if sha == t.BaseSha {
-		return 0, Round{}, fmt.Errorf("the head of %s is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send %[1]s TEXT), then run munsu review %[3]s again", t.tag(s), sha, id)
+		return 0, taskdir.Round{}, fmt.Errorf("the head of %s is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send %[1]s TEXT), then run munsu review %[3]s again", t.tag(s), sha, id)
 	}
-	rs, err := t.Rounds()
+	rs, err := t.dir.Rounds()
 	if err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
-	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != RoundStalled && rs[n-1].Sha == sha {
-		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, rs[n-1].Outcome)
+	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != taskdir.RoundStalled && rs[n-1].Sha == sha {
+		return 0, taskdir.Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, rs[n-1].Outcome)
 	}
 	return t.OpenRound(ctx, e, sha)
 }
@@ -219,7 +189,7 @@ func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 
 // convene opens a council's one round on the base sha, once.
 func (t *Task) convene(ctx context.Context, e Env) error {
-	if rs, err := t.Rounds(); err != nil || !t.Layout.Council || len(rs) > 0 {
+	if rs, err := t.dir.Rounds(); err != nil || !t.Layout.Council || len(rs) > 0 {
 		return err
 	}
 	_, _, err := t.OpenRound(ctx, e, t.BaseSha)
@@ -233,36 +203,32 @@ func (t *Task) convene(ctx context.Context, e Env) error {
 // readers absent; its outcome line and the new round's open line are one write, then each of
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
 // superseded. The caller holds the task flock.
-func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded Round, err error) {
+func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded taskdir.Round, err error) {
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
-	rs, err := t.Rounds()
+	rs, err := t.dir.Rounds()
 	if err != nil {
-		return 0, Round{}, err
+		return 0, taskdir.Round{}, err
 	}
 	n = len(rs) + 1
-	path := filepath.Join(t.dir, "round")
-	data, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return 0, Round{}, err
-	}
 	var absent []string
-	if len(rs) > 0 && rs[n-2].Outcome == RoundOpen {
+	lines := []taskdir.Round{{N: n, Sha: sha, Outcome: taskdir.RoundOpen}}
+	if len(rs) > 0 && rs[n-2].Outcome == taskdir.RoundOpen {
 		superseded = rs[n-2]
 		readers := t.Readers(superseded.N)
-		pass, fail, _, verdicts := t.Votes(readers)
+		pass, fail, _, marks := t.Votes(readers)
 		for i, r := range readers {
-			if verdicts[i] == nil {
+			if marks[i].Verdict == "" {
 				absent = append(absent, r)
 			}
 		}
 		superseded.Outcome = Tally(len(readers), pass, fail, true)
-		data = fmt.Appendf(data, "%d %s %s\n", superseded.N, superseded.Sha, superseded.Outcome)
+		lines = append([]taskdir.Round{superseded}, lines...)
 	}
-	if err := store.WriteFile(path, fmt.Appendf(data, "%d %s %s\n", n, sha, RoundOpen), 0o600); err != nil {
-		return 0, Round{}, err
+	if err := t.dir.AppendRounds(lines...); err != nil {
+		return 0, taskdir.Round{}, err
 	}
 	if err := t.record(t.Readers(n)...); err != nil {
 		return n, superseded, err
@@ -271,7 +237,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		if _, err := t.seat(name); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := store.WriteFile(t.SeatDir(name).Verdict(), []byte(absentBy(n)+"\n"), 0o600); err != nil {
+		if err := t.SeatDir(name).WriteMark(taskdir.SupersededBy(n)); err != nil {
 			return n, superseded, err
 		}
 	}

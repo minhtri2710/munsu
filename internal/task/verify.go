@@ -26,6 +26,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -110,7 +111,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	rand.Read(b)
 	t := &Task{ID: "verify-" + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
 		BaseBranch: "main", Plugins: e.Plugins.Active(project), Layout: l}
-	t.dir = filepath.Join(vdir, "task")
+	t.dir = taskdir.Dir(filepath.Join(vdir, "task"))
 	repo := filepath.Join(vdir, "repo")
 	e = scratchEnv(e, project, repo)
 
@@ -132,7 +133,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
-	err = os.MkdirAll(t.dir, 0o700)
+	err = os.MkdirAll(string(t.dir), 0o700)
 	if err == nil {
 		t.BaseSha, err = scratchRepo(e, a, repo)
 	}
@@ -144,7 +145,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		err = t.write(verifyBrief, ly, prompts)
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
-		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s %s\n", t.BaseSha, RoundOpen), 0o600)
+		err = t.dir.AppendRounds(taskdir.Round{N: 1, Sha: t.BaseSha, Outcome: taskdir.RoundOpen})
 	}
 	var passes []Pass
 	for _, s := range seats {
@@ -233,7 +234,7 @@ func reap(ctx context.Context, e Env, vdir, again string) error {
 		return fmt.Errorf("%s is a symlink; remove it, then run %s", vdir, again)
 	}
 	var old Task
-	err := store.ReadYAML(filepath.Join(vdir, "task", "task.yaml"), 1<<20, &old)
+	err := store.ReadYAML(taskdir.Dir(filepath.Join(vdir, "task")).TaskYAML(), 1<<20, &old)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err = os.RemoveAll(vdir); err == nil {
 			return nil
@@ -267,7 +268,7 @@ func stuck(e Env, vdir, again string, err error) error {
 		return err
 	}
 	var pids []string
-	idents, _ := filepath.Glob(SeatAt(filepath.Join(vdir, "task"), "*").Ident())
+	idents, _ := filepath.Glob(taskdir.Dir(filepath.Join(vdir, "task")).Seat("*").Ident())
 	for _, p := range idents {
 		var id proc.Ident
 		if store.ReadYAML(p, 1<<20, &id) == nil && proc.Running(id, e.Sys.probe) != proc.Dead {
@@ -363,7 +364,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
-		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
+		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
 		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)
@@ -399,7 +400,7 @@ func (t *Task) replied(name string) bool {
 	ents, _ := os.ReadDir(t.SeatDir(name).Outbox())
 	for _, d := range ents {
 		m := Message{Path: filepath.Join(t.SeatDir(name).Outbox(), d.Name())}
-		if m.read(t.ID, filepath.Join("seats", name, "rw", "outbox"), "") == nil && m.From == t.tag(name) {
+		if m.read(t.ID, t.dir, "") == nil && m.From == t.tag(name) {
 			return true
 		}
 	}
@@ -424,8 +425,8 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // discard tears the verify task's seats down, then removes vdir whole. A seat whose
 // identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
 func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again string) error {
-	ss := map[string]*Seat{}
-	for _, name := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+	ss := map[string]*taskdir.Seat{}
+	for _, name := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}

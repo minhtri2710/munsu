@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // stoppedDir writes tasks/.done/<name> holding task.yaml for id, plus files.
@@ -61,7 +62,7 @@ func TestGC(t *testing.T) {
 			}
 			f.stoppedDir("new."+now, "new")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
-			lf, _ := lockFile(filepath.Join(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml"), "pending-apply.yaml"))
+			lf, _ := lockFile(taskdir.Dir(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml")).PendingApply())
 			defer store.Unflock(lf)
 			f.stoppedDir("acc1", "acc1")
 			f.stoppedDir("dbl1", "")

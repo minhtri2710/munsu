@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -80,10 +79,10 @@ type Task struct {
 
 // Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
 type Stopped struct {
-	At      string       `json:"at"`
-	Why     string       `json:"why,omitempty"`
-	Outcome task.Outcome `json:"outcome,omitempty"`
-	Path    string       `json:"path"`
+	At      string          `json:"at"`
+	Why     string          `json:"why,omitempty"`
+	Outcome taskdir.Outcome `json:"outcome,omitempty"`
+	Path    string          `json:"path"`
 	// PendingApply are the plugins whose stop apply the record holds pending.
 	PendingApply []string `json:"pending_apply,omitempty"`
 }
@@ -131,26 +130,26 @@ func SeatKind(s SeatState) ui.Kind {
 }
 
 // OutcomeKind is how ui shows round outcome o.
-func OutcomeKind(o task.Outcome) ui.Kind {
+func OutcomeKind(o taskdir.Outcome) ui.Kind {
 	switch o {
-	case task.RoundPass:
+	case taskdir.RoundPass:
 		return ui.OK
-	case task.RoundFail, task.RoundStalled:
+	case taskdir.RoundFail, taskdir.RoundStalled:
 		return ui.Failed
-	case task.RoundOpen:
+	case taskdir.RoundOpen:
 		return ui.Held
 	}
 	return ui.Warning
 }
 
 // VerdictKind is how ui shows reader verdict v.
-func VerdictKind(v task.Verdict) ui.Kind {
+func VerdictKind(v taskdir.Verdict) ui.Kind {
 	switch v {
-	case task.VerdictPass:
+	case taskdir.VerdictPass:
 		return ui.OK
-	case task.VerdictFail:
+	case taskdir.VerdictFail:
 		return ui.Failed
-	case task.VerdictBlocked, task.VerdictAbsent:
+	case taskdir.VerdictBlocked, taskdir.VerdictAbsent:
 	}
 	return ui.Warning
 }
@@ -195,7 +194,7 @@ type Seat struct {
 	// Unreadable is an unreadable seat's seat.yaml error and the fix step.
 	Unreadable string `json:"unreadable,omitempty"`
 	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
-	HandinWaits []task.HandinWait `json:"handin_waits,omitempty"`
+	HandinWaits []taskdir.HandinWait `json:"handin_waits,omitempty"`
 	// HandinQueued is a writer's munsu done that the watcher has not taken yet.
 	HandinQueued bool `json:"handin_queued,omitempty"`
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
@@ -207,20 +206,20 @@ type Seat struct {
 }
 
 type Round struct {
-	N       int          `json:"n"`
-	Sha     string       `json:"sha"`
-	Outcome task.Outcome `json:"outcome"`
-	Reasons []Reason     `json:"reasons"`
+	N       int             `json:"n"`
+	Sha     string          `json:"sha"`
+	Outcome taskdir.Outcome `json:"outcome"`
+	Reasons []Reason        `json:"reasons"`
 	// An open round's timer, not in ls --json: open for Age out of review_timeout.
 	Age     time.Duration `json:"-"`
 	Timeout time.Duration `json:"-"`
 }
 
 type Reason struct {
-	Seat    string       `json:"seat"`
-	Verdict task.Verdict `json:"verdict"`
-	Text    string       `json:"text"`
-	Path    string       `json:"path,omitempty"`
+	Seat    string          `json:"seat"`
+	Verdict taskdir.Verdict `json:"verdict"`
+	Text    string          `json:"text"`
+	Path    string          `json:"path,omitempty"`
 }
 
 type Plugin struct {
@@ -262,7 +261,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		}
 	}
 	// one keeps only the asked seat of v, whose dir is d, and reads its capture.
-	one := func(v *Task, d task.SeatDir, host pane.Host) error {
+	one := func(v *Task, d taskdir.SeatDir, host pane.Host) error {
 		i := slices.IndexFunc(v.Seats, func(sv Seat) bool { return sv.Name == seat })
 		if i < 0 {
 			return noSeat(id, seat)
@@ -371,8 +370,8 @@ func stoppedView(r *task.Record) Task {
 	if v.Unacked > 0 {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
-	v.Seats = seats(r.Task, r.Dir, SeatStopped, func(*Seat, task.SeatState, task.SeatDir) {})
-	rs, _ := r.Rounds()
+	v.Seats = seats(r.Task, taskdir.Dir(r.Dir), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
+	rs, _ := r.Task.Dir().Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N)})
 		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
@@ -384,7 +383,7 @@ func stoppedView(r *task.Record) Task {
 // seatsDone is Task.Done but for its child tasks: v has a seat, none alive, unknown or
 // unreadable, and its latest round has an outcome.
 func seatsDone(v Task) bool {
-	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != task.RoundOpen &&
+	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != taskdir.RoundOpen &&
 		!slices.ContainsFunc(v.Seats, func(sv Seat) bool {
 			return slices.Contains([]SeatState{SeatAlive, SeatUnknown, SeatUnreadable}, sv.State)
 		})
@@ -393,9 +392,9 @@ func seatsDone(v Task) bool {
 // seats is a row per seat of t but its lead, from the seat dirs under dir: none for a seat dir
 // not written yet, an unreadable row for a seat.yaml that does not read, else what a live and a
 // stopped seat share, in state, which more completes.
-func seats(t *task.Task, dir string, state SeatState, more func(sv *Seat, ss task.SeatState, sd task.SeatDir)) []Seat {
+func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) []Seat {
 	out := []Seat{}
-	for _, name := range task.SeatNames(dir) {
+	for _, name := range dir.SeatNames() {
 		sd := t.SeatDir(name)
 		ss := sd.Read()
 		if ss.SeatErr != nil {
@@ -406,7 +405,7 @@ func seats(t *task.Task, dir string, state SeatState, more func(sv *Seat, ss tas
 		}
 		st := ss.Seat
 		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
-			Unacked: len(t.UnackedMail(name)), Exit: t.ExitWhy(name, st.Gen)}
+			Unacked: len(t.UnackedMail(name)), Exit: t.SeatDir(name).ExitWhy(st.Gen)}
 		_, sv.Dynamic = t.Dynamic[name]
 		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
 		more(&sv, ss, sd)
@@ -416,13 +415,13 @@ func seats(t *task.Task, dir string, state SeatState, more func(sv *Seat, ss tas
 }
 
 // unreadable is the row of seat id/name, whose seat.yaml in d exists but does not read.
-func unreadable(id, name string, d task.SeatDir, err error) Seat {
+func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 	return Seat{Name: name, State: SeatUnreadable,
 		Unreadable: esc.Strip(fmt.Sprintf("seat.yaml of %s/%s: %s; fix or remove %s", id, name, esc.OneLine(err.Error()), d.SeatYAML()))}
 }
 
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
-	dir := task.TaskDir(e.Home, t.ID)
+	dir := taskdir.Dir(e.Home.Tasks(t.ID))
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
 		Unacked: len(t.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
 	if v.Unacked > 0 {
@@ -432,7 +431,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	inSeat := e.Seat != ""
 	host, herr := e.Host(t.Host)
 	asked := map[string]bool{}
-	v.Seats = seats(t, dir, SeatDead, func(sv *Seat, ss task.SeatState, sd task.SeatDir) {
+	v.Seats = seats(t, dir, SeatDead, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
@@ -486,11 +485,11 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	if len(dead) >= 2 {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
-	rs, _ := t.Rounds()
+	rs, _ := t.Dir().Rounds()
 	for _, r := range rs {
 		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
-		if fi, err := os.Stat(filepath.Join(dir, "round")); err == nil && r.Outcome == task.RoundOpen {
-			rv.Age, rv.Timeout = time.Since(fi.ModTime()).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
+		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {
+			rv.Age, rv.Timeout = time.Since(at).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
 		}
 		rv.Reasons = reasons(t, r.N)
 		v.Rounds = append(v.Rounds, rv)
@@ -498,7 +497,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
-			b, _ := store.ReadNoFollow(filepath.Join(dir, "status", n), 1<<10)
+			b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
 			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: strings.TrimSpace(esc.Strip(string(b)))})
 		}
 		return v, host
@@ -517,7 +516,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case !slices.Contains(active, n):
 			pv.Drift = "not active now; the snapshot still runs it"
 		}
-		b, _ := store.ReadNoFollow(filepath.Join(dir, "status", n), 1<<10)
+		b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
 		pv.Status = strings.TrimSpace(esc.Strip(string(b)))
 		v.Plugins = append(v.Plugins, pv)
 	}
@@ -528,15 +527,14 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 func reasons(t *task.Task, n int) []Reason {
 	out := []Reason{}
 	for _, rd := range t.Readers(n) {
-		b, _ := store.ReadNoFollow(t.SeatDir(rd).Verdict(), 1<<10)
-		f := strings.Fields(string(b))
-		if len(f) == 0 {
+		m, _ := t.SeatDir(rd).ReadMark()
+		if m.Verdict == "" {
 			continue
 		}
-		rsn := Reason{Seat: rd, Verdict: task.Verdict(f[0]), Text: strings.Join(f[1:], " ")}
-		if rsn.Verdict != task.VerdictAbsent && len(f) > 1 {
-			rsn.Path = filepath.Join(t.SeatDir(rd).Files(), f[1]+".md")
-			body, _ := store.ReadNoFollow(rsn.Path, 256<<10)
+		rsn := Reason{Seat: rd, Verdict: m.Verdict, Text: m.Rest}
+		if rsn.Verdict != taskdir.VerdictAbsent && m.Rest != "" {
+			rsn.Path = t.SeatDir(rd).Body(m.Rest)
+			body, _ := store.ReadNoFollow(rsn.Path, taskdir.MaxBody)
 			rsn.Text = reason(esc.Strip(string(body)))
 		}
 		out = append(out, rsn)
@@ -560,10 +558,10 @@ func reason(body string) string {
 // the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
 // and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
 // ident in d picks its pane.
-func Screen(d task.SeatDir, tag string, state SeatState, host pane.Host) (lines []string, kept bool) {
+func Screen(d taskdir.SeatDir, tag string, state SeatState, host pane.Host) (lines []string, kept bool) {
 	var id proc.Ident
 	if host != nil {
-		store.ReadYAML(d.Ident(), 1<<20, &id)
+		id, _ = d.ReadIdent()
 	}
 	if state == SeatAlive {
 		s, _ := host.Read(tag, id, 200)

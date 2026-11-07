@@ -12,6 +12,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -70,7 +71,7 @@ func (a *app) releaseCmd() *cobra.Command {
 const transcriptTail = 1 << 20
 
 // transcript reads the last MiB of a seat's transcript, stripped of control bytes.
-func transcript(d task.SeatDir, tag string) ([]string, error) {
+func transcript(d taskdir.SeatDir, tag string) ([]string, error) {
 	p := d.Transcript()
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {

@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/watch"
 )
 
@@ -22,7 +22,7 @@ type capStream struct {
 }
 
 func (c *capStream) Read(p []byte) (int, error) {
-	if c.n > task.MaxBody {
+	if c.n > taskdir.MaxBody {
 		c.t.Error("send read stdin past the cap and one byte")
 		return 0, io.EOF
 	}
@@ -42,7 +42,7 @@ func TestSendStdin(t *testing.T) {
 		refusal string
 	}{
 		{"stdin over the cap", func(t *testing.T) io.Reader { return &capStream{t: t} }, "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
-		{"stdin at the cap", func(*testing.T) io.Reader { return strings.NewReader(strings.Repeat("x", task.MaxBody)) }, ""},
+		{"stdin at the cap", func(*testing.T) io.Reader { return strings.NewReader(strings.Repeat("x", taskdir.MaxBody)) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)

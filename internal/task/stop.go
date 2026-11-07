@@ -18,11 +18,11 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -185,7 +185,7 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	if o.Children != "" && o.Children != ChildrenStop && o.Children != ChildrenReparent {
 		return StopResult{}, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
-	if _, err := os.Lstat(TaskDir(e.Home, id)); errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(e.Home.Tasks(id)); errors.Is(err, fs.ErrNotExist) {
 		var r StopResult
 		ran, err := retryApply(ctx, e, id, o, &r)
 		r.Already, r.Applied = err == nil, ran
@@ -265,7 +265,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 		return lk, t, nil
 	}
 	lk.Unlock()
-	if _, serr := os.Lstat(filepath.Join(TaskDir(e.Home, id), "task.yaml")); err == nil || errors.Is(serr, fs.ErrNotExist) {
+	if _, serr := os.Lstat(taskdir.Dir(e.Home.Tasks(id)).TaskYAML()); err == nil || errors.Is(serr, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	return nil, nil, err
@@ -298,7 +298,7 @@ type stopping struct {
 	t      *Task
 	o      StopOpts
 	host   pane.Host
-	ss     map[string]*Seat
+	ss     map[string]*taskdir.Seat
 	proofs map[string]proof
 	kids   []*Task
 	stops  []*stopping
@@ -335,7 +335,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 	seats := []string{o.Seat}
 	if o.Seat == "" {
 		seats = nil
-		for _, name := range slices.Sorted(slices.Values(append(SeatNames(t.dir), "lead"))) {
+		for _, name := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
 			if _, err := os.Lstat(t.SeatDir(name).SeatYAML()); err == nil {
 				seats = append(seats, name)
 			}
@@ -347,7 +347,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
 		return nil, t.wholeStop(e, "seat "+o.Seat+" is not a dynamic seat", "only a seat added with munsu spawn can be retired, so ")
 	}
-	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}, again: again}
+	p := &stopping{t: t, o: o, host: host, ss: map[string]*taskdir.Seat{}, again: again}
 	// blocks are the refusals of the checks below, which one refusal names together; a check
 	// that cannot run returns at once, and the merged check runs only once every tree is proven
 	// and read by clean.
@@ -648,12 +648,12 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	u := len(r.Unpassed)
 	p.warnUnpassed(e, r)
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
-	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
+	if err := store.WriteYAML(t.dir.PendingApply(), pa); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
 	// No one reaches the record before the move, so its flock is free; under the task flocks it is
 	// taken without a wait, and it is released before the parent's flock is waited on.
-	al, err := lockRecord(filepath.Join(t.dir, "pending-apply.yaml"), syscall.LOCK_EX|syscall.LOCK_NB)
+	al, err := lockRecord(t.dir.PendingApply(), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
 		return t.after(o, ss, n, false, err)
 	}
@@ -670,7 +670,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return t.after(o, ss, n, false, err)
 	}
 	rec := *t
-	rec.dir = done
+	rec.dir = taskdir.Dir(done)
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
@@ -716,15 +716,15 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 }
 
 // Dir is t's dir: tasks/<id>, or the tasks/.done record a stop moved it to.
-func (t *Task) Dir() string { return t.dir }
+func (t *Task) Dir() taskdir.Dir { return t.dir }
 
 // toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
 // no record of the id holds, so each stop of a reused id keeps its own record; store.Rename
 // fsyncs both dirs.
 func (t *Task) toDone(e Env) (string, error) {
 	for sec := time.Now().UTC().Unix(); ; sec++ {
-		done := e.Home.Done(fmt.Sprintf("%s.%d", t.ID, sec))
-		err := store.Rename(e.Home.Tasks(), t.dir, done)
+		done := e.Home.Done(taskdir.RecordName(t.ID, sec))
+		err := store.Rename(e.Home.Tasks(), string(t.dir), done)
 		if !errors.Is(err, fs.ErrExist) {
 			return done, err
 		}
@@ -784,7 +784,7 @@ func commitList(ctx context.Context, g worktree.Git, args []string) (string, err
 	var cs []string
 	for _, l := range strings.Split(out, "\n") {
 		h, subj, _ := strings.Cut(l, " ")
-		cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), StatusCap)], "")))
+		cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), taskdir.StatusCap)], "")))
 	}
 	if m, _ := strconv.Atoi(n); m > len(cs) {
 		cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))
@@ -803,10 +803,10 @@ func (p *stopping) unpassed(e Env) string {
 		return ""
 	}
 	proj, b := e.Config.Projects[t.Project], s.Branch
-	var last *Round
-	rs, _ := t.Rounds()
+	var last *taskdir.Round
+	rs, _ := t.dir.Rounds()
 	for _, r := range slices.Backward(rs) {
-		if r.Outcome == RoundPass {
+		if r.Outcome == taskdir.RoundPass {
 			last = &r
 			break
 		}
@@ -928,7 +928,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 // cut at its first "; ", keeps. Of the seats in name order, the first closed had their panes
 // closed, and were stopped but for those unended, whose groups were not ended; the next one's
 // stop failed before its close. A seat retired before this stop is never named as not stopped.
-func (t *Task) unkilled(o StopOpts, ss map[string]*Seat, closed int, unended []string, err error) error {
+func (t *Task) unkilled(o StopOpts, ss map[string]*taskdir.Seat, closed int, unended []string, err error) error {
 	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
 	if o.Seat != "" {
 		tree = "its tree"
@@ -962,7 +962,7 @@ func (t *Task) unkilled(o StopOpts, ss map[string]*Seat, closed int, unended []s
 // a seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
 // released had their trees released; failed is a failure of the next seat's release, which may
 // have removed part of its tree. A direct seat's tree, the primary, is always kept.
-func (t *Task) after(o StopOpts, ss map[string]*Seat, released int, failed bool, err error) error {
+func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, failed bool, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -1028,7 +1028,7 @@ func and(xs []string) string {
 
 // doomed returns the tip of seat s's branch in the primary g when teardown deletes that branch.
 // A direct seat's branch is the task's base branch, which stays.
-func doomed(ctx context.Context, g worktree.Git, s *Seat) (string, bool) {
+func doomed(ctx context.Context, g worktree.Git, s *taskdir.Seat) (string, bool) {
 	if s.Branch == "" || s.Caps().InPrimary {
 		return "", false
 	}
@@ -1039,7 +1039,7 @@ func doomed(ctx context.Context, g worktree.Git, s *Seat) (string, bool) {
 // seatBranch is the branch seat s's proven tree is on when it is neither the seat's munsu branch
 // nor the task's base branch: one the seat made, as with git checkout -b. A detached HEAD, or a
 // tree that is gone, has none.
-func (t *Task) seatBranch(e Env, tree string, s *Seat) string {
+func (t *Task) seatBranch(e Env, tree string, s *taskdir.Seat) string {
 	if _, err := os.Lstat(tree); tree == "" || err != nil {
 		return ""
 	}
@@ -1057,7 +1057,7 @@ func (t *Task) seatBranch(e Env, tree string, s *Seat) string {
 // primary's; the branch munsu/<id>-<seat>; a TMPDIR t/<8 hex>; and the seat's cache inside
 // cache/. It returns the tree with its proven path and common dir, which callers act on; the
 // path is empty when nothing is there.
-func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
+func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error) {
 	prove := func(p, root string) (string, error) {
 		q, err := store.Inside(p, root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1100,7 +1100,7 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
 	}
 	if errors.Is(err, worktree.ErrNoDir) && verifyRE.MatchString(t.ID) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(t.dir))
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(string(t.dir)))
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with %s", t.ID, name, err, t.Project, EditConfig)
@@ -1172,7 +1172,7 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 // release hands seat s's tree, as owned proved it, back to its provider, whose notices go to
 // notices, then clears the tree from seat.yaml; s keeps it for the caller's report. A seat that
 // never got a tree has nothing to release, and one whose tree is gone only has it cleared.
-func (t *Task) release(ctx context.Context, e Env, name string, s *Seat, tree worktree.Tree, notices func([]plugin.Notice)) error {
+func (t *Task) release(ctx context.Context, e Env, name string, s *taskdir.Seat, tree worktree.Tree, notices func([]plugin.Notice)) error {
 	if s.Tree.Path == "" {
 		return nil
 	}
@@ -1247,7 +1247,7 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, "stop", "refused: "+r.Refuse))
 		}
 	}
-	rec := filepath.Join(done, "pending-apply.yaml")
+	rec := taskdir.Dir(done).PendingApply()
 	var err error
 	if len(failed) == 0 {
 		err = os.Remove(rec)
@@ -1278,7 +1278,7 @@ const (
 // once a record is found, it waits out a running apply and reports what that left; with nil, a
 // held flock is applyRunning. Only a caller holding no flock may wait.
 func applyOf(dir string, wait func()) applyState {
-	rec := filepath.Join(dir, "pending-apply.yaml")
+	rec := taskdir.Dir(dir).PendingApply()
 	if _, err := os.Lstat(rec); errors.Is(err, fs.ErrNotExist) {
 		return noApply
 	}
@@ -1334,7 +1334,7 @@ func lockRecord(rec string, how int) (*os.File, error) {
 // readPending reads the pending-apply record in tasks/.done record dir.
 func readPending(dir string) (pendingApply, error) {
 	var p pendingApply
-	err := store.ReadYAML(filepath.Join(dir, "pending-apply.yaml"), 1<<20, &p)
+	err := store.ReadYAML(taskdir.Dir(dir).PendingApply(), 1<<20, &p)
 	return p, err
 }
 
@@ -1394,7 +1394,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	// start waits it out. Under the task flocks it is taken without a wait: an apply that took it
 	// first is waited out again with every flock released.
 	e.Sys.beforeApplyLock()
-	lf, err := lockRecord(filepath.Join(dir, "pending-apply.yaml"), syscall.LOCK_EX|syscall.LOCK_NB)
+	lf, err := lockRecord(taskdir.Dir(dir).PendingApply(), syscall.LOCK_EX|syscall.LOCK_NB)
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		if lk != nil {
@@ -1409,7 +1409,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	if err != nil {
 		return nil, err
 	}
-	t, err := loadAt(dir, id)
+	t, err := loadAt(taskdir.Dir(dir), id)
 	if err != nil {
 		return nil, err
 	}
@@ -1424,9 +1424,9 @@ func (t *Task) unspawned(name string) error {
 	if _, dyn := t.Dynamic[name]; dyn {
 		return &refusal{t.ID + "/" + name + " never finished spawning", "resume it with munsu start " + t.ID}
 	}
-	if m := layout.SeatRE.FindStringSubmatch(name); m != nil && m[2] != "" {
-		n, _ := strconv.Atoi(m[2][2:])
-		if rs, _ := t.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
+	if s, ok := taskdir.ParseName(name); ok && s.Round > 0 {
+		n := s.Round
+		if rs, _ := t.dir.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
 			return &refusal{fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n),
 				fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
 		}

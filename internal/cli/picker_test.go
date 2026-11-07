@@ -11,6 +11,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 type attachHost struct {
@@ -80,8 +81,8 @@ func TestAttach(t *testing.T) {
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
 		{"a dead seat that saved no screen", "fix.login/soldier-2", false, nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
 		{"a dead seat whose process runs another program", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
-			write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte("0 "+task.RunsOther+"\n"))
-		}, "dead: " + task.RunsOther},
+			keepExit(t, dir, "soldier-2", taskdir.RunsOther)
+		}, "dead: " + taskdir.RunsOther},
 		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			id, err := proc.Probe(os.Getpid())
 			if err != nil {
@@ -89,7 +90,7 @@ func TestAttach(t *testing.T) {
 			}
 			id.Program = "claude"
 			write(t, filepath.Join(dir, "seats", "soldier-2", "ident"), id)
-		}, "dead: " + task.RunsOther},
+		}, "dead: " + taskdir.RunsOther},
 		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
@@ -294,8 +295,8 @@ func TestPickers(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			gone := r.tasks(".done", "gone.100")
-			taskDir(t, gone, "gone", "solo", "")
-			seatYAML(t, gone, "soldier-1", task.Seat{}, false)
+			taskDir(t, gone, "gone", "solo", nil)
+			seatYAML(t, gone, "soldier-1", taskdir.Seat{}, false)
 			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
 			var attached string
 			r.a.host = func(string, store.Home) (pane.Host, error) {
@@ -313,7 +314,7 @@ func TestPickers(t *testing.T) {
 				}
 				write(t, filepath.Join(d, "fix.other", "layout.yaml"), b)
 				write(t, filepath.Join(d, "fix.other", "task.yaml"), task.Task{ID: "fix.other", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main"})
-				write(t, filepath.Join(d, "fix.other", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
+				write(t, filepath.Join(d, "fix.other", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
 			}
 			if c.seat {
 				t.Setenv("MUNSU_TASK", "fix.login")

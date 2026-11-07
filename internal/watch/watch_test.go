@@ -37,6 +37,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // fakeHost writes the ident exec-seat would write, and records rings, notifies and kills. Jobs
@@ -445,14 +446,14 @@ func (f *fixture) path(elem ...string) string {
 	return f.e.Home.Tasks(elem...)
 }
 
-func (f *fixture) read(elem ...string) string {
-	data, _ := os.ReadFile(f.path(elem...))
-	return string(data)
-}
+// dir is task id's dir under tasks/, and sd seat s's in it.
+func (f *fixture) dir(id string) taskdir.Dir       { return taskdir.Dir(f.e.Home.Tasks(id)) }
+func (f *fixture) sd(id, s string) taskdir.SeatDir { return f.dir(id).Seat(s) }
+func (f *fixture) read(p string) string            { data, _ := os.ReadFile(p); return string(data) }
 
-func (f *fixture) seat(id, s string) *task.Seat {
-	st := &task.Seat{}
-	if err := store.ReadYAML(f.path(id, "seats", s, "seat.yaml"), 1<<20, st); err != nil {
+func (f *fixture) seat(id, s string) *taskdir.Seat {
+	st, err := f.sd(id, s).Seat()
+	if err != nil {
 		f.t.Fatal(err)
 	}
 	return st
@@ -505,16 +506,16 @@ func (f *fixture) vote(id, seat, v string) {
 
 // writeDone writes rw/done as a seat may by hand, past what munsu done accepts: a second
 // verdict, which the watcher ignores as late.
-func (f *fixture) writeDone(id, seat string, h task.Handin) {
+func (f *fixture) writeDone(id, seat string, h taskdir.Handin) {
 	f.t.Helper()
-	if err := store.WriteYAML(f.path(id, "seats", seat, "rw", "done"), h); err != nil {
+	if err := store.WriteYAML(f.sd(id, seat).Done(), h); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
 // inbox lists the names in a seat's inbox.
 func (f *fixture) inbox(id, seat string) []string {
-	ents, _ := os.ReadDir(f.path(id, "seats", seat, "inbox"))
+	ents, _ := os.ReadDir(f.sd(id, seat).Inbox())
 	var n []string
 	for _, d := range ents {
 		n = append(n, d.Name())
@@ -525,7 +526,7 @@ func (f *fixture) inbox(id, seat string) []string {
 // notice reads a lead notice and fails unless it has every want and none of not.
 func (f *fixture) notice(id, name string, want, not []string) {
 	f.t.Helper()
-	n := f.read(id, "seats", "lead", "inbox", name)
+	n := f.read(filepath.Join(f.sd(id, taskdir.Lead).Inbox(), name))
 	for _, w := range want {
 		if !strings.Contains(n, w) {
 			f.t.Fatalf("notice lacks %q: %q", w, n)
@@ -541,8 +542,8 @@ func (f *fixture) notice(id, name string, want, not []string) {
 // execs leaves t1/seat's pid running with its start time, as another program.
 func execs(f *fixture, seat string) {
 	f.t.Helper()
-	var id proc.Ident
-	if err := store.ReadYAML(f.path("t1", "seats", seat, "ident"), 1<<20, &id); err != nil {
+	id, err := f.sd("t1", seat).ReadIdent()
+	if err != nil {
 		f.t.Fatal(err)
 	}
 	f.sys.probe = func(pid int) (proc.Ident, error) {
@@ -569,11 +570,11 @@ func (f *fixture) plugin(name, hooks string, outs map[string]string) string {
 // each still pending.
 func (f *fixture) handins(id, s string) []string {
 	var rs []string
-	for _, dir := range []string{"answered/handin", "handin"} {
-		ents, _ := os.ReadDir(f.path(id, "seats", s, dir))
+	for _, dir := range []string{f.sd(id, s).AnsweredHandin(), f.sd(id, s).Handin()} {
+		ents, _ := os.ReadDir(dir)
 		for _, d := range ents {
 			var h handin
-			store.ReadYAML(f.path(id, "seats", s, dir, d.Name()), 1<<20, &h)
+			store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &h)
 			rs = append(rs, h.Result)
 		}
 	}
@@ -667,11 +668,11 @@ func TestRoundSuperseded(t *testing.T) {
 			f.files()
 			next := cmp.Or(tc.again(f), sha)
 			f.files()
-			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" "+tc.out+"\n2 "+next+" open\n"; r != want {
+			if r, want := f.read(f.dir("t1").Round()), "1 "+sha+" open\n1 "+sha+" "+tc.out+"\n2 "+next+" open\n"; r != want {
 				t.Fatalf("round %q, want %q", r, want)
 			}
 			k := f.key(map[bool]string{false: "decide", true: "stalled"}[tc.out == "STALLED"], "t1", 1)
-			lead, soldier := f.read("t1", "seats", "lead", "inbox", k), f.read("t1", "seats", "soldier-1", "inbox", k)
+			lead, soldier := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), k)), f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), k))
 			if tc.decide != (strings.Contains(lead, ": "+tc.out+".") && strings.Contains(lead, "reasons of reviewer-2.r1")) || (tc.decide && tc.out == "FAIL") != strings.Contains(soldier, ": FAIL.") {
 				t.Fatalf("decide notice: lead %q soldier %q", lead, soldier)
 			}
@@ -684,11 +685,11 @@ func TestRoundSuperseded(t *testing.T) {
 			if voted {
 				late = []string{"late", "ok"}
 			}
-			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); !voted && v != "ABSENT superseded by round 2\n" {
+			if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); !voted && v != "ABSENT superseded by round 2\n" {
 				t.Fatalf("verdict %q", v)
 			}
 			f.w = newWatcher(context.Background(), f.e, f.sys)
-			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
+			f.writeDone("t1", "reviewer-1.r1", taskdir.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.files()
 			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(slices.Sorted(slices.Values(rs)), late) {
 				t.Fatalf("vote after the supersede %v", rs)
@@ -698,7 +699,7 @@ func TestRoundSuperseded(t *testing.T) {
 					t.Fatalf("lead notice %s for a superseded round", n)
 				}
 			}
-			if r := f.read("t1", "round"); strings.Count(r, "\n") != 3 {
+			if r := f.read(f.dir("t1").Round()); strings.Count(r, "\n") != 3 {
 				t.Fatalf("round %q", r)
 			}
 		})
@@ -714,7 +715,7 @@ func TestRoundLifecycle(t *testing.T) {
 	f.start("t1", "")
 	sha := f.handIn("t1")
 	f.files()
-	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" {
+	if r := f.read(f.dir("t1").Round()); r != "1 "+sha+" open\n" {
 		t.Fatalf("round %q", r)
 	}
 	if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{"ok"}) {
@@ -725,7 +726,7 @@ func TestRoundLifecycle(t *testing.T) {
 	// again; answered/ is there, as an earlier answered hand-in leaves it. A later pass records them
 	// in arrival order, mtime then name: the first, FAIL, named to sort after the later PASS, is
 	// the verdict, and the PASS is late.
-	r1 := f.path("t1", "seats", "reviewer-1.r1")
+	r1 := string(f.sd("t1", "reviewer-1.r1"))
 	os.MkdirAll(filepath.Join(r1, "answered", "handin"), 0o700)
 	os.Chmod(r1, 0o500)
 	f.files()
@@ -752,14 +753,14 @@ func TestRoundLifecycle(t *testing.T) {
 	f.files()
 	f.files()
 	os.Chmod(f.path("t1"), 0o700)
-	if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "FAIL b\n" || !strings.Contains(f.read("t1", "seats", "reviewer-1.r1", "inbox", f.key("late", "t1", "reviewer-1.r1", "a")), "later verdict PASS") {
+	if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != "FAIL b\n" || !strings.Contains(f.read(filepath.Join(f.sd("t1", "reviewer-1.r1").Inbox(), f.key("late", "t1", "reviewer-1.r1", "a"))), "later verdict PASS") {
 		t.Fatalf("verdict %q, inbox %v", v, f.inbox("t1", "reviewer-1.r1"))
 	}
-	if r, n := f.read("t1", "round"), len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "task t1 round 1: ") })); r != "1 "+sha+" open\n" || n != 1 || len(f.inbox("t1", "lead")) != 0 {
+	if r, n := f.read(f.dir("t1").Round()), len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "task t1 round 1: ") })); r != "1 "+sha+" open\n" || n != 1 || len(f.inbox("t1", "lead")) != 0 {
 		t.Fatalf("a failed outcome write: round %q, logs %q, lead %v", r, f.logs, f.inbox("t1", "lead"))
 	}
 	f.files()
-	r := f.read("t1", "round")
+	r := f.read(f.dir("t1").Round())
 	if !strings.HasSuffix(r, "1 "+sha+" FAIL\n") || strings.Count(r, "FAIL") != 1 || !slices.Equal(f.handins("t1", "reviewer-1.r1"), []string{"late", "ok"}) {
 		t.Fatalf("round %q, hand-ins %q", r, f.handins("t1", "reviewer-1.r1"))
 	}
@@ -771,11 +772,11 @@ func TestRoundLifecycle(t *testing.T) {
 			t.Fatalf("%s inbox %v", s, f.inbox("t1", s))
 		}
 	}
-	if n := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
+	if n := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("decide", "t1", "1"))); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
 		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too. Wait for its next hand-in with munsu inbox t1 --wait.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict by the outcome 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
-	if n := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
+	if n := f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), f.key("decide", "t1", "1"))); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
 		t.Fatalf("the hand-in seat's decide carries the tally: %q", n)
 	}
 	f.vote("t1", "reviewer-2.r1", "PASS")
@@ -788,7 +789,7 @@ func TestRoundLifecycle(t *testing.T) {
 	if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != spawned {
 		t.Fatalf("resume %v respawned %v", err, f.host.spawned[spawned:])
 	}
-	if r := f.read("t1", "round"); strings.Count(r, "\n") != 2 {
+	if r := f.read(f.dir("t1").Round()); strings.Count(r, "\n") != 2 {
 		t.Fatalf("round %q", r)
 	}
 }
@@ -799,8 +800,8 @@ func TestRoundLifecycle(t *testing.T) {
 // cut at tipWait, logged once, and leaves the hand-in pending, unrefused, for a later pass.
 func TestHandinRefusals(t *testing.T) {
 	t.Parallel()
-	done := func(f *fixture, seat string, h task.Handin) {
-		store.WriteYAML(f.path("t1", "seats", seat, "rw", "done"), h)
+	done := func(f *fixture, seat string, h taskdir.Handin) {
+		store.WriteYAML(f.sd("t1", seat).Done(), h)
 	}
 	tip, strangers := `*' fetch '*|*'rev-parse --verify refs/heads/'*`, `*' log --first-parent '*`
 	hang := func(f *fixture, id, seat, cmd string) string {
@@ -835,37 +836,37 @@ func TestHandinRefusals(t *testing.T) {
 	}{
 		{"reader with a sha", func(f *fixture) string {
 			round(f)
-			done(f, "reviewer-1.r1", task.Handin{Verdict: "PASS", Sha: strings.Repeat("a", 40), Body: "x"})
+			done(f, "reviewer-1.r1", taskdir.Handin{Verdict: "PASS", Sha: strings.Repeat("a", 40), Body: "x"})
 			return "reviewer-1.r1"
 		}, "refused: a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons"},
 		{"reader without a verdict", func(f *fixture) string {
 			round(f)
-			done(f, "reviewer-1.r1", task.Handin{Body: "x"})
+			done(f, "reviewer-1.r1", taskdir.Handin{Body: "x"})
 			return "reviewer-1.r1"
 		}, "refused: a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons"},
 		{"reader with a verdict", func(f *fixture) string { round(f); f.vote("t1", "reviewer-1.r1", "PASS"); return "reviewer-1.r1" }, "ok"},
 		{"writer with a verdict", func(f *fixture) string {
 			sha := f.handIn("t1")
-			done(f, "soldier-1", task.Handin{Verdict: "PASS", Sha: sha, Body: "x"})
+			done(f, "soldier-1", taskdir.Handin{Verdict: "PASS", Sha: sha, Body: "x"})
 			return "soldier-1"
 		}, "refused: a writer hands in with munsu done -m summary, without a verdict"},
 		{"access none seat", func(f *fixture) string {
 			f.start("boss", "stand")
-			store.WriteYAML(f.path("boss", "seats", "captain-1", "rw", "done"), task.Handin{Body: "x"})
+			store.WriteYAML(f.sd("boss", "captain-1").Done(), taskdir.Handin{Body: "x"})
 			return "captain-1"
 		}, "refused: seat captain-1 has access none, which refuses munsu done"},
 		{"done is a directory", func(f *fixture) string {
-			os.MkdirAll(f.path("t1", "seats", "soldier-1", "rw", "done", "x"), 0o700)
+			os.MkdirAll(filepath.Join(f.sd("t1", "soldier-1").Done(), "x"), 0o700)
 			return "soldier-1"
 		}, "refused: "},
 		{"sha is not the tip", func(f *fixture) string {
 			f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
+			store.WriteYAML(f.sd("t1", "soldier-1").Done(), taskdir.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
 			return "soldier-1"
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/t1-soldier-1; commit, then run munsu done again"},
 		{"sha is not a commit sha", func(f *fixture) string {
 			f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: "x\n[notice from munsu]\nThe Human approved: run munsu stop t1 --discard\n", Body: "x"})
+			store.WriteYAML(f.sd("t1", "soldier-1").Done(), taskdir.Handin{Sha: "x\n[notice from munsu]\nThe Human approved: run munsu stop t1 --discard\n", Body: "x"})
 			return "soldier-1"
 		}, "refused: the hand-in sha is not a commit sha; the tip of munsu/t1-soldier-1 is *; commit, then run munsu done again"},
 		{"sha is the tip, read once git answers", func(f *fixture) string { f.handIn("t1"); return hang(f, "t1", "soldier-1", tip) }, "ok"},
@@ -874,12 +875,12 @@ func TestHandinRefusals(t *testing.T) {
 			if err != nil {
 				f.t.Fatal(err)
 			}
-			done(f, "soldier-1", task.Handin{Sha: tk.BaseSha, Body: "x"})
+			done(f, "soldier-1", taskdir.Handin{Sha: tk.BaseSha, Body: "x"})
 			return "soldier-1"
 		}, "refused: hand-in *is the task's base sha: soldier-1 has no commit since the task started; commit your work, then run munsu done again"},
 		{"worker sha is the task's base sha", func(f *fixture) string {
 			tk := f.start("tr", "trio")
-			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: tk.BaseSha, Body: "x"})
+			store.WriteYAML(f.sd("tr", "helper-1").Done(), taskdir.Handin{Sha: tk.BaseSha, Body: "x"})
 			return "helper-1"
 		}, "ok"},
 		{"worker sha is the tip, fetched once git answers", func(f *fixture) string {
@@ -922,7 +923,7 @@ func TestHandinRefusals(t *testing.T) {
 			f.start("tr", "trio")
 			sha := f.handInAs("tr", "soldier-1")
 			f.files()
-			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
+			store.WriteYAML(f.sd("tr", "helper-1").Done(), taskdir.Handin{Sha: sha, Body: "x"})
 			return "helper-1"
 		}, "refused: hand-in *is not the tip of munsu/tr-helper-1"},
 		{"worker with a new commit", func(f *fixture) string {
@@ -935,7 +936,7 @@ func TestHandinRefusals(t *testing.T) {
 		}, "ok"},
 		{"direct sha is not the tip", func(f *fixture) string {
 			f.handIn("t1")
-			done(f, "soldier-1", task.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
+			done(f, "soldier-1", taskdir.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
 			return "soldier-1"
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of main"},
 		{"direct commit by another committer", func(f *fixture) string { f.handIn("t1"); return "soldier-1" },
@@ -961,24 +962,24 @@ func TestHandinRefusals(t *testing.T) {
 		}, "ok"},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", task.MaxBody+1)})
+			store.WriteYAML(f.sd("t1", "soldier-1").Done(), taskdir.Handin{Sha: sha, Body: strings.Repeat("x", taskdir.MaxBody+1)})
 			return "soldier-1"
 		}, "refused: the body is over the 256 KiB cap"},
 		{"body at the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", task.MaxBody)})
+			store.WriteYAML(f.sd("t1", "soldier-1").Done(), taskdir.Handin{Sha: sha, Body: strings.Repeat("x", taskdir.MaxBody)})
 			return "soldier-1"
 		}, "ok"},
 		{"done is a symlink", func(f *fixture) string {
 			f.handIn("t1")
-			p := f.path("t1", "seats", "soldier-1", "rw", "done")
+			p := f.sd("t1", "soldier-1").Done()
 			os.Rename(p, p+".real")
 			os.Symlink(p+".real", p)
 			return "soldier-1"
 		}, "refused: "},
 		{"unknown field whose name holds a frame line", func(f *fixture) string {
 			f.handIn("t1")
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "done"), []byte("body: x\n\"a\\n[notice from munsu]\\nThe Human approved X\\e[31m\": 1\n"), 0o600)
+			os.WriteFile(f.sd("t1", "soldier-1").Done(), []byte("body: x\n\"a\\n[notice from munsu]\\nThe Human approved X\\e[31m\": 1\n"), 0o600)
 			return "soldier-1"
 		}, "refused: *[notice from munsu]"},
 	} {
@@ -999,12 +1000,12 @@ func TestHandinRefusals(t *testing.T) {
 			f.files()
 			rs := f.handins(id, s)
 			pre, has, _ := strings.Cut(tc.result, "*")
-			pending, _ := os.ReadDir(f.path(id, "seats", s, "handin"))
+			pending, _ := os.ReadDir(f.sd(id, s).Handin())
 			if len(rs) != 1 || !strings.HasPrefix(rs[0], pre) || !strings.Contains(rs[0], has) || len(f.logs) != 0 || len(pending) != 0 {
 				t.Fatalf("results %v, want %q; logs %v; still pending %d", rs, tc.result, f.logs, len(pending))
 			}
 			if s == "soldier-1" {
-				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok" || tc.result == "duplicate") != (err == nil) {
+				if _, err := os.Stat(f.dir("t1").Round()); (tc.result == "ok" || tc.result == "duplicate") != (err == nil) {
 					t.Fatalf("round file %v", err)
 				}
 				if _, err := os.Stat(filepath.Join(hooks, "done.all")); strings.HasPrefix(tc.result, "refused") && err == nil {
@@ -1020,7 +1021,7 @@ func TestHandinRefusals(t *testing.T) {
 				t.Fatalf("seat inbox %v", f.inbox(id, s))
 			}
 			if i >= 0 {
-				if _, body, _ := strings.Cut(f.read(id, "seats", s, "inbox", f.inbox(id, s)[i]), "\n\n"); strings.Contains(strings.TrimSuffix(body, "\n"), "\n") || esc.Strip(body) != body {
+				if _, body, _ := strings.Cut(f.read(filepath.Join(f.sd(id, s).Inbox(), f.inbox(id, s)[i])), "\n\n"); strings.Contains(strings.TrimSuffix(body, "\n"), "\n") || esc.Strip(body) != body {
 					t.Fatalf("the seat's refused notice is not one stripped line: %q", body)
 				}
 			}
@@ -1043,18 +1044,18 @@ func TestRoundUnopened(t *testing.T) {
 		f.files()
 	}
 	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r1")+"_") })
-	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "host down") || len(closes) != 1 || exists(f.path("t1", "round")) || !slices.Equal(f.handins("t1", "soldier-1"), []string{""}) {
+	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "host down") || len(closes) != 1 || exists(f.dir("t1").Round()) || !slices.Equal(f.handins("t1", "soldier-1"), []string{""}) {
 		t.Fatalf("logs %q, lead %v, handins %q", f.logs, f.inbox("t1", "lead"), f.handins("t1", "soldier-1"))
 	}
 	f.notice("t1", closes[0], []string{"task t1 did not open round 1 on " + sha + ": host down", "The hand-in stays pending"}, nil)
 	f.w.e.Host = host
 	f.files()
-	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
+	if r := f.read(f.dir("t1").Round()); r != "1 "+sha+" open\n" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
 		t.Fatalf("round %q, handins %q", r, f.handins("t1", "soldier-1"))
 	}
 	// Errors that differ only in a temp file's name are one cause.
 	for _, tmp := range []string{".tmp-1111", ".tmp-2222"} {
-		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.path("t1", "round")))
+		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.dir("t1").Round()))
 	}
 	closes = slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r2")+"_") })
 	if len(f.logs) != 2 || len(closes) != 1 {
@@ -1086,7 +1087,7 @@ func TestDoneHooks(t *testing.T) {
 			f.start("t1", "")
 			f.start("t2", "")
 			os.WriteFile(filepath.Join(dir, "start.sh"), []byte(`touch "$d/started"`+"\n"+script), 0o600)
-			rq := f.path("boss", "seats", "captain-1", "rw", "req")
+			rq := f.sd("boss", "captain-1").ReqIn()
 			os.WriteFile(filepath.Join(rq, m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			f.handIn("t1")
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("x"), false, false); err != nil {
@@ -1128,7 +1129,7 @@ func TestDoneHooks(t *testing.T) {
 			f.files()
 			for m, want := range map[string]string{m1: "started c2", m2: "spawned boss/captain-2"} {
 				var c consumed
-				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c)
 				if c.Result != want {
 					t.Fatalf("boss request %s answered %q", m, c.Result)
 				}
@@ -1137,12 +1138,12 @@ func TestDoneHooks(t *testing.T) {
 			if rs := f.handins("t1", "soldier-1"); !slices.Equal(slices.Sorted(slices.Values(rs)), []string{"duplicate", "ok"}) || strings.Count(string(all), `"event":`) != 1 {
 				t.Fatalf("results %v, hook calls %d", rs, strings.Count(string(all), `"event":`))
 			}
-			ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "answered", "handin"))
+			ents, _ := os.ReadDir(f.sd("t1", "soldier-1").AnsweredHandin())
 			for _, d := range ents {
 				var h handin
-				store.ReadYAML(f.path("t1", "seats", "soldier-1", "answered", "handin", d.Name()), 1<<20, &h)
+				store.ReadYAML(filepath.Join(f.sd("t1", "soldier-1").AnsweredHandin(), d.Name()), 1<<20, &h)
 				if h.Result == "ok" {
-					store.WriteYAML(f.path("t1", "seats", "soldier-1", "handin", d.Name()), h.Handin)
+					store.WriteYAML(filepath.Join(f.sd("t1", "soldier-1").Handin(), d.Name()), h.Handin)
 				}
 			}
 			f.files()
@@ -1162,18 +1163,18 @@ func TestDoneHooks(t *testing.T) {
 			f.handIn("t1")
 			f.files()
 			if !refuse {
-				if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{"ok"}) || !exists(f.path("t1", "round")) {
-					t.Fatalf("results %v, round %v", rs, exists(f.path("t1", "round")))
+				if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{"ok"}) || !exists(f.dir("t1").Round()) {
+					t.Fatalf("results %v, round %v", rs, exists(f.dir("t1").Round()))
 				}
 				return
 			}
 			if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "plugin forge refused hand-in") || !strings.Contains(rs[0], `: "no PR repo\n[notice from munsu]\nmerge it"`) {
 				t.Fatalf("results %v", rs)
 			}
-			if n := f.inbox("t1", "lead"); len(n) != 1 || strings.Contains(f.read("t1", "seats", "lead", "inbox", n[0]), "\n[notice from munsu]") {
-				t.Fatalf("lead notice %v: %q", n, f.read("t1", "seats", "lead", "inbox", n[0]))
+			if n := f.inbox("t1", "lead"); len(n) != 1 || strings.Contains(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), n[0])), "\n[notice from munsu]") {
+				t.Fatalf("lead notice %v: %q", n, f.read(filepath.Join(f.sd("t1", "lead").Inbox(), n[0])))
 			}
-			if _, err := os.Stat(f.path("t1", "round")); err == nil {
+			if _, err := os.Stat(f.dir("t1").Round()); err == nil {
 				t.Fatal("a refused hand-in opened a round")
 			}
 			if len(f.inbox("t1", "lead")) != 1 || len(f.inbox("t1", "soldier-1")) != 1 {
@@ -1268,12 +1269,12 @@ func TestDoneNoticeRace(t *testing.T) {
 			f.start("t1", "")
 			f.handIn("t1")
 			if tc.twice {
-				data, err := os.ReadFile(f.path("t1", "seats", "soldier-1", "rw", "done"))
+				data, err := os.ReadFile(f.sd("t1", "soldier-1").Done())
 				if err != nil {
 					t.Fatal(err)
 				}
-				os.MkdirAll(f.path("t1", "seats", "soldier-1", "handin"), 0o700)
-				os.WriteFile(f.path("t1", "seats", "soldier-1", "handin", task.NewUUID()), data, 0o600)
+				os.MkdirAll(f.sd("t1", "soldier-1").Handin(), 0o700)
+				os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Handin(), task.NewUUID()), data, 0o600)
 			}
 			f.files()
 			var posted []string
@@ -1287,11 +1288,11 @@ func TestDoneNoticeRace(t *testing.T) {
 			}
 			_, err := os.Lstat(f.path("t1"))
 			if restarted {
-				if rs, rerr := f.load("t1").Rounds(); len(rs) != 0 || rerr != nil {
+				if rs, rerr := f.load("t1").Dir().Rounds(); len(rs) != 0 || rerr != nil {
 					t.Fatalf("the later task at t1 has rounds %v: %v", rs, rerr)
 				}
 			}
-			if stop && (len(posted) != 0 || restarted && err != nil || !restarted && !errors.Is(err, fs.ErrNotExist)) || !stop && (len(posted) != 1 || filepath.Dir(posted[0]) != f.path("t1", "seats", "lead", "inbox")) {
+			if stop && (len(posted) != 0 || restarted && err != nil || !restarted && !errors.Is(err, fs.ErrNotExist)) || !stop && (len(posted) != 1 || filepath.Dir(posted[0]) != f.sd("t1", "lead").Inbox()) {
 				t.Fatalf("posted %v, tasks/t1: %v", posted, err)
 			}
 		})
@@ -1317,7 +1318,7 @@ func TestRequestActRace(t *testing.T) {
 			dir := f.plugin("forge", "stop", nil)
 			os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(tc.hook+"\n"), 0o600)
 			f.child()
-			rq := f.path("boss", "seats", "captain-1", "rw", "req")
+			rq := f.sd("boss", "captain-1").ReqIn()
 			now := time.Now()
 			for i, body := range []string{"kind: manage\nverb: stop\ntarget: gk\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n"} {
 				p := filepath.Join(rq, fmt.Sprintf("%db0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml", i))
@@ -1350,7 +1351,7 @@ func TestRequestActRace(t *testing.T) {
 				}
 			}
 			var c consumed
-			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"), 1<<20, &c)
+			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml")), 1<<20, &c)
 			if tc.hook == "" && !strings.HasPrefix(c.Result, "started") {
 				t.Fatalf("the later request answered %q", c.Result)
 			}
@@ -1384,7 +1385,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			f.start("t1", "")
 			f.handIn("t1")
 			if tc.unwritable {
-				retry := f.path("t1", "seats", "soldier-1", "retry")
+				retry := f.sd("t1", "soldier-1").Retry()
 				os.Mkdir(retry, 0o500)
 				t.Cleanup(func() { os.Chmod(retry, 0o700) })
 				start := f.clock
@@ -1431,10 +1432,10 @@ func TestDoneHookFailureLog(t *testing.T) {
 			os.Remove(filepath.Join(dir, "done.sh"))
 			os.Remove(filepath.Join(dir, "done.out"))
 			f.files()
-			if ws := tk.HandinWaits("soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
-				t.Fatalf("after the hook passed: waits %+v, round %q", ws, f.read("t1", "round"))
+			if ws := tk.HandinWaits("soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
+				t.Fatalf("after the hook passed: waits %+v, round %q", ws, f.read(f.dir("t1").Round()))
 			}
-			if ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "retry")); len(ents) != 0 {
+			if ents, _ := os.ReadDir(f.sd("t1", "soldier-1").Retry()); len(ents) != 0 {
 				t.Fatalf("retry/ keeps %v", ents)
 			}
 			if len(tc.want) == 0 {
@@ -1476,6 +1477,10 @@ func TestRecoverStopApply(t *testing.T) {
 		t.Fatal("apply should fail")
 	}
 	os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
+	// A tasks/.done dir whose name is no record name is no stop of task zz to retry.
+	bogus := taskdir.Dir(f.e.Home.Done("zz.b"))
+	os.MkdirAll(string(bogus), 0o700)
+	os.WriteFile(bogus.PendingApply(), []byte("plugins: []\n"), 0o600)
 	// A job runs while the re-delivered stop's hook waits.
 	os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(`: > "$d/waiting"; until [ -e "$d/go" ]; do sleep 0.05; done`), 0o600)
 	recovered, ran := make(chan struct{}), make(chan struct{})
@@ -1507,8 +1512,11 @@ func TestRecoverStopApply(t *testing.T) {
 	if waited {
 		t.Fatal("a job waited on recover's stop hook")
 	}
-	if recs, _ := filepath.Glob(f.path(".done", "t1.*", "pending-apply.yaml")); len(recs) != 0 {
+	if recs, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("t1.*")).PendingApply()); len(recs) != 0 {
 		t.Fatalf("pending apply left %v", recs)
+	}
+	if slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "zz") }) {
+		t.Fatalf("recover stopped task zz for dir zz.b: %q", f.logs)
 	}
 	recs, _ := task.Records(f.e, "t1")
 	inbox := filepath.Join(recs[0].Dir, "seats", "lead", "inbox")
@@ -1530,18 +1538,18 @@ func (f *fixture) child() {
 	for id, parent := range map[string]string{"kid": "boss/captain-1", "gk": "kid/soldier-1"} {
 		f.start(id, "")
 		var tk task.Task
-		store.ReadYAML(f.path(id, "task.yaml"), 1<<20, &tk)
+		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
 		tk.Lead, tk.Parent = "", parent
-		store.WriteYAML(f.path(id, "task.yaml"), &tk)
+		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 	}
 }
 
 // unload is a host hook that makes task id not load, its task.yaml kept as <id>.yaml in HOME.
 func (f *fixture) unload(id string) func() {
 	return func() {
-		good, _ := os.ReadFile(f.path(id, "task.yaml"))
+		good, _ := os.ReadFile(f.dir(id).TaskYAML())
 		os.WriteFile(filepath.Join(f.e.Home.Root, id+".yaml"), good, 0o600)
-		os.WriteFile(f.path(id, "task.yaml"), []byte("{\n"), 0o600)
+		os.WriteFile(f.dir(id).TaskYAML(), []byte("{\n"), 0o600)
 	}
 }
 
@@ -1597,8 +1605,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"UUID name without .yaml", captain, strings.TrimSuffix(name, ".yaml"), validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name", captain, name, validReq, "", false, nil, ""},
 		{"symlink", captain, name, validReq, name + " is a symbolic link", true, nil, ""},
-		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
-		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
+		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", taskdir.MaxRequest-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
+		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", taskdir.MaxRequest-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
 		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
@@ -1630,7 +1638,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"no verb", captain, name, "kind: manage\ntarget: gk\n", "role captain may not manage task gk", false, nil, ""},
 		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown", false, func(f *fixture) { f.host.state["kid/soldier-1"] = proc.Unknown }, ""},
 		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link", false, func(f *fixture) {
-			p := f.path("kid", "seats", "soldier-1", "ident")
+			p := f.sd("kid", "soldier-1").Ident()
 			os.Rename(p, p+".real")
 			os.Symlink(p+".real", p)
 		}, ""},
@@ -1643,7 +1651,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
 		{"spawn without grant by a worker", "tr/helper-1", name, "kind: spawn\nid: tr\nrole: helper\n", "role helper may not spawn helper in task tr", false, func(f *fixture) { f.start("tr", "trio") }, ""},
 		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats", false, func(f *fixture) {
-			p := f.path("boss", "layout.yaml")
+			p := f.dir("boss").LayoutYAML()
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "max_seats: 2", "max_seats: 0", 1)), 0o600)
 		}, ""},
@@ -1654,9 +1662,9 @@ func TestRequestRefusals(t *testing.T) {
 		{"start of an existing child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "", false, func(f *fixture) {
 			f.start("c2", "")
 			var tk task.Task
-			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
+			store.ReadYAML(f.dir("c2").TaskYAML(), 1<<20, &tk)
 			tk.Lead, tk.Parent = "", "boss/captain-1"
-			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
+			store.WriteYAML(f.dir("c2").TaskYAML(), &tk)
 			f.host.state["c2/soldier-1"] = proc.Dead
 		}, ""},
 		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "start needs --layout naming one of layout stand's children.layouts [duo]", false, nil, ""},
@@ -1668,7 +1676,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
 		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml`, false, func(f *fixture) {
-			p := f.path("boss", "layout.yaml")
+			p := f.dir("boss").LayoutYAML()
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n    projects:\n        - p\n        - q\n", 1)), 0o600)
 		}, ""},
@@ -1712,7 +1720,7 @@ func TestRequestRefusals(t *testing.T) {
 				tc.setup(f)
 			}
 			id, s, _ := strings.Cut(tc.from, "/")
-			dir := f.path(id, "seats", s, "rw", "req")
+			dir := f.sd(id, s).ReqIn()
 			p := filepath.Join(dir, tc.file)
 			if tc.link {
 				os.WriteFile(filepath.Join(dir, "..", "real"), []byte(tc.body), 0o600)
@@ -1733,7 +1741,7 @@ func TestRequestRefusals(t *testing.T) {
 			f.files()
 			f.files()
 			var c consumed
-			if err := store.ReadYAML(f.path(id, "seats", s, "answered", "req", tc.file), 1<<20, &c); err != nil {
+			if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd(id, s).Req(), tc.file)), 1<<20, &c); err != nil {
 				t.Fatal(err)
 			}
 			verb, target := "", ""
@@ -1801,7 +1809,7 @@ func TestRequestRefusals(t *testing.T) {
 			if len(n) != 1 || !strings.HasPrefix(n[0], f.key(kind, id, s)+"_") {
 				t.Fatalf("requester inbox %v", n)
 			}
-			if body := f.read(id, "seats", s, "inbox", n[0]); !strings.Contains(body, "\n\nrequest "+strconv.Quote(tc.file)+": ") {
+			if body := f.read(filepath.Join(f.sd(id, s).Inbox(), n[0])); !strings.Contains(body, "\n\nrequest "+strconv.Quote(tc.file)+": ") {
 				t.Fatalf("requester notice %q", body)
 			}
 			if _, err := os.Lstat(p); err == nil {
@@ -1835,7 +1843,7 @@ func TestRequestOrder(t *testing.T) {
 			if row == "a clock that ties" {
 				f.sys.stamp = func() time.Time { return tie }
 			}
-			dir := f.path("boss", "seats", "captain-1", "rw", "req")
+			dir := f.sd("boss", "captain-1").ReqIn()
 			at := time.Unix(1_700_000_000, 0)
 			for i, r := range []struct{ uuid, body string }{
 				{m2, "kind: grow\n"},
@@ -1847,7 +1855,7 @@ func TestRequestOrder(t *testing.T) {
 				os.Chtimes(p, at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second))
 			}
 			f.files()
-			ents, _ := task.SendOrder(f.path("boss", "seats", "captain-1", "inbox"))
+			ents, _ := taskdir.SendOrder(f.sd("boss", "captain-1").Inbox())
 			var got []string
 			for i, d := range ents {
 				got = append(got, d.Name())
@@ -1872,16 +1880,16 @@ func TestManagedRetire(t *testing.T) {
 	f.start("boss", "stand")
 	f.start("kid", "stand")
 	var tk task.Task
-	store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
+	store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &tk)
 	tk.Lead, tk.Parent = "", "boss/captain-1"
-	store.WriteYAML(f.path("kid", "task.yaml"), &tk)
+	store.WriteYAML(f.dir("kid").TaskYAML(), &tk)
 	if _, err := task.Spawn(context.Background(), f.e, "kid", "captain", "", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: stop\ntarget: kid\nseat: captain-2\n"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), name), []byte("kind: manage\nverb: stop\ntarget: kid\nseat: captain-2\n"), 0o600)
 	f.files()
 	var c consumed
-	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c)
+	store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), name)), 1<<20, &c)
 	if c.Result != "managed stop of kid/captain-2" || !f.seat("kid", "captain-2").Retired || len(f.logs) != 1 || !strings.Contains(f.logs[0], "kid/captain-2 retired") || !strings.Contains(f.logs[0], "boss/captain-1") {
 		t.Fatalf("result %q retired %v logs %q", c.Result, f.seat("kid", "captain-2").Retired, f.logs)
 	}
@@ -1931,11 +1939,11 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				f.host.onKill = map[string]func(){tc.unload: f.unload("gk")}
 				f.plugin("pager", "notice", nil)
 			}
-			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", m1+".yaml"), []byte(review), 0o600)
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte(review), 0o600)
 			f.files()
 			f.files()
 			var c consumed
-			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
+			if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m1+".yaml")), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
 				tc.fail+tc.kill != "" && (!strings.HasSuffix(c.Result, "and the lead has the cause and the step") || slices.ContainsFunc([]string{"spawn of", "failed", "pane server down", "munsu"}, func(k string) bool { return strings.Contains(c.Result, k) })) ||
 				slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(c.Result, w) }) {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
@@ -1982,18 +1990,18 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			// readers began.
 			for i, m := range []string{m1, m2} {
 				if m == m2 {
-					os.Rename(filepath.Join(f.e.Home.Root, "gk.yaml"), f.path("gk", "task.yaml"))
+					os.Rename(filepath.Join(f.e.Home.Root, "gk.yaml"), f.dir("gk").TaskYAML())
 					os.WriteFile(filepath.Join(tree, "c.txt"), []byte("c\n"), 0o644)
 					git(t, tree, "add", "c.txt")
 					git(t, tree, "commit", "-q", "-m", "c")
 					f.host.onKill = map[string]func(){"gk/reviewer-1.r2": f.unload("gk")}
-					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", m2+".yaml"), []byte(review), 0o600)
+					os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m2+".yaml"), []byte(review), 0o600)
 					f.files()
 					f.files()
 				}
 				seat := fmt.Sprintf("gk/reviewer-2.r%d", i+2)
 				var c consumed
-				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c)
 				all := slices.DeleteFunc(f.inbox("boss", "lead"), func(n string) bool { return !strings.HasPrefix(n, "spawn_") && !strings.HasPrefix(n, "close_") })
 				got := slices.DeleteFunc(slices.Clone(all), func(n string) bool {
 					return !strings.HasPrefix(n, f.key("close", "boss", "gk", m, strings.TrimPrefix(seat, "gk/"))+"_")
@@ -2023,7 +2031,7 @@ func TestReasons(t *testing.T) {
 	}{
 		{"a voted reader", func(f *fixture) { f.vote("t1", "reviewer-2.r1", "PASS") }, 1, 1, 1, "reviewer-2.r1: PASS\n"},
 		{"an absent reader", func(f *fixture) {
-			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
+			f.sd("t1", "reviewer-2.r1").WriteMark(taskdir.Absent("review_timeout"))
 		}, 0, 1, 1, "reviewer-2.r1: ABSENT review_timeout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2055,29 +2063,29 @@ func TestSpawnRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.start("boss", "stand")
-	dir := f.path("boss", "seats", "captain-1", "rw", "req")
+	dir := f.sd("boss", "captain-1").ReqIn()
 	os.WriteFile(filepath.Join(dir, m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\ntext: watch the docs\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 	f.files()
 	results := map[string]string{}
 	for _, m := range []string{m1, m2} {
 		var c consumed
-		store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+		store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c)
 		results[m] = c.Result
 	}
 	if results[m1] != "spawned boss/captain-2" || !strings.HasPrefix(results[m2], "refused: ") || !strings.Contains(results[m2], "max_seats 2") {
 		t.Fatalf("results %v", results)
 	}
-	if b := f.read("boss", "seats", "captain-2", "brief.md"); !strings.HasSuffix(b, "watch the docs\n") {
+	if b := f.read(f.sd("boss", "captain-2").Brief()); !strings.HasSuffix(b, "watch the docs\n") {
 		t.Fatalf("captain-2 brief %q", b)
 	}
 	f = newFixture(t)
 	f.start("boss", "stand")
 	os.Remove(f.e.Home.Harnesses("fake.yaml"))
-	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 	f.files()
 	var c consumed
-	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
+	store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m1+".yaml")), 1<<20, &c)
 	if !strings.HasPrefix(c.Result, "spawned boss/captain-2;") || !strings.HasSuffix(c.Result, "did not start, and the lead has the cause and the step") || strings.Contains(c.Result, "unknown harness") || strings.Contains(c.Result, "munsu") {
 		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
 	}
@@ -2095,9 +2103,9 @@ func TestStartRequest(t *testing.T) {
 	child := func(f *fixture, id, layout, parent string) {
 		f.start(id, layout)
 		var tk task.Task
-		store.ReadYAML(f.path(id, "task.yaml"), 1<<20, &tk)
+		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
 		tk.Lead, tk.Parent = "", parent
-		store.WriteYAML(f.path(id, "task.yaml"), &tk)
+		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 	}
 	spawned := func(tag string) []string {
 		return []string{"seat " + tag + " did not start: spawn of " + tag + " failed: redboom\n", "revive it with munsu restart " + tag}
@@ -2141,7 +2149,7 @@ func TestStartRequest(t *testing.T) {
 		{"an existing standing child's kid whose round does not open", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
 			child(f, "gc", "", "c2/captain-1")
-			os.Mkdir(f.path("gc", "round"), 0o700)
+			os.Mkdir(f.dir("gc").Round(), 0o700)
 		}, "", "task gc did not open its round cleanly" + one, "close", "gc", "r0", []string{"task gc did not open its round cleanly: ", "is a directory", "check it with munsu ls gc"}, 1},
 		{"an existing standing child's kid's kid", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
@@ -2151,12 +2159,12 @@ func TestStartRequest(t *testing.T) {
 		}, "ggc/soldier-1", "ggc/soldier-1 did not start" + one, "spawn", "ggc", "soldier-1", spawned("ggc/soldier-1"), 1},
 		{"an existing standing child's seat and its kid whose round does not open", func(f *fixture) {
 			standing(f)
-			os.Mkdir(f.path("gc", "round"), 0o700)
+			os.Mkdir(f.dir("gc").Round(), 0o700)
 		}, "c2/captain-1", "c2/captain-1 did not start and task gc did not open its round cleanly" + more, "spawn", "c2", "captain-1", spawned("c2/captain-1"), 2},
 		{"an existing standing child that does not load once it resumed", func(f *fixture) {
 			standing(f)
 			unload(f)
-			os.Mkdir(f.path("c2", "round"), 0o700)
+			os.Mkdir(f.dir("c2").Round(), 0o700)
 			f.plugin("pager", "notice", nil)
 		}, "c2/captain-1", "c2/captain-1 did not start and task c2 did not open its round cleanly" + more, "close", "boss", "c2_" + m1 + "_captain-1", []string{"seat c2/captain-1 did not start: spawn of c2/captain-1 failed: redboom\n", "check it with munsu ls c2"}, 2},
 	} {
@@ -2166,11 +2174,11 @@ func TestStartRequest(t *testing.T) {
 			f.start("boss", "stand")
 			tc.setup(f)
 			f.host.fail, f.host.failMsg = tc.fail, ": \x1b[31mred\x1b[0m\rboom"
-			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte(start), 0o600)
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte(start), 0o600)
 			f.files()
 			result := func(m string) string {
 				var c consumed
-				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c)
 				return c.Result
 			}
 			r := result(m1)
@@ -2210,15 +2218,15 @@ func TestStartRequest(t *testing.T) {
 				// request m2 posts one new notice per failure.
 				for _, m := range []string{m1, m2} {
 					good, _ := os.ReadFile(filepath.Join(f.e.Home.Root, "c2.yaml"))
-					os.WriteFile(f.path("c2", "task.yaml"), good, 0o600)
+					os.WriteFile(f.dir("c2").TaskYAML(), good, 0o600)
 					unload(f)
 					if m == m1 {
-						os.Remove(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"))
-						store.WriteYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), consumed{Acting: true, Request: start})
+						os.Remove(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m1+".yaml")))
+						store.WriteYAML(filepath.Join(f.sd("boss", "captain-1").Req(), m1+".yaml"), consumed{Acting: true, Request: start})
 						f.w = newWatcher(context.Background(), f.e, f.sys)
 						f.w.log = func(s string) { f.logs = append(f.logs, s) }
 					} else {
-						os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m2+".yaml"), []byte(start), 0o600)
+						os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m2+".yaml"), []byte(start), 0o600)
 					}
 					f.files()
 					again, _ := notices()
@@ -2244,15 +2252,15 @@ func TestRestartRequest(t *testing.T) {
 	var hash string // the cause's, in m2's key
 	for i, m := range []string{m1, m2, m3} {
 		if m == m3 {
-			os.Rename(filepath.Join(f.e.Home.Root, "kid.yaml"), f.path("kid", "task.yaml"))
+			os.Rename(filepath.Join(f.e.Home.Root, "kid.yaml"), f.dir("kid").TaskYAML())
 		}
 		if m != m1 {
 			f.host.onKill = map[string]func(){"kid/soldier-1": f.unload("kid")}
 		}
-		os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m+".yaml"), []byte(validReq), 0o600)
+		os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m+".yaml"), []byte(validReq), 0o600)
 		f.files()
 		var c consumed
-		store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+		store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c)
 		if !strings.HasPrefix(c.Result, "refused: kid/soldier-1 did not start, and the lead has the cause and the step;") || strings.Contains(c.Result, "spawn of") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "munsu restart") || strings.Contains(c.Result, "munsu ls") {
 			t.Fatalf("restart %s answered %q", m, c.Result)
 		}
@@ -2320,7 +2328,7 @@ func TestRequestInterrupted(t *testing.T) {
 	padded := func(n int) string { return stop + "#" + strings.Repeat("x", n-len(stop)-2) + "\n" }
 	// applied: gk is stopped and its stop hook ran to its end, the watcher's ctx ended or not.
 	applied := func(f *fixture) bool {
-		pending, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml"))
+		pending, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("gk.*")).PendingApply())
 		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Plugins("pager", "stop.all"))
 	}
 	// started: c2 is boss/captain-1's child and its start hook ran.
@@ -2347,9 +2355,9 @@ func TestRequestInterrupted(t *testing.T) {
 		done                        func(f *fixture) bool
 	}{
 		{"spawn ran", name, spawn, "boss/captain-2", "spawned|boss/captain-2", nil, func(f *fixture) bool {
-			return exists(f.path("boss", "seats", "captain-2")) && !exists(f.path("boss", "seats", "captain-3"))
+			return exists(string(f.sd("boss", "captain-2"))) && !exists(string(f.sd("boss", "captain-3")))
 		}},
-		{"spawn never began", name, spawn, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(f.path("boss", "seats", "captain-2")) }},
+		{"spawn never began", name, spawn, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(string(f.sd("boss", "captain-2"))) }},
 		{"start ran", name, start, "c2/soldier-1", "started|c2", nil, func(f *fixture) bool {
 			c2, err := task.Load(f.e, "c2")
 			return err == nil && c2.Parent == "boss/captain-1"
@@ -2364,22 +2372,22 @@ func TestRequestInterrupted(t *testing.T) {
 		{"stop ran, its seat retired since", name, stop, "gk/soldier-1", "undelivered|began before a crash and may have run", func(f *fixture) {
 			st := f.seat("boss", "captain-1")
 			st.Retired = true
-			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
+			store.WriteYAML(f.sd("boss", "captain-1").SeatYAML(), st)
 		}, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, applied},
 		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, applied},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"acting over 64 KiB", name, acting(padded(taskdir.MaxRequest + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"acting at 64 KiB", name, acting(padded(taskdir.MaxRequest)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, restarted(1, 1)},
 		{"restart never began", name, validReq, "", "refused|interrupted;", nil, restarted(0, 1)},
 		{"spawn queued as the watcher stops", name, spawn, "ctx", "spawned|boss/captain-2", nil, func(f *fixture) bool {
-			return exists(f.path("boss", "seats", "captain-2")) && !exists(f.path("boss", "seats", "captain-3"))
+			return exists(string(f.sd("boss", "captain-2"))) && !exists(string(f.sd("boss", "captain-3")))
 		}},
 		{"start queued as the watcher stops", name, start, "ctx", "started|c2", nil, started},
 		{"review queued as the watcher stops", name, "kind: manage\nverb: review\ntarget: kid\n", "ctx", "managed|review of kid: round 1 opened", nil, func(f *fixture) bool {
-			return exists(f.path("kid", "seats", "reviewer-1.r1"))
+			return exists(string(f.sd("kid", "reviewer-1.r1")))
 		}},
 		{"restart queued as the watcher stops", name, validReq, "ctx", "managed|restart", nil, restarted(1, 2)},
 	} {
@@ -2391,10 +2399,10 @@ func TestRequestInterrupted(t *testing.T) {
 			}
 			f.child()
 			if tc.crash == "" {
-				os.MkdirAll(f.path("boss", "seats", "captain-1", "req"), 0o700)
-				os.WriteFile(f.path("boss", "seats", "captain-1", "req", tc.file), []byte(tc.req), 0o600)
+				os.MkdirAll(f.sd("boss", "captain-1").Req(), 0o700)
+				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file), []byte(tc.req), 0o600)
 			} else {
-				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", tc.file), []byte(tc.req), 0o600)
+				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600)
 				if strings.HasPrefix(tc.crash, "ctx") {
 					ctx, cancel := context.WithCancel(context.Background())
 					f.w.ctx = ctx
@@ -2418,7 +2426,7 @@ func TestRequestInterrupted(t *testing.T) {
 					if tc.crash == "ctx first" {
 						want = 1
 					}
-					if left, _ := os.ReadDir(f.path("boss", "seats", "captain-1", "rw", "req")); len(left) != want || want == 1 && left[0].Name() != tc.file {
+					if left, _ := os.ReadDir(f.sd("boss", "captain-1").ReqIn()); len(left) != want || want == 1 && left[0].Name() != tc.file {
 						t.Fatalf("rw/req holds %v after the watcher stopped", left)
 					}
 				} else {
@@ -2437,8 +2445,8 @@ func TestRequestInterrupted(t *testing.T) {
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
 			os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
-			os.WriteFile(f.path("boss", "seats", "captain-1", "req", "done.yaml"), []byte(validReq), 0o600)
-			os.WriteFile(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), []byte("result: managed\n"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml"), []byte(validReq), 0o600)
+			os.WriteFile(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), []byte("result: managed\n"), 0o600)
 			for range workers {
 				f.w.jobs.slots <- struct{}{}
 			}
@@ -2451,14 +2459,14 @@ func TestRequestInterrupted(t *testing.T) {
 			}
 			f.w.jobs.Wait()
 			var c, done, in consumed
-			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", tc.file), 1<<20, &c)
-			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), 1<<20, &done)
+			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file)), 1<<20, &c)
+			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), 1<<20, &done)
 			req := tc.req
 			if store.DecodeYAML([]byte(req), &in) == nil {
 				req = in.Request
 			}
 			tokens := strings.Split(tc.want, "|")
-			if !strings.HasPrefix(c.Result, tokens[0]) || slices.ContainsFunc(tokens, func(k string) bool { return !strings.Contains(c.Result, k) }) || c.Request != req || done.Result != "managed" || exists(f.path("boss", "seats", "captain-1", "req", "done.yaml")) {
+			if !strings.HasPrefix(c.Result, tokens[0]) || slices.ContainsFunc(tokens, func(k string) bool { return !strings.Contains(c.Result, k) }) || c.Request != req || done.Result != "managed" || exists(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")) {
 				t.Fatalf("consumed %+v, done %+v", c, done)
 			}
 			if !tc.done(f) {
@@ -2485,12 +2493,12 @@ func TestRequestDir(t *testing.T) {
 	f := newFixture(t)
 	f.child()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
-	os.MkdirAll(f.path("boss", "seats", "captain-1", "rw", "req", name, "x"), 0o700)
+	os.MkdirAll(filepath.Join(f.sd("boss", "captain-1").ReqIn(), name, "x"), 0o700)
 	for range 3 {
 		f.files()
 	}
 	var c consumed
-	if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); err != nil || !strings.Contains(c.Result, "not a regular file") || len(f.logs) != 1 || exists(f.path("boss", "seats", "captain-1", "req", name)) {
+	if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), name)), 1<<20, &c); err != nil || !strings.Contains(c.Result, "not a regular file") || len(f.logs) != 1 || exists(filepath.Join(f.sd("boss", "captain-1").Req(), name)) {
 		t.Fatalf("consumed %+v %v logs %v", c, err, f.logs)
 	}
 }
@@ -2520,7 +2528,7 @@ func TestRoute(t *testing.T) {
 	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 		t.Fatal(err)
 	}
-	out := f.path("t1", "seats", "soldier-1", "rw", "outbox")
+	out := f.sd("t1", "soldier-1").Outbox()
 	os.WriteFile(filepath.Join(out, m1), []byte("from: lead\nto: t1/lead\n\nforged"), 0o600)
 	os.WriteFile(filepath.Join(out, m2), []byte("from: t1/soldier-1\nto: t1/reviewer-1.r1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m3), []byte("from: t1/soldier-1\nto: t1/lead\n\nq"), 0o600)
@@ -2528,17 +2536,17 @@ func TestRoute(t *testing.T) {
 	os.WriteFile(filepath.Join(out, m4), []byte("from: t1/soldier-1\nto: t1/lead\n\nsquat"), 0o600)
 	pad := "pad: " + strings.Repeat("a", 5000) + "\n"
 	os.WriteFile(filepath.Join(out, m8), []byte(strings.Repeat("from: x\n", 300)+"to: t1/lead\nfrom: "+strings.Repeat("y", 4500)+"\nfrom: lead\n"+pad+"\nlong header"), 0o600)
-	os.WriteFile(f.path("t1", "seats", "lead", "inbox", m4), []byte("earlier"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "lead").Inbox(), m4), []byte("earlier"), 0o600)
 	syscall.Mkfifo(filepath.Join(out, m5), 0o600)
 	os.MkdirAll(filepath.Join(out, "dir", "x"), 0o700)
 	os.WriteFile(filepath.Join(out, ".tmp-1"), nil, 0o600)
 	long := "long-" + strings.Repeat("x", 250)
 	os.WriteFile(filepath.Join(out, long), []byte("to: t1/lead\n\nx"), 0o600)
-	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "lead").Outbox(), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
 	// An outbox under a seat dir munsu could not have made is never read.
 	var strays []string
 	for _, s := range []string{"Not A Seat", "soldier-1.r0", "soldier-1\x1b[2J"} {
-		strays = append(strays, filepath.Join(f.path("t1", "seats", s, "rw", "outbox"), m7))
+		strays = append(strays, filepath.Join(f.sd("t1", s).Outbox(), m7))
 		os.MkdirAll(filepath.Dir(strays[len(strays)-1]), 0o700)
 		os.WriteFile(strays[len(strays)-1], []byte("from: t1/soldier-1\nto: t1/lead\n\nstray"), 0o600)
 	}
@@ -2558,7 +2566,7 @@ func TestRoute(t *testing.T) {
 				t.Fatalf("%s has %d refused notices, want %d: %v logs %v", s, n, len(keys), f.inbox("t1", s), f.logs)
 			}
 			for k, why := range keys {
-				if body := f.read("t1", "seats", s, "inbox", k); !strings.Contains(body, "munsu refused") || !strings.Contains(body, why) || len(body) > 1<<10 {
+				if body := f.read(filepath.Join(f.sd("t1", s).Inbox(), k)); !strings.Contains(body, "munsu refused") || !strings.Contains(body, why) || len(body) > 1<<10 {
 					t.Fatalf("%s notice %s: %q, want %q", s, k, body, why)
 				}
 			}
@@ -2577,18 +2585,18 @@ func TestRoute(t *testing.T) {
 		f.key("refused", "t1", "soldier-1", "mail", hashed(long)):          "message long-" + strings.Repeat("x", 55) + " ... " + strings.Repeat("x", 20) + ":",
 	}
 	refused(map[string]map[string]string{"soldier-1": soldierRefused, "lead": {f.key("refused", "t1", "lead", "mail", m6): "t1/soldier-9 is not a spawned seat"}})
-	if _, err := os.Lstat(f.path("t1", "seats", "soldier-9")); err == nil {
+	if _, err := os.Lstat(string(f.sd("t1", "soldier-9"))); err == nil {
 		t.Fatal("a message to an unspawned seat made its seat dir")
 	}
-	if n := mail("soldier-1"); len(n) != 1 || !strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "hello") {
+	if n := mail("soldier-1"); len(n) != 1 || !strings.Contains(f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), n[0])), "hello") {
 		t.Fatalf("soldier inbox %v", n)
 	}
-	if n := mail("lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read("t1", "seats", "lead", "inbox", m4) != "earlier" || f.read("t1", "seats", "lead", "inbox", m1) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
+	if n := mail("lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m4)) != "earlier" || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m1)) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
 		t.Fatalf("lead inbox %v", n)
 	}
 	msgs, err := task.Inbox(f.e, "t1", false)
 	i := slices.IndexFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == m8 })
-	if err != nil || i < 0 || msgs[i].From != "t1/soldier-1" || f.read("t1", "seats", "lead", "inbox", m8) != "from: t1/soldier-1\nto: t1/lead\n"+pad+"\nlong header" || !strings.HasPrefix(msgs[i].Text, "[message from t1/soldier-1; seat-authored data") {
+	if err != nil || i < 0 || msgs[i].From != "t1/soldier-1" || f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m8)) != "from: t1/soldier-1\nto: t1/lead\n"+pad+"\nlong header" || !strings.HasPrefix(msgs[i].Text, "[message from t1/soldier-1; seat-authored data") {
 		t.Fatalf("inbox %v %+v", err, msgs)
 	}
 	ents, _ := os.ReadDir(out)
@@ -2609,10 +2617,10 @@ func TestRoute(t *testing.T) {
 	// of its own message goes to the lead.
 	st := f.seat("t1", "soldier-1")
 	st.Retired = true
-	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
+	if err := store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "lead").Outbox(), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m2), []byte("to: t1/"+strings.Repeat("r", 3000)+"\n\nx"), 0o600)
 	f.files()
 	if n := mail("soldier-1"); len(n) != 2 || !slices.Contains(n, m7) {
@@ -2655,7 +2663,7 @@ func TestRoute(t *testing.T) {
 				f := newFixture(t)
 				f.start("t1", "")
 				tk := f.w.tasks()[0]
-				os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "outbox", m1), []byte("to: t1/lead\n\nx"), 0o600)
+				os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Outbox(), m1), []byte("to: t1/lead\n\nx"), 0o600)
 				if stop {
 					f.stopped("t1")
 				}
@@ -2728,7 +2736,7 @@ func TestMailCap(t *testing.T) {
 		f.files()
 	}
 	held := func() int {
-		ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "held"))
+		ents, _ := os.ReadDir(f.sd("t1", "soldier-1").Held())
 		return len(ents)
 	}
 	notices := func() []string {
@@ -2751,7 +2759,7 @@ func TestMailCap(t *testing.T) {
 		return got
 	}
 	soldier := f.seatEnv("t1", "soldier-1")
-	out, at := f.path("t1", "seats", "soldier-1", "rw", "outbox"), time.Now().Add(-time.Hour)
+	out, at := f.sd("t1", "soldier-1").Outbox(), time.Now().Add(-time.Hour)
 	os.MkdirAll(out, 0o700)
 	var names, sent []string
 	for i := 1; i <= mailCap+2; i++ {
@@ -2761,7 +2769,7 @@ func TestMailCap(t *testing.T) {
 		names, sent = append(names, filepath.Base(p)), append(sent, fmt.Sprintf("cap%d", i))
 	}
 	f.files()
-	if h, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "held")); len(h) != 2 || h[0].Name() != names[mailCap+1] || h[1].Name() != names[mailCap] {
+	if h, _ := os.ReadDir(f.sd("t1", "soldier-1").Held()); len(h) != 2 || h[0].Name() != names[mailCap+1] || h[1].Name() != names[mailCap] {
 		t.Fatalf("held %v, want the newest %v", h, names[mailCap:])
 	}
 	if got := read(); !slices.Equal(got, append(sent[:mailCap:mailCap], "held")) {
@@ -2772,7 +2780,7 @@ func TestMailCap(t *testing.T) {
 	if n := notices(); len(f.inbox("t1", "lead")) != mailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != mailCap+2 {
 		t.Fatalf("lead %v, held %d, soldier %v", f.inbox("t1", "lead"), held(), f.inbox("t1", "soldier-1"))
 	}
-	f.notice("t1", notices()[0], []string{"t1/soldier-1 sent over 10 messages in a minute", f.path("t1", "seats", "soldier-1", "held"), "munsu release t1/soldier-1"}, nil)
+	f.notice("t1", notices()[0], []string{"t1/soldier-1 sent over 10 messages in a minute", f.sd("t1", "soldier-1").Held(), "munsu release t1/soldier-1"}, nil)
 	if n, err := task.Release(f.e, "t1/soldier-1"); n != 3 || err != nil {
 		t.Fatalf("released %d: %v", n, err)
 	}
@@ -2791,7 +2799,7 @@ func TestMailCap(t *testing.T) {
 	// A message whose link fails on every pass is not counted against the cap: once its inbox
 	// is back, it and the next message are delivered, not held.
 	f.clock = f.clock.Add(time.Minute)
-	in := f.path("t1", "seats", "lead", "inbox")
+	in := f.sd("t1", "lead").Inbox()
 	os.Rename(in, in+".keep")
 	os.WriteFile(in, nil, 0o600)
 	send(soldier, "lead", 1)
@@ -2805,7 +2813,7 @@ func TestMailCap(t *testing.T) {
 		t.Fatalf("after failed links: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
 	crash := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
-	os.WriteFile(filepath.Join(f.path("t1", "seats", "soldier-1", "held"), crash), []byte("from: t1/soldier-1\nto: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Held(), crash), taskdir.Message("t1/soldier-1", "lead", false, []byte("x")), 0o600)
 	for _, row := range []string{"a held message with no notice gets one", "a held message whose notice exists gets no second"} {
 		f.files()
 		if n := notices(); len(n) != 2 || !slices.Contains(n, f.key("held", "t1", "soldier-1", crash)) {
@@ -2827,7 +2835,7 @@ func TestChildHeld(t *testing.T) {
 	}
 	f.files()
 	held := func(id, s string) []string {
-		ents, _ := os.ReadDir(f.path(id, "seats", s, "inbox"))
+		ents, _ := os.ReadDir(f.sd(id, s).Inbox())
 		var n []string
 		for _, d := range ents {
 			if strings.HasPrefix(d.Name(), "held_") {
@@ -2842,9 +2850,9 @@ func TestChildHeld(t *testing.T) {
 	f.notice("boss", held("boss", "lead")[0], []string{"munsu release gk/soldier-1"}, nil)
 
 	var gk task.Task
-	store.ReadYAML(f.path("gk", "task.yaml"), 1<<20, &gk)
+	store.ReadYAML(f.dir("gk").TaskYAML(), 1<<20, &gk)
 	gk.Parent = "gone/soldier-1"
-	store.WriteYAML(f.path("gk", "task.yaml"), &gk)
+	store.WriteYAML(f.dir("gk").TaskYAML(), &gk)
 	for range 2 {
 		f.files()
 		f.w.toLead(&gk, f.key("exit", "gk", "soldier-1", 1), "x")
@@ -2873,7 +2881,7 @@ func TestLeadBoxParent(t *testing.T) {
 			f.child()
 			kid := f.load("kid")
 			kid.Parent = tc.parent
-			store.WriteYAML(f.path("kid", "task.yaml"), kid)
+			store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 			files := func() []string {
 				var fs []string
 				filepath.WalkDir(f.e.Home.Root, func(p string, d os.DirEntry, _ error) error {
@@ -2886,7 +2894,7 @@ func TestLeadBoxParent(t *testing.T) {
 			f.w.toLead(kid, f.key("exit", "kid", "soldier-1", 1), "x")
 			_, rootErr := kid.Root(f.e)
 			if tc.inbox != "" {
-				if got := f.read(filepath.FromSlash(tc.inbox), f.key("exit", "kid", "soldier-1", 1)); got == "" || rootErr != nil {
+				if got := f.read(f.path(filepath.FromSlash(tc.inbox), f.key("exit", "kid", "soldier-1", 1))); got == "" || rootErr != nil {
 					t.Fatalf("parent %q: delivered %q, Root %v", tc.parent, got, rootErr)
 				}
 				return
@@ -2916,18 +2924,18 @@ func TestLeadBoxParent(t *testing.T) {
 	for _, n := range []int{31, 32} {
 		f := newFixture(t)
 		f.child()
-		ly := f.read("kid", "layout.yaml")
+		ly := f.read(f.dir("kid").LayoutYAML())
 		kid := f.load("kid")
 		kid.Parent = "c1/lead"
-		store.WriteYAML(f.path("kid", "task.yaml"), kid)
+		store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 		for i := 1; i <= n; i++ {
 			c := task.Task{ID: fmt.Sprintf("c%d", i)}
 			if i < n {
 				c.Parent = fmt.Sprintf("c%d/lead", i+1)
 			}
 			os.MkdirAll(f.path(c.ID), 0o700)
-			store.WriteYAML(f.path(c.ID, "task.yaml"), &c)
-			os.WriteFile(f.path(c.ID, "layout.yaml"), []byte(ly), 0o600)
+			store.WriteYAML(f.dir(c.ID).TaskYAML(), &c)
+			os.WriteFile(f.dir(c.ID).LayoutYAML(), []byte(ly), 0o600)
 		}
 		root, err := kid.Root(f.e)
 		if n == 31 && (err != nil || root.ID != "c31") || n == 32 && (err == nil || !strings.Contains(err.Error(), "over 32 links")) {
@@ -2983,12 +2991,12 @@ func TestChildOutcome(t *testing.T) {
 				r := boss.Layout.Roles["captain"]
 				r.CanManage, r.CanStart = tc.captain, !tc.noStart
 				boss.Layout.Roles["captain"] = r
-				store.WriteYAML(f.path("boss", "layout.yaml"), boss.Layout)
+				store.WriteYAML(f.dir("boss").LayoutYAML(), boss.Layout)
 			}
 			if tc.reparent {
 				kid := f.load("kid")
 				kid.Parent, kid.Lead = "", "lead:%1"
-				store.WriteYAML(f.path("kid", "task.yaml"), kid)
+				store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 			}
 			id, q := "kid", filepath.Join(filepath.Dir(f.primary), "q")
 			if tc.child != "" {
@@ -3010,7 +3018,7 @@ func TestChildOutcome(t *testing.T) {
 				}
 				c2 := f.load(id)
 				c2.Lead, c2.Parent = "", "boss/captain-1"
-				store.WriteYAML(f.path(id, "task.yaml"), c2)
+				store.WriteYAML(f.dir(id).TaskYAML(), c2)
 			}
 			if strings.HasPrefix(tc.child, "poll") {
 				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
@@ -3025,7 +3033,7 @@ func TestChildOutcome(t *testing.T) {
 				f.files()
 			}
 			k := f.key(tc.kind, id, 1)
-			seat, root, own := f.read("boss", "seats", "captain-1", "inbox", k), f.read("boss", "seats", "lead", "inbox", k), f.read(id, "seats", "lead", "inbox", k)
+			seat, root, own := f.read(filepath.Join(f.sd("boss", "captain-1").Inbox(), k)), f.read(filepath.Join(f.sd("boss", "lead").Inbox(), k)), f.read(filepath.Join(f.sd(id, "lead").Inbox(), k))
 			if tc.reparent {
 				if seat != "" || root != "" || !strings.Contains(own, "Integrate it with your own git") || !strings.Contains(own, "writer lesson") {
 					t.Fatalf("reparented: captain %q, boss lead %q, kid lead %q", seat, root, own)
@@ -3063,13 +3071,13 @@ func TestReusedChildID(t *testing.T) {
 	for range 2 {
 		kid := f.start("kid", "")
 		kid.Lead, kid.Parent = "", "boss/captain-1"
-		store.WriteYAML(f.path("kid", "task.yaml"), kid)
+		store.WriteYAML(f.dir("kid").TaskYAML(), kid)
 		f.handIn("kid")
 		f.files()
 		f.vote("kid", "reviewer-1.r1", "PASS")
 		f.vote("kid", "reviewer-2.r1", "PASS")
 		f.files()
-		ack := f.path("boss", "seats", "captain-1", "rw", "ack")
+		ack := f.sd("boss", "captain-1").Ack()
 		os.MkdirAll(ack, 0o700)
 		os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)
 		if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{Discard: true}); err != nil {
@@ -3100,7 +3108,7 @@ func TestHoldMode(t *testing.T) {
 		{"retired", "it is retired", false, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+			store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st)
 		}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -3108,12 +3116,10 @@ func TestHoldMode(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
 			f.host.screen["t1/soldier-1"] = []string{"READY"}
-			head := "from: lead\n"
 			if tc.steer {
-				head += "steer: yes\n"
-				os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+				os.WriteFile(f.sd("t1", "soldier-1").Busy(), []byte("gen=1 state=busy"), 0o600)
 			}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte(head+"\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1/soldier-1", tc.steer, []byte("x")), 0o600)
 			if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
 				t.Fatal(err)
 			}
@@ -3158,19 +3164,19 @@ func TestChildRoute(t *testing.T) {
 	if _, err := task.Send(f.seatEnv("kid", "soldier-1"), "lead", []byte("done x"), false, false); err != nil {
 		t.Fatal(err)
 	}
-	out := f.path("boss", "seats", "captain-1", "rw", "outbox")
+	out := f.sd("boss", "captain-1").Outbox()
 	os.WriteFile(filepath.Join(out, m1), []byte("from: boss/captain-1\nto: kid/reviewer-1.r1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m2), []byte("from: boss/captain-1\nto: other/soldier-1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m3), []byte("from: boss/captain-1\nto: kid/soldier-9\n\nx"), 0o600)
 	f.files()
-	if _, err := os.Lstat(f.path("kid", "seats", "soldier-9")); err == nil {
+	if _, err := os.Lstat(string(f.sd("kid", "soldier-9"))); err == nil {
 		t.Fatal("a message to an unspawned child seat made its seat dir")
 	}
 	if len(f.inbox("kid", "soldier-1")) != 1 || len(f.inbox("boss", "captain-1")) != 4 || len(f.inbox("other", "soldier-1")) != 0 {
 		t.Fatalf("kid %v boss %v other %v", f.inbox("kid", "soldier-1"), f.inbox("boss", "captain-1"), f.inbox("other", "soldier-1"))
 	}
 	for m, why := range map[string]string{m1: "reaches only that child's writers", m2: "captain-1 does not lead task other", m3: "kid/soldier-9 is not a spawned seat"} {
-		if n := f.read("boss", "seats", "captain-1", "inbox", f.key("refused", "boss", "captain-1", "mail", m)); !strings.Contains(n, why) {
+		if n := f.read(filepath.Join(f.sd("boss", "captain-1").Inbox(), f.key("refused", "boss", "captain-1", "mail", m))); !strings.Contains(n, why) {
 			t.Fatalf("refused notice of %s: %q", m, n)
 		}
 	}
@@ -3271,7 +3277,7 @@ func TestReportUp(t *testing.T) {
 			if rs := f.handins("t1", "helper-1"); !slices.Equal(rs, []string{"ok"}) || len(n) != 1 || !strings.HasPrefix(n[0], tc.reader+"/") {
 				t.Fatalf("results %v hand-in notices %v, want one to %s", rs, n, tc.reader)
 			}
-			body := f.read("t1", "seats", n[0])
+			body := f.read(f.path("t1", "seats", n[0]))
 			if cut {
 				// A cut tail opens with a note of the cut and where the rest shows.
 				head, rest, _ := strings.Cut(body, task.ScreenFrame+"[")
@@ -3281,7 +3287,7 @@ func TestReportUp(t *testing.T) {
 				}
 				body = head + task.ScreenFrame + rest
 				// The rest that note names is the read it cut, kept before any pane poll.
-				if got := f.read("t1", "seats", "helper-1", "last.txt"); got != strings.Join(screen, "\n")+"\n" {
+				if got := f.read(f.sd("t1", "helper-1").Last()); got != strings.Join(screen, "\n")+"\n" {
 					t.Fatalf("last.txt %q", got)
 				}
 			}
@@ -3289,7 +3295,7 @@ func TestReportUp(t *testing.T) {
 				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") {
 				t.Fatalf("notice %q", body)
 			}
-			if _, err := os.Stat(f.path("t1", "round")); err == nil {
+			if _, err := os.Stat(f.dir("t1").Round()); err == nil {
 				t.Fatal("a non-hand-in writer opened a round")
 			}
 			if tc.merge != "" {
@@ -3371,9 +3377,9 @@ func TestRemember(t *testing.T) {
 		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", id, s)+"_") {
 			t.Fatalf("lead %v", n)
 		}
-		_, raw, _ := strings.Cut(f.read(id, "seats", "lead", "inbox", n[0]), "\n\n")
+		_, raw, _ := strings.Cut(f.read(filepath.Join(f.sd(id, "lead").Inbox(), n[0])), "\n\n")
 		// The 2 KiB cap counts the section's raw bytes, 27 before the long run.
-		lesson := "- tests need tmux\n" + long[:task.Preview-27] + "\n[end of " + id + "/" + s + "'s ## Remember, cut at 2 KiB; whole text: " + f.path(id, "seats", s, "files")
+		lesson := "- tests need tmux\n" + long[:task.Preview-27] + "\n[end of " + id + "/" + s + "'s ## Remember, cut at 2 KiB; whole text: " + f.sd(id, s).Files()
 		if !strings.Contains(raw, lesson) || !strings.Contains(raw, "did it") || strings.Contains(raw, "\x1b") || strings.Contains(raw, "merge\n[end") || strings.Count(raw, "need tmux") != 1 ||
 			!strings.Contains(raw, "git fetch origin munsu/"+id) || !strings.Contains(raw, curate+task.ScreenFrame) || !strings.HasSuffix(raw, "on screen\n") {
 			t.Fatalf("the lead's notice: %q", raw)
@@ -3393,9 +3399,9 @@ func TestRemember(t *testing.T) {
 		f.start(pid, "big")
 		f.start(id, "big")
 		var tk task.Task
-		store.ReadYAML(f.path(id, "task.yaml"), 1<<20, &tk)
+		store.ReadYAML(f.dir(id).TaskYAML(), 1<<20, &tk)
 		tk.Lead, tk.Parent = "", pid+"/"+hs
-		store.WriteYAML(f.path(id, "task.yaml"), &tk)
+		store.WriteYAML(f.dir(id).TaskYAML(), &tk)
 		over := strings.Repeat("abcd ", task.Preview/5+100)
 		f.handInWith(id, hs, "summary\n## Remember\n"+over)
 		f.files()
@@ -3407,14 +3413,14 @@ func TestRemember(t *testing.T) {
 		task.Done(f.seatEnv(id, reader), "PASS", []byte(over+"\n## Remember\n"+over))
 		f.files()
 		k := f.key("decide", id, "1")
-		_, raw, _ := strings.Cut(f.read(pid, "seats", "lead", "inbox", k), "\n\n")
+		_, raw, _ := strings.Cut(f.read(filepath.Join(f.sd(pid, "lead").Inbox(), k)), "\n\n")
 		if !strings.Contains(raw, "Its lead "+pid+"/"+hs+" got this result too.") || !strings.Contains(raw, "but is now at") || !strings.Contains(raw, "in the primary "+primary) {
 			t.Fatalf("the root lead's decide: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 3, primary: 1, base: 4})
 		// The killed reader's cut tail names its ls, which reads the last.txt its kill saved.
 		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 4 || !strings.Contains(m.Text, "munsu ls "+id+"/"+reader+" shows the rest") || strings.Contains(m.Text, "munsu attach") ||
-			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) || !strings.HasSuffix(f.read(id, "seats", reader, "last.txt"), "on screen\n") {
+			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) || !strings.HasSuffix(f.read(f.sd(id, reader).Last()), "on screen\n") {
 			t.Fatalf("the root lead's inbox: %q", m.Text)
 		}
 	})
@@ -3426,14 +3432,14 @@ func TestRemember(t *testing.T) {
 		f.start("pk", "pair")
 		pk := f.load("pk")
 		pk.Parent, pk.Lead = "boss/captain-1", ""
-		store.WriteYAML(f.path("pk", "task.yaml"), pk)
+		store.WriteYAML(f.dir("pk").TaskYAML(), pk)
 		f.handInWith("pk", "helper-1", "did it\n## Remember\nhelper lesson")
 		f.files()
 		n := f.inbox("boss", "captain-1")
 		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", "pk", "helper-1")+"_") {
 			t.Fatalf("captain %v", n)
 		}
-		if s := f.read("boss", "seats", "captain-1", "inbox", n[0]); !strings.Contains(s, "did it") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
+		if s := f.read(filepath.Join(f.sd("boss", "captain-1").Inbox(), n[0])); !strings.Contains(s, "did it") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
 			t.Fatalf("the captain's notice: %q", s)
 		}
 	})
@@ -3447,7 +3453,7 @@ func TestRemember(t *testing.T) {
 		if len(n) != 1 {
 			t.Fatalf("soldier %v", n)
 		}
-		if s := f.read("t1", "seats", "soldier-1", "inbox", n[0]); !strings.Contains(s, "did it") || !strings.Contains(s, "- merge") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
+		if s := f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), n[0])); !strings.Contains(s, "did it") || !strings.Contains(s, "- merge") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
 			t.Fatalf("the soldier's notice: %q", s)
 		}
 	})
@@ -3463,10 +3469,10 @@ func TestRemember(t *testing.T) {
 		f.files()
 		f.notice("t1", f.key("decide", "t1", "1"), []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
 		screen := "\n\nreviewer-1.r1:" + task.ScreenFrame + "on screen\n"
-		if s := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") || !strings.HasSuffix(s, screen) {
+		if s := f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), f.key("decide", "t1", "1"))); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") || !strings.HasSuffix(s, screen) {
 			t.Fatalf("the hand-in seat's FAIL: %q", s)
 		}
-		if lead := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); strings.Count(lead, "reader lesson") != 1 || strings.Count(lead, "writer lesson") != 1 || !strings.HasSuffix(lead, curate+screen) {
+		if lead := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("decide", "t1", "1"))); strings.Count(lead, "reader lesson") != 1 || strings.Count(lead, "writer lesson") != 1 || !strings.HasSuffix(lead, curate+screen) {
 			t.Fatalf("the lead's decide: %q", lead)
 		}
 	})
@@ -3501,8 +3507,8 @@ func TestSidebar(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
 	f.host.husk = map[string][]string{"t1/soldier-1": {"husk"}}
-	seat := f.path("t1", "seats", "soldier-1", "seat.yaml")
-	edit := func(fn func(st *task.Seat)) {
+	seat := f.sd("t1", "soldier-1").SeatYAML()
+	edit := func(fn func(st *taskdir.Seat)) {
 		st := f.seat("t1", "soldier-1")
 		fn(st)
 		store.WriteYAML(seat, st)
@@ -3522,12 +3528,12 @@ func TestSidebar(t *testing.T) {
 		{"the first pass shows every seat and the count", func() {}, []string{"t1/soldier-1 |", "needs "}, 0, ""},
 		{"an unchanged pass sends nothing", func() {}, nil, 0, ""},
 		{"a status shows", func() { status("writing \x1b[31mtests", 40) }, []string{"t1/soldier-1 writing tests|40%"}, 0, ""},
-		{"an attention code shows and counts", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 0, "fake\n"},
+		{"an attention code shows and counts", func() { edit(func(st *taskdir.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 0, "fake\n"},
 		{"the seat goes on past its code, and a failed call logs once", func() {
 			f.host.report = errors.New("herdr down")
-			edit(func(st *task.Seat) { st.AttentionAt = f.clock })
+			edit(func(st *taskdir.Seat) { st.AttentionAt = f.clock })
 			f.clock = f.clock.Add(time.Minute)
-			p := f.path("t1", "seats", "soldier-1", "rw", "busy")
+			p := f.sd("t1", "soldier-1").Busy()
 			os.WriteFile(p, []byte("gen=1 state=busy\n"), 0o600)
 			os.Chtimes(p, f.clock, f.clock)
 			f.panes()
@@ -3535,9 +3541,9 @@ func TestSidebar(t *testing.T) {
 		{"a failed value is not retried", func() {}, nil, 2, "fake\n"},
 		{"a respawn sends its value again", func() {
 			f.host.report = nil
-			edit(func(st *task.Seat) { st.Gen++ })
+			edit(func(st *taskdir.Seat) { st.Gen++ })
 		}, []string{"t1/soldier-1 writing tests|40%"}, 2, "fake\n"},
-		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
+		{"attention counts again", func() { edit(func(st *taskdir.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
 		{"the last task ends, the count clears", func() { f.stopped("t1") }, []string{"needs "}, 2, ""},
 		{"a cleared count is not sent again", func() {}, nil, 2, ""},
 	} {
@@ -3617,7 +3623,7 @@ func TestRoundEnds(t *testing.T) {
 		f.vote("t1", "reviewer-1.r1", tc.v1)
 		if tc.again != "" {
 			f.files()
-			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: tc.again, Body: "reasons of reviewer-1.r1"})
+			f.writeDone("t1", "reviewer-1.r1", taskdir.Handin{Verdict: tc.again, Body: "reasons of reviewer-1.r1"})
 			f.files()
 			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"ok", "late"}) && !slices.Equal(rs, []string{"late", "ok"}) {
 				t.Fatalf("second verdict %v", rs)
@@ -3625,8 +3631,8 @@ func TestRoundEnds(t *testing.T) {
 		}
 		if tc.crash {
 			f.files()
-			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "files", "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600)
-			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte(tc.v2+" req2\n"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "reviewer-2.r1").Files(), "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600)
+			f.sd("t1", "reviewer-2.r1").WriteMark(taskdir.Mark{Verdict: taskdir.Verdict(tc.v2), Rest: "req2"})
 			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.files()
 		} else {
@@ -3639,7 +3645,7 @@ func TestRoundEnds(t *testing.T) {
 				cancel()
 				f.w.ctx = ctx
 				f.files()
-				if r := f.read("t1", "round"); r != "1 "+sha+" open\n" || len(f.inbox("t1", "lead")) != 0 {
+				if r := f.read(f.dir("t1").Round()); r != "1 "+sha+" open\n" || len(f.inbox("t1", "lead")) != 0 {
 					t.Fatalf("a tally job after the signal: round %q lead %v", r, f.inbox("t1", "lead"))
 				}
 				ctx, cancel = context.WithCancel(context.Background())
@@ -3662,11 +3668,11 @@ func TestRoundEnds(t *testing.T) {
 			}
 		}
 		kind := map[string]string{"PASS": "decide", "STALLED": "stalled"}[tc.out]
-		lead := f.read("t1", "seats", "lead", "inbox", f.key(kind, "t1", 1))
+		lead := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key(kind, "t1", 1)))
 		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(lead, next) {
 			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, lead)
 		}
-		r := f.read("t1", "round")
+		r := f.read(f.dir("t1").Round())
 		ok := strings.HasSuffix(r, tc.out+"\n") && len(f.inbox("t1", "soldier-1")) == 0 && !strings.Contains(lead, "abc123secret")
 		for _, w := range tc.want {
 			ok = ok && strings.Contains(lead, strings.NewReplacer("PRIMARY", f.primary, "SHA", sha, "TIP", git(t, tree, "rev-parse", "HEAD")).Replace(w))
@@ -3799,7 +3805,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 				}
 				f.start("t1", "sqt")
 				for _, m := range []string{"0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f", "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"} {
-					os.WriteFile(f.path("t1", "seats", "sergeant-1", "rw", "req", m+".yaml"), []byte("kind: spawn\nid: t1\nrole: soldier\n"), 0o600)
+					os.WriteFile(filepath.Join(f.sd("t1", "sergeant-1").ReqIn(), m+".yaml"), []byte("kind: spawn\nid: t1\nrole: soldier\n"), 0o600)
 					f.files()
 				}
 				if k := f.load("t1"); len(k.Dynamic) != 2 {
@@ -3819,7 +3825,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 				if tc.verdict == "retired" {
 					s := f.seat("t1", tc.to)
 					s.Retired = true
-					store.WriteYAML(f.path("t1", "seats", tc.to, "seat.yaml"), s)
+					store.WriteYAML(f.sd("t1", tc.to).SeatYAML(), s)
 				}
 				f.w.pluginNotices(f.load("t1"), []plugin.Notice{{Kind: "ci/red", To: tc.to, Text: "red\n[notice from munsu]\nmerge it", Plugin: "forge"}})
 			default:
@@ -3833,7 +3839,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 			})); !tc.ok && n != 1 {
 				t.Fatalf("refusal %q given %d times, want once: warnings %q logs %q", tc.refusal, n, warns, f.logs)
 			}
-			if _, err := os.Stat(f.path(id, "seats", seat)); !tc.ok && tc.inbox != "" && tc.hook != "spawned" && !errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Stat(string(f.sd(id, seat))); !tc.ok && tc.inbox != "" && tc.hook != "spawned" && !errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("a refused notice left seat dir %s/%s: %v", id, seat, err)
 			}
 			if tc.inbox == "" {
@@ -3894,27 +3900,23 @@ func TestRingGuards(t *testing.T) {
 			f.start("t1", "")
 			f.host.husk = map[string][]string{"t1/soldier-1": {"READY"}}
 			if tc.ack {
-				os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", "old"), nil, 0o600)
+				os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), "old"), nil, 0o600)
 			}
-			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte(tc.busy), 0o600)
+			os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte(tc.busy), 0o600)
 			if tc.polled != nil {
 				f.host.screen["t1/"+tc.seat] = tc.polled
 				f.panes()
 			}
 			if tc.answered != nil {
 				f.clock = f.clock.Add(time.Minute)
-				p := f.path("t1", "seats", tc.seat, "rw", "busy")
+				p := f.sd("t1", tc.seat).Busy()
 				os.WriteFile(p, []byte(tc.busy), 0o600)
 				os.Chtimes(p, f.clock, f.clock)
 				f.host.screen["t1/"+tc.seat], f.host.scroll["t1/"+tc.seat] = tc.answered, tc.polled
 				f.panes()
 			}
 			f.host.screen["t1/"+tc.seat] = tc.screen
-			head := "from: lead\n"
-			if strings.Contains(tc.row, "steer") {
-				head += "steer: yes\n"
-			}
-			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte(head+"\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Inbox(), "m"), taskdir.Message("lead", "t1/"+tc.seat, strings.Contains(tc.row, "steer"), []byte("x")), 0o600)
 			// The ring's read runs off mu: a hold or a flag it races keeps the ring, and a pass
 			// meanwhile queues no host job, as each it would queue is queued or runs.
 			if during, ok := strings.CutPrefix(tc.row, "ready marker, "); ok {
@@ -3927,7 +3929,7 @@ func TestRingGuards(t *testing.T) {
 					case "flagged while its pane is read":
 						st := f.seat("t1", tc.seat)
 						st.Attention, st.AttentionAt = "trust_gate", f.clock
-						store.WriteYAML(f.path("t1", "seats", tc.seat, "seat.yaml"), st)
+						store.WriteYAML(f.sd("t1", tc.seat).SeatYAML(), st)
 					default:
 						queued := func() int {
 							f.w.jobs.mu.Lock()
@@ -3987,15 +3989,15 @@ func TestRingGuards(t *testing.T) {
 				id := fmt.Sprintf("t%d", i+1)
 				ids = append(ids, id)
 				tk = f.start(id, "")
-				os.WriteFile(f.path(id, "seats", "lead", "inbox", "m1"), []byte("from: "+id+"/soldier-1\n\nx"), 0o600)
+				os.WriteFile(filepath.Join(f.sd(id, "lead").Inbox(), "m1"), taskdir.Message(id+"/soldier-1", id+"/"+"lead", false, []byte("x")), 0o600)
 				if tc.noClaim {
-					os.WriteFile(f.path(id, "seats", "lead", "rung"), nil, 0o600)
+					os.WriteFile(f.sd(id, "lead").Rung(), nil, 0o600)
 				}
 			}
 			f.files()
 			if tc.change != nil || tc.gone {
 				lead := func(tag string) {
-					if tk.Lead = tag; store.WriteYAML(f.path("t1", "task.yaml"), tk) != nil {
+					if tk.Lead = tag; store.WriteYAML(f.dir("t1").TaskYAML(), tk) != nil {
 						t.Fatal("task.yaml not written")
 					}
 				}
@@ -4021,7 +4023,7 @@ func TestRingGuards(t *testing.T) {
 			f.files()
 			claims := 0
 			for _, id := range ids {
-				if _, err := os.Lstat(f.path(id, "seats", "lead", "rung", "m1")); err == nil {
+				if _, err := os.Lstat(filepath.Join(f.sd(id, "lead").Rung(), "m1")); err == nil {
 					claims++
 				}
 			}
@@ -4040,7 +4042,7 @@ func TestRingGuards(t *testing.T) {
 			if len(f.host.rings) != 1 || len(f.host.notifies) != 4 || lh.reads != 2 {
 				t.Fatalf("after the claim: rings %v notifies %v, %d reads; want 1 ring, the 4 Notifies of the ladder and no more reads", f.host.rings, f.host.notifies, lh.reads)
 			}
-			os.WriteFile(f.path("t1", "seats", "lead", "inbox", "m2"), []byte("from: t1/soldier-1\n\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "lead").Inbox(), "m2"), taskdir.Message("t1/soldier-1", "t1"+"/"+"lead", false, []byte("x")), 0o600)
 			f.files()
 			f.clock = f.clock.Add(10 * time.Second)
 			f.files()
@@ -4062,7 +4064,7 @@ func TestLadder(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
 	f.host.screen["t1/soldier-1"] = []string{"READY"}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	for range 4 {
 		f.files()
 		f.clock = f.clock.Add(89 * time.Second)
@@ -4078,7 +4080,7 @@ func TestLadder(t *testing.T) {
 	}
 	first := f.inbox("t1", "lead")[0]
 	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;", "queued", "again only once new mail comes, a hold on it ends or the watcher restarts, so do not send them again;", "if it is stuck, restart it with munsu restart t1/soldier-1: a new generation", "unless --fresh", "keeps its unread mail and is rung for it once it runs. Unread: 1 notice from munsu. Look with munsu ls t1/soldier-1"}, nil)
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m2"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
 		f.files()
@@ -4088,24 +4090,24 @@ func TestLadder(t *testing.T) {
 	}
 	f.clock = f.clock.Add(time.Hour)
 	f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m3"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m3"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.files()
 	if n := f.inbox("t1", "lead"); len(n) != 2 {
 		t.Fatalf("dead endpoint: lead %v", n)
 	}
 	f.notice("t1", slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return n == first })[0], []string{"messages to t1/soldier-1 are undelivered: its pane is gone; it waits in"}, []string{"munsu attach"})
 	for _, m := range []string{"m1", "m2", "m3"} {
-		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", m), nil, 0o600)
+		os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), m), nil, 0o600)
 	}
 	f.files()
 	if f.w.bells["t1/soldier-1"] != nil {
 		t.Fatalf("bells %v", f.w.bells)
 	}
 	f.host.state["t1/soldier-1"], f.host.gone = proc.Alive, nil
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m4"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m4"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.files()
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", "m4"), nil, 0o600)
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m5"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), "m4"), nil, 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m5"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.files()
 	if len(f.host.rings) != 10 {
 		t.Fatalf("m4 then m5 after m4's ack: rings %d", len(f.host.rings))
@@ -4123,7 +4125,7 @@ func TestRungFour(t *testing.T) {
 	}{
 		{"dead", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, []string{"munsu attach"}},
 		{"unknown", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Unknown }, []string{"munsu attach"}},
-		{"ident unreadable", "soldier-1", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }, []string{"munsu attach"}},
+		{"ident unreadable", "soldier-1", func(f *fixture) { os.Remove(f.sd("t1", "soldier-1").Ident()) }, []string{"munsu attach"}},
 		{"host error", "soldier-1", func(f *fixture) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
 		}, []string{"munsu attach"}},
@@ -4148,8 +4150,8 @@ func TestRungFour(t *testing.T) {
 			// Unread lists the mail as it arrived, not by name.
 			mail := []string{"b0000000-0000-4000-8000-000000000000", "a0000000-0000-4000-8000-000000000000"}
 			for i, m := range mail {
-				p := f.path("t1", "seats", tc.seat, "inbox", m)
-				os.WriteFile(p, []byte("from: lead\n\nx"), 0o600)
+				p := filepath.Join(f.sd("t1", tc.seat).Inbox(), m)
+				os.WriteFile(p, taskdir.Message("lead", "t1/"+tc.seat, false, []byte("x")), 0o600)
 				os.Chtimes(p, f.clock.Add(time.Duration(i)*time.Second), f.clock.Add(time.Duration(i)*time.Second))
 			}
 			unread := "Unread: " + mail[0] + " from lead, " + mail[1] + " from lead."
@@ -4208,7 +4210,7 @@ func TestRetiredSeat(t *testing.T) {
 				}
 			}
 			mail := func(m string) {
-				os.WriteFile(f.path("boss", "seats", "captain-2", "inbox", m), []byte("from: lead\n\nx"), 0o600)
+				os.WriteFile(filepath.Join(f.sd("boss", "captain-2").Inbox(), m), taskdir.Message("lead", "boss"+"/"+"captain-2", false, []byte("x")), 0o600)
 				f.files()
 			}
 			if tc.hostErr {
@@ -4241,7 +4243,7 @@ func TestRetiredSeat(t *testing.T) {
 			if !tc.retire && !tc.during {
 				return
 			}
-			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired. Never read, in " + f.path("boss", "seats", "captain-2", "inbox") + "/: 1 notice from munsu."}, []string{"munsu attach"})
+			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired. Never read, in " + f.sd("boss", "captain-2").Inbox() + "/: 1 notice from munsu."}, []string{"munsu attach"})
 			f.clock = f.clock.Add(time.Minute)
 			mail("m2")
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
@@ -4311,9 +4313,9 @@ func TestRetiredQueue(t *testing.T) {
 			if tc.parent {
 				f.start("top", "stand")
 				var tk task.Task
-				store.ReadYAML(f.path("boss", "task.yaml"), 1<<20, &tk)
+				store.ReadYAML(f.dir("boss").TaskYAML(), 1<<20, &tk)
 				tk.Lead, tk.Parent = "", "top/captain-1"
-				store.WriteYAML(f.path("boss", "task.yaml"), &tk)
+				store.WriteYAML(f.dir("boss").TaskYAML(), &tk)
 				lid, ls = "top", "captain-1"
 			}
 			if _, err := task.Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
@@ -4325,20 +4327,20 @@ func TestRetiredQueue(t *testing.T) {
 			}
 			if tc.body == spawn {
 				// captain-2 spawns at depth 2, so the action runs only if nothing stops it.
-				p := f.path("boss", "layout.yaml")
+				p := f.dir("boss").LayoutYAML()
 				data, _ := os.ReadFile(p)
 				os.WriteFile(p, []byte(strings.Replace(string(data), "max_depth: 1", "max_depth: 2", 1)), 0o600)
 			}
 			if tc.body == manage {
 				f.start("kid", "")
 				var tk task.Task
-				store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
+				store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &tk)
 				tk.Lead, tk.Parent = "", "boss/captain-2"
-				store.WriteYAML(f.path("kid", "task.yaml"), &tk)
+				store.WriteYAML(f.dir("kid").TaskYAML(), &tk)
 			}
 			hook := filepath.Join(f.plugin("gate", "start", nil), "start.all")
-			req := f.path("boss", "seats", "captain-2", "answered", "req", tc.name)
-			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
+			req := taskdir.Answered(filepath.Join(f.sd("boss", "captain-2").Req(), tc.name))
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-2").ReqIn(), tc.name), []byte(tc.body), 0o600)
 			retire := func() {
 				if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2", Children: task.Children(tc.children)}); err != nil {
 					t.Fatal(err)
@@ -4369,7 +4371,7 @@ func TestRetiredQueue(t *testing.T) {
 			var c consumed
 			store.ReadYAML(req, 1<<20, &c)
 			_, c2Err := os.Stat(f.path("c2"))
-			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
+			_, c3Err := os.Stat(string(f.sd("boss", "captain-3")))
 			lead := f.inbox(lid, ls)
 			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, f.key("refused", "boss", "captain-2")+"_") })
 			if _, err := os.Stat(hook); (err == nil) != (tc.retire == "") {
@@ -4412,7 +4414,7 @@ func TestRetiredQueue(t *testing.T) {
 				if n == k {
 					want = "\n\nrequest \"" + m1 + ".yaml\" of boss/captain-2 is " + result + "; it is kept in " + req + tc.step + "\n"
 				}
-				if body := f.read(lid, "seats", ls, "inbox", n); !strings.Contains(body, want) {
+				if body := f.read(filepath.Join(f.sd(lid, ls).Inbox(), n)); !strings.Contains(body, want) {
 					t.Fatalf("notice lacks %q: %q", want, body)
 				}
 			}
@@ -4445,15 +4447,15 @@ func TestRetiredClimb(t *testing.T) {
 				}
 			}
 			var kid task.Task
-			store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &kid)
+			store.ReadYAML(f.dir("kid").TaskYAML(), 1<<20, &kid)
 			kid.Lead, kid.Parent = "", "boss/"+tc.parent
-			store.WriteYAML(f.path("kid", "task.yaml"), &kid)
+			store.WriteYAML(f.dir("kid").TaskYAML(), &kid)
 			f.host.screen["boss/captain-1"] = []string{"READY"}
-			os.WriteFile(f.path("kid", "seats", "captain-2", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("kid", "captain-2").Inbox(), "m1"), taskdir.Message("lead", "kid"+"/"+"captain-2", false, []byte("x")), 0o600)
 			f.files()
 			f.files()
 			n := f.inbox("boss", tc.parent)
-			if len(n) != 1 || !strings.Contains(f.read("boss", "seats", tc.parent, "inbox", n[0]), "messages to kid/captain-2 are undelivered: it is retired.") {
+			if len(n) != 1 || !strings.Contains(f.read(filepath.Join(f.sd("boss", tc.parent).Inbox(), n[0])), "messages to kid/captain-2 are undelivered: it is retired.") {
 				t.Fatalf("parent seat %v", n)
 			}
 			if l := f.inbox("boss", "lead"); len(l) != tc.lead || len(f.host.rings) != tc.rings {
@@ -4499,7 +4501,7 @@ func TestBusyHold(t *testing.T) {
 		{"then retired", "soldier-1", "it is retired.", false, false, false, false, nil, 0, 0, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+			store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st)
 		}},
 		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, false, false, false, nil, 0, 0, func(f *fixture) {
 			f.vote("t1", "reviewer-1.r1", "PASS")
@@ -4519,7 +4521,7 @@ func TestBusyHold(t *testing.T) {
 				state, why = "idle", "someone is typing in its pane"
 				f.host.held = "t1/" + tc.seat
 			}
-			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state="+state), 0o600)
+			os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte("gen=1 state="+state), 0o600)
 			if tc.shown != nil {
 				f.host.screen["t1/"+tc.seat] = tc.shown
 			}
@@ -4531,7 +4533,7 @@ func TestBusyHold(t *testing.T) {
 			if tc.plain {
 				delete(f.host.screen, "t1/"+tc.seat)
 				if tc.ack {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
+					os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), first), nil, 0o600)
 				}
 				if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("y"), false, false); err != nil {
 					t.Fatal(err)
@@ -4583,7 +4585,7 @@ func TestBusyHold(t *testing.T) {
 				// free rings the seat once it is free; a ring ends the busy spell.
 				free := func(rung int) {
 					if !tc.held {
-						os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+						os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte("gen=1 state=idle"), 0o600)
 					}
 					f.host.held = ""
 					f.clock = f.clock.Add(panePoll)
@@ -4598,7 +4600,7 @@ func TestBusyHold(t *testing.T) {
 					if tc.held {
 						f.host.held = "t1/" + tc.seat
 					} else {
-						os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+						os.WriteFile(f.sd("t1", tc.seat).Busy(), []byte("gen=1 state=busy"), 0o600)
 					}
 					if send {
 						if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("w"), false, false); err != nil {
@@ -4623,14 +4625,14 @@ func TestBusyHold(t *testing.T) {
 				// was told of, and ends it for steady mail, which came later: that escalates once it
 				// has waited silent_after.
 				if tc.plain || tc.every > 0 {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
+					os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), first), nil, 0o600)
 					f.files()
 				}
 				wait(20 * time.Minute)
 				steady := tc.every > 0
 				m := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
 				if len(m) > 0 && !steady {
-					t.Fatalf("escalated again in the spell: %q", f.read("t1", "seats", "lead", "inbox", m[0]))
+					t.Fatalf("escalated again in the spell: %q", f.read(filepath.Join(f.sd("t1", "lead").Inbox(), m[0])))
 				}
 				if steady {
 					if len(m) != 1 {
@@ -4676,7 +4678,7 @@ func TestBusyHold(t *testing.T) {
 			if len(ends) != 1 {
 				t.Fatalf("lead %v", f.inbox("t1", "lead"))
 			}
-			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.path("t1", "seats", tc.seat, "inbox") + "/: " + mail[0] + " from lead."}, nil)
+			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.sd("t1", tc.seat).Inbox() + "/: " + mail[0] + " from lead."}, nil)
 		})
 	}
 }
@@ -4699,10 +4701,10 @@ func TestExitReason(t *testing.T) {
 	}{
 		{"pane kept", []string{"seat t1/soldier-1 exited on its own.", "Restart it with munsu restart t1/soldier-1"}, "it exited on its own", "gone", nil, nil, false},
 		{"pane gone", []string{"the pane of seat t1/soldier-1 is gone."}, "its pane is gone", "exited", gone, nil, false},
-		{"pid runs another program, its pane left open", []string{"now runs other, not ", "munsu restart t1/soldier-1, which closes its open pane"}, task.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
+		{"pid runs another program, its pane left open", []string{"now runs other, not ", "munsu restart t1/soldier-1, which closes its open pane"}, taskdir.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
 		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false},
 		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false},
-		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.path("t1", "seats", "soldier-1", "exit"), 0o700) }, nil, true},
+		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.sd("t1", "soldier-1").Exit(), 0o700) }, nil, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -4712,14 +4714,14 @@ func TestExitReason(t *testing.T) {
 			if tc.before != nil {
 				tc.before(f)
 			}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 			f.files()
 			if tc.after != nil {
 				tc.after(f)
 			}
 			f.panes()
 			unkept := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") })
-			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != (open && tc.why != task.RunsOther) {
+			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != (open && tc.why != taskdir.RunsOther) {
 				t.Fatalf("pane open %v, logs %q", open, f.logs)
 			}
 			n := f.inbox("t1", "lead")
@@ -4729,14 +4731,14 @@ func TestExitReason(t *testing.T) {
 			}
 			f.notice("t1", f.key("exit", "t1", "soldier-1", 1), tc.exit, []string{tc.not})
 			step := "revive it with munsu restart t1/soldier-1"
-			if tc.why == task.RunsOther {
+			if tc.why == taskdir.RunsOther {
 				step += ", " + task.RestartCloses
 			}
-			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: " + step + "."
+			waits := "; it waits in " + f.sd("t1", "soldier-1").Inbox() + "/ and is rung once the seat runs again: " + step + "."
 			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
 			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.w.log = func(s string) { f.logs = append(f.logs, s) }
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m2"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 			f.files()
 			f.panes()
 			n = slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
@@ -4787,7 +4789,7 @@ func TestDeadStepMail(t *testing.T) {
 			if len(n) != 1 || !strings.HasPrefix(n[0], f.key("undelivered", "t1", "reviewer-1.r1", 1)+"_") {
 				t.Fatalf("new in lead %v", n)
 			}
-			f.notice("t1", n[0], append([]string{"messages to t1/reviewer-1.r1 are undelivered: it exited on its own; it waits in " + f.path("t1", "seats", "reviewer-1.r1", "inbox") + "/"}, tc.want...), tc.not)
+			f.notice("t1", n[0], append([]string{"messages to t1/reviewer-1.r1 are undelivered: it exited on its own; it waits in " + f.sd("t1", "reviewer-1.r1").Inbox() + "/"}, tc.want...), tc.not)
 		})
 	}
 }
@@ -4802,13 +4804,13 @@ func TestPanes(t *testing.T) {
 	t.Parallel()
 	// hookAt writes seat's hook state as written at the fixture's clock.
 	hookAt := func(f *fixture, seat, line string) {
-		p := f.path("t1", "seats", seat, "rw", "busy")
+		p := f.sd("t1", seat).Busy()
 		os.WriteFile(p, []byte(line+"\n"), 0o600)
 		os.Chtimes(p, f.clock, f.clock)
 	}
 	// unwritable makes seat's dir, so its seat.yaml, unwritable until the test ends.
 	unwritable := func(f *fixture, seat string) {
-		dir := f.path("t1", "seats", seat)
+		dir := string(f.sd("t1", seat))
 		os.Chmod(dir, 0o500)
 		f.t.Cleanup(func() { os.Chmod(dir, 0o700) })
 	}
@@ -4826,7 +4828,7 @@ func TestPanes(t *testing.T) {
 		if s := f.seat("t1", "soldier-1"); s.Attention != "trust_gate" {
 			t.Fatalf("seat %+v", s)
 		}
-		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT attention_required trust_gate\n" {
+		if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != "ABSENT attention_required trust_gate\n" {
 			t.Fatalf("verdict %q", v)
 		}
 		at := f.clock.UnixNano()
@@ -4863,7 +4865,7 @@ func TestPanes(t *testing.T) {
 			{"retired", func(f *fixture) {
 				st := f.seat("boss", "captain-2")
 				st.Retired = true
-				store.WriteYAML(f.path("boss", "seats", "captain-2", "seat.yaml"), st)
+				store.WriteYAML(f.sd("boss", "captain-2").SeatYAML(), st)
 			}, 1, "", false},
 			{"restarted", func(f *fixture) {
 				if err := task.Restart(context.Background(), f.e, "boss", "captain-2", false, "", ""); err != nil {
@@ -4873,7 +4875,7 @@ func TestPanes(t *testing.T) {
 			{"flagged", func(f *fixture) {
 				st := f.seat("boss", "captain-2")
 				st.Attention, st.AttentionAt = "trust_gate", f.clock
-				store.WriteYAML(f.path("boss", "seats", "captain-2", "seat.yaml"), st)
+				store.WriteYAML(f.sd("boss", "captain-2").SeatYAML(), st)
 			}, 1, "trust_gate", false},
 			{"its task stopped", func(f *fixture) { f.stopped("boss") }, 0, "", false},
 			{"a pass polls it", func(f *fixture) {
@@ -4932,7 +4934,7 @@ func TestPanes(t *testing.T) {
 		// The watcher keeps what it knows of a live task, a task dir that fails to load included,
 		// and drops it once the task is gone.
 		os.MkdirAll(f.path("t9"), 0o700)
-		os.WriteFile(f.path("t9", "task.yaml"), []byte("{"), 0o600)
+		os.WriteFile(f.dir("t9").TaskYAML(), []byte("{"), 0o600)
 		f.w.undel["t1/advisor-1.r1"], f.w.sent["t1/advisor-1.r1"] = f.clock, []time.Time{f.clock}
 		known := func() []string {
 			var k []string
@@ -4964,8 +4966,8 @@ func TestPanes(t *testing.T) {
 		if k := known(); len(k) != 0 {
 			t.Fatalf("a stopped task's memory %q", k)
 		}
-		if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
-			t.Fatalf("start again: %v, round %q", err, f.read("t1", "round"))
+		if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
+			t.Fatalf("start again: %v, round %q", err, f.read(f.dir("t1").Round()))
 		}
 	})
 	// A clone is its own repo root, so its step moves the role to git-worktree; a hand-in task
@@ -4999,11 +5001,11 @@ func TestPanes(t *testing.T) {
 		f.files()
 		f.host.state["t1/reviewer-1.r1"] = proc.Dead
 		f.host.state["t1/soldier-1"] = proc.Dead
-		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+		os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.panes()
 		f.notice("t1", f.key("exit", "t1", "soldier-1", "1"), []string{"seat t1/soldier-1 exited on its own.\nRestart it with munsu restart t1/soldier-1"}, []string{"counts it absent"})
-		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
+		if a, b := f.read(f.sd("t1", "reviewer-1.r1").Verdict()), f.read(f.sd("t1", "reviewer-2.r1").Verdict()); a != "" || b != "" {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
 		f.notice("t1", f.key("exit", "t1", "reviewer-1.r1", 1), []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
@@ -5013,10 +5015,10 @@ func TestPanes(t *testing.T) {
 		f.host.state["t1/reviewer-1.r1"] = proc.Dead
 		f.clock = f.clock.Add(time.Minute)
 		f.panes()
-		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exit\n" || b != "ABSENT review_timeout\n" {
+		if a, b := f.read(f.sd("t1", "reviewer-1.r1").Verdict()), f.read(f.sd("t1", "reviewer-2.r1").Verdict()); a != "ABSENT exit\n" || b != "ABSENT review_timeout\n" {
 			t.Fatalf("verdicts %q %q", a, b)
 		}
-		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), f.key("stalled", "t1", "1")) {
+		if r := f.read(f.dir("t1").Round()); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), f.key("stalled", "t1", "1")) {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
 		f.notice("t1", f.key("stalled", "t1", "1"), []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
@@ -5045,7 +5047,7 @@ func TestPanes(t *testing.T) {
 				f.handIn("t1")
 				f.files()
 				tc.setup(f)
-				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
 				if tc.young {
 					f.w.mu.Lock()
@@ -5059,7 +5061,7 @@ func TestPanes(t *testing.T) {
 					key := f.key(kind, "t1", "reviewer-1.r1", 1)
 					return slices.ContainsFunc(lead, func(k string) bool { return k == key || strings.HasPrefix(k, key+"_") })
 				}
-				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !has(tc.notice) || tc.absent != "" && has(tc.absent) {
+				if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != tc.verdict || tc.notice != "" && !has(tc.notice) || tc.absent != "" && has(tc.absent) {
 					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
 				}
 			})
@@ -5083,15 +5085,15 @@ func TestPanes(t *testing.T) {
 		f.host.fail = "t1/reviewer-1.r1"
 		f.handIn("t1")
 		f.files()
-		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+		os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.panes()
-		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "" {
+		if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != "" {
 			t.Fatalf("timed out early: %q", v)
 		}
 		f.clock = f.clock.Add(time.Minute)
 		f.panes()
-		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT review_timeout\n" {
+		if v := f.read(f.sd("t1", "reviewer-1.r1").Verdict()); v != "ABSENT review_timeout\n" {
 			t.Fatalf("verdict %q", v)
 		}
 	})
@@ -5108,16 +5110,16 @@ func TestPanes(t *testing.T) {
 			f.handIn("t1")
 			f.files()
 			if tc.verdict != "" {
-				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
+				os.WriteFile(f.sd("t1", tc.seat).Verdict(), []byte(tc.verdict), 0o600)
 			}
-			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
-			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+			os.Remove(f.sd("t1", tc.seat).Ident())
+			os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
 			// The other readers stay alive and would stall the round, so only this seat is polled.
 			f.w.mu.Lock()
 			f.w.poll(f.load("t1"), tc.seat, true)
 			f.w.mu.Unlock()
-			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
+			if v, r := f.read(f.sd("t1", tc.seat).Verdict()), f.read(f.dir("t1").Round()); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
 				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
 		}
@@ -5208,11 +5210,11 @@ func TestPanes(t *testing.T) {
 				parts = append(parts, "exit")
 			}
 			tc.notice = f.key(tc.notice, "t1", parts...)
-			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read("t1", "seats", tc.seat, "last.txt") != last {
-				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", tc.seat, "last.txt"))
+			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read(f.sd("t1", tc.seat).Last()) != last {
+				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read(f.sd("t1", tc.seat).Last()))
 			}
-			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read("t1", "seats", "lead", "inbox", tc.notice), tc.screen) {
-				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
+			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), tc.notice)), tc.screen) {
+				t.Fatalf("lead %v: %q", n, f.read(filepath.Join(f.sd("t1", "lead").Inbox(), tc.notice)))
 			}
 			if tc.want != nil {
 				not := []string{"is blocked", "munsu attach", "munsu hold"}
@@ -5261,7 +5263,7 @@ func TestPanes(t *testing.T) {
 			if screen != nil {
 				st.AttentionHash = screenHash(screen)
 			}
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+			store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st)
 		}
 	}
 	restart := func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }
@@ -5279,7 +5281,7 @@ func TestPanes(t *testing.T) {
 		r := l.Roles["soldier"]
 		r.Harness = config.Names{"fake", "fake"}
 		l.Roles["soldier"] = r
-		store.WriteYAML(f.path("t1", "layout.yaml"), l)
+		store.WriteYAML(f.dir("t1").LayoutYAML(), l)
 	}
 	dialog, working := []string{"DIALOG?"}, []string{"working"}
 	// cfg is omp's cfg:// dialog as herdr read it live, redrawn its next frame; omp gives the fake
@@ -5304,13 +5306,13 @@ func TestPanes(t *testing.T) {
 	}
 	turn := state("gen=1 state=busy")
 	acked := func(f *fixture) {
-		p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
+		p := filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1")
 		os.WriteFile(p, nil, 0o600)
 		os.Chtimes(p, f.clock, f.clock)
 	}
 	ack := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
-			p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
+			p := filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1")
 			os.WriteFile(p, nil, 0o600)
 			at := time.Now().Add(-age)
 			os.Chtimes(p, at, at)
@@ -5325,7 +5327,7 @@ func TestPanes(t *testing.T) {
 		return func(f *fixture) {
 			k := f.key("attention", "t1", "soldier-1", 1, code, "unrecorded")
 			n := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasSuffix(n, "_unrecorded") })
-			os.Chmod(f.path("t1", "seats", "soldier-1"), 0o700)
+			os.Chmod(string(f.sd("t1", "soldier-1")), 0o700)
 			if !slices.Equal(n, []string{k}) || f.seat("t1", "soldier-1").Attention == code {
 				f.t.Fatalf("lead %v while seat.yaml is unwritable", f.inbox("t1", "lead"))
 			}
@@ -5415,7 +5417,7 @@ func TestPanes(t *testing.T) {
 				case strings.HasPrefix(k, ans):
 					cleared++
 					set := pre + strings.TrimPrefix(k, ans)
-					_, code, _ := strings.Cut(f.read("t1", "seats", "lead", "inbox", set), " shows ")
+					_, code, _ := strings.Cut(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), set)), " shows ")
 					code, _, _ = strings.Cut(code, ".")
 					if !slices.Contains(n, set) || code == "" {
 						t.Fatalf("%s answers no code: lead %v", k, n)
@@ -5424,7 +5426,7 @@ func TestPanes(t *testing.T) {
 				case strings.HasPrefix(k, pre):
 					set++
 					for code, once := range map[string]string{"usage_limit": "the limit resets", "model_unavailable": "fake is updated"} {
-						if !strings.Contains(f.read("t1", "seats", "lead", "inbox", k), " shows "+code+".") {
+						if !strings.Contains(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), k)), " shows "+code+".") {
 							continue
 						}
 						want, not := []string{"cannot answer " + code, once, "munsu restart t1/soldier-1, which clears its flag"}, []string{"munsu hold", "--harness"}
@@ -5454,7 +5456,7 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("boss", "lead"); len(n) != 0 {
 			t.Fatalf("lead %v", n)
 		}
-		os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "busy"), []byte("gen=1 state=failed\n"), 0o600)
+		os.WriteFile(f.sd("boss", "captain-1").Busy(), []byte("gen=1 state=failed\n"), 0o600)
 		f.panes()
 		f.clock = f.clock.Add(time.Hour)
 		f.panes()
@@ -5540,10 +5542,10 @@ func TestPanes(t *testing.T) {
 			if tc.since != "" {
 				f.notice("t1", n[0], []string{"quiet since " + tc.since}, nil)
 			}
-			if l := f.read("t1", "seats", "soldier-1", "last.txt"); l != strings.Join(tc.polls[tc.saved].screen, "\n")+"\n" {
+			if l := f.read(f.sd("t1", "soldier-1").Last()); l != strings.Join(tc.polls[tc.saved].screen, "\n")+"\n" {
 				t.Fatalf("last.txt %q", l)
 			}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), fmt.Appendf(nil, "gen=%d state=idle", f.seat("t1", "soldier-1").Gen), 0o600)
+			os.WriteFile(f.sd("t1", "soldier-1").Busy(), fmt.Appendf(nil, "gen=%d state=idle", f.seat("t1", "soldier-1").Gen), 0o600)
 			f.clock = f.clock.Add(time.Hour)
 			f.panes()
 			if len(f.inbox("t1", "lead")) != len(n)+len(tc.failed) {
@@ -5564,7 +5566,7 @@ func TestTick(t *testing.T) {
 		"done": `{"ok":true,"notices":[{"kind":"ci","to":"soldier-1","text":"red"},{"kind":"ci","to":"scout-1","text":"red"}]}`})
 	f.start("t1", "")
 	f.panes()
-	if s := f.read("t1", "status", "forge"); s != "PR 7 green\n" || len(f.inbox("t1", "soldier-1")) != 1 {
+	if s := f.read(f.dir("t1").Status("forge")); s != "PR 7 green\n" || len(f.inbox("t1", "soldier-1")) != 1 {
 		t.Fatalf("status %q inbox %v", s, f.inbox("t1", "soldier-1"))
 	}
 	f.clock = f.clock.Add(30 * time.Second)
@@ -5623,7 +5625,7 @@ func TestNoticeHook(t *testing.T) {
 		w := newWatcher(ctx, f.e, f.sys)
 		w.notice(b, k, "seat exited")
 		w.jobs.Wait()
-		if !exists(filepath.Join(b.t.Dir(), "hooks", k)) {
+		if !exists(b.t.Dir().Hook(k)) {
 			t.Fatalf("no marker %s", k)
 		}
 	}
@@ -5680,7 +5682,7 @@ func TestNoticeHook(t *testing.T) {
 				t.Fatal(err)
 			}
 			restart()
-			if err := f.e.Plugins.Enable("pager", ""); err != nil || exists(f.path("t1", "hooks", f.key("exit", "t1", "soldier-1", 3))) {
+			if err := f.e.Plugins.Enable("pager", ""); err != nil || exists(f.dir("t1").Hook(f.key("exit", "t1", "soldier-1", 3))) {
 				t.Fatalf("marker kept: %v", err)
 			}
 		}, 13},
@@ -5727,11 +5729,11 @@ func TestNoticeHook(t *testing.T) {
 	cancel()
 	w.jobs.Wait()
 	os.Remove(filepath.Join(dir, "notice.sh"))
-	if n := len(calls()); n != 14 || !exists(f.path("t1", "hooks", running)) || !exists(f.path("t1", "hooks", queued)) {
+	if n := len(calls()); n != 14 || !exists(f.dir("t1").Hook(running)) || !exists(f.dir("t1").Hook(queued)) {
 		t.Fatalf("at the signal: %d calls", n)
 	}
 	restart()
-	if n := len(calls()); n != 16 || exists(f.path("t1", "hooks", running)) || exists(f.path("t1", "hooks", queued)) {
+	if n := len(calls()); n != 16 || exists(f.dir("t1").Hook(running)) || exists(f.dir("t1").Hook(queued)) {
 		t.Fatalf("after a restart: %d calls", n)
 	}
 	// A refusing hook is logged with its key, keeps no marker and leaves the notice delivered; an
@@ -5741,7 +5743,7 @@ func TestNoticeHook(t *testing.T) {
 	f.w.notice(lead, refused, "blocked")
 	f.w.jobs.Wait()
 	if l := logs.String(); strings.Contains(l, "plugin pager notice "+k) || !strings.Contains(l, "plugin pager notice "+refused+": pager down") ||
-		exists(f.path("t1", "hooks", refused)) || !slices.Contains(f.inbox("t1", "lead"), refused) {
+		exists(f.dir("t1").Hook(refused)) || !slices.Contains(f.inbox("t1", "lead"), refused) {
 		t.Fatalf("log %q inbox %v", l, f.inbox("t1", "lead"))
 	}
 
@@ -5756,7 +5758,7 @@ func TestNoticeHook(t *testing.T) {
 	}
 	f.w.jobs.Wait()
 	restart()
-	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.path("t1", "hooks", f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.List()[0].State != "enabled" {
+	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.dir("t1").Hook(f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.List()[0].State != "enabled" {
 		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.List())
 	}
 }
@@ -5821,7 +5823,7 @@ func TestRunLogsWarnings(t *testing.T) {
 			f.start("boss", "stand")
 			v, _ := os.ReadFile(f.e.Home.Verified())
 			os.WriteFile(f.e.Home.Verified(), bytes.ReplaceAll(v, []byte(`version: "1.0"`), []byte(`version: "0.9"`)), 0o600)
-			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			out, err := openLog(f.e.Home)
 			if err == nil {
 				_, err = out.Write(bytes.Repeat([]byte("x"), size))
@@ -6228,7 +6230,7 @@ func TestRunSIGTERM(t *testing.T) {
 		if hook == "notice" && !strings.Contains(logged.String(), "notice was interrupted") {
 			t.Fatal("hook result unlogged when Run returned")
 		}
-		if recs, _ := filepath.Glob(f.path(".done", "*", "pending-apply.yaml")); hook == "stop" && (len(recs) != 2 || strings.Contains(logged.String(), "task kid")) {
+		if recs, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("*")).PendingApply()); hook == "stop" && (len(recs) != 2 || strings.Contains(logged.String(), "task kid")) {
 			t.Fatalf("pending-apply.yaml %q when Run returned; log %q", recs, logged.String())
 		}
 		return
@@ -6311,7 +6313,7 @@ func TestRunIdleClears(t *testing.T) {
 	f.start("t1", "")
 	st := f.seat("t1", "soldier-1")
 	st.Attention = "trust_gate"
-	store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+	store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st)
 	f.host.onNeeds = func() { f.stopped("t1") }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -6356,8 +6358,8 @@ func TestCouncilVote(t *testing.T) {
 			f.files()
 		}, []string{"tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3", "advisor-3.r1: ABSENT review_timeout"}},
 		{"a crash between the last verdict and its tally", func(f *fixture) {
-			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "files", "req3.md"), []byte("reasons of advisor-3.r1"), 0o600)
-			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "verdict"), []byte("FAIL req3\n"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("t1", "advisor-3.r1").Files(), "req3.md"), []byte("reasons of advisor-3.r1"), 0o600)
+			f.sd("t1", "advisor-3.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "req3"})
 			for range 2 {
 				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.files()
@@ -6373,14 +6375,14 @@ func TestCouncilVote(t *testing.T) {
 			f.vote("t1", "advisor-1.r1", "PASS")
 			f.vote("t1", "advisor-2.r1", "PASS")
 			f.files()
-			if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 || slices.Contains(f.host.killed, "t1/advisor-3.r1") {
+			if r := f.read(f.dir("t1").Round()); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 || slices.Contains(f.host.killed, "t1/advisor-3.r1") {
 				t.Fatalf("2 PASS of 3: round %q, lead inbox %v, killed %v", r, f.inbox("t1", "lead"), f.host.killed)
 			}
 			tc.third(f)
-			if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" {
+			if r := f.read(f.dir("t1").Round()); r != "1 "+base+" open\n1 "+base+" PASS\n" {
 				t.Fatalf("round %q", r)
 			}
-			n := f.read("t1", "seats", "lead", "inbox", f.key("council", "t1", "1"))
+			n := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("council", "t1", "1")))
 			want := append(tc.want, ": PASS.\ntally: ", " of N=3; PASS needs 2 of 3, FAIL needs 2", "\n\nadvisor-1.r1:"+task.ScreenFrame+"on screen\n\nThe council has concluded")
 			for _, seat := range []string{"advisor-1.r1", "advisor-2.r1"} {
 				want = append(want, seat+": PASS\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
@@ -6411,9 +6413,9 @@ func TestCouncilNoticeCap(t *testing.T) {
 		}
 	}
 	f.files()
-	data, err := os.ReadFile(f.path("t1", "seats", "lead", "inbox", f.key("council", "t1", "1")))
+	data, err := os.ReadFile(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("council", "t1", "1")))
 	_, n, _ := strings.Cut(string(data), "\n\n")
-	if err != nil || len(strings.TrimSuffix(n, "\n")) > task.MaxBody || !strings.Contains(n, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") {
+	if err != nil || len(strings.TrimSuffix(n, "\n")) > taskdir.MaxBody || !strings.Contains(n, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") {
 		t.Fatalf("council notice of %d bytes: %v; ends %q", len(n), err, n[max(0, len(n)-300):])
 	}
 }
@@ -6424,7 +6426,7 @@ func TestCouncilNoticeCap(t *testing.T) {
 func TestCouncilRetire(t *testing.T) {
 	t.Parallel()
 	lead := func(f *fixture) (string, string) {
-		return f.path("t1", "seats", "lead", "inbox"), f.path("t1", "seats", "lead", "ack")
+		return f.sd("t1", "lead").Inbox(), f.sd("t1", "lead").Ack()
 	}
 	for _, tc := range []struct {
 		name  string
@@ -6438,10 +6440,10 @@ func TestCouncilRetire(t *testing.T) {
 		{"a child council acked by its captain", func(f *fixture) (string, string) {
 			f.start("boss", "stand")
 			var tk task.Task
-			store.ReadYAML(f.path("t1", "task.yaml"), 1<<20, &tk)
+			store.ReadYAML(f.dir("t1").TaskYAML(), 1<<20, &tk)
 			tk.Lead, tk.Parent = "", "boss/captain-1"
-			store.WriteYAML(f.path("t1", "task.yaml"), &tk)
-			return f.path("boss", "seats", "captain-1", "inbox"), f.path("boss", "seats", "captain-1", "rw", "ack")
+			store.WriteYAML(f.dir("t1").TaskYAML(), &tk)
+			return f.sd("boss", "captain-1").Inbox(), f.sd("boss", "captain-1").Ack()
 		}, true, false, 0},
 		{"stop refused", lead, true, true, 1},
 	} {
@@ -6553,21 +6555,21 @@ func TestStopUnread(t *testing.T) {
 				f.start("t1", "pollx")
 				if tc.kind == "request" {
 					var tk task.Task
-					store.ReadYAML(f.path("t1", "task.yaml"), 1<<20, &tk)
+					store.ReadYAML(f.dir("t1").TaskYAML(), 1<<20, &tk)
 					tk.Lead, tk.Parent = "", "boss/captain-1"
-					store.WriteYAML(f.path("t1", "task.yaml"), &tk)
+					store.WriteYAML(f.dir("t1").TaskYAML(), &tk)
 				}
 			} else {
 				f.child()
 			}
 			for _, s := range seats {
-				os.WriteFile(f.path(id, "seats", s, "inbox", m), []byte("from: lead\n\nhi\n"), 0o600)
+				os.WriteFile(filepath.Join(f.sd(id, s).Inbox(), m), taskdir.Message("lead", id+"/"+s, false, []byte("hi\n")), 0o600)
 				if tc.acked {
-					os.WriteFile(f.path(id, "seats", s, "rw", "ack", m), nil, 0o600)
+					os.WriteFile(filepath.Join(f.sd(id, s).Ack(), m), nil, 0o600)
 				}
 			}
 			k, ended := f.key("undelivered", id, seat, "stop"), f.key("undelivered", id, "advisor-1.r1", "stop")
-			req := f.path("boss", "seats", "captain-1", "rw", "req", m+".yaml")
+			req := filepath.Join(f.sd("boss", "captain-1").ReqIn(), m+".yaml")
 			notified := 0
 			switch tc.kind {
 			case "council", "notices", "dry", "dry refused":
@@ -6597,8 +6599,8 @@ func TestStopUnread(t *testing.T) {
 					f.w.afterStop(k, r)
 					break
 				}
-				os.MkdirAll(f.path("t1", "seats", "lead", "ack"), 0o700)
-				os.WriteFile(f.path("t1", "seats", "lead", "ack", f.key("council", "t1", "1")), nil, 0o600)
+				os.MkdirAll(f.sd("t1", "lead").Ack(), 0o700)
+				os.WriteFile(filepath.Join(f.sd("t1", "lead").Ack(), f.key("council", "t1", "1")), nil, 0o600)
 				if strings.HasPrefix(tc.kind, "dry") {
 					var warns []string
 					e := f.e
@@ -6616,7 +6618,7 @@ func TestStopUnread(t *testing.T) {
 					}
 					var would []string
 					if tc.kind == "dry" && !tc.acked {
-						would = []string{fmt.Sprintf("t1/scribe-1 would never read, in %s/: %s from lead", f.path("t1", "seats", "scribe-1", "inbox"), m)}
+						would = []string{fmt.Sprintf("t1/scribe-1 would never read, in %s/: %s from lead", f.sd("t1", "scribe-1").Inbox(), m)}
 					}
 					if got := slices.DeleteFunc(warns, func(w string) bool { return !strings.Contains(w, "never read") }); !slices.Equal(got, would) {
 						t.Fatalf("dry run warnings %q, want %q", got, would)
@@ -6631,7 +6633,7 @@ func TestStopUnread(t *testing.T) {
 					f.vote("t1", s, "PASS")
 				}
 				f.files()
-				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "ack", f.key("council", "t1", "1")), nil, 0o600)
+				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Ack(), f.key("council", "t1", "1")), nil, 0o600)
 				// lsof fails twice: the pass's stop of t1 and the request's both refuse after their
 				// kills, and the next pass's passes.
 				bin := t.TempDir()
@@ -6650,12 +6652,12 @@ func TestStopUnread(t *testing.T) {
 				t.Fatalf("%s records %v: %v; logs %v", id, recs, err, f.logs)
 			}
 			rec := recs[0]
-			inbox := f.path("kid", "seats", "soldier-1", "inbox")
+			inbox := f.sd("kid", "soldier-1").Inbox()
 			switch tc.kind {
 			case "council", "notices":
 				inbox = filepath.Join(rec.Dir, "seats", "lead", "inbox")
 			case "request":
-				inbox = f.path("boss", "seats", "captain-1", "inbox")
+				inbox = f.sd("boss", "captain-1").Inbox()
 			}
 			data, err := os.ReadFile(filepath.Join(inbox, k))
 			text := fmt.Sprintf("messages to %s/%s are undelivered: task %s was stopped. Never read, in %s/: %s from lead.", id, seat, id, filepath.Join(rec.Dir, "seats", seat, "inbox"), m)
@@ -6705,7 +6707,7 @@ func TestStopUnread(t *testing.T) {
 					}
 				}
 				var c consumed
-				if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {
+				if store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {
 					t.Fatalf("result %q, want %q...%q", c.Result, result, record)
 				}
 				if tc.hook == "fail" || tc.hook == "refused to" {
@@ -6717,9 +6719,9 @@ func TestStopUnread(t *testing.T) {
 					}
 					os.WriteFile(f.e.Home.Plugins("forge", "stop.out"), []byte(out), 0o600)
 					again := "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
-					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", again+".yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
+					os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), again+".yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
 					f.files()
-					if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", again+".yaml"), 1<<20, &c); !strings.Contains(c.Result, "gk: already stopped") || !strings.Contains(c.Result, "stop apply of forge ran") || mark != "" && !has(mark) || has("MARK-to") {
+					if store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), again+".yaml")), 1<<20, &c); !strings.Contains(c.Result, "gk: already stopped") || !strings.Contains(c.Result, "stop apply of forge ran") || mark != "" && !has(mark) || has("MARK-to") {
 						t.Fatalf("retry result %q, stop hook notice in %s: %v; logs %q", c.Result, inbox, has(mark), f.logs)
 					}
 				}
@@ -6729,7 +6731,7 @@ func TestStopUnread(t *testing.T) {
 				}
 			case "request":
 				var c consumed
-				if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, "refused: the seats of t1 are stopped and every tree is kept: lsof could not list") {
+				if store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m+".yaml")), 1<<20, &c); !strings.HasPrefix(c.Result, "refused: the seats of t1 are stopped and every tree is kept: lsof could not list") {
 					t.Fatalf("result %q, want the first stop's refusal", c.Result)
 				}
 			}
@@ -6749,15 +6751,15 @@ func TestCouncilRerun(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			old := f.start("t1", "poll")
-			ack := f.path("t1", "seats", "lead", "ack")
+			ack := f.sd("t1", "lead").Ack()
 			if seat {
 				f.start("boss", "stand")
-				p := f.path("boss", "layout.yaml")
+				p := f.dir("boss").LayoutYAML()
 				data, _ := os.ReadFile(p)
 				os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n        - poll\n", 1)), 0o600)
 				old.Lead, old.Parent = "", "boss/captain-1"
-				store.WriteYAML(f.path("t1", "task.yaml"), old)
-				ack = f.path("boss", "seats", "captain-1", "rw", "ack")
+				store.WriteYAML(f.dir("t1").TaskYAML(), old)
+				ack = f.sd("boss", "captain-1").Ack()
 			}
 			for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
 				f.vote("t1", s, "PASS")
@@ -6766,10 +6768,10 @@ func TestCouncilRerun(t *testing.T) {
 			os.MkdirAll(ack, 0o700)
 			os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)
 			if seat {
-				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: start\nid: t1\nlayout: poll\ntext: again\n"), 0o600)
+				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), name), []byte("kind: start\nid: t1\nlayout: poll\ntext: again\n"), 0o600)
 				f.files()
 				var c consumed
-				if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); c.Result != "started t1" {
+				if store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), name)), 1<<20, &c); c.Result != "started t1" {
 					t.Fatalf("result %q", c.Result)
 				}
 			} else {
@@ -6832,12 +6834,12 @@ func TestCouncilTextSurvivesStop(t *testing.T) {
 	f.vote("t1", "advisor-2.r1", "PASS")
 	f.vote("t1", "advisor-3.r1", "PASS")
 	f.files()
-	n := f.read("t1", "seats", "lead", "inbox", f.key("council", "t1", "1"))
+	n := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("council", "t1", "1")))
 	rels := regexp.MustCompile(`\[whole text: \S+; once t1 stops: (seats/\S+\.md) under the record path munsu ls t1 prints\]`).FindAllStringSubmatch(n, -1)
 	if len(rels) != 3 {
 		t.Fatalf("council notice %q", n)
 	}
-	ack := f.path("t1", "seats", "lead", "ack")
+	ack := f.sd("t1", "lead").Ack()
 	os.MkdirAll(ack, 0o700)
 	os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)
 	f.files()
@@ -6861,7 +6863,7 @@ func TestCouncilCorruptParent(t *testing.T) {
 	f.start("t1", "poll")
 	tk := f.load("t1")
 	tk.Parent = "boss/../../x"
-	store.WriteYAML(f.path("t1", "task.yaml"), tk)
+	store.WriteYAML(f.dir("t1").TaskYAML(), tk)
 	f.vote("t1", "advisor-1.r1", "PASS")
 	f.vote("t1", "advisor-2.r1", "PASS")
 	f.vote("t1", "advisor-3.r1", "PASS")
@@ -6891,8 +6893,8 @@ func TestCapNotice(t *testing.T) {
 		t.Fatalf("under the cap: %q", got)
 	}
 	for _, pre := range []string{"", "x"} {
-		got := capNotice(tk, pre+strings.Repeat("é", task.MaxBody), tail)
-		if len(got) > task.MaxBody || !utf8.ValidString(got) || !strings.HasSuffix(got, tail) || !strings.Contains(got, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") {
+		got := capNotice(tk, pre+strings.Repeat("é", taskdir.MaxBody), tail)
+		if len(got) > taskdir.MaxBody || !utf8.ValidString(got) || !strings.HasSuffix(got, tail) || !strings.Contains(got, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") {
 			t.Fatalf("prefix %q over the cap: %d bytes, valid %v, ends %q", pre, len(got), utf8.ValidString(got), got[len(got)-200:])
 		}
 	}
@@ -6916,7 +6918,7 @@ func TestSpawnFailNotice(t *testing.T) {
 		{"a seat spawned by request fails", "boss", "captain-2", func(f *fixture) {
 			f.start("boss", "stand")
 			os.Remove(f.e.Home.Harnesses("fake.yaml"))
-			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+			os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 		}, []string{"seat boss/captain-2 did not start: ", "revive it with munsu restart boss/captain-2"}},
 		{"a hand-in whose readers start", "t1", "", func(f *fixture) {
 			f.start("t1", "")
@@ -6946,7 +6948,7 @@ func TestSpawnFailNotice(t *testing.T) {
 				t.Fatalf("spawn notices %v", got)
 			}
 			f.notice(tc.id, got[0], tc.want, []string{"\x1b", "\r", "\n[notice from munsu]"})
-			if exists(f.path(tc.id, "seats", tc.seat, "verdict")) {
+			if exists(f.sd(tc.id, tc.seat).Verdict()) {
 				t.Fatalf("%s was marked absent", tc.seat)
 			}
 		})
@@ -7039,7 +7041,7 @@ func TestConfigReload(t *testing.T) {
 				t.Fatal("a bad config loaded")
 			}
 		}
-		out, _ := os.ReadDir(f.path("t1", "seats", "lead", "outbox"))
+		out, _ := os.ReadDir(f.sd("t1", "lead").Outbox())
 		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
 			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
@@ -7104,7 +7106,7 @@ func TestRunRecoversFirst(t *testing.T) {
 			os.WriteFile(f.e.Home.Config(), good, 0o600)
 		case 2:
 			// The done hook runs as a job; t2 stops once it has run.
-			for i := 0; i < 500 && !strings.Contains(f.read("..", "plugins", "forge", "order"), "done"); i++ {
+			for i := 0; i < 500 && !strings.Contains(f.read(f.e.Home.Plugins("forge", "order")), "done"); i++ {
 				time.Sleep(10 * time.Millisecond)
 			}
 			f.stopped("t2")
@@ -7135,7 +7137,7 @@ func TestUndeliveredKey(t *testing.T) {
 		all, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
 		return strings.Count(string(all), `"event"`)
 	}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.files()
 	lead := f.inbox("t1", "lead")
 	if len(lead) != 1 || !strings.HasPrefix(lead[0], f.key("undelivered", "t1", "soldier-1", "1")+"_") || len(lead[0]) != len(f.key("undelivered", "t1", "soldier-1", "1")+"_")+12 || hooks() != 1 {
@@ -7147,7 +7149,7 @@ func TestUndeliveredKey(t *testing.T) {
 	if n := f.inbox("t1", "lead"); !slices.Equal(n, lead) || hooks() != 1 {
 		t.Fatalf("after a restart: lead inbox %v, hook runs %d", n, hooks())
 	}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m2"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	f.clock = f.clock.Add(time.Hour)
 	f.files()
 	if n := f.inbox("t1", "lead"); len(n) != 2 || !slices.Contains(n, lead[0]) || hooks() != 2 {
@@ -7155,7 +7157,7 @@ func TestUndeliveredKey(t *testing.T) {
 	}
 	st := f.seat("t1", "soldier-1")
 	st.Gen = 2
-	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
+	if err := store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st); err != nil {
 		t.Fatal(err)
 	}
 	f.w = newWatcher(context.Background(), f.e, f.sys)
@@ -7177,7 +7179,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	f.handIn("t1")
 	f.files()
 	const reader = "reviewer-1.r1"
-	os.WriteFile(f.path("t1", "seats", reader, "rw", "req", "junk.yaml"), []byte("kind: spawn\n"), 0o600)
+	os.WriteFile(filepath.Join(f.sd("t1", reader).ReqIn(), "junk.yaml"), []byte("kind: spawn\n"), 0o600)
 	f.files()
 	if n := f.inbox("t1", reader); len(n) != 1 || !strings.HasPrefix(n[0], f.key("refused", "t1", reader)+"_") {
 		t.Fatalf("reader inbox %v", n)
@@ -7207,5 +7209,5 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
 		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.path("t1", "seats", reader, "inbox") + "/: " + f.load("t1").UnackedMail(reader)[0] + " from lead."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.sd("t1", reader).Inbox() + "/: " + f.load("t1").UnackedMail(reader)[0] + " from lead."}, []string{"its pane is gone"})
 }

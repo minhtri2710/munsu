@@ -62,7 +62,7 @@ func TestLocalLoop(t *testing.T) {
 		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("loop1", "soldier-1", "log")), " step 1 begin") })
 		seatIdent := func() proc.Ident {
 			var id proc.Ident
-			data, err := os.ReadFile(r.path("h", ".munsu", "tasks", "loop1", "seats", "soldier-1", "ident"))
+			data, err := os.ReadFile(r.seatDir("loop1", "soldier-1").Ident())
 			if err == nil {
 				err = yaml.Unmarshal(data, &id)
 			}

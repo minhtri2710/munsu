@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -112,12 +113,10 @@ var Accesses = []string{"write", "read", "none"}
 // Solo is the built-in layout init sets and layout new copies when none is named.
 const Solo = "solo"
 
-const lead = "lead"
+const lead = taskdir.Lead
 
 var (
-	roleRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
-	// SeatRE is the form of a seat name: <role>-<n>, with .r<n> for a reader.
-	SeatRE = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
+	roleRE = regexp.MustCompile(`^` + taskdir.RolePattern + `$`)
 	// TokenRE is the form of a role's model or effort.
 	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu"}
@@ -377,10 +376,9 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	if seat == lead {
 		return lead, nil
 	}
-	m := SeatRE.FindStringSubmatch(seat)
-	if m != nil {
-		if r, ok := l.Roles[m[1]]; ok && (r.Access == "read") == (m[2] != "") {
-			return m[1], nil
+	if n, ok := taskdir.ParseName(seat); ok {
+		if r, ok := l.Roles[n.Role]; ok && (r.Access == "read") == (n.Round > 0) {
+			return n.Role, nil
 		}
 	}
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
@@ -431,7 +429,7 @@ func (l *Layout) Seats() []string {
 				continue
 			}
 			for i := 1; i <= r.Count; i++ {
-				s = append(s, fmt.Sprintf("%s-%d", name, i))
+				s = append(s, taskdir.Name{Role: name, Index: i}.String())
 			}
 		}
 	}

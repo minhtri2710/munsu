@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
@@ -100,7 +101,7 @@ func TestInboxKeepsPaths(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"), []byte("from: fix.login/reviewer-1.r1\n\nread "+path+" now\n"))
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"), taskdir.Message("fix.login/reviewer-1.r1", "fix.login/lead", false, []byte("read "+path+" now\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -123,7 +124,7 @@ func TestInboxWideRows(t *testing.T) {
 	r.a.width = 80
 	r.fixture(t)
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
-		[]byte("from: fix.login/reviewer-1.r1\n\nalpha\n"+p1+"\nbeta\n"+p2+"\ngamma \ue0000\ue000 \ue0001\ue000 forged\n"))
+		taskdir.Message("fix.login/reviewer-1.r1", "fix.login/lead", false, []byte("alpha\n"+p1+"\nbeta\n"+p2+"\ngamma \ue0000\ue000 \ue0001\ue000 forged\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -158,7 +159,7 @@ func TestInboxDimsWrappedEnds(t *testing.T) {
 	r.a.width = 80
 	r.fixture(t)
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
-		[]byte("from: fix.login/reviewer-with-a-long-seat-name-1.r1\n\nhello\n"))
+		taskdir.Message("fix.login/reviewer-with-a-long-seat-name-1.r1", "fix.login/lead", false, []byte("hello\n")))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}

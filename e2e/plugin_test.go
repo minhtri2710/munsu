@@ -259,7 +259,7 @@ func TestFullLoop(t *testing.T) {
 			return slices.ContainsFunc(tk.Plugins, func(p plugin) bool { return p.Name == "fake" && p.Status == "fake ok" })
 		})
 		uuid := r.uuid("full1")
-		reqs, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "full1", "seats", "soldier-1", "files", "*.md"))
+		reqs, _ := filepath.Glob(filepath.Join(r.seatDir("full1", "soldier-1").Files(), "*.md"))
 		if len(reqs) != 1 {
 			t.Fatalf("hand-in requests %v", reqs)
 		}

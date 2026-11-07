@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
 )
@@ -147,6 +149,38 @@ func write(t *testing.T, path string, v any) {
 	}
 }
 
+// round is round n on sha: its open line, then a line for each of outs.
+func round(n int, sha string, outs ...taskdir.Outcome) []taskdir.Round {
+	rs := []taskdir.Round{{N: n, Sha: sha, Outcome: taskdir.RoundOpen}}
+	for _, o := range outs {
+		rs = append(rs, taskdir.Round{N: n, Sha: sha, Outcome: o})
+	}
+	return rs
+}
+
+// keepExit records why seat's generation 0 in task dir dir stopped.
+func keepExit(t *testing.T, dir, seat, why string) {
+	t.Helper()
+	if err := taskdir.Dir(dir).Seat(seat).KeepExit(0, why); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeRounds makes rs the round file of task dir dir.
+func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
+	t.Helper()
+	d := taskdir.Dir(dir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(d.Round()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal(err)
+	}
+	if err := d.AppendRounds(rs...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // fixture writes task fix.login on solo: a live soldier with a transcript and a held
 // message, a spawned soldier on hold, a passed round with one reason holding control bytes
 // after a Remember section and a heading, one unacked lead message and a plugin dropped since
@@ -165,16 +199,18 @@ func (r *rig) fixture(t *testing.T) {
 		Lead: "lead:%1", Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
-	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
+	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
+	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
 	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
-	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi"})
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
+	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
+	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), taskdir.Seat{Role: "reviewer", Harness: "pi"})
+	if err := taskdir.Dir(d).Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("## Remember\n- keep\n\n# Review\n\nlooks \x1b[1mgood\x1b[0m\nsecond line\n"))
-	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), []byte("from: fix.login/soldier-1\n\nhi\n"))
+	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("hi\n")))
 	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), []byte("from: fix.login/soldier-1\nto: fix.login/lead\n\nagain\n"))
+	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("again\n")))
 	write(t, filepath.Join(d, "seats", "soldier-2", "hold"), []byte{})
 	write(t, filepath.Join(d, "seats", "soldier-1", "rw", "status"), []byte("text: \"tests \\e[31mred\\e[0m\\nsecond line\"\npercent: 40\n"))
 	write(t, filepath.Join(d, "seats", "soldier-2", "rw", "status"), []byte("text: waiting\npercent: 140\n"))
@@ -478,7 +514,7 @@ func TestRefusals(t *testing.T) {
 			noWatcher(t, r)
 			// soldier-1 hands in from a repo of its own, never the test's cwd.
 			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "seat.yaml"),
-				task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Tree: worktree.Tree{Path: startable(t, r)}})
+				taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Tree: worktree.Tree{Path: startable(t, r)}})
 		}},
 		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
 	} {
@@ -719,7 +755,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
 	} {
 		r := lone(false)
-		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), task.Seat{Role: c.role, Harness: "claude"})
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), taskdir.Seat{Role: c.role, Harness: "claude"})
 		cache := filepath.Join(r.home, ".munsu", "cache", "lone", c.seat)
 		os.MkdirAll(filepath.Dir(cache), 0o700)
 		if err := os.Symlink(r.home, cache); err != nil {
@@ -829,7 +865,7 @@ func TestStopUnread(t *testing.T) {
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
 			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}},
-				task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
+				taskdir.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
 			if strings.HasPrefix(c.name, "release notice") {
 				tree, dir := filepath.Join(r.home, ".munsu", "trees", "lone", "soldier-2"), filepath.Join(r.home, ".munsu", "plugins", "tree")
 				write(t, filepath.Join(dir, "plugin.yaml"), []byte("name: tree\nversion: 1\nexec: run\nhooks: [worktree]\nplatforms: [darwin, linux]\n"))
@@ -853,7 +889,7 @@ func TestStopUnread(t *testing.T) {
 			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
 			for _, n := range []string{m, "exit_lone_u3_soldier-2_1", q} {
 				if n != q || strings.Contains(c.name, "in the inbox") {
-					write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
+					write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
 				}
 				if c.acked {
 					write(t, filepath.Join(d, "seats", "soldier-2", "rw", "ack", n), []byte{})
@@ -861,7 +897,7 @@ func TestStopUnread(t *testing.T) {
 			}
 			if c.queued != "" {
 				// The from line is the sender's own; the queue's location names the sender.
-				write(t, filepath.Join(r.home, ".munsu", "tasks", c.queued, q), []byte("from: lead\nto: lone/soldier-2\n\nhi\n"))
+				write(t, filepath.Join(r.home, ".munsu", "tasks", c.queued, q), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
 			}
 			if c.name == "queued in an outbox that is a link" {
 				out := filepath.Join(r.home, ".munsu", "tasks", c.queued)
@@ -933,7 +969,7 @@ func TestLeadReviewRerolls(t *testing.T) {
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
+	writeRounds(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"), round(1, sha, taskdir.RoundFail))
 	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "seat fix.login/reviewer-1.r2: role reviewer has no harness") {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -963,7 +999,7 @@ func TestSpawnLead(t *testing.T) {
 	write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
 	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
 	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
-	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 	r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 	r.watcher(t)
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
@@ -986,17 +1022,18 @@ func (failSpawnHost) Spawn(string, string, string, []string) (int, error) {
 // ended round it prints neither.
 func TestReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
-		name, round string
-		tty, fail   bool
-		want, not   string
+		name      string
+		round     []taskdir.Outcome
+		tty, fail bool
+		want, not string
 	}{
-		{"open round", "1 %s open\n", false, false, `"superseded": 1`, ""},
-		{"open round on a TTY", "1 %s open\n", true, false, "round 1 ended STALLED, superseded by round 2", ""},
-		{"ended round", "1 %s open\n1 %s PASS\n", false, false, `"round": 2`, "superseded"},
-		{"ended round on a TTY", "1 %s open\n1 %s PASS\n", true, false, "round 2 opened", "superseded"},
-		{"open round, spawn fails", "1 %s open\n", false, true, `"superseded": 1`, ""},
-		{"open round, spawn fails, on a TTY", "1 %s open\n", true, true, "round 1 ended STALLED, superseded by round 2", ""},
-		{"ended round, spawn fails", "1 %s open\n1 %s PASS\n", false, true, `"round": 2`, "superseded"},
+		{"open round", nil, false, false, `"superseded": 1`, ""},
+		{"open round on a TTY", nil, true, false, "round 1 ended STALLED, superseded by round 2", ""},
+		{"ended round", []taskdir.Outcome{taskdir.RoundPass}, false, false, `"round": 2`, "superseded"},
+		{"ended round on a TTY", []taskdir.Outcome{taskdir.RoundPass}, true, false, "round 2 opened", "superseded"},
+		{"open round, spawn fails", nil, false, true, `"superseded": 1`, ""},
+		{"open round, spawn fails, on a TTY", nil, true, true, "round 1 ended STALLED, superseded by round 2", ""},
+		{"ended round, spawn fails", []taskdir.Outcome{taskdir.RoundPass}, false, true, `"round": 2`, "superseded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.tty)
@@ -1021,8 +1058,8 @@ func TestReviewSupersedes(t *testing.T) {
 			write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
 			write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
 			write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
-			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
-			write(t, filepath.Join(m, "tasks", "t1", "round"), []byte(strings.ReplaceAll(tc.round, "%s", sha)))
+			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+			writeRounds(t, filepath.Join(m, "tasks", "t1"), round(1, sha, tc.round...))
 			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 			if tc.fail {
 				r.a.host = func(string, store.Home) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
@@ -1105,7 +1142,7 @@ func TestResumeProjectWarning(t *testing.T) {
 			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			sha := strings.Repeat("a", 40)
-			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+			writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 			if code := r.run(append([]string{"start", "sc1", "--dry-run", "--json"}, c.args...)...); code != 0 || strings.Contains(r.err.String(), warning) != c.warn {
 				t.Errorf("exit %d, want warning %v: %s%s", code, c.warn, r.out.String(), r.err.String())
 			}
@@ -1126,7 +1163,7 @@ func TestStartConcludedCouncil(t *testing.T) {
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
-	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 	if code := r.run("start", "sc1", "--dry-run", "--json"); code != 0 || !strings.Contains(r.out.String(), `"seats": []`) {
 		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -1226,7 +1263,8 @@ func TestClocks(t *testing.T) {
 	for _, tc := range []struct {
 		name, seat, busy, access string
 		busyOut, silent          bool
-		round, attention         string
+		attention                string
+		round                    []taskdir.Round
 		verdict                  bool
 	}{
 		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
@@ -1236,9 +1274,9 @@ func TestClocks(t *testing.T) {
 		{name: "no hook state yet", silent: true},
 		{name: "no access", busy: "gen=0 state=busy", access: "none", busyOut: true},
 		{name: "attention", busy: "gen=0 state=busy", attention: "login", busyOut: true},
-		{name: "open round", round: "1 sha open\n", silent: true},
-		{name: "reader on the open round", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", silent: true},
-		{name: "reader with a verdict", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", verdict: true},
+		{name: "open round", round: round(1, "sha"), silent: true},
+		{name: "reader on the open round", seat: "reviewer-1.r1", round: round(1, sha), silent: true},
+		{name: "reader with a verdict", seat: "reviewer-1.r1", round: round(1, sha), verdict: true},
 		{name: "reader off the open round", seat: "reviewer-1.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1246,7 +1284,7 @@ func TestClocks(t *testing.T) {
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
 			if tc.attention != "" {
-				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
+				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
 			}
 			if strings.Contains(tc.seat, ".r") {
 				write(t, filepath.Join(d, "seats", tc.seat, "ident"), proc.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
@@ -1267,8 +1305,8 @@ func TestClocks(t *testing.T) {
 			if tc.busy != "" {
 				write(t, filepath.Join(d, "seats", seat, "rw", "busy"), []byte(tc.busy))
 			}
-			if tc.round != "" {
-				write(t, filepath.Join(d, "round"), []byte(tc.round))
+			if tc.round != nil {
+				writeRounds(t, d, tc.round)
 			}
 			ago := time.Now().Add(-2 * time.Minute)
 			write(t, filepath.Join(d, "seats", seat, "last.txt"), []byte("screen\n"))
@@ -1285,7 +1323,7 @@ func TestClocks(t *testing.T) {
 			if sv.Busy != tc.busyOut || (sv.SilentAfter == 20*time.Minute) != tc.silent || tc.silent && (sv.Quiet < 2*time.Minute || sv.Quiet > 2*time.Minute+5*time.Second) {
 				t.Errorf("busy %v quiet %s of %s", sv.Busy, sv.Quiet, sv.SilentAfter)
 			}
-			if open := tc.round != ""; (rv.Timeout == 45*time.Minute) != open || open && (rv.Age < 2*time.Minute || rv.Age > 2*time.Minute+5*time.Second) {
+			if open := tc.round != nil; (rv.Timeout == 45*time.Minute) != open || open && (rv.Age < 2*time.Minute || rv.Age > 2*time.Minute+5*time.Second) {
 				t.Errorf("round %s age %s of %s", rv.Outcome, rv.Age, rv.Timeout)
 			}
 		})

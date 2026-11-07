@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // Hold puts a seat on hold, or with on false takes it off: while held the watcher
@@ -37,7 +38,7 @@ func Release(e Env, addr string) (int, error) {
 	}
 	defer lk.Unlock()
 	sd := t.SeatDir(seat)
-	ents, err := SendOrder(sd.Held())
+	ents, err := taskdir.SendOrder(sd.Held())
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}

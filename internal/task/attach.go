@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // refusal is why, and the command to run instead. DeadStep gives its step for a state Restart
@@ -140,11 +139,11 @@ func (t *Task) restartable(seat string) error {
 		}
 	}
 	if r.Access == "read" {
-		v, err := store.ReadNoFollow(t.SeatDir(seat).Verdict(), 1<<10)
+		m, err := t.SeatDir(seat).ReadMark()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (Verdict(w[0]) == VerdictBlocked || Verdict(w[0]) == VerdictAbsent) {
+		if s.Attention != "" || m.Verdict == taskdir.VerdictBlocked || m.Verdict == taskdir.VerdictAbsent {
 			return lostReader{&refusal{"reader " + seat + " is absent, and absence is final", t.roundStep()}}
 		}
 	}
@@ -172,8 +171,8 @@ func (t *Task) endStep(dead map[string]string) string {
 		return fmt.Sprintf("a council ends once the lead has read its notice: run munsu inbox %s, or end it now with munsu stop %[1]s", t.ID)
 	}
 	at := ""
-	if fi, err := os.Stat(filepath.Join(t.dir, "round")); err == nil {
-		at = " at " + fi.ModTime().Add(t.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339)
+	if due, err := t.RoundDue(); err == nil {
+		at = " at " + due.UTC().Format(time.RFC3339)
 	}
 	var waits, steps []string
 	for _, s := range t.Readers(r.N) {

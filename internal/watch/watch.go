@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -29,6 +28,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 const (
@@ -539,12 +539,12 @@ func (w *watcher) same(k *task.Task) bool {
 }
 
 // taskDir is tasks/<id> in the watcher's home.
-func (w *watcher) taskDir(id string) string { return task.TaskDir(w.e.Home, id) }
+func (w *watcher) taskDir(id string) taskdir.Dir { return taskdir.Dir(w.e.Home.Tasks(id)) }
 
 // seatDir is seat s's dir under tasks/<t.ID>, never under t's own dir, which a verify task or a
 // moved record changes.
-func (w *watcher) seatDir(t *task.Task, s string) task.SeatDir {
-	return task.SeatAt(w.taskDir(t.ID), s)
+func (w *watcher) seatDir(t *task.Task, s string) taskdir.SeatDir {
+	return w.taskDir(t.ID).Seat(s)
 }
 
 // box is an inbox: a seat's, or with seat "lead" a root task's lead.
@@ -601,7 +601,7 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // but cut by ctx's end, before or while they run; the next watcher's recover runs a marked
 // notice's hooks again.
 func (w *watcher) remote(t *task.Task, k, text string) {
-	mark := filepath.Join(t.Dir(), "hooks", k)
+	mark := t.Dir().Hook(k)
 	kind, rest, _ := strings.Cut(k, "_")
 	ctx, plugins := w.ctx, w.e.Plugins
 	active := plugins.Active(t.Project)
@@ -627,7 +627,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	}
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
 		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": esc.Strip(text)}}
-	if err = os.Mkdir(filepath.Dir(mark), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
+	if err = os.Mkdir(t.Dir().Hooks(), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
 		err = store.WriteFile(mark, []byte(text), 0o600)
 	}
 	if err != nil {

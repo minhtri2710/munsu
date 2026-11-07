@@ -11,7 +11,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/spf13/cobra"
 )
 
@@ -73,7 +73,7 @@ func TestBrokenConfig(t *testing.T) {
 				r.forge(t)
 			}
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
-			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi"})
+			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), taskdir.Seat{Role: "reviewer", Harness: "pi"})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
 				t.Fatal(err)
 			}

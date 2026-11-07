@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -19,15 +19,15 @@ func TestKinds(t *testing.T) {
 			t.Errorf("SeatKind(%q) = %v, want %v", s, got, want)
 		}
 	}
-	for o, want := range map[task.Outcome]ui.Kind{
-		task.RoundPass: ui.OK, task.RoundFail: ui.Failed, task.RoundStalled: ui.Failed, task.RoundOpen: ui.Held, "other": ui.Warning,
+	for o, want := range map[taskdir.Outcome]ui.Kind{
+		taskdir.RoundPass: ui.OK, taskdir.RoundFail: ui.Failed, taskdir.RoundStalled: ui.Failed, taskdir.RoundOpen: ui.Held, "other": ui.Warning,
 	} {
 		if got := OutcomeKind(o); got != want {
 			t.Errorf("OutcomeKind(%q) = %v, want %v", o, got, want)
 		}
 	}
-	for v, want := range map[task.Verdict]ui.Kind{
-		task.VerdictPass: ui.OK, task.VerdictFail: ui.Failed, task.VerdictBlocked: ui.Warning, task.VerdictAbsent: ui.Warning, "other": ui.Warning,
+	for v, want := range map[taskdir.Verdict]ui.Kind{
+		taskdir.VerdictPass: ui.OK, taskdir.VerdictFail: ui.Failed, taskdir.VerdictBlocked: ui.Warning, taskdir.VerdictAbsent: ui.Warning, "other": ui.Warning,
 	} {
 		if got := VerdictKind(v); got != want {
 			t.Errorf("VerdictKind(%q) = %v, want %v", v, got, want)

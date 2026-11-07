@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 const plantHarness = `name: fake
@@ -124,48 +125,50 @@ func (m sim) run(e Env, h *simHost, stop <-chan struct{}, sawTasks *atomic.Bool)
 			sawTasks.Store(true)
 		}
 		var vt Task
-		if store.ReadYAML(e.Home.Verify("task", "task.yaml"), 1<<20, &vt) != nil {
+		vdir := taskdir.Dir(e.Home.Verify("task"))
+		if store.ReadYAML(vdir.TaskYAML(), 1<<20, &vt) != nil {
 			continue
 		}
-		seats, _ := filepath.Glob(e.Home.Verify("task", "seats", "*"))
+		seats, _ := filepath.Glob(string(vdir.Seat("*")))
 		for _, sd := range seats {
-			m.step(h, vt.ID, sd)
+			m.step(h, vt.ID, taskdir.SeatDir(sd))
 		}
 	}
 }
 
 // step plays one seat through its files once, if its pane is alive.
-func (m sim) step(h *simHost, id, sd string) {
-	s := filepath.Base(sd)
+func (m sim) step(h *simHost, id string, sd taskdir.SeatDir) {
+	s := filepath.Base(string(sd))
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	st := &Seat{}
-	if _, err := os.Lstat(filepath.Join(sd, "ident")); h.state[id+"/"+s] != proc.Alive || err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
+	_, ierr := os.Lstat(sd.Ident())
+	st, err := sd.Seat()
+	if h.state[id+"/"+s] != proc.Alive || ierr != nil || err != nil {
 		return
 	}
 	// The seat's cwd, as harnessSpawn picks it.
-	cwd := cmp.Or(st.Tree.Path, filepath.Join(sd, "work"))
+	cwd := cmp.Or(st.Tree.Path, sd.Work())
 	once := func(on bool, p string, data string) {
 		if _, err := os.Lstat(p); on && os.IsNotExist(err) {
 			os.WriteFile(p, []byte(data), 0o600)
 		}
 	}
 	idle := fmt.Sprintf("gen=%d state=idle", st.Gen)
-	once(m.busy, filepath.Join(sd, "rw", "busy"), idle)
-	if _, err := os.Lstat(filepath.Join(sd, "rw", "busy")); m.busyLink && os.IsNotExist(err) {
-		os.WriteFile(filepath.Join(sd, "busy-target"), []byte(idle), 0o600)
-		os.Symlink(filepath.Join(sd, "busy-target"), filepath.Join(sd, "rw", "busy"))
+	once(m.busy, sd.Busy(), idle)
+	if _, err := os.Lstat(sd.Busy()); m.busyLink && os.IsNotExist(err) {
+		os.WriteFile(filepath.Join(string(sd), "busy-target"), []byte(idle), 0o600)
+		os.Symlink(filepath.Join(string(sd), "busy-target"), sd.Busy())
 	}
-	_, err := os.Lstat(filepath.Join(cwd, ".mcp.json"))
+	_, err = os.Lstat(filepath.Join(cwd, ".mcp.json"))
 	once(m.planted && err == nil, filepath.Join(cwd, "munsu-planted-hook"), "")
-	in, _ := os.ReadDir(filepath.Join(sd, "inbox"))
+	in, _ := os.ReadDir(sd.Inbox())
 	for _, msg := range in {
-		if strings.HasPrefix(msg.Name(), ".tmp-") {
+		if taskdir.IsTemp(msg.Name()) {
 			continue
 		}
-		once(m.ack, filepath.Join(sd, "rw", "ack", msg.Name()), "")
+		once(m.ack, filepath.Join(sd.Ack(), msg.Name()), "")
 		once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
-		once(m.reply, filepath.Join(sd, "rw", "outbox", "r-"+msg.Name()), "from: "+id+"/"+s+"\nto: "+id+"/lead\n\ndone")
+		once(m.reply, filepath.Join(sd.Outbox(), "r-"+msg.Name()), string(taskdir.Message(id+"/"+s, id+"/lead", false, []byte("done"))))
 	}
 }
 
@@ -504,7 +507,7 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "", false},
 		{"an earlier verify's repo links to a real repo", func(t *testing.T, f *fixture, outside string) {
 			crashRun(t, f)
-			s := &Seat{}
+			s := &taskdir.Seat{}
 			store.ReadYAML(f.e.Home.Verify("task", "seats", "soldier-1", "seat.yaml"), 1<<20, s)
 			git(t, outside, "init", "-q", "-b", "main")
 			f.commit(outside, "o.txt")

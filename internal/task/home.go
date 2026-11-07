@@ -4,11 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // IsTask reports that tasks/<name> is a task: a name without a leading dot that is a real dir,
@@ -17,23 +17,23 @@ func IsTask(h store.Home, name string) bool {
 	if strings.HasPrefix(name, ".") {
 		return false
 	}
-	if fi, err := os.Lstat(TaskDir(h, name)); err != nil || !fi.IsDir() {
+	if fi, err := os.Lstat(h.Tasks(name)); err != nil || !fi.IsDir() {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(TaskDir(h, name), "task.yaml"))
+	_, err := os.Lstat(taskdir.Dir(h.Tasks(name)).TaskYAML())
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // Starting probes, without blocking, for the flock a start holds on tasks/<name> while it
 // writes its task.
 func Starting(h store.Home, name string) bool {
-	return store.Held(TaskDir(h, name), syscall.O_DIRECTORY)
+	return store.Held(h.Tasks(name), syscall.O_DIRECTORY)
 }
 
 // Spawning probes, without blocking, for tasks/<name>/start.lock, which a start of task name
 // holds while it spawns its seats; other holders of the task's flock never take it.
 func Spawning(h store.Home, name string) bool {
-	return store.Held(filepath.Join(TaskDir(h, name), "start.lock"), 0)
+	return store.Held(taskdir.Dir(h.Tasks(name)).StartLock(), 0)
 }
 
 // Strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor

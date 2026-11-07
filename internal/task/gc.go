@@ -6,21 +6,16 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// doneName splits a tasks/.done entry named <id>.<UTC seconds>.
+// doneName splits a tasks/.done entry named <id>.<UTC seconds> whose id is a task id.
 func doneName(name string) (id string, sec int64, ok bool) {
-	i := strings.LastIndex(name, ".")
-	if i < 0 || strings.Trim(name[i+1:], "0123456789") != "" {
-		return "", 0, false
-	}
-	sec, err := strconv.ParseInt(name[i+1:], 10, 64)
-	return name[:i], sec, err == nil && checkID(name[:i]) == nil
+	id, sec, ok = taskdir.ParseRecord(name)
+	return id, sec, ok && checkID(id) == nil
 }
 
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending or
@@ -38,7 +33,7 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 		id, sec, ok := doneName(d.Name())
 		p, t := filepath.Join(dir, d.Name()), Task{}
 		if !ok || !d.IsDir() || !time.Unix(sec, 0).Before(time.Now().Add(-older)) ||
-			store.ReadYAML(filepath.Join(p, "task.yaml"), 1<<20, &t) != nil || t.ID != id {
+			store.ReadYAML(taskdir.Dir(p).TaskYAML(), 1<<20, &t) != nil || t.ID != id {
 			continue
 		}
 		if applyOf(p, nil) != noApply {

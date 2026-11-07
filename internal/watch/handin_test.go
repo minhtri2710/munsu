@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestLateVerdictNotice: a second verdict that reaches the watcher while its round is open, past
@@ -34,7 +35,7 @@ func TestLateVerdictNotice(t *testing.T) {
 			f.handIn("t1")
 			f.files()
 			if tc.absent {
-				os.WriteFile(f.path("t1", "seats", seat, "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
+				f.sd("t1", seat).WriteMark(taskdir.Absent("review_timeout"))
 			} else {
 				f.vote("t1", seat, "PASS")
 				f.files()
@@ -44,7 +45,7 @@ func TestLateVerdictNotice(t *testing.T) {
 				f.files()
 			}
 			if tc.again {
-				f.writeDone("t1", seat, task.Handin{Verdict: "FAIL", Body: "later"})
+				f.writeDone("t1", seat, taskdir.Handin{Verdict: "FAIL", Body: "later"})
 				f.files()
 			}
 			var late []string
@@ -53,7 +54,7 @@ func TestLateVerdictNotice(t *testing.T) {
 					late = append(late, n)
 				}
 			}
-			if (tc.want == "") != (len(late) == 0) || len(late) > 1 || tc.want != "" && !strings.Contains(f.read("t1", "seats", seat, "inbox", late[0]), tc.want) {
+			if (tc.want == "") != (len(late) == 0) || len(late) > 1 || tc.want != "" && !strings.Contains(f.read(filepath.Join(f.sd("t1", seat).Inbox(), late[0])), tc.want) {
 				t.Fatalf("late notices %v, want %q", late, tc.want)
 			}
 			if rs := f.handins("t1", seat); tc.again != slices.Contains(rs, "late") {
@@ -81,7 +82,7 @@ func TestDoneDuplicateRace(t *testing.T) {
 	f.clock = f.clock.Add(time.Hour)
 	f.files()
 	tk, _ := task.Load(f.e, "t1")
-	rs, _ := tk.Rounds()
+	rs, _ := tk.Dir().Rounds()
 	got := f.handins("t1", "soldier-1")
 	slices.Sort(got)
 	if len(rs) != 1 || !slices.Equal(got, []string{"duplicate", "ok"}) {

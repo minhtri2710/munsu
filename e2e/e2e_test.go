@@ -22,6 +22,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -413,7 +414,7 @@ func recorded(root string) []proc.Ident {
 	if data, err := os.ReadFile(h.WatchBeat()); err == nil && yaml.Unmarshal(data, &beat) == nil {
 		ids = append(ids, beat.Ident)
 	}
-	seats, _ := filepath.Glob(h.Tasks("*", "seats", "*", "ident"))
+	seats, _ := filepath.Glob(taskdir.Dir(h.Tasks("*")).Seat("*").Ident())
 	for _, p := range seats {
 		var id proc.Ident
 		if data, err := os.ReadFile(p); err == nil && yaml.Unmarshal(data, &id) == nil {
@@ -833,9 +834,13 @@ func (r *rig) outcome(id string, n int) (string, string) {
 	return "", ""
 }
 
+// taskDir is task id's dir, and seatDir seat's in it.
+func (r *rig) taskDir(id string) taskdir.Dir           { return taskdir.Dir(munsuOf(r.home).Tasks(id)) }
+func (r *rig) seatDir(id, seat string) taskdir.SeatDir { return r.taskDir(id).Seat(seat) }
+
 // fake is a seat's fake-harness dir: its log, step output and state.
 func (r *rig) fake(id, seat string, elem ...string) string {
-	return r.path(append([]string{"h", ".munsu", "tasks", id, "seats", seat, "cfg"}, elem...)...)
+	return filepath.Join(append([]string{r.seatDir(id, seat).Cfg()}, elem...)...)
 }
 
 func (r *rig) waitFor(what string, d time.Duration, ok func() bool) {
@@ -852,7 +857,7 @@ func (r *rig) evidence() string {
 	var b strings.Builder
 	ls, err := r.munsu("ls")
 	fmt.Fprintf(&b, "--- munsu ls (%v)\n%s\n", err, ls)
-	files, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "*", "seats", "*", "cfg", "*"))
+	files, _ := filepath.Glob(filepath.Join(r.seatDir("*", "*").Cfg(), "*"))
 	for _, f := range append([]string{munsuOf(r.home).WatchLog()}, files...) {
 		if data, err := os.ReadFile(f); err == nil {
 			fmt.Fprintf(&b, "--- %s\n%s\n", f, data[max(0, len(data)-4096):])

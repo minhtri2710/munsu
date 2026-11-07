@@ -8,13 +8,13 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // gitWait bounds a tally's read of the passed branch, as callWait bounds a host call: a git that
@@ -27,21 +27,21 @@ const tipWait = time.Minute
 
 // roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
-	n, _ := strconv.Atoi(seat[strings.LastIndex(seat, ".r")+2:])
-	return n
+	n, _ := taskdir.ParseName(seat)
+	return n.Round
 }
 
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
 // open round. A line for an ended round, for one its verdicts already decide, whose outcome line
 // tally's job has yet to write, or after the reader's first line, is late and ignored. A line
 // whose write fails is logged once and returns "", so the caller leaves it to a later pass.
-func (w *watcher) mark(t *task.Task, s, line string) string {
+func (w *watcher) mark(t *task.Task, s string, m taskdir.Mark) string {
 	rd, open := t.CurrentRound()
-	if !open || roundOf(s) != rd.N || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != task.RoundOpen {
+	if !open || roundOf(s) != rd.N || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != taskdir.RoundOpen {
 		return "late"
 	}
-	if err := store.WriteFile(w.seatDir(t, s).Verdict(), []byte(line+"\n"), 0o600); err != nil {
-		w.once(t.ID, "verdict "+t.ID+"/"+s+" "+line, err.Error())
+	if err := w.seatDir(t, s).WriteMark(m); err != nil {
+		w.once(t.ID, "verdict "+t.ID+"/"+s+" "+m.String(), err.Error())
 		return ""
 	}
 	w.tally(t, rd)
@@ -50,22 +50,22 @@ func (w *watcher) mark(t *task.Task, s, line string) string {
 
 // absent marks a reader of the open round absent, which is final.
 func (w *watcher) absent(t *task.Task, s, why string) {
-	w.mark(t, s, string(task.VerdictAbsent)+" "+why)
+	w.mark(t, s, taskdir.Absent(why))
 }
 
 // outcome is the outcome the verdicts of round rd decide, task.RoundOpen while they do not; a
 // council's waits for every advisor. The ABSENT that OpenRound gave a reader when it superseded rd
 // is no verdict, so for an ended round it is the outcome its verdicts decided before that.
-func outcome(t *task.Task, rd task.Round) task.Outcome {
+func outcome(t *task.Task, rd taskdir.Round) taskdir.Outcome {
 	readers := t.Readers(rd.N)
 	pass, fail, in, verdicts := t.Votes(readers)
-	for _, f := range verdicts {
-		if task.Superseded(f, rd.N) {
+	for _, m := range verdicts {
+		if m.Superseded(rd.N) {
 			in--
 		}
 	}
 	if t.Layout.Council && in < len(readers) {
-		return task.RoundOpen
+		return taskdir.RoundOpen
 	}
 	return task.Tally(len(readers), pass, fail, in == len(readers))
 }
@@ -73,8 +73,8 @@ func outcome(t *task.Task, rd task.Round) task.Outcome {
 // tally queues end, the job of task t that ends the open round rd, once its verdicts decide it;
 // each pass calls it, so a job that ended without the outcome line is queued again. The caller
 // holds the flock.
-func (w *watcher) tally(t *task.Task, rd task.Round) {
-	if outcome(t, rd) != task.RoundOpen {
+func (w *watcher) tally(t *task.Task, rd taskdir.Round) {
+	if outcome(t, rd) != taskdir.RoundOpen {
 		w.job(t.UUID, fmt.Sprintf("tally %s %d", t.UUID, rd.N), func() { w.end(t, rd) })
 	}
 }
@@ -90,7 +90,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 // or munsu review superseded meanwhile on that same outcome, which OpenRound wrote, only gets its
 // notices, as OpenRound killed its readers; one superseded before the next watcher ran gets them
 // from that watcher (silenced).
-func (w *watcher) end(k *task.Task, rd task.Round) {
+func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 	ctx := w.ctx
 	t, err := task.Load(w.e, k.ID)
 	if err != nil || t.UUID != k.UUID {
@@ -100,13 +100,13 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	_, _, _, verdicts := t.Votes(readers)
 	out := outcome(t, rd)
 	looks, reads := make([]func() *paneRead, len(readers)), make([]*paneRead, len(readers))
-	for i, f := range verdicts {
-		if len(f) > 1 && task.Verdict(f[0]) != task.VerdictAbsent {
+	for i, m := range verdicts {
+		if m.Rest != "" && m.Verdict != taskdir.VerdictAbsent {
 			looks[i] = w.glance(t, readers[i])
 		}
 	}
 	hs, proj := t.HandinSeat(), w.e.Config.Projects[t.Project]
-	b, g, ref := t.Branch(hs), w.e.Git(proj.Path, proj.CacheEnv), out == task.RoundPass && hs != ""
+	b, g, ref := t.Branch(hs), w.e.Git(proj.Path, proj.CacheEnv), out == taskdir.RoundPass && hs != ""
 	var tip string
 	var cut error
 	w.off(func() {
@@ -134,7 +134,7 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	w.locked(t, func(t *task.Task) {
 		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
 			written = w.ended(t, rd, out, reads, tip)
-		} else if rs, _ := t.Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == out {
+		} else if rs, _ := t.Dir().Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == out {
 			w.tell(t, rd, out, reads, tip)
 		}
 	})
@@ -162,19 +162,19 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 // rounds superseded undecided. No one read the branch since a PASS (tipUnknown). The caller holds
 // the flock.
 func (w *watcher) silenced(t *task.Task) {
-	rs, _ := t.Rounds()
+	rs, _ := t.Dir().Rounds()
 	lb, err := w.leadBox(t)
 	if err != nil {
 		return
 	}
 	council, _, _, _ := t.CouncilNotice(w.e)
 	for _, rd := range slices.Backward(rs) {
-		if rd.Outcome == task.RoundOpen {
+		if rd.Outcome == taskdir.RoundOpen {
 			continue
 		}
 		k := council
 		if !t.Layout.Council {
-			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == task.RoundStalled], rd.N)
+			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == taskdir.RoundStalled], rd.N)
 		}
 		switch {
 		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k)):
@@ -191,12 +191,8 @@ const tipUnknown = "unknown"
 
 // ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
 // line was written. The caller holds the flock.
-func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) bool {
-	data, err := os.ReadFile(filepath.Join(w.taskDir(t.ID), "round"))
-	if err == nil {
-		err = store.WriteFile(filepath.Join(w.taskDir(t.ID), "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
-	}
-	if err != nil {
+func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) bool {
+	if err := w.taskDir(t.ID).AppendRounds(taskdir.Round{N: rd.N, Sha: rd.Sha, Outcome: out}); err != nil {
 		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
 	}
@@ -210,14 +206,14 @@ func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*
 // screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread, which
 // reads as unmoved; with tipUnknown the notice pushes the passed sha, as for a moved branch, and
 // names no tip. The caller holds the flock.
-func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) {
+func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) {
 	readers := t.Readers(rd.N)
 	_, _, _, verdicts := t.Votes(readers)
 	reasons, screens := w.reasons(t, readers, verdicts, reads)
 	hs := t.HandinSeat()
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
-	if out == task.RoundPass && hs != "" {
+	if out == taskdir.RoundPass && hs != "" {
 		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha && tip != tipUnknown
 		pinned := moved || tip == tipUnknown
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
@@ -254,14 +250,14 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		}
 		msg += "."
 	}
-	if out == task.RoundStalled && t.Layout.Council {
+	if out == taskdir.RoundStalled && t.Layout.Council {
 		msg += " To run it again, run " + t.CouncilRerun() + "."
-	} else if out == task.RoundStalled {
+	} else if out == taskdir.RoundStalled {
 		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
 	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
 	kind := "decide"
-	if out == task.RoundStalled {
+	if out == taskdir.RoundStalled {
 		kind = "stalled"
 	}
 	rest := strings.TrimPrefix(msg, head)
@@ -269,7 +265,7 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		rest = "\n" + r
 	}
 	leadHead := head
-	if out == task.RoundFail && hs != "" {
+	if out == taskdir.RoundFail && hs != "" {
 		leadHead += " The hand-in seat " + hs + " got these reasons too."
 	}
 	body := "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
@@ -284,7 +280,7 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 	}
 	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
-		if out == task.RoundPass && hs != "" {
+		if out == taskdir.RoundPass && hs != "" {
 			if root, err := t.Root(w.e); err != nil {
 				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
@@ -292,12 +288,12 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 			}
 		}
 	} else {
-		if out == task.RoundFail && hs != "" {
+		if out == taskdir.RoundFail && hs != "" {
 			leadHead += fmt.Sprintf(" Wait for its next hand-in with munsu inbox %s --wait.", t.ID)
 		}
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
-	if out == task.RoundFail && hs != "" {
+	if out == taskdir.RoundFail && hs != "" {
 		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg+screens)
 	}
 }
@@ -305,20 +301,20 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 // seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
 // step and no ## Remember, only steps the seat's role can run. The root
 // task's lead gets a PASS in its own form and integrates it. passed is the PASS's branch line.
-func seatOutcome(lb box, t *task.Task, out task.Outcome, passed, head string, reasons []string) string {
+func seatOutcome(lb box, t *task.Task, out taskdir.Outcome, passed, head string, reasons []string) string {
 	role, _ := lb.t.Layout.SeatRole(lb.seat)
 	r, up := lb.t.Layout.Roles[role], lb.t.Layout.Up(lb.seat)
 	msg := head
 	switch {
-	case out == task.RoundPass && t.HandinSeat() != "":
+	case out == taskdir.RoundPass && t.HandinSeat() != "":
 		msg += fmt.Sprintf("\n%s The root task's lead integrates it, and munsu sent it this result; %s.", passed, task.Step(up, "report to %s"))
-	case out == task.RoundStalled && t.Layout.Council && r.CanStart:
+	case out == taskdir.RoundStalled && t.Layout.Council && r.CanStart:
 		msg += "\nTo run it again, run " + t.CouncilRerun() + "."
-	case out == task.RoundStalled && t.Layout.Council:
+	case out == taskdir.RoundStalled && t.Layout.Council:
 		msg += "\nTo run it again, " + task.Step(up, "ask %s") + "."
-	case out == task.RoundStalled && slices.Contains(r.CanManage, "review"):
+	case out == taskdir.RoundStalled && slices.Contains(r.CanManage, "review"):
 		msg += fmt.Sprintf("\nOpen a new round with munsu review %s, or %s.", t.ID, task.Step(up, "ask %s to stop the task"))
-	case out == task.RoundStalled:
+	case out == taskdir.RoundStalled:
 		msg += "\n" + task.Step(up, "Ask %s to open a new round or stop the task") + "."
 	}
 	return msg + "\n\n" + strings.Join(reasons, "\n\n")
@@ -363,15 +359,15 @@ func (w *watcher) retire(t *task.Task) {
 
 // reasons is each reader's verdict with a preview of its text, and screens the tail of each
 // reader whose verdict has a text, from its read in reads, made before the readers are killed.
-func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string, reads []*paneRead) (reasons []string, screens string) {
-	for i, f := range verdicts {
-		if len(f) == 0 {
+func (w *watcher) reasons(t *task.Task, readers []string, verdicts []taskdir.Mark, reads []*paneRead) (reasons []string, screens string) {
+	for i, m := range verdicts {
+		if m.Verdict == "" {
 			continue
 		}
-		if task.Verdict(f[0]) == task.VerdictAbsent || len(f) < 2 {
-			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
+		if m.Verdict == taskdir.VerdictAbsent || m.Rest == "" {
+			reasons = append(reasons, readers[i]+": "+m.String())
 		} else {
-			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
+			reasons = append(reasons, readers[i]+": "+string(m.Verdict)+"\n"+w.preview(t, readers[i], m.Rest))
 			if s := w.tail(t, readers[i], reads[i]); s != "" {
 				screens += "\n\n" + readers[i] + ":" + s
 			}
@@ -388,11 +384,11 @@ func exists(p string) bool {
 // capNotice joins head and tail, cutting head to keep the notice inside the message cap and
 // saying so, with where the rest is.
 func capNotice(t *task.Task, head, tail string) string {
-	note := fmt.Sprintf("\n\n[cut at the %d KiB message cap; the rest is in munsu ls %s]", task.MaxBody>>10, t.ID)
-	if len(head)+len(tail) <= task.MaxBody {
+	note := fmt.Sprintf("\n\n[cut at the %d KiB message cap; the rest is in munsu ls %s]", taskdir.MaxBody>>10, t.ID)
+	if len(head)+len(tail) <= taskdir.MaxBody {
 		return head + tail
 	}
-	n := task.MaxBody - len(note) - len(tail)
+	n := taskdir.MaxBody - len(note) - len(tail)
 	for n > 0 && !utf8.RuneStart(head[n]) {
 		n--
 	}
@@ -403,15 +399,16 @@ func capNotice(t *task.Task, head, tail string) string {
 // PASS and FAIL thresholds.
 func (w *watcher) tallyLine(t *task.Task, readers []string) string {
 	_, _, in, verdicts := t.Votes(readers)
-	n := map[task.Verdict]int{}
-	for _, f := range verdicts {
-		if len(f) > 0 {
-			n[task.Verdict(f[0])]++
+	n := map[taskdir.Verdict]int{}
+	for _, m := range verdicts {
+		if m.Verdict != "" {
+			n[m.Verdict]++
 		}
 	}
-	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n[task.VerdictPass], n[task.VerdictFail], n[task.VerdictBlocked], n[task.VerdictAbsent])
+	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n[taskdir.VerdictPass], n[taskdir.VerdictFail], n[taskdir.VerdictBlocked], n[taskdir.VerdictAbsent])
 	if in < len(readers) {
 		line += fmt.Sprintf(", no verdict by the outcome %d", len(readers)-in)
 	}
-	return line + fmt.Sprintf(" of N=%d; PASS needs %d of %d, FAIL needs %d", len(readers), len(readers)/2+1, len(readers), len(readers)-len(readers)/2)
+	pass, fail := task.Thresholds(len(readers))
+	return line + fmt.Sprintf(" of N=%d; PASS needs %d of %d, FAIL needs %d", len(readers), pass, len(readers), fail)
 }

@@ -10,16 +10,8 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
-
-// StatusCap is the byte cap on a seat's status line.
-const StatusCap = 200
-
-// SeatStatus is rw/status, a seat's own report of its progress (munsu status).
-type SeatStatus struct {
-	Text    string `yaml:"text,omitempty"`
-	Percent *int   `yaml:"percent,omitempty"`
-}
 
 // Status is the seat side of munsu status: it replaces the seat's rw/status whole. No text and
 // no percent clears it.
@@ -31,30 +23,14 @@ func Status(e Env, text string, percent *int) error {
 		return fmt.Errorf("--percent is %d; give 0 to 100", *percent)
 	case strings.ContainsAny(text, "\r\n"):
 		return fmt.Errorf("the -m text holds a line break; a status is one line, so send the rest with munsu send %s TEXT", e.Up())
-	case len(text) > StatusCap:
-		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), StatusCap)
+	case len(text) > taskdir.StatusCap:
+		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), taskdir.StatusCap)
 	}
-	err := store.WriteYAML(SeatAt(TaskDir(e.Home, e.Task), e.Seat).Status(), SeatStatus{text, percent})
+	err := store.WriteYAML(taskdir.Dir(e.Home.Tasks(e.Task)).Seat(e.Seat).Status(), taskdir.SeatStatus{Text: text, Percent: percent})
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", esc.Strip(e.Task), esc.Strip(e.Seat))
 	}
 	return err
-}
-
-// ReadStatus reads the rw/status in d, which the seat may also write by hand: a file that does
-// not parse reads as none, the text keeps its first line within the cap, stripped of control
-// bytes, and a percent outside 0..100 is dropped.
-func ReadStatus(d SeatDir) SeatStatus {
-	var s SeatStatus
-	if store.ReadYAML(d.Status(), 1<<10, &s) != nil {
-		return SeatStatus{}
-	}
-	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
-	s.Text = strings.TrimSpace(strings.ToValidUTF8(line[:min(len(line), StatusCap)], ""))
-	if s.Percent != nil && (*s.Percent < 0 || *s.Percent > 100) {
-		s.Percent = nil
-	}
-	return s
 }
 
 // Section is the text under a body's `## <name>` heading, up to the next level 1 or 2 heading.
@@ -110,7 +86,7 @@ func NextLines(body string) []string {
 }
 
 // LatestBody is the seat's newest hand-in or verdict body in its files/.
-func LatestBody(d SeatDir) string {
+func LatestBody(d taskdir.SeatDir) string {
 	dir := d.Files()
 	ents, _ := os.ReadDir(dir)
 	var newest os.FileInfo
@@ -122,6 +98,6 @@ func LatestBody(d SeatDir) string {
 	if newest == nil {
 		return ""
 	}
-	b, _ := store.ReadNoFollow(filepath.Join(dir, newest.Name()), 256<<10)
+	b, _ := store.ReadNoFollow(filepath.Join(dir, newest.Name()), taskdir.MaxBody)
 	return string(b)
 }

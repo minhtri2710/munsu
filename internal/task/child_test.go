@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -129,7 +130,7 @@ func TestChildRefusals(t *testing.T) {
 			r.CanManage = []string{"review", "restart"}
 			tk.Layout.Roles["captain"] = r
 			ly, _ := yaml.Marshal(tk.Layout)
-			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
 		}, "", StartOpts{}, "1 live descendants of task boss fill children.max 1; ask the lead to stop one with munsu send lead TEXT"},
 		{"max_tasks full beside a child of its own", "children: {layouts: [duo]}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "duo")
@@ -689,7 +690,7 @@ func TestManageLock(t *testing.T) {
 			_, err := Stop(context.Background(), f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
 			want(t, err, tc.err)
 			if tc.apply {
-				_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
+				_, perr := os.Lstat(taskdir.Dir(f.stopped("kid")[0]).PendingApply())
 				if retried := perr != nil; retried != (tc.err == "") {
 					t.Fatalf("apply retried %v", retried)
 				}
@@ -811,14 +812,14 @@ func TestManagedReview(t *testing.T) {
 			tk := f.kid("boss/captain-1", "t1", "duo")
 			s, _ := tk.seat("soldier-1")
 			tc.setup(f, tk, s.Tree.Path)
-			before, _ := tk.Rounds()
+			before, _ := tk.dir.Rounds()
 			by := ""
 			if tc.managed {
 				by = "boss/captain-1"
 			}
 			_, _, err := Review(context.Background(), f.e, "t1", by)
 			want(t, err, tc.err)
-			rs, _ := tk.Rounds()
+			rs, _ := tk.dir.Rounds()
 			if tc.err != "" && len(rs) != len(before) || tc.err == "" && (len(rs) != len(before)+1 || rs[len(rs)-1].Sha != git(t, s.Tree.Path, "rev-parse", "HEAD")) {
 				t.Fatalf("rounds %v, before %v", rs, before)
 			}
@@ -828,11 +829,12 @@ func TestManagedReview(t *testing.T) {
 
 // round writes round 1 on sha with outcome, or open when outcome is "".
 func (f *fixture) round(tk *Task, sha, outcome string) {
-	data := fmt.Sprintf("1 %s open\n", sha)
+	rs := []taskdir.Round{{N: 1, Sha: sha, Outcome: taskdir.RoundOpen}}
 	if outcome != "" {
-		data += fmt.Sprintf("1 %s %s\n", sha, outcome)
+		rs = append(rs, taskdir.Round{N: 1, Sha: sha, Outcome: taskdir.Outcome(outcome)})
 	}
-	os.WriteFile(filepath.Join(tk.dir, "round"), []byte(data), 0o600)
+	os.Remove(tk.dir.Round())
+	tk.dir.AppendRounds(rs...)
 }
 
 // TestResumeFleet: resuming a standing task resumes its own seats, then its live descendants
@@ -865,7 +867,7 @@ func TestCouncilChild(t *testing.T) {
 	os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
-	for _, d := range []string{filepath.Join(c.dir, "round"), filepath.Join(c.dir, "seats"), f.e.Home.Trees("c1")} {
+	for _, d := range []string{c.dir.Round(), c.dir.Seats(), f.e.Home.Trees("c1")} {
 		os.RemoveAll(d)
 	}
 	for tag := range f.host.state {

@@ -27,7 +27,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -191,10 +191,10 @@ func tail(path string, n int64) []string {
 func notices(h store.Home, s snapshot.Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
-		lead := task.SeatAt(task.TaskDir(h, t.ID), "lead")
-		ents, _ := task.SendOrder(lead.Inbox())
+		lead := taskdir.Dir(h.Tasks(t.ID)).Seat(taskdir.Lead)
+		ents, _ := taskdir.SendOrder(lead.Inbox())
 		for _, d := range ents {
-			if _, err := os.Lstat(filepath.Join(lead.Ack(), d.Name())); err != nil && strings.Contains(d.Name(), "_") {
+			if _, err := os.Lstat(filepath.Join(lead.Ack(), d.Name())); err != nil && taskdir.IsNotice(d.Name()) {
 				out = append(out, t.ID+": "+noticeLine(filepath.Join(lead.Inbox(), d.Name())))
 			}
 		}
@@ -211,7 +211,7 @@ func noticeLine(path string) string {
 	}
 	defer f.Close()
 	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
-	_, body, _ := strings.Cut(string(b), "\n\n")
+	_, body, _ := taskdir.ParseHead(string(b))
 	by, text := "", esc.Strip(body)
 	if name, rest, ok := plugin.Unframe(text); ok {
 		by, text = "plugin "+name+": ", rest
@@ -567,7 +567,7 @@ func (m *model) clocks() {
 			}
 		}
 		for _, r := range t.Rounds {
-			if r.Timeout > 0 && r.Outcome == task.RoundOpen {
+			if r.Timeout > 0 && r.Outcome == taskdir.RoundOpen {
 				m.timers[roundKey(t.ID, r.N)] = timer.New(r.Timeout - r.Age)
 			}
 		}

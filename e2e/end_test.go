@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -157,7 +158,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
 		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
 		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), watcher.Process.Pid, tc.recycle)
-		recordAt(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, tc.recycle)
+		recordAt(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), seat.Process.Pid, tc.recycle)
 		if tc.owner != "" {
 			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
 				t.Fatal(err)
@@ -336,7 +337,7 @@ func TestEndSignals(t *testing.T) {
 		}
 	}
 	seat := func(root string, data []byte) {
-		write(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), data)
+		write(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), data)
 	}
 	loner := sleep(nil)
 	leader := sleep(&syscall.SysProcAttr{Setpgid: true})

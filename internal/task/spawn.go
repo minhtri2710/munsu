@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -65,8 +66,8 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	r, ok := t.Layout.Roles[role]
 	lim, next := t.Layout.Limits, r.Count
 	for s := range t.Dynamic {
-		if i, err := strconv.Atoi(strings.TrimPrefix(s, role+"-")); err == nil {
-			next = max(next, i)
+		if n, ok := taskdir.ParseName(s); ok && n.Role == role && n.Round == 0 {
+			next = max(next, n.Index)
 		}
 	}
 	depth, maxDepth := t.Dynamic[by]+1, t.Layout.MaxDepth()
@@ -101,7 +102,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	if err != nil {
 		return "", err
 	}
-	seat := fmt.Sprintf("%s-%d", role, next+1)
+	seat := taskdir.Name{Role: role, Index: next + 1}.String()
 	if err := os.MkdirAll(string(t.SeatDir(seat)), 0o700); err != nil {
 		return "", err
 	}
@@ -110,7 +111,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 		return "", err
 	}
 	if text != "" {
-		brief, err := os.ReadFile(filepath.Join(t.dir, "brief.md"))
+		brief, err := os.ReadFile(t.dir.Brief())
 		if err == nil {
 			err = store.WriteFile(t.SeatDir(seat).Brief(), append(brief, "\n"+text+"\n"...), 0o600)
 		}
@@ -123,7 +124,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	}
 	t.Dynamic[seat] = depth
 	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
-	if err := cmp.Or(store.WriteYAML(t.SeatDir(seat).SeatYAML(), &Seat{Role: role, Request: req}), t.save()); err != nil {
+	if err := cmp.Or(store.WriteYAML(t.SeatDir(seat).SeatYAML(), &taskdir.Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
 	if err := t.spawn(ctx, e, host, seat, false); err != nil {
@@ -141,7 +142,7 @@ func (t *Task) record(seats ...string) error {
 			err = os.MkdirAll(string(t.SeatDir(s)), 0o700)
 		}
 		if err == nil {
-			err = store.WriteYAML(t.SeatDir(s).SeatYAML(), &Seat{Role: role})
+			err = store.WriteYAML(t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role})
 		}
 		if err != nil {
 			return err
@@ -228,8 +229,8 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		if len(r.Harness) == 0 {
 			return fmt.Errorf("seat %s/%s: role %s has no harness in tasks/%s/layout.yaml; not respawned: set one there, or munsu stop %s", t.ID, name, roleName, t.ID, t.ID)
 		}
-		i, _ := strconv.Atoi(strings.TrimPrefix(strings.SplitN(name, ".", 2)[0], roleName+"-"))
-		s.Harness = r.Harness[(i-1)%len(r.Harness)]
+		n, _ := taskdir.ParseName(name)
+		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
 	}
 	if s.Tmp == "" {
 		b := make([]byte, 4)
@@ -316,7 +317,7 @@ func lockFile(path string) (*os.File, error) {
 
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
 // tree at its round's sha every spawn.
-func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
+func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.treesDir(e), name)
@@ -417,7 +418,7 @@ func clearLocks(e Env, gitDir string) error {
 	return nil
 }
 
-func (t *Task) harnessSpawn(name string, s *Seat) harness.Spawn {
+func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 	_, r, _ := t.role(name)
 	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: s.Prompt,
 		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args,
@@ -439,7 +440,7 @@ var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LAN
 
 // seatEnv is the one core seat env: the spawner builds it to fail before the
 // pane opens, and exec-seat execs with it.
-func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
+func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
 	env := map[string]string{}
 	for _, kv := range e.Environ {
 		if k, v, _ := strings.Cut(kv, "="); slices.Contains(envAllow, k) || strings.HasPrefix(k, "LC_") {
@@ -463,9 +464,9 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		env[k] = v
 	}
 	env["MUNSU_TASK"], env["MUNSU_SEAT"], env[harness.GenEnv] = t.ID, name, strconv.Itoa(s.Gen)
-	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.SeatDir(name).Brief(), filepath.Join(t.dir, "roles", s.Role+".md")
+	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.SeatDir(name).Brief(), t.dir.Role(s.Role)
 	if _, err := os.Lstat(env["MUNSU_BRIEF"]); errors.Is(err, fs.ErrNotExist) {
-		env["MUNSU_BRIEF"] = filepath.Join(t.dir, "brief.md")
+		env["MUNSU_BRIEF"] = t.dir.Brief()
 	} else if err != nil {
 		return nil, err
 	}

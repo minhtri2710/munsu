@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -17,7 +18,7 @@ import (
 func (r *rig) uuid(id string) string {
 	r.t.Helper()
 	var tk struct{ UUID string }
-	if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", id, "task.yaml"))), &tk); err != nil || tk.UUID == "" {
+	if err := yaml.Unmarshal([]byte(read(r.taskDir(id).TaskYAML())), &tk); err != nil || tk.UUID == "" {
 		r.t.Fatalf("task %s uuid %q: %v", id, tk.UUID, err)
 	}
 	return tk.UUID
@@ -50,7 +51,7 @@ func TestDoneReplay(t *testing.T) {
 		r.waitFor("the watcher killed in the done hook", time.Minute, func() bool { _, err := os.Lstat(marker); return err != nil })
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("replay1", 1); return o != "" })
 		done := r.calls("done " + uuid + "/done/")
-		opens := strings.Count(read(r.path("h", ".munsu", "tasks", "replay1", "round")), " open\n")
+		opens := strings.Count(read(r.taskDir("replay1").Round()), " open\n")
 		if o, _ := r.outcome("replay1", 1); o != "PASS" || len(done) != 2 || done[0] != done[1] || opens != 1 {
 			t.Fatalf("round 1 %s, opened %d times; done calls %q\n%s", o, opens, done, r.evidence())
 		}
@@ -76,7 +77,7 @@ func TestStopApplyRetry(t *testing.T) {
 			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
 				t.Fatalf("%s: the failed apply: %v", tc.name, err)
 			}
-			pending, _ := filepath.Glob(munsuOf(r.home).Done(tc.id+".*", "pending-apply.yaml"))
+			pending, _ := filepath.Glob(taskdir.Dir(munsuOf(r.home).Done(tc.id + ".*")).PendingApply())
 			if len(pending) != 1 {
 				t.Fatalf("%s: pending-apply records %v", tc.name, pending)
 			}
@@ -137,7 +138,7 @@ roles:
 			t.Fatalf("exit notice without the harness's last line:\n%s\n%s", inbox, r.evidence())
 		}
 		r.waitFor("the exited pane closed", 30*time.Second, func() bool { return r.paneOf("die1/soldier-1") == "" })
-		if y := read(r.path("h", ".munsu", "tasks", "die1", "seats", "soldier-1", "seat.yaml")); !strings.Contains(y, "\ngen: 1\n") {
+		if y := read(r.seatDir("die1", "soldier-1").SeatYAML()); !strings.Contains(y, "\ngen: 1\n") {
 			t.Fatalf("the seat was restarted:\n%s", y)
 		}
 	})
@@ -153,15 +154,13 @@ func TestAttentionScrolled(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
 	r := newRig(t, "tmux")
-	seat := func(id, file string) string {
-		return read(r.path("h", ".munsu", "tasks", id, "seats", "soldier-1", file))
-	}
+	seat := func(id string) taskdir.SeatDir { return r.seatDir(id, "soldier-1") }
 	for _, c := range [][3]string{{"scr1", "attn: ATTN trust this folder?", "trust_gate"}, {"scr2", "attn: ATTN trust this folder?", "trust_gate"}, {"scr3", "need: NEED approve the tool call?", "needs_input"}} {
 		r.must("start", c[0], "-m", c[1]+"\nsoldier: true")
-		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return strings.Contains(seat(c[0], "seat.yaml"), "attention: "+c[2]) })
+		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return strings.Contains(read(seat(c[0]).SeatYAML()), "attention: "+c[2]) })
 	}
 	r.must("send", "scr3/soldier-1", "hello scr3")
-	mail := r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "inbox")
+	mail := r.seatDir("scr3", "soldier-1").Inbox()
 	r.waitFor("scr3's mail delivered", 30*time.Second, func() bool {
 		ents, _ := os.ReadDir(mail)
 		return slices.ContainsFunc(ents, func(d os.DirEntry) bool { return strings.Contains(read(filepath.Join(mail, d.Name())), "hello scr3") })
@@ -178,7 +177,7 @@ func TestAttentionScrolled(t *testing.T) {
 		after = beat()
 	}
 	bells := func() int { return len(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))) }
-	hook, err := os.Lstat(r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "rw", "busy"))
+	hook, err := os.Lstat(r.seatDir("scr3", "soldier-1").Busy())
 	if err != nil || bells() != 0 {
 		t.Fatalf("scr3 rung %d times while its dialog showed, hook state %v\n%s", bells(), err, r.evidence())
 	}
@@ -186,7 +185,7 @@ func TestAttentionScrolled(t *testing.T) {
 	r.seats("send-keys", "-t", r.paneOf("scr2/soldier-1"), "exit", "Enter")
 	r.seats("send-keys", "-t", r.paneOf("scr3/soldier-1"), "ok", "Enter")
 	answered := time.Now()
-	r.waitFor("scr3 unflagged", 30*time.Second, func() bool { return !strings.Contains(seat("scr3", "seat.yaml"), "attention:") })
+	r.waitFor("scr3 unflagged", 30*time.Second, func() bool { return !strings.Contains(read(seat("scr3").SeatYAML()), "attention:") })
 	t.Logf("scr3 unflagged %s after its answer", time.Since(answered).Round(time.Second))
 	r.waitFor("scr3's held mail rung", time.Minute, func() bool { return bells() > 0 })
 	var inbox string
@@ -196,14 +195,14 @@ func TestAttentionScrolled(t *testing.T) {
 	})
 	// fake writes a hook state only once rung, after the date it logs for the bell.
 	rung, _ := strconv.ParseInt(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))[0], 10, 64)
-	if fi, err := os.Lstat(r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "rw", "busy")); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Unix() < rung || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
+	if fi, err := os.Lstat(r.seatDir("scr3", "soldier-1").Busy()); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Unix() < rung || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
 		t.Fatalf("scr3: hook state written before its ring (%v), rung %d times\n%s", err, bells(), r.evidence())
 	}
-	if strings.Contains(inbox, "exited while") || strings.Contains(seat("scr1", "seat.yaml"), "attention:") || strings.Contains(seat("scr2", "seat.yaml"), "attention:") {
+	if strings.Contains(inbox, "exited while") || strings.Contains(read(seat("scr1").SeatYAML()), "attention:") || strings.Contains(read(seat("scr2").SeatYAML()), "attention:") {
 		t.Fatalf("a scrolled-off code still counts; lead inbox:\n%s\n%s", inbox, r.evidence())
 	}
 	for _, id := range []string{"scr1", "scr2"} {
-		if l := seat(id, "last.txt"); !strings.Contains(l, "ATTN trust this folder?") {
+		if l := read(seat(id).Last()); !strings.Contains(l, "ATTN trust this folder?") {
 			t.Fatalf("%s last.txt lost the scrolled-off code:\n%s", id, l)
 		}
 	}

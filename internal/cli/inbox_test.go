@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestInboxWait: --wait prints and acks like inbox, returns when a message lands, and a
@@ -53,7 +54,7 @@ func TestInboxWait(t *testing.T) {
 			}
 			lead := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead")
 			if tc.seat != "" {
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "inbox", "m1"), []byte("from: fix.login/lead\n\nhi\n"))
+				write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "inbox", "m1"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("hi\n")))
 				t.Setenv("MUNSU_TASK", tc.seat)
 				t.Setenv("MUNSU_SEAT", "soldier-1")
 			}
@@ -64,7 +65,7 @@ func TestInboxWait(t *testing.T) {
 			}
 			if tc.land {
 				time.AfterFunc(30*time.Millisecond, func() {
-					os.WriteFile(filepath.Join(lead, "inbox", "m2"), []byte("from: fix.login/soldier-1\n\nlater\n"), 0o600)
+					os.WriteFile(filepath.Join(lead, "inbox", "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("later\n")), 0o600)
 				})
 			}
 			if code := r.run(append([]string{"inbox", "--json"}, tc.args...)...); code != tc.code {

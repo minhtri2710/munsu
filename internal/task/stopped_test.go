@@ -2,13 +2,12 @@ package task
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestCouncilNoticeParent: a council child's notice goes to its parent seat; a parent that is
@@ -31,8 +30,8 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"a parent with no seat", "boss", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: t.TempDir()}
-			if err := os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"), 0o600); err != nil {
+			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: taskdir.Dir(t.TempDir())}
+			if err := tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("a", 40), Outcome: taskdir.RoundOpen}); err != nil {
 				t.Fatal(err)
 			}
 			name, inbox, ack, ok := tk.CouncilNotice(Env{Home: store.Home{Root: "/h"}})
