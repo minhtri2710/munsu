@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -19,7 +19,7 @@ import (
 // end of its first pass on a loaded config.yaml (zero before it), its last heartbeat and the
 // executable it started from.
 type Beat struct {
-	Ident   pane.Ident
+	Ident   proc.Ident
 	Service string
 	Ready   time.Time
 	Time    time.Time
@@ -70,7 +70,7 @@ const (
 // is stopped when no beat names a process that the process-identity rule proves while watch.lock is
 // held, unknown when the beat or the process cannot be read, starting before its first pass on a
 // loaded config.yaml, stale when its last beat is older than StaleAfter, else ready.
-func Readiness(h store.Home, probe func(pid int) (pane.Ident, error), now time.Time) (string, Beat) {
+func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.Time) (string, Beat) {
 	b, err := ReadBeat(h)
 	if errors.Is(err, fs.ErrNotExist) {
 		return WatcherStopped, b
@@ -79,7 +79,7 @@ func Readiness(h store.Home, probe func(pid int) (pane.Ident, error), now time.T
 	}
 	got, err := probe(b.Ident.PID)
 	switch {
-	case errors.Is(err, pane.ErrNoProcess):
+	case errors.Is(err, proc.ErrNoProcess):
 		return WatcherStopped, b
 	case err != nil:
 		return WatcherUnknown, b

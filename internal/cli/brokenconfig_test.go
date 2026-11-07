@@ -78,7 +78,7 @@ func TestBrokenConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 			if strings.HasSuffix(c.seat, "/helper-1") {
-				l, err := layout.Load("solo", "")
+				l, err := layout.Load("solo", t.TempDir())
 				if err != nil {
 					t.Fatal(err)
 				}

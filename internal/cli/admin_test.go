@@ -272,8 +272,8 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 			empty(kind+" show "+n, got)
 		}
 	}
-	show("layout", layout.List(""))
-	show("harness", harness.List(""))
+	show("layout", layout.Layouts.Builtins())
+	show("harness", harness.Adapters.Builtins())
 	if code := r.run("layout", "show", "solo"); code != 0 {
 		t.Fatal(r.err.String())
 	}
@@ -306,8 +306,8 @@ children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 `
 	const minimal = "roles: {soldier: {count: 1, access: write, hand_in: true}}\n"
 	docs := map[string][]byte{"full": []byte(full), "minimal": []byte(minimal)}
-	for _, n := range layout.List("") {
-		data, _, err := layout.Source(n, "")
+	for _, n := range layout.Layouts.Builtins() {
+		data, _, err := layout.Source(n, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -349,17 +349,19 @@ func TestHarnessVersionReason(t *testing.T) {
 }
 
 // TestListSource: layout list and harness list mark each entry built-in, user, or a user file
-// shadowing a built-in, in JSON for all and on a TTY for the user files.
+// shadowing a built-in, in JSON for all and on a TTY for the user files. A dangling user link
+// reads as missing: one named like a built-in is the built-in, any other is a user entry.
 func TestListSource(t *testing.T) {
 	for _, c := range []struct {
-		args []string
-		dir  string
-		file string
-		name string
-		want map[string]string
+		args   []string
+		dir    string
+		file   string
+		name   string
+		linked string // a built-in the user dir holds a dangling link of, as does gone
+		want   map[string]string
 	}{
-		{[]string{"layout", "list"}, "layouts", "solo.yaml", "solo", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in"}},
-		{[]string{"harness", "list"}, "harnesses", "pi.yaml", "pi", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in"}},
+		{[]string{"layout", "list"}, "layouts", "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
+		{[]string{"harness", "list"}, "harnesses", "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			r := newRig(t, false)
@@ -374,6 +376,11 @@ func TestListSource(t *testing.T) {
 			}
 			write(t, filepath.Join(munsu, c.dir, c.file), builtin)
 			write(t, filepath.Join(munsu, c.dir, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))
+			for _, n := range []string{c.linked, "gone"} {
+				if err := os.Symlink(filepath.Join(munsu, "nowhere"), filepath.Join(munsu, c.dir, n+".yaml")); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}

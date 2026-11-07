@@ -11,6 +11,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -37,7 +38,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 	probed := map[string]bool{}
 	// husks reports each pane under tag that id does not prove, once per tag,
 	// and says whether this call probed tag.
-	husks := func(host pane.Host, tag string, id pane.Ident) bool {
+	husks := func(host pane.Host, tag string, id proc.Ident) bool {
 		if probed[tag] {
 			return false
 		}
@@ -52,7 +53,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 	}
 	// orphan reports the pane of a seat that should have none, the one its ident proves, and
 	// its husks.
-	orphan := func(host pane.Host, tag string, id pane.Ident, why string) {
+	orphan := func(host pane.Host, tag string, id proc.Ident, why string) {
 		if !husks(host, tag, id) {
 			return
 		}
@@ -144,7 +145,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			}
 			husks(host, t.tag(s), id)
 			probed++
-			if host.Alive(t.tag(s), id) != pane.Dead {
+			if host.Alive(t.tag(s), id) != proc.Dead {
 				continue
 			}
 			dead = append(dead, s)
@@ -186,7 +187,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		host, err := e.Host(t.Host)
 		for _, s := range SeatNames(dir) {
 			if err == nil {
-				var ident pane.Ident
+				var ident proc.Ident
 				store.ReadYAML(SeatAt(dir, s).Ident(), 1<<20, &ident)
 				orphan(host, id+"/"+s, ident, "task "+id+" is stopped")
 			}

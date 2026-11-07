@@ -33,6 +33,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -42,7 +43,7 @@ import (
 type fakeHost struct {
 	mu       sync.Mutex
 	f        *fixture
-	state    map[string]pane.State
+	state    map[string]proc.State
 	screen   map[string][]string
 	scroll   map[string][]string // the scrollback above a tag's screen
 	spawned  []string
@@ -88,32 +89,32 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 		return 0, fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
 	h.spawned = append(h.spawned, tag)
-	h.state[tag] = pane.Alive
+	h.state[tag] = proc.Alive
 	h.gone = slices.DeleteFunc(h.gone, func(g string) bool { return g == tag })
 	id, seat, _ := strings.Cut(tag, "/")
-	err := store.WriteYAML(h.f.e.Home.Path("tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
+	err := store.WriteYAML(h.f.e.Home.Path("tasks", id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
 	if tag == h.crash {
 		close(h.crashed)
 		runtime.Goexit()
 	}
 	return os.Getpid(), err
 }
-func (h *fakeHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid(), nil }
+func (h *fakeHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid(), nil }
 
 // proven reports that id is the ident in tag's seat dir, which picks the seat's pane; a lead's
 // tag names its pane alone.
-func (h *fakeHost) proven(tag string, id pane.Ident) bool {
+func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
-	var rec pane.Ident
+	var rec proc.Ident
 	return !ok || store.ReadYAML(h.f.e.Home.Path("tasks", t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
 }
-func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
+func (h *fakeHost) Alive(tag string, _ proc.Ident) proc.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.once(h.onAlive, tag)
 	return h.state[tag]
 }
-func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
+func (h *fakeHost) Read(tag string, id proc.Ident, _ int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.once(h.onRead, tag)
@@ -131,7 +132,7 @@ func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
 	}
 	return pane.Screen{Lines: append(slices.Clone(h.scroll[tag]), h.screen[tag]...), Visible: len(h.screen[tag])}, nil
 }
-func (h *fakeHost) Ring(tag string, id pane.Ident) error {
+func (h *fakeHost) Ring(tag string, id proc.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.proven(tag, id) {
@@ -152,7 +153,7 @@ func (h *fakeHost) Notify(tag, text string) error {
 	h.notifies, h.notes = append(h.notifies, tag), append(h.notes, text)
 	return nil
 }
-func (h *fakeHost) Report(tag string, id pane.Ident, summary, progress string) error {
+func (h *fakeHost) Report(tag string, id proc.Ident, summary, progress string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.proven(tag, id) {
@@ -175,12 +176,12 @@ func (h *fakeHost) ReportNeeds(text string) error {
 	}
 	return err
 }
-func (h *fakeHost) Attach(string, pane.Ident) error              { return nil }
-func (h *fakeHost) AttachCmd(string, pane.Ident) (string, error) { return "", nil }
+func (h *fakeHost) Attach(string, proc.Ident) error              { return nil }
+func (h *fakeHost) AttachCmd(string, proc.Ident) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)                       { return "lead:%1", nil }
-func (h *fakeHost) Kill(tag string, id pane.Ident) error {
+func (h *fakeHost) Kill(tag string, id proc.Ident) error {
 	// As tmux does, a pane whose process id runs another program is not closed.
-	if pane.Replaced(id, h.f.sys.probe) != "" {
+	if proc.Replaced(id, h.f.sys.probe) != "" {
 		return pane.ErrMismatch
 	}
 	h.mu.Lock()
@@ -190,7 +191,7 @@ func (h *fakeHost) Kill(tag string, id pane.Ident) error {
 		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
 	}
 	h.killed = append(h.killed, tag)
-	h.state[tag] = pane.Dead
+	h.state[tag] = proc.Dead
 	h.gone = append(h.gone, tag)
 	if tag == h.crash {
 		close(h.crashed)
@@ -375,7 +376,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
+	f.host = &fakeHost{f: f, state: map[string]proc.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
 	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, os.ErrNotExist
@@ -539,12 +540,12 @@ func (f *fixture) notice(id, name string, want, not []string) {
 // execs leaves t1/seat's pid running with its start time, as another program.
 func execs(f *fixture, seat string) {
 	f.t.Helper()
-	var id pane.Ident
+	var id proc.Ident
 	if err := store.ReadYAML(f.path("t1", "seats", seat, "ident"), 1<<20, &id); err != nil {
 		f.t.Fatal(err)
 	}
-	f.sys.probe = func(pid int) (pane.Ident, error) {
-		return pane.Ident{PID: pid, Start: id.Start, Program: "/bin/other --flag"}, nil
+	f.sys.probe = func(pid int) (proc.Ident, error) {
+		return proc.Ident{PID: pid, Start: id.Start, Program: "/bin/other --flag"}, nil
 	}
 }
 
@@ -1626,7 +1627,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop --dry-run", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndry_run: true\n", "a seat cannot dry-run stop", false, nil, ""},
 		{"--dry-run with no verb", captain, name, "kind: manage\ntarget: gk\ndry_run: true\n", "a seat cannot dry-run manage;", false, nil, ""},
 		{"no verb", captain, name, "kind: manage\ntarget: gk\n", "role captain may not manage task gk", false, nil, ""},
-		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown", false, func(f *fixture) { f.host.state["kid/soldier-1"] = proc.Unknown }, ""},
 		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link", false, func(f *fixture) {
 			p := f.path("kid", "seats", "soldier-1", "ident")
 			os.Rename(p, p+".real")
@@ -1655,7 +1656,7 @@ func TestRequestRefusals(t *testing.T) {
 			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
 			tk.Lead, tk.Parent = "", "boss/captain-1"
 			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
-			f.host.state["c2/soldier-1"] = pane.Dead
+			f.host.state["c2/soldier-1"] = proc.Dead
 		}, ""},
 		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "start needs --layout naming one of layout stand's children.layouts [duo]", false, nil, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
@@ -2106,12 +2107,12 @@ func TestStartRequest(t *testing.T) {
 	standing := func(f *fixture) {
 		child(f, "c2", "stand", "boss/captain-1")
 		child(f, "gc", "", "c2/captain-1")
-		f.host.state["c2/captain-1"] = pane.Dead
+		f.host.state["c2/captain-1"] = proc.Dead
 	}
 	// unload makes c2 not load, its task.yaml kept as c2.yaml in HOME, once its resume reaches
 	// gc/soldier-1, dead.
 	unload := func(f *fixture) {
-		f.host.state["gc/soldier-1"] = pane.Dead
+		f.host.state["gc/soldier-1"] = proc.Dead
 		f.host.onAlive = map[string]func(){"gc/soldier-1": f.unload("c2")}
 	}
 	for _, tc := range []struct {
@@ -2125,16 +2126,16 @@ func TestStartRequest(t *testing.T) {
 		{"a new child", func(f *fixture) {}, "c2/soldier-1", "c2/soldier-1 did not start" + one, "spawn", "c2", "soldier-1", spawned("c2/soldier-1"), 1},
 		{"an existing child", func(f *fixture) {
 			child(f, "c2", "", "boss/captain-1")
-			f.host.state["c2/soldier-1"] = pane.Dead
+			f.host.state["c2/soldier-1"] = proc.Dead
 		}, "c2/soldier-1", "c2/soldier-1 did not start" + one, "spawn", "c2", "soldier-1", spawned("c2/soldier-1"), 1},
 		{"an existing child's two seats", func(f *fixture) {
 			child(f, "c2", "trio", "boss/captain-1")
-			f.host.state["c2/soldier-1"], f.host.state["c2/helper-1"] = pane.Dead, pane.Dead
+			f.host.state["c2/soldier-1"], f.host.state["c2/helper-1"] = proc.Dead, proc.Dead
 		}, "c2/", "c2/soldier-1, c2/helper-1 did not start" + more, "spawn", "c2", "helper-1", spawned("c2/helper-1"), 2},
 		{"an existing standing child's kid", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
 			child(f, "gc", "", "c2/captain-1")
-			f.host.state["gc/soldier-1"] = pane.Dead
+			f.host.state["gc/soldier-1"] = proc.Dead
 		}, "gc/soldier-1", "gc/soldier-1 did not start" + one, "spawn", "gc", "soldier-1", spawned("gc/soldier-1"), 1},
 		{"an existing standing child's kid whose round does not open", func(f *fixture) {
 			child(f, "c2", "stand", "boss/captain-1")
@@ -2145,7 +2146,7 @@ func TestStartRequest(t *testing.T) {
 			child(f, "c2", "stand", "boss/captain-1")
 			child(f, "gc", "stand", "c2/captain-1")
 			child(f, "ggc", "", "gc/captain-1")
-			f.host.state["ggc/soldier-1"] = pane.Dead
+			f.host.state["ggc/soldier-1"] = proc.Dead
 		}, "ggc/soldier-1", "ggc/soldier-1 did not start" + one, "spawn", "ggc", "soldier-1", spawned("ggc/soldier-1"), 1},
 		{"an existing standing child's seat and its kid whose round does not open", func(f *fixture) {
 			standing(f)
@@ -3093,7 +3094,7 @@ func TestHoldMode(t *testing.T) {
 		{"live", "", false, func(*fixture) {}},
 		{"live and busy, steer", "", true, func(*fixture) {}},
 		{"dead", "its pane is gone", false, func(f *fixture) {
-			f.host.state["t1/soldier-1"], f.host.gone = pane.Dead, []string{"t1/soldier-1"}
+			f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"}
 		}},
 		{"retired", "it is retired", false, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
@@ -3230,7 +3231,7 @@ func TestReportUp(t *testing.T) {
 			screen, tail, cut := []string{"did it", "token: abc123secret"}, task.ScreenFrame+"did it\ntoken: [redacted]", false
 			switch tc.screen {
 			case "dead":
-				f.host.state["t1/helper-1"], tail = pane.Dead, ""
+				f.host.state["t1/helper-1"], tail = proc.Dead, ""
 			case "long":
 				// Trial 33's lines of 4-byte runes: of the bottom 12, the 2 KiB cut lands one byte into
 				// line 07's 57th rune, so the tail starts at line 08.
@@ -4085,7 +4086,7 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("second undelivered within the hour: lead %v rings %d", n, len(f.host.rings))
 	}
 	f.clock = f.clock.Add(time.Hour)
-	f.host.state["t1/soldier-1"], f.host.gone = pane.Dead, []string{"t1/soldier-1"}
+	f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"}
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m3"), []byte("from: lead\n\nx"), 0o600)
 	f.files()
 	if n := f.inbox("t1", "lead"); len(n) != 2 {
@@ -4099,7 +4100,7 @@ func TestLadder(t *testing.T) {
 	if f.w.bells["t1/soldier-1"] != nil {
 		t.Fatalf("bells %v", f.w.bells)
 	}
-	f.host.state["t1/soldier-1"], f.host.gone = pane.Alive, nil
+	f.host.state["t1/soldier-1"], f.host.gone = proc.Alive, nil
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m4"), []byte("from: lead\n\nx"), 0o600)
 	f.files()
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", "m4"), nil, 0o600)
@@ -4119,8 +4120,8 @@ func TestRungFour(t *testing.T) {
 		gone      func(f *fixture)
 		not       []string
 	}{
-		{"dead", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, []string{"munsu attach"}},
-		{"unknown", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }, []string{"munsu attach"}},
+		{"dead", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, []string{"munsu attach"}},
+		{"unknown", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Unknown }, []string{"munsu attach"}},
 		{"ident unreadable", "soldier-1", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }, []string{"munsu attach"}},
 		{"host error", "soldier-1", func(f *fixture) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
@@ -4213,7 +4214,7 @@ func TestRetiredSeat(t *testing.T) {
 				f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
 			}
 			if tc.during {
-				f.host.state["boss/captain-2"] = pane.Dead
+				f.host.state["boss/captain-2"] = proc.Dead
 				f.host.onRead = map[string]func(){"boss/captain-2": func() {
 					if strings.HasPrefix(tc.row, "its task stopped") {
 						f.stopped("boss")
@@ -4706,7 +4707,7 @@ func TestExitReason(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "")
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			if tc.before != nil {
 				tc.before(f)
 			}
@@ -4774,7 +4775,7 @@ func TestDeadStepMail(t *testing.T) {
 			f.handIn("t1")
 			f.files()
 			f.host.screen["t1/reviewer-1.r1"] = []string{tc.screen}
-			f.host.state["t1/reviewer-1.r1"] = pane.Dead
+			f.host.state["t1/reviewer-1.r1"] = proc.Dead
 			f.panes()
 			lead := f.inbox("t1", "lead")
 			if _, err := task.Send(f.e, "t1/reviewer-1.r1", []byte("x"), false, false); err != nil {
@@ -4995,8 +4996,8 @@ func TestPanes(t *testing.T) {
 		f.start("t1", "")
 		f.handIn("t1")
 		f.files()
-		f.host.state["t1/reviewer-1.r1"] = pane.Dead
-		f.host.state["t1/soldier-1"] = pane.Dead
+		f.host.state["t1/reviewer-1.r1"] = proc.Dead
+		f.host.state["t1/soldier-1"] = proc.Dead
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.panes()
@@ -5008,7 +5009,7 @@ func TestPanes(t *testing.T) {
 		if err := task.Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
 			t.Fatalf("restart of a reader that exited: %v", err)
 		}
-		f.host.state["t1/reviewer-1.r1"] = pane.Dead
+		f.host.state["t1/reviewer-1.r1"] = proc.Dead
 		f.clock = f.clock.Add(time.Minute)
 		f.panes()
 		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exit\n" || b != "ABSENT review_timeout\n" {
@@ -5029,12 +5030,12 @@ func TestPanes(t *testing.T) {
 			absent  string
 			young   bool
 		}{
-			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit", false},
-			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit", true},
-			{"dead since before review_timeout", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead; f.panes() }, "ABSENT exit\n", "exit", "", false},
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = proc.Dead }, "ABSENT exit\n", "", "exit", false},
+			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = proc.Dead }, "ABSENT exit\n", "", "exit", true},
+			{"dead since before review_timeout", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = proc.Dead; f.panes() }, "ABSENT exit\n", "exit", "", false},
 			{"alive with a screen that cannot be read", func(f *fixture) { f.host.readFail = "t1/reviewer-1.r1" }, "ABSENT review_timeout\n", "", "", false},
 			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention", "", false},
-			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit", false},
+			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = proc.Unknown }, "ABSENT review_timeout\n", "", "exit", false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -5067,7 +5068,7 @@ func TestPanes(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.start("t1", "")
-		f.host.state["t1/soldier-1"] = pane.Unknown
+		f.host.state["t1/soldier-1"] = proc.Unknown
 		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
 		f.panes()
 		if s := f.seat("t1", "soldier-1"); s.Attention != "" || len(f.inbox("t1", "lead")) != 0 {
@@ -5185,7 +5186,7 @@ func TestPanes(t *testing.T) {
 				f.host.gone = []string{tag}
 			}
 			before := f.inbox("t1", "lead")
-			f.host.state[tag] = pane.Dead
+			f.host.state[tag] = proc.Dead
 			if tc.execs {
 				killed = nil
 				execs(f, tc.seat)
@@ -5248,7 +5249,7 @@ func TestPanes(t *testing.T) {
 		}
 	}
 	later := func(since ...func(f *fixture)) func(f *fixture) { return after(time.Minute, since...) }
-	reads := func(s pane.State, readFail string) func(f *fixture) {
+	reads := func(s proc.State, readFail string) func(f *fixture) {
 		return func(f *fixture) { f.host.state["t1/soldier-1"], f.host.readFail = s, readFail }
 	}
 	// recorded sets the hash seat.yaml keeps to screen's, or drops it for none.
@@ -5372,8 +5373,8 @@ func TestPanes(t *testing.T) {
 		{"needs_input off two reads ScreenClear apart, no hook state since", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear), working}}, "", 1, 1},
 		{"needs_input off two reads ScreenClear apart, the 1s pass", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear, second), working}}, "", 1, 1},
 		{"needs_input off two reads under ScreenClear apart", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear - time.Second), working}}, "needs_input", 1, 0},
-		{"needs_input off two reads with a failed read between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(pane.Alive, "t1/soldier-1")), working}, {after(harness.ScreenClear, reads(pane.Alive, "")), working}}, "needs_input", 1, 0},
-		{"needs_input off two reads with the pane not alive between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(pane.Unknown, "")), working}, {after(harness.ScreenClear, reads(pane.Alive, "")), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads with a failed read between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(proc.Alive, "t1/soldier-1")), working}, {after(harness.ScreenClear, reads(proc.Alive, "")), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads with the pane not alive between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(proc.Unknown, "")), working}, {after(harness.ScreenClear, reads(proc.Alive, "")), working}}, "needs_input", 1, 0},
 		{"needs_input off two reads with its marker back between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5 * time.Second), dialog}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
 		{"needs_input redrawn with a spinner frame", hook, working, nil, []step{{later(), dialog}, {after(harness.ScreenClear), []string{"⠋ DIALOG?"}}, {after(harness.ScreenClear), []string{"⠙ DIALOG?"}}}, "needs_input", 1, 0},
 		{"needs_input off two reads of the screen it was set on", hook, working, nil, []step{{later(), dialog}, {later(recorded(working...)), working}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
@@ -6156,7 +6157,7 @@ func TestRunStaysUp(t *testing.T) {
 					t.Fatalf("while %s's %s hung, mail was routed after %s and its task flock taken after %s (the call returned after %s), over %s", tc.hung, tc.call, took(routed), took(locked), took(freed), routeBound)
 				}
 			}
-			if st, _ := beat.Readiness(f.e.Home, pane.Probe, f.clock); st != beat.WatcherStopped {
+			if st, _ := beat.Readiness(f.e.Home, proc.Probe, f.clock); st != beat.WatcherStopped {
 				t.Fatalf("watcher %s after Run returned", st)
 			}
 			if _, err := os.Lstat(h.Path("watch.pid")); err == nil {
@@ -6212,7 +6213,7 @@ func TestRunSIGTERM(t *testing.T) {
 			switch sleeps {
 			case 1:
 				f.host.mu.Lock()
-				f.host.state["t1/soldier-1"] = pane.Dead
+				f.host.state["t1/soldier-1"] = proc.Dead
 				f.host.mu.Unlock()
 				f.advance(panePoll)
 			case 2:
@@ -6456,7 +6457,7 @@ func TestCouncilRetire(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.logs > 0 {
-				f.host.state["t1/advisor-1.r1"] = pane.Unknown
+				f.host.state["t1/advisor-1.r1"] = proc.Unknown
 			}
 			if tc.acked {
 				os.MkdirAll(ack, 0o700)
@@ -6468,7 +6469,7 @@ func TestCouncilRetire(t *testing.T) {
 				t.Fatalf("task dir %v, want live %v; logs %v", err, tc.live, f.logs)
 			}
 			if tc.logs > 0 {
-				f.host.state["t1/advisor-1.r1"] = pane.Dead
+				f.host.state["t1/advisor-1.r1"] = proc.Dead
 				f.files()
 				if _, err := os.Lstat(f.path("t1")); err == nil {
 					t.Fatal("the council was not stopped once its stop could run")
@@ -6603,7 +6604,7 @@ func TestStopUnread(t *testing.T) {
 					e.Warn = func(s string) { warns = append(warns, s) }
 					o := task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "pollx", DryRun: true}
 					if tc.kind == "dry refused" {
-						f.host.state["t1/scribe-1"] = pane.Unknown
+						f.host.state["t1/scribe-1"] = proc.Unknown
 						_, err := task.Start(context.Background(), e, o)
 						o.DryRun = false
 						if _, serr := task.Start(context.Background(), f.e, o); err == nil || err.Error() != fmt.Sprint(serr) {
@@ -7127,7 +7128,7 @@ func TestUndeliveredKey(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("pager", "notice", nil)
 	f.start("t1", "")
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"] = proc.Dead
 	hooks := func() int {
 		f.w.jobs.Wait()
 		all, _ := os.ReadFile(filepath.Join(dir, "notice.all"))

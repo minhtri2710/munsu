@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // tmux runs seats on a private server whose socket is in the munsu home, one window per seat
@@ -116,19 +118,19 @@ func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 	return pid, nil
 }
 
-func (t *tmux) PanePID(tag string, _ Ident) (int, error) {
+func (t *tmux) PanePID(tag string, _ proc.Ident) (int, error) {
 	p, err := t.resolve(tag)
 	return p.pid, err
 }
 
-func (t *tmux) Alive(tag string, id Ident) State {
+func (t *tmux) Alive(tag string, id proc.Ident) proc.State {
 	p, err := t.resolve(tag)
 	return check(p.pid, err, id, t.probe)
 }
 
 // Read takes the pane's height and its capture in one tmux call, so no resize falls between
 // them. capture-pane prints every visible row, blank ones too, after the scrollback.
-func (t *tmux) Read(tag string, _ Ident, lines int) (Screen, error) {
+func (t *tmux) Read(tag string, _ proc.Ident, lines int) (Screen, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return Screen{}, err
@@ -147,7 +149,7 @@ func (t *tmux) Read(tag string, _ Ident, lines int) (Screen, error) {
 
 // ReadJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;
 // those are trimmed.
-func (t *tmux) ReadJoined(tag string, _ Ident, lines int) ([]string, error) {
+func (t *tmux) ReadJoined(tag string, _ proc.Ident, lines int) ([]string, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return nil, err
@@ -166,13 +168,13 @@ func (t *tmux) ReadJoined(tag string, _ Ident, lines int) ([]string, error) {
 // ringDead is what Ring's tmux call prints when the pane is dead.
 const ringDead = "munsu-ring-dead"
 
-func (t *tmux) Ring(tag string, _ Ident) error {
+func (t *tmux) Ring(tag string, _ proc.Ident) error {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return err
 	}
 	if p.dead {
-		return ErrNoProcess
+		return proc.ErrNoProcess
 	}
 	// The doorbell would land in a draft: hold while a writable client whose active pane is this
 	// one has a key stamp under 3 s old. tmux stamps whole seconds, so a ring may follow a key by
@@ -203,14 +205,14 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 			return err
 		}
 		if strings.TrimSpace(string(out)) == ringDead {
-			return ErrNoProcess
+			return proc.ErrNoProcess
 		}
 	}
 	return nil
 }
 
-func (*tmux) Report(string, Ident, string, string) error { return nil }
-func (*tmux) ReportNeeds(string) error                   { return nil }
+func (*tmux) Report(string, proc.Ident, string, string) error { return nil }
+func (*tmux) ReportNeeds(string) error                        { return nil }
 
 func (t *tmux) Notify(tag, text string) error {
 	p, err := t.resolve(tag)
@@ -221,7 +223,7 @@ func (t *tmux) Notify(tag, text string) error {
 	return err
 }
 
-func (t *tmux) Kill(tag string, id Ident) error {
+func (t *tmux) Kill(tag string, id proc.Ident) error {
 	p, err := t.resolve(tag)
 	if errors.Is(err, ErrGone) {
 		return nil
@@ -239,7 +241,7 @@ func (t *tmux) Kill(tag string, id Ident) error {
 	return err
 }
 
-func (t *tmux) Attach(tag string, _ Ident) error {
+func (t *tmux) Attach(tag string, _ proc.Ident) error {
 	cmds, err := t.attach(tag)
 	if err != nil {
 		return err
@@ -253,7 +255,7 @@ func (t *tmux) Attach(tag string, _ Ident) error {
 
 func (t *tmux) AttachHandsOverTerminal() {}
 
-func (t *tmux) AttachCmd(tag string, _ Ident) (string, error) { return shellLine(t.attach(tag)) }
+func (t *tmux) AttachCmd(tag string, _ proc.Ident) (string, error) { return shellLine(t.attach(tag)) }
 
 func (t *tmux) attach(tag string) ([][]string, error) {
 	p, err := t.resolve(tag)

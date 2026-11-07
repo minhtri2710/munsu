@@ -6,11 +6,11 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -67,12 +67,15 @@ func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 	return p, nil
 }
 
+// prompts are the config prompts files: user files only, read without following a link.
+var prompts = asset.Kind{Read: func(path string) ([]byte, error) { return store.ReadNoFollow(path, 1<<20) }}
+
 func userPrompt(h store.Home, file string) ([]byte, error) {
-	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
+	b, _, err := prompts.Load(h.Path("prompts"), file)
+	switch {
+	case errors.Is(err, asset.ErrNotPlain):
 		return nil, fmt.Errorf("%q is not a plain file name in %s", file, h.Path("prompts"))
-	}
-	b, err := store.ReadNoFollow(h.Path("prompts", file), 1<<20)
-	if errors.Is(err, fs.ErrNotExist) {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil, noPrompt{file, h.Path("prompts")}
 	}
 	return b, err

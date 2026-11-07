@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -170,7 +171,7 @@ type In struct {
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	s := Snapshot{Tasks: []Task{}}
 	var b beat.Beat
-	s.Watcher, b = beat.Readiness(e.Home, pane.Probe, time.Now())
+	s.Watcher, b = beat.Readiness(e.Home, proc.Probe, time.Now())
 	ts, err := task.List(e)
 	if err != nil {
 		return s, err
@@ -373,7 +374,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case herr != nil:
 			sv.State = "unknown"
 		default:
-			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+sv.Name, ss.Ident)]
+			sv.State = map[proc.State]string{proc.Alive: "alive", proc.Dead: "dead", proc.Unknown: "unknown"}[host.Alive(t.ID+"/"+sv.Name, ss.Ident)]
 			asked[sv.Name] = true
 		}
 		// The watcher's silent rule: a seat with access that is not idle and whose capture,
@@ -485,7 +486,7 @@ func reason(body string) string {
 // and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
 // ident in d picks its pane.
 func Screen(d task.SeatDir, tag, state string, host pane.Host) (lines []string, kept bool) {
-	var id pane.Ident
+	var id proc.Ident
 	if host != nil {
 		store.ReadYAML(d.Ident(), 1<<20, &id)
 	}

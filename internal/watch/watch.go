@@ -24,8 +24,8 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
-	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -45,12 +45,12 @@ const (
 type sys struct {
 	now, stamp func() time.Time
 	sleep      func(time.Duration)
-	probe      func(pid int) (pane.Ident, error)
+	probe      func(pid int) (proc.Ident, error)
 	log        *log.Logger
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, log: log.Default()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: proc.Probe, log: log.Default()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and

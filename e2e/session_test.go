@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // realServers names the Human's own pane servers, read before run scrubs the environment:
@@ -51,7 +51,7 @@ func findServers() realServers {
 // paneState is a pane's root process, probed by pid, or the error probing it, and its
 // foreground, as "pid command" items.
 type paneState struct {
-	root    pane.Ident
+	root    proc.Ident
 	rootErr string
 	fg      string
 	pid     int
@@ -199,7 +199,7 @@ func (s realServers) snapTmux(sock string, units map[string]paneState) error {
 }
 
 func rootState(pid int, fg string) paneState {
-	id, err := pane.Probe(pid)
+	id, err := proc.Probe(pid)
 	s := paneState{root: id, fg: fg, pid: pid}
 	if err != nil {
 		s.rootErr = err.Error()
@@ -362,7 +362,7 @@ func judge(before, after snapshot, strays, left []string) (fails, infos []string
 // TestSessionDiff: a real unit that is gone or runs another root process fails the run; an
 // added unit and a changed foreground are only noted.
 func TestSessionDiff(t *testing.T) {
-	sh := paneState{root: pane.Ident{PID: 7, Start: time.Date(2026, 10, 23, 10, 0, 0, 0, time.Local), Boot: "b1", Ticks: 500, Program: "-fish"}, fg: "7 fish", pid: 7}
+	sh := paneState{root: proc.Ident{PID: 7, Start: time.Date(2026, 10, 23, 10, 0, 0, 0, time.Local), Boot: "b1", Ticks: 500, Program: "-fish"}, fg: "7 fish", pid: 7}
 	pi := sh
 	pi.fg = "9 pi"
 	stepped := sh

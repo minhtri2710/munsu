@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,12 +12,12 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/desktop"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 type fake struct {
@@ -83,7 +82,7 @@ func rexCall(block, method string, args ...string) []string {
 // fakeHost answers the read-only calls of each host: the seat pane has pid panePID, or on tmux
 // and rex is a dead kept pane when panePID is negative, and listErr fails the pane listing as a
 // host error would. Each host also lists an untagged pane.
-func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
+func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (proc.Ident, error)) (Host, *fake) {
 	f := &fake{}
 	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }}
 	if kind == "tmux" {
@@ -188,37 +187,37 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 }
 
 func TestAliveAndKill(t *testing.T) {
-	rec := Ident{PID: 4242, Start: start, Program: "/usr/local/bin/claude"}
-	is := func(id Ident, err error) func(int) (Ident, error) {
-		return func(int) (Ident, error) { return id, err }
+	rec := proc.Ident{PID: 4242, Start: start, Program: "/usr/local/bin/claude"}
+	is := func(id proc.Ident, err error) func(int) (proc.Ident, error) {
+		return func(int) (proc.Ident, error) { return id, err }
 	}
 	rows := []struct {
 		name    string
 		tag     string
 		panePID int
 		listErr error
-		probe   func(int) (Ident, error)
-		state   State
+		probe   func(int) (proc.Ident, error)
+		state   proc.State
 		killErr string // "" means Kill closes the pane, "-" means Kill returns nil without closing
 		// replaced is what Replaced says of rec; execd: the ident Now proves for it is Alive in the
 		// pane, which Kill then closes.
 		replaced string
 		execd    bool
 	}{
-		{"matching ident kills", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), Alive, "", "", false},
-		{"interpreter-run program matches", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), Alive, "", "", false},
-		{"start time mismatch never signals", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
-		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
-		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
-		{"another program in another pane never signals", seatTag, 999, nil, is(Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
-		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
-		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error(), "", false},
-		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(Ident{}, errors.New("ps failed")), Dead, "", "", false},
-		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process", "", false},
-		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, "Permission denied", "", false},
-		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Dead, "-", "", false},
-		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, errBadTag.Error(), "", false},
-		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, errBadTag.Error(), "", false},
+		{"matching ident kills", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), proc.Alive, "", "", false},
+		{"interpreter-run program matches", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), proc.Alive, "", "", false},
+		{"start time mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, ErrMismatch.Error(), "", false},
+		{"program mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
+		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
+		{"another program in another pane never signals", seatTag, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
+		{"pane pid differs never signals", seatTag, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, ErrMismatch.Error(), "", false},
+		{"process gone never signals", seatTag, 4242, nil, is(proc.Ident{}, proc.ErrNoProcess), proc.Dead, ErrMismatch.Error(), "", false},
+		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Dead, "", "", false},
+		{"process table error reads unknown", seatTag, 4242, nil, is(proc.Ident{}, errors.New("ps failed")), proc.Unknown, "cannot read the seat process", "", false},
+		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, "Permission denied", "", false},
+		{"pane gone reads dead", "t1/gone", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Dead, "-", "", false},
+		{"empty tag matches no untagged pane", "", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
+		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
 	}
 	for _, kind := range []string{"tmux", "herdr", "rex"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"},
@@ -255,14 +254,14 @@ func TestAliveAndKill(t *testing.T) {
 						t.Fatalf("Kill err=%v closed=%v, want %q and no close", err, closed, killErr)
 					}
 				}
-				if got := Replaced(rec, r.probe); got != r.replaced {
+				if got := proc.Replaced(rec, r.probe); got != r.replaced {
 					t.Fatalf("Replaced = %q, want %q", got, r.replaced)
 				}
-				if now, s := Now(rec, r.probe); r.replaced != "" {
+				if now, s := proc.Now(rec, r.probe); r.replaced != "" {
 					h, f := fakeHost(t, kind, r.panePID, r.listErr, nil, r.probe)
-					alive := h.Alive(r.tag, now) == Alive
+					alive := h.Alive(r.tag, now) == proc.Alive
 					err := h.Kill(r.tag, now)
-					if closed := reflect.DeepEqual(f.last(), closeCmd); s != Alive || alive != r.execd || closed != r.execd || (err == nil) != (r.execd || gone) {
+					if closed := reflect.DeepEqual(f.last(), closeCmd); s != proc.Alive || alive != r.execd || closed != r.execd || (err == nil) != (r.execd || gone) {
 						t.Fatalf("the exec'd ident %+v: alive %v, Kill err=%v closed=%v; want %v", now, alive, err, closed, r.execd)
 					}
 				}
@@ -347,34 +346,34 @@ func TestHostStates(t *testing.T) {
 	rexGone := func(kind, id string) error {
 		return errors.New(`rex -S: exit status 3: Error: ` + kind + ` target "` + id + `" not found`)
 	}
-	live := Ident{PID: 1, Start: start, Program: "claude"}
+	live := proc.Ident{PID: 1, Start: start, Program: "claude"}
 	rows := []struct {
 		name, kind, tag string
 		reply           func([]string) (string, error)
-		want            State
+		want            proc.State
 	}{
-		{"tmux no server reads dead", "tmux", seatTag, tmuxErr("no server running on " + seatSock), Dead},
-		{"tmux missing socket reads dead", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (No such file or directory)"), Dead},
-		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (Permission denied)"), Unknown},
-		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 0 1 \n"), Unknown},
-		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 0 1 ab12\n"), Unknown},
-		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
-		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, Unknown},
-		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, Dead},
-		{"herdr workspace gone since workspace list reads dead", "herdr", seatTag, herdrListErr("workspace_not_found"), Dead},
-		{"herdr pane list failing with another code reads unknown", "herdr", seatTag, herdrListErr("pane_not_found"), Unknown},
-		{"herdr pane closed since pane list reads dead", "herdr", seatTag, herdrInfoErr("pane_not_found"), Dead},
-		{"herdr process-info failing with another code reads unknown", "herdr", seatTag, herdrInfoErr("workspace_not_found"), Unknown},
-		{"rex seat in an unrecorded munsu-labelled session reads dead", "rex", seatTag, rexAnswer(nil, nil), Dead},
-		{"rex session gone reads dead", "rex", seatTag, rexAnswer(rexGone("session", "s9"), nil), Dead},
-		{"rex block list failing otherwise reads unknown", "rex", seatTag, rexAnswer(errors.New("rex -S: exit status 1: Error: dial unix /h/rex.sock: connect: connection refused"), nil), Unknown},
-		{"rex block closed since the block list reads dead", "rex", seatTag, rexAnswer(nil, rexGone("block", "b2")), Dead},
-		{"rex process read failing otherwise reads unknown", "rex", seatTag, rexAnswer(nil, errors.New("rex -S: exit status 1: Error: internal: busy")), Unknown},
-		{"rex dead block beside one whose process read fails reads unknown", "rex", seatTag, rexBeside(errors.New("rex -S: exit status 1: Error: internal: busy")), Unknown},
+		{"tmux no server reads dead", "tmux", seatTag, tmuxErr("no server running on " + seatSock), proc.Dead},
+		{"tmux missing socket reads dead", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (No such file or directory)"), proc.Dead},
+		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to " + seatSock + " (Permission denied)"), proc.Unknown},
+		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 0 1 \n"), proc.Unknown},
+		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 0 1 ab12\n"), proc.Unknown},
+		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, proc.Dead},
+		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, proc.Unknown},
+		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, proc.Dead},
+		{"herdr workspace gone since workspace list reads dead", "herdr", seatTag, herdrListErr("workspace_not_found"), proc.Dead},
+		{"herdr pane list failing with another code reads unknown", "herdr", seatTag, herdrListErr("pane_not_found"), proc.Unknown},
+		{"herdr pane closed since pane list reads dead", "herdr", seatTag, herdrInfoErr("pane_not_found"), proc.Dead},
+		{"herdr process-info failing with another code reads unknown", "herdr", seatTag, herdrInfoErr("workspace_not_found"), proc.Unknown},
+		{"rex seat in an unrecorded munsu-labelled session reads dead", "rex", seatTag, rexAnswer(nil, nil), proc.Dead},
+		{"rex session gone reads dead", "rex", seatTag, rexAnswer(rexGone("session", "s9"), nil), proc.Dead},
+		{"rex block list failing otherwise reads unknown", "rex", seatTag, rexAnswer(errors.New("rex -S: exit status 1: Error: dial unix /h/rex.sock: connect: connection refused"), nil), proc.Unknown},
+		{"rex block closed since the block list reads dead", "rex", seatTag, rexAnswer(nil, rexGone("block", "b2")), proc.Dead},
+		{"rex process read failing otherwise reads unknown", "rex", seatTag, rexAnswer(nil, errors.New("rex -S: exit status 1: Error: internal: busy")), proc.Unknown},
+		{"rex dead block beside one whose process read fails reads unknown", "rex", seatTag, rexBeside(errors.New("rex -S: exit status 1: Error: internal: busy")), proc.Unknown},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }}
+		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }}
 		herdrRec, rexRec := owns(t, "herdr", "w9"), owns(t, "rex", "s9")
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
@@ -383,7 +382,7 @@ func TestHostStates(t *testing.T) {
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
-		gone := r.want == Dead
+		gone := r.want == proc.Dead
 		if _, err := h.PanePID(r.tag, live); err == nil || errors.Is(err, ErrGone) != gone {
 			t.Errorf("%s: PanePID err = %v, want gone %v", r.name, err, gone)
 		}
@@ -424,7 +423,7 @@ func TestCommands(t *testing.T) {
 	blob := func(id, off int) []string {
 		return rexCall("b2", "blob_read", fmt.Sprintf(`{"id":%d,"max_bytes":983040,"offset":%d}`, id, off))
 	}
-	seat := Ident{PID: 4242}
+	seat := proc.Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
 	clients := []string{"list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}"}
 	// ring is one of Ring's two tmux calls into %7: the paste, or in a dead pane only the buffer's
@@ -554,7 +553,7 @@ func TestCommands(t *testing.T) {
 				return out, err
 			}
 			for range 2 {
-				if err := h.Ring(seatTag, seat); !errors.Is(err, ErrNoProcess) {
+				if err := h.Ring(seatTag, seat); !errors.Is(err, proc.ErrNoProcess) {
 					return fmt.Errorf("Ring into a dead pane = %v, want ErrNoProcess", err)
 				}
 			}
@@ -627,10 +626,10 @@ func TestCommands(t *testing.T) {
 		{"tmux", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, [][]string{resolveT}},
 		{"herdr", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveH},
 		{"rex", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveR},
-		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, Ident{}) }, [][]string{
+		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, proc.Ident{}) }, [][]string{
 			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
 			append([]string{"tmux", "-S", sock}, clients...), append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
-		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
+		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", proc.Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
 		// it; any other agent state holds before the screen read, and herdr's agent_blocked on the
@@ -747,7 +746,7 @@ func TestSidebarOnlyHerdr(t *testing.T) {
 		}
 		err := h.ReportNeeds("1 need you")
 		if r.kind != "herdr" {
-			err = errors.Join(err, h.Report(seatTag, Ident{}, "x", "1%"))
+			err = errors.Join(err, h.Report(seatTag, proc.Ident{}, "x", "1%"))
 		}
 		n := 0
 		for _, c := range f.calls {
@@ -766,7 +765,7 @@ func TestRead(t *testing.T) {
 		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
 		// herdr reads only its viewport.
 		want := map[string][]string{"tmux": {"scrolled", "a", "b", "c", "d"}, "herdr": {"a", "b", "c", "d"}, "rex": {"scrolled", "a", "b", "c", "d"}}[kind]
-		got, err := h.Read(seatTag, Ident{PID: 1}, 3)
+		got, err := h.Read(seatTag, proc.Ident{PID: 1}, 3)
 		if err != nil || !reflect.DeepEqual(got.Lines, want) || !reflect.DeepEqual(got.Shown(), []string{"a", "b", "c", "d"}) {
 			t.Errorf("%s Read = %q shown %q, %v; want %q without the blank tail, shown without scrollback", kind, got.Lines, got.Shown(), err, want)
 		}
@@ -774,7 +773,7 @@ func TestRead(t *testing.T) {
 	// -J keeps trailing spaces, which ReadJoined trims.
 	for _, kind := range []string{"tmux", "rex"} {
 		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
-		if got, err := h.(JoinedReader).ReadJoined(seatTag, Ident{PID: 1}, 3); err != nil || !reflect.DeepEqual(got, []string{"scrolled", "a", "b", "c", "d"}) {
+		if got, err := h.(JoinedReader).ReadJoined(seatTag, proc.Ident{PID: 1}, 3); err != nil || !reflect.DeepEqual(got, []string{"scrolled", "a", "b", "c", "d"}) {
 			t.Errorf("%s ReadJoined = %q, %v; want the lines without trailing spaces", kind, got, err)
 		}
 	}
@@ -1138,161 +1137,6 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-// TestParseProcessTable reads ps's output and a fake procfs. On Linux a start is the boot id and
-// the starttime ticks, so a stepped wall clock, which moves btime, keeps an ident.
-func TestParseProcessTable(t *testing.T) {
-	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     /usr/local/bin/node /x/bin/pi --flag\n"))
-	want := Ident{PID: 7, Start: time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), Program: "/usr/local/bin/node /x/bin/pi --flag"}
-	if err != nil || !id.SameStart(want) || id.Program != want.Program {
-		t.Fatalf("parsePS = %+v, %v", id, err)
-	}
-	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 /bin/pi\n"} {
-		if _, err := parsePS(7, []byte(bad)); err == nil || !strings.Contains(err.Error(), "read process table") {
-			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
-		}
-	}
-	root := t.TempDir()
-	put := func(name, data string) {
-		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	proc := func(btime, boot, state string, ticks int, cmdline string) {
-		put("stat", "cpu 1 2\nbtime "+btime+"\n")
-		put("sys/kernel/random/boot_id", boot+"\n")
-		put("7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, ticks))
-		put("7/cmdline", cmdline)
-	}
-	proc("1000", "b1", "S", 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
-	rec, err := probeProc(root, 7)
-	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
-		t.Fatalf("probeProc = %+v, %v; want %+v", rec, err, want)
-	}
-	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
-		t.Fatalf("procsProc = %+v, %v", ps, err)
-	}
-	rec.Program = "pi"
-	probe := func(pid int) (Ident, error) { return probeProc(root, pid) }
-	for _, r := range []struct {
-		name, btime, boot, state string
-		ticks                    int
-		cmdline, program, comm   string
-		same                     bool
-		want                     State
-	}{
-		{"the wall clock stepped 3s", "1003", "b1", "S", 250, "pi\x00", "pi", "we(ird) x", true, Alive},
-		{"another start", "1000", "b1", "S", 251, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"another boot", "1000", "b2", "S", 250, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"a zombie, as ps names it", "1000", "b1", "Z", 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
-	} {
-		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
-		got, err := probe(7)
-		ps, perr := procsProc(root, readStat)
-		if err != nil || perr != nil || got.Program != r.program || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, probe) != r.want {
-			t.Errorf("%s: probeProc = %+v, %v; procsProc = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, probe), r.want)
-		}
-	}
-	if err := os.Mkdir(filepath.Join(root, "8"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := probe(8); !errors.Is(err, ErrNoProcess) {
-		t.Errorf("probeProc(gone) = %v, want ErrNoProcess", err)
-	}
-	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 1 {
-		t.Errorf("procsProc with pid 8 gone = %+v, %v; want pid 7 alone", ps, err)
-	}
-	// A chmod 000 stat reads as root, so pid 9's stat, readable, is refused as EACCES would be.
-	put("9/stat", "9 (x) S 1 9 9 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n")
-	denied := func(root string, pid int) (procStat, error) {
-		if pid == 9 {
-			return procStat{}, procErr(&fs.PathError{Op: "open", Path: "9/stat", Err: syscall.EACCES})
-		}
-		return readStat(root, pid)
-	}
-	if ps, err := procsProc(root, denied); err != nil || len(ps) != 1 {
-		t.Errorf("procsProc with pid 9's stat denied = %+v, %v; want pid 7 alone", ps, err)
-	}
-	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 2 {
-		t.Errorf("procsProc with pid 9 readable = %+v, %v; want pids 7 and 9", ps, err)
-	}
-	put("7/stat", "7 (x) S 1\n")
-	if _, err := probe(7); err == nil || errors.Is(err, ErrNoProcess) || !strings.Contains(err.Error(), "read process table") {
-		t.Errorf("probeProc(short stat) = %v, want a process-table error", err)
-	}
-	if _, err := procsProc(root, readStat); err == nil || !strings.Contains(err.Error(), "read process table") {
-		t.Errorf("procsProc(short stat) = %v, want a process-table error", err)
-	}
-}
-
-func TestProbe(t *testing.T) {
-	id, err := Probe(os.Getpid())
-	if err != nil || !SameProgram(id.Program, os.Args[0]) || time.Since(id.Start) > time.Hour {
-		t.Fatalf("Probe(self) = %+v, %v", id, err)
-	}
-	if ps, err := Procs(); err != nil || !ps[os.Getpid()].SameStart(id) {
-		t.Fatalf("Procs()[self] = %+v, %v; want the start of %+v", ps[os.Getpid()], err, id)
-	}
-	c := exec.Command("true")
-	if err := c.Run(); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Probe(c.Process.Pid); !errors.Is(err, ErrNoProcess) {
-		t.Fatalf("Probe(exited) = %v, want ErrNoProcess", err)
-	}
-}
-
-// Only a silent exit 1 from ps means no such process; any other failure, a ps that does not
-// answer within its bound included, reads as unknown. A whole-table read fails on each.
-func TestProbePSFailures(t *testing.T) {
-	rows := []struct {
-		name, script string
-		gone         bool
-	}{
-		{"silent exit 1 is no such process", "exit 1", true},
-		{"exit 1 with stderr is a table error", "echo 'ps: proc table unavailable' >&2; exit 1", false},
-		{"exit 2 is a table error", "exit 2", false},
-		{"killed by a signal is a table error", "kill -9 $$", false},
-		{"ps not installed is a table error", "", false},
-		{"a ps that does not answer is a table error", "exec /bin/sleep 30", false},
-	}
-	for _, r := range rows {
-		t.Run(r.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if r.script != "" {
-				if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
-					t.Fatal(err)
-				}
-			}
-			t.Setenv("PATH", dir)
-			// A ps that answers gets a budget load cannot use up; the one that hangs is cut at 1s,
-			// well before its sleep ends.
-			hung, wait := strings.Contains(r.name, "does not answer"), time.Minute
-			if hung {
-				wait = time.Second
-			}
-			start := time.Now()
-			_, err := probePS(4242, wait)
-			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
-				t.Fatalf("probePS = %v, want no-such-process %v", err, r.gone)
-			}
-			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 15*time.Second {
-				t.Fatalf("probePS = %v, want a process-table error", err)
-			}
-			start = time.Now()
-			_, perr := procsPS(wait)
-			_, aerr := ancestryPS(wait)
-			for _, err := range []error{perr, aerr} {
-				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 25*time.Second {
-					t.Fatalf("procsPS, ancestryPS = %v, %v after %s, want process-table errors", perr, aerr, time.Since(start))
-				}
-			}
-		})
-	}
-}
-
 // A host call that does not answer within callWait is a failed call naming the host, the
 // command and the bound, even when the hung host leaves a child holding its output.
 func TestCallWait(t *testing.T) {
@@ -1312,27 +1156,6 @@ func TestCallWait(t *testing.T) {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}
 		})
-	}
-}
-
-// TestAncestry: the walk follows ppid from the parent up, nearest first, and stops at a pid the
-// table lacks or one it has seen.
-func TestAncestry(t *testing.T) {
-	table := []byte("  1     0 /sbin/launchd\n 40     1 /Users/u/.local/bin/claude --resume x\n 41    40 /bin/zsh -c munsu start\n 50    50 loop\nbad line\n")
-	for _, c := range []struct {
-		pid  int
-		want []string
-	}{
-		{41, []string{"/bin/zsh -c munsu start", "/Users/u/.local/bin/claude --resume x", "/sbin/launchd"}},
-		{50, []string{"loop"}},
-		{99, nil},
-	} {
-		if got := ancestry(c.pid, table); !slices.Equal(got, c.want) {
-			t.Errorf("ancestry(%d) = %q, want %q", c.pid, got, c.want)
-		}
-	}
-	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
-		t.Fatalf("Ancestry() = %q, %v", cmds, err)
 	}
 }
 

@@ -105,7 +105,7 @@ func TestPluginCommand(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			r.forge(t)
-			l, err := layout.Load("solo", "")
+			l, err := layout.Load("solo", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +244,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	r.forge(t)
-	l, err := layout.Load("solo", "")
+	l, err := layout.Load("solo", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

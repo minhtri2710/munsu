@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -115,7 +116,7 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			if err := write(func(c *store.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is recorded.
-				if ldir := a.e.Home.Path("layouts"); ly != "" && !slices.Contains(layout.List(ldir), ly) {
+				if ldir := a.e.Home.Path("layouts"); ly != "" && !slices.Contains(layout.Layouts.List(ldir), ly) {
 					return fmt.Errorf("--layout %q names no built-in or user layout in %s/; pick one from munsu layout list", ly, ldir)
 				}
 				d := &c.Defaults
@@ -172,7 +173,7 @@ func (a *app) initCmd() *cobra.Command {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			}
 			if !a.registered() {
-				if w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now()); w == beat.WatcherReady {
+				if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w == beat.WatcherReady {
 					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+beat.InstallStep)
 				} else {
 					notes = append(notes, "no watcher service runs this home, so no task can start; "+stepClause(beat.ServiceStep(w, b.Ident.PID, false)))
@@ -264,7 +265,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				}
 				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
-			if refs := task.DanglingLayouts(c, layout.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
+			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
 				fix := task.DanglingLayoutStep + ", then run munsu check"
 				if a.e.Seat != "" {
 					fix = task.Step(a.e.Up(), "tell %s")

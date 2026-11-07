@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -36,33 +37,33 @@ var update = flag.Bool("update", false, "rewrite golden files")
 
 type fakeHost struct {
 	pane.Host
-	alive  map[string]pane.State
+	alive  map[string]proc.State
 	asked  map[string]int // Alive calls per tag, when set
 	screen []string
 	// kept are the dead seats whose pane the host keeps open; a pane neither alive nor kept is gone.
 	kept map[string]bool
 }
 
-func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
+func (f fakeHost) Alive(tag string, _ proc.Ident) proc.State {
 	if f.asked != nil {
 		f.asked[tag]++
 	}
 	return f.alive[tag]
 }
-func (f fakeHost) Read(tag string, _ pane.Ident, _ int) (pane.Screen, error) {
-	if f.alive[tag] != pane.Alive && !f.kept[tag] {
+func (f fakeHost) Read(tag string, _ proc.Ident, _ int) (pane.Screen, error) {
+	if f.alive[tag] != proc.Alive && !f.kept[tag] {
 		return pane.Screen{}, pane.ErrGone
 	}
 	return pane.Screen{Lines: f.screen, Visible: len(f.screen)}, nil
 }
-func (f fakeHost) PanePID(tag string, _ pane.Ident) (int, error) {
-	if f.alive[tag] != pane.Alive && !f.kept[tag] {
+func (f fakeHost) PanePID(tag string, _ proc.Ident) (int, error) {
+	if f.alive[tag] != proc.Alive && !f.kept[tag] {
 		return 0, pane.ErrGone
 	}
 	return 42, nil
 }
 func (fakeHost) Adopt() (string, error)        { return "", pane.ErrNoPane }
-func (fakeHost) Kill(string, pane.Ident) error { return nil }
+func (fakeHost) Kill(string, proc.Ident) error { return nil }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
@@ -99,7 +100,7 @@ func newRig(t *testing.T, tty bool) *rig {
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
 	t.Setenv("MUNSU_SEAT", "")
-	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}, asked: map[string]int{}, kept: map[string]bool{},
+	host := fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Alive}, asked: map[string]int{}, kept: map[string]bool{},
 		screen: []string{"working \x1b[31mred\x1b[0m", "\x1b]0;title\x07done"}}
 	r.host = host
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,
@@ -153,7 +154,7 @@ func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	r.watcher(t)
 	d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
-	l, err := layout.Load("solo", "")
+	l, err := layout.Load("solo", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func (r *rig) fixture(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
-	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
 	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi"})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
@@ -189,7 +190,7 @@ func (r *rig) fixture(t *testing.T) {
 // watch.lock until the test ends and writes a beat after its first pass.
 func (r *rig) watcher(t *testing.T) {
 	t.Helper()
-	id, err := pane.Probe(os.Getpid())
+	id, err := proc.Probe(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +330,7 @@ func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
 // staleWatcher leaves the fixture's watcher holding watch.lock with a beat older than
 // beat.StaleAfter.
 func staleWatcher(t *testing.T, r *rig) {
-	id, err := pane.Probe(os.Getpid())
+	id, err := proc.Probe(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +617,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	d := filepath.Join(r.home, ".munsu", "tasks", "kid")
-	l, _ := layout.Load("solo", "")
+	l, _ := layout.Load("solo", t.TempDir())
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	live := "fix.login has live children kid; stop them too with munsu stop fix.login --children stop, or hand them to the lead of root task fix.login (general, pane lead:%1) with munsu stop fix.login --children reparent"
@@ -750,7 +751,7 @@ func TestStopStopped(t *testing.T) {
 			t.Fatalf("enable %s: %s", name, r.err.String())
 		}
 	}
-	l, _ := layout.Load("solo", "")
+	l, _ := layout.Load("solo", t.TempDir())
 	for _, id := range []string{"old", "pend", "pendj"} {
 		d := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".100")
 		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
@@ -846,7 +847,7 @@ func TestStopUnread(t *testing.T) {
 			if strings.Contains(c.args, "--seat") {
 				name = "squad" // its soldier is not the hand-in seat, so --seat can retire it
 			}
-			l, _ := layout.Load(name, "")
+			l, _ := layout.Load(name, t.TempDir())
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
 			for _, n := range []string{m, "exit_lone_u3_soldier-2_1", q} {
@@ -912,9 +913,9 @@ type spawnHost struct {
 
 func (h spawnHost) Spawn(tag, _, _ string, _ []string) (int, error) {
 	id, seat, _ := strings.Cut(tag, "/")
-	return os.Getpid(), store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
+	return os.Getpid(), store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid()})
 }
-func (spawnHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid(), nil }
+func (spawnHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid(), nil }
 func (spawnHost) Adopt() (string, error)                  { return "lead:%1", nil }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
@@ -1095,7 +1096,7 @@ func TestResumeProjectWarning(t *testing.T) {
 			r.fixture(t)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
 				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
-			l, err := layout.Load("scout", "")
+			l, err := layout.Load("scout", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1116,7 +1117,7 @@ func TestResumeProjectWarning(t *testing.T) {
 func TestStartConcludedCouncil(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	l, err := layout.Load("scout", "")
+	l, err := layout.Load("scout", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1247,15 +1248,15 @@ func TestClocks(t *testing.T) {
 				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
 			}
 			if strings.Contains(tc.seat, ".r") {
-				write(t, filepath.Join(d, "seats", tc.seat, "ident"), pane.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
-				host := fakeHost{alive: map[string]pane.State{"fix.login/" + tc.seat: pane.Alive}}
+				write(t, filepath.Join(d, "seats", tc.seat, "ident"), proc.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
+				host := fakeHost{alive: map[string]proc.State{"fix.login/" + tc.seat: proc.Alive}}
 				r.a.host = func(string, string) (pane.Host, error) { return host, nil }
 				if !tc.verdict {
 					os.Remove(filepath.Join(d, "seats", tc.seat, "verdict"))
 				}
 			}
 			if tc.access != "" {
-				l, _ := layout.Load("solo", "")
+				l, _ := layout.Load("solo", t.TempDir())
 				role := l.Roles["soldier"]
 				role.Access = tc.access
 				l.Roles["soldier"] = role

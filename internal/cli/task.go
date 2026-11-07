@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -323,7 +324,7 @@ func (a *app) request(req any) error {
 // ready refuses a lead call that would open a seat's pane while the home's watcher is not
 // ready.
 func (a *app) ready() error {
-	if w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now()); w != beat.WatcherReady {
+	if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w != beat.WatcherReady {
 		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w, b)))
 	}
 	return nil
@@ -338,7 +339,7 @@ func (a *app) serviceStep(w string, b beat.Beat) string {
 // waits for it: the lead with the service step that makes it ready, a seat, which can run none,
 // with what follows.
 func (a *app) queued(what string) {
-	w, b := beat.Readiness(a.e.Home, pane.Probe, time.Now())
+	w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now())
 	if w == beat.WatcherReady {
 		return
 	}
@@ -852,7 +853,7 @@ func (a *app) attachCmd() *cobra.Command {
 					}
 				} else {
 					// Alive, starting, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
-					if noIdent || h.Alive(tag, ident) == pane.Dead {
+					if noIdent || h.Alive(tag, ident) == proc.Dead {
 						return dead()
 					}
 					return noTerminal

@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -29,7 +30,7 @@ import (
 // ReadJoined, with blank an empty screen, or with closes, as on herdr, no pane (a nil screen).
 type fakeHost struct {
 	e       *Env
-	state   map[string]pane.State
+	state   map[string]proc.State
 	died    map[string][]string
 	closes  bool
 	blank   bool
@@ -76,9 +77,9 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error
 		f.spawning(tag)
 	}
 	f.spawned = append(f.spawned, tag)
-	f.state[tag] = pane.Alive
+	f.state[tag] = proc.Alive
 	if f.exits {
-		f.state[tag] = pane.Dead
+		f.state[tag] = proc.Dead
 	}
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
 		return 0, &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
@@ -91,7 +92,7 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error
 		return f.pid, nil
 	}
 	if err := ExecSeat(*f.e, argv[2], argv[3]); err != nil {
-		f.state[tag] = pane.Dead
+		f.state[tag] = proc.Dead
 		f.died[tag] = nil
 		if f.blank {
 			f.died[tag] = []string{""}
@@ -101,7 +102,7 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error
 	}
 	return f.pid, nil
 }
-func (f *fakeHost) PanePID(tag string, _ pane.Ident) (int, error) {
+func (f *fakeHost) PanePID(tag string, _ proc.Ident) (int, error) {
 	f.asked++
 	if f.flaky > 0 {
 		f.flaky--
@@ -114,13 +115,13 @@ func (f *fakeHost) PanePID(tag string, _ pane.Ident) (int, error) {
 	}
 	return f.pid, nil
 }
-func (f *fakeHost) Alive(tag string, id pane.Ident) pane.State {
-	if f.probed[tag] && f.state[tag] == pane.Alive {
-		return pane.Running(id, f.e.Sys.probe)
+func (f *fakeHost) Alive(tag string, id proc.Ident) proc.State {
+	if f.probed[tag] && f.state[tag] == proc.Alive {
+		return proc.Running(id, f.e.Sys.probe)
 	}
 	return f.state[tag]
 }
-func (f *fakeHost) Read(tag string, _ pane.Ident, _ int) (pane.Screen, error) {
+func (f *fakeHost) Read(tag string, _ proc.Ident, _ int) (pane.Screen, error) {
 	l, err := f.lines(tag)
 	return pane.Screen{Lines: l, Visible: len(l)}, err
 }
@@ -142,42 +143,42 @@ func (f *fakeHost) lines(tag string) ([]string, error) {
 	}
 	return []string{"last screen"}, nil
 }
-func (f *fakeHost) ReadJoined(tag string, _ pane.Ident, _ int) ([]string, error) {
+func (f *fakeHost) ReadJoined(tag string, _ proc.Ident, _ int) ([]string, error) {
 	if screen, ok := f.died[tag]; ok && screen != nil {
 		return screen, nil
 	}
 	return f.lines(tag)
 }
-func (f *fakeHost) Ring(string, pane.Ident) error                   { return nil }
+func (f *fakeHost) Ring(string, proc.Ident) error                   { return nil }
 func (f *fakeHost) Notify(string, string) error                     { return nil }
-func (f *fakeHost) Report(string, pane.Ident, string, string) error { return nil }
+func (f *fakeHost) Report(string, proc.Ident, string, string) error { return nil }
 func (f *fakeHost) ReportNeeds(string) error                        { return nil }
-func (f *fakeHost) Attach(string, pane.Ident) error                 { return nil }
-func (f *fakeHost) AttachCmd(tag string, id pane.Ident) (string, error) {
+func (f *fakeHost) Attach(string, proc.Ident) error                 { return nil }
+func (f *fakeHost) AttachCmd(tag string, id proc.Ident) (string, error) {
 	if f.attachPID != 0 && id.PID != f.attachPID {
 		return "", pane.ErrGone
 	}
 	return "fake-attach " + tag, nil
 }
-func (f *fakeHost) Husks(tag string, _ pane.Ident) ([]string, error) {
+func (f *fakeHost) Husks(tag string, _ proc.Ident) ([]string, error) {
 	if tag != f.husk {
 		return nil, nil
 	}
 	return []string{"fake-focus husk " + tag}, nil
 }
-func (f *fakeHost) Kill(tag string, id pane.Ident) error {
+func (f *fakeHost) Kill(tag string, id proc.Ident) error {
 	if f.killErr != nil && (f.killAt == "" || f.killAt == tag) {
 		return f.killErr
 	}
 	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.
-	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == pane.Alive) {
+	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == proc.Alive) {
 		return map[bool]error{true: pane.ErrMismatch, false: nil}[ok]
 	}
 	if f.hup != 0 && id.PID == f.hup {
 		syscall.Kill(-f.hup, syscall.SIGHUP)
 	}
 	f.killed = append(f.killed, tag)
-	f.state[tag] = pane.Dead
+	f.state[tag] = proc.Dead
 	return nil
 }
 func (f *fakeHost) Adopt() (string, error) {
@@ -321,7 +322,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
-	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: "lead:%1"}
+	f.host = &fakeHost{e: &f.e, state: map[string]proc.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
@@ -333,7 +334,7 @@ func newFixture(t *testing.T) *fixture {
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }, Sys: OS()}
 	boot := time.Now()
 	sys := f.e.Sys
-	sys.probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
+	sys.probe = func(pid int) (proc.Ident, error) { return proc.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
 	sys.execve = func(bin string, argv, env []string) error {
 		m := map[string]string{}
 		for _, kv := range env {
@@ -345,7 +346,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	// A seat's pid here is the test process's own, so no group or member is signalled.
 	sys.killGroup = func(pid int) error { f.endedGroups = append(f.endedGroups, pid); return nil }
-	sys.procs = func() (map[int]pane.Proc, error) { return nil, nil }
+	sys.procs = func() (map[int]proc.Proc, error) { return nil, nil }
 	// Every seat here reads alive, so none would exit on the hangup.
 	sys.hangupWait = 0
 	return f
@@ -769,7 +770,7 @@ func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 	f.host.adopting = func() { got = append(got, fmt.Sprint("adopt ", Spawning(f.e.Home, "t1"))) }
 	f.mustStart("t1")
 	after := []bool{Spawning(f.e.Home, "t1")}
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -951,7 +952,7 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 			if tc.gone {
 				exec := f.e.Sys.execve
 				f.e.Sys.execve = func(bin string, argv, env []string) error {
-					f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+					f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 					return exec(bin, argv, env)
 				}
 			}
@@ -1017,7 +1018,7 @@ func TestReviewRefusals(t *testing.T) {
 		{"an open council", board, nil, "task t1 has no hand-in seat to review; council t1's round 1 is open and waits for advisor-1.r1, advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion"},
 		{"an open council with a dead advisor", board, func(f *fixture, tk *Task) {
 			os.WriteFile(tk.SeatDir("advisor-1.r1").Verdict(), []byte("PASS ok\n"), 0o600)
-			f.host.state["t1/advisor-2.r1"] = pane.Dead
+			f.host.state["t1/advisor-2.r1"] = proc.Dead
 		}, "waits for advisor-2.r1; advisor-2.r1 is dead, and unless it is restarted the round counts it absent at %t: revive it with munsu restart t1/advisor-2.r1"},
 		{"a concluded council", board, func(f *fixture, tk *Task) { endRound(f, tk) }, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
@@ -1069,7 +1070,7 @@ func TestResume(t *testing.T) {
 	os.WriteFile(filepath.Join(r1.Tree.Path, "planted"), nil, 0o600)
 	os.WriteFile(tk.SeatDir("reviewer-2.r1").Verdict(), []byte("PASS\n"), 0o600)
 
-	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Dead, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Dead}
+	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Dead, "t1/reviewer-2.r1": proc.Dead}
 	f.host.spawned, f.host.lead = nil, "lead:%9"
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
@@ -1095,8 +1096,8 @@ func TestResume(t *testing.T) {
 	}
 
 	f.host.spawned = nil
-	f.host.state["t1/reviewer-1.r1"] = pane.Unknown
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/reviewer-1.r1"] = proc.Unknown
+	f.host.state["t1/soldier-1"] = proc.Dead
 	w2.Attention = "trust_gate"
 	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2)
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
@@ -1105,7 +1106,7 @@ func TestResume(t *testing.T) {
 		t.Fatalf("respawned %v; attention and unknown seats wait", f.host.spawned)
 	}
 
-	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Alive}
+	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Alive, "t1/reviewer-1.r1": proc.Alive}
 	w2.Attention = ""
 	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
@@ -1173,7 +1174,7 @@ func TestResumeRefusals(t *testing.T) {
 			}
 			tk := f.mustStart("t1")
 			tc.setup(f, tk)
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			f.host.spawned = nil
 			_, err := Start(context.Background(), f.e, StartOpts{ID: tk.ID})
 			want(t, err, tc.err)
@@ -1518,7 +1519,7 @@ func TestStartWithoutBrief(t *testing.T) {
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Project: "p"})
 	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
 	f.mustStart("t1")
-	f.host.spawned, f.host.state["t1/soldier-1"] = nil, pane.Dead
+	f.host.spawned, f.host.state["t1/soldier-1"] = nil, proc.Dead
 	if tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {
 		t.Fatalf("dry run on an existing task spawned %v: %v", f.host.spawned, err)
 	}
@@ -1546,7 +1547,7 @@ func TestResumeKeepsParent(t *testing.T) {
 	tk := f.mustStart("t1")
 	tk.Parent, tk.Lead = "t0/captain-1", ""
 	tk.save()
-	f.host.lead, f.host.state["t1/soldier-1"] = "lead:%9", pane.Dead
+	f.host.lead, f.host.state["t1/soldier-1"] = "lead:%9", proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1702,7 +1703,7 @@ func TestCaptainRestartLine(t *testing.T) {
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
 		t.Fatal(err)
 	}
-	f.host.state["t1/captain-1"] = pane.Dead
+	f.host.state["t1/captain-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1823,7 +1824,7 @@ func conclude(t *testing.T, f *fixture, tk *Task) {
 	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
 	os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "1 %s PASS\n", tk.BaseSha), 0o600)
 	for tag := range f.host.state {
-		f.host.state[tag] = pane.Dead
+		f.host.state[tag] = proc.Dead
 	}
 }
 
@@ -1860,7 +1861,7 @@ func TestDirectTask(t *testing.T) {
 		t.Fatalf("reader provider %s, env %v", r.Provider, f.execs["reviewer-1.r1"].env)
 	}
 	os.WriteFile(filepath.Join(f.primary, "wip.txt"), []byte("wip\n"), 0o644)
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -2181,7 +2182,7 @@ func TestStartGate(t *testing.T) {
 			f := newFixture(t)
 			if tc.resume {
 				f.mustStart("t1")
-				f.host.state["t1/soldier-1"] = pane.Dead
+				f.host.state["t1/soldier-1"] = proc.Dead
 			}
 			var old *Task
 			if tc.council {

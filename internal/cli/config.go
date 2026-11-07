@@ -671,7 +671,7 @@ func (a *app) settingsForm(s settings) error {
 	}
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux", "rex")
 	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.List(a.e.Home.Path("layouts"))...)
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.Layouts.List(a.e.Home.Path("layouts"))...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))
@@ -687,7 +687,7 @@ func (a *app) settingsForm(s settings) error {
 func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) {
 	dir := a.e.Home.Path("layouts")
 	names := slices.Collect(maps.Keys(roles))
-	for _, n := range layout.List(dir) {
+	for _, n := range layout.Layouts.List(dir) {
 		if l, err := layout.Load(n, dir); err == nil {
 			names = slices.AppendSeq(names, maps.Keys(l.Roles))
 		}
@@ -722,7 +722,7 @@ func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) 
 // harnessField is a multi-select of the adapters with hs selected; a name of hs that is no
 // adapter stays an option.
 func (a *app) harnessField(title string, hs *[]string) huh.Field {
-	opts := harness.List(a.e.Home.Path("harnesses"))
+	opts := harness.Adapters.List(a.e.Home.Path("harnesses"))
 	for _, h := range *hs {
 		if !slices.Contains(opts, h) {
 			opts = append(opts, h)

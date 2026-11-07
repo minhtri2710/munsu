@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -210,9 +211,9 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	}
 	if ran {
 		switch host.Alive(t.tag(name), id) {
-		case pane.Alive:
+		case proc.Alive:
 			return nil
-		case pane.Unknown:
+		case proc.Unknown:
 			return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
 		}
 		// A resumed seat's pane may still be open, its pid running another program.
@@ -295,7 +296,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err != nil {
 		return err
 	}
-	return t.awaitIdent(e, host, name, pane.Ident{PID: pid})
+	return t.awaitIdent(e, host, name, proc.Ident{PID: pid})
 }
 
 // lockSpawn takes the home-wide spawn.lock; store.Unflock releases it.
@@ -460,14 +461,14 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	for k, v := range ae {
 		env[k] = v
 	}
-	env["MUNSU_TASK"], env["MUNSU_SEAT"], env["MUNSU_GEN"] = t.ID, name, strconv.Itoa(s.Gen)
+	env["MUNSU_TASK"], env["MUNSU_SEAT"], env[harness.GenEnv] = t.ID, name, strconv.Itoa(s.Gen)
 	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.SeatDir(name).Brief(), filepath.Join(t.dir, "roles", s.Role+".md")
 	if _, err := os.Lstat(env["MUNSU_BRIEF"]); errors.Is(err, fs.ErrNotExist) {
 		env["MUNSU_BRIEF"] = filepath.Join(t.dir, "brief.md")
 	} else if err != nil {
 		return nil, err
 	}
-	env["MUNSU_BUSY"] = t.SeatDir(name).Busy()
+	env[harness.BusyEnv] = t.SeatDir(name).Busy()
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["HERDR_SOCKET_PATH"] = filepath.Join(s.Tmp, "herdr.sock")
 	// rex falls back from an unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
@@ -579,7 +580,7 @@ func Unspawned(err error) []error {
 // last.txt, the screen ls reads. The pane, asked at most every panePoll, is read before the
 // ident, so a seat that wrote one and then exited is not taken for one that never ran; an ident
 // found is checked against a fresh ask.
-func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned pane.Ident) error {
+func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident) error {
 	var died bool
 	var asked time.Time
 	for end := time.Now().Add(e.Sys.identWait); ; time.Sleep(50 * time.Millisecond) {
@@ -593,14 +594,14 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned pane.Ident
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
 			if err != nil {
-				if _, perr := e.Sys.probe(id.PID); errors.Is(perr, pane.ErrNoProcess) {
+				if _, perr := e.Sys.probe(id.PID); errors.Is(perr, proc.ErrNoProcess) {
 					return nil
 				}
 			}
 			return err
 		}
 		if died {
-			read := func(tag string, id pane.Ident, n int) ([]string, error) {
+			read := func(tag string, id proc.Ident, n int) ([]string, error) {
 				s, err := host.Read(tag, id, n)
 				return s.Lines, err
 			}
@@ -706,38 +707,38 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 // still runs: the recorded one, or, when its pid keeps the recorded start time as another
 // program, as after an exec, and is still its pane's own process, the recorded pid and start
 // with that program. A seat that wrote no ident has the zero one.
-func (t *Task) proof(e Env, host pane.Host, name string) (pane.Ident, bool, error) {
+func (t *Task) proof(e Env, host pane.Host, name string) (proc.Ident, bool, error) {
 	rec, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pane.Ident{}, false, nil
+		return proc.Ident{}, false, nil
 	}
 	if err != nil {
 		return rec, false, err
 	}
-	id, s := pane.Now(rec, e.Sys.probe)
-	if id.Program != rec.Program && host.Alive(t.tag(name), id) != pane.Alive {
+	id, s := proc.Now(rec, e.Sys.probe)
+	if id.Program != rec.Program && host.Alive(t.tag(name), id) != proc.Alive {
 		return rec, false, nil
 	}
-	return id, s == pane.Alive, nil
+	return id, s == proc.Alive, nil
 }
 
 // closePane saves the screen and closes the seat's pane when id, its proof, matches the pane's
 // process. A dead seat, or one that wrote no ident, only has a kept pane closed: an empty ident
 // matches no live process, and a pane running another process is left open with a warning, as
 // is any other pane under the seat's tag. An unknown one refuses.
-func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) error {
-	state := pane.Dead
+func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) error {
+	state := proc.Dead
 	if id.PID != 0 {
 		state = host.Alive(t.tag(name), id)
 	}
-	if hl, ok := host.(pane.HuskLister); ok && state != pane.Unknown {
+	if hl, ok := host.(pane.HuskLister); ok && state != proc.Unknown {
 		husks, _ := hl.Husks(t.tag(name), id)
 		for _, cmd := range husks {
 			e.warn(fmt.Sprintf("seat %s: %s is left open and is not this seat's process; close it by hand: %s", t.tag(name), t.tag(name), cmd))
 		}
 	}
 	switch state {
-	case pane.Dead:
+	case proc.Dead:
 		if rec, err := t.ident(name); err == nil {
 			if left, _ := e.left(t, host, name, rec); left != "" {
 				e.warn(fmt.Sprintf("seat %s: %s", t.tag(name), left))
@@ -752,7 +753,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) erro
 		}
 		e.warn(fmt.Sprintf("seat %s: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s", t.tag(name), cmd))
 		return nil
-	case pane.Unknown:
+	case proc.Unknown:
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
 	}
 	if s, err := host.Read(t.tag(name), id, 200); err == nil {
@@ -772,22 +773,22 @@ func killGroup(pid int) error {
 // proven reads the seat's ident and reports whether it proves, as running program, the program
 // its proof found, that the seat's pid is still the seat's process; a pid that is gone or held
 // by another process proves nothing about its group.
-func (t *Task) proven(e Env, name, program string) (pane.Ident, bool, error) {
+func (t *Task) proven(e Env, name, program string) (proc.Ident, bool, error) {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return id, false, nil
 	}
 	id.Program = program
-	return id, err == nil && pane.Running(id, e.Sys.probe) == pane.Alive, err
+	return id, err == nil && proc.Running(id, e.Sys.probe) == proc.Alive, err
 }
 
 // group snapshots the members of the process group of id, a seat's proof, while ok, it runs.
-func (e Env) group(id pane.Ident, ok bool) ([]pane.Ident, error) {
+func (e Env) group(id proc.Ident, ok bool) ([]proc.Ident, error) {
 	if !ok {
 		return nil, nil
 	}
 	ps, err := e.Sys.procs()
-	var g []pane.Ident
+	var g []proc.Ident
 	for _, p := range ps {
 		if p.PGID == id.PID {
 			g = append(g, p.Ident)
@@ -801,10 +802,10 @@ func (e Env) group(id pane.Ident, ok bool) ([]pane.Ident, error) {
 // member is still in its group, and the members left, by pid.
 type ending struct {
 	name, program  string
-	group          []pane.Ident
-	id             pane.Ident
+	group          []proc.Ident
+	id             proc.Ident
 	ok, held, done bool
-	left           []pane.Ident
+	left           []proc.Ident
 }
 
 // endGroups gives the groups of closed seats gs hangupWait, together, to exit on the hangup,
@@ -819,7 +820,7 @@ type ending struct {
 func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	n := len(gs)
 	err := waitFor(e.Sys.hangupWait, 50*time.Millisecond, func() (bool, error) {
-		var ps map[int]pane.Proc
+		var ps map[int]proc.Proc
 		read, all := false, true
 		for i, g := range gs {
 			if g.done {

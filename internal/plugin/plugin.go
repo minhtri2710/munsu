@@ -23,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -115,7 +116,7 @@ func (stepped) Is(target error) bool { return target == store.ErrNextStep }
 // load parses the manifest and resolves exec inside the plugin dir. On an exec error it
 // still returns the manifest, so callers know its hooks.
 func (p *Host) load(name string) (*Manifest, error) {
-	if name == "" || name != filepath.Base(name) || name[0] == '.' {
+	if !asset.Plain(name) {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
 	}
 	if b, ok := builtins[name]; ok {

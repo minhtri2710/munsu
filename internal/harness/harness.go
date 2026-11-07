@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -81,22 +82,21 @@ type Composer struct {
 	Busy       []string `yaml:",omitempty"`
 }
 
+// Adapters are the adapter files: <name>.yaml in the user dir, else built in.
+var Adapters = asset.Kind{Builtin: builtin, Dir: "builtin", Ext: ".yaml", Read: os.ReadFile}
+
 // Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
 func Load(name, userDir string) (*Adapter, error) {
-	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-		return nil, unknown(name)
-	}
-	at := filepath.Join(userDir, name+".yaml")
-	data, err := os.ReadFile(at)
+	data, isBuiltin, err := Adapters.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		at = "built-in harness " + name
-		data, err = builtin.ReadFile("builtin/" + name + ".yaml")
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, unknown(name)
-		}
+		return nil, unknown(name)
 	}
 	if err != nil {
 		return nil, err
+	}
+	at := filepath.Join(userDir, name+".yaml")
+	if isBuiltin {
+		at = "built-in harness " + name
 	}
 	a := &Adapter{}
 	if err := store.DecodeYAML(data, a); err != nil {
@@ -440,6 +440,16 @@ const (
 	Idle
 )
 
+// A seat reports its hook state as one line, HookLine, written to the file $BusyEnv names, with
+// its generation in $GenEnv. Each built-in adapter writes it, and ParseBusy reads it.
+const (
+	BusyEnv = "MUNSU_BUSY"
+	GenEnv  = "MUNSU_GEN"
+)
+
+// HookLine is the hook-state line for state s as a shell writes it.
+func HookLine(s string) string { return "gen=$" + GenEnv + " state=" + s }
+
 // ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn;
 // failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
 func ParseBusy(data []byte, gen int) Busy {
@@ -554,18 +564,4 @@ func older(v, min string) bool {
 		}
 	}
 	return false
-}
-
-// List lists the built-in and user adapter files, sorted.
-func List(userDir string) []string {
-	ents, _ := fs.ReadDir(builtin, "builtin")
-	user, _ := os.ReadDir(userDir)
-	var out []string
-	for _, d := range append(ents, user...) {
-		if n, ok := strings.CutSuffix(d.Name(), ".yaml"); ok && !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	slices.Sort(out)
-	return out
 }

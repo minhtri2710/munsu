@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -33,7 +33,7 @@ func (r *rig) waiters(t *testing.T) {
 	r.fixture(t)
 	sha := strings.Repeat("a", 40)
 	for _, c := range []struct{ id, layout, msg, parent string }{{"sc1", "scout", "council_sc1_u-sc1_1", ""}, {"pc1", "scout", "council_pc1_u-pc1_1", "boss/captain"}, {"so1", "solo", "m1", ""}} {
-		l, err := layout.Load(c.layout, "")
+		l, err := layout.Load(c.layout, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,8 +41,8 @@ func (r *rig) waiters(t *testing.T) {
 		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
-			write(t, filepath.Join(d, "seats", pcSeat, "ident"), pane.Ident{PID: 1, Program: "claude"})
-			r.host.alive[c.id+"/"+pcSeat] = pane.Alive
+			write(t, filepath.Join(d, "seats", pcSeat, "ident"), proc.Ident{PID: 1, Program: "claude"})
+			r.host.alive[c.id+"/"+pcSeat] = proc.Alive
 		}
 		write(t, filepath.Join(d, "task.yaml"), tk)
 		write(t, filepath.Join(d, "layout.yaml"), l)
@@ -68,14 +68,14 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 		sha := strings.Repeat(n, 40)
 		rounds += n + " " + sha + " open\n"
 		if out == "open" {
-			l, err := layout.Load("solo", "")
+			l, err := layout.Load("solo", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
 			tk := task.Task{Layout: l}
 			for _, seat := range tk.Readers(i + 1) {
-				write(t, filepath.Join(d, "seats", seat, "ident"), pane.Ident{PID: 1, Program: "claude"})
-				r.host.alive["so1/"+seat] = pane.Alive
+				write(t, filepath.Join(d, "seats", seat, "ident"), proc.Ident{PID: 1, Program: "claude"})
+				r.host.alive["so1/"+seat] = proc.Alive
 			}
 			continue
 		}

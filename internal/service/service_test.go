@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -108,7 +109,7 @@ type watcher struct {
 	lk         *os.File
 }
 
-func (w *watcher) up(id pane.Ident) func() {
+func (w *watcher) up(id proc.Ident) func() {
 	return func() {
 		lk, err := os.OpenFile(w.h.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 		if err == nil {
@@ -136,7 +137,7 @@ func (w *watcher) down() {
 	}
 }
 
-func child(t *testing.T) pane.Ident {
+func child(t *testing.T) proc.Ident {
 	t.Helper()
 	c := exec.Command("sleep", "60")
 	if err := c.Start(); err != nil {
@@ -144,7 +145,7 @@ func child(t *testing.T) pane.Ident {
 	}
 	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
 	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		id, err := pane.Probe(c.Process.Pid)
+		id, err := proc.Probe(c.Process.Pid)
 		if err == nil && strings.HasPrefix(id.Program, "sleep") {
 			return id
 		}
@@ -400,7 +401,7 @@ func TestLifecycle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			self, err := pane.Probe(os.Getpid())
+			self, err := proc.Probe(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -476,7 +477,7 @@ func TestLifecycle(t *testing.T) {
 				name     string
 				before   func()
 				do       func() (any, error)
-				up       pane.Ident
+				up       proc.Ident
 				want     []string
 				pid, was int
 			}{
@@ -787,7 +788,7 @@ func TestRefusals(t *testing.T) {
 					t.Fatalf("err %v, want %q from %q", err, tc.want, tc.fail)
 				}
 				if tc.want == "" {
-					if w, b := beat.Readiness(h, pane.Probe, time.Now()); w != beat.WatcherReady || b.Service != u.Label {
+					if w, b := beat.Readiness(h, proc.Probe, time.Now()); w != beat.WatcherReady || b.Service != u.Label {
 						t.Errorf("watcher %s for service %q", w, b.Service)
 					}
 				}

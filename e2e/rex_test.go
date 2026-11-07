@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // rexProfile is the sandbox profile every Rex process of the live check runs under; the rex-host
@@ -473,7 +474,7 @@ func TestRexLive(t *testing.T) {
 	if err := record(srvRecord, c.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
-	if id, err := readIdent(srvRecord); err != nil || state(id) != pane.Alive {
+	if id, err := readIdent(srvRecord); err != nil || state(id) != proc.Alive {
 		t.Fatalf("the server record %+v reads %v, not Alive: %v", id, state(id), err)
 	}
 
@@ -519,17 +520,17 @@ func TestRexLive(t *testing.T) {
 		}
 		return ""
 	}
-	spawn := func(tag, script string) pane.Ident {
+	spawn := func(tag, script string) proc.Ident {
 		t.Helper()
 		pid, err := host.Spawn(tag, root, "", []string{"sh", "-c", script + "; exec sleep 60"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		var id pane.Ident
+		var id proc.Ident
 		until("block "+tag+" running sleep", func() bool {
-			p, err := host.PanePID(tag, pane.Ident{PID: pid})
+			p, err := host.PanePID(tag, proc.Ident{PID: pid})
 			if err == nil {
-				id, err = pane.Probe(p)
+				id, err = proc.Probe(p)
 			}
 			return err == nil && strings.HasPrefix(id.Program, "sleep ")
 		})
@@ -548,7 +549,7 @@ func TestRexLive(t *testing.T) {
 	if _, err := host.PanePID(b, id); err == nil {
 		t.Fatalf("an OSC title set to %s resolves as that label", b)
 	}
-	if pid, err := host.PanePID("lead:"+ba, pane.Ident{}); err != nil || pid != id.PID {
+	if pid, err := host.PanePID("lead:"+ba, proc.Ident{}); err != nil || pid != id.PID {
 		t.Fatalf("lead:%s resolves to pid %d, %v", ba, pid, err)
 	}
 	var size struct{ Rows int }
@@ -561,12 +562,12 @@ func TestRexLive(t *testing.T) {
 	if s, _ := host.Read(a, id, 5); len(s.Lines) != s.Visible+5 || s.Lines[0] != "L"+strconv.Itoa(97-size.Rows) {
 		t.Fatalf("Read with 5 lines of scrollback = %q", s.Lines)
 	}
-	if st := host.Alive(a, id); st != pane.Alive {
+	if st := host.Alive(a, id); st != proc.Alive {
 		t.Fatalf("recorded program sleep reads %v", st)
 	}
 	other := id
 	other.Program = "claude"
-	if st := host.Alive(a, other); st != pane.Dead {
+	if st := host.Alive(a, other); st != proc.Dead {
 		t.Fatalf("another program reads %v", st)
 	}
 	if err := host.Kill(a, other); !errors.Is(err, pane.ErrMismatch) {
@@ -575,7 +576,7 @@ func TestRexLive(t *testing.T) {
 	if err := host.Kill(a, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.PanePID("lead:"+ba, pane.Ident{}); !errors.Is(err, pane.ErrGone) {
+	if _, err := host.PanePID("lead:"+ba, proc.Ident{}); !errors.Is(err, pane.ErrGone) {
 		t.Fatalf("closed block %s resolves: %v", ba, err)
 	}
 	if blockOf(a) != "" {
@@ -590,14 +591,14 @@ func TestRexLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	until("block "+d+" dead and kept", func() bool { p, err := host.PanePID(d, pane.Ident{PID: pid}); return err == nil && p == 0 })
-	if s, err := host.Read(d, pane.Ident{PID: pid}, 10); err != nil || !strings.Contains(strings.Join(s.Lines, "\n"), "last words") {
+	until("block "+d+" dead and kept", func() bool { p, err := host.PanePID(d, proc.Ident{PID: pid}); return err == nil && p == 0 })
+	if s, err := host.Read(d, proc.Ident{PID: pid}, 10); err != nil || !strings.Contains(strings.Join(s.Lines, "\n"), "last words") {
 		t.Fatalf("the dead block's last screen = %q, %v", s.Lines, err)
 	}
-	if err := host.Kill(d, pane.Ident{PID: pid}); err != nil || blockOf(d) != "" {
+	if err := host.Kill(d, proc.Ident{PID: pid}); err != nil || blockOf(d) != "" {
 		t.Fatalf("Kill of the dead block: %v, block %q left", err, blockOf(d))
 	}
-	if st := host.Alive(b, idb); st != pane.Alive {
+	if st := host.Alive(b, idb); st != proc.Alive {
 		t.Fatalf("seat %s reads %v after %s and %s were killed", b, st, a, d)
 	}
 	if err := host.Kill(b, idb); err != nil {

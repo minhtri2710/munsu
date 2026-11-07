@@ -14,7 +14,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -75,9 +75,9 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.SeatDir("reviewer-2.r1").SeatYAML()) },
 			"t1/reviewer-2.r1 is not a spawned seat"},
 		{"reader that spawned", "reviewer-2.r1", "", nil, ""},
-		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
+		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = proc.Unknown },
 			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
-		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
+		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = proc.Dead }, ""},
 		{"resume with no session file", "soldier-1", "", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"resume with a session file", "soldier-1", "", withSessionDir("fake", "s.jsonl"), ""},
 		{"seat with no session to resume, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
@@ -89,7 +89,7 @@ func TestRestartRefusals(t *testing.T) {
 		{"seat that never ran, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
 			withSessionDir("fake", "")(f, tk)
 			os.Remove(tk.SeatDir("soldier-1").Ident())
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 		}, ""},
 		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"resume on --harness with a session file", "soldier-1", "plain", withSessionDir("plain", "s.jsonl"), ""},
@@ -135,7 +135,7 @@ func TestRestartRefusals(t *testing.T) {
 			yb, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())
 			_, ierr := os.Lstat(tk.SeatDir(tc.seat).Ident())
 			st := f.host.state["t1/"+tc.seat]
-			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
+			ran := st != proc.Unknown && (ierr == nil || st == proc.Dead)
 			f.host.spawned, f.host.killed = nil, nil
 			err := Restart(context.Background(), f.e, "t1", tc.seat, false, tc.harness, "")
 			want(t, err, tc.err)

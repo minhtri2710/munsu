@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -153,7 +153,7 @@ const identFormat = "munsu-e2e-ident/1"
 
 type identRecord struct {
 	Format     string `yaml:"format"`
-	pane.Ident `yaml:",inline"`
+	proc.Ident `yaml:",inline"`
 }
 
 // record writes pid's identity to path; readIdent is its one parser.
@@ -171,7 +171,7 @@ func record(path string, pid int) error {
 
 // readIdent refuses any other format and any missing field: such a record proves nothing
 // about a process.
-func readIdent(path string) (pane.Ident, error) {
+func readIdent(path string) (proc.Ident, error) {
 	var r identRecord
 	data, err := os.ReadFile(path)
 	if err == nil {
@@ -187,29 +187,29 @@ func readIdent(path string) (pane.Ident, error) {
 
 // state is Dead only when the recorded process is proven gone: no such pid, or the pid now
 // belongs to a process with another start time.
-func state(id pane.Ident) pane.State {
+func state(id proc.Ident) proc.State {
 	st, _ := proof(id)
 	return st
 }
 
 // proof is state, with the process table's read error when that read failed, so the process
 // stays unproven.
-func proof(id pane.Ident) (pane.State, error) {
+func proof(id proc.Ident) (proc.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
-		return pane.Unknown, nil
+		return proc.Unknown, nil
 	}
 	got, err := probe(id.PID)
 	switch {
-	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.SameStart(id):
-		return pane.Dead, nil
+	case errors.Is(err, proc.ErrNoProcess) || err == nil && !got.SameStart(id):
+		return proc.Dead, nil
 	case err != nil:
-		return pane.Unknown, err
+		return proc.Unknown, err
 	}
 	tok, name := strings.Fields(got.Program), filepath.Base(id.Program)
 	if got.Program == id.Program || len(tok) > 0 && filepath.Base(tok[0]) == name || len(tok) > 1 && filepath.Base(tok[1]) == name {
-		return pane.Alive, nil
+		return proc.Alive, nil
 	}
-	return pane.Unknown, nil
+	return proc.Unknown, nil
 }
 
 // owned proves from root's owner record that root is this run's to end: the owner is this test
@@ -219,7 +219,7 @@ func owned(root string) error {
 	if err != nil {
 		return err
 	}
-	if owner.PID != os.Getpid() && state(owner) != pane.Dead {
+	if owner.PID != os.Getpid() && state(owner) != proc.Dead {
 		return fmt.Errorf("%s: owner pid %d is not proven gone", root, owner.PID)
 	}
 	return nil
@@ -257,7 +257,7 @@ func end(root string) error {
 				}
 			}
 			for _, p := range live {
-				for end := time.Now().Add(5 * time.Second); state(p.Ident) == pane.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
+				for end := time.Now().Add(5 * time.Second); state(p.Ident) == proc.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(end) {
 						return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, p.PID))
 					}
@@ -329,11 +329,11 @@ func within(root string) ([]int, error) {
 var kill = syscall.Kill
 
 // probe reads a process for end; a test swaps it to fail a read.
-var probe = pane.Probe
+var probe = proc.Probe
 
-// proc is a recorded process proven alive, and whether it then led its own process group.
-type proc struct {
-	pane.Ident
+// liveProc is a recorded process proven alive, and whether it then led its own process group.
+type liveProc struct {
+	proc.Ident
 	leads bool
 }
 
@@ -342,21 +342,21 @@ type proc struct {
 // own, and kill(-1) reaches every process of this user. When the groups cannot be read, none
 // leads, and when a process cannot be read, it is not killed; either error keeps the root,
 // since a group or the process may still run.
-func alive(root string) ([]proc, error) {
+func alive(root string) ([]liveProc, error) {
 	groups, gerr := groups()
 	var errs []error
 	if gerr != nil {
 		errs = append(errs, fmt.Errorf("%s: process groups unread, so no group was signalled: %w", root, gerr))
 	}
-	var live []proc
+	var live []liveProc
 	for _, id := range recorded(root) {
 		st, err := proof(id)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: pid %d unread, so not signalled: %w", root, id.PID, err))
 		}
-		if st == pane.Alive {
+		if st == proc.Alive {
 			g, ok := groups[id.PID]
-			live = append(live, proc{id, gerr == nil && ok && id.PID > 1 && g == id.PID})
+			live = append(live, liveProc{id, gerr == nil && ok && id.PID > 1 && g == id.PID})
 		}
 	}
 	return live, errors.Join(errs...)
@@ -364,9 +364,9 @@ func alive(root string) ([]proc, error) {
 
 // merge adds to live each process of more it does not hold by pid and start time; a reused pid
 // is another process.
-func merge(live, more []proc) []proc {
+func merge(live, more []liveProc) []liveProc {
 	for _, p := range more {
-		if !slices.ContainsFunc(live, func(q proc) bool { return q.PID == p.PID && q.SameStart(p.Ident) }) {
+		if !slices.ContainsFunc(live, func(q liveProc) bool { return q.PID == p.PID && q.SameStart(p.Ident) }) {
 			live = append(live, p)
 		}
 	}
@@ -403,19 +403,19 @@ func grouped(pgid int) bool {
 
 // recorded reads every process identity root records: the pane server, the watcher and the
 // seats.
-func recorded(root string) []pane.Ident {
-	var ids []pane.Ident
+func recorded(root string) []proc.Ident {
+	var ids []proc.Ident
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
 		ids = append(ids, id)
 	}
 	h := filepath.Join(root, "h", ".munsu")
-	var beat struct{ Ident pane.Ident }
+	var beat struct{ Ident proc.Ident }
 	if data, err := os.ReadFile(filepath.Join(h, "watch.beat")); err == nil && yaml.Unmarshal(data, &beat) == nil {
 		ids = append(ids, beat.Ident)
 	}
 	seats, _ := filepath.Glob(filepath.Join(h, "tasks", "*", "seats", "*", "ident"))
 	for _, p := range seats {
-		var id pane.Ident
+		var id proc.Ident
 		if data, err := os.ReadFile(p); err == nil && yaml.Unmarshal(data, &id) == nil {
 			ids = append(ids, id)
 		}
@@ -565,11 +565,11 @@ func (r *rig) ready(old int) {
 	r.t.Helper()
 	r.waitFor("a ready watcher", 30*time.Second, func() bool {
 		var b struct {
-			Ident pane.Ident
+			Ident proc.Ident
 			Ready time.Time
 		}
 		data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
-		return err == nil && yaml.Unmarshal(data, &b) == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == pane.Alive
+		return err == nil && yaml.Unmarshal(data, &b) == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == proc.Alive
 	})
 }
 

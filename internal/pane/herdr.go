@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // herdr runs seats in the workspace munsu created on this herdr server, each in its own tab, so
@@ -83,7 +85,7 @@ func answered(err error, code string) bool {
 // resolve finds tag's pane: a lead's by its pane id, a seat's as the pane labelled tag whose
 // process has id's pid, which it returns too. A pane under the label running another process,
 // as one herdr restores with a new shell after its server restarts, is not the seat's.
-func (h *herdr) resolve(tag string, id Ident) (hpane, int, error) {
+func (h *herdr) resolve(tag string, id proc.Ident) (hpane, int, error) {
 	if pane, lead := strings.CutPrefix(tag, leadPrefix); lead {
 		if pane == "" {
 			return hpane{}, 0, errBadTag
@@ -111,7 +113,7 @@ func (h *herdr) resolve(tag string, id Ident) (hpane, int, error) {
 }
 
 // proven is resolve with the pane's pid, which resolve does not read for a lead's tag.
-func (h *herdr) proven(tag string, id Ident) (hpane, int, error) {
+func (h *herdr) proven(tag string, id proc.Ident) (hpane, int, error) {
 	p, pid, err := h.resolve(tag, id)
 	if err == nil && strings.HasPrefix(tag, leadPrefix) {
 		pid, err = h.pid(p.PaneID)
@@ -159,7 +161,7 @@ func (h *herdr) labelled(tag string, match func(hpane, int) bool) (int, error) {
 	return 0, cmp.Or(failed, ErrGone)
 }
 
-func (h *herdr) Husks(tag string, id Ident) ([]string, error) {
+func (h *herdr) Husks(tag string, id proc.Ident) ([]string, error) {
 	var lines []string
 	_, err := h.labelled(tag, func(p hpane, pid int) bool {
 		if pid != id.PID {
@@ -236,18 +238,18 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	return pid, err
 }
 
-func (h *herdr) PanePID(tag string, id Ident) (int, error) {
+func (h *herdr) PanePID(tag string, id proc.Ident) (int, error) {
 	_, pid, err := h.proven(tag, id)
 	return pid, err
 }
 
-func (h *herdr) Alive(tag string, id Ident) State {
+func (h *herdr) Alive(tag string, id proc.Ident) proc.State {
 	_, pid, err := h.proven(tag, id)
 	return check(pid, err, id, h.probe)
 }
 
 // Read reads only the viewport: no herdr read gives scrollback with a known viewport boundary.
-func (h *herdr) Read(tag string, id Ident, _ int) (Screen, error) {
+func (h *herdr) Read(tag string, id proc.Ident, _ int) (Screen, error) {
 	p, _, err := h.resolve(tag, id)
 	if err != nil {
 		return Screen{}, err
@@ -262,7 +264,7 @@ func (h *herdr) Read(tag string, id Ident, _ int) (Screen, error) {
 }
 
 // Ring uses `pane run`, which sends the text and Enter in one call.
-func (h *herdr) Ring(tag string, id Ident) error {
+func (h *herdr) Ring(tag string, id proc.Ident) error {
 	p, _, err := h.resolve(tag, id)
 	if err != nil {
 		return err
@@ -353,7 +355,7 @@ func leadPane(tag string) (string, error) {
 }
 
 func (h *herdr) Notify(tag, text string) error {
-	if _, _, err := h.resolve(tag, Ident{}); err != nil {
+	if _, _, err := h.resolve(tag, proc.Ident{}); err != nil {
 		return err
 	}
 	_, err := h.run(false, "herdr", "notification", "show", "munsu", "--body", text)
@@ -363,7 +365,7 @@ func (h *herdr) Notify(tag, text string) error {
 // herdrSource names munsu's metadata in herdr's sidebar.
 const herdrSource = "munsu"
 
-func (h *herdr) Report(tag string, id Ident, summary, progress string) error {
+func (h *herdr) Report(tag string, id proc.Ident, summary, progress string) error {
 	p, _, err := h.resolve(tag, id)
 	if err != nil {
 		return err
@@ -389,7 +391,7 @@ func token(name, value string) []string {
 	return []string{"--token", name + "=" + value}
 }
 
-func (h *herdr) Kill(tag string, id Ident) error {
+func (h *herdr) Kill(tag string, id proc.Ident) error {
 	p, pid, err := h.proven(tag, id)
 	if errors.Is(err, ErrGone) {
 		return nil
@@ -405,7 +407,7 @@ func (h *herdr) Kill(tag string, id Ident) error {
 	return err
 }
 
-func (h *herdr) Attach(tag string, id Ident) error {
+func (h *herdr) Attach(tag string, id proc.Ident) error {
 	cmds, err := h.attach(tag, id)
 	for _, c := range cmds {
 		if err == nil {
@@ -415,9 +417,11 @@ func (h *herdr) Attach(tag string, id Ident) error {
 	return err
 }
 
-func (h *herdr) AttachCmd(tag string, id Ident) (string, error) { return shellLine(h.attach(tag, id)) }
+func (h *herdr) AttachCmd(tag string, id proc.Ident) (string, error) {
+	return shellLine(h.attach(tag, id))
+}
 
-func (h *herdr) attach(tag string, id Ident) ([][]string, error) {
+func (h *herdr) attach(tag string, id proc.Ident) ([][]string, error) {
 	p, _, err := h.resolve(tag, id)
 	if err != nil {
 		return nil, err

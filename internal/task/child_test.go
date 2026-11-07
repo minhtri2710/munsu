@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -74,7 +74,7 @@ func TestChildRefusals(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "post")
 			if kid {
 				f.kid("k1/captain-1", "kid", "duo")
-				f.host.state["kid/soldier-1"] = pane.Dead
+				f.host.state["kid/soldier-1"] = proc.Dead
 			}
 			k, _ := Load(f.e, "k1")
 			k.Parent = parent
@@ -159,7 +159,7 @@ func TestChildRefusals(t *testing.T) {
 		}, "", StartOpts{}, "task kid exists and does not descend from boss/captain-1"},
 		{"existing descendant resumes", "children: {layouts: [duo]}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "kid", "duo")
-			f.host.state["kid/soldier-1"] = pane.Dead
+			f.host.state["kid/soldier-1"] = proc.Dead
 		}, "", StartOpts{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -486,7 +486,7 @@ func TestStopRaces(t *testing.T) {
 	once(&f.e.Sys.beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
 	_, err = Stop(context.Background(), f.e, "boss", StopOpts{})
 	want(t, err, "boss has live children kid")
-	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
+	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != proc.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
 	}
 
@@ -725,7 +725,7 @@ func TestManageLock(t *testing.T) {
 				} else {
 					f.kid("boss/captain-2", "kid", "duo")
 				}
-				f.host.state["kid/soldier-1"] = pane.Dead
+				f.host.state["kid/soldier-1"] = proc.Dead
 				n = len(f.host.spawned)
 			}
 			retire := func() {
@@ -845,7 +845,7 @@ func TestResumeFleet(t *testing.T) {
 	f.kid("boss/captain-1", "k2", "duo")
 	f.mustStart("other")
 	for tag := range f.host.state {
-		f.host.state[tag] = pane.Dead
+		f.host.state[tag] = proc.Dead
 	}
 	f.host.spawned = nil
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss"}); err != nil {
@@ -868,7 +868,7 @@ func TestCouncilChild(t *testing.T) {
 		os.RemoveAll(d)
 	}
 	for tag := range f.host.state {
-		f.host.state[tag] = pane.Dead
+		f.host.state[tag] = proc.Dead
 	}
 	n := len(f.host.spawned)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss"}); err != nil {

@@ -7,9 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -117,23 +116,23 @@ func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) u
 	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows, short), w, h, k...) }
 }
 
-// source is where a layout or adapter file comes from: built-in, a user file, or a user file
+// source is where k's file name in dir comes from: built-in, a user file, or a user file
 // shadowing the built-in of that name.
-func source(name, dir string, builtins []string) string {
-	if _, err := os.Stat(filepath.Join(dir, name+".yaml")); err != nil {
+func source(k asset.Kind, name, dir string) string {
+	if _, builtin, _ := k.Load(dir, name); builtin {
 		return "built-in"
 	}
-	if slices.Contains(builtins, name) {
+	if slices.Contains(k.Builtins(), name) {
 		return "user, shadows built-in"
 	}
 	return "user"
 }
 
-// listed is each name with its source, for the JSON of layout list and harness list.
-func listed(names []string, dir string, builtins []string) []map[string]string {
+// listed is each of k's names with its source, for the JSON of layout list and harness list.
+func listed(k asset.Kind, names []string, dir string) []map[string]string {
 	out := make([]map[string]string, len(names))
 	for i, n := range names {
-		out[i] = map[string]string{"name": n, "source": source(n, dir, builtins)}
+		out[i] = map[string]string{"name": n, "source": source(k, n, dir)}
 	}
 	return out
 }
@@ -143,8 +142,8 @@ func (a *app) layoutCmd() *cobra.Command {
 	var raw bool
 	c := group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
-			names := layout.List(dir())
-			a.emit(listed(names, dir(), layout.List("")), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
+			names := layout.Layouts.List(dir())
+			a.emit(listed(layout.Layouts, names, dir()), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
@@ -155,7 +154,7 @@ func (a *app) layoutCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
-			from, errs := source(as[0], dir(), layout.List("")), []string{}
+			from, errs := source(layout.Layouts, as[0], dir()), []string{}
 			if from != "built-in" {
 				errs = task.LayoutErrors(a.e, l)
 			}
@@ -177,11 +176,11 @@ func (a *app) layoutCmd() *cobra.Command {
 // layoutTable shows each layout's source, writer seats, harnesses and roles, then why each
 // invalid one fails.
 func (a *app) layoutTable(names []string, dir string) string {
-	r, builtins := a.r(), layout.List("")
+	r := a.r()
 	var rows [][]string
 	var notes []string
 	for _, n := range names {
-		src := source(n, dir, builtins)
+		src := source(layout.Layouts, n, dir)
 		l, err := layout.Load(n, dir)
 		if err != nil {
 			rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
@@ -364,7 +363,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			ps = slices.Collect(maps.Keys(c.Projects))
 		}
 		fps, ldir := map[string]bool{}, a.e.Home.Path("layouts")
-		for _, n := range layout.List(ldir) {
+		for _, n := range layout.Layouts.List(ldir) {
 			for _, p := range ps {
 				if l, err := layout.Load(n, ldir); err == nil {
 					if a.e.Config != nil {
@@ -394,7 +393,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			names := harness.List(dir())
+			names := harness.Adapters.List(dir())
 			needs, needErr := map[string][]task.Need{}, error(nil)
 			for _, n := range names {
 				if !a.tty || needErr != nil {
@@ -404,14 +403,13 @@ func (a *app) harnessCmd() *cobra.Command {
 					needs[n], needErr = task.Needs(a.e, ad)
 				}
 			}
-			builtins := harness.List("")
-			a.emit(listed(names, dir(), builtins), func(w io.Writer) {
+			a.emit(listed(harness.Adapters, names, dir()), func(w io.Writer) {
 				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
 					wg.Go(func() {
 						hs[i] = harnessLine(n, dir(), v, needs[n])
-						hs[i].source = source(n, dir(), builtins)
+						hs[i].source = source(harness.Adapters, n, dir())
 					})
 				}
 				wg.Wait()
@@ -432,12 +430,12 @@ func (a *app) harnessCmd() *cobra.Command {
 				return err
 			}
 			return a.show(map[string]any{"adapter": ad, "verified": rows}, raw, func(w io.Writer) {
-				fmt.Fprintln(w, a.harnessView(ad, source(as[0], dir(), harness.List("")), rows))
+				fmt.Fprintln(w, a.harnessView(ad, source(harness.Adapters, as[0], dir()), rows))
 			})
 		}}, &raw),
 		a.verifyCmd())
 	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them. " +
-		"A seat reports its hook state by writing the one line gen=$MUNSU_GEN state=<s> to the file $MUNSU_BUSY, <s> being busy, idle, done (a turn ended) or failed (an API error ended it). " +
+		"A seat reports its hook state by writing the one line " + harness.HookLine("<s>") + " to the file $" + harness.BusyEnv + ", <s> being busy, idle, done (a turn ended) or failed (an API error ended it). " +
 		"An adapter with needs_input markers should write it once its dialog closes; without that, the watcher clears the flag about " + harness.ScreenClear.String() + " after the dialog leaves the screen, as a slower fallback."
 	return c
 }

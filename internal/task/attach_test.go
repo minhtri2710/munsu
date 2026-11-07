@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // TestDeadStep: for a seat with no live pane the helper names the command that is runnable, the
@@ -101,7 +101,7 @@ func TestDeadStep(t *testing.T) {
 			// The fixture reads every pid as munsu, another program than the seat's; the other rows'
 			// seats exited.
 			if !strings.Contains(want, RestartCloses) && !strings.Contains(want, "now runs") {
-				f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+				f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 			}
 			if got, revives := f.e.DeadStep(tk, tc.seat); got != want || revives != tc.revives {
 				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, want, tc.revives)

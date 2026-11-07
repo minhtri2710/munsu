@@ -8,6 +8,7 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -17,7 +18,7 @@ type attachHost struct {
 	got *string
 }
 
-func (h attachHost) Attach(tag string, _ pane.Ident) error { *h.got = tag; return nil }
+func (h attachHost) Attach(tag string, _ proc.Ident) error { *h.got = tag; return nil }
 
 // goneHost attaches only to the tags in live; any other tag has no pane.
 type goneHost struct {
@@ -26,7 +27,7 @@ type goneHost struct {
 	got  *string
 }
 
-func (h goneHost) Attach(tag string, _ pane.Ident) error {
+func (h goneHost) Attach(tag string, _ proc.Ident) error {
 	if !h.live[tag] {
 		return pane.ErrGone
 	}
@@ -38,14 +39,14 @@ func (h goneHost) Attach(tag string, _ pane.Ident) error {
 // lists each live pane under a tag its ident does not prove.
 type herdrHost struct{ goneHost }
 
-func (h herdrHost) Attach(tag string, id pane.Ident) error {
+func (h herdrHost) Attach(tag string, id proc.Ident) error {
 	if id.PID == 0 {
 		return pane.ErrGone
 	}
 	return h.goneHost.Attach(tag, id)
 }
 
-func (h herdrHost) Husks(tag string, id pane.Ident) ([]string, error) {
+func (h herdrHost) Husks(tag string, id proc.Ident) ([]string, error) {
 	if !h.live[tag] || id.PID != 0 {
 		return nil, nil
 	}
@@ -82,7 +83,7 @@ func TestAttach(t *testing.T) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte("0 "+task.RunsOther+"\n"))
 		}, "dead: " + task.RunsOther},
 		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
-			id, err := pane.Probe(os.Getpid())
+			id, err := proc.Probe(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,7 +153,7 @@ func TestAttach(t *testing.T) {
 // lookupHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
 type lookupHost struct{ goneHost }
 
-func (h lookupHost) AttachCmd(tag string, _ pane.Ident) (string, error) {
+func (h lookupHost) AttachCmd(tag string, _ proc.Ident) (string, error) {
 	if !h.live[tag] {
 		return "", pane.ErrGone
 	}
@@ -166,10 +167,10 @@ func (tmuxHost) AttachHandsOverTerminal() {}
 // attachHosts builds the host of an attach test: soldier-1 has a pane whose seat reads as state,
 // Dead for a seat that died with its pane kept as tmux does with remain-on-exit, and the lead's
 // pane exists only when leadLive.
-func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) func(string, string) (pane.Host, error) {
+func attachHosts(attached *string, tmux bool, state proc.State, leadLive bool) func(string, string) (pane.Host, error) {
 	return func(string, string) (pane.Host, error) {
 		live := map[string]bool{"fix.login/soldier-1": true, "lead:%1": leadLive}
-		h := lookupHost{goneHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": state}}, live, attached}}
+		h := lookupHost{goneHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": state}}, live, attached}}
 		if tmux {
 			return tmuxHost{h}, nil
 		}
@@ -187,22 +188,22 @@ func TestAttachTerminal(t *testing.T) {
 	for _, c := range []struct {
 		name, target   string
 		tmux, terminal bool
-		state          pane.State
+		state          proc.State
 		leadLive       bool
 		want           string
 	}{
-		{"tmux without a terminal", "fix.login/soldier-1", true, false, pane.Alive, false,
+		{"tmux without a terminal", "fix.login/soldier-1", true, false, proc.Alive, false,
 			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT, or run munsu attach fix.login/soldier-1 from a terminal"},
-		{"tmux without a terminal, seat state unreadable", "fix.login/soldier-1", true, false, pane.Unknown, false,
+		{"tmux without a terminal, seat state unreadable", "fix.login/soldier-1", true, false, proc.Unknown, false,
 			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT, or run munsu attach fix.login/soldier-1 from a terminal"},
-		{"tmux with a terminal", "fix.login/soldier-1", true, true, pane.Alive, false, "attached fix.login/soldier-1"},
-		{"herdr without a terminal", "fix.login/soldier-1", false, false, pane.Alive, false, "attached fix.login/soldier-1"},
-		{"tmux without a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, false, pane.Dead, false, "seat fix.login/soldier-1" + revive + "fix.login/soldier-1"},
-		{"tmux without a terminal, dead seat with no pane", "fix.login/soldier-2", true, false, pane.Alive, false, "seat fix.login/soldier-2" + revive + "fix.login/soldier-2"},
-		{"tmux with a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, true, pane.Dead, false, "attached fix.login/soldier-1"},
-		{"tmux without a terminal, live lead pane", "fix.login/lead", true, false, pane.Alive, true, lead},
-		{"tmux without a terminal, gone lead pane", "fix.login/lead", true, false, pane.Alive, false, "the lead pane of task fix.login is gone"},
-		{"tmux with a terminal, live lead pane", "fix.login/lead", true, true, pane.Alive, true, "attached lead:%1"},
+		{"tmux with a terminal", "fix.login/soldier-1", true, true, proc.Alive, false, "attached fix.login/soldier-1"},
+		{"herdr without a terminal", "fix.login/soldier-1", false, false, proc.Alive, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, false, proc.Dead, false, "seat fix.login/soldier-1" + revive + "fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat with no pane", "fix.login/soldier-2", true, false, proc.Alive, false, "seat fix.login/soldier-2" + revive + "fix.login/soldier-2"},
+		{"tmux with a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, true, proc.Dead, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, live lead pane", "fix.login/lead", true, false, proc.Alive, true, lead},
+		{"tmux without a terminal, gone lead pane", "fix.login/lead", true, false, proc.Alive, false, "the lead pane of task fix.login is gone"},
+		{"tmux with a terminal, live lead pane", "fix.login/lead", true, true, proc.Alive, true, "attached lead:%1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -228,7 +229,7 @@ func TestQuietKeepsTerminal(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
 	var attached string
-	r.a.host = attachHosts(&attached, true, pane.Alive, false)
+	r.a.host = attachHosts(&attached, true, proc.Alive, false)
 	r.a.terminal = true
 	if err := r.a.quiet("", "attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
 		t.Fatalf("quiet attach: %v, attached %q", err, attached)
@@ -298,7 +299,7 @@ func TestPickers(t *testing.T) {
 			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
 			var attached string
 			r.a.host = func(string, string) (pane.Host, error) {
-				return attachHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}}, &attached}, nil
+				return attachHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Alive}}, &attached}, nil
 			}
 			r.a.prompt, r.a.accessible = c.tty, true
 			if c.in != "" {

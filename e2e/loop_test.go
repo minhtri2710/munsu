@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -20,7 +20,7 @@ import (
 // the controller's next one is ready.
 func (r *rig) killWatcher() {
 	r.t.Helper()
-	var id pane.Ident
+	var id proc.Ident
 	r.waitFor("a watcher to kill", 10*time.Second, func() bool {
 		var err error
 		if id, err = watcher(r.home); err == nil {
@@ -60,8 +60,8 @@ func TestLocalLoop(t *testing.T) {
 		// A watcher that stops mid-task, as on a service stop, leaves the seats running: soldier-1
 		// waits in step 1 for release, so it is alive on both sides of the stop.
 		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("loop1", "soldier-1", "log")), " step 1 begin") })
-		seatIdent := func() pane.Ident {
-			var id pane.Ident
+		seatIdent := func() proc.Ident {
+			var id proc.Ident
 			data, err := os.ReadFile(r.path("h", ".munsu", "tasks", "loop1", "seats", "soldier-1", "ident"))
 			if err == nil {
 				err = yaml.Unmarshal(data, &id)
@@ -72,7 +72,7 @@ func TestLocalLoop(t *testing.T) {
 			return id
 		}
 		seat := seatIdent()
-		if state(seat) != pane.Alive {
+		if state(seat) != proc.Alive {
 			t.Fatalf("soldier-1 pid %d is not alive before the stop\n%s", seat.PID, r.evidence())
 		}
 		first, err := watcher(r.home)
@@ -83,7 +83,7 @@ func TestLocalLoop(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.ready(first.PID)
-		if now := seatIdent(); now != seat || state(seat) != pane.Alive {
+		if now := seatIdent(); now != seat || state(seat) != proc.Alive {
 			t.Fatalf("stopping watcher pid %d ended soldier-1 pid %d (ident now %+v)\n%s", first.PID, seat.PID, now, r.evidence())
 		}
 		if err := os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600); err != nil {
@@ -140,11 +140,11 @@ func TestLocalLoop(t *testing.T) {
 		after := time.Now()
 		r.waitFor("a beat after the last stop from the same watcher", 45*time.Second, func() bool {
 			var b struct {
-				Ident pane.Ident
+				Ident proc.Ident
 				Time  time.Time
 			}
 			data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
-			return err == nil && yaml.Unmarshal(data, &b) == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == pane.Alive
+			return err == nil && yaml.Unmarshal(data, &b) == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == proc.Alive
 		})
 	})
 }

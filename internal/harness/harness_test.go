@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -194,6 +195,7 @@ func TestLoad(t *testing.T) {
 		{"name differs from file", "other", base, `other.yaml: file names "fake"`},
 		{"name with a path, file on disk", "sub/fake", "name: sub/fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness "sub/fake"`},
 		{"dot-prefixed name, file on disk", ".fake", "name: .fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness ".fake"`},
+		{"bare slash name, file on disk", "/", "name: /\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness "/"`},
 		{"inner dot in name, file on disk", "fa.ke", "name: fa.ke\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command and version_cmd present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "fake.yaml…command and version_cmd…required"},
@@ -577,7 +579,7 @@ func TestBusyHooks(t *testing.T) {
 		}
 		for _, argv := range argvs {
 			cmd := exec.Command(argv[0], argv[1:]...)
-			cmd.Env = []string{"MUNSU_GEN=3", "MUNSU_BUSY=" + busy}
+			cmd.Env = []string{GenEnv + "=3", BusyEnv + "=" + busy}
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%s: %v %s", tc.event, err, out)
 			}
@@ -590,6 +592,32 @@ func TestBusyHooks(t *testing.T) {
 	}
 	if len(ran) != all {
 		t.Errorf("claude-busy.json has %d hooks, the table runs %d", all, len(ran))
+	}
+	// omp and pi write the line from an extension, which no test host can run: each state it puts,
+	// rendered as its template literal would be, reads back as the hook state it names.
+	write := regexp.MustCompile("writeFileSync\\(file, `([^`]*)`\\)")
+	put := regexp.MustCompile(`put\("([a-z]+)"\)`)
+	for _, name := range []string{"omp", "pi"} {
+		a, file := load(t, name), name+"-busy.ts"
+		src, err := fs.ReadFile(a.assets, file)
+		m := write.FindSubmatch(src)
+		if err != nil || !slices.Contains(a.Args, "{asset:"+file+"}") || !strings.Contains(string(src), "const file = process.env."+BusyEnv+";") || m == nil {
+			t.Fatalf("%s: %s does not write $%s from its args: %v", name, file, BusyEnv, err)
+		}
+		states := map[string]bool{}
+		for _, p := range put.FindAllSubmatch(src, -1) {
+			s := string(p[1])
+			line := strings.NewReplacer("${process.env."+GenEnv+"}", "3", "${state}", s, `\n`, "\n").Replace(string(m[1]))
+			if states[s] = true; ParseBusy([]byte(line), 3) == Unknown {
+				t.Errorf("%s: put(%q) writes %q, which reads as no hook state", name, s, line)
+			}
+		}
+		if !states["idle"] || !states["busy"] || !states["done"] {
+			t.Errorf("%s: %s puts %v, want idle, busy and done", name, file, states)
+		}
+	}
+	if got := Adapters.Builtins(); !slices.Equal(got, []string{"claude", "codex", "omp", "pi"}) {
+		t.Errorf("built-in adapters %v; each one's hook-state writer belongs in this test", got)
 	}
 }
 

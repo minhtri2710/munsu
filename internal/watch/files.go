@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"go.yaml.in/yaml/v3"
@@ -646,7 +647,7 @@ func (w *watcher) glance(t *task.Task, s string) func() *paneRead {
 	tag := t.ID + "/" + s
 	return func() *paneRead {
 		r := &paneRead{gen: st.Gen, id: id, state: host.Alive(tag, id)}
-		if r.read = r.state == pane.Alive; r.read {
+		if r.read = r.state == proc.Alive; r.read {
 			r.rd, r.err = host.Read(tag, id, 200)
 		}
 		return r

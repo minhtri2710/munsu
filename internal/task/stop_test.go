@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -419,14 +419,14 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"primary gone", func(f *fixture, w *Seat) StopOpts { os.Rename(f.primary, f.primary+".gone"); return StopOpts{} },
 			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu stop t1 again"},
-		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
+		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = proc.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat identity unknown in a seat dir", unplaced("soldier-9"), "seat t1/soldier-9: identity unknown…nothing stopped or deleted"},
 		{"seat identity unknown in a dir munsu could not have named", unplaced("soldier_9"), ""},
-		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
+		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = proc.Dead; return StopOpts{} }, ""},
 		{"no ident, pane kept dead", func(f *fixture, w *Seat) StopOpts {
 			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			return StopOpts{}
 		}, ""},
 		{"no ident, pane alive", func(f *fixture, w *Seat) StopOpts {
@@ -599,7 +599,7 @@ func TestStopRefusals(t *testing.T) {
 			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
 			_, ierr := os.Lstat(tk.SeatDir("soldier-1").Ident())
 			st := f.host.state["t1/soldier-1"]
-			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
+			ran := st != proc.Unknown && (ierr == nil || st == proc.Dead)
 			before, recs := f.heads(), f.stopped("t1")
 			dry, killed, state, snap := o, len(f.host.killed), maps.Clone(f.host.state), f.snapshot()
 			dry.DryRun = true
@@ -1072,7 +1072,7 @@ func (f *fixture) forgeTree(out string) {
 	w, _ := tk.seat("soldier-1")
 	w.Tree.Path = out
 	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"] = proc.Dead
 }
 
 // cloneWriter starts t1 with a clone writer that has committed once.
@@ -1176,7 +1176,7 @@ func TestStopSeatRetires(t *testing.T) {
 	if b := git(t, f.primary, "branch", "--list", w.Branch); w.Branch == "" || got.Branch != "" || b != "" {
 		t.Fatalf("retired writer branch %q: seat keeps %q, git lists %q", w.Branch, got.Branch, b)
 	}
-	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/worker-1": pane.Alive, "t1/worker-2": pane.Dead}
+	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Alive, "t1/worker-1": proc.Alive, "t1/worker-2": proc.Dead}
 	f.host.spawned = nil
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
@@ -1464,15 +1464,15 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "restart, the seat's pid runs another program", cmd: hupTrap, setup: execd, close: restart, want: "ended"},
 		{name: "resume, the seat's pid runs another program", cmd: hupTrap, setup: execd, close: resume, want: "ended"},
 		{name: "stop, the seat's pid runs another program outside its pane", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			return stop(f)
 		}, want: "kept", left: true},
 		{name: "restart, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
-			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = pane.Dead, nil
+			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
 			return restart(f)
 		}, want: "kept", left: true},
 		{name: "resume, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
-			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = pane.Dead, nil
+			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = proc.Dead, nil
 			return resume(f)
 		}, want: "kept", left: true},
 		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(context.Background(), f.e, "t1", ""); return err }, want: "ended"},
@@ -1513,12 +1513,12 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				t.Cleanup(func() { syscall.Kill(-twin, syscall.SIGKILL); <-done })
 			}
 			// The seat's group, read from the real process table; nothing else is visible.
-			mine := func() map[int]pane.Proc {
-				ps, err := pane.Procs()
+			mine := func() map[int]proc.Proc {
+				ps, err := proc.Procs()
 				if err != nil {
 					t.Fatal(err)
 				}
-				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
+				maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pid })
 				return ps
 			}
 			for end := time.Now().Add(10 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
@@ -1529,14 +1529,14 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			// The other seats read as gone, so only the harness seat's group is waited for.
 			ents, _ := os.ReadDir(SeatsDir(tk.dir))
 			for _, d := range ents {
-				var id pane.Ident
+				var id proc.Ident
 				if store.ReadYAML(tk.SeatDir(d.Name()).Ident(), 1<<20, &id) == nil && d.Name() != seat && d.Name() != tc.twin {
 					id.Start = time.Unix(1, 0)
 					store.WriteYAML(tk.SeatDir(d.Name()).Ident(), id)
 				}
 			}
 			for s, p := range map[string]int{seat: pid, tc.twin: twin} {
-				id, err := pane.Probe(p)
+				id, err := proc.Probe(p)
 				if id.Program = program; err == nil && p != 0 {
 					err = store.WriteYAML(tk.SeatDir(s).Ident(), id)
 				}
@@ -1546,22 +1546,22 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			tag := tk.ID + "/" + seat
 			live := f.e.Sys.probe
-			f.e.Sys.probe = func(p int) (pane.Ident, error) {
+			f.e.Sys.probe = func(p int) (proc.Ident, error) {
 				if p == pid || twin != 0 && p == twin {
-					return pane.Probe(p)
+					return proc.Probe(p)
 				}
 				return live(p)
 			}
 			reads := 0
 			// ours is the real table of what is or was in the seat's group, a member that left it
 			// included.
-			seen := map[int]pane.Proc{}
-			ours := func() map[int]pane.Proc {
-				ps, err := pane.Procs()
+			seen := map[int]proc.Proc{}
+			ours := func() map[int]proc.Proc {
+				ps, err := proc.Procs()
 				if err != nil {
 					t.Fatal(err)
 				}
-				maps.DeleteFunc(ps, func(k int, p pane.Proc) bool {
+				maps.DeleteFunc(ps, func(k int, p proc.Proc) bool {
 					was, ok := seen[k]
 					return p.PGID != pid && (twin == 0 || p.PGID != twin) && !(ok && was.SameStart(p.Ident))
 				})
@@ -1574,7 +1574,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			// to run, so that read, inside the hangup wait, holds the act.
 			// hupLeave's seat exits on the hangup; such a read also waits for it to be reaped, so the
 			// group holds no proven member however slow the exit is.
-			var snap map[int]pane.Proc
+			var snap map[int]proc.Proc
 			acted, acts := false, slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd)
 			leader := func() bool {
 				select {
@@ -1584,11 +1584,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 					return tc.cmd == hupLeave
 				}
 			}
-			f.e.Sys.procs = func() (map[int]pane.Proc, error) {
+			f.e.Sys.procs = func() (map[int]proc.Proc, error) {
 				if reads++; reads == tc.failRead {
 					return nil, errors.New("ps failed")
 				}
-				var ps map[int]pane.Proc
+				var ps map[int]proc.Proc
 				for end := time.Now().Add(10 * time.Second); ps == nil || snap != nil && (acts && !acted || leader()) && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 					ps = ours()
 					for k, p := range ps {
@@ -1627,7 +1627,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			ours()
 			err := tc.close(f)
 			want(t, err, tc.err)
-			for end := time.Now().Add(10 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p pane.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
+			for end := time.Now().Add(10 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("seat t1/%s's group outlived its pane: %v", tc.twin, err)
 				}

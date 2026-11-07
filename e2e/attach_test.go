@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // TestAttachStdin: on tmux, attach refuses when stdin is no terminal, before it selects
@@ -120,26 +120,26 @@ func TestDashboardEndsHook(t *testing.T) {
 				// Runs before newRig's end(root): it kills script, which this row starts, and munsu and
 				// the hook, read from their own pid files, only while each is the process probed then.
 				var c *exec.Cmd
-				var held []pane.Ident
+				var held []proc.Ident
 				t.Cleanup(func() {
 					if c != nil && c.Process != nil {
 						c.Process.Kill()
 					}
 					for _, id := range held {
-						if state(id) == pane.Alive {
+						if state(id) == proc.Alive {
 							syscall.Kill(id.PID, syscall.SIGKILL)
 						}
 					}
 				})
-				hold := func(pidFile string) pane.Ident {
+				hold := func(pidFile string) proc.Ident {
 					data, _ := os.ReadFile(pidFile)
 					if pid, _ := strconv.Atoi(strings.TrimSpace(string(data))); pid > 0 {
-						if id, err := pane.Probe(pid); err == nil {
+						if id, err := proc.Probe(pid); err == nil {
 							held = append(held, id)
 							return id
 						}
 					}
-					return pane.Ident{}
+					return proc.Ident{}
 				}
 				r.plugin()
 				// The soldier's tree comes from the fake's worktree hook, which the restart's adoption
@@ -200,7 +200,7 @@ func TestDashboardEndsHook(t *testing.T) {
 				keys.WriteString("R")
 				r.waitFor("the restart confirm", 10*time.Second, shows("restart dash1/soldier-1?"))
 				keys.WriteString("y")
-				var hook pane.Ident
+				var hook proc.Ident
 				r.waitFor("the hung worktree hook's pid", 30*time.Second, func() bool {
 					hook = hold(r.path("h", ".munsu", "plugins", "fake", "pid"))
 					return hook.PID > 0
@@ -211,10 +211,10 @@ func TestDashboardEndsHook(t *testing.T) {
 				} else {
 					keys.WriteString("q")
 				}
-				for end := time.Now().Add(10 * time.Second); state(dash) != pane.Dead || state(hook) != pane.Dead; time.Sleep(50 * time.Millisecond) {
+				for end := time.Now().Add(10 * time.Second); state(dash) != proc.Dead || state(hook) != proc.Dead; time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(end) {
 						t.Fatalf("10s after %s, munsu dashboard %d dead: %t, the worktree hook %d dead: %t", tc.name,
-							dash.PID, state(dash) == pane.Dead, hook.PID, state(hook) == pane.Dead)
+							dash.PID, state(dash) == proc.Dead, hook.PID, state(hook) == proc.Dead)
 					}
 				}
 			})

@@ -49,7 +49,7 @@ func TestInboxGolden(t *testing.T) {
 
 // TestShowYAML: --yaml prints the same YAML on a TTY, off one and with --json.
 func TestShowYAML(t *testing.T) {
-	solo, err := layout.Load("solo", "")
+	solo, err := layout.Load("solo", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

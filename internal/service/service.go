@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -274,7 +274,7 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 	}
 	loaded, prev := s.m.loaded(u.Label), 0
 	if loaded && in.Changed {
-		if _, b := beat.Readiness(h, pane.Probe, s.now()); b.Service == u.Label {
+		if _, b := beat.Readiness(h, proc.Probe, s.now()); b.Service == u.Label {
 			prev = b.Ident.PID
 		}
 		if err := s.unload(u.Label); err != nil {
@@ -308,7 +308,7 @@ func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
 		return Restarted{}, err
 	}
 	r := Restarted{Service: u.Label}
-	_, b := beat.Readiness(h, pane.Probe, s.now())
+	_, b := beat.Readiness(h, proc.Probe, s.now())
 	if b.Service == u.Label {
 		r.PreviousPID = b.Ident.PID
 	}
@@ -422,7 +422,7 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 		st.Differs, drops = s.differ(data, u)
 	}
 	st.Loaded = st.Registered && s.m.loaded(u.Label)
-	w, b := beat.Readiness(h, pane.Probe, s.now())
+	w, b := beat.Readiness(h, proc.Probe, s.now())
 	st.Watcher = w
 	if w == beat.WatcherStarting || w == beat.WatcherReady || w == beat.WatcherStale {
 		st.PID, st.Beat = b.Ident.PID, b.Time.UTC()
@@ -488,7 +488,7 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 	var w string
 	var b beat.Beat
 	err := s.wait(readyWait, func() bool {
-		w, b = beat.Readiness(h, pane.Probe, s.now())
+		w, b = beat.Readiness(h, proc.Probe, s.now())
 		return w == beat.WatcherReady && b.Service == label && (old == 0 || b.Ident.PID != old)
 	})
 	if err == nil {
@@ -506,7 +506,7 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 // gone is whether no watcher of the service runs, or only one other than pid old when old is
 // not 0.
 func (s *Service) gone(h store.Home, label string, old int) bool {
-	w, b := beat.Readiness(h, pane.Probe, s.now())
+	w, b := beat.Readiness(h, proc.Probe, s.now())
 	return w == beat.WatcherStopped || b.Service != label || old != 0 && b.Ident.PID != old
 }
 

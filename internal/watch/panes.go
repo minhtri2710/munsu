@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -110,8 +111,8 @@ func (w *watcher) young(t *task.Task, s string) {
 // handled yet, and then why it stopped.
 type paneRead struct {
 	gen        int
-	id         pane.Ident
-	state      pane.State
+	id         proc.Ident
+	state      proc.State
 	read       bool
 	rd         pane.Screen
 	err        error
@@ -130,15 +131,15 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 		known, gone, probe := k.ExitWhy(s, st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
 		w.off(func() {
 			r.state = host.Alive(tag, id)
-			if r.read = r.state == pane.Alive && full || r.state == pane.Dead && !gone; r.read {
+			if r.read = r.state == proc.Alive && full || r.state == proc.Dead && !gone; r.read {
 				r.rd, r.err = host.Read(tag, id, 200)
 			}
-			if r.state == pane.Dead && !gone {
+			if r.state == proc.Dead && !gone {
 				if r.why = known; r.why == "" {
 					r.why = whyFrom(r.err, id, probe)
 				}
 				if r.why == task.RunsOther {
-					r.other = pane.Replaced(id, probe)
+					r.other = proc.Replaced(id, probe)
 				}
 			}
 		})
@@ -181,15 +182,15 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		return false
 	}
 	tag, sn, state := t.ID+"/"+s, w.seenOf(t, s, st.Gen), r.state
-	if state != pane.Alive {
+	if state != proc.Alive {
 		sn.away = time.Time{}
-		if state == pane.Dead && !sn.gone && r.read {
+		if state == proc.Dead && !sn.gone && r.read {
 			sn.gone = true
 			kill = w.exited(t, s, st, a, r)
 		}
 		if reader && full {
 			why := "review_timeout"
-			if state == pane.Dead {
+			if state == proc.Dead {
 				why = "exit"
 			}
 			w.lapsed(t, s, why)
@@ -656,7 +657,7 @@ func (w *watcher) doorbell(b box) {
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "
 		}
-		w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == pane.Alive, "")
+		w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, "")
 		bl.rings++
 		return
 	}
@@ -760,11 +761,11 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 // whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
 // gone; one it kept means the seat exited on its own, unless its process id still runs, as
 // another program.
-func whyFrom(err error, id pane.Ident, probe func(int) (pane.Ident, error)) string {
+func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) string {
 	switch {
 	case errors.Is(err, pane.ErrGone):
 		return task.PaneGone
-	case pane.Replaced(id, probe) != "":
+	case proc.Replaced(id, probe) != "":
 		return task.RunsOther
 	}
 	return task.ExitedOwn
@@ -787,7 +788,7 @@ func (w *watcher) held(b box) bool {
 		return false
 	}
 	_, st, _, s := w.alive(b)
-	return !st.Retired && s != pane.Dead
+	return !st.Retired && s != proc.Dead
 }
 
 // ring rings b's pane behind the ring guards, and, unless steer, only while its hook state
@@ -808,9 +809,9 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	}
 	host, st, id, s := w.alive(b)
 	switch {
-	case s == pane.Dead:
+	case s == proc.Dead:
 		return dead
-	case s == pane.Unknown:
+	case s == proc.Unknown:
 		return wait
 	}
 	data, _ := store.ReadNoFollow(w.seatDir(t, b.seat).Busy(), 256)
@@ -958,16 +959,16 @@ func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]stri
 
 // alive is the state of seat b's pane, read off mu, with the ident that proves it; Unknown when
 // its seat or host cannot be read, or the seat is retired.
-func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.Ident, pane.State) {
+func (w *watcher) alive(b box) (pane.Host, *task.Seat, proc.Ident, proc.State) {
 	st, id, err := w.seatDir(b.t, b.seat).ReadSeat()
 	if err != nil || st.Retired {
-		return nil, st, id, pane.Unknown
+		return nil, st, id, proc.Unknown
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err != nil {
-		return nil, st, id, pane.Unknown
+		return nil, st, id, proc.Unknown
 	}
-	s := pane.Unknown
+	s := proc.Unknown
 	w.off(func() { s = host.Alive(b.addr(), id) })
 	return host, st, id, s
 }

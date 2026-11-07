@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/desktop"
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // rex runs seats in the session munsu created on the Rex server REX_SERVER names, one window per
@@ -86,7 +87,7 @@ func gone(err error) bool {
 // munsu's session whose process has id's pid, else a block there labelled tag whose process
 // exited, with pid 0. A live block under the label running another process is not the seat's:
 // any client can relabel a block.
-func (r *rex) resolve(tag string, id Ident) (rblock, error) {
+func (r *rex) resolve(tag string, id proc.Ident) (rblock, error) {
 	if blk, lead := strings.CutPrefix(tag, leadPrefix); lead {
 		if blk == "" {
 			return rblock{}, errBadTag
@@ -147,7 +148,7 @@ func (r *rex) resolve(tag string, id Ident) (rblock, error) {
 }
 
 // proven is resolve with the block's pid, which resolve does not read for a lead's tag.
-func (r *rex) proven(tag string, id Ident) (rblock, error) {
+func (r *rex) proven(tag string, id proc.Ident) (rblock, error) {
 	b, err := r.resolve(tag, id)
 	if err == nil && strings.HasPrefix(tag, leadPrefix) {
 		var p rproc
@@ -171,7 +172,7 @@ func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 		argv = append([]string{p}, argv[1:]...)
 	}
 	// A dead block left under this tag would shadow the new one.
-	if b, err := r.resolve(tag, Ident{}); err == nil && b.dead {
+	if b, err := r.resolve(tag, proc.Ident{}); err == nil && b.dead {
 		if _, err := r.rx("block", "close", "-s", b.session, b.id); err != nil {
 			return 0, err
 		}
@@ -228,12 +229,12 @@ func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	return p.Child.PID, nil
 }
 
-func (r *rex) PanePID(tag string, id Ident) (int, error) {
+func (r *rex) PanePID(tag string, id proc.Ident) (int, error) {
 	b, err := r.proven(tag, id)
 	return b.pid, err
 }
 
-func (r *rex) Alive(tag string, id Ident) State {
+func (r *rex) Alive(tag string, id proc.Ident) proc.State {
 	b, err := r.proven(tag, id)
 	return check(b.pid, err, id, r.probe)
 }
@@ -241,7 +242,7 @@ func (r *rex) Alive(tag string, id Ident) State {
 // Read reads the vt format, which keeps every row of the screen after the scrollback; the text
 // format drops the trailing blank rows, so it cannot say where the screen starts. The size is
 // read before and after, so no resize falls between.
-func (r *rex) Read(tag string, id Ident, lines int) (Screen, error) {
+func (r *rex) Read(tag string, id proc.Ident, lines int) (Screen, error) {
 	b, err := r.resolve(tag, id)
 	if err != nil {
 		return Screen{}, err
@@ -274,7 +275,7 @@ func (r *rex) Read(tag string, id Ident, lines int) (Screen, error) {
 }
 
 // ReadJoined reads the text format with wrapped rows joined and trailing spaces trimmed.
-func (r *rex) ReadJoined(tag string, id Ident, lines int) ([]string, error) {
+func (r *rex) ReadJoined(tag string, id proc.Ident, lines int) ([]string, error) {
 	b, err := r.resolve(tag, id)
 	if err != nil {
 		return nil, err
@@ -395,7 +396,7 @@ func plain(row string) (string, error) {
 }
 
 // Ring writes the doorbell, then Enter as a key: two writes, as tmux makes them.
-func (r *rex) Ring(tag string, id Ident) error {
+func (r *rex) Ring(tag string, id proc.Ident) error {
 	b, err := r.resolve(tag, id)
 	if err != nil {
 		return err
@@ -410,7 +411,7 @@ func (r *rex) Ring(tag string, id Ident) error {
 // Notify posts a desktop notification once the lead's block resolves; it never writes to the
 // block. Rex has no notification a client outside the block can raise.
 func (r *rex) Notify(tag, text string) error {
-	if _, err := r.resolve(tag, Ident{}); err != nil {
+	if _, err := r.resolve(tag, proc.Ident{}); err != nil {
 		return err
 	}
 	argv, err := desktop.Argv("munsu", text, false)
@@ -420,10 +421,10 @@ func (r *rex) Notify(tag, text string) error {
 	return err
 }
 
-func (*rex) Report(string, Ident, string, string) error { return nil }
-func (*rex) ReportNeeds(string) error                   { return nil }
+func (*rex) Report(string, proc.Ident, string, string) error { return nil }
+func (*rex) ReportNeeds(string) error                        { return nil }
 
-func (r *rex) Kill(tag string, id Ident) error {
+func (r *rex) Kill(tag string, id proc.Ident) error {
 	b, err := r.proven(tag, id)
 	if errors.Is(err, ErrGone) {
 		return nil
@@ -441,7 +442,7 @@ func (r *rex) Kill(tag string, id Ident) error {
 	return err
 }
 
-func (r *rex) Attach(tag string, id Ident) error {
+func (r *rex) Attach(tag string, id proc.Ident) error {
 	cmds, err := r.attach(tag, id)
 	for _, c := range cmds {
 		if err == nil {
@@ -451,11 +452,13 @@ func (r *rex) Attach(tag string, id Ident) error {
 	return err
 }
 
-func (r *rex) AttachCmd(tag string, id Ident) (string, error) { return shellLine(r.attach(tag, id)) }
+func (r *rex) AttachCmd(tag string, id proc.Ident) (string, error) {
+	return shellLine(r.attach(tag, id))
+}
 
 // attach focuses the block in its window, then has Rex's app show that window: a client action,
 // so it needs exactly one app client connected, or REX_CLIENT.
-func (r *rex) attach(tag string, id Ident) ([][]string, error) {
+func (r *rex) attach(tag string, id proc.Ident) ([][]string, error) {
 	b, err := r.resolve(tag, id)
 	if err != nil {
 		return nil, err

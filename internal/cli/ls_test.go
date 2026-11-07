@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -27,7 +28,7 @@ const sha = "0123456789abcdef0123456789abcdef01234567"
 
 func mustLayout(t *testing.T, name string) *layout.Layout {
 	t.Helper()
-	l, err := layout.Load(name, "")
+	l, err := layout.Load(name, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +38,7 @@ func mustLayout(t *testing.T, name string) *layout.Layout {
 // taskDir writes the task id on the named layout into dir, with the rounds file text.
 func taskDir(t *testing.T, dir, id, lay, rounds string) {
 	t.Helper()
-	l, err := layout.Load(lay, "")
+	l, err := layout.Load(lay, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +58,7 @@ func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 	s.Role, s.Harness = cmp.Or(s.Role, "soldier"), "claude"
 	write(t, filepath.Join(dir, "seats", name, "seat.yaml"), s)
 	if ident {
-		write(t, filepath.Join(dir, "seats", name, "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+		write(t, filepath.Join(dir, "seats", name, "ident"), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
 	}
 }
 
@@ -199,7 +200,7 @@ func TestLsDeadStep(t *testing.T) {
 			taskDir(t, r.tasks("t1"), "t1", "solo", tc.rounds)
 			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown || tc.started)
 			if tc.started {
-				r.host.alive["t1/"+tc.seat] = pane.Dead
+				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
 			if tc.last != "" {
 				write(t, filepath.Join(r.tasks("t1"), "seats", tc.seat, "last.txt"), []byte(tc.last))
@@ -271,11 +272,11 @@ func holdStart(t *testing.T, h store.Home, id string) {
 // a hand-in a done hook holds, or one the watcher has not taken, shows in JSON and on a TTY.
 func TestLsSeatNotes(t *testing.T) {
 	open := "1 " + sha + " open\n"
-	dead, alive := pane.Dead, pane.Alive
+	dead, alive := proc.Dead, proc.Alive
 	for _, tc := range []struct {
 		name, lay, rounds string
 		seats             map[string]task.Seat
-		states            map[string]pane.State
+		states            map[string]proc.State
 		allDead           bool
 		step              string
 		tree              string // soldier-1's tree and branch
@@ -287,42 +288,42 @@ func TestLsSeatNotes(t *testing.T) {
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
-			states:  map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead},
+			states:  map[string]proc.State{"soldier-1": dead, "reviewer-1.r1": dead},
 			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1"},
 		{name: "one seat alive", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
-			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead}},
+			states: map[string]proc.State{"soldier-1": alive, "reviewer-1.r1": dead}},
 		{name: "two seats dead, one alive", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}, "soldier-2": {}, "reviewer-1.r1": {Role: "reviewer"}},
-			states: map[string]pane.State{"soldier-1": dead, "soldier-2": alive, "reviewer-1.r1": dead}},
+			states: map[string]proc.State{"soldier-1": dead, "soldier-2": alive, "reviewer-1.r1": dead}},
 		{name: "one seat dead", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}},
-			states: map[string]pane.State{"soldier-1": dead}},
+			states: map[string]proc.State{"soldier-1": dead}},
 		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
-			states: map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead}},
+			states: map[string]proc.State{"soldier-1": dead, "reviewer-1.r1": dead}},
 		{name: "a writer that exited on its own", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 it exited on its own\n",
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: "0 it exited on its own\n",
 			why: "it exited on its own", note: "t1/soldier-1 has no saved capture; it ran and stopped: it exited on its own"},
 		{name: "a writer whose pane was killed", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 its pane is gone\n",
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, exit: "0 its pane is gone\n",
 			why: "its pane is gone", note: "t1/soldier-1 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a writer that just exited, its pane still open", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, kept: true},
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true},
 		{name: "a writer that just exited, its pane still open and blank", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, kept: true, blank: true,
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": dead}, kept: true, blank: true,
 			note: "t1/soldier-1 has no saved capture: its pane is still open but shows nothing"},
 		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
-			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]pane.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
+			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]proc.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
-			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
+			states: map[string]proc.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
 		{name: "a hand-in held by a failed done hook", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "held"},
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "held"},
 		{name: "a done hook's wait after its hand-in was answered", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "answered"},
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "answered"},
 		{name: "a hand-in the watcher has not taken", lay: "solo",
-			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "queued"},
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -881,7 +882,7 @@ func TestSeatPaneRefusals(t *testing.T) {
 				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
 				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			var attached string
-			built, build := 0, attachHosts(&attached, false, pane.Alive, false)
+			built, build := 0, attachHosts(&attached, false, proc.Alive, false)
 			r.a.host = func(name, home string) (pane.Host, error) {
 				built++
 				if name != "tmux" {
@@ -918,11 +919,11 @@ func TestSeatPaneRefusals(t *testing.T) {
 // orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
 type orphanHost struct{ fakeHost }
 
-func (h orphanHost) PanePID(tag string, _ pane.Ident) (int, error) {
+func (h orphanHost) PanePID(tag string, _ proc.Ident) (int, error) {
 	h.asked["pane "+tag]++
 	return 1, nil
 }
-func (orphanHost) AttachCmd(tag string, _ pane.Ident) (string, error) { return "attach " + tag, nil }
+func (orphanHost) AttachCmd(tag string, _ proc.Ident) (string, error) { return "attach " + tag, nil }
 
 // TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, since Env.Host
 // refuses in a seat. A seat with a pane reads unknown
@@ -937,7 +938,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			asked, built := map[string]int{}, 0
-			host := orphanHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Dead}, asked: asked}}
+			host := orphanHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Dead}, asked: asked}}
 			write(t, r.tasks(".done", "gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
 			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
 			r.a.host = func(string, string) (pane.Host, error) { built++; return host, nil }

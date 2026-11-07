@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -170,13 +170,13 @@ func fakePlugin() int {
 }
 
 // watcher returns the watcher of the munsu home under home, once its beat proves it runs.
-func watcher(home string) (pane.Ident, error) {
-	var beat struct{ Ident pane.Ident }
+func watcher(home string) (proc.Ident, error) {
+	var beat struct{ Ident proc.Ident }
 	data, err := os.ReadFile(filepath.Join(home, ".munsu", "watch.beat"))
 	if err == nil {
 		err = yaml.Unmarshal(data, &beat)
 	}
-	if err == nil && state(beat.Ident) != pane.Alive {
+	if err == nil && state(beat.Ident) != proc.Alive {
 		err = fmt.Errorf("watcher pid %d is not proven to run", beat.Ident.PID)
 	}
 	return beat.Ident, err
@@ -189,7 +189,7 @@ func killWatcher(home string) error {
 	if err == nil {
 		err = syscall.Kill(id.PID, syscall.SIGKILL)
 	}
-	for err == nil && state(id) == pane.Alive {
+	for err == nil && state(id) == proc.Alive {
 		time.Sleep(20 * time.Millisecond)
 	}
 	return err

@@ -116,6 +116,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "plain name with exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
+		{name: "bare slash plugin name refused", plugin: "/", refuse: `invalid plugin name "/"`},
 		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "unknown is not a key in plugin.yaml"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
 		{name: "exec in a symlink loop refused", broken: true, plugin: "a", refuse: "too many links", setup: func(e *env) {

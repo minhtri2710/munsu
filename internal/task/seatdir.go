@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -94,8 +94,8 @@ func (d SeatDir) Outbox() string {
 
 // ReadSeat reads d's seat.yaml, then its ident, and nothing more: the watcher's read on each
 // tick.
-func (d SeatDir) ReadSeat() (*Seat, pane.Ident, error) {
-	st, id := &Seat{}, pane.Ident{}
+func (d SeatDir) ReadSeat() (*Seat, proc.Ident, error) {
+	st, id := &Seat{}, proc.Ident{}
 	err := store.ReadYAML(d.SeatYAML(), 1<<20, st)
 	if err == nil {
 		err = store.ReadYAML(d.Ident(), 1<<20, &id)
@@ -109,7 +109,7 @@ func (d SeatDir) ReadSeat() (*Seat, pane.Ident, error) {
 type SeatState struct {
 	Seat     Seat
 	SeatErr  error
-	Ident    pane.Ident
+	Ident    proc.Ident
 	IdentErr error
 	Hold     bool
 	HoldErr  error

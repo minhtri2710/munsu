@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -55,9 +55,9 @@ func TestEndProvesOwnership(t *testing.T) {
 		id, err := readIdent(golden)
 		p := filepath.Join(t.TempDir(), "owner")
 		if err == nil {
-			probe = func(int) (pane.Ident, error) { return id, nil }
+			probe = func(int) (proc.Ident, error) { return id, nil }
 			err = record(p, id.PID)
-			probe = pane.Probe
+			probe = proc.Probe
 		}
 		if err != nil || read(p) != read(golden) {
 			t.Fatalf("record wrote %q, want %s %q: %v", read(p), golden, read(golden), err)
@@ -84,8 +84,8 @@ func TestEndProvesOwnership(t *testing.T) {
 	// recordAt writes pid, passed through recycle when set, the way its writer records it: the
 	// rig's server record, watch.beat with the full command line under ident, and a seat's
 	// ident naming the harness.
-	recordAt := func(path string, pid int, recycle func(pane.Ident) pane.Ident) {
-		id, err := pane.Probe(pid)
+	recordAt := func(path string, pid int, recycle func(proc.Ident) proc.Ident) {
+		id, err := proc.Probe(pid)
 		if filepath.Base(path) == "ident" {
 			id.Program = "sleep"
 		}
@@ -118,13 +118,13 @@ func TestEndProvesOwnership(t *testing.T) {
 	gone.Process.Kill()
 	<-exited
 	alive, _ := sleep(nil)
-	laterStart := func(id pane.Ident) pane.Ident { id.Start, id.Ticks = id.Start.Add(time.Second), id.Ticks+1; return id }
-	otherProgram := func(id pane.Ident) pane.Ident { id.Program = "other"; return id }
+	laterStart := func(id proc.Ident) proc.Ident { id.Start, id.Ticks = id.Start.Add(time.Second), id.Ticks+1; return id }
+	otherProgram := func(id proc.Ident) proc.Ident { id.Program = "other"; return id }
 
 	for _, tc := range []struct {
 		name, owner string
 		kept        bool
-		recycle     func(pane.Ident) pane.Ident
+		recycle     func(proc.Ident) proc.Ident
 	}{
 		{"no owner record", "", true, nil},
 		{"an unreadable owner record", "\x00{not yaml", true, nil},
@@ -145,10 +145,10 @@ func TestEndProvesOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.RemoveAll(root) })
-		var tmuxSrvs []pane.Ident
+		var tmuxSrvs []proc.Ident
 		kill := !tc.kept && tc.recycle == nil
 		if tmuxErr == nil && tc.recycle == nil {
-			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
+			tmuxSrvs = []proc.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
 				tmuxSession(t, tmuxBin, root, seatRel, "munsu")}
 		}
 		srv, srvExited := sleep(nil)
@@ -170,9 +170,9 @@ func TestEndProvesOwnership(t *testing.T) {
 			wait = 5 * time.Second
 		}
 		for _, id := range tmuxSrvs {
-			for end := time.Now().Add(wait); state(id) == pane.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			for end := time.Now().Add(wait); state(id) == proc.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 			}
-			if live := state(id) == pane.Alive; live != tc.kept {
+			if live := state(id) == proc.Alive; live != tc.kept {
 				t.Errorf("%s: tmux server %d live %v; want %v", tc.name, id.PID, live, tc.kept)
 			}
 		}
@@ -195,7 +195,7 @@ func TestEndProvesOwnership(t *testing.T) {
 
 // tmuxSession starts session name on the tmux socket at rel under root, with root/bin/tmux
 // linked to tmuxBin as a rig has it, and returns the server's identity.
-func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
+func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) proc.Ident {
 	t.Helper()
 	sock := filepath.Join(root, rel)
 	tm := func(args ...string) ([]byte, error) {
@@ -217,11 +217,11 @@ func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
 	}
 	t.Cleanup(func() { tm("kill-session", "-t", "="+name) })
 	out, err := tm("display-message", "-p", "-t", "="+name+":", "#{pid}")
-	var id pane.Ident
+	var id proc.Ident
 	if err == nil {
 		var n int
 		if n, err = strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
-			id, err = pane.Probe(n)
+			id, err = proc.Probe(n)
 		}
 	}
 	if err != nil {
@@ -251,9 +251,9 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		lead := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
 		seats := tmuxSession(t, tmuxBin, root, seatRel, "munsu")
 		if tc.stale {
-			for _, id := range []pane.Ident{lead, seats} {
+			for _, id := range []proc.Ident{lead, seats} {
 				syscall.Kill(id.PID, syscall.SIGKILL)
-				for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				for end := time.Now().Add(5 * time.Second); state(id) == proc.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 				}
 			}
 		}
@@ -272,8 +272,8 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		}
 		err = end(root)
 		_, lerr := os.Lstat(root)
-		if kept := lerr == nil; kept == tc.stale || (err == nil) != tc.stale || !tc.stale && state(lead) != pane.Alive {
-			t.Errorf("%s: end: %v; root kept %v, lead server live %v", tc.name, err, kept, state(lead) == pane.Alive)
+		if kept := lerr == nil; kept == tc.stale || (err == nil) != tc.stale || !tc.stale && state(lead) != proc.Alive {
+			t.Errorf("%s: end: %v; root kept %v, lead server live %v", tc.name, err, kept, state(lead) == proc.Alive)
 		}
 		select {
 		case <-exited:
@@ -299,7 +299,7 @@ func TestEndSignals(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() { kill, probe = syscall.Kill, pane.Probe })
+	t.Cleanup(func() { kill, probe = syscall.Kill, proc.Probe })
 	var exited chan error
 	// sleepIn runs sleep for secs in dir, and sets exited to its exit.
 	sleepIn := func(dir, secs string, attr *syscall.SysProcAttr) int {
@@ -315,7 +315,7 @@ func TestEndSignals(t *testing.T) {
 	}
 	sleep := func(attr *syscall.SysProcAttr) int { return sleepIn("", "60", attr) }
 	ident := func(pid int, program string) []byte {
-		id, err := pane.Probe(pid)
+		id, err := proc.Probe(pid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -368,7 +368,7 @@ func TestEndSignals(t *testing.T) {
 		return root
 	}
 	beat := func(pid int) []byte {
-		id, err := pane.Probe(pid)
+		id, err := proc.Probe(pid)
 		data, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
 		for _, err := range []error{err, merr} {
 			if err != nil {
@@ -400,11 +400,11 @@ func TestEndSignals(t *testing.T) {
 		}},
 		{"a seat whose probe fails", []int{unprobed}, nil, true, "", func(root string) {
 			seat(root, ident(unprobed, "sleep"))
-			probe = func(pid int) (pane.Ident, error) {
+			probe = func(pid int) (proc.Ident, error) {
 				if pid == unprobed {
-					return pane.Ident{}, errors.New("probe: injected")
+					return proc.Ident{}, errors.New("probe: injected")
 				}
-				return pane.Probe(pid)
+				return proc.Probe(pid)
 			}
 		}},
 		{"the working dirs unread", nil, nil, true, "", func(string) { fails("lsof", "cwd") }},
@@ -444,7 +444,7 @@ func TestEndSignals(t *testing.T) {
 		sent, ours = nil, tc.ours
 		err := end(root)
 		t.Setenv("PATH", path)
-		probe = pane.Probe
+		probe = proc.Probe
 		if _, lerr := os.Lstat(root); !slices.Equal(sent, tc.want) || (lerr == nil) != tc.kept {
 			t.Errorf("%s: end sent SIGKILL to %v and kept the root %v (%v); want %v and %v", tc.name, sent, lerr == nil, err, tc.want, tc.kept)
 		}
@@ -462,17 +462,17 @@ func TestEndSignals(t *testing.T) {
 // yet, by pid and start time, so a reused pid is still killed.
 func TestEndMerge(t *testing.T) {
 	at := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
-	p := proc{pane.Ident{PID: 4242, Start: at, Program: "sleep"}, false}
-	reused := proc{pane.Ident{PID: 4242, Start: at.Add(time.Second), Program: "sleep"}, false}
+	p := liveProc{proc.Ident{PID: 4242, Start: at, Program: "sleep"}, false}
+	reused := liveProc{proc.Ident{PID: 4242, Start: at.Add(time.Second), Program: "sleep"}, false}
 	for _, tc := range []struct {
 		name string
-		more []proc
-		want []proc
+		more []liveProc
+		want []liveProc
 	}{
-		{"a reused pid", []proc{reused}, []proc{p, reused}},
-		{"the same process", []proc{p}, []proc{p}},
+		{"a reused pid", []liveProc{reused}, []liveProc{p, reused}},
+		{"the same process", []liveProc{p}, []liveProc{p}},
 	} {
-		if got := merge([]proc{p}, tc.more); !slices.Equal(got, tc.want) {
+		if got := merge([]liveProc{p}, tc.more); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: merge gives %v; want %v", tc.name, got, tc.want)
 		}
 	}

@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -42,7 +43,7 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
-	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
+	// Ancestry lists the caller's ancestor commands, nearest first; nil is proc.Ancestry.
 	Ancestry func() ([]string, error)
 	Sys      *Sys
 }
@@ -50,8 +51,8 @@ type Env struct {
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
 // load, with the waits that bound them, and the hooks tests run inside a race window.
 type Sys struct {
-	probe     func(pid int) (pane.Ident, error)
-	procs     func() (map[int]pane.Proc, error)
+	probe     func(pid int) (proc.Ident, error)
+	procs     func() (map[int]proc.Proc, error)
 	execve    func(bin string, argv, env []string) error
 	killGroup func(pid int) error
 	loadAvg   func() (float64, error)
@@ -72,7 +73,7 @@ type Sys struct {
 // OS is the real Sys.
 func OS() *Sys {
 	nop := func() {}
-	return &Sys{probe: pane.Probe, procs: pane.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop, beforeApplyWait: nop, beforeApplyLock: nop, beforeParentLock: nop}
 }
@@ -388,10 +389,10 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 // exec, and no pane under the seat's tag holds it: it runs on in the seat's tree, outside
 // munsu's sight, and is never signalled. It is "" otherwise. open is whether the seat's pane
 // holds that pid.
-func (e Env) left(t *Task, host pane.Host, seat string, id pane.Ident) (string, bool) {
+func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, bool) {
 	pid, err := host.PanePID(t.tag(seat), id)
 	open := err == nil && pid == id.PID
-	r := pane.Replaced(id, e.Sys.probe)
+	r := proc.Replaced(id, e.Sys.probe)
 	if open || r == "" || err != nil && !errors.Is(err, pane.ErrGone) {
 		return "", open
 	}
@@ -411,8 +412,8 @@ func (t *Task) ExitWhy(seat string, gen int) string {
 
 // DeadWhy is why seat's dead generation gen stopped: the reason the watcher kept, else
 // RunsOther while its process id still runs as another program, else "".
-func (e Env) DeadWhy(t *Task, seat string, gen int, id pane.Ident) string {
-	if why := t.ExitWhy(seat, gen); why != "" || pane.Replaced(id, e.Sys.probe) == "" {
+func (e Env) DeadWhy(t *Task, seat string, gen int, id proc.Ident) string {
+	if why := t.ExitWhy(seat, gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
 		return why
 	}
 	return RunsOther
@@ -428,8 +429,8 @@ func (t *Task) seat(name string) (*Seat, error) {
 	return s, store.ReadYAML(t.SeatDir(name).SeatYAML(), 1<<20, s)
 }
 
-func (t *Task) ident(seat string) (pane.Ident, error) {
-	var id pane.Ident
+func (t *Task) ident(seat string) (proc.Ident, error) {
+	var id proc.Ident
 	return id, store.ReadYAML(t.SeatDir(seat).Ident(), 1<<20, &id)
 }
 

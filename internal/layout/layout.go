@@ -11,9 +11,9 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -121,37 +121,30 @@ func Load(name, userDir string) (*Layout, error) {
 	return l, nil
 }
 
+var (
+	// Layouts are the layout files: <name>.yaml in the user dir, else built in.
+	Layouts = asset.Kind{Builtin: builtin, Dir: "builtin/layouts", Ext: ".yaml", Read: os.ReadFile}
+	// prompts are the role prompt files, which sit beside the layouts in the user dir.
+	prompts = asset.Kind{Builtin: builtin, Dir: "builtin/prompts", Read: os.ReadFile}
+)
+
 // Source reads layout name's bytes from userDir, or the built-in ones, and reports whether
 // they are built-in.
 func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
-	data, err = asset(userDir, "layouts", name+".yaml")
+	data, isBuiltin, err = Layouts.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, noLayout{name, userDir}
 	}
-	_, uerr := os.Lstat(filepath.Join(userDir, name+".yaml"))
-	return data, uerr != nil, err
+	return data, isBuiltin, err
 }
 
 // Prompt reads a role's prompt file from userDir, or the built-in one.
 func Prompt(file, userDir string) ([]byte, error) {
-	data, err := asset(userDir, "prompts", file)
+	data, _, err := prompts.Load(userDir, file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("no prompt %q in %s/ or the built-in prompts; add it there, or set the role's prompt to one that exists", file, userDir)
 	}
 	return data, err
-}
-
-// asset reads a plain file name from userDir, or the built-in one. A name that is not plain
-// is never looked up and reads as missing.
-func asset(userDir, kind, file string) ([]byte, error) {
-	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
-		return nil, fs.ErrNotExist
-	}
-	data, err := os.ReadFile(filepath.Join(userDir, file))
-	if !errors.Is(err, fs.ErrNotExist) {
-		return data, err
-	}
-	return builtin.ReadFile("builtin/" + kind + "/" + file)
 }
 
 // ErrNoLayout matches the error for a layout in neither the user dir nor the built-ins.
@@ -409,17 +402,3 @@ func (l *Layout) Seats() []string {
 }
 
 func (l *Layout) roleNames() []string { return slices.Sorted(maps.Keys(l.Roles)) }
-
-// List lists the built-in and user layouts, sorted.
-func List(userDir string) []string {
-	ents, _ := fs.ReadDir(builtin, "builtin/layouts")
-	user, _ := os.ReadDir(userDir)
-	var out []string
-	for _, d := range append(ents, user...) {
-		if n, ok := strings.CutSuffix(d.Name(), ".yaml"); ok && !slices.Contains(out, n) {
-			out = append(out, n)
-		}
-	}
-	slices.Sort(out)
-	return out
-}

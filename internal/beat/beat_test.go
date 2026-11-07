@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -16,7 +16,7 @@ import (
 // that names no executable is unreadable.
 func TestWatcherState(t *testing.T) {
 	t.Parallel()
-	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	id := proc.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
 	beatExe := Exe{Dev: 1, Ino: 2, Size: 3, MTime: 4}
 	now := id.Start.Add(time.Hour)
 	ready := Beat{Ident: id, Ready: now.Add(-time.Minute), Time: now.Add(-StaleAfter), Exe: beatExe}
@@ -24,7 +24,7 @@ func TestWatcherState(t *testing.T) {
 		name  string
 		beat  any
 		lock  bool
-		got   pane.Ident
+		got   proc.Ident
 		err   error
 		state string
 	}{
@@ -33,9 +33,9 @@ func TestWatcherState(t *testing.T) {
 		{"watcher before its first loaded pass", Beat{Ident: id, Time: now, Exe: beatExe}, true, id, nil, WatcherStarting},
 		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second), Exe: beatExe}, true, id, nil, WatcherStale},
 		{"watch.lock free", ready, false, id, nil, WatcherStopped},
-		{"watcher process gone", ready, true, id, pane.ErrNoProcess, WatcherStopped},
-		{"pid reused by a later process", ready, true, pane.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
-		{"pid reused by another program", ready, true, pane.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
+		{"watcher process gone", ready, true, id, proc.ErrNoProcess, WatcherStopped},
+		{"pid reused by a later process", ready, true, proc.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
+		{"pid reused by another program", ready, true, proc.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
 		{"process table unreadable", ready, true, id, errors.New("ps failed"), WatcherUnknown},
 		{"beat unreadable", "ident: [\n", true, id, nil, WatcherUnknown},
 		{"beat that names no executable", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time}, true, id, nil, WatcherUnknown},
@@ -59,7 +59,7 @@ func TestWatcherState(t *testing.T) {
 				}
 				t.Cleanup(func() { store.Unflock(lk) })
 			}
-			probe := func(int) (pane.Ident, error) { return tc.got, tc.err }
+			probe := func(int) (proc.Ident, error) { return tc.got, tc.err }
 			if got, _ := Readiness(h, probe, now); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}

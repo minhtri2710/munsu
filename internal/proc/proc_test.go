@@ -1,0 +1,219 @@
+package proc
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// put writes data at name under root, making its dirs.
+func put(t *testing.T, root, name, data string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestParseProcessTable reads ps's output and a fake procfs. On Linux a start is the boot id and
+// the starttime ticks, so a stepped wall clock, which moves btime, keeps an ident.
+func TestParseProcessTable(t *testing.T) {
+	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     /usr/local/bin/node /x/bin/pi --flag\n"))
+	want := Ident{PID: 7, Start: time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), Program: "/usr/local/bin/node /x/bin/pi --flag"}
+	if err != nil || !id.SameStart(want) || id.Program != want.Program {
+		t.Fatalf("parsePS = %+v, %v", id, err)
+	}
+	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 /bin/pi\n"} {
+		if _, err := parsePS(7, []byte(bad)); err == nil || !strings.Contains(err.Error(), "read process table") {
+			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
+		}
+	}
+	root := t.TempDir()
+	fake := procTable{root, readStat}
+	proc := func(btime, boot, state string, ticks int, cmdline string) {
+		put(t, root, "stat", "cpu 1 2\nbtime "+btime+"\n")
+		put(t, root, "sys/kernel/random/boot_id", boot+"\n")
+		put(t, root, "7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, ticks))
+		put(t, root, "7/cmdline", cmdline)
+	}
+	proc("1000", "b1", "S", 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
+	rec, err := fake.probe(7)
+	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
+		t.Fatalf("probe = %+v, %v; want %+v", rec, err, want)
+	}
+	if ps, err := fake.procs(); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
+		t.Fatalf("procs = %+v, %v", ps, err)
+	}
+	rec.Program = "pi"
+	for _, r := range []struct {
+		name, btime, boot, state string
+		ticks                    int
+		cmdline, program, comm   string
+		same                     bool
+		want                     State
+	}{
+		{"the wall clock stepped 3s", "1003", "b1", "S", 250, "pi\x00", "pi", "we(ird) x", true, Alive},
+		{"another start", "1000", "b1", "S", 251, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"another boot", "1000", "b2", "S", 250, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"a zombie, as ps names it", "1000", "b1", "Z", 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
+	} {
+		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
+		got, err := fake.probe(7)
+		ps, perr := fake.procs()
+		if err != nil || perr != nil || got.Program != r.program || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {
+			t.Errorf("%s: probe = %+v, %v; procs = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, fake.probe), r.want)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "8"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fake.probe(8); !errors.Is(err, ErrNoProcess) {
+		t.Errorf("probe(gone) = %v, want ErrNoProcess", err)
+	}
+	if ps, err := fake.procs(); err != nil || len(ps) != 1 {
+		t.Errorf("procs with pid 8 gone = %+v, %v; want pid 7 alone", ps, err)
+	}
+	// A chmod 000 stat reads as root, so pid 9's stat, readable, is refused as EACCES would be.
+	put(t, root, "9/stat", "9 (x) S 1 9 9 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n")
+	denied := func(root string, pid int) (procStat, error) {
+		if pid == 9 {
+			return procStat{}, procErr(&fs.PathError{Op: "open", Path: "9/stat", Err: syscall.EACCES})
+		}
+		return readStat(root, pid)
+	}
+	if ps, err := (procTable{root, denied}).procs(); err != nil || len(ps) != 1 {
+		t.Errorf("procs with pid 9's stat denied = %+v, %v; want pid 7 alone", ps, err)
+	}
+	if ps, err := fake.procs(); err != nil || len(ps) != 2 {
+		t.Errorf("procs with pid 9 readable = %+v, %v; want pids 7 and 9", ps, err)
+	}
+	put(t, root, "7/stat", "7 (x) S 1\n")
+	if _, err := fake.probe(7); err == nil || errors.Is(err, ErrNoProcess) || !strings.Contains(err.Error(), "read process table") {
+		t.Errorf("probe(short stat) = %v, want a process-table error", err)
+	}
+	if _, err := fake.procs(); err == nil || !strings.Contains(err.Error(), "read process table") {
+		t.Errorf("procs(short stat) = %v, want a process-table error", err)
+	}
+	if _, err := fake.ancestry(7); err == nil || !strings.Contains(err.Error(), "read process table") {
+		t.Errorf("ancestry(short stat) = %v, want a process-table error", err)
+	}
+}
+
+func TestProbe(t *testing.T) {
+	id, err := Probe(os.Getpid())
+	if err != nil || !SameProgram(id.Program, os.Args[0]) || time.Since(id.Start) > time.Hour {
+		t.Fatalf("Probe(self) = %+v, %v", id, err)
+	}
+	if ps, err := Procs(); err != nil || !ps[os.Getpid()].SameStart(id) {
+		t.Fatalf("Procs()[self] = %+v, %v; want the start of %+v", ps[os.Getpid()], err, id)
+	}
+	c := exec.Command("true")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Probe(c.Process.Pid); !errors.Is(err, ErrNoProcess) {
+		t.Fatalf("Probe(exited) = %v, want ErrNoProcess", err)
+	}
+}
+
+// Only a silent exit 1 from ps means no such process; any other failure, a ps that does not
+// answer within its bound included, reads as unknown. A whole-table read fails on each.
+func TestProbePSFailures(t *testing.T) {
+	rows := []struct {
+		name, script string
+		gone         bool
+	}{
+		{"silent exit 1 is no such process", "exit 1", true},
+		{"exit 1 with stderr is a table error", "echo 'ps: proc table unavailable' >&2; exit 1", false},
+		{"exit 2 is a table error", "exit 2", false},
+		{"killed by a signal is a table error", "kill -9 $$", false},
+		{"ps not installed is a table error", "", false},
+		{"a ps that does not answer is a table error", "exec /bin/sleep 30", false},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if r.script != "" {
+				if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir)
+			// A ps that answers gets a budget load cannot use up; the one that hangs is cut at 1s,
+			// well before its sleep ends.
+			hung, wait := strings.Contains(r.name, "does not answer"), time.Minute
+			if hung {
+				wait = time.Second
+			}
+			ps := psTable{wait}
+			start := time.Now()
+			_, err := ps.probe(4242)
+			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
+				t.Fatalf("probe = %v, want no-such-process %v", err, r.gone)
+			}
+			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 15*time.Second {
+				t.Fatalf("probe = %v, want a process-table error", err)
+			}
+			start = time.Now()
+			_, perr := ps.procs()
+			_, aerr := ps.ancestry(os.Getppid())
+			for _, err := range []error{perr, aerr} {
+				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 25*time.Second {
+					t.Fatalf("procs, ancestry = %v, %v after %s, want process-table errors", perr, aerr, time.Since(start))
+				}
+			}
+		})
+	}
+}
+
+// TestAncestry: the walk follows ppid from the parent up, nearest first, and stops at a pid the
+// table lacks or one it has seen; ps's table and a procfs holding the same processes give the
+// same commands, and procfs gives [comm] for a process with no arguments, as ps does.
+func TestAncestry(t *testing.T) {
+	table := []byte("  1     0 /sbin/launchd\n 40     1 /Users/u/.local/bin/claude --resume x\n 41    40 /bin/zsh -c munsu start\n 50    50 loop\nbad line\n")
+	root := t.TempDir()
+	for _, p := range []struct {
+		pid, ppid     int
+		comm, cmdline string
+	}{
+		{1, 0, "launchd", "/sbin/launchd\x00"},
+		{40, 1, "claude", "/Users/u/.local/bin/claude\x00--resume\x00x\x00"},
+		{41, 40, "zsh", "/bin/zsh\x00-c\x00munsu start\x00"},
+		{50, 50, "loop", "loop\x00"},
+		{60, 0, "kthreadd", ""},
+	} {
+		put(t, root, fmt.Sprintf("%d/stat", p.pid), fmt.Sprintf("%d (%s) S %d %d %d 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n", p.pid, p.comm, p.ppid, p.pid, p.pid))
+		put(t, root, fmt.Sprintf("%d/cmdline", p.pid), p.cmdline)
+	}
+	for _, c := range []struct {
+		pid  int
+		want []string
+	}{
+		{41, []string{"/bin/zsh -c munsu start", "/Users/u/.local/bin/claude --resume x", "/sbin/launchd"}},
+		{50, []string{"loop"}},
+		{99, nil},
+	} {
+		if got := ancestry(c.pid, table); !slices.Equal(got, c.want) {
+			t.Errorf("ancestry(%d) = %q, want %q", c.pid, got, c.want)
+		}
+		if got, err := (procTable{root, readStat}).ancestry(c.pid); err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("procfs ancestry(%d) = %q, %v; want %q", c.pid, got, err, c.want)
+		}
+	}
+	if got, err := (procTable{root, readStat}).ancestry(60); err != nil || !slices.Equal(got, []string{"[kthreadd]"}) {
+		t.Errorf("procfs ancestry(60) = %q, %v; want [kthreadd]", got, err)
+	}
+	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
+		t.Fatalf("Ancestry() = %q, %v", cmds, err)
+	}
+}

@@ -183,7 +183,7 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 			}
 			// Record puts a harness's latest pass first.
 			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers["needs_input"]) > 0 {
-				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $MUNSU_BUSY", "munsu harness verify "+n))
+				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, "munsu harness verify "+n))
 			}
 		}
 	}
@@ -295,7 +295,7 @@ func (r layoutRead) ok() bool { return r.l != nil && r.bad == nil && len(r.perrs
 // readLayouts reads every layout check reads, those of over too.
 func readLayouts(e Env, over map[string][]byte) []layoutRead {
 	ldir := e.Home.Path("layouts")
-	names := layout.List(ldir)
+	names := layout.Layouts.List(ldir)
 	for n := range over {
 		if !slices.Contains(names, n) {
 			names = append(names, n)

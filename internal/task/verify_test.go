@@ -17,6 +17,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -64,7 +65,7 @@ type simHost struct {
 	crash bool
 }
 
-func (h *simHost) Read(tag string, id pane.Ident, n int) (pane.Screen, error) {
+func (h *simHost) Read(tag string, id proc.Ident, n int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.crash {
@@ -76,7 +77,7 @@ func (h *simHost) Read(tag string, id pane.Ident, n int) (pane.Screen, error) {
 	return h.fakeHost.Read(tag, id, n)
 }
 
-func (h *simHost) Ring(tag string, id pane.Ident) error {
+func (h *simHost) Ring(tag string, id proc.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.reads["ring "+tag]++; h.reads["ring "+tag] <= h.answer {
@@ -92,7 +93,7 @@ func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) (int, error)
 	return h.fakeHost.Spawn(tag, cwd, transcript, argv)
 }
 
-func (h *simHost) Kill(tag string, id pane.Ident) error {
+func (h *simHost) Kill(tag string, id proc.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.fakeHost.Kill(tag, id)
@@ -138,7 +139,7 @@ func (m sim) step(h *simHost, id, sd string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	st := &Seat{}
-	if _, err := os.Lstat(filepath.Join(sd, "ident")); h.state[id+"/"+s] != pane.Alive || err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
+	if _, err := os.Lstat(filepath.Join(sd, "ident")); h.state[id+"/"+s] != proc.Alive || err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
 		return
 	}
 	// The seat's cwd, as harnessSpawn picks it.
@@ -235,9 +236,9 @@ func TestVerify(t *testing.T) {
 			f.host.screen, f.host.exits = tc.screen, tc.exits != ""
 			if probe := f.e.Sys.probe; tc.exits == "gone" {
 				// The pid is gone once the seat recorded it.
-				f.e.Sys.probe = func(pid int) (pane.Ident, error) {
+				f.e.Sys.probe = func(pid int) (proc.Ident, error) {
 					if ids, _ := filepath.Glob(f.e.Home.Path("verify", "task", "seats", "*", "ident")); len(ids) > 0 {
-						return pane.Ident{}, pane.ErrNoProcess
+						return proc.Ident{}, proc.ErrNoProcess
 					}
 					return probe(pid)
 				}
@@ -323,7 +324,7 @@ func TestVerify(t *testing.T) {
 				t.Fatalf("left verify dirs %v, seat tmps %v, task in tasks/ %v, primary %v", left, tmps, sawTasks.Load(), err)
 			}
 			for _, tag := range f.host.spawned {
-				if f.host.state[tag] != pane.Dead {
+				if f.host.state[tag] != proc.Dead {
 					t.Fatalf("pane %s left %v", tag, f.host.state[tag])
 				}
 			}
@@ -342,7 +343,7 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	// A seat's process runs the harness command, as exec-seat records it in ident.
 	read := f.e.Sys.probe
-	f.e.Sys.probe = func(pid int) (pane.Ident, error) {
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
 		id, err := read(pid)
 		id.Program = "fakeagent"
 		return id, err
@@ -393,7 +394,7 @@ func crashRun(t *testing.T, f *fixture) {
 	verifyHost(t, f, "git-worktree").crash = true
 	defer func() {
 		recover()
-		if len(f.host.spawned) != 1 || f.host.state[f.host.spawned[0]] != pane.Alive {
+		if len(f.host.spawned) != 1 || f.host.state[f.host.spawned[0]] != proc.Alive {
 			t.Fatalf("interrupted verify left panes %v", f.host.state)
 		}
 	}()
@@ -407,14 +408,14 @@ func crashRun(t *testing.T, f *fixture) {
 func TestVerifyEndsSeatGroups(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		now  func(pid int) (pane.Ident, error)
+		now  func(pid int) (proc.Ident, error)
 		// pids are the groups ended: the new run's two seats, plus the earlier run's seat when proven.
 		pids int
 	}{
 		{"the seat's process runs", nil, 3},
-		{"the seat's process is gone", func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }, 2},
-		{"another process holds the pid", func(pid int) (pane.Ident, error) {
-			return pane.Ident{PID: pid, Start: time.Unix(1, 0), Program: "fakeagent"}, nil
+		{"the seat's process is gone", func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }, 2},
+		{"another process holds the pid", func(pid int) (proc.Ident, error) {
+			return proc.Ident{PID: pid, Start: time.Unix(1, 0), Program: "fakeagent"}, nil
 		}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -423,7 +424,7 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 			if tc.now != nil {
 				live, n := f.e.Sys.probe, 0
 				// Kill reads the earlier run's seat twice: before its pane closes and after.
-				f.e.Sys.probe = func(pid int) (pane.Ident, error) {
+				f.e.Sys.probe = func(pid int) (proc.Ident, error) {
 					if n++; n <= 2 {
 						return tc.now(pid)
 					}
@@ -446,7 +447,7 @@ func TestVerifyRefusals(t *testing.T) {
 	unchecked := func(name string) func(t *testing.T, f *fixture, _ string) {
 		return func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			f.host.state[f.host.spawned[0]] = pane.Dead
+			f.host.state[f.host.spawned[0]] = proc.Dead
 			seats := f.e.Home.Path("verify", "task", "seats")
 			id, _ := os.ReadFile(filepath.Join(seats, "soldier-1", "ident"))
 			os.MkdirAll(filepath.Join(seats, name), 0o700)
@@ -488,7 +489,7 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "permission denied; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat cannot be checked", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			f.host.state[f.host.spawned[0]] = pane.Unknown
+			f.host.state[f.host.spawned[0]] = proc.Unknown
 		}, "an earlier harness verify in HOME/verify: seat OLD (pid PID) cannot be checked; end pid PID, then run munsu harness verify fake --project p", false},
 		{"an earlier verify's seat dir cannot be checked", unchecked("soldier-9"), "an earlier harness verify in HOME/verify: seat …/soldier-9 (pid PID) cannot be checked", false},
 		{"an earlier verify's dir munsu could not have named cannot be checked", unchecked("soldier_9"), "", false},
@@ -531,7 +532,7 @@ func TestVerifyRefusals(t *testing.T) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
 			seats := f.e.Home.Path("verify", "task", "seats")
-			var id pane.Ident
+			var id proc.Ident
 			store.ReadYAML(filepath.Join(seats, "soldier-1", "ident"), 1<<20, &id)
 			id.PID = 99999999
 			os.MkdirAll(filepath.Join(seats, "soldier_9"), 0o700)
@@ -540,12 +541,12 @@ func TestVerifyRefusals(t *testing.T) {
 		{"an earlier verify's seat process is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}, "layout.yaml: no such file or directory; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat process cannot be read", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, errors.New("ps failed") }
+			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, errors.New("ps failed") }
 		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's repo is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
@@ -581,7 +582,7 @@ func TestVerifyRefusals(t *testing.T) {
 				t.Fatalf("passes %d, spawns %q, verified rows %d", len(ps), cwds, len(v.Rows))
 			}
 			for _, tag := range old {
-				if st := f.host.state[tag]; (st == pane.Alive) != tc.kept {
+				if st := f.host.state[tag]; (st == proc.Alive) != tc.kept {
 					t.Fatalf("earlier seat %s: %v, kept %v", tag, st, tc.kept)
 				}
 			}

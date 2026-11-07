@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -362,7 +363,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			return nil, nil
 		}
 		id, err := t.ident(name)
-		if err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
+		if err == nil && host.Alive(t.tag(name), id) == proc.Unknown {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
@@ -636,14 +637,14 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		return o.seatHarness, "the requesting seat's harness", nil
 	}
 	var adapters []*harness.Adapter
-	for _, n := range harness.List(hdir) {
+	for _, n := range harness.Adapters.List(hdir) {
 		if a, err := harness.Load(n, hdir); err == nil {
 			adapters = append(adapters, a)
 		}
 	}
 	ancestry := e.Ancestry
 	if ancestry == nil {
-		ancestry = pane.Ancestry
+		ancestry = proc.Ancestry
 	}
 	cmds, err := ancestry()
 	if err != nil {
@@ -651,7 +652,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	}
 	for _, c := range cmds {
 		for _, a := range adapters {
-			if len(a.Command) > 0 && pane.SameProgram(c, a.Command[0]) {
+			if len(a.Command) > 0 && proc.SameProgram(c, a.Command[0]) {
 				return a.Name, "the agent running munsu", nil
 			}
 		}

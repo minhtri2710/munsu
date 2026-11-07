@@ -11,7 +11,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -150,7 +150,7 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatal("worker-3 spawned over a seat.yaml directory")
 	}
 	os.Remove(tk.SeatDir("worker-3").SeatYAML())
-	f.host.state["t1/worker-2"] = pane.Dead
+	f.host.state["t1/worker-2"] = proc.Dead
 	f.host.spawned = nil
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2", "t1/worker-3"}) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
@@ -176,7 +176,7 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestUserPrompts(t *testing.T) {
 	f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"soldier", "reviewer"}}, {File: "style.md", Roles: []string{"soldier", "captain"}}}
 	tk := f.mustStart("t1")
 	for role, extra := range map[string]string{"soldier": "\n## rules.md\n\nkeep it small\n\n## style.md\n\ngofmt\n", "reviewer": "\n## rules.md\n\nkeep it small\n"} {
-		own, _ := layout.Prompt(role+".md", "")
+		own, _ := layout.Prompt(role+".md", t.TempDir())
 		got, _ := os.ReadFile(filepath.Join(tk.dir, "roles", role+".md"))
 		if len(own) == 0 || string(got) != string(own)+extra {
 			t.Errorf("roles/%s.md = %q, want its prompt then %q", role, got, extra)

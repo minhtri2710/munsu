@@ -15,6 +15,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -24,7 +25,7 @@ type goneHost struct {
 	live map[string]bool
 }
 
-func (g goneHost) PanePID(tag string, id pane.Ident) (int, error) {
+func (g goneHost) PanePID(tag string, id proc.Ident) (int, error) {
 	if !g.live[tag] {
 		return 0, pane.ErrGone
 	}
@@ -45,7 +46,7 @@ func watching(f *fixture) {
 }
 
 var (
-	beatID  = pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	beatID  = proc.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
 	beatExe = beat.Exe{Dev: 1, Ino: 2, Size: 3, MTime: 4}
 )
 
@@ -61,7 +62,7 @@ func beatAs(f *fixture, state string) {
 		}
 		store.WriteYAML(f.e.Home.Path("watch.beat"), beat.Beat{Ident: beatID, Ready: beatID.Start, Time: at, Exe: beatExe})
 	}
-	f.e.Sys.probe = func(int) (pane.Ident, error) {
+	f.e.Sys.probe = func(int) (proc.Ident, error) {
 		return beatID, map[bool]error{true: errors.New("ps failed")}[state == beat.WatcherUnknown]
 	}
 }
@@ -114,7 +115,7 @@ func TestDiagnose(t *testing.T) {
 	// planted in inbox when that is set.
 	childExited := func(parent string, inbox func(f *fixture) string) func(f *fixture) {
 		return func(f *fixture) {
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
 			tk.Parent = parent
 			tk.save()
@@ -137,7 +138,7 @@ func TestDiagnose(t *testing.T) {
 	}
 	// execd makes t1's soldier-1 a dead seat whose pid kept its start time as another program.
 	execd := func(f *fixture) {
-		f.host.state["t1/soldier-1"] = pane.Dead
+		f.host.state["t1/soldier-1"] = proc.Dead
 		tk, _ := Load(f.e, "t1")
 		id, _ := tk.ident("soldier-1")
 		// beatAs's probe reads every pid as the watcher, started at beatID's start.
@@ -197,7 +198,7 @@ func TestDiagnose(t *testing.T) {
 		{"stale watcher, unregistered", beat.WatcherStale, false, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> end watcher pid 7 yourself with kill -CONT 7 && kill 7, then " + install}},
 		{"stray file in tasks", beat.WatcherReady, false, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
 		{"dot file in tasks", beat.WatcherReady, false, stray(".notes.txt"), nil, nil},
-		{"seat exited, unreported", beat.WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
+		{"seat exited, unreported", beat.WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat whose pid runs another program, unreported", beat.WatcherReady, false, execd, []string{"t1/soldier-1"},
 			[]string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again"}},
@@ -207,12 +208,12 @@ func TestDiagnose(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"note: seat t1/soldier-1: the seat's pid %p now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %p"}},
 		{"seat exited, exit notice sent", beat.WatcherReady, false, func(f *fixture) {
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, nil},
 		{"seat exited at an attention code", beat.WatcherReady, false, func(f *fixture) {
-			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
 			s, _ := tk.seat("soldier-1")
 			s.Attention = "trust_gate"
@@ -229,7 +230,7 @@ func TestDiagnose(t *testing.T) {
 			reviewed(f)
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
-				f.host.state[tag] = pane.Dead
+				f.host.state[tag] = proc.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1"}},
 		{"every seat asked dead at once, each a reader that voted", beat.WatcherReady, false, func(f *fixture) {
@@ -237,31 +238,31 @@ func TestDiagnose(t *testing.T) {
 			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
 			for _, tag := range []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				os.WriteFile(f.e.Home.Path("tasks", tag[:2], "seats", tag[3:], "verdict"), []byte("PASS ok\n"), 0o600)
-				f.host.state[tag] = pane.Dead
+				f.host.state[tag] = proc.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> the verdicts count in round 1, so wait for the round with munsu inbox t1 --wait"}},
 		{"every seat dead at once, one reader absent", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
-				f.host.state[tag] = pane.Dead
+				f.host.state[tag] = proc.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1; for the readers that cannot come back, open a new round with munsu review t1"}},
 		{"two seats, one still alive", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
-			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
+			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = proc.Dead, proc.Alive, proc.Alive
 		}, nil, unreported},
 		{"every seat dead, one already reported", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
-				f.host.state[tag] = pane.Dead
+				f.host.state[tag] = proc.Dead
 			}
 			tk, _ := Load(f.e, "t1")
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1, munsu restart t1/reviewer-2.r1"}},
 		{"two seats dead, one alive", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
-			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
+			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = proc.Dead, proc.Dead, proc.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1"}},
 		{"a hand-in held by a failed done hook", beat.WatcherReady, false, held(true), nil,

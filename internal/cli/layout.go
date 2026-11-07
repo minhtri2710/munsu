@@ -42,7 +42,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		if err := layoutName(name); err != nil {
 			return err
 		}
-		if slices.Contains(layout.List(dir()), name) {
+		if slices.Contains(layout.Layouts.List(dir()), name) {
 			return fmt.Errorf("layout %s exists; pick another name, or change it with munsu layout edit %[1]s --file PATH, PATH holding the whole new layout, or with --editor", name)
 		}
 		data, _, err := layout.Source(from, dir())
@@ -152,7 +152,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 				users = append(users, "projects."+p+".layout")
 			}
 		}
-		if len(users) > 0 && !slices.Contains(layout.List(""), name) {
+		if len(users) > 0 && !slices.Contains(layout.Layouts.Builtins(), name) {
 			return fmt.Errorf("config.yaml names layout %s in %s, and no built-in has that name; set another layout there with %s, then run munsu layout rm %s",
 				name, esc.Strip(strings.Join(users, ", ")), task.EditConfig, name)
 		}

@@ -193,10 +193,19 @@ func TestRoute(t *testing.T) {
 }
 
 func TestBuiltins(t *testing.T) {
-	for _, name := range List(t.TempDir()) {
+	for _, name := range Layouts.List(t.TempDir()) {
 		l, err := Load(name, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
+		}
+		// A dangling link of its name in the user dir reads as missing, so the layout read is the
+		// built-in one.
+		dangling := t.TempDir()
+		if err := os.Symlink(filepath.Join(dangling, "gone"), filepath.Join(dangling, name+".yaml")); err != nil {
+			t.Fatal(err)
+		}
+		if _, isBuiltin, err := Source(name, dangling); err != nil || !isBuiltin {
+			t.Errorf("%s past a dangling user link: built-in %v, %v; want built-in", name, isBuiltin, err)
 		}
 		for rn, r := range l.Roles {
 			if len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
@@ -389,6 +398,8 @@ func TestNotFound(t *testing.T) {
 		{"prompt", "nope.md", `no prompt "nope.md" in ` + dir + "/…built-in prompts…set the role's prompt"},
 		{"prompt", "soldier.md", ""},
 		{"prompt", "../soldier.md", `no prompt "../soldier.md" in ` + dir + "/…built-in prompts…set the role's prompt"},
+		{"layout", "/", `no layout "/" in ` + dir + "/…built-in layouts…munsu layout list"},
+		{"prompt", "/", `no prompt "/" in ` + dir + "/…built-in prompts…set the role's prompt"},
 	} {
 		var err error
 		if c.kind == "layout" {

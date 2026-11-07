@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -98,13 +98,13 @@ func TestSendRoutes(t *testing.T) {
 	}{
 		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"lead to a dead seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
-			f.host.state["t1/soldier-1"] = pane.Dead
-			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+			f.host.state["t1/soldier-1"] = proc.Dead
+			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
 		{"lead to a dead absent reader", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("ABSENT timeout\n"), 0o600)
-			f.host.state["t1/reviewer-1.r1"] = pane.Dead
-			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+			f.host.state["t1/reviewer-1.r1"] = proc.Dead
+			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
 		{"lead to its own lead", "", "", "t1/lead", "", "lead", "t1/seats/lead/outbox", nil},
 		{"lead to its own lead, stopped before its outbox", "", "", "t1/lead", "task t1 stopped; munsu ls t1 shows its record", "", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {

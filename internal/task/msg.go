@@ -16,8 +16,8 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -207,7 +207,7 @@ func (e Env) DeadNote(to string) string {
 	}
 	ident, ierr := t.ident(seat)
 	host, herr := e.Host(t.Host)
-	if ierr != nil || herr != nil || host.Alive(t.tag(seat), ident) != pane.Dead {
+	if ierr != nil || herr != nil || host.Alive(t.tag(seat), ident) != proc.Dead {
 		return ""
 	}
 	step, revives := e.DeadStep(t, seat)

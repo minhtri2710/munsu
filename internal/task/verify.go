@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -158,7 +159,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			data, _ := store.ReadNoFollow(t.SeatDir(s).Busy(), 256)
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
 			if p.Hookless && len(a.Markers["needs_input"]) > 0 {
-				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $MUNSU_BUSY in its live pass", again))
+				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $"+harness.BusyEnv+" in its live pass", again))
 			}
 		}
 		passes = append(passes, p)
@@ -195,7 +196,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 // noBusyHook warns that what, a live pass of adapter a, which has needs_input markers, saw no
 // hook state, so only the watcher's screen rule clears a needs_input flag; again reruns the pass.
 func noBusyHook(a *harness.Adapter, what, again string) string {
-	return fmt.Sprintf("%s, and %s has needs_input markers, so munsu clears needs_input only once the dialog has been off the screen for %s; have %s write gen=$MUNSU_GEN state=idle to $MUNSU_BUSY once a dialog closes, then run %s", what, a.Name, harness.ScreenClear, a.Name, again)
+	return fmt.Sprintf("%s, and %s has needs_input markers, so munsu clears needs_input only once the dialog has been off the screen for %s; have %s write %s to $%s once a dialog closes, then run %s", what, a.Name, harness.ScreenClear, a.Name, harness.HookLine("idle"), harness.BusyEnv, again)
 }
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
@@ -267,8 +268,8 @@ func stuck(e Env, vdir, again string, err error) error {
 	var pids []string
 	idents, _ := filepath.Glob(SeatAt(filepath.Join(vdir, "task"), "*").Ident())
 	for _, p := range idents {
-		var id pane.Ident
-		if store.ReadYAML(p, 1<<20, &id) == nil && pane.Running(id, e.Sys.probe) != pane.Dead {
+		var id proc.Ident
+		if store.ReadYAML(p, 1<<20, &id) == nil && proc.Running(id, e.Sys.probe) != proc.Dead {
 			pids = append(pids, strconv.Itoa(id.PID))
 		}
 	}
@@ -334,8 +335,8 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			if gated = ok && code == "trust_gate"; ok && !gated {
 				return false, fmt.Errorf("attention code %s", code)
 			}
-			if err := ierr; err != nil || host.Alive(t.tag(name), id) == pane.Dead {
-				if r := pane.Replaced(id, e.Sys.probe); err == nil && r != "" {
+			if err := ierr; err != nil || host.Alive(t.tag(name), id) == proc.Dead {
+				if r := proc.Replaced(id, e.Sys.probe); err == nil && r != "" {
 					return false, fmt.Errorf("the seat's %s; %s", r, CommandRule)
 				}
 				return false, errors.New("the seat exited")
@@ -362,7 +363,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	if add("idle", idle) {
 		msg := NewUUID()
 		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
-		var id pane.Ident
+		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)
 		}
@@ -427,7 +428,7 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again s
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}
-		if id, err := t.ident(name); err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
+		if id, err := t.ident(name); err == nil && host.Alive(t.tag(name), id) == proc.Unknown {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(name), id.PID, id.PID, again)}
 		}
 	}
