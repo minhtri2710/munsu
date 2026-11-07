@@ -1170,6 +1170,9 @@ func (w *watcher) manage(ctx context.Context, by *task.Task, s, name string, m t
 			return "", errors.New(w.seatsFailed(by, name, id, w.rounds(id), err))
 		}
 		return "restart of " + id + "/" + seat, err
+	case layout.VerbStop:
+	default:
+		return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 	}
 	k, kerr := task.Load(e, id)
 	var r task.StopResult

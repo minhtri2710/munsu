@@ -292,6 +292,21 @@ func (s *Service) Registration(h store.Home, environ []string) (string, error) {
 	return s.m.path(u.Label), nil
 }
 
+// Registered is whether h's registration file exists, as NextStep takes it. A home with no root
+// counts as unregistered, so its step is install, which creates the root. One whose registration
+// cannot be resolved counts so too, and install reports why.
+func (s *Service) Registered(h store.Home, environ []string) bool {
+	if _, err := os.Lstat(h.Root); errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	reg, err := s.Registration(h, environ)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(reg)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
 // Installed is what install did. Its fields are in key order, as the JSON output has them.
 type Installed struct {
 	Changed bool `json:"changed"`

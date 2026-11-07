@@ -548,6 +548,10 @@ func TestRefusals(t *testing.T) {
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d, then "+notReady+"…munsu watch", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stale…munsu service restart", registeredStale},
 		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; restart its service with munsu service restart", registeredStopped},
+		{"spawn with no home beside a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; install its service with " + unregistered, func(t *testing.T, r *rig) {
+			registeredStopped(t, r)
+			os.RemoveAll(filepath.Join(r.home, ".munsu"))
+		}},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},

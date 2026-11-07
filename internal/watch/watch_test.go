@@ -1631,6 +1631,10 @@ func TestRequestRefusals(t *testing.T) {
 		{"retire of a seat of its own task under the grant", captain, name, "kind: manage\nverb: stop\ntarget: boss\nseat: captain-2\n", "task boss does not descend from boss/captain-1, and only the lead retires a seat of task boss", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
+		{"stop of unmerged work on a branch the seat made", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-mine not merged into main; gk/soldier-1's tree is on munsu/gk-mine, a branch munsu did not make*has 1 commit past main", false, func(f *fixture) {
+			git(f.t, f.seat("gk", "soldier-1").Tree.Path, "switch", "-q", "-c", "munsu/gk-mine")
+			moved(f)
+		}, ""},
 		{"stop of a writer that edits after the plan", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the seats of gk are stopped and every tree is kept: uncommitted changes in gk/soldier-1's tree ", false, late, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
 		{"task that does not exist", captain, name, "kind: manage\nverb: review\ntarget: nope\n", "task nope does not exist", false, nil, ""},
@@ -2307,11 +2311,12 @@ func TestRestartRequest(t *testing.T) {
 	}
 }
 
-// TestManageVerb: manage runs a verb Validate passed, here a stop. boss/captain-1 manages its
-// grandchild gk.
+// TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
+// nothing. boss/captain-1 manages its grandchild gk.
 func TestManageVerb(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ verb, err string }{
+		{"grow", "verb grow is not"},
 		{"stop", ""},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
@@ -5924,6 +5929,24 @@ func TestRunBeatsFirst(t *testing.T) {
 		}
 	case <-time.After(time.Minute):
 		t.Fatal("the watcher did not return after config.yaml was written")
+	}
+}
+
+// TestRunServiceNoHome: the watcher a service runs for a home with no root creates the root,
+// logs to watch.log and runs its pass. It is not parallel: Run logs through the default logger.
+func TestRunServiceNoHome(t *testing.T) {
+	f := newFixture(t)
+	os.RemoveAll(f.e.Home.Root)
+	f.e.Environ = append(f.e.Environ, beat.ServiceEnv+"=munsu.watch.0123456789abcdef")
+	t.Cleanup(func() {
+		log.SetOutput(os.Stderr)
+		log.SetFlags(log.LstdFlags)
+		debug.SetCrashOutput(nil, debug.CrashOptions{})
+	})
+	end, err := Run(context.Background(), f.e, true)
+	logs, _ := os.ReadFile(f.e.Home.WatchLog())
+	if end != Ran || err != nil || !bytes.Contains(logs, []byte("for service munsu.watch.0123456789abcdef")) {
+		t.Fatalf("Run %v, %v; watch.log %q", end, err, logs)
 	}
 }
 

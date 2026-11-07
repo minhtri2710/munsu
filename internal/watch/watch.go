@@ -220,15 +220,10 @@ const (
 // calls of its other jobs and of recover's stops; a consumed request's act runs its own to their
 // end or their hook's timeout. It takes plugin.Signals itself, each ending ctx. Every return
 // after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
-// removed. The watcher a service runs, named in e's env, logs to watch.log, as does a crash.
+// removed. It creates the home's root first. The watcher a service runs, named in e's env, then
+// logs to watch.log, as does a crash.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
-	s := realSys()
-	if v, _ := store.LookupEnv(e.Environ, beat.ServiceEnv); v != "" {
-		if err := logTo(e.Home, s.log); err != nil {
-			return Held, err
-		}
-	}
-	return serve(ctx, e, s, once)
+	return serve(ctx, e, realSys(), once)
 }
 
 func serve(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
@@ -241,6 +236,12 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return Held, err
+	}
+	svc, _ := store.LookupEnv(e.Environ, beat.ServiceEnv)
+	if svc != "" {
+		if err := logTo(h, s.log); err != nil {
+			return Held, err
+		}
 	}
 	lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -285,8 +286,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	// The first beat follows only the self probe and watch.pid, before the config and plugin load
 	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,
 	// read a starting watcher as starting.
-	b := beat.Beat{Ident: id, Time: s.now()}
-	b.Service, _ = store.LookupEnv(e.Environ, beat.ServiceEnv)
+	b := beat.Beat{Ident: id, Time: s.now(), Service: svc}
 	exe, err := os.Executable()
 	if err == nil {
 		b.Exe, err = beat.ExeOf(exe)

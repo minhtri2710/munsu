@@ -45,7 +45,9 @@ func Lead(lead string, err error, step string) *Refusal {
 }
 
 // Reason is err as a seat reads it: the why of the outermost Refusal err holds, with that
-// refusal's own step, when err's text starts with that refusal's, else err's text.
+// refusal's own step, when err's text starts with that refusal's, else err's text. A Refusal
+// wrapped behind an fmt.Errorf prefix is so returned whole, step included, so a wrapper on a
+// seat's path uses Lead.
 func Reason(err error) (why, own string) {
 	var r *Refusal
 	if errors.As(err, &r) && strings.HasPrefix(err.Error(), r.Error()) {

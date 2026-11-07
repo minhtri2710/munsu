@@ -353,19 +353,11 @@ func (a *app) queued(what string) {
 	a.warn(fmt.Sprintf("the home's watcher is %s, so %s for it; %s", w, what, step))
 }
 
-// registered is whether the file munsu service would own for this home exists. A service that
-// cannot be resolved has none, so the step is install, which reports why.
+// registered is whether this home's service is registered. A service that cannot be resolved
+// has none, so the step is install, which reports why.
 func (a *app) registered() bool {
 	s, err := a.svc()
-	var reg string
-	if err == nil {
-		reg, err = s.Registration(a.e.Home, a.e.Environ)
-	}
-	if err != nil {
-		return false
-	}
-	_, err = os.Lstat(reg)
-	return !errors.Is(err, fs.ErrNotExist)
+	return err == nil && s.Registered(a.e.Home, a.e.Environ)
 }
 
 func (a *app) spawnCmd() *cobra.Command {
