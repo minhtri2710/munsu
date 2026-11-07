@@ -128,13 +128,14 @@ func TestRunLookGit(t *testing.T) {
 		return func(p string) error { return os.WriteFile(p, []byte("#!/bin/sh\n"), mode) }
 	}
 	tests := []struct {
-		name  string
-		make  func(path string) error
-		noGit bool
+		name          string
+		make          func(path string) error
+		nilEnv, noGit bool
 	}{
-		{"git on the PATH", script(0o755), false},
-		{"git is a directory", func(p string) error { return os.Mkdir(p, 0o755) }, true},
-		{"git is not executable", script(0o644), true},
+		{"git on the PATH", script(0o755), false, false},
+		{"git is a directory", func(p string) error { return os.Mkdir(p, 0o755) }, false, true},
+		{"git is not executable", script(0o644), false, true},
+		{"nil Env does not inherit the process PATH", script(0o755), true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -143,6 +144,9 @@ func TestRunLookGit(t *testing.T) {
 				t.Fatal(err)
 			}
 			g := Git{Env: []string{"PATH=" + dir}}
+			if tt.nilEnv {
+				g = Git{}
+			}
 			_, err := g.Run(context.Background(), "status")
 			if tt.noGit != errors.Is(err, ErrNoGit) || !tt.noGit && err != nil {
 				t.Fatalf("err = %v, want ErrNoGit %v", err, tt.noGit)

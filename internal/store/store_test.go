@@ -334,17 +334,17 @@ func TestPath(t *testing.T) {
 		t.Fatal("an empty HOME opened a home")
 	}
 	// The names are the home's on-disk layout.
-	for got, want := range map[string]string{
-		h.Config(): "config.yaml", h.Verified(): "verified.yaml", h.TmuxSock(): "tmux.sock", h.HerdrRecord(): "herdr.yaml",
-		h.RexRecord(): "rex.yaml", h.SpawnLock(): "spawn.lock", h.VerifyLock(): "verify.lock", h.WatchLock(): "watch.lock",
-		h.WatchPID(): "watch.pid", h.WatchBeat(): "watch.beat", h.WatchLog(): "watch.log", h.WatchNeeds(): "watch.needs",
-		h.Done("a.1"): "tasks/.done/a.1", h.Trees("a"): "trees/a", h.Tmp("a"): "t/a", h.Cache("a"): "cache/a",
-		h.Verify("a"): "verify/a", h.Layouts("a"): "layouts/a", h.Harnesses("a"): "harnesses/a", h.Plugins("a"): "plugins/a",
-		h.Prompts("a"): "prompts/a", h.Secrets("a"): "secrets/a", h.Edits("a"): "edits/a",
-		strings.Join(h.SeatRoots(), ":"): "tasks:/x/.munsu/trees:/x/.munsu/t:/x/.munsu/cache:/x/.munsu/verify",
+	for _, tc := range [][2]string{
+		{h.Config(), "config.yaml"}, {h.Verified(), "verified.yaml"}, {h.TmuxSock(), "tmux.sock"}, {h.HerdrRecord(), "herdr.yaml"},
+		{h.RexRecord(), "rex.yaml"}, {h.SpawnLock(), "spawn.lock"}, {h.VerifyLock(), "verify.lock"}, {h.WatchLock(), "watch.lock"},
+		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"},
+		{h.Done("a.1"), "tasks/.done/a.1"}, {h.Trees("a"), "trees/a"}, {h.Tmp("a"), "t/a"}, {h.Cache("a"), "cache/a"},
+		{h.Verify("a"), "verify/a"}, {h.Layouts("a"), "layouts/a"}, {h.Harnesses("a"), "harnesses/a"}, {h.Plugins("a"), "plugins/a"},
+		{h.Prompts("a"), "prompts/a"}, {h.Secrets("a"), "secrets/a"}, {h.Edits("a"), "edits/a"},
+		{strings.Join(h.SeatRoots(), ":"), "tasks:/x/.munsu/trees:/x/.munsu/t:/x/.munsu/cache:/x/.munsu/verify"},
 	} {
-		if got != "/x/.munsu/"+want {
-			t.Errorf("%s, want /x/.munsu/%s", got, want)
+		if tc[0] != "/x/.munsu/"+tc[1] {
+			t.Errorf("%s, want /x/.munsu/%s", tc[0], tc[1])
 		}
 	}
 }
