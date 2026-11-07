@@ -4,4 +4,3 @@ roles:
   soldier:  {count: 1, access: write, prompt: soldier.md}
   reviewer: {count: 3, access: read, prompt: reviewer.md}
 limits: {max_seats: 8, max_depth: 1}
-watch: {silent_after: 20m, review_timeout: 45m}

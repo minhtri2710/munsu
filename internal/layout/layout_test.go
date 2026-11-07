@@ -207,6 +207,10 @@ func TestBuiltins(t *testing.T) {
 		if _, isBuiltin, err := Source(name, dangling); err != nil || !isBuiltin {
 			t.Errorf("%s past a dangling user link: built-in %v, %v; want built-in", name, isBuiltin, err)
 		}
+		// Every built-in runs the default watch keys, which the files leave to Parse.
+		if l.Name != name || l.Watch != (Watch{SilentAfter: 20 * time.Minute, ReviewTimeout: 45 * time.Minute}) {
+			t.Errorf("%s: name %q watch %+v", name, l.Name, l.Watch)
+		}
 		for rn, r := range l.Roles {
 			if len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
 				t.Errorf("%s: role %s sets harness %v model %q effort %q; built-in roles inherit them", name, rn, r.Harness, r.Model, r.Effort)
@@ -220,9 +224,6 @@ func TestBuiltins(t *testing.T) {
 		}
 		if err := l.Validate(facts{}); err != nil {
 			t.Fatalf("%s: %v", name, err)
-		}
-		if l.Name != name || l.Watch.ReviewTimeout != 45*time.Minute || l.Watch.SilentAfter != 20*time.Minute {
-			t.Errorf("%s: name %q watch %+v", name, l.Name, l.Watch)
 		}
 		n := 0
 		for _, r := range l.Roles {
@@ -249,7 +250,7 @@ func TestApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Apply(&config.Config{
+	a := l.Apply(&config.Config{
 		Defaults: config.Defaults{Roles: map[string]config.Role{"w": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}, "r": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}}},
 		Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Harness: config.Names{"p", "q"}, Effort: "pe"}}}},
 	}, "p")
@@ -258,9 +259,13 @@ func TestApply(t *testing.T) {
 		"r": {Harness: config.Names{"p", "q"}, Model: "dm", Effort: "pe"},
 		"x": {},
 	} {
-		if r := l.Roles[name]; !slices.Equal(r.Harness, want.Harness) || r.Model != want.Model || r.Effort != want.Effort {
+		if r := a.Roles[name]; !slices.Equal(r.Harness, want.Harness) || r.Model != want.Model || r.Effort != want.Effort {
 			t.Errorf("role %s: harness %v model %q effort %q, want %v %q %q", name, r.Harness, r.Model, r.Effort, want.Harness, want.Model, want.Effort)
 		}
+	}
+	// Apply returns a copy: the layout it was called on keeps its own values.
+	if r := l.Roles["r"]; len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
+		t.Errorf("Apply changed the layout it was called on: role r %+v", r)
 	}
 }
 
@@ -291,8 +296,7 @@ func TestValueSource(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			l.Apply(&c.cfg, "p")
-			err = l.Validate(facts{})
+			err = l.Apply(&c.cfg, "p").Validate(facts{})
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
 			}
@@ -370,10 +374,26 @@ func TestLoadUserOverride(t *testing.T) {
 	}
 }
 
-func TestReviewTimeout(t *testing.T) {
-	for in, want := range map[string]time.Duration{"name: x\n": 45 * time.Minute, "watch: {review_timeout: 10m}\n": 10 * time.Minute} {
-		if l, err := Parse([]byte(in)); err != nil || l.Watch.ReviewTimeout != want {
-			t.Errorf("Parse(%q): %v %v, want %v", in, l, err, want)
+// TestDefaults: Parse fills the watch keys a layout leaves out; max_depth and children's max and
+// depth stay unset, and their methods give the default.
+func TestDefaults(t *testing.T) {
+	for in, want := range map[string][5]int{
+		"name: x\n":                                    {45, 20, 1, 4, 1},
+		"watch: {review_timeout: 10m}\n":               {10, 20, 1, 4, 1},
+		"watch: {silent_after: 5m}\n":                  {45, 5, 1, 4, 1},
+		"limits: {max_depth: 3}\nchildren: {max: 2}\n": {45, 20, 3, 2, 1},
+		"children: {depth: 2}\n":                       {45, 20, 1, 4, 2},
+	} {
+		l, err := Parse([]byte(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := [5]int{int(l.Watch.ReviewTimeout / time.Minute), int(l.Watch.SilentAfter / time.Minute), l.MaxDepth(), l.ChildMax(), l.ChildDepth()}
+		if got != want {
+			t.Errorf("Parse(%q): review, silent, max depth, child max, child depth %v, want %v", in, got, want)
+		}
+		if in == "name: x\n" && (l.Limits.MaxDepth != 0 || l.Children != nil) {
+			t.Errorf("Parse(%q) filled an unset key: %+v %+v", in, l.Limits, l.Children)
 		}
 	}
 }

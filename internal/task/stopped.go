@@ -16,12 +16,73 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// whys are the ls texts of the stop reasons a tasks/.done record names in whyFile.
-var whys = map[string]string{
-	"stop":    "stopped with munsu stop",
-	"discard": "stopped with munsu stop --discard",
-	"council": "council concluded; its notice was read",
-	"parent":  "stopped with its parent task, munsu stop <parent> --children stop",
+// StopReason is what stopped a task, which its tasks/.done record keeps in whyFile: one of the
+// constants, a managed stop's request and requesting seat, or ByPlugin's.
+type StopReason string
+
+const (
+	StopCommand StopReason = "stop"
+	StopDiscard StopReason = "discard"
+	StopCouncil StopReason = "council"
+	StopParent  StopReason = "parent"
+)
+
+// whyFile is the file in a tasks/.done record that holds its StopReason.
+const whyFile = "stop-reason"
+
+// requestWhy and pluginWhy are the forms of a managed stop's reason and a plugin command's.
+const (
+	requestWhy = "request "
+	pluginWhy  = "plugin %q %q"
+)
+
+// stopRequest is the reason of a stop the manage request of seat, "<task>/<seat>", asks for.
+func stopRequest(seat string) StopReason { return StopReason(requestWhy + seat) }
+
+// ByPlugin is StopOpts.By for a stop that plugin's command asked for with then: stop.
+func ByPlugin(plugin, command string) StopReason {
+	return StopReason(fmt.Sprintf(pluginWhy, plugin, command))
+}
+
+// whys are the ls texts of the constant stop reasons.
+var whys = map[StopReason]string{
+	StopCommand: "stopped with munsu stop",
+	StopDiscard: "stopped with munsu stop --discard",
+	StopCouncil: "council concluded; its notice was read",
+	StopParent:  "stopped with its parent task, munsu stop <parent> --children stop",
+}
+
+// write records r in the whyFile of task dir dir.
+func (r StopReason) write(dir string) error {
+	return store.WriteFile(filepath.Join(dir, whyFile), []byte(r+"\n"), 0o600)
+}
+
+// readReason is the StopReason the record at dir keeps, empty when it has none.
+func readReason(dir string) StopReason {
+	f, err := store.OpenNoFollow(filepath.Join(dir, whyFile))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	why, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+	return StopReason(strings.TrimSpace(string(why)))
+}
+
+// Text is the ls text of r for a task whose parent link is parent.
+func (r StopReason) Text(parent string) string {
+	// A command too long for the 4 KiB read leaves its quote open, so only the plugin scans.
+	var name, command string
+	switch n, _ := fmt.Sscanf(string(r), pluginWhy, &name, &command); n {
+	case 1:
+		return esc.OneLine("stopped by plugin " + name)
+	case 2:
+		return esc.OneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
+	}
+	if seat, ok := strings.CutPrefix(string(r), requestWhy); ok {
+		return esc.OneLine("stopped at the request of seat " + seat)
+	}
+	pid, _, _ := strings.Cut(parent, "/")
+	return strings.ReplaceAll(whys[r], "<parent>", pid)
 }
 
 // Record is the newest tasks/.done entry of a stopped task. Why is empty for a record with no
@@ -119,31 +180,8 @@ func record(id string, recs []DoneRecord, i int) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Task: t, Dir: dir, At: recs[i].At, Older: recs[i+1:]}
-	var reason string
-	if f, err := store.OpenNoFollow(filepath.Join(dir, whyFile)); err == nil {
-		why, _ := io.ReadAll(io.LimitReader(f, 4<<10))
-		f.Close()
-		reason = strings.TrimSpace(string(why))
-	}
-	r.Why = whyText(reason, t.Parent)
+	r.Why = readReason(dir).Text(t.Parent)
 	return r, nil
-}
-
-// whyText is the ls text of a whyFile reason for a task whose parent link is parent.
-func whyText(reason, parent string) string {
-	// A command too long for the 4 KiB read leaves its quote open, so only the plugin scans.
-	var name, command string
-	switch n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n {
-	case 1:
-		return esc.OneLine("stopped by plugin " + name)
-	case 2:
-		return esc.OneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
-	}
-	if seat, ok := strings.CutPrefix(reason, "request "); ok {
-		return esc.OneLine("stopped at the request of seat " + seat)
-	}
-	pid, _, _ := strings.Cut(parent, "/")
-	return strings.ReplaceAll(whys[reason], "<parent>", pid)
 }
 
 // PendingApply is the plugins whose stop apply r's record holds pending, which munsu stop runs;
@@ -237,7 +275,7 @@ func (t *Task) Retire(ctx context.Context, e Env) (StopResult, error) {
 	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
 		return StopResult{}, nil
 	}
-	return Stop(ctx, e, t.ID, StopOpts{By: "council", UUID: t.UUID})
+	return Stop(ctx, e, t.ID, StopOpts{By: StopCouncil, UUID: t.UUID})
 }
 
 // CouncilRerun is how council t runs again with the brief its record keeps and the start flags

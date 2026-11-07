@@ -144,7 +144,7 @@ func (t *Task) restartable(seat string) error {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
-		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
+		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (Verdict(w[0]) == VerdictBlocked || Verdict(w[0]) == VerdictAbsent) {
 			return lostReader{&refusal{"reader " + seat + " is absent, and absence is final", t.roundStep()}}
 		}
 	}

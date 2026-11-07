@@ -80,10 +80,10 @@ type Task struct {
 
 // Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
 type Stopped struct {
-	At      string `json:"at"`
-	Why     string `json:"why,omitempty"`
-	Outcome string `json:"outcome,omitempty"`
-	Path    string `json:"path"`
+	At      string       `json:"at"`
+	Why     string       `json:"why,omitempty"`
+	Outcome task.Outcome `json:"outcome,omitempty"`
+	Path    string       `json:"path"`
 	// PendingApply are the plugins whose stop apply the record holds pending.
 	PendingApply []string `json:"pending_apply,omitempty"`
 }
@@ -94,15 +94,90 @@ type Older struct {
 	Path string `json:"path"`
 }
 
+// SeatState is a seat's state in the snapshot.
+type SeatState string
+
+const (
+	SeatAlive      SeatState = "alive"
+	SeatDead       SeatState = "dead"
+	SeatUnknown    SeatState = "unknown"
+	SeatUnreadable SeatState = "unreadable"
+	SeatRetired    SeatState = "retired"
+	SeatStarting   SeatState = "starting"
+	SeatEnded      SeatState = "ended"
+	// SeatStopped is every seat of a tasks/.done record.
+	SeatStopped SeatState = "stopped"
+)
+
+// The plugin states the snapshot adds to plugin's: a plugin of a task whose config.yaml does
+// not load, and one config.yaml no longer names.
+const (
+	PluginUnknown     plugin.State = "unknown"
+	PluginNotInConfig plugin.State = "not in config"
+)
+
+// SeatKind is how ui shows seat state s.
+func SeatKind(s SeatState) ui.Kind {
+	switch s {
+	case SeatAlive:
+		return ui.OK
+	case SeatDead:
+		return ui.Failed
+	case SeatUnknown, SeatUnreadable:
+		return ui.Warning
+	case SeatRetired, SeatStarting, SeatEnded, SeatStopped:
+	}
+	return ui.Unset
+}
+
+// OutcomeKind is how ui shows round outcome o.
+func OutcomeKind(o task.Outcome) ui.Kind {
+	switch o {
+	case task.RoundPass:
+		return ui.OK
+	case task.RoundFail, task.RoundStalled:
+		return ui.Failed
+	case task.RoundOpen:
+		return ui.Held
+	}
+	return ui.Warning
+}
+
+// VerdictKind is how ui shows reader verdict v.
+func VerdictKind(v task.Verdict) ui.Kind {
+	switch v {
+	case task.VerdictPass:
+		return ui.OK
+	case task.VerdictFail:
+		return ui.Failed
+	case task.VerdictBlocked, task.VerdictAbsent:
+	}
+	return ui.Warning
+}
+
+// PluginKind is how ui shows plugin state s.
+func PluginKind(s plugin.State) ui.Kind {
+	switch s {
+	case plugin.Enabled:
+		return ui.OK
+	case plugin.Disabled, plugin.Installed:
+		return ui.Unset
+	case plugin.Quarantined, plugin.Broken:
+		return ui.Failed
+	case PluginUnknown, PluginNotInConfig:
+	}
+	return ui.Warning
+}
+
 type Seat struct {
-	Name      string `json:"name"`
-	Role      string `json:"role"`
-	Harness   string `json:"harness"`
-	State     string `json:"state"`
-	Attention string `json:"attention,omitempty"`
-	Unacked   int    `json:"unacked"`
-	Dynamic   bool   `json:"dynamic"`
-	Hold      bool   `json:"hold"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	Harness   string    `json:"harness"`
+	State     SeatState `json:"state"`
+	Attention string    `json:"attention,omitempty"`
+	Unacked   int       `json:"unacked"`
+	Dynamic   bool      `json:"dynamic"`
+	Hold      bool      `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
 	Tree   string `json:"tree,omitempty"`
 	Branch string `json:"branch,omitempty"`
@@ -132,28 +207,28 @@ type Seat struct {
 }
 
 type Round struct {
-	N       int      `json:"n"`
-	Sha     string   `json:"sha"`
-	Outcome string   `json:"outcome"`
-	Reasons []Reason `json:"reasons"`
+	N       int          `json:"n"`
+	Sha     string       `json:"sha"`
+	Outcome task.Outcome `json:"outcome"`
+	Reasons []Reason     `json:"reasons"`
 	// An open round's timer, not in ls --json: open for Age out of review_timeout.
 	Age     time.Duration `json:"-"`
 	Timeout time.Duration `json:"-"`
 }
 
 type Reason struct {
-	Seat    string `json:"seat"`
-	Verdict string `json:"verdict"`
-	Text    string `json:"text"`
-	Path    string `json:"path,omitempty"`
+	Seat    string       `json:"seat"`
+	Verdict task.Verdict `json:"verdict"`
+	Text    string       `json:"text"`
+	Path    string       `json:"path,omitempty"`
 }
 
 type Plugin struct {
-	Name   string `json:"name"`
-	State  string `json:"state"`
-	Cause  string `json:"cause,omitempty"`
-	Drift  string `json:"drift,omitempty"`
-	Status string `json:"status,omitempty"`
+	Name   string       `json:"name"`
+	State  plugin.State `json:"state"`
+	Cause  string       `json:"cause,omitempty"`
+	Drift  string       `json:"drift,omitempty"`
+	Status string       `json:"status,omitempty"`
 }
 
 const ConfigDoesNotLoad = "config.yaml does not load"
@@ -197,8 +272,8 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		var kept bool
 		s.Capture, kept = Screen(d, tag, state, host)
 		switch {
-		case state == "alive" || state == "unknown" || len(s.Capture) > 0:
-		case state == "starting":
+		case state == SeatAlive || state == SeatUnknown || len(s.Capture) > 0:
+		case state == SeatStarting:
 			s.CaptureNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no capture", tag)
 		case v.Seats[0].Exit != "":
 			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, v.Seats[0].Exit)
@@ -296,10 +371,10 @@ func stoppedView(r *task.Record) Task {
 	if v.Unacked > 0 {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
-	v.Seats = seats(r.Task, r.Dir, "stopped", func(*Seat, task.SeatState, task.SeatDir) {})
+	v.Seats = seats(r.Task, r.Dir, SeatStopped, func(*Seat, task.SeatState, task.SeatDir) {})
 	rs, _ := r.Rounds()
 	for _, rd := range rs {
-		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N)})
+		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N)})
 		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
 	}
 	v.Done = seatsDone(v)
@@ -309,16 +384,16 @@ func stoppedView(r *task.Record) Task {
 // seatsDone is Task.Done but for its child tasks: v has a seat, none alive, unknown or
 // unreadable, and its latest round has an outcome.
 func seatsDone(v Task) bool {
-	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != "open" &&
+	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != task.RoundOpen &&
 		!slices.ContainsFunc(v.Seats, func(sv Seat) bool {
-			return slices.Contains([]string{"alive", "unknown", "unreadable"}, sv.State)
+			return slices.Contains([]SeatState{SeatAlive, SeatUnknown, SeatUnreadable}, sv.State)
 		})
 }
 
 // seats is a row per seat of t but its lead, from the seat dirs under dir: none for a seat dir
 // not written yet, an unreadable row for a seat.yaml that does not read, else what a live and a
 // stopped seat share, in state, which more completes.
-func seats(t *task.Task, dir, state string, more func(sv *Seat, ss task.SeatState, sd task.SeatDir)) []Seat {
+func seats(t *task.Task, dir string, state SeatState, more func(sv *Seat, ss task.SeatState, sd task.SeatDir)) []Seat {
 	out := []Seat{}
 	for _, name := range task.SeatNames(dir) {
 		sd := t.SeatDir(name)
@@ -342,7 +417,7 @@ func seats(t *task.Task, dir, state string, more func(sv *Seat, ss task.SeatStat
 
 // unreadable is the row of seat id/name, whose seat.yaml in d exists but does not read.
 func unreadable(id, name string, d task.SeatDir, err error) Seat {
-	return Seat{Name: name, State: "unreadable",
+	return Seat{Name: name, State: SeatUnreadable,
 		Unreadable: esc.Strip(fmt.Sprintf("seat.yaml of %s/%s: %s; fix or remove %s", id, name, esc.OneLine(err.Error()), d.SeatYAML()))}
 }
 
@@ -357,7 +432,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	inSeat := e.Seat != ""
 	host, herr := e.Host(t.Host)
 	asked := map[string]bool{}
-	v.Seats = seats(t, dir, "dead", func(sv *Seat, ss task.SeatState, sd task.SeatDir) {
+	v.Seats = seats(t, dir, SeatDead, func(sv *Seat, ss task.SeatState, sd task.SeatDir) {
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
@@ -366,15 +441,15 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != "read"
 		switch {
 		case st.Retired:
-			sv.State = "retired"
+			sv.State = SeatRetired
 		case ss.IdentErr != nil:
 			if task.Spawning(e.Home, t.ID) {
-				sv.State = "starting"
+				sv.State = SeatStarting
 			}
 		case herr != nil:
-			sv.State = "unknown"
+			sv.State = SeatUnknown
 		default:
-			sv.State = map[proc.State]string{proc.Alive: "alive", proc.Dead: "dead", proc.Unknown: "unknown"}[host.Alive(t.ID+"/"+sv.Name, ss.Ident)]
+			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[host.Alive(t.ID+"/"+sv.Name, ss.Ident)]
 			asked[sv.Name] = true
 		}
 		// The watcher's silent rule: a seat with access that is not idle and whose capture,
@@ -385,14 +460,14 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		sv.Busy = bz == harness.Working
 		access := t.Layout.Roles[st.Role].Access
 		skipped := st.Attention != "" || access == "read" && t.ReaderDone(sv.Name) || harness.Failed(ss.Busy, st.Gen)
-		if ss.LastErr == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
-			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
+		if ss.LastErr == nil && sv.State == SeatAlive && bz != harness.Idle && access != "none" && !skipped {
+			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), t.Layout.Watch.SilentAfter
 		}
-		if (sv.State == "dead" || inSeat && sv.State == "unknown") && t.ReaderEnded(sv.Name) {
-			sv.State = "ended"
+		if (sv.State == SeatDead || inSeat && sv.State == SeatUnknown) && t.ReaderEnded(sv.Name) {
+			sv.State = SeatEnded
 			sv.EndStep, _ = e.DeadStep(t, sv.Name)
 		}
-		if sv.State == "dead" || sv.State == "retired" {
+		if sv.State == SeatDead || sv.State == SeatRetired {
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
 		}
 	})
@@ -400,8 +475,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	// reading dead at once is what it reports.
 	var dead []string
 	for _, sv := range v.Seats {
-		if asked[sv.Name] && sv.State != "ended" && sv.State != "retired" {
-			if sv.State != "dead" {
+		if asked[sv.Name] && sv.State != SeatEnded && sv.State != SeatRetired {
+			if sv.State != SeatDead {
 				dead = nil
 				break
 			}
@@ -413,8 +488,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	}
 	rs, _ := t.Rounds()
 	for _, r := range rs {
-		rv := Round{N: r.N, Sha: r.Sha, Outcome: cmp.Or(r.Outcome, "open"), Reasons: []Reason{}}
-		if fi, err := os.Stat(filepath.Join(dir, "round")); err == nil && r.Outcome == "" {
+		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
+		if fi, err := os.Stat(filepath.Join(dir, "round")); err == nil && r.Outcome == task.RoundOpen {
 			rv.Age, rv.Timeout = time.Since(fi.ModTime()).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
 		}
 		rv.Reasons = reasons(t, r.N)
@@ -424,15 +499,15 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
 			b, _ := store.ReadNoFollow(filepath.Join(dir, "status", n), 1<<10)
-			v.Plugins = append(v.Plugins, Plugin{Name: n, State: "unknown", Cause: ConfigDoesNotLoad, Status: strings.TrimSpace(esc.Strip(string(b)))})
+			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: strings.TrimSpace(esc.Strip(string(b)))})
 		}
 		return v, host
 	}
 	active := e.Plugins.Active(t.Project)
 	for _, n := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(t.Plugins), active...)))) {
-		pv := Plugin{Name: n, State: "not in config"}
+		pv := Plugin{Name: n, State: PluginNotInConfig}
 		for _, st := range statuses {
-			if st.Name == n && st.State != "installed" && st.State != "broken" && (st.Project == "" || st.Project == t.Project) {
+			if st.Name == n && st.State != plugin.Installed && st.State != plugin.Broken && (st.Project == "" || st.Project == t.Project) {
 				pv.State, pv.Cause = st.State, st.Cause
 			}
 		}
@@ -458,8 +533,8 @@ func reasons(t *task.Task, n int) []Reason {
 		if len(f) == 0 {
 			continue
 		}
-		rsn := Reason{Seat: rd, Verdict: f[0], Text: strings.Join(f[1:], " ")}
-		if f[0] != "ABSENT" && len(f) > 1 {
+		rsn := Reason{Seat: rd, Verdict: task.Verdict(f[0]), Text: strings.Join(f[1:], " ")}
+		if rsn.Verdict != task.VerdictAbsent && len(f) > 1 {
 			rsn.Path = filepath.Join(t.SeatDir(rd).Files(), f[1]+".md")
 			body, _ := store.ReadNoFollow(rsn.Path, 256<<10)
 			rsn.Text = reason(esc.Strip(string(body)))
@@ -485,12 +560,12 @@ func reason(body string) string {
 // the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
 // and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
 // ident in d picks its pane.
-func Screen(d task.SeatDir, tag, state string, host pane.Host) (lines []string, kept bool) {
+func Screen(d task.SeatDir, tag string, state SeatState, host pane.Host) (lines []string, kept bool) {
 	var id proc.Ident
 	if host != nil {
 		store.ReadYAML(d.Ident(), 1<<20, &id)
 	}
-	if state == "alive" {
+	if state == SeatAlive {
 		s, _ := host.Read(tag, id, 200)
 		lines = s.Lines
 	}
@@ -500,7 +575,7 @@ func Screen(d task.SeatDir, tag, state string, host pane.Host) (lines []string, 
 			lines = strings.Split(saved, "\n")
 		}
 	}
-	if lines == nil && state == "dead" && host != nil {
+	if lines == nil && state == SeatDead && host != nil {
 		s, err := host.Read(tag, id, 200)
 		lines, kept = s.Lines, err == nil
 	}

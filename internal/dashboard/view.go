@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -72,28 +73,9 @@ func indent(depth int) int { return 4 * depth }
 
 // mark is a seat's state glyph: ● alive, ○ unknown or unreadable, ✕ dead, ◌ otherwise.
 func mark(s snapshot.Seat) string {
-	switch s.State {
-	case "alive":
-		return ui.Good("●")
-	case "unknown", "unreadable":
-		return ui.Warn("○")
-	case "dead":
-		return ui.Bad("✕")
-	}
-	return ui.Dim("◌")
-}
-
-// verdict is the kind of a round outcome or a reader's verdict.
-func verdict(v string) ui.Kind {
-	switch v {
-	case "PASS":
-		return ui.OK
-	case "FAIL", "STALLED":
-		return ui.Failed
-	case "open":
-		return ui.Held
-	}
-	return ui.Warning
+	k := snapshot.SeatKind(s.State)
+	glyph := map[ui.Kind]string{ui.OK: "●", ui.Warning: "○", ui.Failed: "✕"}[k]
+	return ui.Paint(k, cmp.Or(glyph, "◌"))
 }
 
 // taskLine is a task's title: its id, then layout, project, lead and unacked. A child task's
@@ -119,17 +101,7 @@ func taskLine(label func(string) string, t snapshot.Task) string {
 // done hook that holds its hand-in, its next try first so a cut line keeps it, and the hook's
 // framed error on a line of its own.
 func seatNode(label func(string) string, s snapshot.Seat, mk, clock string, w int) string {
-	head := mk + " " + ui.Bold(s.Name)
-	switch s.State {
-	case "alive":
-		head += "  " + ui.Good(s.State)
-	case "dead":
-		head += "  " + ui.Bad(s.State)
-	case "unknown", "unreadable":
-		head += "  " + ui.Warn(s.State)
-	default:
-		head += "  " + ui.Dim(s.State)
-	}
+	head := mk + " " + ui.Bold(s.Name) + "  " + ui.Paint(snapshot.SeatKind(s.State), string(s.State))
 	if s.Exit != "" {
 		head += " " + ui.Dim("("+s.Exit+")")
 	}
@@ -189,7 +161,7 @@ func doneLine(t snapshot.Task) string {
 	if t.NoticeUnacked {
 		ends = "reading its inbox stops it; x stops it now"
 	}
-	return ui.Dim("✓ done, " + ends + " · latest round " + t.Rounds[len(t.Rounds)-1].Outcome)
+	return ui.Dim("✓ done, " + ends + " · latest round " + string(t.Rounds[len(t.Rounds)-1].Outcome))
 }
 
 // stoppedLines is what ls <id> says of task id when it is no longer live: when it stopped, then
@@ -207,7 +179,7 @@ func stoppedLines(id string, s *snapshot.Stopped) []string {
 }
 
 func roundLine(r snapshot.Round) string {
-	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(verdict(r.Outcome), strings.ToUpper(r.Outcome))
+	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(snapshot.OutcomeKind(r.Outcome), strings.ToUpper(string(r.Outcome)))
 }
 
 func treeLine(s snapshot.Seat) string {
@@ -222,20 +194,11 @@ func treeLine(s snapshot.Seat) string {
 }
 
 func reasonLine(r snapshot.Reason) string {
-	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(verdict(r.Verdict), r.Verdict)+"  "+r.Text, " ")
+	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(snapshot.VerdictKind(r.Verdict), string(r.Verdict))+"  "+r.Text, " ")
 }
 
 func pluginLine(p snapshot.Plugin) string {
-	k := ui.Warning
-	switch p.State {
-	case "enabled":
-		k = ui.OK
-	case "quarantined":
-		k = ui.Failed
-	case "disabled":
-		k = ui.Unset
-	}
-	line := ui.Bold(p.Name) + "  " + ui.Mark(k, p.State)
+	line := ui.Bold(p.Name) + "  " + ui.Mark(snapshot.PluginKind(p.State), string(p.State))
 	for _, extra := range []string{p.Cause, p.Drift} {
 		if extra != "" {
 			line += "  " + ui.Warn(extra)
@@ -320,7 +283,7 @@ func grow(label func(string) string, m *model, snap snapshot.Snapshot, w int, da
 				warn = warn || s.Attention != ""
 				mk, clock := mark(s), ""
 				if m != nil {
-					if s.Busy && s.State == "alive" {
+					if s.Busy && s.State == snapshot.SeatAlive {
 						mk = m.spin.View()
 					}
 					clock = m.clock(t.ID+"/"+s.Name, "silent in %s", "silent")
@@ -397,10 +360,10 @@ func Panels(label func(string) string, s snapshot.Snapshot, r ui.R) string {
 // Pills are the title bar's counts: seats that need the Human, seats on hold or holding mail,
 // and seats by state.
 func Pills(s snapshot.Snapshot) []string {
-	n := map[string]int{}
+	n, kinds := map[string]int{}, map[ui.Kind]int{}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
-			n[st.State]++
+			kinds[snapshot.SeatKind(st.State)]++
 			if st.Attention != "" {
 				n["needs"]++
 			}
@@ -417,9 +380,9 @@ func Pills(s snapshot.Snapshot) []string {
 	}
 	add(ui.Warning, n["needs"], "NEEDS YOU %d")
 	add(ui.Held, n["held"], "HELD %d")
-	add(ui.OK, n["alive"], "%d ALIVE")
-	add(ui.Warning, n["unknown"]+n["unreadable"], "%d UNKNOWN")
-	add(ui.Failed, n["dead"], "%d DEAD")
+	add(ui.OK, kinds[ui.OK], "%d ALIVE")
+	add(ui.Warning, kinds[ui.Warning], "%d UNKNOWN")
+	add(ui.Failed, kinds[ui.Failed], "%d DEAD")
 	return out
 }
 
@@ -686,7 +649,7 @@ func clip(s string, w int) string {
 // deadMail is what the send form says of a dead seat: its message waits only if the next step
 // revives the seat. A reader of an ended round never runs again.
 func deadMail(sel string, st snapshot.Seat) string {
-	if st.State == "ended" {
+	if st.State == snapshot.SeatEnded {
 		return sel + " belongs to an ended round and will not run again; " + st.EndStep
 	}
 	line := sel + " is dead and will not run again"
@@ -741,7 +704,7 @@ func (m *model) footerText() string {
 			units = append(units, m.help.ShortHelpView([]key.Binding{b}))
 		}
 		lines := packUnits(units, max(m.w, 1))
-		if st := m.seat(m.to); st.State == "dead" || st.State == "ended" {
+		if st := m.seat(m.to); st.State == snapshot.SeatDead || st.State == snapshot.SeatEnded {
 			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st)), max(m.w, 1), ""), "\n")...)
 		}
 		lines = lines[:min(len(lines), max(m.h-2, 0))]

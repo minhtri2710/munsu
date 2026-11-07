@@ -15,15 +15,30 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Outcome is how a review round ended: PASS, FAIL or STALLED, or RoundOpen while it has no outcome.
+// Outcome is how a review round ended: PASS, FAIL or STALLED, or RoundOpen while it has no
+// outcome. Each is its word in the round file.
 type Outcome string
 
 const (
-	RoundOpen    Outcome = ""
+	RoundOpen    Outcome = "open"
 	RoundPass    Outcome = "PASS"
 	RoundFail    Outcome = "FAIL"
 	RoundStalled Outcome = "STALLED"
 )
+
+// Verdict is the first word of a reader's verdict file: PASS, FAIL or BLOCKED from munsu done,
+// or ABSENT for a reader munsu counted absent.
+type Verdict string
+
+const (
+	VerdictPass    Verdict = "PASS"
+	VerdictFail    Verdict = "FAIL"
+	VerdictBlocked Verdict = "BLOCKED"
+	VerdictAbsent  Verdict = "ABSENT"
+)
+
+// Verdicts are the verdicts a reader ends with.
+var Verdicts = []Verdict{VerdictPass, VerdictFail, VerdictBlocked}
 
 // Tally is the majority rule over n readers: PASS when P > N/2, FAIL when
 // F >= N - floor(N/2), STALLED when neither holds and every reader is in.
@@ -51,10 +66,10 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 		}
 		verdicts[i] = f
 		in++
-		switch f[0] {
-		case "PASS":
+		switch Verdict(f[0]) {
+		case VerdictPass:
 			pass++
-		case "FAIL":
+		case VerdictFail:
 			fail++
 		}
 	}
@@ -63,7 +78,7 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 
 // absentBy is the verdict OpenRound gives each reader with none of the round that round n
 // supersedes.
-func absentBy(n int) string { return fmt.Sprintf("ABSENT superseded by round %d", n) }
+func absentBy(n int) string { return fmt.Sprintf("%s superseded by round %d", VerdictAbsent, n) }
 
 // Superseded reports whether verdict fields f are the one OpenRound gave a reader of round n.
 func Superseded(f []string, n int) bool { return strings.Join(f, " ") == absentBy(n+1) }
@@ -100,8 +115,8 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded Round,
 	if err != nil {
 		return 0, Round{}, err
 	}
-	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != string(RoundStalled) && rs[n-1].Sha == sha {
-		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, cmp.Or(rs[n-1].Outcome, "open"))
+	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != RoundStalled && rs[n-1].Sha == sha {
+		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, rs[n-1].Outcome)
 	}
 	return t.OpenRound(ctx, e, sha)
 }
@@ -146,7 +161,7 @@ func (t *Task) HandinMerge(branch string) (git, lead string) {
 	hs := t.HandinSeat()
 	s, _ := t.seat(hs)
 	git = "git merge --no-ff --no-edit " + branch
-	if s.Provider == "clone" {
+	if s.Caps().Fetch {
 		git = fmt.Sprintf("git fetch origin %s && git merge --no-ff --no-edit FETCH_HEAD", branch)
 	}
 	return git, fmt.Sprintf("name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[1]s merges it with %[4]s", hs, t.ID, hs, git)
@@ -159,7 +174,7 @@ func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
 	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
 	s, serr := t.seat(seat)
 	ref := "refs/heads/" + s.Branch
-	if err = cmp.Or(err, serr); err == nil && s.Provider == "clone" {
+	if err = cmp.Or(err, serr); err == nil && s.Caps().Fetch {
 		var tree worktree.Tree
 		if tree, err = t.owned(e, seat, s); err == nil {
 			_, err = g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref)
@@ -181,7 +196,7 @@ func (t *Task) Identity(seat string) (name, email string) {
 // the base has another committer: in a direct task only the hand-in seat commits.
 func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 	s, err := t.seat(seat)
-	if err != nil || s.Provider != "direct" {
+	if err != nil || !s.Caps().InPrimary {
 		return err
 	}
 	proj := e.Config.Projects[t.Project]
@@ -234,7 +249,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		return 0, Round{}, err
 	}
 	var absent []string
-	if len(rs) > 0 && rs[n-2].Outcome == "" {
+	if len(rs) > 0 && rs[n-2].Outcome == RoundOpen {
 		superseded = rs[n-2]
 		readers := t.Readers(superseded.N)
 		pass, fail, _, verdicts := t.Votes(readers)
@@ -243,10 +258,10 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 				absent = append(absent, r)
 			}
 		}
-		superseded.Outcome = string(Tally(len(readers), pass, fail, true))
+		superseded.Outcome = Tally(len(readers), pass, fail, true)
 		data = fmt.Appendf(data, "%d %s %s\n", superseded.N, superseded.Sha, superseded.Outcome)
 	}
-	if err := store.WriteFile(path, fmt.Appendf(data, "%d %s open\n", n, sha), 0o600); err != nil {
+	if err := store.WriteFile(path, fmt.Appendf(data, "%d %s %s\n", n, sha, RoundOpen), 0o600); err != nil {
 		return 0, Round{}, err
 	}
 	if err := t.record(t.Readers(n)...); err != nil {

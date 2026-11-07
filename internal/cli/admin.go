@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -12,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/asset"
@@ -21,9 +19,11 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -310,12 +310,11 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 		limits = append(limits, [3]string{"max seats", strconv.Itoa(l.Limits.MaxSeats), src(true)})
 	}
 	if l.Limits.MaxSeats > 0 || l.Limits.MaxDepth > 0 {
-		limits = append(limits, [3]string{"max depth", strconv.Itoa(cmp.Or(l.Limits.MaxDepth, 1)), src(l.Limits.MaxDepth != 0)})
+		limits = append(limits, [3]string{"max depth", strconv.Itoa(l.MaxDepth()), src(l.Limits.MaxDepth != 0)})
 	}
-	silent := cmp.Or(l.Watch.SilentAfter, 20*time.Minute)
 	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{
-		{"silent after", ui.Dur(silent), src(silent != 20*time.Minute)},
-		{"review timeout", ui.Dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != 45*time.Minute)},
+		{"silent after", ui.Dur(l.Watch.SilentAfter), src(l.Watch.SilentAfter != layout.DefaultSilentAfter)},
+		{"review timeout", ui.Dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != layout.DefaultReviewTimeout)},
 	}, &short)}
 	if c := l.Children; c != nil {
 		projects := list(c.Projects)
@@ -325,8 +324,8 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 		cells = append(cells, a.panel("Children", [][3]string{
 			{"layouts", list(c.Layouts), ""},
 			{"projects", projects, src(len(c.Projects) > 0)},
-			{"max live", strconv.Itoa(cmp.Or(c.Max, 4)), src(c.Max != 0)},
-			{"max depth", strconv.Itoa(cmp.Or(c.Depth, 1)), src(c.Depth != 0)},
+			{"max live", strconv.Itoa(l.ChildMax()), src(c.Max != 0)},
+			{"max depth", strconv.Itoa(l.ChildDepth()), src(c.Depth != 0)},
 		}, &short))
 	}
 	if len(extra) > 0 {
@@ -368,7 +367,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			for _, p := range ps {
 				if l, err := layout.Load(n, ldir); err == nil {
 					if a.e.Config != nil {
-						l.Apply(a.e.Config, p)
+						l = l.Apply(a.e.Config, p)
 					}
 					for _, r := range l.Roles {
 						fps[ad.ArgsKey(r.Model, r.Effort, r.Args)] = true
@@ -531,7 +530,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 // installed version, or whether a configured project needs a pass there that it lacks.
 func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	r := a.r()
-	providers := []string{"direct", "clone", "git-worktree"}
+	providers := []string{worktree.Direct, worktree.Clone, worktree.GitWorktree}
 	var extra, notes, steps []string
 	installed, missing := 0, 0
 	for _, h := range hs {
@@ -756,10 +755,10 @@ func (a *app) pluginCmd() *cobra.Command {
 			a.emit(res, func(w io.Writer) {
 				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + esc.Strip(project)}[project == ""])
 				if use == "disable" {
-					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.Unset, "disabled"), ui.Bold(n), scope)
+					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(snapshot.PluginKind(plugin.Disabled), string(plugin.Disabled)), ui.Bold(n), scope)
 					return
 				}
-				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope)
+				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(snapshot.PluginKind(plugin.Enabled), string(plugin.Enabled)), ui.Bold(n), scope)
 				if was != "" {
 					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(esc.Strip(was))+"; "+again))
 				}
@@ -792,18 +791,18 @@ func (a *app) pluginTable(l []plugin.Status) string {
 	var notes, steps []string
 	for _, s := range l {
 		n := esc.Strip(s.Name)
-		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled"), "installed": ui.Mark(ui.Unset, "installed")}[s.State]
+		k := snapshot.PluginKind(s.State)
+		state := ui.Mark(k, esc.Strip(string(s.State)))
 		scope := map[bool]string{true: "all projects", false: "project " + esc.Strip(s.Project)}[s.Project == ""]
-		if s.State == "installed" || s.State == "broken" {
+		if s.State == plugin.Installed || s.State == plugin.Broken {
 			scope = "-"
 		}
 		switch {
-		case s.State == "installed" && s.Source == "built-in":
-		case s.State == "installed":
+		case s.State == plugin.Installed && s.Source == "built-in":
+		case s.State == plugin.Installed:
 			notes = append(notes, n+": installed, not enabled")
 			steps = append(steps, "munsu plugin enable "+n)
-		case state == "":
-			state = ui.Mark(ui.Failed, esc.Strip(s.State))
+		case k == ui.Failed:
 			notes = append(notes, n+": "+ui.Tilde(esc.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}

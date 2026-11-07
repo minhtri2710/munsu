@@ -26,43 +26,40 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
+// Children is what a stop does with the task's live child tasks: with neither, it refuses.
+type Children string
+
+const (
+	ChildrenStop     Children = "stop"
+	ChildrenReparent Children = "reparent"
+)
+
 type StopOpts struct {
 	Seat     string
 	Discard  bool
-	Children string // stop or reparent
+	Children Children
 	// DryRun runs the stop's checks before the kills and reports what it would do.
 	DryRun bool
-	// By names who stops the task when it is not the Human's CLI and no seat asked: council (the
-	// watcher, once a council's notice is read), parent (a --children stop) or ByPlugin's text (a
-	// plugin command's then: stop).
-	By string
+	// By names who stops the task when it is not the Human's CLI and no seat asked: StopCouncil
+	// (the watcher, once a council's notice is read), StopParent (a --children stop) or ByPlugin's
+	// reason (a plugin command's then: stop).
+	By StopReason
 	// Requester is the seat, "<task>/<seat>", whose manage request asks for the stop (lockFor).
 	Requester string
 	// UUID, when set, is the task the stop is for: a later task at the id is left alone.
 	UUID string
 }
 
-// whyFile is the file in a tasks/.done record that names what stopped the task; its text is
-// council, parent, request and the requesting seat (a managed stop), ByPlugin's text, discard or
-// stop.
-const whyFile = "stop-reason"
-
-// pluginWhy is the whyFile text of a stop by plugin's command.
-const pluginWhy = "plugin %q %q"
-
-// ByPlugin is StopOpts.By for a stop that plugin's command asked for with then: stop.
-func ByPlugin(plugin, command string) string { return fmt.Sprintf(pluginWhy, plugin, command) }
-
-func (o StopOpts) why() string {
+func (o StopOpts) why() StopReason {
 	switch {
 	case o.By != "":
 		return o.By
 	case o.Requester != "":
-		return "request " + o.Requester
+		return stopRequest(o.Requester)
 	case o.Discard:
-		return "discard"
+		return StopDiscard
 	}
-	return "stop"
+	return StopCommand
 }
 
 // cmd is the stop command o is: id, then --seat and --discard as o sets them.
@@ -83,7 +80,7 @@ func (o StopOpts) Typed(id string) string {
 	if o.Children == "" {
 		return o.cmd(id)
 	}
-	return o.cmd(id) + " --children " + o.Children
+	return o.cmd(id) + " --children " + string(o.Children)
 }
 
 // reparent hands child task id to the root task's lead.
@@ -185,7 +182,7 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	if err := checkID(id); err != nil {
 		return StopResult{}, err
 	}
-	if o.Children != "" && o.Children != "stop" && o.Children != "reparent" {
+	if o.Children != "" && o.Children != ChildrenStop && o.Children != ChildrenReparent {
 		return StopResult{}, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
 	if _, err := os.Lstat(TaskDir(e.Home, id)); errors.Is(err, fs.ErrNotExist) {
@@ -197,7 +194,7 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	var r StopResult
 	var moved bool
 	var err error
-	if o.DryRun || o.Children == "stop" {
+	if o.DryRun || o.Children == ChildrenStop {
 		var p *stopping
 		if p, err = checkStop(e, id, o); err != nil || p == nil {
 			return StopResult{Already: p == nil && err == nil}, err
@@ -374,10 +371,10 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 		return nil, err
 	}
 	switch {
-	case o.Children == "stop" && tree:
+	case o.Children == ChildrenStop && tree:
 		// --discard never propagates.
 		for _, k := range p.kids {
-			kp, err := planStop(e, k, StopOpts{Children: "stop", By: "parent", DryRun: o.DryRun}, again, true)
+			kp, err := planStop(e, k, StopOpts{Children: ChildrenStop, By: StopParent, DryRun: o.DryRun}, again, true)
 			if err != nil {
 				for _, err := range joined(err) {
 					kids = append(kids, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)})
@@ -386,7 +383,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			}
 			p.stops = append(p.stops, kp)
 		}
-	case o.Children == "reparent":
+	case o.Children == ChildrenReparent:
 		if p.root, err = t.Root(e); err != nil {
 			return nil, err
 		}
@@ -435,7 +432,7 @@ func (p *stopping) clean(e Env) error {
 	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
 		s := p.ss[name]
 		role, r, _ := t.role(name)
-		if r.Access != "write" || s.Provider == "direct" {
+		if r.Access != "write" || s.Caps().InPrimary {
 			continue
 		}
 		tree, err := p.owned(e, name)
@@ -450,7 +447,7 @@ func (p *stopping) clean(e Env) error {
 		out, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 		if err != nil {
 			// A clone's release removes its dir without git; a git-worktree's runs git there.
-			clone := cmp.Or(s.Provider, t.defaultProvider(e, role)) == "clone"
+			clone := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))).Fetch
 			bad = append(bad, t.unread(at, "changes are not proven committed", err, o, again, clone))
 			continue
 		}
@@ -487,7 +484,7 @@ func (t *Task) unread(at, what string, err error, o StopOpts, again string, drop
 	o.Discard = true
 	switch {
 	case !drops:
-	case o.By == "parent":
+	case o.By == StopParent:
 		step = fmt.Sprintf("drop its work with %s, or fix git in that tree; then run %s again", o.cmd(t.ID), again)
 	default:
 		step = fmt.Sprintf("drop its work with %s, or %s", o.cmd(t.ID), step)
@@ -574,7 +571,7 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 		}
 		r.Stopped = append(r.Stopped, k.t.ID)
 	}
-	if p.o.Children == "reparent" {
+	if p.o.Children == ChildrenReparent {
 		for _, k := range p.kids {
 			if r.Reparented == nil {
 				r.Reparented = map[string]string{}
@@ -608,7 +605,7 @@ func (p *stopping) warnUnpassed(e Env, r *StopResult) {
 func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult) error {
 	defer lk.Unlock()
 	t, o, ss := p.t, p.o, p.ss
-	if o.Children == "reparent" {
+	if o.Children == ChildrenReparent {
 		for _, k := range p.kids {
 			if err := reparent(e, k.ID, p.root.Lead); err != nil {
 				return err
@@ -625,7 +622,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	// returned in Notices: the watcher posts them, as it does the stop hooks', into the stopped
 	// task's lead's inbox, and a CLI stop prints them. Until then they are delivered.
 	notices, held, gone := t.deliver(e), []plugin.Notice(nil), false
-	if o.Seat == "" && (t.Parent == "" || o.By == "parent" || o.By == "council" || o.Requester != "") {
+	if o.Seat == "" && (t.Parent == "" || o.By == StopParent || o.By == StopCouncil || o.Requester != "") {
 		notices = func(ns []plugin.Notice) { held = append(held, ns...) }
 		defer func() {
 			if !gone {
@@ -665,7 +662,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return t.after(o, ss, n, false, err)
 	}
 	direct := t.direct(e)
-	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
+	if err := o.why().write(t.dir); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
 	done, err := t.toDone(e)
@@ -680,7 +677,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	_, err = apply(ctx, e, t, done, pa, r)
 	store.Unflock(al)
 	al = nil
-	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
+	if t.Parent != "" && t.Parent != o.Requester && o.By != StopParent && o.By != StopCouncil {
 		t.toParent(e, o, done, slices.Concat(r.Branches(), r.Unpassed[u:]))
 	}
 	if direct {
@@ -709,7 +706,7 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 	}
 	how := "by the lead with " + o.Typed(t.ID)
 	if o.By != "" || o.Requester != "" {
-		how = strings.TrimPrefix(whyText(o.why(), t.Parent), "stopped ")
+		how = strings.TrimPrefix(o.why().Text(t.Parent), "stopped ")
 	}
 	var last time.Time
 	text := strings.Join(slices.Concat([]string{fmt.Sprintf("task %s was stopped %s", t.ID, how)}, branches, []string{"its record is " + done}), "; ")
@@ -802,14 +799,14 @@ func commitList(ctx context.Context, g worktree.Git, args []string) (string, err
 func (p *stopping) unpassed(e Env) string {
 	t := p.t
 	s := p.ss[t.HandinSeat()]
-	if s == nil || s.Provider != "direct" {
+	if s == nil || !s.Caps().InPrimary {
 		return ""
 	}
 	proj, b := e.Config.Projects[t.Project], s.Branch
 	var last *Round
 	rs, _ := t.Rounds()
 	for _, r := range slices.Backward(rs) {
-		if Outcome(r.Outcome) == RoundPass {
+		if r.Outcome == RoundPass {
 			last = &r
 			break
 		}
@@ -856,7 +853,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		if err != nil {
 			return nil, nil, stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
-		if ss[name].Provider == "direct" {
+		if ss[name].Caps().InPrimary {
 			continue
 		}
 		if b := t.seatBranch(e, tree.Path, ss[name]); b != "" {
@@ -886,7 +883,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	}
 	for _, name := range names {
 		// The Human's shell lives in the primary, which a direct seat works in.
-		if path, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && ss[name].Provider != "direct" && err == nil {
+		if path, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && !ss[name].Caps().InPrimary && err == nil {
 			trees = append(trees, path)
 		}
 	}
@@ -977,7 +974,7 @@ func (t *Task) after(o StopOpts, ss map[string]*Seat, released int, failed bool,
 	for i, name := range names {
 		switch s := ss[name]; {
 		case s.Tree.Path == "" || failed && i == released:
-		case i < released && s.Provider != "direct":
+		case i < released && !s.Caps().InPrimary:
 			freed = append(freed, name)
 		default:
 			kept = append(kept, name)
@@ -1032,7 +1029,7 @@ func and(xs []string) string {
 // doomed returns the tip of seat s's branch in the primary g when teardown deletes that branch.
 // A direct seat's branch is the task's base branch, which stays.
 func doomed(ctx context.Context, g worktree.Git, s *Seat) (string, bool) {
-	if s.Branch == "" || s.Provider == "direct" {
+	if s.Branch == "" || s.Caps().InPrimary {
 		return "", false
 	}
 	tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch)
@@ -1075,18 +1072,18 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 	}
 	tree := s.Tree
 	var err error
-	if s.Tree.Path != "" && s.Provider != "direct" {
+	if s.Tree.Path != "" && !s.Caps().InPrimary {
 		role, _, _ := t.role(name)
-		prov, want := cmp.Or(s.Provider, t.defaultProvider(e, role)), filepath.Join(t.treesDir(e), name)
+		prov, want := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))), filepath.Join(t.treesDir(e), name)
 		tree.Path, err = prove(s.Tree.Path, t.treesDir(e))
-		if err == nil && tree.Path != "" && (prov == "git-worktree" || prov == "clone") && !at(tree.Path, want) {
+		if err == nil && tree.Path != "" && prov.AtSeat && !at(tree.Path, want) {
 			err = fmt.Errorf("%s is not the seat's tree %s", s.Tree.Path, want)
 		}
-		if err == nil && prov == "git-worktree" {
+		if err == nil && prov.Branches {
 			tree.CommonDir, err = t.primaryGitDir(e, s.Tree.CommonDir)
 		}
 	}
-	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && s.Provider != "direct" && s.Branch != b {
+	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && !s.Caps().InPrimary && s.Branch != b {
 		err = fmt.Errorf("branch %s is not the seat's branch %s", s.Branch, b)
 	}
 	if err == nil && s.Tmp != "" {

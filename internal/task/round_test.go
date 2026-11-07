@@ -131,7 +131,7 @@ func TestReviewSupersedes(t *testing.T) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
 			rs, _ := tk.Rounds()
-			if len(rs) != 2 || rs[0].Outcome != tc.want || rs[1].Outcome != "" {
+			if len(rs) != 2 || string(rs[0].Outcome) != tc.want || rs[1].Outcome != RoundOpen {
 				t.Fatalf("rounds %+v", rs)
 			}
 			if data, _ := os.ReadFile(tk.dir + "/round"); strings.Count(string(data), "\n") != 3 {

@@ -459,7 +459,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		case err != nil:
 		case len(h.Body) > task.MaxBody:
 			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
-		case r.Access == "read" && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
+		case r.Access == "read" && (h.Sha != "" || !slices.Contains(task.Verdicts, task.Verdict(h.Verdict))):
 			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 		case r.Access == "write" && h.Verdict != "":
 			err = errors.New("a writer hands in with munsu done -m summary, without a verdict")
@@ -504,7 +504,7 @@ func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 		return
 	}
 	text := fmt.Sprintf("your later verdict %s for round %d was ignored; a reader's first verdict is final", verdict, rd.N)
-	if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+	if why, absent := strings.CutPrefix(string(v), string(task.VerdictAbsent)+" "); absent {
 		text = fmt.Sprintf("your verdict %s for round %d was ignored: you were recorded absent (%s)", verdict, rd.N, strings.TrimSpace(why))
 	}
 	w.notice(box{t, s}, t.NoticeKey("late", s, req), text)
@@ -597,7 +597,7 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 		switch {
 		case sha == t.BaseSha:
 			head += fmt.Sprintf(", the task's base sha: %s has no commit since the task started, so there is nothing to merge", s)
-		case st.Provider == "direct":
+		case st.Caps().InPrimary:
 		case reader == hs:
 			head += "; merge it with " + merge
 		case reader == "lead" && hs != "":
@@ -715,7 +715,7 @@ func (w *watcher) remembers(t *task.Task, readers []string) string {
 	var out string
 	for _, r := range readers {
 		v, _ := store.ReadNoFollow(w.seatDir(t, r).Verdict(), 1<<10)
-		if f := strings.Fields(string(v)); len(f) > 1 && f[0] != "ABSENT" {
+		if f := strings.Fields(string(v)); len(f) > 1 && task.Verdict(f[0]) != task.VerdictAbsent {
 			out += w.remember(t, r, f[1])
 		}
 	}
@@ -1135,7 +1135,7 @@ var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
 // TEXT in place of its text, which reaches only a brief; "" when a field is not
 // a plain word. A start names the project, which the seat's start takes from its task.
 func leadCommand(data []byte, project string) string {
-	var k struct{ Kind string }
+	var k struct{ Kind task.RequestKind }
 	yaml.Unmarshal(data, &k)
 	cmd, plain, text := "munsu", true, false
 	arg := func(flag, v string) {
@@ -1149,14 +1149,14 @@ func leadCommand(data []byte, project string) string {
 		plain = plain && plainArg.MatchString(v)
 	}
 	switch k.Kind {
-	case "spawn":
+	case task.RequestSpawn:
 		var q task.SpawnReq
 		yaml.Unmarshal(data, &q)
 		cmd += " spawn"
 		arg("", q.ID)
 		arg("", q.Role)
 		text = q.Text != ""
-	case "start":
+	case task.RequestStart:
 		var q task.StartReq
 		yaml.Unmarshal(data, &q)
 		cmd += " start"
@@ -1165,7 +1165,7 @@ func leadCommand(data []byte, project string) string {
 		arg("--project", cmp.Or(q.Project, project))
 		arg("--harness", q.Harness)
 		text = q.Text != "" || q.BriefGiven
-	case "manage":
+	case task.RequestManage:
 		var m task.ManageReq
 		yaml.Unmarshal(data, &m)
 		arg("", m.Verb)
@@ -1206,7 +1206,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	if len(data) > 64<<10 {
 		return nil, fmt.Sprintf("the request is over %d bytes", 64<<10)
 	}
-	var k struct{ Kind string }
+	var k struct{ Kind task.RequestKind }
 	yaml.Unmarshal(data, &k)
 	var keys map[string]any
 	yaml.Unmarshal(data, &keys)
@@ -1216,7 +1216,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	r := t.Layout.Roles[role]
 	var m task.ManageReq
 	switch k.Kind {
-	case "spawn":
+	case task.RequestSpawn:
 		var q task.SpawnReq
 		if err := store.DecodeYAML(data, &q); err != nil {
 			return nil, esc.OneLine(err.Error())
@@ -1234,7 +1234,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			}
 			return "spawned", q.ID + "/" + seat, err
 		}, ""
-	case "start":
+	case task.RequestStart:
 		if dry {
 			return nil, "a seat cannot dry-run start; " + ask
 		}
@@ -1272,7 +1272,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			}
 			return "started", q.ID, err
 		}, ""
-	case "manage":
+	case task.RequestManage:
 	default:
 		return nil, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
 	}
@@ -1285,7 +1285,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		}
 	}
 	if dry {
-		return nil, "a seat cannot dry-run " + cmp.Or(m.Verb, k.Kind) + "; " + ask
+		return nil, "a seat cannot dry-run " + cmp.Or(m.Verb, string(k.Kind)) + "; " + ask
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
 	// A task never descends from its own seat, so only its lead retires one of its seats.
@@ -1448,19 +1448,22 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 // descending from the seat under the flocks the resume holds; a start whose child is gone, a
 // review or a restart would act twice, so it is refused as perhaps run.
 func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
-	var k struct{ Kind, Verb string }
+	var k struct {
+		Kind task.RequestKind
+		Verb string
+	}
 	yaml.Unmarshal(data, &k)
 	act, why := w.action(t, s, name, data, true)
 	switch {
 	case why != "":
 		w.answer(t, s, name, "refused", why, "")
-	case k.Kind == "manage" && k.Verb != "stop":
+	case k.Kind == task.RequestManage && k.Verb != "stop":
 		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran", "")
 	default:
 		w.job(t.UUID, "", func() {
 			w.act(t, s, name, leadCommand(data, t.Project), data, func(ctx context.Context) (result, detail string, err error) {
 				result, detail, err = act(ctx)
-				if k.Kind == "start" && errors.Is(err, task.ErrNotDescendant) {
+				if k.Kind == task.RequestStart && errors.Is(err, task.ErrNotDescendant) {
 					err = errors.New("interrupted, perhaps after it ran")
 				}
 				if err != nil {

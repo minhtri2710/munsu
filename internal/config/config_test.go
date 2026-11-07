@@ -35,6 +35,17 @@ func TestConfig(t *testing.T) {
 		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"notify"}) {
 		t.Fatalf("round trip: %+v, %v", back, err)
 	}
+	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "direct" || l != "" {
+		t.Fatalf("unset effective worktree %q, layout %q; want direct and none", w, l)
+	}
+	back.Defaults.Worktree, back.Defaults.Layout = "clone", "squad"
+	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "clone" || l != "squad" {
+		t.Fatalf("defaults' effective worktree %q, layout %q; want clone and squad", w, l)
+	}
+	back.Projects["munsu"] = Project{Worktree: "git-worktree", Layout: "solo"}
+	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "git-worktree" || l != "solo" {
+		t.Fatalf("project's effective worktree %q, layout %q; want git-worktree and solo", w, l)
+	}
 
 	for _, tc := range []struct {
 		name, yaml, refuse string

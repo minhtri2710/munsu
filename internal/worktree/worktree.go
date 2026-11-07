@@ -39,14 +39,49 @@ type Provider interface {
 	Inspect(ctx context.Context, path string) (Tree, error)
 }
 
+// The core providers' names.
+const (
+	Direct      = "direct"
+	GitWorktree = "git-worktree"
+	Clone       = "clone"
+)
+
+// Names are the core providers, in the order a picker offers them.
+var Names = []string{Direct, GitWorktree, Clone}
+
+// Caps are what munsu knows of a provider's trees; a plugin provider, or none, has none of them.
+type Caps struct {
+	// InPrimary: a writer works in the primary itself, on the task's base branch.
+	InPrimary bool
+	// Branches: a seat's own branch lives in the primary's repo, beside a tree of its own.
+	Branches bool
+	// Fetch: the tree is its own repo, so its tip reaches the primary only by a fetch.
+	Fetch bool
+	// AtSeat: munsu places the tree at <trees dir>/<seat>.
+	AtSeat bool
+}
+
+// CapsOf returns provider name's capabilities.
+func CapsOf(name string) Caps {
+	switch name {
+	case Direct:
+		return Caps{InPrimary: true}
+	case GitWorktree:
+		return Caps{Branches: true, AtSeat: true}
+	case Clone:
+		return Caps{Fetch: true, AtSeat: true}
+	}
+	return Caps{}
+}
+
 // Core returns a core provider whose git calls run through g (Dir is set per call).
 func Core(name string, g Git) (Provider, bool) {
 	switch name {
-	case "direct":
+	case Direct:
 		return direct{core{g}}, true
-	case "git-worktree":
+	case GitWorktree:
 		return gitWorktree{core{g}}, true
-	case "clone":
+	case Clone:
 		return clone{core{g}}, true
 	}
 	return nil, false

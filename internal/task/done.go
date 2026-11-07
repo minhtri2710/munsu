@@ -85,7 +85,7 @@ func Done(e Env, verdict string, body []byte) error {
 	switch {
 	case r.Access == "none":
 		return fmt.Errorf("seat %s has access none, which refuses munsu done; report with munsu send %s TEXT", e.Seat, up)
-	case r.Access == "read" && !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, verdict):
+	case r.Access == "read" && !slices.Contains(Verdicts, Verdict(verdict)):
 		return errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 	case r.Access != "read" && verdict != "":
 		return errors.New("a writer hands in with munsu done -m summary, without a verdict")
@@ -118,7 +118,7 @@ func Done(e Env, verdict string, body []byte) error {
 		if i := strings.LastIndex(e.Seat, ".r"); i >= 0 {
 			n, _ = strconv.Atoi(e.Seat[i+2:])
 		}
-		if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+		if why, absent := strings.CutPrefix(string(v), string(VerdictAbsent)+" "); absent {
 			return fmt.Errorf("seat %s was recorded absent for round %d (%s), so a verdict now is ignored; %s", e.Seat, n, strings.TrimSpace(why), Step(up, "tell %s"))
 		}
 		return fmt.Errorf("seat %s already gave its verdict for round %d, and a reader's first verdict is final; %s", e.Seat, n, Step(up, "tell %s anything more"))

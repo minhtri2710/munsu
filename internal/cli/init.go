@@ -71,7 +71,7 @@ func (a *app) initCmd() *cobra.Command {
 			if project != "" {
 				dh, dw, dl = "", "", ""
 			}
-			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, was.Worktree, "direct"), cmp.Or(dl, was.Layout, "solo")
+			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, was.Worktree, worktree.Direct), cmp.Or(dl, was.Layout, layout.Solo)
 			if a.prompt {
 				s := settings{offer: a.offer("")}
 				if project == "" {
@@ -278,7 +278,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		seen := map[string]bool{}
 		for _, p := range projects {
 			pc := c.Projects[p]
-			host, wt := cmp.Or(pc.Host, c.Defaults.Host), cmp.Or(pc.Worktree, c.Defaults.Worktree, "direct")
+			host, wt := cmp.Or(pc.Host, c.Defaults.Host), c.Worktree(p)
 			if !seen["host "+host] {
 				seen["host "+host] = true
 				if host == "" {
@@ -324,7 +324,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		listed = a.e.Plugins.List()
 	}
 	for _, s := range listed {
-		if s.State == "quarantined" && (only == "" || s.Name == only) {
+		if s.State == plugin.Quarantined && (only == "" || s.Name == only) {
 			// The doctor hook of a quarantined plugin only repeats its quarantine.
 			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
 			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: "quarantined"})

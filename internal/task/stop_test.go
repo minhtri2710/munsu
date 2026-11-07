@@ -1039,7 +1039,7 @@ func TestReleaseNotices(t *testing.T) {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(context.Background(), f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: tc.children, Requester: tc.requester, By: tc.by})
+			r, err := Stop(context.Background(), f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: Children(tc.children), Requester: tc.requester, By: StopReason(tc.by)})
 			if err != nil {
 				t.Fatal(err)
 			}

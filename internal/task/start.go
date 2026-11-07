@@ -74,7 +74,7 @@ func retire(ctx context.Context, e Env, k *Task, dryRun bool) error {
 		return err
 	}
 	e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", k.ID))
-	r, err := Stop(ctx, e, k.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
+	r, err := Stop(ctx, e, k.ID, StopOpts{By: StopCouncil, UUID: k.UUID, DryRun: true})
 	for _, u := range r.Unread {
 		e.warn(u.Would())
 	}
@@ -91,7 +91,7 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	case proj.Layout != "":
 		key = "projects." + o.Project + ".layout in config.yaml"
 	}
-	l, err := layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Layouts())
+	l, err := layout.Load(cmp.Or(o.Layout, e.Config.Layout(o.Project)), e.Home.Layouts())
 	if errors.Is(err, layout.ErrNoLayout) {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -242,7 +242,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 		return nil, fmt.Errorf("branch %s exists and has %s past %s; pick another task id, or delete it, which drops that work", ref, count, t.BaseBranch)
 	}
-	t.Layout.Apply(e.Config, o.Project)
+	t.Layout = t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
 			if _, err := loadHarness(e, h); err != nil {
@@ -536,7 +536,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	}
 	depth := 0
 	for i, a := range chain {
-		if d := cmp.Or(cmp.Or(a.Layout.Children, &layout.Children{}).Depth, 1); i == 0 || d < depth {
+		if d := a.Layout.ChildDepth(); i == 0 || d < depth {
 			depth = d
 		}
 	}
@@ -553,8 +553,8 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 		return nil, fmt.Errorf("layout %q is not in layout %s's children.layouts %v; start one of those", o.Layout, p.Layout.Name, ch.Layouts)
 	case !slices.Contains(projects, o.Project):
 		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
-	case live >= cmp.Or(ch.Max, 4):
-		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d live descendants of task %s fill children.max %d", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4)))
+	case live >= p.Layout.ChildMax():
+		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d live descendants of task %s fill children.max %d", live, chain[len(chain)-1].ID, p.Layout.ChildMax()))
 	case len(ts) >= e.Config.MaxTasks:
 		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d tasks fill max_tasks %d", len(ts), e.Config.MaxTasks))
 	case len(chain) > depth:
@@ -719,9 +719,9 @@ func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 func (t *Task) defaultProvider(e Env, role string) string {
 	r := t.Layout.Roles[role]
 	if r.Access == "read" {
-		return cmp.Or(r.Worktree, "git-worktree")
+		return cmp.Or(r.Worktree, worktree.GitWorktree)
 	}
-	return cmp.Or(r.Worktree, e.Config.Projects[t.Project].Worktree, e.Config.Defaults.Worktree, "direct")
+	return cmp.Or(r.Worktree, e.Config.Worktree(t.Project))
 }
 
 // direct reports whether a writer of t works in the primary, by its recorded provider or the
@@ -734,7 +734,7 @@ func (t *Task) direct(e Env) bool {
 		if t.dir != "" {
 			st, _ = t.seat(s)
 		}
-		if r.Access == "write" && cmp.Or(st.Provider, t.defaultProvider(e, role)) == "direct" {
+		if r.Access == "write" && worktree.CapsOf(cmp.Or(st.Provider, t.defaultProvider(e, role))).InPrimary {
 			return true
 		}
 	}

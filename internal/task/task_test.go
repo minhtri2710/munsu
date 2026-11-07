@@ -982,7 +982,7 @@ func TestReviewRounds(t *testing.T) {
 		}
 	}
 	rs, _ := tk.Rounds()
-	if len(rs) != 2 || rs[0] != (Round{1, sha, "STALLED"}) || rs[1] != (Round{2, sha, ""}) {
+	if len(rs) != 2 || rs[0] != (Round{1, sha, RoundStalled}) || rs[1] != (Round{2, sha, RoundOpen}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"}) {
@@ -1348,7 +1348,7 @@ func TestRounds(t *testing.T) {
 	tk := f.mustStart("t1")
 	os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600)
 	rs, _ := tk.Rounds()
-	if want := []Round{{1, "aa", "FAIL"}, {2, "bb", "STALLED"}, {3, "cc", ""}}; !slices.Equal(rs, want) {
+	if want := []Round{{1, "aa", RoundFail}, {2, "bb", RoundStalled}, {3, "cc", RoundOpen}}; !slices.Equal(rs, want) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if r, ok := tk.CurrentRound(); !ok || r.N != 3 {
@@ -1793,7 +1793,7 @@ func TestCouncilStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := git(t, f.primary, "rev-parse", "main")
-	if rs, _ := tk.Rounds(); len(rs) != 1 || rs[0] != (Round{1, base, ""}) {
+	if rs, _ := tk.Rounds(); len(rs) != 1 || rs[0] != (Round{1, base, RoundOpen}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
@@ -1816,18 +1816,18 @@ func TestCouncilResume(t *testing.T) {
 		name    string
 		setup   func(f *fixture, tk *Task)
 		spawned []string
-		outcome string
+		outcome Outcome
 		seats   []string
 	}{
 		{"crash before the round line", func(f *fixture, tk *Task) {
 			for _, d := range []string{filepath.Join(tk.dir, "round"), filepath.Join(tk.dir, "seats"), f.e.Home.Trees("t1")} {
 				os.RemoveAll(d)
 			}
-		}, advisors, "", []string{"advisor-1.r1", "advisor-2.r1"}},
-		{"open round", func(*fixture, *Task) {}, nil, "", []string{"advisor-1.r1", "advisor-2.r1"}},
+		}, advisors, RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
+		{"open round", func(*fixture, *Task) {}, nil, RoundOpen, []string{"advisor-1.r1", "advisor-2.r1"}},
 		{"after the tally", func(f *fixture, tk *Task) {
 			conclude(t, f, tk)
-		}, nil, "PASS", nil},
+		}, nil, RoundPass, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

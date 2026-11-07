@@ -400,29 +400,40 @@ type Status struct {
 	Name     string   `json:"name"`
 	Source   string   `json:"source"`
 	Project  string   `json:"project"`
-	State    string   `json:"state"`
+	State    State    `json:"state"`
 	Cause    string   `json:"cause,omitempty"`
 	Commands []string `json:"commands,omitempty"`
 }
 
+// State is a plugin's state, as List gives it.
+type State string
+
+const (
+	Enabled     State = "enabled"
+	Disabled    State = "disabled"
+	Quarantined State = "quarantined"
+	Installed   State = "installed"
+	Broken      State = "broken"
+)
+
 func (p *Host) List() []Status {
 	var out []Status
-	list := func(project string, names []string, state string) {
+	list := func(project string, names []string, state State) {
 		for _, n := range names {
 			s := Status{Name: n, Source: source(n), Project: project, State: state}
 			m, cause, _ := p.check(n)
-			if state == "enabled" && cause != "" {
-				s.State, s.Cause = "quarantined", cause
+			if state == Enabled && cause != "" {
+				s.State, s.Cause = Quarantined, cause
 			}
 			s.Commands = p.commands(n, m)
 			out = append(out, s)
 		}
 	}
-	list("", p.c.Plugins.Enabled, "enabled")
-	list("", p.c.Plugins.Disabled, "disabled")
+	list("", p.c.Plugins.Enabled, Enabled)
+	list("", p.c.Plugins.Disabled, Disabled)
 	for _, name := range slices.Sorted(maps.Keys(p.c.Projects)) {
-		list(name, p.c.Projects[name].Plugins, "enabled")
-		list(name, p.c.Projects[name].DisabledPlugins, "disabled")
+		list(name, p.c.Projects[name].Plugins, Enabled)
+		list(name, p.c.Projects[name].DisabledPlugins, Disabled)
 	}
 	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
 	dirs, _ := os.ReadDir(p.h.Plugins())
@@ -431,10 +442,10 @@ func (p *Host) List() []Status {
 		if _, err := os.Stat(p.h.Plugins(n, "plugin.yaml")); err != nil || IsBuiltin(n) || n[0] == '.' || listed(n) {
 			continue
 		}
-		s := Status{Name: n, Source: "user", State: "installed"}
+		s := Status{Name: n, Source: "user", State: Installed}
 		m, err := p.load(n)
 		if err != nil {
-			s.State, s.Cause = "broken", err.Error()
+			s.State, s.Cause = Broken, err.Error()
 		} else {
 			s.Commands = m.Commands
 		}
@@ -443,7 +454,7 @@ func (p *Host) List() []Status {
 	for _, n := range slices.Sorted(maps.Keys(builtins)) {
 		if !listed(n) {
 			m, _ := p.load(n)
-			out = append(out, Status{Name: n, Source: "built-in", State: "installed", Commands: m.Commands})
+			out = append(out, Status{Name: n, Source: "built-in", State: Installed, Commands: m.Commands})
 		}
 	}
 	return out

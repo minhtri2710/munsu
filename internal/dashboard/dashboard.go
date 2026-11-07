@@ -159,7 +159,7 @@ func (m *model) read(sel string) []string {
 	}
 	for _, t := range one.Tasks {
 		for _, st := range t.Seats {
-			if t.ID == id && st.Name == seat && st.State == "dead" && st.DeadStep != "" {
+			if t.ID == id && st.Name == seat && st.State == snapshot.SeatDead && st.DeadStep != "" {
 				lines = append(lines, st.DeadStep)
 			}
 		}
@@ -543,7 +543,7 @@ func (m *model) click(x, y int) tea.Cmd {
 
 func busy(s snapshot.Snapshot) bool {
 	return slices.ContainsFunc(s.Tasks, func(t snapshot.Task) bool {
-		return slices.ContainsFunc(t.Seats, func(st snapshot.Seat) bool { return st.Busy && st.State == "alive" })
+		return slices.ContainsFunc(t.Seats, func(st snapshot.Seat) bool { return st.Busy && st.State == snapshot.SeatAlive })
 	})
 }
 
@@ -562,12 +562,12 @@ func (m *model) clocks() {
 	m.timers = map[string]timer.Model{}
 	for _, t := range m.snap.Tasks {
 		for _, s := range t.Seats {
-			if s.SilentAfter > 0 && s.State == "alive" {
+			if s.SilentAfter > 0 && s.State == snapshot.SeatAlive {
 				m.timers[t.ID+"/"+s.Name] = timer.New(s.SilentAfter - s.Quiet)
 			}
 		}
 		for _, r := range t.Rounds {
-			if r.Timeout > 0 && r.Outcome == "open" {
+			if r.Timeout > 0 && r.Outcome == task.RoundOpen {
 				m.timers[roundKey(t.ID, r.N)] = timer.New(r.Timeout - r.Age)
 			}
 		}

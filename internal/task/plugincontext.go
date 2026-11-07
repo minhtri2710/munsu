@@ -19,11 +19,7 @@ func (t *Task) CommandContext(e Env) (map[string]any, error) {
 	}
 	rows := []map[string]any{}
 	for _, r := range rs {
-		outcome := r.Outcome
-		if outcome == "" {
-			outcome = "open"
-		}
-		rows = append(rows, map[string]any{"n": r.N, "sha": r.Sha, "outcome": outcome})
+		rows = append(rows, map[string]any{"n": r.N, "sha": r.Sha, "outcome": string(r.Outcome)})
 	}
 	c := t.PluginContext(e)
 	c["rounds"] = rows

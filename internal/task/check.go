@@ -1,7 +1,6 @@
 package task
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"maps"
@@ -34,11 +33,11 @@ func NoLeadHarness(e Env, c *config.Config) []string {
 	var warns []string
 	hdir := e.Home.Harnesses()
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		l, err := layout.Load(cmp.Or(c.Projects[p].Layout, c.Defaults.Layout), e.Home.Layouts())
+		l, err := layout.Load(c.Layout(p), e.Home.Layouts())
 		if err != nil {
 			continue
 		}
-		l.Apply(c, p)
+		l = l.Apply(c, p)
 		var bare []string
 		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
 			if len(l.Roles[rn].Harness) == 0 {
@@ -137,13 +136,11 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		}
 		loaded[n] = l
 		for _, p := range configProjects(c) {
-			applied := *l
-			applied.Roles = maps.Clone(l.Roles)
-			applied.Apply(c, p)
+			applied := l.Apply(c, p)
 			for _, rn := range slices.Sorted(maps.Keys(applied.Roles)) {
 				r := applied.Roles[rn]
 				for _, key := range []string{"model", "effort"} {
-					if from := map[string]string{"model": r.ModelFrom, "effort": r.EffortFrom}[key]; from != "" {
+					if _, from := r.Key(key); from != "" {
 						for _, hn := range r.Harness {
 							if a, err := harness.Load(hn, hdir); err == nil && !a.Takes(key) {
 								// A warning: start refuses it, but a write that would add it must not fail.
@@ -218,13 +215,13 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			}
 		}
 	}
-	checkRoles("defaults.roles", c.Defaults.Roles)
+	checkRoles(config.DefaultRoles, c.Defaults.Roles)
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		checkRoles("projects."+p+".roles", c.Projects[p].Roles)
+		checkRoles(config.ProjectRoles(p), c.Projects[p].Roles)
 	}
 	ps := host.List()
 	for _, s := range ps {
-		if s.State == "quarantined" {
+		if s.State == plugin.Quarantined {
 			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))
 		}
 	}
@@ -234,7 +231,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		if plugin.IsBuiltin(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Plugins(d.Name()), d.Name()))
 		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool {
-			return s.Name == d.Name() && (s.State == "enabled" || s.State == "quarantined")
+			return s.Name == d.Name() && (s.State == plugin.Enabled || s.State == plugin.Quarantined)
 		}) {
 			if err := store.ReadYAML(h.Plugins(d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
 				bad("plugin "+d.Name(), err)
@@ -383,7 +380,7 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 		return harness.Key{}, false
 	}
 	for _, p := range ps {
-		if k, ok := uncovered(p, ownLayout(e, p)); ok {
+		if k, ok := uncovered(p, e.Config.Layout(p)); ok {
 			return k, "munsu harness verify " + h + " --project " + p, true
 		}
 	}
@@ -422,17 +419,10 @@ func uses(e Env, l *layout.Layout, ln, p, h string) (*Task, bool) {
 	if l == nil {
 		return nil, false
 	}
-	c := *l
-	c.Roles = maps.Clone(l.Roles)
-	c.Apply(e.Config, p)
-	return &Task{Project: p, Layout: &c}, slices.ContainsFunc(slices.Collect(maps.Values(c.Roles)), func(r layout.Role) bool {
-		return ln == ownLayout(e, p) && runs(e, r, h) || slices.Contains(r.Harness, h)
+	c := l.Apply(e.Config, p)
+	return &Task{Project: p, Layout: c}, slices.ContainsFunc(slices.Collect(maps.Values(c.Roles)), func(r layout.Role) bool {
+		return ln == e.Config.Layout(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
 	})
-}
-
-// ownLayout is the layout project p starts on.
-func ownLayout(e Env, p string) string {
-	return cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout)
 }
 
 // LayoutVerifies are the munsu harness verify commands layout name needs: for each project that
@@ -453,7 +443,7 @@ func LayoutVerifies(e Env, name string) []string {
 		if err != nil {
 			return nil
 		}
-		l.Apply(e.Config, p)
+		l = l.Apply(e.Config, p)
 		t := &Task{Project: p, Layout: l}
 		var hs []string
 		for _, r := range l.Roles {

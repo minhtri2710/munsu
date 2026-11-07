@@ -22,10 +22,12 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -178,12 +180,12 @@ func (a *app) effectiveConfig(path string) configDoc {
 		Path: path,
 		Defaults: configDefaults{
 			Host:     pick(c.Defaults.Host, ""),
-			Worktree: pick(c.Defaults.Worktree, "direct"),
+			Worktree: pick(c.Defaults.Worktree, worktree.Direct),
 			Layout:   pick(c.Defaults.Layout, ""),
 			Roles:    configRoles(c.Defaults.Roles),
 		},
 		Labels:          copyMap(c.Labels),
-		MaxTasks:        setting[int]{c.MaxTasks, sourceOf(c.MaxTasks != 16)},
+		MaxTasks:        setting[int]{c.MaxTasks, sourceOf(c.MaxTasks != config.DefaultMaxTasks)},
 		MaxLoad:         setting[float64]{c.MaxLoad, sourceOf(c.MaxLoad != 0)},
 		Plugins:         listSetting(c.Plugins.Enabled),
 		DisabledPlugins: listSetting(c.Plugins.Disabled),
@@ -197,8 +199,8 @@ func (a *app) effectiveConfig(path string) configDoc {
 		projects[name] = configProject{
 			Path:            pc.Path,
 			Host:            pick(pc.Host, c.Defaults.Host),
-			Worktree:        pick(pc.Worktree, cmp.Or(c.Defaults.Worktree, "direct")),
-			Layout:          pick(pc.Layout, c.Defaults.Layout),
+			Worktree:        pick(pc.Worktree, c.Worktree(name)),
+			Layout:          pick(pc.Layout, c.Layout(name)),
 			Base:            pc.Base,
 			Roles:           configRoles(pc.Roles),
 			CacheEnv:        names(pc.CacheEnv),
@@ -671,9 +673,9 @@ func (a *app) settingsForm(s settings) error {
 	if s.name != nil {
 		fs = append(fs, huh.NewInput().Title("Project name").Value(s.name))
 	}
-	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux", "rex")
-	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.Layouts.List(a.e.Home.Layouts())...)
+	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", slices.Clone(pane.Hosts)...)
+	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, worktree.Direct)+")", slices.Clone(worktree.Names)...)
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "unset")+")", layout.Layouts.List(a.e.Home.Layouts())...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))

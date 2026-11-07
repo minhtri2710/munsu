@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 type Config struct {
@@ -36,6 +38,12 @@ type Defaults struct {
 	Host, Worktree, Layout string
 	Roles                  map[string]Role
 }
+
+// DefaultRoles is the config.yaml key path of the defaults' roles.
+const DefaultRoles = "defaults.roles"
+
+// ProjectRoles is the config.yaml key path of project's roles.
+func ProjectRoles(project string) string { return "projects." + project + ".roles" }
 
 // Role sets a layout role's harness, model and effort where the layout leaves them out.
 type Role struct {
@@ -120,9 +128,22 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Config(), c.MaxLoad), true}
 	}
 	if c.MaxTasks == 0 {
-		c.MaxTasks = 16
+		c.MaxTasks = DefaultMaxTasks
 	}
 	return c, nil
+}
+
+// DefaultMaxTasks is max_tasks when config.yaml leaves it out.
+const DefaultMaxTasks = 16
+
+// Layout is the layout project starts on: its own, else the defaults'; "" when neither sets one.
+func (c *Config) Layout(project string) string {
+	return cmp.Or(c.Projects[project].Layout, c.Defaults.Layout)
+}
+
+// Worktree is the writer provider project's tasks get: its own, else the defaults', else direct.
+func (c *Config) Worktree(project string) string {
+	return cmp.Or(c.Projects[project].Worktree, c.Defaults.Worktree, worktree.Direct)
 }
 
 // HasProject refuses a project name that c does not hold; "" names the defaults.

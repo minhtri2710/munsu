@@ -39,7 +39,7 @@ func (a *app) lsCmd() *cobra.Command {
 					if t.Stopped != nil {
 						dir = t.Stopped.Path
 					}
-					if slices.ContainsFunc(t.Seats, func(v snapshot.Seat) bool { return v.State == "alive" }) {
+					if slices.ContainsFunc(t.Seats, func(v snapshot.Seat) bool { return v.State == snapshot.SeatAlive }) {
 						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its capture with munsu ls %[1]s", tag)
 					}
 				}

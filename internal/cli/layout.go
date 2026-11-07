@@ -76,7 +76,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		}
 		return a.writeLayout(name, nil, data, "munsu layout new "+name+" --from "+from)
 	}}
-	add.Flags().StringVar(&from, "from", "solo", "layout to copy")
+	add.Flags().StringVar(&from, "from", layout.Solo, "layout to copy")
 	var editor bool
 	var file string
 	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR or from --file", Args: args(1, 1),
@@ -218,7 +218,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 		n := r
 		n.Harness = keepOrder(r.Harness, hs)
 		count, custom, target := strconv.Itoa(r.Count), false, name+"-"+rn+".md"
-		access := []string{"write", "read", "none"}
+		access := slices.Clone(layout.Accesses)
 		if !slices.Contains(access, r.Access) {
 			access = append(access, r.Access)
 		}

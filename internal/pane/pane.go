@@ -133,10 +133,19 @@ func (n NotInstalled) Error() string {
 
 func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
+// The pane hosts, in the order a picker offers them.
+const (
+	Herdr = "herdr"
+	Tmux  = "tmux"
+	Rex   = "rex"
+)
+
+var Hosts = []string{Herdr, Tmux, Rex}
+
 // New opens host name. h is the munsu home, which holds the tmux seat server's socket and
 // herdr's and rex's ownership records.
 func New(name string, h store.Home) (Host, error) {
-	if name != "tmux" && name != "herdr" && name != "rex" {
+	if !slices.Contains(Hosts, name) {
 		return nil, fmt.Errorf("unknown pane host %q; use tmux, herdr or rex", name)
 	}
 	bin, err := exec.LookPath(name)
@@ -148,14 +157,14 @@ func New(name string, h store.Home) (Host, error) {
 	}
 	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now}
 	switch name {
-	case "tmux":
+	case Tmux:
 		sock := h.TmuxSock()
 		// sun_path holds the path and its terminating NUL.
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
 			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
 		}
 		return &tmux{d, bin, sock}, nil
-	case "rex":
+	case Rex:
 		srv := d.env("REX_SERVER")
 		if srv == "" {
 			return nil, errors.New("pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal")
@@ -239,12 +248,12 @@ func (r record) own(server, place string) error {
 // tmux.
 func Detect() string {
 	if os.Getenv("REX_BLOCK") != "" {
-		return "rex"
+		return Rex
 	}
-	if _, err := exec.LookPath("herdr"); err == nil {
-		return "herdr"
+	if _, err := exec.LookPath(Herdr); err == nil {
+		return Herdr
 	}
-	return "tmux"
+	return Tmux
 }
 
 // callWait bounds every host call but the terminal hand-over.

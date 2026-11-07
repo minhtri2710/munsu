@@ -197,6 +197,9 @@ type Seat struct {
 	Request string `yaml:"request,omitempty"`
 }
 
+// Caps are the capabilities of the seat's recorded provider.
+func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
+
 var (
 	idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,39}$`)
 	// badID is a doubled or trailing separator, or a name git refuses in a ref.
@@ -313,14 +316,23 @@ func Answered(p string) string {
 	return filepath.Join(seat, "answered", kind, name)
 }
 
+// RequestKind is a seat request's kind: key.
+type RequestKind string
+
+const (
+	RequestSpawn  RequestKind = "spawn"
+	RequestStart  RequestKind = "start"
+	RequestManage RequestKind = "manage"
+)
+
 // ManageReq is a kind: manage request: one can_manage verb over a descendant.
 type ManageReq struct {
-	Kind    string `yaml:"kind"`
-	Verb    string `yaml:"verb"`
-	Target  string `yaml:"target"`
-	Fresh   bool   `yaml:"fresh,omitempty"`
-	Harness string `yaml:"harness,omitempty"`
-	Seat    string `yaml:"seat,omitempty"`
+	Kind    RequestKind `yaml:"kind"`
+	Verb    string      `yaml:"verb"`
+	Target  string      `yaml:"target"`
+	Fresh   bool        `yaml:"fresh,omitempty"`
+	Harness string      `yaml:"harness,omitempty"`
+	Seat    string      `yaml:"seat,omitempty"`
 	// DryRun, Discard and Children are the lead's: a seat's munsu writes them so the watcher
 	// refuses them with the step to ask up.
 	DryRun   bool   `yaml:"dry_run,omitempty"`
@@ -330,21 +342,21 @@ type ManageReq struct {
 
 // SpawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat.
 type SpawnReq struct {
-	Kind string `yaml:"kind"`
-	ID   string `yaml:"id"`
-	Role string `yaml:"role"`
-	Text string `yaml:"text,omitempty"`
+	Kind RequestKind `yaml:"kind"`
+	ID   string      `yaml:"id"`
+	Role string      `yaml:"role"`
+	Text string      `yaml:"text,omitempty"`
 }
 
 // StartReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
 // [--harness H] in a can_start seat.
 type StartReq struct {
-	Kind    string `yaml:"kind"`
-	ID      string `yaml:"id"`
-	Layout  string `yaml:"layout"`
-	Project string `yaml:"project,omitempty"`
-	Harness string `yaml:"harness,omitempty"`
-	Text    string `yaml:"text,omitempty"`
+	Kind    RequestKind `yaml:"kind"`
+	ID      string      `yaml:"id"`
+	Layout  string      `yaml:"layout"`
+	Project string      `yaml:"project,omitempty"`
+	Harness string      `yaml:"harness,omitempty"`
+	Text    string      `yaml:"text,omitempty"`
 	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
 	BriefGiven bool `yaml:"brief_given,omitempty"`
 	// DryRun is the lead's, as ManageReq's is.
@@ -439,10 +451,11 @@ func (t *Task) ident(seat string) (proc.Ident, error) {
 	return id, store.ReadYAML(t.SeatDir(seat).Ident(), 1<<20, &id)
 }
 
-// Round is one review round; Outcome is empty while it is open.
+// Round is one review round; Outcome is RoundOpen while it is open.
 type Round struct {
-	N            int
-	Sha, Outcome string
+	N       int
+	Sha     string
+	Outcome Outcome
 }
 
 // Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
@@ -463,11 +476,11 @@ func (t *Task) Rounds() ([]Round, error) {
 			continue
 		}
 		n, _ := strconv.Atoi(f[0])
-		switch {
-		case f[2] == "open" && n == len(rs)+1:
-			rs = append(rs, Round{n, f[1], ""})
-		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == "" && f[2] != "open":
-			rs[n-1].Outcome = f[2]
+		switch out := Outcome(f[2]); {
+		case out == RoundOpen && n == len(rs)+1:
+			rs = append(rs, Round{n, f[1], RoundOpen})
+		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == RoundOpen && out != RoundOpen:
+			rs[n-1].Outcome = out
 		}
 	}
 	return rs, err
@@ -476,7 +489,7 @@ func (t *Task) Rounds() ([]Round, error) {
 // CurrentRound is the open round, if there is one.
 func (t *Task) CurrentRound() (Round, bool) {
 	rs, _ := t.Rounds()
-	if len(rs) == 0 || rs[len(rs)-1].Outcome != "" {
+	if len(rs) == 0 || rs[len(rs)-1].Outcome != RoundOpen {
 		return Round{}, false
 	}
 	return rs[len(rs)-1], true

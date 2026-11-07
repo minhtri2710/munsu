@@ -125,6 +125,12 @@ func TestConfigRefusals(t *testing.T) {
 			if code != 0 || !strings.Contains(string(got), c.wrote) || !strings.Contains(r.out.String(), `"changed": true`) {
 				t.Errorf("exit %d, want %q in config.yaml:\n%s\n%s%s", code, c.wrote, got, r.out.String(), r.err.String())
 			}
+			// A project form offers each key's default as the runtime takes it: with no defaults
+			// set, host and layout are unset and the worktree is direct.
+			if out := r.out.String(); c.in != "" && slices.Contains(c.args, "--project") &&
+				(strings.Count(out, "default (unset)") != 2 || !strings.Contains(out, "default (direct)")) {
+				t.Errorf("project form defaults, want host and layout unset and worktree direct:\n%s", out)
+			}
 		})
 	}
 }

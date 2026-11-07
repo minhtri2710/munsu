@@ -50,7 +50,7 @@ func (w *watcher) mark(t *task.Task, s, line string) string {
 
 // absent marks a reader of the open round absent, which is final.
 func (w *watcher) absent(t *task.Task, s, why string) {
-	w.mark(t, s, "ABSENT "+why)
+	w.mark(t, s, string(task.VerdictAbsent)+" "+why)
 }
 
 // outcome is the outcome the verdicts of round rd decide, task.RoundOpen while they do not; a
@@ -101,7 +101,7 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	out := outcome(t, rd)
 	looks, reads := make([]func() *paneRead, len(readers)), make([]*paneRead, len(readers))
 	for i, f := range verdicts {
-		if len(f) > 1 && f[0] != "ABSENT" {
+		if len(f) > 1 && task.Verdict(f[0]) != task.VerdictAbsent {
 			looks[i] = w.glance(t, readers[i])
 		}
 	}
@@ -134,7 +134,7 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	w.locked(t, func(t *task.Task) {
 		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
 			written = w.ended(t, rd, out, reads, tip)
-		} else if rs, _ := t.Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == string(out) {
+		} else if rs, _ := t.Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == out {
 			w.tell(t, rd, out, reads, tip)
 		}
 	})
@@ -169,18 +169,18 @@ func (w *watcher) silenced(t *task.Task) {
 	}
 	council, _, _, _ := t.CouncilNotice(w.e)
 	for _, rd := range slices.Backward(rs) {
-		if rd.Outcome == string(task.RoundOpen) {
+		if rd.Outcome == task.RoundOpen {
 			continue
 		}
 		k := council
 		if !t.Layout.Council {
-			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == string(task.RoundStalled)], rd.N)
+			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == task.RoundStalled], rd.N)
 		}
 		switch {
 		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k)):
 			return
-		case string(outcome(t, rd)) == rd.Outcome:
-			w.tell(t, rd, task.Outcome(rd.Outcome), make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
+		case outcome(t, rd) == rd.Outcome:
+			w.tell(t, rd, rd.Outcome, make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
 			return
 		}
 	}
@@ -227,7 +227,7 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		msg += " " + passed + "\n"
 		pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
 		st, _, _ := w.seatDir(t, hs).ReadSeat()
-		direct := st.Provider == "direct"
+		direct := st.Caps().InPrimary
 		switch {
 		case direct:
 			// The seat keeps working on the branch after the notice, so even an unmoved branch may
@@ -368,7 +368,7 @@ func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string, r
 		if len(f) == 0 {
 			continue
 		}
-		if f[0] == "ABSENT" || len(f) < 2 {
+		if task.Verdict(f[0]) == task.VerdictAbsent || len(f) < 2 {
 			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
 			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
@@ -403,13 +403,13 @@ func capNotice(t *task.Task, head, tail string) string {
 // PASS and FAIL thresholds.
 func (w *watcher) tallyLine(t *task.Task, readers []string) string {
 	_, _, in, verdicts := t.Votes(readers)
-	n := map[string]int{}
+	n := map[task.Verdict]int{}
 	for _, f := range verdicts {
 		if len(f) > 0 {
-			n[f[0]]++
+			n[task.Verdict(f[0])]++
 		}
 	}
-	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n["PASS"], n["FAIL"], n["BLOCKED"], n["ABSENT"])
+	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n[task.VerdictPass], n[task.VerdictFail], n[task.VerdictBlocked], n[task.VerdictAbsent])
 	if in < len(readers) {
 		line += fmt.Sprintf(", no verdict by the outcome %d", len(readers)-in)
 	}

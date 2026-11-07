@@ -179,7 +179,8 @@ func TestLsDeadStep(t *testing.T) {
 		name, seat, role, rounds string
 		unknown, started         bool // started: the seat wrote an ident and its pane reads dead
 		holder                   string
-		state, step, end         string
+		state                    snapshot.SeatState
+		step, end                string
 		revives                  bool
 		last, note               string // last: the seat's saved capture; note: ls <id>/<seat>'s capture note
 	}{
@@ -476,7 +477,9 @@ func TestLsStopped(t *testing.T) {
 		dynamic                   map[string]int
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
-	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
+	because := func(name string, reason task.StopReason) rec {
+		return rec{name: name, lay: "scout", rounds: passed, reason: string(reason)}
+	}
 	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
 	soldier := snapshot.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40)}
 	for _, tc := range []struct {
@@ -490,7 +493,7 @@ func TestLsStopped(t *testing.T) {
 		older      []int64
 		at         time.Time
 		why        string
-		outcome    string
+		outcome    task.Outcome
 		seats      []snapshot.Seat
 		screen     []string
 		transcript []string

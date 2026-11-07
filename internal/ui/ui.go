@@ -99,6 +99,9 @@ func Good(s string) string { return lipgloss.NewStyle().Foreground(T().OK).Rende
 func Warn(s string) string { return lipgloss.NewStyle().Foreground(T().Warn).Render(s) }
 func Bad(s string) string  { return lipgloss.NewStyle().Foreground(T().Fail).Render(s) }
 
+// Paint is s in state k's color.
+func Paint(k Kind, s string) string { return lipgloss.NewStyle().Foreground(k.Color()).Render(s) }
+
 // Badge is a filled pill " <glyph> WORD ".
 func Badge(k Kind, word string) string {
 	return lipgloss.NewStyle().Bold(true).Foreground(T().OnBadge).Background(k.Color()).Render(" " + k.Glyph() + " " + word + " ")

@@ -155,10 +155,28 @@ func TestRunLookGit(t *testing.T) {
 	}
 }
 
+// TestCoreNames pins the core names and each provider's capabilities, which task, watch and cli
+// read in place of the names.
 func TestCoreNames(t *testing.T) {
-	for name, ok := range map[string]bool{"direct": true, "git-worktree": true, "clone": true, "plugprov": false} {
-		if _, got := Core(name, Git{}); got != ok {
-			t.Errorf("Core(%q) = %v, want %v", name, got, ok)
+	for _, tc := range []struct {
+		name string
+		core bool
+		caps Caps
+	}{
+		{"direct", true, Caps{InPrimary: true}},
+		{"git-worktree", true, Caps{Branches: true, AtSeat: true}},
+		{"clone", true, Caps{Fetch: true, AtSeat: true}},
+		{"plugprov", false, Caps{}},
+		{"", false, Caps{}},
+	} {
+		if _, got := Core(tc.name, Git{}); got != tc.core {
+			t.Errorf("Core(%q) = %v, want %v", tc.name, got, tc.core)
+		}
+		if got := CapsOf(tc.name); got != tc.caps {
+			t.Errorf("CapsOf(%q) = %+v, want %+v", tc.name, got, tc.caps)
+		}
+		if got := slices.Contains(Names, tc.name); got != tc.core {
+			t.Errorf("Names holds %q: %v, want %v", tc.name, got, tc.core)
 		}
 	}
 }

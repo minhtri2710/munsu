@@ -71,7 +71,7 @@ func TestStopCorruptParent(t *testing.T) {
 	} {
 		name := tc.parent
 		if tc.kids {
-			name += " with live children" + strings.TrimSuffix(", --children "+tc.o.Children, ", --children ")
+			name += " with live children" + strings.TrimSuffix(", --children "+string(tc.o.Children), ", --children ")
 		}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

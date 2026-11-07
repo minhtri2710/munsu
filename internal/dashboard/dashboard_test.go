@@ -633,7 +633,7 @@ func TestSpinner(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		busy  bool
-		state string
+		state snapshot.SeatState
 		spin  bool
 	}{{true, "alive", true}, {true, "dead", false}, {false, "alive", false}} {
 		snap := fixture()

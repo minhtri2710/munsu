@@ -69,7 +69,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 			next = max(next, i)
 		}
 	}
-	depth, maxDepth := t.Dynamic[by]+1, cmp.Or(lim.MaxDepth, 1)
+	depth, maxDepth := t.Dynamic[by]+1, t.Layout.MaxDepth()
 	_, full := t.full()
 	switch {
 	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != "read" && !r.HandIn }):
@@ -328,10 +328,11 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 		return err
 	}
 	s.Provider = prov
+	inPrimary := s.Caps().InPrimary
 	if r.Access == "write" && s.Tree.Path != "" {
 		// A direct tree is the primary, whatever seat.yaml says; any other is proven first.
 		var path string
-		if prov == "direct" {
+		if inPrimary {
 			path, err = t.primary(e)
 		} else {
 			var tree worktree.Tree
@@ -345,7 +346,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 			return err
 		}
 		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
-			if prov == "direct" {
+			if inPrimary {
 				err = t.gone(e, err)
 			}
 			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
@@ -374,7 +375,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
 	} else {
 		// A direct writer works on the task's base branch in the primary.
-		if s.Branch = spec.Branch; prov == "direct" {
+		if s.Branch = spec.Branch; inPrimary {
 			s.Branch = t.BaseBranch
 		}
 		// A worker's branch forks from the hand-in seat's, which spawns first. A
@@ -391,7 +392,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 	if s.Tree, err = p.Acquire(ctx, spec); err != nil {
 		return err
 	}
-	if prov != "direct" {
+	if !inPrimary {
 		if _, err := store.Inside(s.Tree.Path, t.treesDir(e)); err != nil {
 			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
 		}

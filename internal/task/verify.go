@@ -74,14 +74,14 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err != nil {
 		return nil, err
 	}
-	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Layouts())
+	l, err := layout.Load(cmp.Or(layoutName, e.Config.Layout(project)), e.Home.Layouts())
 	if err != nil && !errors.Is(err, layout.ErrNoLayout) {
 		return nil, fmt.Errorf("%w; %s", err, fixCheck)
 	}
 	if err != nil {
 		return nil, err
 	}
-	l.Apply(e.Config, project)
+	l = l.Apply(e.Config, project)
 	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return runs(e, r, h) }) {
 		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
 	}
@@ -144,7 +144,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		err = t.write(verifyBrief, ly, prompts)
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
-		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s open\n", t.BaseSha), 0o600)
+		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s %s\n", t.BaseSha, RoundOpen), 0o600)
 	}
 	var passes []Pass
 	for _, s := range seats {
@@ -519,13 +519,13 @@ func runs(e Env, r layout.Role, h string) bool {
 func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
-		l, err := layout.Load(ownLayout(e, p), e.Home.Layouts())
+		l, err := layout.Load(e.Config.Layout(p), e.Home.Layouts())
 		if errors.Is(err, layout.ErrNoLayout) {
 			return nil, fmt.Errorf("project %s: %w", p, err)
 		} else if err != nil {
 			return nil, fmt.Errorf("project %s: %w; %s", p, err, fixCheck)
 		}
-		l.Apply(e.Config, p)
+		l = l.Apply(e.Config, p)
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]

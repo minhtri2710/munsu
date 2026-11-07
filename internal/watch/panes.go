@@ -250,7 +250,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case harness.Failed(data, st.Gen):
 		w.toLead(t, t.NoticeKey("failed", s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
-	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= silentAfter(t):
+	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 	return false
@@ -272,10 +272,6 @@ func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	}
 	w.absent(t, s, why)
 	return true
-}
-
-func silentAfter(t *task.Task) time.Duration {
-	return cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 }
 
 // exited handles a seat whose process is gone, as r read it. A pane the host kept, as tmux
@@ -451,7 +447,7 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 	if t.Layout.Council {
 		rerun = "end this council with munsu stop " + t.ID + " and start it again with " + t.CouncilRerun()
 	}
-	if st.Provider != "clone" {
+	if !st.Caps().Fetch {
 		return fmt.Sprintf("To pass the trust gate, %s, then %s.", trust, rerun)
 	}
 	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s --file PATH, PATH holding the whole new layout, or with --editor, %s", s, primary, st.Role, t.Layout.Name, trust)
@@ -685,7 +681,7 @@ func (w *watcher) doorbell(b box) {
 	case busy, typed:
 		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if the
 		// rest came after the last ring; the spell is next read when the re-ring is due, 90s after a ring.
-		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= silentAfter(t) {
+		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
 			why := "it stayed busy"
 			if rs == typed {
 				why = "someone is typing in its pane"

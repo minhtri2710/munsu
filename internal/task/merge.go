@@ -57,7 +57,7 @@ func (p *stopping) merged(e Env) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
 		s := p.ss[name]
-		if s.Branch == "" || s.Provider == "direct" {
+		if s.Branch == "" || s.Caps().InPrimary {
 			continue
 		}
 		tree, err := p.owned(e, name)
@@ -119,7 +119,7 @@ func (p *stopping) merged(e Env) error {
 	var passed []Round
 	shas := []string{}
 	for _, r := range rs {
-		if Outcome(r.Outcome) == RoundPass {
+		if r.Outcome == RoundPass {
 			passed, shas = append(passed, r), append(shas, r.Sha)
 		}
 	}
@@ -269,7 +269,7 @@ func (p *stopping) merged(e Env) error {
 		if hsb := t.Branch(hs); hsb != t.BaseBranch {
 			rule = fmt.Sprintf("%s %s commits that neither %s, the hand-in seat's branch, nor %s holds", strings.Join(open, ", "), plural(open, "has", "have"), hsb, t.BaseBranch)
 		}
-		if role, _, _ := t.role(o.Seat); cmp.Or(p.ss[o.Seat].Provider, t.defaultProvider(e, role)) == "git-worktree" {
+		if role, _, _ := t.role(o.Seat); worktree.CapsOf(cmp.Or(p.ss[o.Seat].Provider, t.defaultProvider(e, role))).Branches {
 			var merges []string
 			for _, b := range open {
 				_, lead := t.HandinMerge(b)

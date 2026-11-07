@@ -4340,7 +4340,7 @@ func TestRetiredQueue(t *testing.T) {
 			req := f.path("boss", "seats", "captain-2", "answered", "req", tc.name)
 			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
 			retire := func() {
-				if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2", Children: tc.children}); err != nil {
+				if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2", Children: task.Children(tc.children)}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 //go:embed builtin
@@ -50,13 +52,18 @@ type Role struct {
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
 }
 
+// Key is r's model or effort (key) and the config.yaml key Apply took it from.
+func (r Role) Key(key string) (val, from string) {
+	if key == "effort" {
+		return r.Effort, r.EffortFrom
+	}
+	return r.Model, r.ModelFrom
+}
+
 // KeyMissing is the refusal for r's model or effort (key) on harness h, which has no key for
 // it, naming where the value is set: the config.yaml key Apply took it from, else the layout.
 func (r Role) KeyMissing(layout, role, h, key string) string {
-	val, from := r.Model, r.ModelFrom
-	if key == "effort" {
-		val, from = r.Effort, r.EffortFrom
-	}
+	val, from := r.Key(key)
 	if from == "" {
 		return fmt.Sprintf("role %s: harness %s has no %s key, and layout %s sets %s %q; drop %s there or pick a harness that has one", role, h, key, layout, key, val, key)
 	}
@@ -77,6 +84,33 @@ type Children struct {
 	Layouts, Projects []string `yaml:",omitempty"`
 	Max, Depth        int      `yaml:",omitempty"`
 }
+
+// The defaults of the keys a layout leaves out. Parse fills the watch keys; the others stay
+// zero, which marks them unset, and are read through MaxDepth, ChildMax and ChildDepth.
+const (
+	DefaultSilentAfter   = 20 * time.Minute
+	DefaultReviewTimeout = 45 * time.Minute
+	DefaultMaxDepth      = 1
+	DefaultChildMax      = 4
+	DefaultChildDepth    = 1
+)
+
+// MaxDepth is limits.max_depth, how deep spawned seats may spawn.
+func (l *Layout) MaxDepth() int { return cmp.Or(l.Limits.MaxDepth, DefaultMaxDepth) }
+
+// ChildMax is children.max, how many live descendants a standing task may have.
+func (l *Layout) ChildMax() int { return cmp.Or(cmp.Or(l.Children, &Children{}).Max, DefaultChildMax) }
+
+// ChildDepth is children.depth, how deep a standing task's children may start their own.
+func (l *Layout) ChildDepth() int {
+	return cmp.Or(cmp.Or(l.Children, &Children{}).Depth, DefaultChildDepth)
+}
+
+// Accesses are a role's access values.
+var Accesses = []string{"write", "read", "none"}
+
+// Solo is the built-in layout init sets and layout new copies when none is named.
+const Solo = "solo"
 
 const lead = "lead"
 
@@ -100,9 +134,8 @@ func Parse(data []byte) (*Layout, error) {
 	if err := store.DecodeYAML(data, l); err != nil {
 		return nil, store.PlaceKeys(err, places)
 	}
-	if l.Watch.ReviewTimeout == 0 {
-		l.Watch.ReviewTimeout = 45 * time.Minute
-	}
+	l.Watch.SilentAfter = cmp.Or(l.Watch.SilentAfter, DefaultSilentAfter)
+	l.Watch.ReviewTimeout = cmp.Or(l.Watch.ReviewTimeout, DefaultReviewTimeout)
 	return l, nil
 }
 
@@ -193,7 +226,7 @@ func (l *Layout) Validate(f Facts) error {
 			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
 				bad("role %s: a read role takes no reports_to or can_spawn", name)
 			}
-			if r.Worktree != "" && r.Worktree != "clone" && r.Worktree != "git-worktree" {
+			if r.Worktree != "" && r.Worktree != worktree.Clone && r.Worktree != worktree.GitWorktree {
 				bad("role %s: a read role uses only clone or git-worktree, not %s", name, r.Worktree)
 			}
 		case "none":
@@ -353,14 +386,16 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
 }
 
-// Apply fills each role's harness, model and effort that the layout leaves out from the
-// project's roles in c, then the defaults' roles.
-func (l *Layout) Apply(c *config.Config, project string) {
-	for name, r := range l.Roles {
+// Apply returns a copy of l with each role's harness, model and effort that the layout leaves
+// out filled from the project's roles in c, then the defaults' roles.
+func (l *Layout) Apply(c *config.Config, project string) *Layout {
+	applied := *l
+	applied.Roles = maps.Clone(l.Roles)
+	for name, r := range applied.Roles {
 		for _, o := range []struct {
 			role config.Role
 			key  string
-		}{{c.Projects[project].Roles[name], "projects." + project + ".roles." + name}, {c.Defaults.Roles[name], "defaults.roles." + name}} {
+		}{{c.Projects[project].Roles[name], config.ProjectRoles(project) + "." + name}, {c.Defaults.Roles[name], config.DefaultRoles + "." + name}} {
 			if len(r.Harness) == 0 && len(o.role.Harness) > 0 {
 				r.Harness, r.HarnessFrom = slices.Clone(o.role.Harness), o.key
 			}
@@ -371,8 +406,9 @@ func (l *Layout) Apply(c *config.Config, project string) {
 				r.Effort, r.EffortFrom = o.role.Effort, o.key
 			}
 		}
-		l.Roles[name] = r
+		applied.Roles[name] = r
 	}
+	return &applied
 }
 
 // Slots counts the layout's own seats against max_seats: every role's count.

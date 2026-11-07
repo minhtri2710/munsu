@@ -129,7 +129,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			o.BriefGiven = file != "" || c.Flags().Changed("message")
 			if a.e.Seat != "" {
-				return a.request(task.StartReq{Kind: "start", ID: o.ID, Layout: o.Layout, Project: o.Project, Harness: o.Harness, Text: o.Brief, BriefGiven: o.BriefGiven, DryRun: o.DryRun})
+				return a.request(task.StartReq{Kind: task.RequestStart, ID: o.ID, Layout: o.Layout, Project: o.Project, Harness: o.Harness, Text: o.Brief, BriefGiven: o.BriefGiven, DryRun: o.DryRun})
 			}
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
@@ -278,9 +278,9 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 		return "", false
 	}
 	switch held.Outcome {
-	case string(task.RoundPass):
+	case task.RoundPass:
 		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
-	case string(task.RoundStalled):
+	case task.RoundStalled:
 		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
 	}
 	return "", false
@@ -383,7 +383,7 @@ func (a *app) spawnCmd() *cobra.Command {
 	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
 		RunE: func(c *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
-				return a.request(task.SpawnReq{Kind: "spawn", ID: as[0], Role: as[1], Text: msg})
+				return a.request(task.SpawnReq{Kind: task.RequestSpawn, ID: as[0], Role: as[1], Text: msg})
 			}
 			if err := a.ready(); err != nil {
 				return err
@@ -632,7 +632,7 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: "manage", Verb: "review", Target: as[0]})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "review", Target: as[0]})
 			}
 			if err := a.ready(); err != nil {
 				return err
@@ -670,7 +670,7 @@ func (a *app) restartCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: "manage", Verb: "restart", Target: as[0], Fresh: fresh, Harness: harn})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "restart", Target: as[0], Fresh: fresh, Harness: harn})
 			}
 			id, seat, err := task.Resolve(a.e, as[0])
 			if err != nil {
@@ -699,7 +699,7 @@ func (a *app) stopCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: "manage", Verb: "stop", Target: as[0], Seat: o.Seat, DryRun: o.DryRun, Discard: o.Discard, Children: o.Children})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "stop", Target: as[0], Seat: o.Seat, DryRun: o.DryRun, Discard: o.Discard, Children: string(o.Children)})
 			}
 			r, err := task.Stop(c.Context(), a.e, as[0], o)
 			if a.tty || err != nil {
@@ -780,7 +780,7 @@ func (a *app) stopCmd() *cobra.Command {
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work and writers' uncommitted changes")
-	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
+	c.Flags().StringVar((*string)(&o.Children), "children", "", "with live children: stop them too, or reparent them to the root task's lead")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run the checks before the kills and print what would be stopped and deleted, stopping and deleting nothing; the cwd check runs only on the real stop, and a --seat dry run in a clone task fetches the hand-in branch into the primary")
 	return c
 }
@@ -835,7 +835,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := a.e.DeadStep(t, seat)
 				ls := "munsu ls " + tag
-				if lines, _ := snapshot.Screen(sd, tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
+				if lines, _ := snapshot.Screen(sd, tag, snapshot.SeatDead, nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
@@ -944,8 +944,8 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 			opts = append(opts, huh.NewOption(fmt.Sprintf("%s  (%s, %s)", t.ID, t.Layout, t.Project), t.ID))
 		}
 		for _, sv := range t.Seats {
-			if seats && sv.State != "retired" {
-				notes := []string{sv.State, a.label(sv.Role)}
+			if seats && sv.State != snapshot.SeatRetired {
+				notes := []string{string(sv.State), a.label(sv.Role)}
 				if sv.Hold {
 					notes = append(notes, "on hold")
 				}
