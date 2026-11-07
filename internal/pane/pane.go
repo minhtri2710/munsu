@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -103,7 +104,7 @@ type TerminalAttacher interface{ AttachHandsOverTerminal() }
 const Doorbell = ": munsu message waiting, run munsu inbox"
 
 var (
-	ErrMismatch = errors.New("process identity does not match the recorded seat; not signalled")
+	ErrMismatch = error(&refusal.Refusal{Why: "process identity does not match the recorded seat", Step: "not signalled"})
 	ErrNoPane   = errors.New("not running in a pane of this host")
 	ErrGone     = errors.New("pane not found")
 	errBadTag   = errors.New("empty or malformed pane tag")
@@ -125,13 +126,9 @@ type deps struct {
 var ErrNotInstalled = errors.New("pane host not installed")
 
 // NotInstalled is the error for pane host name whose binary is not on PATH.
-type NotInstalled string
-
-func (n NotInstalled) Error() string {
-	return "pane host " + string(n) + " is not installed; install it"
+func NotInstalled(name string) error {
+	return &refusal.Refusal{Why: "pane host " + name + " is not installed", Step: "install it", Cause: ErrNotInstalled}
 }
-
-func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
 // The pane hosts, in the order a picker offers them.
 const (
@@ -146,7 +143,7 @@ var Hosts = []string{Herdr, Tmux, Rex}
 // herdr's and rex's ownership records.
 func New(name string, h store.Home) (Host, error) {
 	if !slices.Contains(Hosts, name) {
-		return nil, fmt.Errorf("unknown pane host %q; use tmux, herdr or rex", name)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("unknown pane host %q", name), Step: "use tmux, herdr or rex"}
 	}
 	bin, err := exec.LookPath(name)
 	if errors.Is(err, exec.ErrNotFound) {
@@ -161,13 +158,13 @@ func New(name string, h store.Home) (Host, error) {
 		sock := h.TmuxSock()
 		// sun_path holds the path and its terminating NUL.
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
-			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
+			return nil, &refusal.Refusal{Why: "home path too long for a tmux socket", Step: "use a shorter home"}
 		}
 		return &tmux{d, bin, sock}, nil
 	case Rex:
 		srv := d.env("REX_SERVER")
 		if srv == "" {
-			return nil, errors.New("pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal")
+			return nil, &refusal.Refusal{Why: "pane host rex needs REX_SERVER, the Rex server its seats run on", Step: "run munsu from a Rex terminal"}
 		}
 		return &rex{d, rexRecord(h.RexRecord()), srv}, nil
 	}
@@ -216,7 +213,7 @@ func (r record) read() (ownership, error) {
 		seen[w.Server] = true
 	}
 	if err != nil {
-		return o, fmt.Errorf("%s does not say which %s is munsu's: %v; once no munsu seat runs, remove it", r.path, r.place, err)
+		return o, &refusal.Refusal{Why: fmt.Sprintf("%s does not say which %s is munsu's: %v", r.path, r.place, err), Step: "once no munsu seat runs, remove it"}
 	}
 	return o, nil
 }
@@ -309,7 +306,7 @@ func killable(panePID int, id proc.Ident, probe func(int) (proc.Ident, error)) e
 	case proc.Alive:
 		return nil
 	case proc.Unknown:
-		return errors.New("cannot read the seat process; not signalled")
+		return &refusal.Refusal{Why: "cannot read the seat process", Step: "not signalled"}
 	}
 	return ErrMismatch
 }

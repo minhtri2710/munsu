@@ -4,7 +4,6 @@ package watch
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -32,7 +31,7 @@ import (
 
 const (
 	filePoll = time.Second
-	panePoll = 30 * time.Second
+	panePoll = beat.Interval
 	// logCap is the size at which watch.log moves to watch.log.1, replacing the one before.
 	logCap = 1 << 20
 	// workers is how many jobs run off the pass at once. Each may wait up to a hook's 60s or on
@@ -221,9 +220,15 @@ const (
 // calls of its other jobs and of recover's stops; a consumed request's act runs its own to their
 // end or their hook's timeout. It takes plugin.Signals itself, each ending ctx. Every return
 // after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
-// removed.
+// removed. The watcher a service runs, named in e's env, logs to watch.log, as does a crash.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
-	return serve(ctx, e, realSys(), once)
+	s := realSys()
+	if v, _ := store.LookupEnv(e.Environ, beat.ServiceEnv); v != "" {
+		if err := logTo(e.Home, s.log); err != nil {
+			return Held, err
+		}
+	}
+	return serve(ctx, e, s, once)
 }
 
 func serve(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
@@ -256,8 +261,11 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		}
 		if !waited {
 			waited = true
-			b, _ := store.ReadNoFollow(h.WatchPID(), 64)
-			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", cmp.Or(strings.TrimSpace(string(b)), "unknown"), h.WatchLock())
+			pid := "unknown"
+			if n, ok := beat.Holder(h); ok {
+				pid = strconv.Itoa(n)
+			}
+			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", pid, h.WatchLock())
 		}
 	}
 	id, err := s.probe(os.Getpid())
@@ -278,7 +286,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,
 	// read a starting watcher as starting.
 	b := beat.Beat{Ident: id, Time: s.now()}
-	b.Service, _ = store.LookupEnv(e.Environ, "MUNSU_SERVICE")
+	b.Service, _ = store.LookupEnv(e.Environ, beat.ServiceEnv)
 	exe, err := os.Executable()
 	if err == nil {
 		b.Exe, err = beat.ExeOf(exe)
@@ -397,8 +405,8 @@ func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.WatchLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
-// LogTo points l, and a crash, at watch.log, where the watcher a service runs logs.
-func LogTo(h store.Home, l *log.Logger) error {
+// logTo points l, and a crash, at watch.log, where the watcher a service runs logs.
+func logTo(h store.Home, l *log.Logger) error {
 	out, err := openLog(h)
 	if err != nil {
 		return err

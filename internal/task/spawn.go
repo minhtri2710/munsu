@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -45,7 +46,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	}
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if errors.As(err, new(*store.NoTask)) {
-		return "", &refusal{"no task " + id, fmt.Sprintf("start it first with munsu start %s -m TEXT, then spawn into it", id)}
+		return "", &refusal.Refusal{Why: "no task " + id, Step: fmt.Sprintf("start it first with munsu start %s -m TEXT, then spawn into it", id)}
 	}
 	if err != nil {
 		return "", err
@@ -76,15 +77,15 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != "read" && !r.HandIn }):
 		return "", fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
 	case !ok:
-		return "", fmt.Errorf("layout %s has no role %s; spawn one of its roles", t.Layout.Name, role)
+		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s has no role %s", t.Layout.Name, role), Step: "spawn one of its roles"}
 	case r.Access == "read" || r.HandIn:
-		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
+		return "", &refusal.Refusal{Why: fmt.Sprintf("role %s is a read or hand-in role, which is never spawned", role), Step: "spawn a worker role"}
 	case lim.MaxSeats == 0:
-		return "", &refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), "set limits.max_seats with " + t.layoutEdit()}
+		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), Step: "set limits.max_seats with " + t.layoutEdit()}
 	case full != nil:
 		return "", full
 	case depth > maxDepth:
-		return "", &refusal{fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", id, role)}
+		return "", &refusal.Refusal{Why: fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), Step: fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", id, role)}
 	}
 	again := "munsu spawn " + id + " " + role
 	switch {
@@ -174,11 +175,11 @@ func (t *Task) full() (string, error) {
 	why := fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats)
 	switch {
 	case live != "":
-		return live, &refusal{why, fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
+		return live, &refusal.Refusal{Why: why, Step: fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
 	case len(unread) > 0:
-		return "", &refusal{why, fmt.Sprintf("munsu counts %s of task %s as live, since it cannot read their seat.yaml; raise limits.max_seats with %s", strings.Join(unread, ", "), t.ID, t.layoutEdit())}
+		return "", &refusal.Refusal{Why: why, Step: fmt.Sprintf("munsu counts %s of task %s as live, since it cannot read their seat.yaml; raise limits.max_seats with %s", strings.Join(unread, ", "), t.ID, t.layoutEdit())}
 	}
-	return "", &refusal{why, fmt.Sprintf("only a spawned seat can be retired, and task %s has none live; raise limits.max_seats with %s", t.ID, t.layoutEdit())}
+	return "", &refusal.Refusal{Why: why, Step: fmt.Sprintf("only a spawned seat can be retired, and task %s has none live; raise limits.max_seats with %s", t.ID, t.layoutEdit())}
 }
 
 // layoutEdit is how a limit of t's layout changes: a whole new layout, since the form edits
@@ -208,14 +209,14 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	id, err := t.ident(name)
 	ran := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("seat %s/%s: %w; not respawned", t.ID, name, err)
+		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, "not respawned")
 	}
 	if ran {
 		switch host.Alive(t.tag(name), id) {
 		case proc.Alive:
 			return nil
 		case proc.Unknown:
-			return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
+			return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: state unknown", t.ID, name), Step: "not respawned"}
 		}
 		// A resumed seat's pane may still be open, its pid running another program.
 		if resume {
@@ -227,7 +228,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	s.Role = roleName
 	if s.Harness == "" {
 		if len(r.Harness) == 0 {
-			return fmt.Errorf("seat %s/%s: role %s has no harness in tasks/%s/layout.yaml; not respawned: set one there, or munsu stop %s", t.ID, name, roleName, t.ID, t.ID)
+			return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: role %s has no harness in tasks/%s/layout.yaml", t.ID, name, roleName, t.ID), Step: "not respawned: set one there, or munsu stop " + t.ID}
 		}
 		n, _ := taskdir.ParseName(name)
 		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
@@ -350,7 +351,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			if inPrimary {
 				err = t.gone(e, err)
 			}
-			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
+			return refusal.Lead(fmt.Sprintf("seat %s/%s tree failed adoption: ", t.ID, name), err, "")
 		}
 		gitDir, err := t.gitDir(e, name, s.Tree)
 		if err != nil {
@@ -383,7 +384,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		// harness verify task has writers and no hand-in seat.
 		if hs := t.HandinSeat(); !r.HandIn && hs != "" {
 			if spec.Base, err = t.Tip(ctx, e, hs); err != nil {
-				return fmt.Errorf("seat %s/%s forks from the hand-in seat's branch: %w", t.ID, name, err)
+				return refusal.Lead(fmt.Sprintf("seat %s/%s forks from the hand-in seat's branch: ", t.ID, name), err, "")
 			}
 		}
 	}
@@ -395,7 +396,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	}
 	if !inPrimary {
 		if _, err := store.Inside(s.Tree.Path, t.trees); err != nil {
-			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
+			return refusal.Lead(fmt.Sprintf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: ", t.ID, name, prov), err, fmt.Sprintf("nothing recorded; remove that tree by hand, and have %s place it at %s", prov, dest))
 		}
 	}
 	return store.WriteYAML(t.SeatDir(name).SeatYAML(), s)
@@ -428,7 +429,7 @@ func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 // resumeErr names the seat in a resume refusal and gives the fresh restart.
 func (t *Task) resumeErr(name string, err error) error {
 	if errors.Is(err, harness.ErrNoSession) {
-		return fmt.Errorf("seat %s/%s: %w; start it fresh with munsu restart %s/%s --fresh", t.ID, name, err, t.ID, name)
+		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, fmt.Sprintf("start it fresh with munsu restart %s/%s --fresh", t.ID, name))
 	}
 	return err
 }
@@ -626,7 +627,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			if err != nil {
 				look = "munsu attach " + t.tag(name)
 			}
-			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with %s", t.ID, name, e.Sys.identWait, look)
+			return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s wrote no ident within %s", t.ID, name, e.Sys.identWait), Step: "look with " + look}
 		}
 	}
 }
@@ -657,7 +658,7 @@ func ExecSeat(e Env, id, name string) error {
 	}
 	bin, err := store.LookPath(argv[0], env["PATH"])
 	if err != nil {
-		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)
+		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH", t.ID, name, argv[0]), Step: fmt.Sprintf("install it, then run munsu restart %s/%s", t.ID, name)}
 	}
 	me, err := e.Sys.probe(os.Getpid())
 	if err != nil {
@@ -693,7 +694,7 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 		id, ok, perr := t.proof(e, host, name)
 		group, gerr := e.group(id, ok)
 		if gerr = cmp.Or(perr, gerr); gerr != nil {
-			err = fmt.Errorf("seat %s: %w", t.tag(name), gerr)
+			err = refusal.Lead("seat "+t.tag(name)+": ", gerr, "")
 			break
 		}
 		if err = t.closePane(e, host, name, id); err != nil {
@@ -756,7 +757,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) erro
 		e.warn(fmt.Sprintf("seat %s: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s", t.tag(name), cmd))
 		return nil
 	case proc.Unknown:
-		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
+		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
 	}
 	if s, err := host.Read(t.tag(name), id, 200); err == nil {
 		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
@@ -835,7 +836,7 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 			}
 			if err != nil {
 				n = i
-				return false, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
+				return false, refusal.Lead("seat "+t.tag(g.name)+": ", err, "")
 			}
 			g.held, g.left = false, nil
 			for _, m := range g.group {
@@ -858,7 +859,7 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	var first error
 	for _, g := range gs[:n] {
 		if kerr := g.end(e); kerr != nil {
-			unended, first = append(unended, g.name), cmp.Or(first, fmt.Errorf("seat %s: %w", t.tag(g.name), kerr))
+			unended, first = append(unended, g.name), cmp.Or[error](first, refusal.Lead("seat "+t.tag(g.name)+": ", kerr, ""))
 		}
 	}
 	if err != nil && !errors.Is(err, errNotWithin) {

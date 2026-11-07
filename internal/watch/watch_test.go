@@ -32,6 +32,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -58,6 +59,7 @@ type fakeHost struct {
 	start    time.Time
 	fail     string   // a tag prefix whose spawns fail
 	killFail string   // a tag whose kill fails
+	killMsg  string   // that kill's error, when set
 	readFail string   // a tag whose screen read fails
 	held     string   // a tag whose Ring the host holds, as tmux does while someone types in it
 	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
@@ -190,7 +192,7 @@ func (h *fakeHost) Kill(tag string, id proc.Ident) error {
 	defer h.mu.Unlock()
 	h.once(h.onKill, tag)
 	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
-		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
+		return errors.New(cmp.Or(h.killMsg, "pane server \x1b[31mdown\x1b[0m\r"))
 	}
 	h.killed = append(h.killed, tag)
 	h.state[tag] = proc.Dead
@@ -1721,6 +1723,9 @@ func TestRequestRefusals(t *testing.T) {
 			}
 		}, ""},
 		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the stop of gk/soldier-1 failed and every tree is kept: pane server down", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"stop of a grandchild whose pane host's error holds a \"; \"", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the stop of gk/soldier-1 failed and every tree is kept: a; b", false, func(f *fixture) {
+			f.host.killFail, f.host.killMsg = "gk/soldier-1", "a; b"
+		}, ""},
 		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
 		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat", false, nil, ""},
@@ -1808,6 +1813,10 @@ func TestRequestRefusals(t *testing.T) {
 				}
 				if !strings.HasSuffix(c.Result, ask) {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
+				}
+				// The seat reads no step but the ask, so its reason holds a "; " only where the why does.
+				if strings.Contains(strings.TrimSuffix(c.Result, ask), "; ") != strings.Contains(tc.why, "; ") {
+					t.Fatalf("a refusal's reason carries a lead's step: %q", c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused: ") || slices.ContainsFunc(strings.Split(tc.why, "*"), func(w string) bool { return !strings.Contains(c.Result, w) }) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
@@ -2298,12 +2307,11 @@ func TestRestartRequest(t *testing.T) {
 	}
 }
 
-// TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
-// nothing. boss/captain-1 manages its grandchild gk.
+// TestManageVerb: manage runs a verb Validate passed, here a stop. boss/captain-1 manages its
+// grandchild gk.
 func TestManageVerb(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ verb, err string }{
-		{"grow", "verb grow is not"},
 		{"stop", ""},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
@@ -2312,7 +2320,7 @@ func TestManageVerb(t *testing.T) {
 			f.child()
 			boss, _ := task.Load(f.e, "boss")
 			f.w.mu.Lock()
-			_, err := f.w.manage(context.Background(), boss, "captain-1", "", "gk", "", task.ManageReq{Verb: tc.verb})
+			_, err := f.w.manage(context.Background(), boss, "captain-1", "", task.ManageReq{Verb: layout.Verb(tc.verb), Target: "gk"})
 			f.w.mu.Unlock()
 			_, gone := os.Stat(f.path("gk"))
 			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) || (gone == nil) != (tc.err != "") {
@@ -2972,7 +2980,7 @@ func TestChildOutcome(t *testing.T) {
 		name, v1, v2, kind string
 		reparent           bool
 		seat, root         []string
-		captain            []string
+		captain            []layout.Verb
 		child              string
 		noStart            bool // captain loses can_start
 	}{
@@ -2986,15 +2994,15 @@ func TestChildOutcome(t *testing.T) {
 		{"a child's STALLED", "BLOCKED", "PASS", "stalled", false,
 			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, nil, "", false},
 		{"a child's STALLED, its seat without can_manage review", "BLOCKED", "PASS", "stalled", false,
-			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, "", false},
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []layout.Verb{"restart", "stop"}, "", false},
 		{"a council child's STALLED", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, nil, "poll", false},
 		{"a council child's STALLED, started with --harness", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout pollh --project p --harness fake --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, nil, "pollh", false},
 		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, []layout.Verb{"review", "restart"}, "poll", false},
 		{"a council child's STALLED, its seat without can_start", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart", "stop"}, "poll", true},
+			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []layout.Verb{"review", "restart", "stop"}, "poll", true},
 		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
 			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil, nil, "", false},
 	} {
@@ -5700,6 +5708,16 @@ func TestNoticeHook(t *testing.T) {
 			restart()
 			if err := f.e.Plugins.Enable("pager", ""); err != nil || exists(f.dir("t1").Hook(f.key("exit", "t1", "soldier-1", 3))) {
 				t.Fatalf("marker kept: %v", err)
+			}
+		}, 13},
+		{"a temp file a cut marker write left is removed, unlogged", func() {
+			tmp := f.dir("t1").Hook(store.TempPrefix + "cut")
+			if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			restart()
+			if exists(tmp) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, store.TempPrefix+"cut") }) {
+				t.Fatalf("temp marker kept or logged: %q", f.logs)
 			}
 		}, 13},
 	} {

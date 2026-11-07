@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -49,9 +50,9 @@ type StartOpts struct {
 // repo is no project's.
 func noProject(e Env, name string) error {
 	if name == "" {
-		return &refusal{fmt.Sprintf("cwd %s is not inside any project", e.Cwd), "run munsu init there or pass --project"}
+		return &refusal.Refusal{Why: fmt.Sprintf("cwd %s is not inside any project", e.Cwd), Step: "run munsu init there or pass --project"}
 	}
-	return &refusal{fmt.Sprintf("no project %q in config.yaml", name), "pass --project with a project munsu init recorded"}
+	return &refusal.Refusal{Why: fmt.Sprintf("no project %q in config.yaml", name), Step: "pass --project with a project munsu init recorded"}
 }
 
 // taskExists refuses an id that names a task already, in any project. A task still being
@@ -61,7 +62,7 @@ func taskExists(e Env, id string) error {
 	if t, err := Load(e, id); err == nil && t.Project != "" {
 		in = " in project " + t.Project
 	}
-	return fmt.Errorf("task %s exists%s (task ids are global); resume it with munsu start %s, or pick another id", id, in, id)
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s exists%s (task ids are global)", id, in), Step: fmt.Sprintf("resume it with munsu start %s, or pick another id", id)}
 }
 
 // retire stops council k, whose notice was read, or on a dry run says what that stop would do.
@@ -94,10 +95,10 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	}
 	l, err := layout.Load(cmp.Or(o.Layout, e.Config.Layout(o.Project)), e.Home.Layouts())
 	if errors.Is(err, layout.ErrNoLayout) {
-		return nil, fmt.Errorf("%s: %w", key, err)
+		return nil, refusal.Lead(key+": ", err, "")
 	}
 	if err != nil {
-		return nil, fmt.Errorf("%w; %s", err, fixCheck)
+		return nil, refusal.Lead("", err, fixCheck)
 	}
 	return l, nil
 }
@@ -110,7 +111,7 @@ const fixCheck = "fix it, then run munsu check"
 func loadHarness(e Env, h string) (*harness.Adapter, error) {
 	a, err := harness.Load(h, e.Home.Harnesses())
 	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
-		return nil, fmt.Errorf("%w; %s", err, fixCheck)
+		return nil, refusal.Lead("", err, fixCheck)
 	}
 	return a, err
 }
@@ -142,13 +143,13 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			if err := retire(ctx, e, k, o.DryRun); err != nil {
 				return nil, err
 			}
-			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("council %s has concluded and its notice was read, so a start stops it and never resumes it", o.ID), Step: "run it again with " + k.CouncilRerun()}
 		}
 		council = k
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil && council == nil {
 		if !IsTask(e.Home, o.ID) {
-			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Tasks(o.ID), o.ID), "munsu doctor names the step"}
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Tasks(o.ID), o.ID), Step: "munsu doctor names the step"}
 		}
 		if o.Brief != "" {
 			return nil, taskExists(e, o.ID)
@@ -169,10 +170,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return t, err
 	}
 	if o.Brief == "" && o.BriefGiven {
-		return nil, fmt.Errorf("the brief for task %s is empty; give it text with munsu start %s -m TEXT", o.ID, o.ID)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("the brief for task %s is empty", o.ID), Step: fmt.Sprintf("give it text with munsu start %s -m TEXT", o.ID)}
 	}
 	if o.Brief == "" {
-		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s does not exist", o.ID), Step: fmt.Sprintf("give it a brief with munsu start %s -m TEXT", o.ID)}
 	}
 	if err := refusePending(e, o.ID); err != nil {
 		return nil, err
@@ -214,8 +215,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		// -q makes a detached HEAD alone exit with no message; any other failure prints one.
 		if t.BaseBranch, err = g.Run(gctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
-			return nil, &refusal{fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path),
-				fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
 		} else if err != nil {
 			return nil, t.gone(e, err)
 		}
@@ -235,19 +235,19 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		count := n + " commits"
 		switch {
 		case cerr == nil && n == "0":
-			return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", ref)
+			return nil, &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
 		case cerr != nil:
 			count = fmt.Sprintf("commits that git cannot count (%v)", cerr)
 		case n == "1":
 			count = "1 commit"
 		}
-		return nil, fmt.Errorf("branch %s exists and has %s past %s; pick another task id, or delete it, which drops that work", ref, count, t.BaseBranch)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, count, t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 	}
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
 			if _, err := loadHarness(e, h); err != nil {
-				return nil, fmt.Errorf("role %s: %w", name, err)
+				return nil, refusal.Lead("role "+name+": ", err, "")
 			}
 		}
 	}
@@ -278,7 +278,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Layouts()); err != nil {
-			return nil, fmt.Errorf("role %s prompt: %w", name, err)
+			return nil, refusal.Lead("role "+name+" prompt: ", err, "")
 		}
 		if prompts[name], err = e.rolePrompt(name, prompts[name]); err != nil {
 			return nil, err
@@ -512,7 +512,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil {
 		if !Descends(e, o.ID, by) {
-			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s exists and does not descend from %s", o.ID, by), Step: "pick another id"}
 		}
 		return resume(ctx, e, o.ID, by, nil)
 	}
@@ -551,15 +551,15 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	case o.Layout == "":
 		return nil, fmt.Errorf("start needs --layout naming one of layout %s's children.layouts %v", p.Layout.Name, ch.Layouts)
 	case !slices.Contains(ch.Layouts, o.Layout):
-		return nil, fmt.Errorf("layout %q is not in layout %s's children.layouts %v; start one of those", o.Layout, p.Layout.Name, ch.Layouts)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("layout %q is not in layout %s's children.layouts %v", o.Layout, p.Layout.Name, ch.Layouts), Step: "start one of those"}
 	case !slices.Contains(projects, o.Project):
-		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("project %s is not in children.projects %v", o.Project, projects), Step: "start the child in one of those"}
 	case live >= p.Layout.ChildMax():
 		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d live descendants of task %s fill children.max %d", live, chain[len(chain)-1].ID, p.Layout.ChildMax()))
 	case len(ts) >= e.Config.MaxTasks:
 		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d tasks fill max_tasks %d", len(ts), e.Config.MaxTasks))
 	case len(chain) > depth:
-		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("a child of %s would be at depth %d, past children.depth %d", by, len(chain), depth), Step: "ask the lead to start it"}
 	}
 	s, err := p.seat(seat)
 	if err != nil {
@@ -579,15 +579,16 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 	role, _ := p.Layout.SeatRole(seat)
 	var stops []string
 	for _, t := range ts {
-		if slices.Contains(p.Layout.Roles[role].CanManage, "stop") && Descends(e, t.ID, by) &&
+		if slices.Contains(p.Layout.Roles[role].CanManage, layout.VerbStop) && Descends(e, t.ID, by) &&
 			!slices.ContainsFunc(ts, func(c *Task) bool { return strings.HasPrefix(c.Parent, t.ID+"/") }) {
 			stops = append(stops, "munsu stop "+t.ID)
 		}
 	}
 	if len(stops) == 0 {
-		return fmt.Errorf("%s; %s", why, Step(p.Layout.Up(seat), "ask %s to stop one"))
+		return &refusal.Refusal{Why: why, Step: Step(p.Layout.Up(seat), "ask %s to stop one")}
 	}
-	return &OwnStep{why, "stop one of yours whose work is done with " + strings.Join(stops, " or ")}
+	step := "stop one of yours whose work is done with " + strings.Join(stops, " or ")
+	return &refusal.Refusal{Why: why, Step: step, Own: step}
 }
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
@@ -660,7 +661,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if o.Pick == nil {
-		return "", "", errors.New("munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)")
+		return "", "", &refusal.Refusal{Why: "munsu start runs outside any agent harness and has no terminal to ask on", Step: "pass --harness H (munsu harness list shows them)"}
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -677,7 +678,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", &refusal{"no installed adapter has a live pass", "run munsu harness verify <name>"}
+		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run munsu harness verify <name>"}
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
@@ -708,7 +709,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, notices); ok {
 		return name, p, nil
 	}
-	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}
+	return name, nil, &refusal.Refusal{Why: fmt.Sprintf("worktree provider %s is missing", name), Step: "enable its plugin or set worktree in config.yaml"}
 }
 
 // passKey is the key of the live pass the start gate wants for a seat of role running a.
@@ -752,10 +753,10 @@ func (t *Task) primaryFree(e Env, again string) error {
 	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
 		return t.gone(e, err)
 	} else if err != nil {
-		return &refusal{fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
+		return &refusal.Refusal{Why: fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), Step: fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
 	}
 	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"); err != nil || out != "" {
-		return cmp.Or[error](err, &refusal{fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
+		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), Step: fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
 	}
 	return t.shared(e)
 }
@@ -769,7 +770,7 @@ func (t *Task) shared(e Env) error {
 	path := e.Config.Projects[t.Project].Path
 	for _, o := range ts {
 		if o.ID != t.ID && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
-			return &refusal{fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID)}
+			return &refusal.Refusal{Why: fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), Step: fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID)}
 		}
 	}
 	return nil
@@ -792,18 +793,18 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			}
 			ver, err := a.Version()
 			if from, ok := fell[name]; ok && err != nil {
-				return fmt.Errorf("role %s has no harness, so it runs %s (from %s): %w; set harness: on the role in layout %s, or pass --harness H", name, h, from, err, t.Layout.Name)
+				return refusal.Lead(fmt.Sprintf("role %s has no harness, so it runs %s (from %s): ", name, h, from), err, fmt.Sprintf("set harness: on the role in layout %s, or pass --harness H", t.Layout.Name))
 			}
 			if err != nil {
-				return fmt.Errorf("role %s: %w", name, err)
+				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, err := a.Check(v, ver, t.passKey(e, a, name), fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
-			if err != nil {
-				return fmt.Errorf("role %s: %w", name, err)
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
+			if fail != nil {
+				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}
-			if warn != "" && !warned[warn] {
-				warned[warn] = true
-				e.warn(warn)
+			if warn != nil && !warned[warn.Error()] {
+				warned[warn.Error()] = true
+				e.warn(warn.Error())
 			}
 		}
 	}
@@ -849,7 +850,7 @@ func (f *facts) Takes(h, key string) bool {
 // refusePending refuses an id whose stopped task's stop apply is pending.
 func refusePending(e Env, id string) error {
 	if dir, pend, err := pending(e, id, true); err != nil || pend {
-		return cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), "retry it with munsu stop " + id})
+		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), Step: "retry it with munsu stop " + id})
 	}
 	return nil
 }

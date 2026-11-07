@@ -29,11 +29,7 @@ import (
 const (
 	// readyWait bounds install's and restart's wait for a ready watcher.
 	readyWait = 30 * time.Second
-	// exitWait bounds the wait for a stopped watcher to exit: the manager's 60s stop and a beat.
-	exitWait = 65 * time.Second
-	// killWait bounds the wait for a watcher to exit after a killer's SIGKILL.
-	killWait = 10 * time.Second
-	poll     = 200 * time.Millisecond
+	poll      = 200 * time.Millisecond
 )
 
 // Run runs argv within timeout and reports only how it exited; its output is never read.
@@ -48,26 +44,22 @@ type Service struct {
 	exe   func() (string, error)
 }
 
-// OS is the service of this OS user: its registration dir comes from the user database, never
-// $HOME, so a fake HOME cannot hide or move it.
+// OS is the service of this OS user: its registration dir is under the user database's home,
+// never $HOME, so a fake HOME cannot hide or move it.
 func OS() (*Service, error) {
 	u, err := user.Current()
 	if err != nil {
 		return nil, fmt.Errorf("the user database has no home for this user: %w", err)
 	}
-	dir := filepath.Join(u.HomeDir, ".config", "systemd", "user")
-	if runtime.GOOS == "darwin" {
-		dir = filepath.Join(u.HomeDir, "Library", "LaunchAgents")
-	}
-	return New(runtime.GOOS, dir, os.Getuid(), execRun), nil
+	return New(runtime.GOOS, u.HomeDir, os.Getuid(), execRun), nil
 }
 
 // New is the service of uid's manager for goos, launchd on darwin and systemd elsewhere, with
-// its registrations in dir.
-func New(goos, dir string, uid int, run Run) *Service {
-	var m manager = systemd{run, dir}
+// its registrations under the user's home.
+func New(goos, home string, uid int, run Run) *Service {
+	var m manager = systemd{run, home}
 	if goos == "darwin" {
-		m = launchd{run, dir, uid}
+		m = launchd{run, home, uid}
 	}
 	return &Service{m: m, uid: uid, now: time.Now, sleep: time.Sleep, exe: os.Executable}
 }
@@ -101,13 +93,11 @@ type manager interface {
 	// bound is whether uninstall must unload the job: loaded, or for systemd, enabled or active.
 	bound(label string) bool
 	stop(label string) error
+	// settle returns once a stopped watcher exited, as exited, which waits up to d, reports;
+	// errStuck when it did not.
+	settle(label string, exited func(d time.Duration) bool) error
 	start(label string) error
 	loaded(label string) bool
-}
-
-// killer is a manager whose stop does not bound itself, so restart escalates to kill (launchd).
-type killer interface {
-	kill(label string) error
 }
 
 // failed is a manager call that did not exit 0.
@@ -125,10 +115,7 @@ func Label(uid int, root string) string {
 // unit is h's registration: munsu's absolute path and watch, and only HOME, PATH, the
 // locale, HERDR_SOCKET_PATH and REX_SERVER when set and the service's name.
 func (s *Service) unit(h store.Home, environ []string) (unit, error) {
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return unit{}, err
-	}
-	root, err := filepath.EvalSymlinks(h.Root)
+	root, err := canonical(h.Root)
 	if err != nil {
 		return unit{}, err
 	}
@@ -147,10 +134,20 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 			u.Env = append(u.Env, [2]string{k, v})
 		}
 	}
-	u.Env = append(u.Env, [2]string{"MUNSU_SERVICE", u.Label})
+	u.Env = append(u.Env, [2]string{beat.ServiceEnv, u.Label})
 	slices.SortFunc(u.Env, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
 	u.Env = slices.CompactFunc(u.Env, func(a, b [2]string) bool { return a[0] == b[0] })
 	return u, nil
+}
+
+// canonical is path p with its symlinks resolved, as it will be once created: a part of it
+// that does not exist is kept as it is under its parent's canonical path.
+func canonical(p string) (string, error) {
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) && filepath.Dir(p) != p {
+		dir, err := canonical(filepath.Dir(p))
+		return filepath.Join(dir, filepath.Base(p)), err
+	}
+	return filepath.EvalSymlinks(p)
 }
 
 // Diff is a part of a registration that differs from what install would write now: argv, an env
@@ -178,7 +175,66 @@ func Names(ds []Diff) string {
 	return strings.Join(s, ", ")
 }
 
-const installCmd = "munsu service install"
+// Verb is what a Step has the caller do.
+type Verb int
+
+const (
+	// Install installs a home with no registration; a foreground munsu watch is named too.
+	Install Verb = iota
+	// Reinstall installs a home that has a registration.
+	Reinstall
+	// Restart restarts a registered service.
+	Restart
+	// EndThenInstall ends a stale watcher by its pid, then installs.
+	EndThenInstall
+)
+
+// Step is the step for a home's watcher that is not ready; PID is EndThenInstall's watcher.
+type Step struct {
+	Verb Verb
+	PID  int
+}
+
+// NextStep is the step for a watcher in state that is not ready: a registered service is
+// restarted, which loads the registration as it is and so keeps the servers it was installed
+// with, where install would write the caller's env over it. A stale watcher with no registration,
+// which install could never replace while it holds watch.lock, is ended by its pid first, by the
+// caller, since munsu signals no watcher, and a stopped process takes a TERM only once
+// continued; any other is installed.
+func NextStep(state string, pid int, registered bool) Step {
+	switch {
+	case registered:
+		return Step{Verb: Restart}
+	case state == beat.WatcherStale:
+		return Step{Verb: EndThenInstall, PID: pid}
+	}
+	return Step{Verb: Install}
+}
+
+// String is the step as a command. Install names a foreground munsu watch too, since install
+// installs the service with the real user's manager whatever HOME is.
+func (s Step) String() string {
+	switch s.Verb {
+	case Reinstall:
+		return "munsu service install"
+	case Restart:
+		return "munsu service restart"
+	case EndThenInstall:
+		return fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", s.PID, Step{Verb: Install})
+	}
+	return "munsu service install, or munsu watch in the foreground where no user manager should run it"
+}
+
+// Clause is the step as a clause: what it does to the service, then its command.
+func (s Step) Clause() string {
+	switch s.Verb {
+	case Restart:
+		return "restart its service with " + s.String()
+	case EndThenInstall:
+		return s.String()
+	}
+	return "install its service with " + s.String()
+}
 
 // serverKeys are the env keys that name the herdr or Rex server the watcher reaches.
 var serverKeys = []string{"HERDR_SOCKET_PATH", "REX_SERVER"}
@@ -236,21 +292,26 @@ func (s *Service) Registration(h store.Home, environ []string) (string, error) {
 	return s.m.path(u.Label), nil
 }
 
-// Installed is what install did.
+// Installed is what install did. Its fields are in key order, as the JSON output has them.
 type Installed struct {
-	Service      string `json:"service"`
-	Manager      string `json:"manager"`
-	Registration string `json:"registration"`
-	PID          int    `json:"pid"`
-	Changed      bool   `json:"changed"`
+	Changed bool `json:"changed"`
 	// Differs is what the replaced registration differed in; it is empty for a first install.
-	Differs []Diff `json:"differs,omitempty"`
+	Differs      []Diff `json:"differs,omitempty"`
+	Manager      string `json:"manager"`
+	PID          int    `json:"pid"`
+	Registration string `json:"registration"`
+	Service      string `json:"service"`
+	// State is ready, which the watcher is once install returns.
+	State string `json:"state"`
 }
 
-// Install writes h's registration when it differs, loads it, reloading a changed one once
-// the manager has dropped its job, and waits for the service's watcher to be ready, a new one
-// after a reload.
+// Install creates h's root, writes h's registration when it differs, loads it, reloading a
+// changed one once the manager has dropped its job, and waits for the service's watcher to be
+// ready, a new one after a reload.
 func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		return Installed{}, err
+	}
 	u, err := s.unit(h, environ)
 	if err != nil {
 		return Installed{}, err
@@ -261,7 +322,7 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 		return Installed{}, err
 	}
 	exists := err == nil
-	in := Installed{Service: u.Label, Manager: s.m.name(), Registration: p, Changed: !bytes.Equal(old, data)}
+	in := Installed{Service: u.Label, Manager: s.m.name(), Registration: p, Changed: !bytes.Equal(old, data), State: beat.WatcherReady}
 	if in.Changed {
 		if exists {
 			in.Differs, _ = s.differ(old, u)
@@ -293,22 +354,24 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 	return in, err
 }
 
-// Restarted is what restart did.
+// Restarted is what restart did. Its fields are in key order, as the JSON output has them.
 type Restarted struct {
-	Service     string `json:"service"`
 	PID         int    `json:"pid"`
 	PreviousPID int    `json:"previous_pid"`
+	Service     string `json:"service"`
+	// State is ready, which the next watcher is once restart returns.
+	State string `json:"state"`
 }
 
-// Restart stops the service's watcher, kills it through a killer when it has not exited within
-// 65s, and starts the next; a registration the manager has not loaded is loaded as it is. The
-// next watcher must be ready within 30s.
+// Restart stops the service's watcher, as its manager settles the stop, and starts the next; a
+// registration the manager has not loaded is loaded as it is. The next watcher must be ready
+// within readyWait.
 func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
 	u, err := s.unit(h, environ)
 	if err != nil {
 		return Restarted{}, err
 	}
-	r := Restarted{Service: u.Label}
+	r := Restarted{Service: u.Label, State: beat.WatcherReady}
 	_, b := beat.Readiness(h, proc.Probe, s.now())
 	if b.Service == u.Label {
 		r.PreviousPID = b.Ident.PID
@@ -325,23 +388,19 @@ func (s *Service) Restart(h store.Home, environ []string) (Restarted, error) {
 	return r, err
 }
 
-// stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
-// within 65s, and starts the next. A stop that fails with no watcher running, as launchd's kill
-// of a crash-looping job with no process does, still starts the next.
+// stopStart stops the loaded service's watcher pid old, waits as its manager settles the stop,
+// and starts the next. A stop that fails with no watcher running, as launchd's kill of a
+// crash-looping job with no process does, still starts the next.
 func (s *Service) stopStart(h store.Home, label string, old int) error {
 	gone := func() bool { return s.gone(h, label, old) }
 	if err := s.m.stop(label); err != nil && !gone() {
 		return err
 	}
-	err := s.wait(exitWait, gone)
-	if k, ok := s.m.(killer); ok && err != nil {
-		if err := k.kill(label); err != nil {
-			return err
-		}
-		err = s.wait(killWait, gone)
-	}
-	if err != nil {
+	switch err := s.m.settle(label, func(d time.Duration) bool { return s.wait(d, gone) == nil }); {
+	case errors.Is(err, errStuck):
 		return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
+	case err != nil:
+		return err
 	}
 	return s.m.start(label)
 }
@@ -448,17 +507,17 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 		// A registration that differs by more than dropped servers may be what keeps the watcher
 		// down, and restart loads it as it is, so install is named for a watcher that is not stale.
 		if w != beat.WatcherStale && len(st.Differs) > 0 && !drops {
-			st.Next = installCmd
+			st.Next = Step{Verb: Reinstall}.String()
 		} else {
-			st.Next = beat.ServiceStep(w, b.Ident.PID, st.Registered)
+			st.Next = NextStep(w, b.Ident.PID, st.Registered).String()
 		}
 		if len(st.Differs) > 0 {
 			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
 	case st.State == "unregistered":
-		st.Next = beat.InstallStep
+		st.Next = Step{Verb: Install}.String()
 	case st.State == "registered" || st.State == "failed" || !st.Current:
-		st.Next = installCmd
+		st.Next = Step{Verb: Reinstall}.String()
 		if drops {
 			pairs := make([]string, len(st.Differs))
 			for i, d := range st.Differs {
@@ -467,7 +526,7 @@ func (s *Service) Status(h store.Home, environ []string) (Status, error) {
 			st.Next = "use a shell with " + strings.Join(pairs, " and ") + "; this one would drop it from the registration"
 		}
 	case st.RestartNeeded:
-		st.Next = "munsu service restart"
+		st.Next = Step{Verb: Restart}.String()
 	}
 	return st, nil
 }

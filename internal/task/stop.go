@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -364,7 +365,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			blocks = append(blocks, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)})
+			blocks = append(blocks, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing stopped or deleted; check it with munsu attach "+t.tag(name)))
 		}
 	}
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
@@ -464,7 +465,7 @@ func (p *stopping) clean(e Env) error {
 	}
 	if len(dirty) > 0 {
 		o.Discard = true
-		bad = append([]error{&refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}}, bad...)
+		bad = append([]error{&refusal.Refusal{Why: "uncommitted changes in " + strings.Join(dirty, ", "), Step: "commit them there, or drop them with " + o.cmd(t.ID)}}, bad...)
 	}
 	return errors.Join(bad...)
 }
@@ -489,18 +490,18 @@ func (t *Task) unread(at, what string, err error, o StopOpts, again string, drop
 	default:
 		step = fmt.Sprintf("drop its work with %s, or %s", o.cmd(t.ID), step)
 	}
-	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), step}}
+	return stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), Step: step}}
 }
 
 // wholeStop refuses a --seat stop that only a stop of all of t can do. Its step is the
-// requesting seat's own, OwnStep, only while t has no live child: a seat's stop never takes
+// requesting seat's own, Own, only while t has no live child: a seat's stop never takes
 // --children, so with one it is refused and the seat asks up.
 func (t *Task) wholeStop(e Env, why, how string) error {
 	step := how + "stop the whole task with munsu stop " + t.ID
 	if ks, err := t.kids(e, ""); err != nil || len(ks) > 0 {
-		return &refusal{why, step}
+		return &refusal.Refusal{Why: why, Step: step}
 	}
-	return &OwnStep{why, step}
+	return &refusal.Refusal{Why: why, Step: step, Own: step}
 }
 
 func (p *stopping) childless(e Env) error {
@@ -517,7 +518,7 @@ func (p *stopping) childless(e Env) error {
 	if root, err := p.t.Root(e); err == nil {
 		step += fmt.Sprintf(", or hand them to %s with %s --children reparent", e.rootLead(root), cmd)
 	}
-	return &refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")), step}
+	return &refusal.Refusal{Why: fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")), Step: step}
 }
 
 // Root is the task at the top of t's parent links.
@@ -924,8 +925,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	return gone, keep(), nil
 }
 
-// unkilled leads err, a failure of the kills, with what they did, which a seat's request result,
-// cut at its first "; ", keeps. Of the seats in name order, the first closed had their panes
+// unkilled leads err, a failure of the kills, with what they did, which a seat's request result
+// keeps. Of the seats in name order, the first closed had their panes
 // closed, and were stopped but for those unended, whose groups were not ended; the next one's
 // stop failed before its close. A seat retired before this stop is never named as not stopped.
 func (t *Task) unkilled(o StopOpts, ss map[string]*taskdir.Seat, closed int, unended []string, err error) error {
@@ -955,11 +956,11 @@ func (t *Task) unkilled(o StopOpts, ss map[string]*taskdir.Seat, closed int, une
 			did = append(did, t.are(rest)+" not stopped")
 		}
 	}
-	return fmt.Errorf("%s: %w", and(append(did, tree+" is kept")), err)
+	return refusal.Lead(and(append(did, tree+" is kept"))+": ", err, "")
 }
 
 // after leads err, a failure once every seat is stopped, with what the stop did by then, which
-// a seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
+// a seat's request result keeps. Of the seats in name order, the first
 // released had their trees released; failed is a failure of the next seat's release, which may
 // have removed part of its tree. A direct seat's tree, the primary, is always kept.
 func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, failed bool, err error) error {
@@ -1003,7 +1004,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	default:
 		did = append(did, of+t.are(freed)+" released", "every other tree is kept")
 	}
-	return fmt.Errorf("%s: %w", and(did), err)
+	return refusal.Lead(and(did)+": ", err, "")
 }
 
 // are names seats ns of t, then is or are.
@@ -1097,16 +1098,16 @@ func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error)
 		_, err = prove(e.Home.Cache(t.ID, name), e.Home.Cache())
 	}
 	if errors.As(err, new(store.RootError)) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; make it a real dir again")
 	}
 	if errors.Is(err, worktree.ErrNoDir) && t.vdir != "" {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, t.vdir)
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; end its seats if they still run, then rm -r "+t.vdir)
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with %s", t.ID, name, err, t.Project, EditConfig)
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, fmt.Sprintf("nothing deleted; fix the path of project %s with %s", t.Project, EditConfig))
 	}
 	if err != nil {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.SeatDir(name).SeatYAML())
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; correct or clear it in "+t.SeatDir(name).SeatYAML())
 	}
 	return tree, nil
 }
@@ -1129,7 +1130,7 @@ func (t *Task) primaryGitDir(e Env, dir string) (string, error) {
 	a, aerr := filepath.EvalSymlinks(dir)
 	b, berr := filepath.EvalSymlinks(want)
 	if err = cmp.Or(err, aerr, berr); err != nil {
-		return "", fmt.Errorf("git dir %s cannot be checked against the primary's: %w", dir, err)
+		return "", refusal.Lead("git dir "+dir+" cannot be checked against the primary's: ", err, "")
 	}
 	if a != b {
 		return "", fmt.Errorf("git dir %s is not the primary's %s", dir, want)
@@ -1163,8 +1164,8 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("seat %s/%s: git dir %s is neither in its tree nor its own entry in the primary's worktrees: %w; no lock removed; restore %s, then run the command again",
-			t.ID, name, tr.GitDir, err, filepath.Join(tr.Path, ".git"))
+		return "", refusal.Lead(fmt.Sprintf("seat %s/%s: git dir %s is neither in its tree nor its own entry in the primary's worktrees: ", t.ID, name, tr.GitDir), err,
+			fmt.Sprintf("no lock removed; restore %s, then run the command again", filepath.Join(tr.Path, ".git")))
 	}
 	return p, nil
 }
@@ -1208,7 +1209,7 @@ func cwdFree(e Env, trees []string, again string) error {
 			out, err = exec.Command(bin, "-n", "-d", "cwd", "-Fpn").Output()
 		}
 		if err != nil && len(out) == 0 {
-			return stepped{fmt.Errorf("lsof could not list process cwds (%v), so no tree is proven free; install or fix lsof, then run %s again", err, again)}
+			return stepped{&refusal.Refusal{Why: fmt.Sprintf("lsof could not list process cwds (%v), so no tree is proven free", err), Step: fmt.Sprintf("install or fix lsof, then run %s again", again)}}
 		}
 		var pid string
 		var hits []string
@@ -1223,7 +1224,7 @@ func cwdFree(e Env, trees []string, again string) error {
 			return nil
 		}
 		if time.Now().After(end) {
-			return stepped{fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)}
+			return stepped{&refusal.Refusal{Why: fmt.Sprintf("a process has its cwd in a tree (%s)", strings.Join(hits, ", ")), Step: fmt.Sprintf("end it, then run %s again", again)}}
 		}
 	}
 }
@@ -1231,8 +1232,7 @@ func cwdFree(e Env, trees []string, again string) error {
 // apply runs the stop apply hooks of p.Plugins, adding their notices to sr, returns the plugins
 // whose apply ran and succeeded, then keeps only the calls that did not finish in the
 // pending-apply record. Its failure leads with the stopped task and that record, which a seat's
-// request result, cut at its first "; ", keeps; each failed hook's error, as plugin text, follows
-// its step.
+// request result keeps; each failed hook's error, as plugin text, follows its step.
 func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
 	var ran, failed, why []string
 	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
@@ -1254,11 +1254,11 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 	} else {
 		p.Plugins = failed
 		if err = store.WriteYAML(rec, p); err == nil {
-			err = &refusal{"stop apply failed for " + strings.Join(failed, ", "), "retry it with munsu stop " + t.ID + "; " + strings.Join(why, " ")}
+			err = &refusal.Refusal{Why: "stop apply failed for " + strings.Join(failed, ", "), Step: "retry it with munsu stop " + t.ID + "; " + strings.Join(why, " ")}
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("task %[1]s is stopped and its stop apply is pending in %[2]s, which munsu stop %[1]s retries: %[3]w", t.ID, rec, err)
+		return nil, refusal.Lead(fmt.Sprintf("task %[1]s is stopped and its stop apply is pending in %[2]s, which munsu stop %[1]s retries: ", t.ID, rec), err, "")
 	}
 	return ran, nil
 }
@@ -1351,7 +1351,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	case err != nil:
 		return nil, err
 	case dir == "":
-		return nil, &refusal{"no task " + id + ", so there is nothing to stop", "list the tasks with munsu ls"}
+		return nil, &refusal.Refusal{Why: "no task " + id + ", so there is nothing to stop", Step: "list the tasks with munsu ls"}
 	}
 	var lk *store.Lock
 	if o.Requester != "" {
@@ -1376,8 +1376,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 		if n := len(flags); n > 1 {
 			list, verb = strings.Join(flags[:n-1], ", ")+" and "+flags[n-1], "have"
 		}
-		return nil, &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
-			"see its record with munsu ls " + id}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb), Step: "see its record with munsu ls " + id}
 	}
 	if !pend {
 		return nil, nil
@@ -1422,14 +1421,13 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 // when its round opens.
 func (t *Task) unspawned(name string) error {
 	if _, dyn := t.Dynamic[name]; dyn {
-		return &refusal{t.ID + "/" + name + " never finished spawning", "resume it with munsu start " + t.ID}
+		return &refusal.Refusal{Why: t.ID + "/" + name + " never finished spawning", Step: "resume it with munsu start " + t.ID}
 	}
 	if s, ok := taskdir.ParseName(name); ok && s.Round > 0 {
 		n := s.Round
 		if rs, _ := t.dir.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
-			return &refusal{fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n),
-				fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
+			return &refusal.Refusal{Why: fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n), Step: fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
 		}
 	}
-	return &refusal{t.ID + "/" + name + " is not a spawned seat", "list the seats with munsu ls " + t.ID}
+	return &refusal.Refusal{Why: t.ID + "/" + name + " is not a spawned seat", Step: "list the seats with munsu ls " + t.ID}
 }

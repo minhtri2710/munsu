@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -14,6 +15,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -185,7 +187,9 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			}
 		}
 	}
-	errs = append(errs, PromptErrors(h, c)...)
+	for _, r := range PromptErrors(h, c) {
+		errs = append(errs, r.Error())
+	}
 	for _, l := range DanglingLayouts(c, names) {
 		bad(h.Config(), errors.New(l+"; "+DanglingLayoutStep))
 	}
@@ -242,16 +246,24 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 }
 
 // PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file
-// in the home's prompts dir, one line per problem.
-func PromptErrors(h store.Home, c *config.Config) (errs []string) {
+// in the home's prompts dir, one refusal per line of its problem. A file missing from the dir
+// keeps the step to add it apart, on its line.
+func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 	for i, p := range c.Prompts {
-		if _, err := userPrompt(h, p.File); err != nil {
-			for _, l := range strings.Split(err.Error(), "\n") {
-				errs = append(errs, fmt.Sprintf("%s: prompts[%d] (%s): %s", h.Config(), i, p.File, l))
-			}
+		_, err := userPrompt(h, p.File)
+		if err == nil {
+			continue
 		}
+		why, step := err.Error(), ""
+		if r, ok := err.(*refusal.Refusal); ok && r.Cause == fs.ErrNotExist {
+			why, step = r.Why, r.Step
+		}
+		for _, l := range strings.Split(why, "\n") {
+			rs = append(rs, &refusal.Refusal{Why: fmt.Sprintf("%s: prompts[%d] (%s): %s", h.Config(), i, p.File, l)})
+		}
+		rs[len(rs)-1].Step = step
 	}
-	return errs
+	return rs
 }
 
 // DanglingLayoutStep ends check's error for a layout key that names no layout.

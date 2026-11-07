@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -210,7 +211,7 @@ func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 				if p, err := filepath.EvalSymlinks(s.Primary); err == nil && p == wt {
 					step = "switch it to another branch"
 				}
-				return Tree{}, fmt.Errorf("branch %s is checked out in the worktree %s; %s", s.Branch, wt, step)
+				return Tree{}, &refusal.Refusal{Why: fmt.Sprintf("branch %s is checked out in the worktree %s", s.Branch, wt), Step: step}
 			}
 			args = []string{"worktree", "add", "--", s.Dest, s.Branch}
 		}

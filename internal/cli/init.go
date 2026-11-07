@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -175,9 +176,9 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			if !a.registered() {
 				if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w == beat.WatcherReady {
-					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+beat.InstallStep)
+					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+service.Step{Verb: service.Install}.String())
 				} else {
-					notes = append(notes, "no watcher service runs this home, so no task can start; "+stepClause(beat.ServiceStep(w, b.Ident.PID, false)))
+					notes = append(notes, "no watcher service runs this home, so no task can start; "+service.NextStep(w, b.Ident.PID, false).Clause())
 				}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
@@ -255,10 +256,10 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
 		if c != nil {
-			if errs := task.PromptErrors(a.e.Home, c); len(errs) > 0 {
-				causes := make([]string, len(errs))
-				for i, e := range errs {
-					causes[i] = strings.TrimSuffix(e, "; "+task.NoPromptStep)
+			if rs := task.PromptErrors(a.e.Home, c); len(rs) > 0 {
+				causes := make([]string, len(rs))
+				for i, r := range rs {
+					causes[i] = r.Why
 				}
 				fix := "add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check"
 				if a.e.Seat != "" {
@@ -354,7 +355,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		notes = append(notes, paneChecksSkipped)
 	}
 	if !pluginsOnly {
-		found, left, err := task.Diagnose(a.e, a.registered())
+		found, left, err := task.Diagnose(a.e, a.serviceText)
 		notes = append(notes, left...)
 		if len(found) > 0 {
 			fs, err = found, fmt.Errorf("doctor found %d stuck state%s; run the next command of each", len(found), map[bool]string{true: "s"}[len(found) != 1])

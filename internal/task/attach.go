@@ -9,14 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
-
-// refusal is why, and the command to run instead. DeadStep gives its step for a state Restart
-// will not revive a seat from.
-type refusal struct{ why, step string }
-
-func (r *refusal) Error() string { return r.why + "; " + r.step }
 
 // lostReader is the refusal of a reader that cannot come back, whose step is roundStep.
 type lostReader struct{ error }
@@ -28,7 +23,7 @@ func (l lostReader) Unwrap() error { return l.error }
 // revives is true only when the step restarts this seat.
 func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	err := t.restartable(seat)
-	var r *refusal
+	var r *refusal.Refusal
 	switch {
 	case err == nil:
 		// Restart refuses a reader outside the open round, so this one's round is open.
@@ -42,7 +37,7 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 		if s, _ := t.seat(seat); s.Retired {
 			return r.Error(), false
 		}
-		return r.step, false
+		return r.Step, false
 	}
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
 }
@@ -108,7 +103,7 @@ func (t *Task) NotSpawned(seat string) error {
 	return nil
 }
 
-// restartable returns nil when the state of seat lets Restart respawn it, a *refusal when it
+// restartable returns nil when the state of seat lets Restart respawn it, a *Refusal when it
 // does not, wrapped in a lostReader for a reader that cannot come back, and any other error
 // when the state cannot be read.
 func (t *Task) restartable(seat string) error {
@@ -117,7 +112,7 @@ func (t *Task) restartable(seat string) error {
 		return err
 	}
 	if t.ReaderEnded(seat) {
-		return lostReader{&refusal{"reader " + seat + " belongs to an ended round", t.roundStep()}}
+		return lostReader{&refusal.Refusal{Why: "reader " + seat + " belongs to an ended round", Step: t.roundStep()}}
 	}
 	if err := t.NotSpawned(seat); err != nil {
 		return err
@@ -132,8 +127,8 @@ func (t *Task) restartable(seat string) error {
 	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
 	if _, dyn := t.Dynamic[seat]; dyn && s.Retired {
 		if live, err := t.full(); live != "" {
-			r := err.(*refusal)
-			return &refusal{r.why, fmt.Sprintf("%s, then revive it with munsu restart %s/%s", r.step, t.ID, seat)}
+			r := err.(*refusal.Refusal)
+			return &refusal.Refusal{Why: r.Why, Step: fmt.Sprintf("%s, then revive it with munsu restart %s/%s", r.Step, t.ID, seat)}
 		} else if err != nil {
 			return err
 		}
@@ -144,7 +139,7 @@ func (t *Task) restartable(seat string) error {
 			return err
 		}
 		if s.Attention != "" || m.Verdict == taskdir.VerdictBlocked || m.Verdict == taskdir.VerdictAbsent {
-			return lostReader{&refusal{"reader " + seat + " is absent, and absence is final", t.roundStep()}}
+			return lostReader{&refusal.Refusal{Why: "reader " + seat + " is absent, and absence is final", Step: t.roundStep()}}
 		}
 	}
 	return nil

@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -312,7 +313,7 @@ func seatOutcome(lb box, t *task.Task, out taskdir.Outcome, passed, head string,
 		msg += "\nTo run it again, run " + t.CouncilRerun() + "."
 	case out == taskdir.RoundStalled && t.Layout.Council:
 		msg += "\nTo run it again, " + task.Step(up, "ask %s") + "."
-	case out == taskdir.RoundStalled && slices.Contains(r.CanManage, "review"):
+	case out == taskdir.RoundStalled && slices.Contains(r.CanManage, layout.VerbReview):
 		msg += fmt.Sprintf("\nOpen a new round with munsu review %s, or %s.", t.ID, task.Step(up, "ask %s to stop the task"))
 	case out == taskdir.RoundStalled:
 		msg += "\n" + task.Step(up, "Ask %s to open a new round or stop the task") + "."

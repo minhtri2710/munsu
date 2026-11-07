@@ -346,7 +346,7 @@ func TestFleet(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ch := l.Roles["captain"], l.Children
-	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []string{"review", "restart", "stop"}) ||
+	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []Verb{"review", "restart", "stop"}) ||
 		ch == nil || !slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) || ch.Max != 4 || ch.Depth != 1 {
 		t.Fatalf("fleet %+v children %+v", l, ch)
 	}

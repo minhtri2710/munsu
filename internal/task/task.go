@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -142,7 +143,7 @@ func (t *Task) primary(e Env) (string, error) {
 // gone names the project whose configured path no longer exists, and the fix.
 func (t *Task) gone(e Env, err error) error {
 	if errors.Is(err, worktree.ErrNoDir) {
-		return &refusal{fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), "fix it with " + EditConfig + ", then run the command again"}
+		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", then run the command again"}
 	}
 	return err
 }
@@ -198,12 +199,12 @@ var (
 
 func checkID(id string) error {
 	if verifyID(id) {
-		return fmt.Errorf("task id %s is reserved for munsu harness verify; pick another id, for example %s", id, suggest(id))
+		return &refusal.Refusal{Why: "task id " + id + " is reserved for munsu harness verify", Step: "pick another id, for example " + suggest(id)}
 	}
 	if idRE.MatchString(id) && !badID.MatchString(id) {
 		return nil
 	}
-	return fmt.Errorf("task id %q is not valid; use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example %s", id, suggest(id))
+	return &refusal.Refusal{Why: fmt.Sprintf("task id %q is not valid", id), Step: "use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example " + suggest(id)}
 }
 
 // ParentSeat splits t.Parent into the parent task id and seat. ok is false for a task with no
@@ -217,8 +218,8 @@ func (t *Task) ParentSeat() (pid, ps string, ok bool) {
 }
 
 // badParent refuses t's parent that ParentSeat does not split.
-func (t *Task) badParent() *refusal {
-	return &refusal{fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), "fix that line, or end the task with munsu stop " + t.ID}
+func (t *Task) badParent() *refusal.Refusal {
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), Step: "fix that line, or end the task with munsu stop " + t.ID}
 }
 
 // suggest turns id into one checkID accepts: any other character becomes a separator, a run of
@@ -268,7 +269,7 @@ func load(e Env, id string, locked bool) (*Task, error) {
 	t, err := loadAt(p, id)
 	if err != nil && p.vdir == "" && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
 		if _, lerr := os.Lstat(string(p.dir)); lerr == nil {
-			return nil, &refusal{string(p.dir) + " is not a task", "munsu doctor names the step"}
+			return nil, &refusal.Refusal{Why: string(p.dir) + " is not a task", Step: "munsu doctor names the step"}
 		}
 	}
 	return t, err
@@ -279,12 +280,12 @@ func loadAt(p place, id string) (*Task, error) {
 	t := &Task{place: p}
 	if err := store.ReadYAML(t.dir.TaskYAML(), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, &store.NoTask{ID: id}
+			return nil, store.Missing(id)
 		}
 		return nil, err
 	}
 	if t.ID != id {
-		return nil, fmt.Errorf("no task %s: %s holds task %s; the seat that asked outlived its task, so end it", id, t.dir, t.ID)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", id, t.dir, t.ID), Step: "the seat that asked outlived its task, so end it"}
 	}
 	data, err := store.ReadNoFollow(t.dir.LayoutYAML(), 1<<20)
 	if err == nil {
@@ -296,53 +297,6 @@ func loadAt(p place, id string) (*Task, error) {
 func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
-
-// RequestKind is a seat request's kind: key.
-type RequestKind string
-
-const (
-	RequestSpawn  RequestKind = "spawn"
-	RequestStart  RequestKind = "start"
-	RequestManage RequestKind = "manage"
-)
-
-// ManageReq is a kind: manage request: one can_manage verb over a descendant.
-type ManageReq struct {
-	Kind    RequestKind `yaml:"kind"`
-	Verb    string      `yaml:"verb"`
-	Target  string      `yaml:"target"`
-	Fresh   bool        `yaml:"fresh,omitempty"`
-	Harness string      `yaml:"harness,omitempty"`
-	Seat    string      `yaml:"seat,omitempty"`
-	// DryRun, Discard and Children are the lead's: a seat's munsu writes them so the watcher
-	// refuses them with the step to ask up.
-	DryRun   bool   `yaml:"dry_run,omitempty"`
-	Discard  bool   `yaml:"discard,omitempty"`
-	Children string `yaml:"children,omitempty"`
-}
-
-// SpawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat.
-type SpawnReq struct {
-	Kind RequestKind `yaml:"kind"`
-	ID   string      `yaml:"id"`
-	Role string      `yaml:"role"`
-	Text string      `yaml:"text,omitempty"`
-}
-
-// StartReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
-// [--harness H] in a can_start seat.
-type StartReq struct {
-	Kind    RequestKind `yaml:"kind"`
-	ID      string      `yaml:"id"`
-	Layout  string      `yaml:"layout"`
-	Project string      `yaml:"project,omitempty"`
-	Harness string      `yaml:"harness,omitempty"`
-	Text    string      `yaml:"text,omitempty"`
-	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
-	BriefGiven bool `yaml:"brief_given,omitempty"`
-	// DryRun is the lead's, as ManageReq's is.
-	DryRun bool `yaml:"dry_run,omitempty"`
-}
 
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"

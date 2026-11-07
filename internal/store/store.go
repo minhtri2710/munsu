@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -177,39 +178,27 @@ func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err err
 // ErrNotRegular matches the refusal for a path that is a symbolic link or another non-regular file.
 var ErrNotRegular = errors.New("not a regular file")
 
-type notRegular struct {
-	path string
-	link bool
-}
-
-func (e notRegular) Error() string {
-	if e.link {
-		return e.path + " is a symbolic link, not a regular file; replace it with a regular file"
+// notRegular is the refusal for path, a symbolic link when link, else another non-regular file.
+func notRegular(path string, link bool) error {
+	why, cause := path+" is not a regular file", ErrNotRegular
+	if link {
+		why, cause = path+" is a symbolic link, not a regular file", fmt.Errorf("%w: %w", ErrNotRegular, syscall.ELOOP)
 	}
-	return e.path + " is not a regular file; replace it with a regular file"
-}
-
-func (notRegular) Is(target error) bool { return target == ErrNotRegular }
-
-func (e notRegular) Unwrap() error {
-	if e.link {
-		return syscall.ELOOP
-	}
-	return nil
+	return &refusal.Refusal{Why: why, Step: "replace it with a regular file", Cause: cause}
 }
 
 // OpenNoFollow opens the regular file at path without following a link or blocking on a fifo.
 func OpenNoFollow(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, notRegular{path, true}
+		return nil, notRegular(path, true)
 	}
 	if err != nil {
 		return nil, err
 	}
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		f.Close()
-		return nil, cmp.Or(err, error(notRegular{path, false}))
+		return nil, cmp.Or(err, notRegular(path, false))
 	}
 	return f, nil
 }
@@ -232,11 +221,16 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 
 type Lock struct{ fds []*os.File }
 
-// NoTask is the refusal for a task ID with no task dir or task.yaml. Its step fits every verb;
-// a verb with a truer one gives that instead.
+// NoTask is the cause of Missing's refusal: task ID has no task dir or task.yaml.
 type NoTask struct{ ID string }
 
-func (n *NoTask) Error() string { return "no task " + n.ID + "; list the tasks with munsu ls" }
+func (n *NoTask) Error() string { return "no task " + n.ID }
+
+// Missing is the refusal for a task id with no task dir or task.yaml. Its step fits every verb;
+// a verb with a truer one gives that instead.
+func Missing(id string) error {
+	return &refusal.Refusal{Why: "no task " + id, Step: "list the tasks with munsu ls", Cause: &NoTask{ID: id}}
+}
 
 // LockTasks flocks each task dir in chain order, root first, so ancestors are always
 // taken before descendants.
@@ -253,7 +247,7 @@ func lockTasks(h Home, chain []string, how int) (*Lock, error) {
 	for _, id := range chain {
 		f, err := os.OpenFile(h.Tasks(id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 		if errors.Is(err, fs.ErrNotExist) {
-			err = &NoTask{ID: id}
+			err = Missing(id)
 		}
 		if err != nil {
 			l.Unlock()

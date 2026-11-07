@@ -24,10 +24,10 @@ type Finding struct {
 }
 
 // Diagnose reports stuck state, and notes the pid a dead seat left running outside munsu's
-// sight, and changes nothing; registered says whether the home's watcher service is
-// registered. Pane hosts are only read, and not at all from a seat, whose tmux cannot reach
-// munsu's pane server.
-func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
+// sight, and changes nothing; step is the service step for a watcher in state with beat b.
+// Pane hosts are only read, and not at all from a seat, whose tmux cannot reach munsu's pane
+// server.
+func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []string, error) {
 	ts, err := List(e)
 	if err != nil {
 		return nil, nil, err
@@ -89,7 +89,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if len(ids) > 1 {
 			which = "tasks " + strings.Join(ids, ", ") + " are"
 		}
-		add("no_watcher", beat.ServiceStep(w, b.Ident.PID, registered), "%s live and %s%s", which, none, waitingOnWatcher(ts))
+		add("no_watcher", step(w, b), "%s live and %s%s", which, none, waitingOnWatcher(ts))
 	}
 	for _, t := range ts {
 		live[t.ID] = true
@@ -120,7 +120,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 				inbox = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps).Inbox()
 			} else {
 				r := t.badParent()
-				add("bad_parent", r.step, "%s", r.why)
+				add("bad_parent", r.Step, "%s", r.Why)
 			}
 		}
 		host, err := e.Host(t.Host)

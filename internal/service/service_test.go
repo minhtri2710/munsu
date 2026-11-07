@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -181,6 +182,19 @@ func TestIdentity(t *testing.T) {
 	}
 	if label(uid, other) == got || label(uid+1, h) == got {
 		t.Error("another home or uid names the same service")
+	}
+	// A home not created yet names the service it has once created, and status, which changes
+	// nothing, does not create it.
+	fresh := store.Home{Root: filepath.Join(link, "new", ".munsu")}
+	st, err := New("darwin", t.TempDir(), uid, nil).Status(fresh, environ)
+	if _, lerr := os.Lstat(fresh.Root); err != nil || !errors.Is(lerr, fs.ErrNotExist) {
+		t.Errorf("status of a home not created yet: %v; it made %s (%v)", err, fresh.Root, lerr)
+	}
+	if err := os.MkdirAll(fresh.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if label(uid, fresh) != st.Service {
+		t.Error("a home not created yet names another service than once created")
 	}
 }
 
@@ -754,6 +768,7 @@ func TestRefusals(t *testing.T) {
 					t.Fatal(err)
 				}
 				if tc.old {
+					os.MkdirAll(filepath.Dir(s.m.path(u.Label)), 0o700)
 					if err := os.WriteFile(s.m.path(u.Label), []byte("old"), 0o600); err != nil {
 						t.Fatal(err)
 					}

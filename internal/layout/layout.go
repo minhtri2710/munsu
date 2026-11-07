@@ -16,6 +16,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -43,7 +44,7 @@ type Role struct {
 	ReportsTo     string       `yaml:"reports_to,omitempty"`
 	CanSpawn      []string     `yaml:"can_spawn,omitempty"`
 	CanStart      bool         `yaml:"can_start,omitempty"`
-	CanManage     []string     `yaml:"can_manage,omitempty"`
+	CanManage     []Verb       `yaml:"can_manage,omitempty"`
 	Args          []string     `yaml:",omitempty"`
 	Model, Effort string       `yaml:",omitempty"`
 	Worktree      string       `yaml:",omitempty"`
@@ -120,7 +121,16 @@ var (
 	// TokenRE is the form of a role's model or effort.
 	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu"}
-	verbs    = []string{"review", "restart", "stop"}
+	verbs    = []Verb{VerbReview, VerbRestart, VerbStop}
+)
+
+// Verb is what a role's can_manage grants over a descendant.
+type Verb string
+
+const (
+	VerbReview  Verb = "review"
+	VerbRestart Verb = "restart"
+	VerbStop    Verb = "stop"
 )
 
 // places are where the types a layout file decodes into sit in it.
@@ -166,7 +176,7 @@ var (
 func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
 	data, isBuiltin, err = Layouts.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, false, noLayout{name, userDir}
+		return nil, false, &refusal.Refusal{Why: fmt.Sprintf("no layout %q in %s/ or the built-in layouts", name, userDir), Step: "list them with munsu layout list", Cause: ErrNoLayout}
 	}
 	return data, isBuiltin, err
 }
@@ -175,21 +185,13 @@ func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
 func Prompt(file, userDir string) ([]byte, error) {
 	data, _, err := prompts.Load(userDir, file)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("no prompt %q in %s/ or the built-in prompts; add it there, or set the role's prompt to one that exists", file, userDir)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("no prompt %q in %s/ or the built-in prompts", file, userDir), Step: "add it there, or set the role's prompt to one that exists"}
 	}
 	return data, err
 }
 
 // ErrNoLayout matches the error for a layout in neither the user dir nor the built-ins.
 var ErrNoLayout = errors.New("no such layout")
-
-type noLayout struct{ name, dir string }
-
-func (e noLayout) Error() string {
-	return fmt.Sprintf("no layout %q in %s/ or the built-in layouts; list them with munsu layout list", e.name, e.dir)
-}
-
-func (noLayout) Is(target error) bool { return target == ErrNoLayout }
 
 // Facts are the harness and provider facts validation needs; the caller supplies them. Both
 // hold for a harness that does not load, whose load error the caller reports instead.

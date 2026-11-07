@@ -60,8 +60,15 @@ func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " +
 func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 	r := &rig{snap: snap}
 	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
-		Snapshot: func(id, seat string, _ bool) (snapshot.Snapshot, error) {
+		Snapshot: func(id, seat string, notices bool) (snapshot.Snapshot, error) {
 			s := r.snap
+			// The notices are read only when asked.
+			if !notices {
+				s.Tasks = slices.Clone(s.Tasks)
+				for i := range s.Tasks {
+					s.Tasks[i].Notices = nil
+				}
+			}
 			if seat != "" && r.screenErr {
 				return s, errors.New("no screen")
 			}

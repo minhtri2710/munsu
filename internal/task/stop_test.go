@@ -283,6 +283,11 @@ func TestStopRefusals(t *testing.T) {
 		{"clone tree on a branch the seat made with an unreviewed commit", mine(false),
 			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, which only that tree holds, with commits main does not hold, up to <head>; no round passed munsu/t1-mine: drop it with munsu stop t1 --discard, or have a round pass it first; --discard drops munsu/t1-mine with t1/soldier-1's tree"},
 		{"clone tree on a branch the seat made with an unreviewed commit, discarded", mine(true), ""},
+		{"clone tree on a branch the seat made, which git cannot read in the primary", func(f *fixture, w *taskdir.Seat) StopOpts {
+			o := mine(false)(f, w)
+			os.WriteFile(filepath.Join(f.primary, ".git", "HEAD"), []byte("garbage\n"), 0o644)
+			return o
+		}, "munsu/t1-mine not merged into main; no round passed munsu/t1-mine…\ngit cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again"},
 		{"work merged into the base branch", func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -445,7 +450,7 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"husk under the seat's tag", func(f *fixture, w *taskdir.Seat) StopOpts { f.host.husk = "t1/soldier-1"; return StopOpts{} }, ""},
 		{"process with its cwd in a tree", func(f *fixture, w *taskdir.Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
-			"the seats of t1 are stopped and every tree is kept: a process has its cwd in a tree (pid "},
+			"the seats of t1 are stopped and every tree is kept: a process has its cwd in a tree (pid …); end it, then run munsu stop t1"},
 		{"process with its cwd elsewhere", func(f *fixture, w *taskdir.Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
 		{"lsof cannot list cwds", func(f *fixture, w *taskdir.Seat) StopOpts {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
@@ -781,6 +786,8 @@ func TestStopContainment(t *testing.T) {
 			git(f.t, out, "init", "-q")
 			w.Tree.CommonDir = filepath.Join(out, ".git")
 		}, "git dir OUT/.git is not the primary's"},
+		{"git dir that does not exist", "git-worktree", func(f *fixture, w *taskdir.Seat, out string) { w.Tree.CommonDir = filepath.Join(out, "nope") },
+			"seat t1/soldier-1: git dir OUT/nope cannot be checked against the primary's: lstat OUT/nope: no such file or directory; nothing deleted"},
 		{"git dir is the primary's through a link", "git-worktree", func(f *fixture, w *taskdir.Seat, out string) {
 			os.Symlink(filepath.Join(f.primary, ".git"), filepath.Join(out, "git"))
 			w.Tree.CommonDir = filepath.Join(out, "git")
@@ -922,7 +929,7 @@ func TestSpawnContainment(t *testing.T) {
 			git(f.t, f.primary, "worktree", "add", "-q", "--detach", other)
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(f.primary, ".git", "worktrees", "other")+"\n"), 0o644)
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
-		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
+		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git; no lock removed; restore HOME/trees/t1/soldier-1/.git, then run the command again"},
 		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
 			os.MkdirAll(f.e.Home.Trees("t1", "elsewhere"), 0o700)
 			f.treePlugin(f.e.Home.Trees("t1", "elsewhere"))

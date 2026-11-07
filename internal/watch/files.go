@@ -12,7 +12,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -21,13 +20,14 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
-	"go.yaml.in/yaml/v3"
 )
 
 // files is the 1s pass over every live task. It routes every task's mail and makes no host call:
@@ -937,23 +937,23 @@ func (w *watcher) requests(t *task.Task, s string) {
 			continue
 		}
 		src, p := filepath.Join(w.seatDir(t, s).ReqIn(), name), filepath.Join(w.seatDir(t, s).Req(), name)
-		act, data, why := w.validate(t, s, name, src)
+		act, q, data, why := w.validate(t, s, name, src)
 		if err := cmp.Or(os.MkdirAll(filepath.Dir(p), 0o700), store.Rename(string(w.seatDir(t, s)), src, p)); err != nil {
 			w.once(t.ID, "request "+src, err.Error())
 			continue
 		}
-		if got, err := store.ReadNoFollow(p, taskdir.MaxRequest); why == "" && (err != nil || !bytes.Equal(got, data)) {
-			why = "the request changed while it was consumed"
+		if got, err := store.ReadNoFollow(p, taskdir.MaxRequest); why == nil && (err != nil || !bytes.Equal(got, data)) {
+			why = errors.New("the request changed while it was consumed")
 		}
 		cmd := ""
-		if why == "" {
-			cmd = leadCommand(data, t.Project)
+		if why == nil {
+			cmd = q.LeadCommand(t.Project)
 		}
 		if _, ok := reqUUID(name); ok && st.Retired {
 			w.unacted(t, s, name, cmd, nil)
 			continue
 		}
-		if why != "" {
+		if why != nil {
 			w.must(t.UUID, func() {
 				w.locked(t, func(t *task.Task) {
 					st, _ := w.seatDir(t, s).Seat()
@@ -961,7 +961,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 						w.unacted(t, s, name, "", nil)
 						return
 					}
-					w.answer(t, s, name, task.NoticeRefused, why, "")
+					w.answer(t, s, name, task.NoticeRefused, "", why)
 				})
 			})
 			continue
@@ -999,13 +999,9 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(c
 		case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
 			w.unacted(t, s, name, cmd, err)
 		case err != nil:
-			own, step := (*task.OwnStep)(nil), ""
-			if errors.As(err, &own) {
-				step = esc.Strip(own.Step)
-			}
-			w.answer(t, s, name, task.NoticeRefused, err.Error(), step)
+			w.answer(t, s, name, task.NoticeRefused, "", err)
 		default:
-			w.answer(t, s, name, result, detail, "")
+			w.answer(t, s, name, result, detail, nil)
 		}
 	})
 	if !answered {
@@ -1059,102 +1055,31 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, taskdir.Answered(p), step))
 }
 
-// plainArg is a request field the lead's command quotes as is.
-var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
-
-// leadCommand is the lead's own command for a valid request of a seat of a task in project, with
-// TEXT in place of its text, which reaches only a brief; "" when a field is not
-// a plain word. A start names the project, which the seat's start takes from its task.
-func leadCommand(data []byte, project string) string {
-	var k struct{ Kind task.RequestKind }
-	yaml.Unmarshal(data, &k)
-	cmd, plain, text := "munsu", true, false
-	arg := func(flag, v string) {
-		if v == "" {
-			return
-		}
-		if flag != "" {
-			cmd += " " + flag
-		}
-		cmd += " " + v
-		plain = plain && plainArg.MatchString(v)
-	}
-	switch k.Kind {
-	case task.RequestSpawn:
-		var q task.SpawnReq
-		yaml.Unmarshal(data, &q)
-		cmd += " spawn"
-		arg("", q.ID)
-		arg("", q.Role)
-		text = q.Text != ""
-	case task.RequestStart:
-		var q task.StartReq
-		yaml.Unmarshal(data, &q)
-		cmd += " start"
-		arg("", q.ID)
-		arg("--layout", q.Layout)
-		arg("--project", cmp.Or(q.Project, project))
-		arg("--harness", q.Harness)
-		text = q.Text != "" || q.BriefGiven
-	case task.RequestManage:
-		var m task.ManageReq
-		yaml.Unmarshal(data, &m)
-		arg("", m.Verb)
-		arg("", m.Target)
-		if m.Fresh {
-			cmd += " --fresh"
-		}
-		arg("--harness", m.Harness)
-		arg("--seat", m.Seat)
-	}
-	if !plain {
-		return ""
-	}
-	if text {
-		cmd += " -m TEXT, TEXT being the request's text"
-	}
-	return cmd
-}
-
-// validate reads request file p, then checks it as action does.
-func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), data []byte, why string) {
+// validate reads request file p, then decodes it and checks it as action does.
+func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), q task.Request, data []byte, why error) {
 	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
 	if _, ok := reqUUID(name); ok && err != nil {
-		return nil, nil, err.Error()
+		return nil, q, nil, err
 	}
-	act, why = w.action(t, s, name, data, false)
-	return act, data, why
+	q = task.DecodeRequest(data)
+	act, why = w.action(t, s, name, q, false)
+	return act, q, data, why
 }
 
-// action checks request name's name, size, fields and grant, and returns the action a valid one
-// runs as a job, holding mu but not the flock. A replay checks the request its consumed file
+// action checks request name's name, then q as Validate does, and returns the action a valid
+// one runs as a job, holding mu but not the flock. A replay checks the request its consumed file
 // holds here too, and its start only resumes.
-func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), why string) {
+func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bool) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), why error) {
 	req, ok := reqUUID(name)
 	if !ok {
-		return nil, "the file name is not <uuid>.yaml"
+		return nil, errors.New("the file name is not <uuid>.yaml")
 	}
-	if len(data) > taskdir.MaxRequest {
-		return nil, fmt.Sprintf("the request is over %d bytes", taskdir.MaxRequest)
+	if r := q.Validate(w.e, t, s); r != nil {
+		return nil, r
 	}
-	var k struct{ Kind task.RequestKind }
-	yaml.Unmarshal(data, &k)
-	var keys map[string]any
-	yaml.Unmarshal(data, &keys)
-	_, dry := keys["dry_run"]
-	ask := task.Step(t.Layout.Up(s), "ask %s")
-	role, _ := t.Layout.SeatRole(s)
-	r := t.Layout.Roles[role]
-	var m task.ManageReq
-	switch k.Kind {
+	switch q.Kind {
 	case task.RequestSpawn:
-		var q task.SpawnReq
-		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, esc.OneLine(err.Error())
-		}
-		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
-			return nil, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
-		}
+		q := q.Spawn
 		return func(ctx context.Context) (task.NoticeKind, string, error) {
 			e, seat, err := w.e, "", error(nil)
 			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
@@ -1164,18 +1089,9 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 				return task.NoticeSpawned, q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
 			return task.NoticeSpawned, q.ID + "/" + seat, err
-		}, ""
+		}, nil
 	case task.RequestStart:
-		if dry {
-			return nil, "a seat cannot dry-run start; " + ask
-		}
-		var q task.StartReq
-		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, esc.OneLine(err.Error())
-		}
-		if !r.CanStart {
-			return nil, fmt.Sprintf("role %s may not start tasks", role)
-		}
+		q := q.Start
 		return func(ctx context.Context) (task.NoticeKind, string, error) {
 			e, by := w.e, t.ID+"/"+s
 			var c *task.Task
@@ -1202,46 +1118,13 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 				return task.NoticeStarted, q.ID + "; " + w.seatsFailed(t, req, q.ID, w.rounds(q.ID), err), nil
 			}
 			return task.NoticeStarted, q.ID, err
-		}, ""
-	case task.RequestManage:
-	default:
-		return nil, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
+		}, nil
 	}
-	if err := store.DecodeYAML(data, &m); err != nil {
-		return nil, esc.OneLine(err.Error())
-	}
-	for _, k := range []string{"discard", "children"} {
-		if _, ok := keys[k]; ok {
-			return nil, "--discard and --children are the lead's (never manageable); " + ask
-		}
-	}
-	if dry {
-		return nil, "a seat cannot dry-run " + cmp.Or(m.Verb, string(k.Kind)) + "; " + ask
-	}
-	id, seat, _ := strings.Cut(m.Target, "/")
-	// A task never descends from its own seat, so only its lead retires one of its seats.
-	own := ""
-	if m.Verb == "stop" && m.Seat != "" && id == t.ID {
-		own = ", and only the lead retires a seat of task " + id
-	}
-	switch {
-	case !slices.Contains(r.CanManage, m.Verb):
-		why = fmt.Sprintf("role %s may not manage %stask %s%s", role, strings.TrimPrefix(m.Verb+" on ", " on "), id, own)
-	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
-		why = "flags are closed: restart takes fresh and harness, stop takes seat"
-	case (m.Verb == "restart") != (seat != ""):
-		why = "restart names <id>/<seat>; review and stop name <id>"
-	// A stop of a stopped task goes on to task.Stop, which answers it as the lead's stop does and
-	// checks descent against its record.
-	case !exists(string(w.taskDir(id))) && m.Verb != "stop":
-		why = cmp.Or(task.StoppedWhy(w.e, id), fmt.Sprintf("task %s does not exist", id))
-	case exists(string(w.taskDir(id))) && !task.Descends(w.e, id, t.ID+"/"+s):
-		why = fmt.Sprintf("task %s does not descend from %s/%s%s", id, t.ID, s, own)
-	}
+	m := q.Manage
 	return func(ctx context.Context) (task.NoticeKind, string, error) {
-		detail, err := w.manage(ctx, t, s, req, id, seat, m)
+		detail, err := w.manage(ctx, t, s, req, m)
 		return task.NoticeManaged, detail, err
-	}, why
+	}, nil
 }
 
 // rounds is how many rounds task id has recorded.
@@ -1260,10 +1143,11 @@ func (w *watcher) rounds(id string) (n int) {
 // ended. A review that opened a round and then failed answers managed, since the round is
 // recorded and its readers respawn on resume. A retire is logged, as the watcher acted. name is
 // the request's file name's uuid.
-func (w *watcher) manage(ctx context.Context, by *task.Task, s, name, id, seat string, m task.ManageReq) (string, error) {
+func (w *watcher) manage(ctx context.Context, by *task.Task, s, name string, m task.ManageReq) (string, error) {
 	e, req := w.e, by.ID+"/"+s
+	id, seat := m.TaskSeat()
 	switch m.Verb {
-	case "review":
+	case layout.VerbReview:
 		var n int
 		var sup taskdir.Round
 		var err error
@@ -1279,58 +1163,56 @@ func (w *watcher) manage(ctx context.Context, by *task.Task, s, name, id, seat s
 			return detail + "; " + w.seatsFailed(by, name, id, n, err), nil
 		}
 		return detail, nil
-	case "restart":
+	case layout.VerbRestart:
 		var err error
 		w.off(func() { err = task.Restart(ctx, e, id, seat, m.Fresh, m.Harness, req) })
 		if len(task.SpawnFailures(err)) > 0 {
 			return "", errors.New(w.seatsFailed(by, name, id, w.rounds(id), err))
 		}
 		return "restart of " + id + "/" + seat, err
-	case "stop":
-		k, kerr := task.Load(e, id)
-		var r task.StopResult
-		var err error
-		w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{Seat: m.Seat, Requester: req}) })
-		if kerr != nil {
-			k = r.Moved
-		}
-		if k != nil {
-			w.afterStop(k, r)
-		}
-		what := id
-		if m.Seat != "" {
-			what += "/" + m.Seat
-		}
-		// A task in its record is stopped, so a failed apply, the one failure after the move, is
-		// part of the answer: its step, munsu stop again, is the seat's own.
-		var pend string
-		if r.Moved != nil && err != nil {
-			pend, err = esc.OneLine(err.Error()), nil
-			w.log(fmt.Sprintf("managed stop of %s by %s: %s", id, req, pend))
-		}
-		if r.Already {
-			did := "stop of " + what + ": already stopped"
-			if len(r.Applied) > 0 {
-				did += "; the pending stop apply of " + strings.Join(r.Applied, ", ") + " ran"
-			}
-			return did, err
-		}
-		if m.Seat != "" && err == nil {
-			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
-		}
-		did := slices.Concat([]string{"stop of " + what}, r.Branches(), r.Unpassed)
-		if r.Switched != "" {
-			did = append(did, r.Switched)
-		}
-		if r.Moved != nil {
-			did = append(did, "its record is "+string(r.Moved.Dir()))
-		}
-		if pend != "" {
-			did = append(did, pend)
-		}
-		return strings.Join(did, "; "), err
 	}
-	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
+	k, kerr := task.Load(e, id)
+	var r task.StopResult
+	var err error
+	w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{Seat: m.Seat, Requester: req}) })
+	if kerr != nil {
+		k = r.Moved
+	}
+	if k != nil {
+		w.afterStop(k, r)
+	}
+	what := id
+	if m.Seat != "" {
+		what += "/" + m.Seat
+	}
+	// A task in its record is stopped, so a failed apply, the one failure after the move, is
+	// part of the answer: its step, munsu stop again, is the seat's own.
+	var pend string
+	if r.Moved != nil && err != nil {
+		pend, err = esc.OneLine(err.Error()), nil
+		w.log(fmt.Sprintf("managed stop of %s by %s: %s", id, req, pend))
+	}
+	if r.Already {
+		did := "stop of " + what + ": already stopped"
+		if len(r.Applied) > 0 {
+			did += "; the pending stop apply of " + strings.Join(r.Applied, ", ") + " ran"
+		}
+		return did, err
+	}
+	if m.Seat != "" && err == nil {
+		w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
+	}
+	did := slices.Concat([]string{"stop of " + what}, r.Branches(), r.Unpassed)
+	if r.Switched != "" {
+		did = append(did, r.Switched)
+	}
+	if r.Moved != nil {
+		did = append(did, "its record is "+string(r.Moved.Dir()))
+	}
+	if pend != "" {
+		did = append(did, pend)
+	}
+	return strings.Join(did, "; "), err
 }
 
 // afterStop tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
@@ -1379,22 +1261,18 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 // descending from the seat under the flocks the resume holds; a start whose child is gone, a
 // review or a restart would act twice, so it is refused as perhaps run.
 func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
-	var k struct {
-		Kind task.RequestKind
-		Verb string
-	}
-	yaml.Unmarshal(data, &k)
-	act, why := w.action(t, s, name, data, true)
+	q := task.DecodeRequest(data)
+	act, why := w.action(t, s, name, q, true)
 	switch {
-	case why != "":
-		w.answer(t, s, name, task.NoticeRefused, why, "")
-	case k.Kind == task.RequestManage && k.Verb != "stop":
-		w.answer(t, s, name, task.NoticeRefused, "interrupted, perhaps after it ran", "")
+	case why != nil:
+		w.answer(t, s, name, task.NoticeRefused, "", why)
+	case q.Kind == task.RequestManage && q.Manage.Verb != layout.VerbStop:
+		w.answer(t, s, name, task.NoticeRefused, "", errors.New("interrupted, perhaps after it ran"))
 	default:
 		w.job(t.UUID, "", func() {
-			w.act(t, s, name, leadCommand(data, t.Project), data, func(ctx context.Context) (result task.NoticeKind, detail string, err error) {
+			w.act(t, s, name, q.LeadCommand(t.Project), data, func(ctx context.Context) (result task.NoticeKind, detail string, err error) {
 				result, detail, err = act(ctx)
-				if k.Kind == task.RequestStart && errors.Is(err, task.ErrNotDescendant) {
+				if q.Kind == task.RequestStart && errors.Is(err, task.ErrNotDescendant) {
 					err = errors.New("interrupted, perhaps after it ran")
 				}
 				if err != nil {
@@ -1411,18 +1289,17 @@ type began struct{ error }
 
 func (b began) Unwrap() error { return b.error }
 
-// answer writes the result into the consumed request and sends it to the requester. A refusal
-// reaches the seat as its reason, the first line of its text before its first "; ", since
-// every step a seat cannot run follows a "; ". Then comes own, the refusal's step that the seat
-// runs itself, or with none the step to ask the seat it reports to; the lead's log keeps the
-// whole text.
-func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, why, own string) {
-	p, text := filepath.Join(w.seatDir(t, s).Req(), name), result.String()+" "+why
-	if result == task.NoticeRefused {
-		w.log(fmt.Sprintf("request %s refused: %s", taskdir.Answered(p), why))
+// answer writes the result into the consumed request and sends it to the requester. A refusal,
+// err, reaches the seat as the first line of its reason, since every step a seat cannot run is
+// the lead's. Then comes the refusal's own step, which the seat runs itself, or with none the
+// step to ask the seat it reports to; the lead's log keeps the whole text.
+func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, detail string, err error) {
+	p, text := filepath.Join(w.seatDir(t, s).Req(), name), result.String()+" "+detail
+	if err != nil {
+		w.log(fmt.Sprintf("request %s refused: %s", taskdir.Answered(p), err))
+		why, own := refusal.Reason(err)
 		why, _, _ = strings.Cut(esc.Strip(why), "\n")
-		why, _, _ = strings.Cut(why, "; ")
-		text = "refused: " + why + "; " + cmp.Or(own, task.Step(t.Layout.Up(s), "ask %s"))
+		text = "refused: " + why + "; " + cmp.Or(esc.Strip(own), task.Step(t.Layout.Up(s), "ask %s"))
 	}
 	c := consumed{Request: request(p), Result: esc.Strip(strings.TrimSpace(text))}
 	w.record(t, p, c)
@@ -1447,7 +1324,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			case err == nil && c.Acting:
 				w.replay(t, s, d.Name(), []byte(c.Request))
 			default:
-				w.answer(t, s, d.Name(), task.NoticeRefused, "interrupted", "")
+				w.answer(t, s, d.Name(), task.NoticeRefused, "", errors.New("interrupted"))
 			}
 		}
 	}
@@ -1479,6 +1356,11 @@ func (w *watcher) recover() {
 	for _, t := range ts {
 		ents, _ := os.ReadDir(t.Dir().Hooks())
 		for _, d := range ents {
+			// A marker write a crash cut short left its temp file.
+			if taskdir.IsTemp(d.Name()) {
+				os.Remove(t.Dir().Hook(d.Name()))
+				continue
+			}
 			text, err := store.ReadNoFollow(t.Dir().Hook(d.Name()), 1<<20)
 			k, ok := task.ParseNoticeKey(d.Name())
 			if err == nil && !ok {

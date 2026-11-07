@@ -218,7 +218,6 @@ func (a *app) effectiveConfig(path string) configDoc {
 func (a *app) configView(d configDoc) string {
 	r := a.r()
 	unset := ui.Mark(ui.Warning, "unset")
-	list := func(s []string) string { return esc.Strip(strings.Join(s, ", ")) }
 	row := func(k string, s setting[string]) [3]string {
 		if s.Source == sourceUnset {
 			return [3]string{k, unset, ""}

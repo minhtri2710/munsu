@@ -440,7 +440,7 @@ func TestCheckID(t *testing.T) {
 		"fix-login":                     "",
 		"fix-login.2":                   "",
 		"9":                             "",
-		"Fix_Login":                     "for example fix-login",
+		"Fix_Login":                     `task id "Fix_Login" is not valid; use 1-40 lowercase letters…for example fix-login`,
 		"fix_login":                     "for example fix-login",
 		"fix..login":                    "for example fix.login",
 		"fix--login":                    "for example fix-login",
@@ -532,8 +532,8 @@ func TestStartRefusals(t *testing.T) {
 			once(&f.e.Sys.beforeApplyWait, func() { os.Remove(rec); store.Unflock(lf) })
 		}, "t1", ""},
 		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
-		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"`},
-		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
+		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"; use tmux, herdr or rex`},
+		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing; enable its plugin or set worktree in config.yaml"},
 		{"provider clone", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
@@ -546,7 +546,7 @@ func TestStartRefusals(t *testing.T) {
 			f.e.Config.Projects["p"] = p
 		}, "t1", "worktree provider gate is missing"},
 		{"no project", func(f *fixture) { f.project = "" }, "t1", "is not inside any project; run munsu init there or pass --project"},
-		{"unknown project", func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project`},
+		{"unknown project", func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project with a project munsu init recorded`},
 		{"recorded project", func(f *fixture) { f.project = "p" }, "t1", ""},
 		{"recorded project whose path is gone", func(f *fixture) { os.Rename(f.primary, f.primary+".gone") }, "t1",
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
@@ -623,7 +623,7 @@ func TestStartRefusals(t *testing.T) {
 		{"host over max_load", func(f *fixture) { f.load(1, 2, nil); f.again = "munsu start t1 --brief 'a b.md' --wait" }, "t1",
 			"host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu start t1 --brief 'a b.md' --wait"},
 		{"host under max_load", func(f *fixture) { f.load(1, 0.5, nil) }, "t1", ""},
-		{"load unreadable with max_load set", func(f *fixture) { f.load(1, 0, errors.New("no sysctl")) }, "t1", "host_busy: the load average is unreadable (no sysctl) and max_load is 1"},
+		{"load unreadable with max_load set", func(f *fixture) { f.load(1, 0, errors.New("no sysctl")) }, "t1", "host_busy: the load average is unreadable (no sysctl) and max_load is 1; fix it or unset max_load in config.yaml, then run munsu start"},
 		{"load unreadable with max_load unset", func(f *fixture) { f.load(0, 0, errors.New("no sysctl")) }, "t1", ""},
 		{"direct on a detached HEAD", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
@@ -661,7 +661,7 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
 		}, "t1", ""},
 		{"direct beside a direct task", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
-			"task t2 already has a direct writer in the primary"},
+			"task t2 already has a direct writer in the primary…; stop it with munsu stop t2, or give this task's writers their own trees with worktree: git-worktree"},
 		{"direct beside a git-worktree task", func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
 		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Tasks("t2"), 0o700) }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {

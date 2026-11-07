@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -129,6 +130,15 @@ func source(k asset.Kind, name, dir string) string {
 	return "user"
 }
 
+// list is s as one cell, comma-separated.
+func list[S ~string](s []S) string {
+	t := make([]string, len(s))
+	for i, v := range s {
+		t[i] = string(v)
+	}
+	return esc.Strip(strings.Join(t, ", "))
+}
+
 // listed is each of k's names with its source, for the JSON of layout list and harness list.
 func listed(k asset.Kind, names []string, dir string) []map[string]string {
 	out := make([]map[string]string, len(names))
@@ -239,7 +249,6 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 		}
 		return ui.Mark(ui.Unset, "no")
 	}
-	list := func(s []string) string { return esc.Strip(strings.Join(s, ", ")) }
 	cols := []struct {
 		head string
 		cell func(layout.Role) string
@@ -497,7 +506,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if ver == "" {
 			break
 		}
-		msg, err := ad.Check(v, ver, nd.Key, "munsu harness verify "+n+" --project "+nd.Project)
+		warn, fail := ad.Check(v, ver, nd.Key, "munsu harness verify "+n+" --project "+nd.Project)
 		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
 			if other {
 				h.stale = append(h.stale, nd.Provider)
@@ -505,17 +514,11 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 				h.none = append(h.none, nd.Provider)
 			}
 		}
-		if err != nil {
-			msg = err.Error()
-		}
-		if msg == "" {
+		p := cmp.Or(fail, warn)
+		if p == nil {
 			continue
 		}
-		note, step, ok := strings.Cut(esc.Strip(msg), "; run ")
-		if !ok {
-			note, step, _ = strings.Cut(note, "; ")
-		}
-		note = fmt.Sprintf("project %s needs %s: %s", esc.Strip(nd.Project), esc.Strip(nd.Provider), note)
+		note, step := fmt.Sprintf("project %s needs %s: %s", esc.Strip(nd.Project), esc.Strip(nd.Provider), esc.Strip(p.Note)), esc.Strip(p.Step)
 		if !slices.Contains(h.notes, note) {
 			h.notes = append(h.notes, note)
 		}

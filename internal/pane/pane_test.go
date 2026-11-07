@@ -207,7 +207,7 @@ func TestAliveAndKill(t *testing.T) {
 	}{
 		{"matching ident kills", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), proc.Alive, "", "", false},
 		{"interpreter-run program matches", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), proc.Alive, "", "", false},
-		{"start time mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, ErrMismatch.Error(), "", false},
+		{"start time mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, "process identity does not match the recorded seat; not signalled", "", false},
 		{"program mismatch never signals", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
 		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
 		{"another program in another pane never signals", seatTag, 999, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
@@ -903,7 +903,7 @@ func TestPaneRecordOwner(t *testing.T) {
 		{"herdr", "a recorded workspace closed since workspace list is replaced", herdrOwns("w9"), "", slices.Concat(list, tab, create), "w5:p1", "w5", "workspace_not_found"},
 		{"herdr", "a recorded workspace whose tab create fails otherwise refuses", herdrOwns("w9"), "server_error", slices.Concat(list, tab), "", "", "server_error"},
 		{"herdr", "a recorded workspace the server lost is replaced", herdrOwns("w7"), "", append(list, create...), "w5:p1", "w5", ""},
-		{"herdr", "an unreadable record refuses", "\x00{", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"herdr", "an unreadable record refuses", "\x00{", "; once no munsu seat runs, remove it", nil, "", "", ""},
 		{"herdr", "a record in another format refuses", "format: other\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
 		{"herdr", "a record entry without a workspace refuses", "format: munsu-herdr/1\nowned: [{server: \"\"}]\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
 		{"herdr", "a record without the format refuses", "owned: [{server: \"\", place: w9}]\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
@@ -1097,11 +1097,11 @@ func TestNewRefusals(t *testing.T) {
 		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "/h", "", "herdr is not installed", nil},
 		{"installed herdr allows", "herdr", both, "/h", "", "", &herdr{}},
 		{"missing rex blocks", "rex", fakeBins(t, "tmux"), "/h", rexSrv, "rex is not installed", nil},
-		{"rex without REX_SERVER blocks", "rex", both, "/h", "", "rex needs REX_SERVER", nil},
+		{"rex without REX_SERVER blocks", "rex", both, "/h", "", "rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal", nil},
 		{"rex with REX_SERVER allows", "rex", both, "/h", rexSrv, "", &rex{}},
 		{"unknown host blocks", "zellij", both, "/h", "", `unknown pane host "zellij"`, nil},
 		{"binary found only through a relative PATH entry blocks with its reason", "tmux", ".", "/h", "", "cannot run executable found relative to current directory", nil},
-		{"home whose tmux socket is one byte over the limit blocks", "tmux", both, home(limit + 1), "", "home path too long for a tmux socket", nil},
+		{"home whose tmux socket is one byte over the limit blocks", "tmux", both, home(limit + 1), "", "home path too long for a tmux socket; use a shorter home", nil},
 		{"home whose tmux socket is at the limit allows", "tmux", both, home(limit), "", "", &tmux{}},
 	}
 	for _, r := range rows {

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -72,21 +73,21 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdi
 	}
 	s := t.HandinSeat()
 	if s == "" {
-		return 0, taskdir.Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep(e.dead(t)))
+		return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("task %s has no hand-in seat to review", id), Step: t.endStep(e.dead(t))}
 	}
 	sha, err := t.Tip(ctx, e, s)
 	if err != nil {
 		return 0, taskdir.Round{}, err
 	}
 	if sha == t.BaseSha {
-		return 0, taskdir.Round{}, fmt.Errorf("the head of %s is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send %[1]s TEXT), then run munsu review %[3]s again", t.tag(s), sha, id)
+		return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("the head of %s is still the task's base sha %s, so there is nothing to review", t.tag(s), sha), Step: fmt.Sprintf("have it commit its work (munsu send %s TEXT), then run munsu review %s again", t.tag(s), id)}
 	}
 	rs, err := t.dir.Rounds()
 	if err != nil {
 		return 0, taskdir.Round{}, err
 	}
 	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != taskdir.RoundStalled && rs[n-1].Sha == sha {
-		return 0, taskdir.Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, rs[n-1].Outcome)
+		return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("the head of task %s is still %s (%s)", id, sha, rs[n-1].Outcome), Step: "a managed review runs only after STALLED or a new hand-in commit"}
 	}
 	return t.OpenRound(ctx, e, sha)
 }

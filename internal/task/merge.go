@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -85,7 +86,7 @@ func (p *stopping) merged(e Env) error {
 				tip, ferr := g.Run(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/"+b)
 				switch {
 				case ferr != nil:
-					bad = append(bad, stepped{fmt.Errorf("git cannot read branch %s in the primary %s (%v); fix git there, then run %s again", b, proj.Path, ferr, again)})
+					bad = append(bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read branch %s in the primary %s (%v)", b, proj.Path, ferr), Step: fmt.Sprintf("fix git there, then run %s again", again)}})
 				case tip == head:
 					count := "commits"
 					n, cerr := g.Run(ctx, "rev-list", "--count", head, "^refs/heads/"+t.BaseBranch)
@@ -280,7 +281,7 @@ func (p *stopping) merged(e Env) error {
 		}
 	}
 	why := strings.Join(append([]string{rule}, moved...), "; ")
-	return errors.Join(append([]error{&refusal{why, strings.Join(steps, "; ")}}, bad...)...)
+	return errors.Join(append([]error{&refusal.Refusal{Why: why, Step: strings.Join(steps, "; ")}}, bad...)...)
 }
 
 // ancestry is the commit graph above the best common ancestor, base, of a set of commits,

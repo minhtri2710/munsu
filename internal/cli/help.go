@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -110,9 +111,8 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
 munsu watch --once`},
 	"munsu service": {"admin", `munsu service install
 munsu service status`},
-	"munsu service install": {"", `munsu service install`},
-	"munsu service restart": {"", `# after installing a new munsu binary
-munsu service restart`},
+	"munsu service install":   {"", service.Step{Verb: service.Reinstall}.String()},
+	"munsu service restart":   {"", "# after installing a new munsu binary\n" + service.Step{Verb: service.Restart}.String()},
 	"munsu service uninstall": {"", `munsu service uninstall`},
 	"munsu service status": {"", `munsu service status
 munsu service status --json`},

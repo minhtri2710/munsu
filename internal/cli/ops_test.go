@@ -209,6 +209,9 @@ func TestCheck(t *testing.T) {
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"
 	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone}\n"
 	const needs = "attention: {needs_input: [\"NEED?\"]}\n"
+	standing := func(verb string) string {
+		return "name: mine\nstanding: true\nroles:\n  captain: {harness: fake, count: 1, access: none, prompt: soldier.md, can_start: true, can_manage: [review, " + verb + "]}\n"
+	}
 	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey("", "", nil)
 	// probe is mine with a role on plugin provider probe, and passes of fake for providers.
 	probe := func(providers ...string) map[string]string {
@@ -246,6 +249,9 @@ func TestCheck(t *testing.T) {
 		{"verified.yaml does not parse", map[string]string{"verified.yaml": "rows: [\n"}, 1, `"$HOME/.munsu/verified.yaml: yaml: line 1: did not find expected node content"`},
 		{"invalid layout", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "count: 1, access: read", "count: 0, access: read", 1),
 			"harnesses/fake.yaml": fake, "verified.yaml": passed}, 1, "mine.yaml: role reviewer: count must be at least 1"},
+		{"standing layout whose can_manage holds another verb", map[string]string{"layouts/mine.yaml": standing("merge"), "harnesses/fake.yaml": fake, "verified.yaml": passed}, 1,
+			"mine.yaml: role captain: can_manage holds only review, restart and stop, not merge"},
+		{"standing layout whose can_manage holds the verbs", map[string]string{"layouts/mine.yaml": standing("stop"), "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"errors": [],`},
 		{"layout prompt missing", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "prompt: reviewer.md", "prompt: nope.md", 1),
 			"harnesses/fake.yaml": fake, "verified.yaml": passed}, 1, `mine.yaml: role reviewer prompt: no prompt \"nope.md\" in `},
 		{"layout prompt in the layouts dir", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "prompt: reviewer.md", "prompt: mine.md", 1),

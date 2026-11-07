@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -310,7 +311,7 @@ func TestDiagnose(t *testing.T) {
 				live[tag] = true
 			}
 			f.e.Host = func(string) (pane.Host, error) { return goneHost{f.host, live}, nil }
-			fs, notes, err := Diagnose(f.e, tc.registered)
+			fs, notes, err := Diagnose(f.e, func(w string, b beat.Beat) string { return service.NextStep(w, b.Ident.PID, tc.registered).String() })
 			if err != nil {
 				t.Fatal(err)
 			}

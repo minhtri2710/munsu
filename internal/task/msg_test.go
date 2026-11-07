@@ -153,6 +153,12 @@ func TestSendRoutes(t *testing.T) {
 		{"reader to a writer role's name", "t1", "reviewer-1.r1", "soldier", "soldier is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
 		{"lead to a stopped task", "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
 		{"seat to a stopped task", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
+		{"seat to a task a plugin command with a \"; \" stopped", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped (stopped by plugin forge after munsu deploy -m 'a; b'); send to lead instead", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
+			stopT3(f, tk)
+			if err := ByPlugin("forge", "deploy -m 'a; b'").write(taskdir.Dir(f.e.Home.Done("t3.1700000000"))); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
 		{"seat to a missing task", "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},
 		{"worker to a missing task", "t4", "helper-1", "t9/soldier-1", "no task t9; send to soldier-1 instead", "", "t4/seats/helper-1/rw/outbox", trioT4},
 		{"worker to the seat it reports to", "t4", "helper-1", "t4/soldier-1", "", "t4/helper-1", "t4/seats/helper-1/rw/outbox", trioT4},

@@ -63,7 +63,7 @@ func (a *app) lsCmd() *cobra.Command {
 // snapshot is ls's snapshot.Build, with what only the app knows; notices reads the lead notice
 // lines only the dashboard shows.
 func (a *app) snapshot(id, seat string, notices bool) (snapshot.Snapshot, error) {
-	in := snapshot.In{CfgErr: a.cfgErr, ServiceStep: a.serviceStep, Notices: notices}
+	in := snapshot.In{CfgErr: a.cfgErr, ServiceStep: a.serviceText, Notices: notices}
 	if a.cfgErr != nil {
 		in.ConfigStep = a.configStep()
 	}

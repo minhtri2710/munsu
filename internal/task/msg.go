@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -78,12 +79,6 @@ func ShellArg(s string) string {
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
-
-// OwnStep is a refusal whose step the requesting seat runs itself, such as munsu stop of a
-// descendant under its can_manage stop, so its answer keeps that step in place of asking up.
-type OwnStep struct{ Why, Step string }
-
-func (o *OwnStep) Error() string { return o.Why + "; " + o.Step }
 
 // Send writes a message into the sender's outbox for the watcher to route: a
 // from and a to line, steer's line, a blank line, then the whole body. dryRun only explains
@@ -176,11 +171,11 @@ func (e Env) sendGone(id string, err error) error {
 		if r.Why != "" {
 			why = " (" + r.Why + ")"
 		}
-		err = fmt.Errorf("task %s stopped%s; munsu ls %[1]s shows its record", id, why)
+		err = &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", id, why), Step: "munsu ls " + id + " shows its record"}
 	}
 	if e.Seat != "" {
-		why, _, _ := strings.Cut(err.Error(), "; ")
-		err = fmt.Errorf("%s; send to %s instead", why, e.Up())
+		why, _ := refusal.Reason(err)
+		err = &refusal.Refusal{Why: why, Step: "send to " + e.Up() + " instead"}
 	}
 	return err
 }
@@ -497,7 +492,7 @@ func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 		err = errors.New("no live task to wait on")
 	}
 	if err == nil && uuid != "" && id != "" && e.Seat == "" && boxes[0].uuid != uuid {
-		err = &store.NoTask{ID: id}
+		err = store.Missing(id)
 		if r, _ := stoppedAs(e, id, uuid); r != nil {
 			err = fmt.Errorf("%w; a later task %s, uuid %s, now holds the id: read its lead mail with munsu inbox %[2]s", r.mailNotice(), id, boxes[0].uuid)
 		}

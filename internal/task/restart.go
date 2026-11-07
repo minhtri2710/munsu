@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -33,11 +34,11 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	}
 	switch {
 	case harn != "" && len(r.Harness) == 1 && r.Harness[0] != harn:
-		return fmt.Errorf("harness %s is not in role %s's list %v: this task runs that role on %s alone, the harness its layout or its start gave it, and a task keeps its layout; to switch, list both in role %[2]s's harness with %[5]s", harn, roleName, []string(r.Harness), r.Harness[0], t.layoutEdit())
+		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v: this task runs that role on %s alone, the harness its layout or its start gave it, and a task keeps its layout", harn, roleName, []string(r.Harness), r.Harness[0]), Step: fmt.Sprintf("to switch, list both in role %s's harness with %s", roleName, t.layoutEdit())}
 	case harn != "" && !slices.Contains(r.Harness, harn):
-		return fmt.Errorf("harness %s is not in role %s's list %v; pick one of them", harn, roleName, []string(r.Harness))
+		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v", harn, roleName, []string(r.Harness)), Step: "pick one of them"}
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
-		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
+		return &refusal.Refusal{Why: fmt.Sprintf("harness %s cannot isolate, which %s seat %s needs", harn, r.Access, name), Step: fmt.Sprintf("pick an isolate harness from %v", []string(r.Harness))}
 	}
 	if err := t.restartable(name); err != nil {
 		return err

@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/minhtri2710/munsu/internal/asset"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -89,7 +90,7 @@ var Adapters = asset.Kind{Builtin: builtin, Dir: "builtin", Ext: ".yaml", Read: 
 func Load(name, userDir string) (*Adapter, error) {
 	data, isBuiltin, err := Adapters.Load(userDir, name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, unknown(name)
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("unknown harness %q", name), Step: "list adapters with munsu harness list", Cause: ErrNoHarness}
 	}
 	if err != nil {
 		return nil, err
@@ -148,14 +149,6 @@ var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: 
 
 // ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.
 var ErrNoHarness = errors.New("no such harness")
-
-type unknown string
-
-func (u unknown) Error() string {
-	return fmt.Sprintf("unknown harness %q; list adapters with munsu harness list", string(u))
-}
-
-func (unknown) Is(target error) bool { return target == ErrNoHarness }
 
 // Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets go.
 type Spawn struct {
@@ -501,21 +494,38 @@ func (a *Adapter) Version() (string, error) {
 	return v, nil
 }
 
+// Problem is what Check finds: a note, and the step that clears it, a command to run when Run
+// is set.
+type Problem struct {
+	Note, Step string
+	Run        bool
+}
+
+// Next is the step as a clause.
+func (p *Problem) Next() string {
+	if p.Run {
+		return "run " + p.Step
+	}
+	return p.Step
+}
+
+func (p *Problem) Error() string { return p.Note + "; " + p.Next() }
+
 // Check is the start gate: it refuses a version below min_version or a harness with
 // no live pass for k, and warns when the only pass is at another version. verify is the
 // command that takes the pass.
-func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn string, err error) {
+func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn, err *Problem) {
 	if a.MinVersion != "" && older(version, a.MinVersion) {
-		return "", fmt.Errorf("%s %s is below min_version %s; upgrade %s", a.Name, version, a.MinVersion, a.Name)
+		return nil, &Problem{Note: fmt.Sprintf("%s %s is below min_version %s", a.Name, version, a.MinVersion), Step: "upgrade " + a.Name}
 	}
 	ok, other := v.Pass(a.Name, version, k)
 	switch {
 	case ok:
-		return "", nil
+		return nil, nil
 	case other:
-		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run %s", a.Name, version, verify), nil
+		return &Problem{Note: fmt.Sprintf("%s %s has no live pass; it passed at another version", a.Name, version), Step: verify, Run: true}, nil
 	}
-	return "", fmt.Errorf("%s has no live pass for %s; run %s", a.Name, k.Describe(), verify)
+	return nil, &Problem{Note: fmt.Sprintf("%s has no live pass for %s", a.Name, k.Describe()), Step: verify, Run: true}
 }
 
 // Models runs models_cmd, bounded at 5s, and returns the models it lists: the selectors of a

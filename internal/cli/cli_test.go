@@ -114,7 +114,7 @@ func newRig(t *testing.T, tty bool) *rig {
 			return host, nil
 		},
 		svc: func() (*service.Service, error) {
-			return service.New("darwin", filepath.Join(home, "Library", "LaunchAgents"), os.Getuid(), func(_ time.Duration, argv ...string) error {
+			return service.New("darwin", home, os.Getuid(), func(_ time.Duration, argv ...string) error {
 				r.managed = append(r.managed, strings.Join(argv, " "))
 				return r.managerErr
 			}), nil
@@ -404,6 +404,47 @@ func register(t *testing.T, r *rig) {
 	write(t, reg, []byte{})
 }
 
+// serviceAt runs the home's watcher, pid, as the service a user manager that has nothing loaded
+// runs; its load starts watcher next in its place when next is not 0. It returns the service's
+// label and this process's pid.
+func serviceAt(t *testing.T, r *rig, pid, next int) (string, int) {
+	root, err := filepath.EvalSymlinks(filepath.Join(r.home, ".munsu"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	label := service.Label(os.Getuid(), root)
+	beats := func(pid int) {
+		id, err := proc.Probe(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now()
+		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), beat.Beat{Ident: id, Service: label, Ready: at, Time: at, Exe: beat.Exe{Ino: 1}})
+	}
+	beats(pid)
+	r.a.svc = func() (*service.Service, error) {
+		return service.New("darwin", r.home, os.Getuid(), func(_ time.Duration, argv ...string) error {
+			switch {
+			case argv[1] == "print":
+				return errors.New("exit status 113")
+			case argv[1] == "bootstrap" && next != 0:
+				beats(next)
+			}
+			return nil
+		}), nil
+	}
+	return label, os.Getpid()
+}
+
+// pinOut checks, once the test ran, that its stdout is want, byte for byte.
+func pinOut(t *testing.T, r *rig, want string) {
+	t.Cleanup(func() {
+		if got := r.out.String(); got != want {
+			t.Errorf("stdout %q, want %q", got, want)
+		}
+	})
+}
+
 // entries lists the task and seat dirs.
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
@@ -469,6 +510,15 @@ func TestRefusals(t *testing.T) {
 		{"service restart in a seat", "tmux", "soldier-1", []string{"service", "restart"}, "a seat cannot manage the watcher service; ask your lead", nil},
 		{"service uninstall in a seat", "tmux", "soldier-1", []string{"service", "uninstall"}, "a seat cannot manage the watcher service; ask your lead", nil},
 		{"service status in a seat", "tmux", "soldier-1", []string{"service", "status"}, "", nil},
+		{"service install from the lead", "tmux", "", []string{"service", "install"}, "", func(t *testing.T, r *rig) {
+			label, self := serviceAt(t, r, os.Getpid(), 0)
+			reg := filepath.Join(r.home, "Library", "LaunchAgents", label+".plist")
+			pinOut(t, r, fmt.Sprintf("{\n  \"changed\": true,\n  \"manager\": \"launchd\",\n  \"pid\": %d,\n  \"registration\": %q,\n  \"service\": %q,\n  \"state\": \"ready\"\n}\n", self, reg, label))
+		}},
+		{"service restart from the lead", "tmux", "", []string{"service", "restart"}, "", func(t *testing.T, r *rig) {
+			label, self := serviceAt(t, r, os.Getppid(), os.Getpid())
+			pinOut(t, r, fmt.Sprintf("{\n  \"pid\": %d,\n  \"previous_pid\": %d,\n  \"service\": %q,\n  \"state\": \"ready\"\n}\n", self, os.Getppid(), label))
+		}},
 		{"start with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, notReady, noWatcher},
 		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready watcher.
 		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
@@ -497,7 +547,7 @@ func TestRefusals(t *testing.T) {
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d, then "+notReady+"…munsu watch", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stale…munsu service restart", registeredStale},
-		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped…munsu service restart", registeredStopped},
+		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; restart its service with munsu service restart", registeredStopped},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
@@ -1165,6 +1215,18 @@ func TestStartConcludedCouncil(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 	if code := r.run("start", "sc1", "--dry-run", "--json"); code != 0 || !strings.Contains(r.out.String(), `"seats": []`) {
+		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	// Once its notice is read, a start with no brief never resumes it.
+	tk, err := task.Load(r.a.e, "sc1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _, ack, _ := tk.CouncilNotice(r.a.e)
+	write(t, filepath.Join(ack, key.String()), []byte{})
+	r.out.Reset()
+	r.err.Reset()
+	if code := r.run("start", "sc1", "--dry-run"); code != 1 || !strings.Contains(r.err.String(), "council sc1 has concluded and its notice was read, so a start stops it and never resumes it; run it again with munsu start sc1 --layout scout") {
 		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }

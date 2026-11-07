@@ -1,13 +1,13 @@
-// Package beat reads a home's watcher: its watch.beat and its readiness, with ServiceStep and
-// InstallStep, the step for a watcher that is not ready, and ExeOf, the executable identity the
-// watcher writes into its beat.
+// Package beat reads a home's watcher: its watch.beat, its readiness, its cadence, the holder in
+// watch.pid, and ExeOf, the executable identity the watcher writes into its beat.
 package beat
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -54,8 +54,21 @@ func ReadBeat(h store.Home) (Beat, error) {
 	return b, err
 }
 
-// StaleAfter is how old a ready watcher's last beat may be: three pane polls.
-const StaleAfter = 90 * time.Second
+// Interval is how often a watcher beats, and polls the panes, as it beats.
+const Interval = 30 * time.Second
+
+// StaleAfter is how old a ready watcher's last beat may be: three beats.
+const StaleAfter = 3 * Interval
+
+// ServiceEnv names the service that runs a watcher, set in its env by that service.
+const ServiceEnv = "MUNSU_SERVICE"
+
+// Holder is the pid in watch.pid, which names the watcher that holds watch.lock.
+func Holder(h store.Home) (int, bool) {
+	b, _ := store.ReadNoFollow(h.WatchPID(), 64)
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid, err == nil
+}
 
 // The states of a home's watcher.
 const (
@@ -92,23 +105,3 @@ func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.T
 	}
 	return WatcherReady, b
 }
-
-// ServiceStep is the step for a watcher in state that is not ready: a registered service is
-// restarted, which loads the registration as it is and so keeps the servers it was installed
-// with, where install would write the caller's env over it. A stale watcher with no registration,
-// which install could never replace while it holds watch.lock, is ended by its pid first, by the
-// caller, since munsu signals no watcher, and a stopped process takes a TERM only once
-// continued; any other is installed. With no registration, a foreground munsu watch is named too.
-func ServiceStep(state string, pid int, registered bool) string {
-	if registered {
-		return "munsu service restart"
-	}
-	if state == WatcherStale {
-		return fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", pid, InstallStep)
-	}
-	return InstallStep
-}
-
-// InstallStep is the step for a home with no registration: install installs the service with the
-// real user's manager whatever HOME is, so a foreground munsu watch is named too.
-const InstallStep = "munsu service install, or munsu watch in the foreground where no user manager should run it"

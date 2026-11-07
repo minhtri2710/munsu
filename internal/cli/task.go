@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"log"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -326,15 +325,18 @@ func (a *app) request(req any) error {
 // ready.
 func (a *app) ready() error {
 	if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w != beat.WatcherReady {
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w, b)))
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 	}
 	return nil
 }
 
-// serviceStep is beat.ServiceStep for a watcher in state w, beat b, and this home's registration.
-func (a *app) serviceStep(w string, b beat.Beat) string {
-	return beat.ServiceStep(w, b.Ident.PID, a.registered())
+// serviceStep is the service step for a watcher in state w, beat b, and this home's registration.
+func (a *app) serviceStep(w string, b beat.Beat) service.Step {
+	return service.NextStep(w, b.Ident.PID, a.registered())
 }
+
+// serviceText is serviceStep as a command, for ls and doctor.
+func (a *app) serviceText(w string, b beat.Beat) string { return a.serviceStep(w, b).String() }
 
 // queued warns, as what waits, when the home's watcher is not ready, so what a command queued
 // waits for it: the lead with the service step that makes it ready, a seat, which can run none,
@@ -346,18 +348,14 @@ func (a *app) queued(what string) {
 	}
 	step := "it moves once a watcher runs"
 	if a.e.Seat == "" {
-		step = stepClause(a.serviceStep(w, b))
+		step = a.serviceStep(w, b).Clause()
 	}
 	a.warn(fmt.Sprintf("the home's watcher is %s, so %s for it; %s", w, what, step))
 }
 
-// registered is whether the file munsu service would own for this home exists. A home that does
-// not exist has none, and its root is not created to find out. A service that cannot be resolved
-// has none either, so the step is install, which reports why.
+// registered is whether the file munsu service would own for this home exists. A service that
+// cannot be resolved has none, so the step is install, which reports why.
 func (a *app) registered() bool {
-	if _, err := os.Lstat(a.e.Home.Root); errors.Is(err, fs.ErrNotExist) {
-		return false
-	}
 	s, err := a.svc()
 	var reg string
 	if err == nil {
@@ -368,15 +366,6 @@ func (a *app) registered() bool {
 	}
 	_, err = os.Lstat(reg)
 	return !errors.Is(err, fs.ErrNotExist)
-}
-
-// stepClause names a step of beat.ServiceStep as a clause.
-func stepClause(step string) string {
-	if rest, ok := strings.CutPrefix(step, "munsu service "); ok {
-		verb, _, _ := strings.Cut(rest, ",")
-		return verb + " its service with " + step
-	}
-	return step
 }
 
 func (a *app) spawnCmd() *cobra.Command {
@@ -633,7 +622,7 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "review", Target: as[0]})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: layout.VerbReview, Target: as[0]})
 			}
 			if err := a.ready(); err != nil {
 				return err
@@ -671,7 +660,7 @@ func (a *app) restartCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "restart", Target: as[0], Fresh: fresh, Harness: harn})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: layout.VerbRestart, Target: as[0], Fresh: fresh, Harness: harn})
 			}
 			id, seat, err := task.Resolve(a.e, as[0])
 			if err != nil {
@@ -700,7 +689,7 @@ func (a *app) stopCmd() *cobra.Command {
 				return err
 			}
 			if a.e.Seat != "" {
-				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: "stop", Target: as[0], Seat: o.Seat, DryRun: o.DryRun, Discard: o.Discard, Children: string(o.Children)})
+				return a.request(task.ManageReq{Kind: task.RequestManage, Verb: layout.VerbStop, Target: as[0], Seat: o.Seat, DryRun: o.DryRun, Discard: o.Discard, Children: string(o.Children)})
 			}
 			r, err := task.Stop(c.Context(), a.e, as[0], o)
 			if a.tty || err != nil {
@@ -878,16 +867,10 @@ func (a *app) watchCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			if a.getenv("MUNSU_SERVICE") != "" {
-				if err := watch.LogTo(a.e.Home, log.Default()); err != nil {
-					return err
-				}
-			}
 			end, err := watch.Run(context.Background(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
-				b, _ := store.ReadNoFollow(a.e.Home.WatchPID(), 64)
-				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+				if pid, ok := beat.Holder(a.e.Home); ok {
 					holder, res["pid"] = fmt.Sprintf("watcher pid %d", pid), pid
 				}
 				note := holder + " holds " + a.e.Home.WatchLock() + ", so no pass ran"

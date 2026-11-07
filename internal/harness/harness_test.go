@@ -703,8 +703,8 @@ func TestCheckRefusals(t *testing.T) {
 			if bad {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
-			if tt.wantWarn == "" && warn != "" || !strings.Contains(warn, tt.wantWarn) {
-				t.Fatalf("warn = %q, want %q", warn, tt.wantWarn)
+			if tt.wantWarn == "" && warn != nil || tt.wantWarn != "" && (warn == nil || !strings.Contains(warn.Error(), tt.wantWarn)) {
+				t.Fatalf("warn = %v, want %q", warn, tt.wantWarn)
 			}
 		})
 	}

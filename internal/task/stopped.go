@@ -156,7 +156,7 @@ func LoadAs(e Env, id, uuid string) (*Task, error) {
 		return r.Task, nil
 	}
 	if err == nil {
-		err = &store.NoTask{ID: id}
+		err = store.Missing(id)
 	}
 	return nil, err
 }

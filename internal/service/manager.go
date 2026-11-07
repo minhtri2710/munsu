@@ -19,20 +19,33 @@ const (
 	// startWait outlasts ThrottleInterval and RestartSec, 10s, for the calls that wait for the
 	// watcher to start: such a call waits out a throttled spawn.
 	startWait = 30 * time.Second
-	// stopWait outlasts the 60s stop bound, for the calls that wait for the watcher to exit.
-	stopWait = 70 * time.Second
+	// stopBound is how long the manager lets a stopped watcher run before it SIGKILLs it:
+	// launchd's ExitTimeOut, which launchd caps at 60, and systemd's TimeoutStopSec.
+	stopBound = 60 * time.Second
+	// stopWait outlasts the stop bound, for the calls that wait for the watcher to exit.
+	stopWait = stopBound + 10*time.Second
+	// exitWait bounds the wait for a stopped watcher to exit: the stop bound and a beat.
+	exitWait = stopBound + 5*time.Second
+	// killWait bounds the wait for a watcher to exit after launchd's SIGKILL.
+	killWait = 10 * time.Second
 )
 
-// launchd runs the service as a LaunchAgent in the user's gui domain.
+// errStuck is a stopped watcher that did not exit.
+var errStuck = errors.New("the watcher did not exit after its stop")
+
+// launchd runs the service as a LaunchAgent in the user's gui domain, its plist in the user's
+// LaunchAgents dir.
 type launchd struct {
-	run Run
-	dir string
-	uid int
+	run  Run
+	home string
+	uid  int
 }
 
 func (l launchd) name() string { return "launchd" }
 
-func (l launchd) path(label string) string { return filepath.Join(l.dir, label+".plist") }
+func (l launchd) path(label string) string {
+	return filepath.Join(l.home, "Library", "LaunchAgents", label+".plist")
+}
 
 func (l launchd) target(label string) string { return fmt.Sprintf("gui/%d/%s", l.uid, label) }
 
@@ -59,15 +72,24 @@ func (l launchd) reload() error { return nil }
 
 func (l launchd) bound(label string) bool { return l.loaded(label) }
 
-// stop and kill signal the job, "the specified service" in launchctl(1), not its process group;
-// launchd bounds neither by ExitTimeOut, which only a bootout applies, so restart escalates to
-// kill itself.
+// stop and settle signal the job, "the specified service" in launchctl(1), not its process
+// group; launchd bounds neither by ExitTimeOut, which only a bootout applies, so settle SIGKILLs
+// a watcher that has not exited within exitWait itself.
 func (l launchd) stop(label string) error {
 	return l.call(callWait, "launchctl", "kill", "SIGTERM", l.target(label))
 }
 
-func (l launchd) kill(label string) error {
-	return l.call(callWait, "launchctl", "kill", "SIGKILL", l.target(label))
+func (l launchd) settle(label string, exited func(time.Duration) bool) error {
+	if exited(exitWait) {
+		return nil
+	}
+	if err := l.call(callWait, "launchctl", "kill", "SIGKILL", l.target(label)); err != nil {
+		return err
+	}
+	if exited(killWait) {
+		return nil
+	}
+	return errStuck
 }
 
 func (l launchd) start(label string) error {
@@ -79,8 +101,7 @@ func (l launchd) loaded(label string) bool {
 }
 
 // render is the plist. AbandonProcessGroup keeps launchd from killing what the watcher started
-// when it stops, the seats' pane server included; ExitTimeOut is the 60s stop bound, as launchd
-// caps the key at 60.
+// when it stops, the seats' pane server included; ExitTimeOut is the stop bound.
 func (l launchd) render(u unit) []byte {
 	var b strings.Builder
 	esc := func(s string) string {
@@ -109,7 +130,7 @@ func (l launchd) render(u unit) []byte {
 	key("RunAtLoad", "<true/>")
 	key("KeepAlive", "<true/>")
 	key("ThrottleInterval", "<integer>10</integer>")
-	key("ExitTimeOut", "<integer>60</integer>")
+	key("ExitTimeOut", fmt.Sprintf("<integer>%d</integer>", stopBound/time.Second))
 	key("AbandonProcessGroup", "<true/>")
 	key("ProcessType", str("Interactive"))
 	key("StandardOutPath", str(u.Home.WatchLog()))
@@ -162,10 +183,10 @@ func (launchd) parse(data []byte) (unit, error) {
 	}
 }
 
-// systemd runs the service as a systemd --user unit.
+// systemd runs the service as a systemd --user unit, its file in the user's systemd user dir.
 type systemd struct {
-	run Run
-	dir string
+	run  Run
+	home string
 }
 
 func (d systemd) name() string { return "systemd" }
@@ -174,7 +195,9 @@ func (d systemd) unitName(label string) string {
 	return "munsu-watch-" + strings.TrimPrefix(label, "munsu.watch.") + ".service"
 }
 
-func (d systemd) path(label string) string { return filepath.Join(d.dir, d.unitName(label)) }
+func (d systemd) path(label string) string {
+	return filepath.Join(d.home, ".config", "systemd", "user", d.unitName(label))
+}
 
 func (d systemd) call(timeout time.Duration, args ...string) error {
 	argv := append([]string{"systemctl", "--user"}, args...)
@@ -203,10 +226,17 @@ func (d systemd) bound(label string) bool {
 	return d.run(callWait, "systemctl", "--user", "is-enabled", "--quiet", d.unitName(label)) == nil || d.loaded(label)
 }
 
-// stop returns once the watcher exited, SIGKILLed by systemd after TimeoutStopSec's 60s. systemd
-// is no killer: systemctl kill signals the whole cgroup by default, the seats' pane server
-// included.
+// stop returns once the watcher exited, SIGKILLed by systemd after TimeoutStopSec, the stop
+// bound. settle signals nothing: systemctl kill signals the whole cgroup by default, the seats'
+// pane server included.
 func (d systemd) stop(label string) error { return d.call(stopWait, "stop", d.unitName(label)) }
+
+func (d systemd) settle(_ string, exited func(time.Duration) bool) error {
+	if exited(exitWait) {
+		return nil
+	}
+	return errStuck
+}
 
 func (d systemd) start(label string) error { return d.call(startWait, "start", d.unitName(label)) }
 
@@ -215,7 +245,7 @@ func (d systemd) loaded(label string) bool {
 }
 
 // render is the unit. KillMode=process stops only the watcher, so the seats' pane server,
-// started from it and so in its cgroup, outlives a stop; TimeoutStopSec is the 60s stop bound.
+// started from it and so in its cgroup, outlives a stop; TimeoutStopSec is the stop bound.
 // Each value is double-quoted with C escapes, % doubled against specifiers and, in ExecStart,
 // $ doubled against expansion.
 func (d systemd) render(u unit) []byte {
@@ -231,7 +261,7 @@ func (d systemd) render(u unit) []byte {
 	for _, kv := range u.Env {
 		b.WriteString("Environment=" + quote(kv[0]+"="+kv[1]) + "\n")
 	}
-	b.WriteString("Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n")
+	fmt.Fprintf(&b, "Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=%d\n\n[Install]\nWantedBy=default.target\n", stopBound/time.Second)
 	return []byte(b.String())
 }
 

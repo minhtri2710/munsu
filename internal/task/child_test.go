@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -93,9 +95,9 @@ func TestChildRefusals(t *testing.T) {
 		{"bad id", "children: {layouts: [duo]}\n", nil, "", StartOpts{ID: "Kid_1"}, `task id "Kid_1" is not valid`},
 		{"valid id", "children: {layouts: [duo]}\n", nil, "", StartOpts{}, ""},
 		{"no children block", "", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts []`},
-		{"layout not listed", "children: {layouts: [post]}\n", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts [post]`},
+		{"layout not listed", "children: {layouts: [post]}\n", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts [post]; start one of those`},
 		{"layout listed", "children: {layouts: [post, duo]}\n", nil, "", StartOpts{}, ""},
-		{"project not the parent's", "children: {layouts: [duo]}\n", nil, "", StartOpts{Project: "q"}, "project q is not in children.projects [p]"},
+		{"project not the parent's", "children: {layouts: [duo]}\n", nil, "", StartOpts{Project: "q"}, "project q is not in children.projects [p]; start the child in one of those"},
 		{"project listed", "children: {layouts: [duo], projects: [p, q]}\n", nil, "", StartOpts{Project: "q"}, ""},
 		{"project listed, not in config.yaml", "children: {layouts: [duo], projects: [p, q]}\n", func(f *fixture) { delete(f.e.Config.Projects, "q") }, "", StartOpts{Project: "q"}, `no project "q" in config.yaml`},
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
@@ -118,7 +120,7 @@ func TestChildRefusals(t *testing.T) {
 		}, "", StartOpts{}, ""},
 		{"children.max full but for a child whose parent is not <task>/<seat>, which doctor names", "children: {layouts: [duo, post], max: 1, depth: 2}\n", func(f *fixture) {
 			under("boss/Captain-1", false)(f)
-			if fs, _, _ := Diagnose(f.e, false); !slices.ContainsFunc(fs, func(x Finding) bool { return x.Kind == "bad_parent" && strings.HasPrefix(x.Detail, "task k1:") }) {
+			if fs, _, _ := Diagnose(f.e, func(string, beat.Beat) string { return "" }); !slices.ContainsFunc(fs, func(x Finding) bool { return x.Kind == "bad_parent" && strings.HasPrefix(x.Detail, "task k1:") }) {
 				f.t.Fatalf("doctor findings %v", fs)
 			}
 		}, "", StartOpts{}, ""},
@@ -127,7 +129,7 @@ func TestChildRefusals(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "duo")
 			tk, _ := Load(f.e, "boss")
 			r := tk.Layout.Roles["captain"]
-			r.CanManage = []string{"review", "restart"}
+			r.CanManage = []layout.Verb{"review", "restart"}
 			tk.Layout.Roles["captain"] = r
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
@@ -140,7 +142,7 @@ func TestChildRefusals(t *testing.T) {
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "post")
-		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2"},
+		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2; ask the lead to start it"},
 		{"at children.depth", both, func(f *fixture) { f.kid("boss/captain-1", "k1", "post") }, "k1/captain-1", StartOpts{}, ""},
 		{"a seat whose task's parent is not <task>/<seat>", both, under("boss/Captain-1", false), "k1/captain-1", StartOpts{},
 			`task k1: parent "boss/Captain-1"…is not <task>/<seat>`},
