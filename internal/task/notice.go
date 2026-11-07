@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -141,7 +142,7 @@ func ParseNoticeKey(name string) (k NoticeKey, ok bool) {
 // so no command reads its file name as a flag.
 func (t *Task) noticeKey(n plugin.Notice) NoticeKey {
 	event := n.Event
-	if n.Hook == "tick" {
+	if n.Hook == hook.Tick {
 		event = ""
 	}
 	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text + "\x00" + event))

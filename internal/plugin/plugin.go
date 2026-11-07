@@ -26,6 +26,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/asset"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/minhtri2710/munsu/plugins/notify"
@@ -39,23 +40,13 @@ func IsBuiltin(name string) bool {
 
 var builtins = map[string]struct {
 	manifest []byte
-	main     func(args []string, in io.Reader, out io.Writer) error
+	main     func(h hook.Hook, in io.Reader, out io.Writer) error
 }{"notify": {notify.Manifest, notify.Main}}
 
-// CoreCommands are munsu's top-level commands, cobra's help and completion included.
-var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "status", "review", "restart",
-	"stop", "ls", "dashboard", "attach", "watch", "service", "layout", "harness", "plugin", "doctor", "check", "gc",
-	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion", "__complete", "__completeNoDesc"}
+// maxManifest caps a plugin.yaml.
+const maxManifest = 64 << 10
 
-// failClosed hooks refuse the call on a failure; done retries, the rest fail open.
-var failClosed = []string{"start", "worktree"}
-
-// fields lists the output fields each hook may return besides ok, refuse and notices.
-var fields = map[string][]string{
-	"done": {"retry"}, "tick": {"status"}, "doctor": {"checks"},
-	"worktree": {"path", "git_dir", "common_dir"}, "command": {"then"},
-}
-
+// Manifest is a plugin.yaml. Its Go type name shows in check's decode error.
 type Manifest struct {
 	Name      string
 	Version   int
@@ -80,14 +71,25 @@ type Host struct {
 	self  func() (string, error)
 	mu    sync.Mutex
 	cache map[[5]int64]string
-	// CallerSignals is set by a caller that takes Signals itself and ends the ctx it passes on
-	// each, as the watcher does; see exec.
-	CallerSignals bool
+	// r is how its runs meet signals.
+	r *Runner
 }
 
-func Open(h store.Home, c *config.Config, environ []string) *Host {
+// Open is the plugin host of h and c, whose runs meet signals through r.
+func Open(h store.Home, c *config.Config, environ []string, r *Runner) *Host {
 	path, _ := store.LookupEnv(environ, "PATH")
-	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[[5]int64]string{}}
+	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[[5]int64]string{}, r: r}
+}
+
+// List is the plugins of h as c names them, for a caller that runs no hook.
+func List(h store.Home, c *config.Config) []Status {
+	return (&Host{h: h, c: c, self: os.Executable, cache: map[[5]int64]string{}}).List()
+}
+
+// Unreadable is the error of plugin name's plugin.yaml in h when it does not read or decode,
+// as check reports it.
+func Unreadable(h store.Home, name string) error {
+	return store.ReadYAML(h.Plugins(name, "plugin.yaml"), maxManifest, &Manifest{})
 }
 
 // ErrNotInstalled matches the error for a plugin with no plugin.yaml.
@@ -129,7 +131,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 		return m, err
 	}
 	dir := p.h.Plugins(name)
-	data, err := store.ReadNoFollow(filepath.Join(dir, "plugin.yaml"), 64<<10)
+	data, err := store.ReadNoFollow(filepath.Join(dir, "plugin.yaml"), maxManifest)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, notInstalled{name, dir}
 	}
@@ -291,8 +293,9 @@ func (p *Host) quarantine(name, cause string, judged config.Pin) error {
 }
 
 // Enable checks the manifest and the enable refusals, then records the plugin and a
-// fresh pin, which clears any quarantine; a built-in records no pin.
-func (p *Host) Enable(name, project string) error {
+// fresh pin, which clears any quarantine; a built-in records no pin. core are munsu's own
+// command names, which no plugin command takes.
+func (p *Host) Enable(name, project string, core []string) error {
 	if err := p.c.HasProject(project); err != nil {
 		return err
 	}
@@ -301,7 +304,7 @@ func (p *Host) Enable(name, project string) error {
 		return err
 	}
 	for _, c := range m.Commands {
-		if slices.Contains(CoreCommands, c) {
+		if slices.Contains(core, c) {
 			return broken{fmt.Errorf("plugin %s command %q collides with a core command", name, c)}
 		}
 	}
@@ -480,11 +483,12 @@ func (p *Host) Active(project string) []string {
 	return out
 }
 
-// Call is one hook or, through Command, one plugin command. Event is <task uuid>/<hook>/<key>.
+// Call is one hook or, through Command, one plugin command. Event is its Hook's Event.
 type Call struct {
-	Hook, Event, Project string
-	Args                 []string
-	Context              any
+	Hook           hook.Hook
+	Event, Project string
+	Args           []string
+	Context        any
 }
 
 type Notice struct {
@@ -493,7 +497,9 @@ type Notice struct {
 	Text string `json:"text"`
 	// Plugin, Hook and Event are the plugin and the call that returned it, set by the host, never
 	// by the plugin.
-	Plugin, Hook, Event string `json:"-"`
+	Plugin string    `json:"-"`
+	Hook   hook.Hook `json:"-"`
+	Event  string    `json:"-"`
 }
 
 type Output struct {
@@ -514,53 +520,64 @@ type Result struct {
 	Failed error
 }
 
-// Run calls c.Hook on each declaring plugin in order; done stops at the first non-ok.
+// Run calls c.Hook on each declaring plugin in order; a Retry hook stops at the first non-ok.
 func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	var out []Result
 	for _, name := range plugins {
 		m, cause, pin := p.check(name)
-		if m != nil && !slices.Contains(m.Hooks, c.Hook) {
+		if m != nil && !slices.Contains(m.Hooks, c.Hook.String()) {
 			continue
 		}
-		r := p.invoke(ctx, name, m, cause, pin, c, false)
+		r := p.invoke(ctx, name, m, cause, pin, c)
 		out = append(out, r)
-		if c.Hook == "done" && !r.OK {
+		if c.Hook.Fail() == hook.Retry && !r.OK {
 			break
 		}
 	}
 	return out
 }
 
-// RunBuiltin is munsu plugin-run <name>: the built-in plugin, given its protocol args.
+// RunBuiltin is munsu plugin-run <name>: the built-in plugin, given its protocol args, hook <h>
+// for a hook its manifest declares.
 func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 	b, ok := builtins[name]
 	if !ok {
 		return fmt.Errorf("no built-in plugin %q", name)
 	}
-	return b.main(args, in, out)
+	var m Manifest
+	if err := store.DecodeYAML(b.manifest, &m); err != nil {
+		return err
+	}
+	if len(args) == 2 && args[0] == "hook" && slices.Contains(m.Hooks, args[1]) {
+		if h, ok := hook.Named(args[1]); ok {
+			return b.main(h, in, out)
+		}
+	}
+	return errors.New("usage: munsu plugin-run " + name + " hook " + strings.Join(m.Hooks, "|"))
 }
 
 // Command runs c.Hook on the first active plugin that declares it. A plugin whose manifest munsu
 // does not trust claims no command from a trusted one, but refuses one its file declares that no
 // trusted plugin does; a miss names each untrusted plugin and its cause.
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
-	miss := []string{fmt.Sprintf("no plugin enabled for project %s has the command %q", c.Project, c.Hook)}
+	name := c.Hook.String()
+	miss := []string{fmt.Sprintf("no plugin enabled for project %s has the command %q", c.Project, name)}
 	var untrusted, ucause string
 	var upin config.Pin
-	for _, name := range p.Active(c.Project) {
-		m, cause, pin := p.check(name)
+	for _, pl := range p.Active(c.Project) {
+		m, cause, pin := p.check(pl)
 		switch {
-		case m != nil && slices.Contains(m.Commands, c.Hook):
-			r := p.invoke(ctx, name, m, cause, pin, c, true)
+		case m != nil && slices.Contains(m.Commands, name):
+			r := p.invoke(ctx, pl, m, cause, pin, c)
 			return r, r.Failed
-		case m == nil && untrusted == "" && slices.Contains(p.commands(name, m), c.Hook):
-			untrusted, ucause, upin = name, cause, pin
+		case m == nil && untrusted == "" && slices.Contains(p.commands(pl, m), name):
+			untrusted, ucause, upin = pl, cause, pin
 		case m == nil:
-			miss = append(miss, "plugin "+name+" was skipped: "+cause)
+			miss = append(miss, "plugin "+pl+" was skipped: "+cause)
 		}
 	}
 	if untrusted != "" {
-		r := p.invoke(ctx, untrusted, nil, ucause, upin, c, true)
+		r := p.invoke(ctx, untrusted, nil, ucause, upin, c)
 		return r, r.Failed
 	}
 	return Result{}, errors.New(strings.Join(miss, "; "))
@@ -599,11 +616,11 @@ func (p *Host) commands(name string, m *Manifest) []string {
 	return m.Commands
 }
 
-func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin config.Pin, c Call, command bool) Result {
-	r := Result{Plugin: name}
+func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin config.Pin, c Call) Result {
+	r, command := Result{Plugin: name}, c.Hook.IsCommand()
 	var err error
 	if cause == "" {
-		r.Output, cause, err = p.exec(ctx, name, m, c, command)
+		r.Output, cause, err = p.exec(ctx, name, m, c)
 	}
 	if cause != "" {
 		switch qerr := p.quarantine(name, cause, pin); {
@@ -621,41 +638,42 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 		return r
 	}
 	r.Output, r.Failed = Output{}, err
-	switch {
+	switch fail := c.Hook.Fail(); {
 	case command:
-	case slices.Contains(failClosed, c.Hook), c.Hook == "done" && cause != "":
+	case fail == hook.Closed, fail == hook.Retry && cause != "":
 		r.Refuse = err.Error()
-	case c.Hook == "done":
+	case fail == hook.Retry:
 		r.Retry = true
 	}
 	return r
 }
 
 // exec runs the plugin once, in its own process group, which a Ctrl-C does not reach. One of
-// Signals to munsu while it runs, or End, kills the group as a timeout does; then a hook's
-// run never returns, so nothing after the hook runs: munsu dies of the signal as it would have,
-// or ends by itself. The one exception is a SIGINT that munsu inherited ignored, which fails the
-// call. With CallerSignals it listens for no signal and a hook's run always returns: only ctx's
-// end interrupts it. An interrupt, a timeout or a non-zero exit is an error; a contract violation
-// is returned as a quarantine cause.
-func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
-	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
+// the runner's Signals to munsu while it runs, or its End, kills the group as a timeout does; then
+// a hook's run never returns, so nothing after the hook runs: munsu dies of the signal as it would
+// have, or ends by itself. The one exception is a SIGINT that munsu inherited ignored, which fails
+// the call. With a CallerRunner it listens for no signal and a hook's run always returns: only
+// ctx's end interrupts it. An interrupt, a timeout or a non-zero exit is an error; a contract
+// violation is returned as a quarantine cause.
+func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Output, string, error) {
+	command, rn := c.Hook.IsCommand(), p.r
+	args, limit := []string{"hook", c.Hook.String()}, timeout(m, c.Hook.String(), command)
 	if command {
-		kind, args = "command", append([]string{"command", c.Hook}, c.Args...)
+		args = append([]string{"command", c.Hook.String()}, c.Args...)
 	}
-	data, err := json.Marshal(map[string]any{"v": 1, args[0]: c.Hook, "event": c.Event, "context": c.Context,
+	data, err := json.Marshal(map[string]any{"v": 1, args[0]: c.Hook.String(), "event": c.Event, "context": c.Context,
 		"config": p.c.Projects[c.Project].PluginKeys[name], "git_argv": worktree.GitArgv()})
 	if err != nil {
 		return Output{}, "", err
 	}
-	live.RLock()
+	rn.live.RLock()
 	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	run, interrupt := context.WithCancel(run)
 	defer interrupt()
 	sigs, ran, joined := make(chan os.Signal, 1), make(chan struct{}), make(chan struct{})
-	if !p.CallerSignals {
-		signal.Notify(sigs, Signals()...)
+	if !rn.caller {
+		signal.Notify(sigs, rn.Signals()...)
 	}
 	var got os.Signal
 	ended := false
@@ -663,7 +681,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 		defer close(joined)
 		select {
 		case got = <-sigs:
-		case <-ending:
+		case <-rn.ending:
 			ended = true
 		case <-ran:
 			return
@@ -681,14 +699,14 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	signal.Stop(sigs)
 	close(ran)
 	<-joined
-	live.RUnlock()
-	if got == nil || got == os.Interrupt && sigintIgnored {
+	rn.live.RUnlock()
+	if got == nil || got == os.Interrupt && rn.sigint {
 		select {
 		case got = <-sigs:
 		default:
 		}
 	}
-	if !command && !p.CallerSignals && (got != nil || ended) && (got != os.Interrupt || !sigintIgnored) {
+	if !command && !rn.caller && (got != nil || ended) && (got != os.Interrupt || !rn.sigint) {
 		if got != nil {
 			syscall.Kill(os.Getpid(), got.(syscall.Signal))
 		}
@@ -706,28 +724,43 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	if err != nil {
 		return Output{}, "", fmt.Errorf("plugin %s %s: %w", name, c.Hook, err)
 	}
-	o, cause := decode(name, kind, out.b)
+	o, cause := decode(name, c.Hook, out.b)
 	for i := range o.Notices {
 		o.Notices[i].Hook, o.Notices[i].Event = c.Hook, c.Event
 	}
 	return o, cause, nil
 }
 
-// live is read-held by each plugin run and write-held for good by End; ending is closed by End.
-// sigintIgnored and sighupIgnored are read before any Notify, which clears what signal.Ignored
-// reports.
-var (
-	live          sync.RWMutex
-	ending        = make(chan struct{})
-	endOnce       sync.Once
-	sigintIgnored = signal.Ignored(os.Interrupt)
-	sighupIgnored = signal.Ignored(syscall.SIGHUP)
-)
+// Runner is how one munsu process's plugin runs meet its signals. Make it before any
+// signal.Notify, which clears what signal.Ignored reports.
+type Runner struct {
+	// caller is set when the caller takes Signals itself and ends the ctx it passes on each run.
+	caller bool
+	// sigint and sighup are whether munsu inherited them ignored.
+	sigint, sighup bool
+	// live is read-held by each run and write-held for good by End; ending is closed by End.
+	live    sync.RWMutex
+	ending  chan struct{}
+	endOnce sync.Once
+}
+
+// NewRunner is the runner of a process whose plugin runs take its signals: see exec.
+func NewRunner() *Runner {
+	return &Runner{sigint: signal.Ignored(os.Interrupt), sighup: signal.Ignored(syscall.SIGHUP), ending: make(chan struct{})}
+}
+
+// CallerRunner is the runner of a caller that takes Signals itself and ends the ctx it passes on
+// each run, as the watcher does.
+func CallerRunner() *Runner {
+	r := NewRunner()
+	r.caller = true
+	return r
+}
 
 // Signals are those that kill a plugin run's group. A SIGHUP that munsu inherited ignored, as
 // under nohup, is not one: listening for it would stop ignoring it.
-func Signals() []os.Signal {
-	if sighupIgnored {
+func (r *Runner) Signals() []os.Signal {
+	if r.sighup {
 		return []os.Signal{os.Interrupt, syscall.SIGTERM}
 	}
 	return []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
@@ -736,10 +769,10 @@ func Signals() []os.Signal {
 // End is for a munsu that is about to exit by itself, as the dashboard does on quit: it kills
 // the group of each plugin run in flight and returns once each is reaped. No plugin run starts
 // after it.
-func End() {
-	endOnce.Do(func() {
-		close(ending)
-		live.Lock()
+func (r *Runner) End() {
+	r.endOnce.Do(func() {
+		close(r.ending)
+		r.live.Lock()
 	})
 }
 
@@ -803,7 +836,7 @@ func (e *ends) Bytes() []byte {
 	return fmt.Appendf(nil, "%s\n... omitting %d bytes ...\n%s", e.head, e.skipped, e.tail)
 }
 
-func decode(name, kind string, data []byte) (Output, string) {
+func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	var raw map[string]json.RawMessage
 	var o Output
 	if len(data) > maxOutput {
@@ -812,8 +845,12 @@ func decode(name, kind string, data []byte) (Output, string) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return o, "malformed output: " + err.Error()
 	}
+	kind := h.String()
+	if h.IsCommand() {
+		kind = "command"
+	}
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
-		if k != "ok" && k != "refuse" && (k != "notices" || kind == "notice") && !slices.Contains(fields[kind], k) {
+		if !h.Allows(k) {
 			return o, fmt.Sprintf("output field %q is not allowed for %s", k, kind)
 		}
 	}
@@ -845,10 +882,10 @@ func frame(plugin, text string) string {
 	return framePrefix + plugin + frameNotice + frameSuffix + "\n" + text
 }
 
-// Failure frames text, the failure of plugin name's hook, as data: stripped, on one line, and
+// Failure frames text, the failure of plugin name's hook h, as data: stripped, on one line, and
 // cut by Ends to its first 150 and last 250 runes.
-func Failure(name, hook, text string) string {
-	frame := name + " " + hook + " error"
+func Failure(name string, h hook.Hook, text string) string {
+	frame := name + " " + h.String() + " error"
 	return framePrefix + frame + frameSuffix + " " + Ends(strings.Join(strings.Fields(esc.Strip(text)), " "), 150, 250) + " [end of plugin " + frame + "]"
 }
 
@@ -884,25 +921,25 @@ func Readdress(text, to string) string {
 }
 
 // Provider returns the worktree provider of the plugin with that name, if the task's
-// snapshot holds it. event is <task uuid>/worktree/<seat>; each call appends .<op> and hands
-// its notices to notices.
-func (p *Host) Provider(name, project, event string, snapshot []string, notices func([]Notice)) (worktree.Provider, bool) {
-	if m, _ := p.load(name); !slices.Contains(snapshot, name) || m != nil && !slices.Contains(m.Hooks, "worktree") {
+// snapshot holds it, for seat of the task with that uuid; each call's event key is <seat>.<op>,
+// and it hands its notices to notices.
+func (p *Host) Provider(name, project, uuid, seat string, snapshot []string, notices func([]Notice)) (worktree.Provider, bool) {
+	if m, _ := p.load(name); !slices.Contains(snapshot, name) || m != nil && !slices.Contains(m.Hooks, hook.Worktree.String()) {
 		return nil, false
 	}
-	return provider{p, name, project, event, notices}, true
+	return provider{p, name, project, uuid, seat, notices}, true
 }
 
 type provider struct {
-	p                    *Host
-	name, project, event string
-	notices              func([]Notice)
+	p                         *Host
+	name, project, uuid, seat string
+	notices                   func([]Notice)
 }
 
 func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
 	m, cause, pin := v.p.check(v.name)
 	arg["op"] = op
-	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
+	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.Event(v.uuid, v.seat+"."+op), Project: v.project, Context: arg})
 	v.notices(r.Notices)
 	if !r.OK {
 		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %q", v.name, op, r.Refuse)

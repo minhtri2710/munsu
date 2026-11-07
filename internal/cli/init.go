@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
@@ -30,8 +31,8 @@ import (
 )
 
 // repoProject returns the git toplevel of the cwd and the recorded project with that path.
-func (a *app) repoProject() (name, top string, err error) {
-	top, err = a.e.Git(a.e.Cwd, nil).Run(context.Background(), "rev-parse", "--show-toplevel")
+func (a *app) repoProject(ctx context.Context) (name, top string, err error) {
+	top, err = a.e.Git(a.e.Cwd, nil).Run(ctx, "rev-parse", "--show-toplevel")
 	for n, p := range a.e.Config.Projects {
 		if err == nil && atTop(p.Path, top) {
 			name = n
@@ -52,9 +53,9 @@ func (a *app) initCmd() *cobra.Command {
 	var plugins []string
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			was := a.e.Config.Defaults
-			repo, top, gerr := a.repoProject()
+			repo, top, gerr := a.repoProject(cmd.Context())
 			name, add := repo, false
 			_, recorded := a.e.Config.Projects[project]
 			switch {
@@ -159,7 +160,7 @@ func (a *app) initCmd() *cobra.Command {
 				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
 					continue
 				}
-				if err := a.e.Plugins.Enable(p, ""); errors.Is(err, store.ErrNextStep) {
+				if err := a.e.Plugins.Enable(p, "", a.core); errors.Is(err, store.ErrNextStep) {
 					return err
 				} else if err != nil {
 					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
@@ -227,13 +228,13 @@ const paneChecksSkipped = "pane checks skipped: a seat cannot reach munsu's pane
 
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
-		RunE: func(*cobra.Command, []string) error { return a.doctor(false, "") }}
+		RunE: func(cmd *cobra.Command, _ []string) error { return a.doctor(cmd.Context(), false, "") }}
 }
 
 // doctor runs the core checks unless pluginsOnly, then the doctor hook of every active
 // plugin, or of only that one. A missing host binary refuses; any other failed check
 // or stuck state exits non-zero too, and the notes never do.
-func (a *app) doctor(pluginsOnly bool, only string) error {
+func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	cs, notes := []check{}, []string{}
 	var refusal error
 	c := a.e.Config
@@ -300,7 +301,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
 			if !ok {
-				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p), a.e.PrintNotices)
+				_, ok = a.e.Plugins.Provider(wt, p, "", "", a.e.Plugins.Active(p), a.e.PrintNotices)
 			}
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
 				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
@@ -310,7 +311,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	for _, p := range projects {
 		active := slices.DeleteFunc(a.e.Plugins.Active(p), func(n string) bool { return only != "" && n != only })
 		enabled = enabled || len(active) > 0
-		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
+		for _, r := range a.e.Plugins.Run(ctx, active, plugin.Call{Hook: hook.Doctor, Event: hook.Doctor.Event(task.NewUUID(), "run"), Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
 			for _, n := range jsonNotices(a.e.CallerNotices(r.Notices)) {
 				notices = append(notices, doctorNotice{p, n})

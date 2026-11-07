@@ -459,7 +459,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.timesOut {
 				timeout = 60 * time.Millisecond
 			}
-			msgs, err := WaitInbox(e, tc.id, "", tc.all, timeout, 5*time.Millisecond, false, nil)
+			msgs, err := WaitInbox(e, tc.id, "", tc.all, timeout, 5*time.Millisecond)
 			if tc.timesOut != errors.Is(err, ErrNoMessage) {
 				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
 			}
@@ -503,7 +503,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 			old := time.Now().Add(-time.Minute)
 			os.Chtimes(p, old, old)
 			claims := 0
-			f.e.Sys.beforeClaim = func() {
+			at(f.e.Sys, beforeClaim, func() {
 				if claims++; claims != 2 {
 					return
 				}
@@ -512,8 +512,8 @@ func TestWaitInboxHeldRival(t *testing.T) {
 				} else {
 					os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 				}
-			}
-			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, true, nil)
+			})
+			msgs, err := waitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, true, nil)
 			want(t, err, tc.err)
 			_, gone := os.Lstat(f.e.Home.Tasks("t1"))
 			if len(msgs) != map[bool]int{false: 1, true: 2}[tc.stop] || msgs[0].Path != p || tc.stop && (msgs[1].Path != q || msgs[1].Acked || !errors.Is(gone, os.ErrNotExist)) {
@@ -558,7 +558,7 @@ func TestInboxClaim(t *testing.T) {
 			os.MkdirAll(in, 0o700)
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: t1/x\n\nhi"), 0o600)
 			var rivalMsgs []Message
-			once(&f.e.Sys.beforeClaim, func() {
+			once(f.e.Sys, beforeClaim, func() {
 				switch tc.race {
 				case "rival":
 					rivalMsgs, _ = Inbox(e, "t1", false)
@@ -569,7 +569,7 @@ func TestInboxClaim(t *testing.T) {
 			var msgs []Message
 			var err error
 			if tc.wait {
-				msgs, err = WaitInbox(e, "t1", "", tc.all, 0, time.Millisecond, false, nil)
+				msgs, err = WaitInbox(e, "t1", "", tc.all, 0, time.Millisecond)
 			} else {
 				msgs, err = Inbox(e, "t1", tc.all)
 			}
@@ -636,7 +636,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			var err error
 			switch tc.verb {
 			case "wait":
-				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond, false, nil)
+				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond)
 			case "review":
 				_, _, err = Review(context.Background(), f.e, "t1", "")
 			case "restart":
@@ -701,7 +701,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 			}
 			// The first read claims the notice and passes it on, and the task is replaced before
 			// the next poll.
-			msgs, err := WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, true, func([]Message) { replace() })
+			msgs, err := waitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, true, func([]Message) { replace() })
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			if tc.replaced && (!strings.Contains(err.Error(), "later-uuid") || !strings.Contains(err.Error(), "munsu inbox t1")) {
 				t.Fatalf("err %v names no later task and its inbox step", err)
@@ -721,7 +721,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 func TestWaitInboxNoTasks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond, false, nil)
+	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond)
 	want(t, err, "stopped waiting: no live task to wait on")
 }
 

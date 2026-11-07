@@ -31,12 +31,13 @@ import (
 )
 
 // Deps are the cli's code paths: Snapshot is ls, with notices each lead's unacked notice lines
-// too, Run runs one munsu command with in as its stdin.
+// too, Run runs one munsu command with in as its stdin, under Runner's plugin runs.
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
 	Snapshot func(id, seat string, notices bool) (snapshot.Snapshot, error)
 	Run      func(in string, args ...string) error
+	Runner   *plugin.Runner
 }
 
 const every = time.Second
@@ -94,7 +95,7 @@ func Run(d Deps) error {
 	// still runs, whether q or a signal ended the program. bubbletea quits on SIGINT and SIGTERM
 	// itself, and on SIGHUP only through this listener.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, plugin.Signals()...)
+	signal.Notify(sigs, d.Runner.Signals()...)
 	defer signal.Stop(sigs)
 	p := tea.NewProgram(newModel(d))
 	go func() {
@@ -105,7 +106,7 @@ func Run(d Deps) error {
 		}
 	}()
 	m, err := p.Run()
-	plugin.End()
+	d.Runner.End()
 	if err != nil {
 		return err
 	}

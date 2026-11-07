@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -331,8 +332,8 @@ const readerWhy = "notices reach only the task's seats or its lead, never a read
 // noticeRefusal is the refusal of notice n to to, naming the hook that returned it and, for a
 // worktree call, its op and, with subject, its seat.
 func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
-	from := n.Hook
-	if n.Hook == "worktree" {
+	from := n.Hook.String()
+	if n.Hook == hook.Worktree {
 		call := filepath.Base(n.Event)
 		if !subject {
 			call = call[strings.LastIndex(call, ".")+1:]
@@ -506,11 +507,21 @@ var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
 // does. A lead's wait on id reads only the task with uuid, or with "" the task it finds first.
-// It only reads the inbox dirs. With skip set, a plugin notice does not end the wait: with pass
+// It only reads the inbox dirs. The wait ends with an error if the task is gone or stopped, and
+// with ErrNoMessage after timeout.
+func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration) ([]Message, error) {
+	return waitInbox(e, id, uuid, all, timeout, poll, false, nil)
+}
+
+// WaitPastNotices is WaitInbox, all unset, that a plugin notice does not end.
+func WaitPastNotices(e Env, id, uuid string, timeout, poll time.Duration, pass func([]Message)) ([]Message, error) {
+	return waitInbox(e, id, uuid, false, timeout, poll, true, pass)
+}
+
+// waitInbox is WaitInbox. With skip set, a plugin notice does not end the wait: with pass
 // set, a read that claimed only plugin notices goes to pass; else each plugin notice is read once
-// and left unclaimed until the wait ends, then claimed and returned with the rest, a stop included. The wait ends with an error if the task is
-// gone or stopped, and with ErrNoMessage after timeout.
-func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]Message)) ([]Message, error) {
+// and left unclaimed until the wait ends, then claimed and returned with the rest, a stop included.
+func waitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	held := map[string]bool{}
 	var kept []Message
@@ -591,7 +602,7 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 				return msgs, err
 			}
 			if !m.Acked {
-				e.Sys.beforeClaim()
+				e.Sys.hook(beforeClaim)
 				if err := b.dir.Mkdir(b.ack); errors.Is(err, fs.ErrNotExist) {
 					msgs = append(msgs, m)
 					break

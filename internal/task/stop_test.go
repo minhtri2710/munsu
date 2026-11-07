@@ -873,7 +873,7 @@ func TestSpawnContainment(t *testing.T) {
 		{"plugin acquire exits non-zero", func(f *fixture, out string) error {
 			f.treePlugin(f.e.Home.Trees("t1", "soldier-1"))
 			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\ncat >/dev/null\nexit 1\n"), 0o700)
-			if err := f.e.Plugins.Enable("tree", ""); err != nil {
+			if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
 				return err
 			}
 			_, err := f.start("t1")
@@ -1038,7 +1038,7 @@ func TestReleaseNotices(t *testing.T) {
 			f.treePlugin(tree)
 			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
 				"echo '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-'$op'\"}]}'\n"), 0o700)
-			if err := f.e.Plugins.Enable("tree", ""); err != nil {
+			if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			if owner == "kid" {
@@ -1258,7 +1258,7 @@ func TestStopApplyRetry(t *testing.T) {
 	// A second retry runs whole after this one finds the record pending and before it flocks it.
 	var r2 StopResult
 	var err2 error
-	once(&f.e.Sys.beforeApplyLock, func() { r2, err2 = Stop(context.Background(), f.e, "t1", StopOpts{}) })
+	once(f.e.Sys, beforeApplyLock, func() { r2, err2 = Stop(context.Background(), f.e, "t1", StopOpts{}) })
 	r, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	if want(t, err2, ""); !r2.Already || !slices.Equal(r2.Applied, []string{"forge"}) {
 		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r2.Already, r2.Applied)

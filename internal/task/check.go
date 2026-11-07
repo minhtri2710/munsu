@@ -105,8 +105,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		named(h.Verified(), err)
 		v = &harness.Verified{}
 	}
-	host := plugin.Open(h, c, e.Environ)
-	e.Config, e.Plugins = c, host
+	e.Config = c
 	hdir := h.Harnesses()
 	roles, harnesses, loaded, broken := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}, map[string]*layout.Layout{}
 	rs := readLayouts(e, over)
@@ -223,7 +222,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles(config.ProjectRoles(p), c.Projects[p].Roles)
 	}
-	ps := host.List()
+	ps := plugin.List(h, c)
 	for _, s := range ps {
 		if s.State == plugin.Quarantined {
 			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))
@@ -231,13 +230,12 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	}
 	dirs, _ := os.ReadDir(h.Plugins())
 	for _, d := range dirs {
-		var m plugin.Manifest
 		if plugin.IsBuiltin(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Plugins(d.Name()), d.Name()))
 		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool {
 			return s.Name == d.Name() && (s.State == plugin.Enabled || s.State == plugin.Quarantined)
 		}) {
-			if err := store.ReadYAML(h.Plugins(d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
+			if err := plugin.Unreadable(h, d.Name()); err != nil {
 				bad("plugin "+d.Name(), err)
 			}
 		}

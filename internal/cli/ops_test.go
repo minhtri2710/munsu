@@ -283,7 +283,7 @@ func TestCheck(t *testing.T) {
 			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},
 		{"prompts file present", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n", "prompts/rules.md": "rules"}, 0, `"warnings": []`},
 		{"prompts role in no layout", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [painter]}]\n", "prompts/rules.md": "rules"}, 0, "prompts[0] (rules.md): no layout has role painter"},
-		{"plugin manifest does not parse", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhook: [doctor]\n"}, 1, "plugin p1: "},
+		{"plugin manifest does not parse", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhook: [doctor]\n"}, 1, "plugin p1: $HOME/.munsu/plugins/p1/plugin.yaml: yaml: line 2: field hook not found in type plugin.Manifest"},
 		{"plugin manifest parses", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 0, `"errors": [],`},
 		{"plugin dir with a built-in name", map[string]string{"plugins/notify/plugin.yaml": "name: notify\nhook: [doctor]\n"}, 0,
 			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"$HOME/.munsu/plugins/notify is ignored: notify is a built-in plugin name"`},

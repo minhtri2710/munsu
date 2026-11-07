@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -209,12 +209,12 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	gctx, g := context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv)
 	direct := t.direct(e)
 	if direct {
-		if err := t.primaryFree(e, again); err != nil {
+		if err := t.primaryFree(gctx, e, again); err != nil {
 			return nil, err
 		}
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
-		// -q makes a detached HEAD alone exit with no message; any other failure prints one.
-		if t.BaseBranch, err = g.Run(gctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
+		var detached bool
+		if t.BaseBranch, detached, err = g.Branch(gctx); detached {
 			return nil, &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
 		} else if err != nil {
 			return nil, t.gone(e, err)
@@ -231,17 +231,11 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		if _, ok := taskdir.ParseName(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")); !ok {
 			continue
 		}
-		n, cerr := g.Run(gctx, "rev-list", "--count", "refs/heads/"+ref, "^"+t.BaseSha)
-		count := n + " commits"
-		switch {
-		case cerr == nil && n == "0":
+		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
+		if cerr == nil && n == "0" {
 			return nil, &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
-		case cerr != nil:
-			count = fmt.Sprintf("commits that git cannot count (%v)", cerr)
-		case n == "1":
-			count = "1 commit"
 		}
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, count, t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, worktree.Commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 	}
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
@@ -311,13 +305,11 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 		defer lk.Unlock()
-		_, seat, _ := strings.Cut(t.Parent, "/")
-		parent := taskdir.Dir(e.Home.Tasks(chain[0]))
-		if _, err := os.Lstat(parent.TaskYAML()); err != nil {
+		if _, err := os.Lstat(taskdir.Dir(e.Home.Tasks(chain[0])).TaskYAML()); err != nil {
 			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
-		if s, err := parent.Seat(seat).Seat(); err == nil && s.Retired {
-			return nil, ErrRetired
+		if err := retired(e, t.Parent); err != nil {
+			return nil, err
 		}
 		if _, err := os.Lstat(string(t.dir)); err == nil {
 			return nil, taskExists(e, o.ID)
@@ -333,7 +325,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			t.unwritten(e, ns)
 		}
 	}()
-	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
+	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: hook.Start, Event: hook.Start.Event(t.UUID, "create"), Project: t.Project,
 		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
 		ns = append(ns, r.Notices...)
 		if !r.OK && refused == nil {
@@ -355,7 +347,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	e.Sys.beforeStartLock()
+	e.Sys.hook(beforeStartLock)
 	sl, err := lockFile(t.dir.StartLock())
 	if err != nil {
 		os.RemoveAll(string(t.dir))
@@ -566,7 +558,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	o.parent, o.seatHarness = by, s.Harness
-	e.Sys.beforeStart()
+	e.Sys.hook(beforeStart)
 	return Start(ctx, e, o)
 }
 
@@ -645,11 +637,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 			adapters = append(adapters, a)
 		}
 	}
-	ancestry := e.Ancestry
-	if ancestry == nil {
-		ancestry = proc.Ancestry
-	}
-	cmds, err := ancestry()
+	cmds, err := e.Sys.ancestry()
 	if err != nil {
 		return "", "", err
 	}
@@ -706,7 +694,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
 		return name, p, nil
 	}
-	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, notices); ok {
+	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID, seat, t.Plugins, notices); ok {
 		return name, p, nil
 	}
 	return name, nil, &refusal.Refusal{Why: fmt.Sprintf("worktree provider %s is missing", name), Step: "enable its plugin or set worktree in config.yaml"}
@@ -746,16 +734,18 @@ func (t *Task) direct(e Env) bool {
 // primaryFree is the creation check of a direct task: the primary is on a branch,
 // which becomes the task's base, it is clean, and no other live task writes in it. again is the
 // start to run once the primary is fixed.
-func (t *Task) primaryFree(e Env, again string) error {
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+func (t *Task) primaryFree(ctx context.Context, e Env, again string) error {
+	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var err error
-	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
-		return t.gone(e, err)
-	} else if err != nil {
+	b, detached, err := g.Branch(ctx)
+	switch {
+	case detached:
 		return &refusal.Refusal{Why: fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), Step: fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
+	case err != nil:
+		return t.gone(e, err)
 	}
-	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"); err != nil || out != "" {
+	t.BaseBranch = b
+	if out, err := g.Changes(ctx); err != nil || out != "" {
 		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), Step: fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
 	}
 	return t.shared(e)
@@ -871,7 +861,7 @@ func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 		dir = h.Done(d.Name())
 		var before func()
 		if wait {
-			before = e.Sys.beforeApplyWait
+			before = func() { e.Sys.hook(beforeApplyWait) }
 		}
 		if applyOf(dir, before) != noApply {
 			return dir, true, nil

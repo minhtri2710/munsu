@@ -45,9 +45,7 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
-	// Ancestry lists the caller's ancestor commands, nearest first; nil is proc.Ancestry.
-	Ancestry func() ([]string, error)
-	Sys      *Sys
+	Sys     *Sys
 }
 
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
@@ -58,26 +56,45 @@ type Sys struct {
 	execve    func(bin string, argv, env []string) error
 	killGroup func(pid int) error
 	loadAvg   func() (float64, error)
+	// ancestry lists the caller's ancestor commands, nearest first.
+	ancestry func() ([]string, error)
 	// identWait bounds a spawn's wait for its ident, hangupWait how long closed seats' groups get
 	// to exit on the hangup, cwdWait how long killed seats get to leave their trees, and
 	// verifyWait and verifyTick a verify's checks.
 	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
-	// beforeLock runs between lockFor's first walk and its flocks, beforeStart between Child's
-	// existence check and Start's, beforeStartLock after a create's task flock and before its
-	// start.lock, beforeStopLock between a stop's first load and its flocks, beforeClaim
-	// between an inbox read and its claim, beforeApplyWait between pending's find of a
-	// pending-apply record and its wait on that record's flock, beforeApplyLock between a retry's
-	// look that its apply is pending and that record's flock, and beforeParentLock between a
-	// stop's move and its flock of the parent for the stopped notice.
-	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim, beforeApplyWait, beforeApplyLock, beforeParentLock func()
+	// hook runs at each point.
+	hook func(point)
 }
+
+// point is a race window, where Sys.hook runs.
+type point int
+
+const (
+	// beforeLock is between lockFor's first walk and its flocks.
+	beforeLock point = iota
+	// beforeStart is between Child's existence check and Start's.
+	beforeStart
+	// beforeStartLock is after a create's task flock and before its start.lock.
+	beforeStartLock
+	// beforeStopLock is between a stop's first load and its flocks.
+	beforeStopLock
+	// beforeClaim is between an inbox read and its claim.
+	beforeClaim
+	// beforeApplyWait is between pending's find of a pending-apply record and its wait on that
+	// record's flock.
+	beforeApplyWait
+	// beforeApplyLock is between a retry's look that its apply is pending and that record's flock.
+	beforeApplyLock
+	// beforeParentLock is between a stop's move and its flock of the parent for the stopped
+	// notice.
+	beforeParentLock
+)
 
 // OS is the real Sys.
 func OS() *Sys {
-	nop := func() {}
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg, ancestry: proc.Ancestry,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
-		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop, beforeApplyWait: nop, beforeApplyLock: nop, beforeParentLock: nop}
+		hook: func(point) {}}
 }
 
 func (e Env) getenv(k string) string {
@@ -481,7 +498,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	if by == "" {
 		return store.LockTasks(e.Home, []string{id})
 	}
-	pid, seat, _ := strings.Cut(by, "/")
+	pid, _, _ := strings.Cut(by, "/")
 	// chain is by's task, then id and its ancestors below it, root first and a stopped id left
 	// out; nil when id does not descend from by or a link cannot be read.
 	chain := func() ([]string, error) {
@@ -508,15 +525,15 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	if held == nil {
 		held = []string{pid}
 	}
-	e.Sys.beforeLock()
+	e.Sys.hook(beforeLock)
 	lk, err := store.LockTasks(e.Home, held)
 	if err != nil {
 		return nil, err
 	}
 	now, err := chain()
-	switch s, serr := taskdir.Dir(e.Home.Tasks(pid)).Seat(seat).Seat(); {
-	case serr == nil && s.Retired:
-		err = ErrRetired
+	switch rerr := retired(e, by); {
+	case rerr != nil:
+		err = rerr
 	case err != nil:
 		err = notDescendant{err}
 	case !slices.Equal(now, held):
@@ -527,6 +544,15 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 		return nil, err
 	}
 	return lk, nil
+}
+
+// retired is ErrRetired while seat by, "<task>/<seat>", is retired.
+func retired(e Env, by string) error {
+	pid, seat, _ := strings.Cut(by, "/")
+	if s, err := taskdir.Dir(e.Home.Tasks(pid)).Seat(seat).Seat(); err == nil && s.Retired {
+		return ErrRetired
+	}
+	return nil
 }
 
 // Descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
@@ -540,8 +566,14 @@ func Descends(e Env, id, seat string) bool {
 }
 
 func NewUUID() string {
-	b := make([]byte, 16)
-	rand.Read(b)
+	b := random(16)
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}
+
+// random is n random bytes; rand.Read never fails.
+func random(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
 }

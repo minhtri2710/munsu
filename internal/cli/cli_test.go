@@ -26,6 +26,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
@@ -120,7 +121,7 @@ func newRig(t *testing.T, tty bool) *rig {
 				return r.managerErr
 			}), nil
 		},
-		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitInbox, sys: task.OS(), cwd: cwd, environ: os.Environ()}
+		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitPastNotices, sys: task.OS(), runner: plugin.NewRunner(), cwd: cwd, environ: os.Environ()}
 	return r
 }
 

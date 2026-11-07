@@ -408,7 +408,7 @@ func (a *app) configForm(project string) error {
 		return err
 	}
 	for _, p := range plugins {
-		if err := a.e.Plugins.Enable(p, project); errors.Is(err, store.ErrNextStep) {
+		if err := a.e.Plugins.Enable(p, project, a.core); errors.Is(err, store.ErrNextStep) {
 			return err
 		} else if err != nil {
 			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])

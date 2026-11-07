@@ -698,7 +698,7 @@ func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring tmux holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
 		if project == "" {
-			project, _, _ = a.repoProject()
+			project, _, _ = a.repoProject(cmd.Context())
 		}
 		var ps []task.Pass
 		err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {
@@ -778,10 +778,10 @@ func (a *app) pluginCmd() *cobra.Command {
 			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},
-		toggle("enable", "Enable a plugin and pin it", (*plugin.Host).Enable),
+		toggle("enable", "Enable a plugin and pin it", func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) }),
 		toggle("disable", "Disable a plugin", (*plugin.Host).Disable),
-		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), RunE: func(_ *cobra.Command, as []string) error {
-			return a.doctor(true, strings.Join(as, ""))
+		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), RunE: func(cmd *cobra.Command, as []string) error {
+			return a.doctor(cmd.Context(), true, strings.Join(as, ""))
 		}})
 }
 

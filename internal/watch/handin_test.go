@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -74,7 +75,7 @@ func TestDoneDuplicateRace(t *testing.T) {
 	f.handIn("t1")
 	f.files()
 	f.clock = f.clock.Add(time.Second)
-	if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
+	if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
 		t.Fatal(err)
 	}
 	f.files()

@@ -486,6 +486,8 @@ func TestAdminErrors(t *testing.T) {
 		{"enable with an exec outside", []string{"plugin", "enable", "b3"}, `plugin b3: exec "/bin/sh" is outside the plugin dir` + fix + "b3"},
 		{"enable with a dir as exec", []string{"plugin", "enable", "b4"}, "plugin b4: exec $HOME/.munsu/plugins/b4 is not a regular file" + fix + "b4"},
 		{"enable with a core command", []string{"plugin", "enable", "b5"}, `plugin b5 command "stop" collides with a core command` + fix + "b5"},
+		{"enable with a command cobra adds", []string{"plugin", "enable", "b6"}, `plugin b6 command "__complete" collides with a core command` + fix + "b6"},
+		{"enable with a command near a core one", []string{"plugin", "enable", "b7"}, ""},
 		{"enable for an unknown project", []string{"plugin", "enable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
 		{"disable for an unknown project", []string{"plugin", "disable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
 		{"enable a sound plugin", []string{"plugin", "enable", "p1", "--project", "app"}, ""},
@@ -498,7 +500,7 @@ func TestAdminErrors(t *testing.T) {
 			write(t, filepath.Join(munsu, "layouts", "broken.yaml"), []byte("roles: [\n"))
 			write(t, filepath.Join(munsu, "harnesses", "broken.yaml"), []byte("colour: red\n"))
 			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
-				"b5": "exec: run\ncommands: [stop]\n"} {
+				"b5": "exec: run\ncommands: [stop]\n", "b6": "exec: run\ncommands: [__complete]\n", "b7": "exec: run\ncommands: [stops]\n"} {
 				if name != "b1" {
 					write(t, filepath.Join(munsu, "plugins", name, "run"), []byte("#!/bin/sh\n"))
 				}

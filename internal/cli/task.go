@@ -2,7 +2,6 @@ package cli
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -133,7 +132,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
-				o.Project, _, _ = a.repoProject()
+				o.Project, _, _ = a.repoProject(c.Context())
 			}
 			if a.prompt {
 				o.Pick = a.pick
@@ -204,7 +203,7 @@ func (a *app) startCmd() *cobra.Command {
 					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms, false) })
 				}
 			}
-			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, false, timeout, a.inboxPoll, true, pass)
+			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, timeout, a.inboxPoll, pass)
 			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(fresh) == 0 {
@@ -510,7 +509,7 @@ func (a *app) inboxCmd() *cobra.Command {
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
 					a.queued("hand-ins and seat mail wait")
 				}
-				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)
+				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
@@ -574,8 +573,8 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 func (a *app) doneCmd() *cobra.Command {
 	var msg string
 	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
-		RunE: func(_ *cobra.Command, as []string) error {
-			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
+		RunE: func(cmd *cobra.Command, as []string) error {
+			if err := task.Done(cmd.Context(), a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
 			}
 			a.queued(map[bool]string{true: "the verdict waits", false: "the hand-in waits"}[len(as) > 0])
@@ -857,11 +856,11 @@ func (a *app) watchCmd() *cobra.Command {
 	var once bool
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
 		Long: "Run the home's watcher in the foreground until SIGTERM, SIGHUP or Ctrl-C, logging to stderr. The service is the usual way to run it: munsu service install registers it with the real user's launchd or systemd --user, whatever HOME is, and its watcher logs to ~/.munsu/watch.log. Run munsu watch where no user manager should: CI, a container or a sandbox HOME. One watcher runs per home; another waits for watch.lock, and with --once runs no pass.",
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			end, err := watch.Run(context.Background(), a.e, once)
+			end, err := watch.Run(cmd.Context(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				if pid, ok := beat.Holder(a.e.Home); ok {

@@ -35,6 +35,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -344,6 +345,10 @@ const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n"
 // repoTemplate is the primary each fixture copies, built once: main with one commit of a.txt.
 var repoTemplate string
 
+// atStart is a runner made before any test's signal.Notify, so it reads the signals the test
+// binary inherited ignored.
+var atStart = plugin.CallerRunner()
+
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "watch-repo")
 	if err != nil {
@@ -399,7 +404,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]proc.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
-	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
+	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ, plugin.CallerRunner()), Environ: environ, Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, os.ErrNotExist
 		}
@@ -505,7 +510,7 @@ func (f *fixture) handInWith(id, seat, body string) string {
 	os.WriteFile(filepath.Join(tree, "b.txt"), []byte(f.clock.String()), 0o644)
 	git(f.t, tree, "add", "b.txt")
 	git(f.t, tree, "commit", "-q", "-m", "b")
-	if err := task.Done(f.seatEnv(id, seat), "", []byte(body)); err != nil {
+	if err := task.Done(context.Background(), f.seatEnv(id, seat), "", []byte(body)); err != nil {
 		f.t.Fatal(err)
 	}
 	return git(f.t, tree, "rev-parse", "HEAD")
@@ -534,7 +539,7 @@ func (f *fixture) side() {
 
 func (f *fixture) vote(id, seat, v string) {
 	f.t.Helper()
-	if err := task.Done(f.seatEnv(id, seat), v, []byte("reasons of "+seat)); err != nil {
+	if err := task.Done(context.Background(), f.seatEnv(id, seat), v, []byte("reasons of "+seat)); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -595,7 +600,7 @@ func (f *fixture) plugin(name, hooks string, outs map[string]string) string {
 	for hook, out := range outs {
 		os.WriteFile(filepath.Join(dir, hook+".out"), []byte(out), 0o600)
 	}
-	if err := f.e.Plugins.Enable(name, ""); err != nil {
+	if err := f.e.Plugins.Enable(name, "", nil); err != nil {
 		f.t.Fatal(err)
 	}
 	return dir
@@ -860,7 +865,7 @@ func TestHandinRefusals(t *testing.T) {
 	}
 	round := func(f *fixture) { f.handIn("t1"); f.files() }
 	headIn := func(f *fixture) {
-		if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
+		if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -945,11 +950,11 @@ func TestHandinRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			f.asSeat("tr", "soldier-1", "add", "b.txt")
 			f.asSeat("tr", "soldier-1", "commit", "-q", "-m", "b")
-			if err := task.Done(f.seatEnv("tr", "soldier-1"), "", []byte("x")); err != nil {
+			if err := task.Done(context.Background(), f.seatEnv("tr", "soldier-1"), "", []byte("x")); err != nil {
 				f.t.Fatal(err)
 			}
 			f.files()
-			if err := task.Done(f.seatEnv("tr", "helper-1"), "", []byte("x")); err != nil {
+			if err := task.Done(context.Background(), f.seatEnv("tr", "helper-1"), "", []byte("x")); err != nil {
 				f.t.Fatal(err)
 			}
 			return "helper-1"
@@ -1143,7 +1148,7 @@ func TestDoneHooks(t *testing.T) {
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
 				t.Fatal(err)
 			}
-			if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
+			if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
@@ -1530,7 +1535,7 @@ func TestRecoverStopApply(t *testing.T) {
 	queued := make(chan struct{})
 	go func() {
 		f.w.mu.Lock()
-		f.w.job("t1", "", func() { close(ran) })
+		f.w.job("t1", key{}, func() { close(ran) })
 		f.w.mu.Unlock()
 		close(queued)
 	}()
@@ -3306,7 +3311,7 @@ func TestReportUp(t *testing.T) {
 			sha := tk.BaseSha
 			if tc.commit {
 				sha = f.handInAs("t1", "helper-1")
-			} else if err := task.Done(f.seatEnv("t1", "helper-1"), "", []byte("summary of helper-1")); err != nil {
+			} else if err := task.Done(context.Background(), f.seatEnv("t1", "helper-1"), "", []byte("summary of helper-1")); err != nil {
 				t.Fatal(err)
 			}
 			f.files()
@@ -3457,7 +3462,7 @@ func TestRemember(t *testing.T) {
 		git(t, tree, "add", "c.txt")
 		git(t, tree, "commit", "-q", "-m", "c")
 		f.host.screen[id+"/"+reader] = append(slices.Repeat([]string{over[:250]}, 11), "on screen")
-		task.Done(f.seatEnv(id, reader), "PASS", []byte(over+"\n## Remember\n"+over))
+		task.Done(context.Background(), f.seatEnv(id, reader), "PASS", []byte(over+"\n## Remember\n"+over))
 		f.files()
 		k := f.key("decide", id, "1")
 		_, raw, _ := strings.Cut(f.read(filepath.Join(f.sd(pid, "lead").Inbox(), k)), "\n\n")
@@ -3511,7 +3516,7 @@ func TestRemember(t *testing.T) {
 		f.handInWith("t1", "soldier-1", "summary\n## Remember\nwriter lesson")
 		f.files()
 		f.host.screen["t1/reviewer-1.r1"] = []string{"on screen"}
-		task.Done(f.seatEnv("t1", "reviewer-1.r1"), "FAIL", []byte("broken\n## Remember\nreader lesson"))
+		task.Done(context.Background(), f.seatEnv("t1", "reviewer-1.r1"), "FAIL", []byte("broken\n## Remember\nreader lesson"))
 		f.vote("t1", "reviewer-2.r1", "FAIL")
 		f.files()
 		f.notice("t1", f.key("decide", "t1", "1"), []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
@@ -3657,7 +3662,7 @@ func TestRoundEnds(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			f.asSeat("t1", "soldier-1", "add", "b.txt")
 			f.asSeat("t1", "soldier-1", "commit", "-q", "-m", "b")
-			if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
+			if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
 				t.Fatal(err)
 			}
 		} else {
@@ -3855,7 +3860,7 @@ p=$(v path)
 [ "$(v op)" = acquire ] && p=$(v dest) && git -C "$(v primary)" worktree add -q -b "$(v branch)" "$p" "$(v base)" >/dev/null 2>&1
 echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text":"merge it"}]}'
 `), 0o700)
-				if err := f.e.Plugins.Enable("tree", ""); err != nil {
+				if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
 					t.Fatal(err)
 				}
 				f.start("t1", "sqt")
@@ -3869,7 +3874,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 				if tc.hook == "release" {
 					k := f.load("t1")
 					for s := range k.Dynamic {
-						f.w.pluginNotices(k, []plugin.Notice{{Kind: "wt", To: tc.to, Text: "merge it", Plugin: "tree", Hook: "worktree", Event: k.UUID + "/worktree/" + s + ".release"}})
+						f.w.pluginNotices(k, []plugin.Notice{{Kind: "wt", To: tc.to, Text: "merge it", Plugin: "tree", Hook: hook.Worktree, Event: k.UUID + "/worktree/" + s + ".release"}})
 					}
 				}
 			case tc.hook == "spawned":
@@ -3988,7 +3993,7 @@ func TestRingGuards(t *testing.T) {
 						queued := func() int {
 							f.w.jobs.mu.Lock()
 							defer f.w.jobs.mu.Unlock()
-							return len(f.w.jobs.queue["host fake"])
+							return len(f.w.jobs.queue[hostJob("fake")])
 						}
 						n := queued()
 						if f.w.files(); queued() != n {
@@ -4998,7 +5003,7 @@ func TestPanes(t *testing.T) {
 			for key := range f.w.sent {
 				k = append(k, "sent "+key)
 			}
-			if _, ok := f.w.logged["load t9"]; ok {
+			if _, ok := f.w.logged[key{"load", "t9"}]; ok {
 				k = append(k, "logged load t9")
 			}
 			slices.Sort(k)
@@ -5733,7 +5738,7 @@ func TestNoticeHook(t *testing.T) {
 				t.Fatal(err)
 			}
 			restart()
-			if err := f.e.Plugins.Enable("pager", ""); err != nil || exists(f.dir("t1").Hook(f.key("exit", "t1", "soldier-1", 3))) {
+			if err := f.e.Plugins.Enable("pager", "", nil); err != nil || exists(f.dir("t1").Hook(f.key("exit", "t1", "soldier-1", 3))) {
 				t.Fatalf("marker kept: %v", err)
 			}
 		}, 13},
@@ -5809,7 +5814,7 @@ func TestNoticeHook(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nsleep 1\nexit 3\n"), 0o700)
-	if err := f.e.Plugins.Enable("pager", ""); err != nil {
+	if err := f.e.Plugins.Enable("pager", "", nil); err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
@@ -6322,7 +6327,7 @@ func TestRunSIGTERM(t *testing.T) {
 		hook := tc.hook
 		t.Run(fmt.Sprint(hook, " ", tc.sig), func(t *testing.T) {
 			t.Parallel()
-			if !slices.Contains(plugin.Signals(), os.Signal(tc.sig)) {
+			if !slices.Contains(atStart.Signals(), os.Signal(tc.sig)) {
 				t.Skipf("%v was ignored when the test started", tc.sig)
 			}
 			dir := t.TempDir()
@@ -6487,7 +6492,7 @@ func TestCouncilNoticeCap(t *testing.T) {
 	tk := f.start("t1", "crowd")
 	body := []byte(strings.Repeat("r", 3<<10) + "\n## Remember\n" + strings.Repeat("m", 3<<10))
 	for _, s := range tk.Readers(1) {
-		if err := task.Done(f.seatEnv("t1", s), "PASS", body); err != nil {
+		if err := task.Done(context.Background(), f.seatEnv("t1", s), "PASS", body); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -7057,7 +7062,7 @@ func (f *fixture) pass() bool {
 // stale gives the watcher a view of the config as it was before want ran, as a watcher started
 // before `munsu plugin enable` has.
 func (f *fixture) stale(before *config.Config) {
-	f.w.e.Config, f.w.e.Plugins = before, plugin.Open(f.e.Home, before, f.e.Environ)
+	f.w.e.Config, f.w.e.Plugins = before, plugin.Open(f.e.Home, before, f.e.Environ, f.sys.runner)
 }
 
 // TestConfigReload: each pass reads config.yaml, and a view older than the file never decides
@@ -7095,7 +7100,7 @@ func TestConfigReload(t *testing.T) {
 		if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "quarantined: no pin") || disk.Plugins.Pins["logp"].Quarantine != "no pin" {
 			t.Fatalf("results %v, disk pin %+v", rs, disk.Plugins.Pins["logp"])
 		}
-		if err := plugin.Open(f.e.Home, disk, f.e.Environ).Enable("logp", ""); err != nil {
+		if err := plugin.Open(f.e.Home, disk, f.e.Environ, f.sys.runner).Enable("logp", "", nil); err != nil {
 			t.Fatal(err)
 		}
 		f.clock = f.clock.Add(time.Minute)

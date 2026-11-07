@@ -11,6 +11,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -46,7 +47,7 @@ func dropJSON(args []string) []string {
 // does not load. --help prints the usage for a declared name, or for any name while config.yaml
 // does not load, since then no refusal can be told; a seat runs none, refused before
 // config is read.
-func (a *app) pluginCommand(unknown error, name string, as []string) error {
+func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as []string) error {
 	if a.getenv("MUNSU_SEAT") != "" {
 		up := "lead"
 		if h, err := store.Open(a.environ); err == nil {
@@ -83,10 +84,11 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if err != nil {
 		return fmt.Errorf("%w; run %s again", err, again)
 	}
-	call := plugin.Call{Hook: name, Event: t.UUID + "/" + name + "/" + task.NewUUID(), Project: t.Project, Args: as, Context: tc}
+	h := hook.Command(name)
+	call := plugin.Call{Hook: h, Event: h.Event(t.UUID, task.NewUUID()), Project: t.Project, Args: as, Context: tc}
 	var r plugin.Result
 	err = a.spin("running "+name+" on "+id, func() (err error) {
-		r, err = a.e.Plugins.Command(context.Background(), call)
+		r, err = a.e.Plugins.Command(ctx, call)
 		return err
 	})
 	switch {
@@ -103,7 +105,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	var sr task.StopResult
 	if r.OK && r.Then == "stop" {
 		stopErr = a.spin("stopping "+id, func() (err error) {
-			sr, err = task.Stop(context.Background(), a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
+			sr, err = task.Stop(ctx, a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
 			if a.tty {
 				a.e.PrintNotices(sr.Notices)
 			}

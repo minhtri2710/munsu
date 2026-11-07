@@ -21,9 +21,9 @@ import (
 // round covers nothing else; a branch no such sha holds gets the --discard step alone. A --seat
 // stop keeps the hand-in seat's branch, so a tip with no commit off that branch and the base
 // holds no work of its own.
-func (p *stopping) merged(e Env) error {
+func (p *stopping) merged(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var open, moved, keeps, drops []string
 	var bad []error
@@ -47,7 +47,7 @@ func (p *stopping) merged(e Env) error {
 				hb, hbErr = t.Tip(ctx, e, hs)
 			}
 			if hbErr == nil {
-				own, oerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
+				own, oerr := g.Count(ctx, slices.Concat(tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
 				if oerr == nil && own == "0" {
 					return false
 				}
@@ -62,7 +62,7 @@ func (p *stopping) merged(e Env) error {
 		if s.Branch == "" || s.Caps().InPrimary {
 			continue
 		}
-		tree, err := p.owned(e, name)
+		tree, err := p.owned(ctx, e, name)
 		if err != nil {
 			bad = append(bad, stepped{fmt.Errorf("%w, then run %s again", err, again)})
 			continue
@@ -77,7 +77,7 @@ func (p *stopping) merged(e Env) error {
 				bad = append(bad, t.unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, o, again, true))
 				continue
 			}
-			if b := t.seatBranch(e, tree.Path, s); b == "" {
+			if b := t.seatBranch(ctx, e, tree.Path, s); b == "" {
 				tips = append(tips, head)
 			} else if check(b, []string{head}) {
 				at := fmt.Sprintf("%s/%s's tree is on %s, a branch munsu did not make, in place of %s", t.ID, name, b, s.Branch)
@@ -88,16 +88,8 @@ func (p *stopping) merged(e Env) error {
 				case ferr != nil:
 					bad = append(bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read branch %s in the primary %s (%v)", b, proj.Path, ferr), Step: fmt.Sprintf("fix git there, then run %s again", again)}})
 				case tip == head:
-					count := "commits"
-					n, cerr := g.Run(ctx, "rev-list", "--count", head, "^refs/heads/"+t.BaseBranch)
-					if cerr != nil {
-						count = fmt.Sprintf("commits that git cannot count (%v)", cerr)
-					} else if n == "1" {
-						count = "1 commit"
-					} else {
-						count = n + " commits"
-					}
-					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, count, t.BaseBranch, head))
+					n, cerr := g.Count(ctx, head, "^refs/heads/"+t.BaseBranch)
+					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, worktree.Commits(n, cerr), t.BaseBranch, head))
 					keeps, heads[b] = append(keeps, b), head
 				default:
 					moved = append(moved, fmt.Sprintf("%s, which only that tree holds, with commits %s does not hold, up to %s", at, t.BaseBranch, head))

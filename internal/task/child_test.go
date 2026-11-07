@@ -488,7 +488,7 @@ func TestStopRaces(t *testing.T) {
 	os.Remove(f.e.Home.Tasks("gone"))
 
 	f.boss("children: {layouts: [duo]}\n")
-	once(&f.e.Sys.beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
+	once(f.e.Sys, beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
 	_, err = Stop(context.Background(), f.e, "boss", StopOpts{})
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != proc.Alive {
@@ -498,7 +498,7 @@ func TestStopRaces(t *testing.T) {
 	g := newFixture(t)
 	g.boss("children: {layouts: [duo, post], depth: 2}\n")
 	g.kid("boss/captain-1", "k1", "post")
-	once(&g.e.Sys.beforeStopLock, func() { g.kid("k1/captain-1", "gk", "duo") })
+	once(g.e.Sys, beforeStopLock, func() { g.kid("k1/captain-1", "gk", "duo") })
 	_, err = Stop(context.Background(), g.e, "boss", StopOpts{Children: "stop"})
 	want(t, err, "k1 has live children gk…munsu stop k1 --children stop…munsu stop k1 --children reparent…munsu stop boss --children stop again")
 	if got := g.live(); !slices.Equal(got, []string{"boss", "gk", "k1"}) {
@@ -537,7 +537,7 @@ func TestStopPlanMoved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		once(&h.e.Sys.beforeStopLock, func() { between(h) })
+		once(h.e.Sys, beforeStopLock, func() { between(h) })
 		return h, old
 	}
 	t.Run("a rerun holds the id", func(t *testing.T) {
@@ -615,7 +615,7 @@ func TestManageLock(t *testing.T) {
 			f.kid("boss/captain-1", "kid", "duo")
 			tc.setup(f)
 			if tc.between != nil {
-				once(&f.e.Sys.beforeLock, func() { tc.between(f) })
+				once(f.e.Sys, beforeLock, func() { tc.between(f) })
 			}
 			n := len(f.host.spawned)
 			err := Restart(context.Background(), f.e, "kid", "soldier-1", false, "", "boss/captain-1")
@@ -657,7 +657,7 @@ func TestManageLock(t *testing.T) {
 				f.kid("boss/captain-2", "kid", "duo")
 				var rerr error
 				if tc.notifying {
-					once(&f.e.Sys.beforeParentLock, func() {
+					once(f.e.Sys, beforeParentLock, func() {
 						os.Remove(filepath.Join(forge, "stop.out"))
 						_, rerr = Stop(context.Background(), f.e, "kid", StopOpts{Requester: "boss/captain-2"})
 					})
@@ -742,11 +742,11 @@ func TestManageLock(t *testing.T) {
 			if tc.race == "" {
 				create()
 				if tc.retire {
-					once(&f.e.Sys.beforeLock, retire)
+					once(f.e.Sys, beforeLock, retire)
 				}
 			} else {
 				brief = ""
-				once(&f.e.Sys.beforeStart, func() {
+				once(f.e.Sys, beforeStart, func() {
 					create()
 					if tc.retire {
 						retire()
@@ -909,7 +909,7 @@ func TestChildLeadHarness(t *testing.T) {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			v, _ := os.ReadFile(f.e.Home.Verified())
 			os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600)
-			f.e.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
+			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()
 			if _, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "kid", Brief: "child work", Layout: "duo", Harness: tc.flag}); err != nil {

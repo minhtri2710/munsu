@@ -3,6 +3,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,12 +46,16 @@ type app struct {
 	// svc is the OS user manager that runs the home's watcher service.
 	svc func() (*service.Service, error)
 	sys *task.Sys
+	// runner is how this process's plugin runs meet its signals, the dashboard's included.
+	runner *plugin.Runner
+	// core are the root's command names, which no plugin command takes.
+	core []string
 	// cwd is the working directory munsu started in, environ the env, its PATH filtered.
 	cwd     string
 	environ []string
 	// inboxPoll is how often inbox --wait reads the inbox dirs; waitInbox is start's wait.
 	inboxPoll time.Duration
-	waitInbox func(e task.Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]task.Message)) ([]task.Message, error)
+	waitInbox func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error)
 	// models is what each harness's models_cmd listed, run once per command.
 	models map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
@@ -63,6 +68,8 @@ type app struct {
 }
 
 func Execute() int {
+	// First, before any signal.Notify, which clears what the runner reads of inherited signals.
+	runner := plugin.NewRunner()
 	// The one PATH filter, before any lookup: every binary munsu resolves, and every child's
 	// PATH, comes from it.
 	os.Setenv("PATH", processPATH(os.Environ()))
@@ -72,7 +79,7 @@ func Execute() int {
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	stdin := term.IsTerminal(int(os.Stdin.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && stdin, terminal: stdin,
-		width: w, host: pane.New, svc: service.OS, inboxPoll: time.Second, waitInbox: task.WaitInbox, sys: sys, cwd: cwd, environ: os.Environ()}
+		width: w, host: pane.New, svc: service.OS, inboxPoll: time.Second, waitInbox: task.WaitPastNotices, sys: sys, runner: runner, cwd: cwd, environ: os.Environ()}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)
 	}
@@ -94,6 +101,11 @@ func (a *app) run(args []string) int {
 		a.tty, a.prompt = false, false
 	}
 	root := a.root()
+	// cobra adds its completion commands only at Execute.
+	a.core = []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd}
+	for _, c := range root.Commands() {
+		a.core = append(a.core, c.Name())
+	}
 	root.SetArgs(args)
 	root.SetOut(a.out)
 	root.SetErr(a.err)
@@ -101,7 +113,8 @@ func (a *app) run(args []string) int {
 	if err != nil {
 		c = root
 	}
-	execute := root.Execute
+	ctx := context.Background()
+	execute := func() error { return root.ExecuteContext(ctx) }
 	// cobra prints a command group's help for any argument, since it runs no Args check on a
 	// command with no Run; a --help or -h fails this parse and still gets the help.
 	if err == nil && c.HasSubCommands() && !c.Runnable() && c.ParseFlags(rest) == nil && c.Flags().NArg() > 0 {
@@ -118,9 +131,9 @@ func (a *app) run(args []string) int {
 	}
 	// Find fails on a first word that names no core command, a plugin command's name, and on
 	// cobra's completion commands, which it adds only at Execute.
-	if rest := dropJSON(args); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
+	if rest := dropJSON(args); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(a.core, rest[0]) {
 		execute = func() error {
-			perr := a.pluginCommand(err, rest[0], rest[1:])
+			perr := a.pluginCommand(ctx, err, rest[0], rest[1:])
 			if perr != err && !errors.Is(perr, errPluginUsage) {
 				c = nil // the error ends with its own step, not munsu --help
 			}
@@ -243,7 +256,7 @@ func (a *app) configStep() string {
 func (a *app) env(h store.Home, c *config.Config) {
 	a.e = task.Env{Home: h, Config: c, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
 	if c != nil {
-		a.e.Plugins = plugin.Open(h, c, a.environ)
+		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}
 	a.e.Host = func(name string) (pane.Host, error) {
 		if a.e.Seat != "" {

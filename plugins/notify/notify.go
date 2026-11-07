@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/desktop"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -62,10 +63,7 @@ var needsYou = []string{"attention", "held"}
 // Main answers munsu plugin-run notify hook notice|doctor, with the call on in. A notice
 // that fails exits non-zero, which the watcher logs. doctor checks the config locally and
 // sends nothing; a failed check refuses.
-func Main(args []string, in io.Reader, out io.Writer) error {
-	if len(args) != 2 || args[0] != "hook" || args[1] != "notice" && args[1] != "doctor" {
-		return errors.New("usage: munsu plugin-run notify hook notice|doctor")
-	}
+func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	var c call
 	if err := json.NewDecoder(in).Decode(&c); err != nil {
 		return err
@@ -75,7 +73,7 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 		about += "/" + c.Context.Seat
 	}
 	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", slices.Contains(needsYou, c.Context.Kind))
-	if args[1] == "doctor" {
+	if h == hook.Doctor {
 		if err != nil {
 			return json.NewEncoder(out).Encode(map[string]any{"refuse": refusal(err)})
 		}

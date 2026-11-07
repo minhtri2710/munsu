@@ -3,7 +3,6 @@ package task
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -61,8 +60,8 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 			return s, nil
 		}
 	}
-	if s, err := t.seat(by); err == nil && s.Retired {
-		return "", ErrRetired
+	if err := retired(e, id+"/"+by); err != nil {
+		return "", err
 	}
 	r, ok := t.Layout.Roles[role]
 	lim, next := t.Layout.Limits, r.Count
@@ -234,9 +233,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
 	}
 	if s.Tmp == "" {
-		b := make([]byte, 4)
-		rand.Read(b)
-		s.Tmp = e.Home.Tmp(hex.EncodeToString(b))
+		s.Tmp = e.Home.Tmp(hex.EncodeToString(random(4)))
 	}
 	sd := t.SeatDir(name)
 	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
@@ -273,7 +270,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if _, err := t.seatEnv(e, name, s, a, sp); err != nil {
 		return err
 	}
-	if err := t.gitconfig(e, name); err != nil {
+	if err := t.gitconfig(ctx, e, name); err != nil {
 		return err
 	}
 	if err := store.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
@@ -338,7 +335,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			path, err = t.primary(e)
 		} else {
 			var tree worktree.Tree
-			tree, err = t.owned(e, name, s)
+			tree, err = t.owned(ctx, e, name, s)
 			path = tree.Path
 		}
 		if err == nil && path == "" {
@@ -353,7 +350,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			}
 			return refusal.Lead(fmt.Sprintf("seat %s/%s tree failed adoption: ", t.ID, name), err, "")
 		}
-		gitDir, err := t.gitDir(e, name, s.Tree)
+		gitDir, err := t.gitDir(ctx, e, name, s.Tree)
 		if err != nil {
 			return err
 		}
@@ -366,7 +363,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {
-			tree, err := t.owned(e, name, s)
+			tree, err := t.owned(ctx, e, name, s)
 			if err == nil {
 				err = t.release(ctx, e, name, s, tree, t.deliver(e))
 			}
@@ -481,9 +478,10 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 }
 
 // gitconfig writes the munsu-made gitconfig: the Human's identity and aliases, the
-// credential.helper reset and gc.auto=0.
-func (t *Task) gitconfig(e Env, name string) error {
-	out, _ := e.Git("", nil).Run(context.Background(), "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+// credential.helper reset and gc.auto=0. Its git calls run to completion past ctx's end.
+func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
+	ctx = context.WithoutCancel(ctx)
+	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
 	var kv [][2]string
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(line, " "); ok {
@@ -496,7 +494,7 @@ func (t *Task) gitconfig(e Env, name string) error {
 		return err
 	}
 	for _, c := range kv {
-		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c[0], c[1]); err != nil {
+		if _, err := e.Git("", nil).Run(ctx, "config", "--file", path, "--add", c[0], c[1]); err != nil {
 			return err
 		}
 	}

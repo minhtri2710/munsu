@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -197,7 +198,7 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	var err error
 	if o.DryRun || o.Children == ChildrenStop {
 		var p *stopping
-		if p, err = checkStop(e, id, o); err != nil || p == nil {
+		if p, err = checkStop(ctx, e, id, o); err != nil || p == nil {
 			return StopResult{Already: p == nil && err == nil}, err
 		}
 		if o.DryRun {
@@ -227,12 +228,12 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 
 // checkStop plans stop o of task id with no flock: a dry run, or the check of a --children
 // stop's whole tree. A nil plan is a stop with nothing to do.
-func checkStop(e Env, id string, o StopOpts) (*stopping, error) {
+func checkStop(ctx context.Context, e Env, id string, o StopOpts) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil || o.UUID != "" && t.UUID != o.UUID {
 		return nil, err
 	}
-	p, err := planStop(e, t, o, o.Typed(id), true)
+	p, err := planStop(ctx, e, t, o, o.Typed(id), true)
 	if errors.As(err, new(childRefusal)) && !errors.As(err, new(stepped)) {
 		return nil, fmt.Errorf("%w; then run %s again", err, o.Typed(id))
 	}
@@ -253,7 +254,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 		}
 		want = t.UUID
 	}
-	e.Sys.beforeStopLock()
+	e.Sys.hook(beforeStopLock)
 	lk, err := lockFor(e, id, requester, "")
 	if nt := new(store.NoTask); errors.As(err, &nt) && nt.ID == id {
 		return nil, nil, nil
@@ -279,7 +280,7 @@ func stopLocked(ctx context.Context, e Env, id string, o StopOpts, again, want s
 	if err != nil || t == nil {
 		return err == nil, err
 	}
-	p, err := planStop(e, t, o, again, false)
+	p, err := planStop(ctx, e, t, o, again, false)
 	if err != nil || p == nil {
 		lk.Unlock()
 		return err == nil, err
@@ -313,10 +314,10 @@ type proof struct {
 }
 
 // owned is t.owned of seat name, proven on its first call.
-func (p *stopping) owned(e Env, name string) (worktree.Tree, error) {
+func (p *stopping) owned(ctx context.Context, e Env, name string) (worktree.Tree, error) {
 	pr, ok := p.proofs[name]
 	if !ok {
-		pr.tree, pr.err = p.t.owned(e, name, p.ss[name])
+		pr.tree, pr.err = p.t.owned(ctx, e, name, p.ss[name])
 		if p.proofs == nil {
 			p.proofs = map[string]proof{}
 		}
@@ -327,8 +328,10 @@ func (p *stopping) owned(e Env, name string) (worktree.Tree, error) {
 
 // planStop runs stop o's checks before the kills on t, and returns a nil plan for a --seat of a
 // seat already retired: nothing is left to stop. With tree, a --children stop plans every child
-// too; without it, as under the task's flock, any live child refuses.
-func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, error) {
+// too; without it, as under the task's flock, any live child refuses. Its git reads run to
+// completion past ctx's end, so a watcher's stop is never refused by its own shutdown.
+func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, error) {
+	ctx = context.WithoutCancel(ctx)
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, err
@@ -375,7 +378,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 	case o.Children == ChildrenStop && tree:
 		// --discard never propagates.
 		for _, k := range p.kids {
-			kp, err := planStop(e, k, StopOpts{Children: ChildrenStop, By: StopParent, DryRun: o.DryRun}, again, true)
+			kp, err := planStop(ctx, e, k, StopOpts{Children: ChildrenStop, By: StopParent, DryRun: o.DryRun}, again, true)
 			if err != nil {
 				for _, err := range joined(err) {
 					kids = append(kids, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)})
@@ -394,7 +397,7 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 		}
 	}
 	if !o.Discard {
-		if err := p.unsaved(e); err != nil {
+		if err := p.unsaved(ctx, e); err != nil {
 			blocks = append(blocks, joined(err)...)
 		}
 	}
@@ -407,14 +410,14 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 
 // unsaved refuses while a writer's work is not saved where the stop keeps it: clean's refusal,
 // then merged's unless clean's needs its step first.
-func (p *stopping) unsaved(e Env) error {
+func (p *stopping) unsaved(ctx context.Context, e Env) error {
 	var bad []error
-	err := p.clean(e)
+	err := p.clean(ctx, e)
 	if err != nil {
 		bad = joined(err)
 	}
 	if err == nil || !errors.As(err, new(stepped)) {
-		if err := p.merged(e); err != nil {
+		if err := p.merged(ctx, e); err != nil {
 			bad = append(bad, joined(err)...)
 		}
 	}
@@ -425,9 +428,9 @@ func (p *stopping) unsaved(e Env) error {
 // untracked files included; a tree it cannot prove or a git error refuses too, and it names
 // every such tree. A direct writer's tree is the primary,
 // which the stop keeps, and a reader's is a fresh checkout every spawn, so neither counts.
-func (p *stopping) clean(e Env) error {
+func (p *stopping) clean(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	proj := e.Config.Projects[t.Project]
 	var dirty []string
 	var bad []error
 	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
@@ -436,7 +439,7 @@ func (p *stopping) clean(e Env) error {
 		if r.Access != "write" || s.Caps().InPrimary {
 			continue
 		}
-		tree, err := p.owned(e, name)
+		tree, err := p.owned(ctx, e, name)
 		if err != nil {
 			bad = append(bad, stepped{fmt.Errorf("%w, then run %s again", err, again)})
 			continue
@@ -445,7 +448,7 @@ func (p *stopping) clean(e Env) error {
 			continue
 		}
 		at := fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path)
-		out, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+		out, err := e.Git(tree.Path, proj.CacheEnv).Changes(ctx)
 		if err != nil {
 			// A clone's release removes its dir without git; a git-worktree's runs git there.
 			clone := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))).Fetch
@@ -586,14 +589,14 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 		r.Unread = append(r.Unread, p.t.neverRead(e, p.ss)...)
 	}
 	if err == nil && p.o.Seat == "" {
-		p.warnUnpassed(e, r)
+		p.warnUnpassed(ctx, e, r)
 	}
 	return err
 }
 
 // warnUnpassed warns of p's unpassed commits, if any, and records the warning into r.
-func (p *stopping) warnUnpassed(e Env, r *StopResult) {
-	if w := p.unpassed(e); w != "" {
+func (p *stopping) warnUnpassed(ctx context.Context, e Env, r *StopResult) {
+	if w := p.unpassed(ctx, e); w != "" {
 		e.warn(w)
 		r.Unpassed = append(r.Unpassed, w)
 	}
@@ -647,8 +650,8 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	}
 	// Read after the kills, so no seat commits past the list.
 	u := len(r.Unpassed)
-	p.warnUnpassed(e, r)
-	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
+	p.warnUnpassed(ctx, e, r)
+	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: hook.Stop.Event(t.UUID, "apply")}
 	if err := store.WriteYAML(t.dir.PendingApply(), pa); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
@@ -682,7 +685,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		t.toParent(e, o, done, slices.Concat(r.Branches(), r.Unpassed[u:]))
 	}
 	if direct {
-		t.leave(e, o.Discard, r)
+		t.leave(ctx, e, o.Discard, r)
 	}
 	return err
 }
@@ -695,7 +698,7 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 	if !ok {
 		return
 	}
-	e.Sys.beforeParentLock()
+	e.Sys.hook(beforeParentLock)
 	lk, err := store.LockTasks(e.Home, []string{pid})
 	if err != nil {
 		return
@@ -734,19 +737,19 @@ func (t *Task) toDone(e Env) (string, error) {
 
 // leave ends a direct task's stop. The primary keeps every file and commit, and
 // switches back to the project's home branch only while it is clean and still on the task's;
-// a switch is recorded into r.
-func (t *Task) leave(e Env, discard bool, r *StopResult) {
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+// a switch is recorded into r. Its git calls run to completion past ctx's end.
+func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
+	ctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g, home := e.Git(proj.Path, proj.CacheEnv), cmp.Or(proj.Base, "main")
-	dirty, serr := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+	dirty, serr := g.Changes(ctx)
 	if dirty != "" {
 		e.warn(fmt.Sprintf("uncommitted changes in %s stay for the Human", proj.Path))
 	}
-	if n, err := g.Run(ctx, "rev-list", "--count", t.BaseSha+"..refs/heads/"+t.BaseBranch); discard && err == nil && n != "0" {
+	if n, err := g.Count(ctx, t.BaseSha+"..refs/heads/"+t.BaseBranch); discard && err == nil && n != "0" {
 		tip, _ := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
 		e.warn(fmt.Sprintf("commits %s..%s stay on %s; undo by hand (git revert)", t.BaseSha, tip, t.BaseBranch))
 	}
-	head, _ := g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD")
+	head, _, _ := g.Branch(ctx)
 	step := fmt.Sprintf("switch it with git -C %s switch %s", proj.Path, home)
 	if dirty != "" {
 		step = fmt.Sprintf("commit the changes, or stash them with git -C %s stash -u, then %s", proj.Path, step)
@@ -774,7 +777,7 @@ func (t *Task) leave(e Env, discard bool, r *StopResult) {
 // seat-written subjects quoted within the status cap, and how many more, as " (...)". It is ""
 // when args select none.
 func commitList(ctx context.Context, g worktree.Git, args []string) (string, error) {
-	n, err := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
+	n, err := g.Count(ctx, args...)
 	if err != nil {
 		return "", err
 	}
@@ -796,8 +799,8 @@ func commitList(ctx context.Context, g worktree.Git, args []string) (string, err
 // unpassed warns of the commits on a direct task's hand-in branch that no round passed: those
 // past the last passed sha, which the warning names to integrate, or, with no round passed, those
 // since the task started. A direct stop never refuses on them, and its seat may commit
-// after a PASS, which the PASS cannot name.
-func (p *stopping) unpassed(e Env) string {
+// after a PASS, which the PASS cannot name. Its git calls run to completion past ctx's end.
+func (p *stopping) unpassed(ctx context.Context, e Env) string {
 	t := p.t
 	s := p.ss[t.HandinSeat()]
 	if s == nil || !s.Caps().InPrimary {
@@ -816,7 +819,7 @@ func (p *stopping) unpassed(e Env) string {
 	if last != nil {
 		args = append(args, "^"+last.Sha)
 	}
-	cs, err := commitList(context.Background(), e.Git(proj.Path, proj.CacheEnv), args)
+	cs, err := commitList(context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv), args)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("git cannot list the commits on %s that no round of %s passed (%v)", b, t.ID, err)
@@ -850,14 +853,14 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	// removes the trees; each the primary still holds once every branch is deleted is kept.
 	made := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
-		tree, err := p.owned(e, name)
+		tree, err := p.owned(gctx, e, name)
 		if err != nil {
 			return nil, nil, stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
 		if ss[name].Caps().InPrimary {
 			continue
 		}
-		if b := t.seatBranch(e, tree.Path, ss[name]); b != "" {
+		if b := t.seatBranch(gctx, e, tree.Path, ss[name]); b != "" {
 			made[name] = b
 		}
 	}
@@ -892,13 +895,13 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return nil, nil, t.after(o, ss, 0, false, err)
 	}
 	if !o.Discard {
-		if err := p.unsaved(e); err != nil {
+		if err := p.unsaved(gctx, e); err != nil {
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
 	}
 	for i, name := range names {
 		s := ss[name]
-		tree, _ := p.owned(e, name)
+		tree, _ := p.owned(gctx, e, name)
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
 		}
@@ -1040,11 +1043,11 @@ func doomed(ctx context.Context, g worktree.Git, s *taskdir.Seat) (string, bool)
 // seatBranch is the branch seat s's proven tree is on when it is neither the seat's munsu branch
 // nor the task's base branch: one the seat made, as with git checkout -b. A detached HEAD, or a
 // tree that is gone, has none.
-func (t *Task) seatBranch(e Env, tree string, s *taskdir.Seat) string {
+func (t *Task) seatBranch(ctx context.Context, e Env, tree string, s *taskdir.Seat) string {
 	if _, err := os.Lstat(tree); tree == "" || err != nil {
 		return ""
 	}
-	ref, err := e.Git(tree, e.Config.Projects[t.Project].CacheEnv).Run(context.Background(), "symbolic-ref", "-q", "HEAD")
+	ref, _, err := e.Git(tree, e.Config.Projects[t.Project].CacheEnv).HeadRef(ctx)
 	b, ok := strings.CutPrefix(ref, "refs/heads/")
 	if err != nil || !ok || b == s.Branch || b == t.BaseBranch {
 		return ""
@@ -1058,7 +1061,7 @@ func (t *Task) seatBranch(e Env, tree string, s *taskdir.Seat) string {
 // primary's; the branch munsu/<id>-<seat>; a TMPDIR t/<8 hex>; and the seat's cache inside
 // cache/. It returns the tree with its proven path and common dir, which callers act on; the
 // path is empty when nothing is there.
-func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error) {
+func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (worktree.Tree, error) {
 	prove := func(p, root string) (string, error) {
 		q, err := store.Inside(p, root)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -1081,7 +1084,7 @@ func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error)
 			err = fmt.Errorf("%s is not the seat's tree %s", s.Tree.Path, want)
 		}
 		if err == nil && prov.Branches {
-			tree.CommonDir, err = t.primaryGitDir(e, s.Tree.CommonDir)
+			tree.CommonDir, err = t.primaryGitDir(ctx, e, s.Tree.CommonDir)
 		}
 	}
 	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && !s.Caps().InPrimary && s.Branch != b {
@@ -1114,19 +1117,19 @@ func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error)
 
 var tmpRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
-// commonDir is the primary's git common dir.
-func (t *Task) commonDir(e Env) (string, error) {
+// commonDir is the primary's git common dir, read to completion past ctx's end.
+func (t *Task) commonDir(ctx context.Context, e Env) (string, error) {
 	primary, err := t.primary(e)
 	if err != nil {
 		return "", err
 	}
-	return e.Git(primary, nil).Run(context.Background(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+	return e.Git(primary, nil).Run(context.WithoutCancel(ctx), "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
 
 // primaryGitDir proves a git-worktree common dir is the primary's, where git worktree remove
 // runs, and returns it resolved.
-func (t *Task) primaryGitDir(e Env, dir string) (string, error) {
-	want, err := t.commonDir(e)
+func (t *Task) primaryGitDir(ctx context.Context, e Env, dir string) (string, error) {
+	want, err := t.commonDir(ctx, e)
 	a, aerr := filepath.EvalSymlinks(dir)
 	b, berr := filepath.EvalSymlinks(want)
 	if err = cmp.Or(err, aerr, berr); err != nil {
@@ -1142,11 +1145,11 @@ func (t *Task) primaryGitDir(e Env, dir string) (string, error) {
 // there: inside the tree, as a clone's or the primary's is, or the tree's own entry in the
 // primary's worktrees/, whose gitdir file names the tree's .git, as a git-worktree's is. The
 // tree's .git is seat-writable.
-func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
+func (t *Task) gitDir(ctx context.Context, e Env, name string, tr worktree.Tree) (string, error) {
 	p, err := store.Inside(tr.GitDir, tr.Path)
 	if err != nil {
 		var common string
-		if common, err = t.commonDir(e); err == nil {
+		if common, err = t.commonDir(ctx, e); err == nil {
 			p, err = store.Inside(tr.GitDir, filepath.Join(common, "worktrees"))
 		}
 		var raw []byte
@@ -1235,16 +1238,16 @@ func cwdFree(e Env, trees []string, again string) error {
 // request result keeps; each failed hook's error, as plugin text, follows its step.
 func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
 	var ran, failed, why []string
-	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
+	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: hook.Stop, Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
 		switch {
 		case r.OK:
 			ran = append(ran, r.Plugin)
 		case r.Failed != nil:
-			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, "stop", r.Failed.Error()))
+			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, hook.Stop, r.Failed.Error()))
 		default:
-			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, "stop", "refused: "+r.Refuse))
+			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, hook.Stop, "refused: "+r.Refuse))
 		}
 	}
 	rec := taskdir.Dir(done).PendingApply()
@@ -1392,7 +1395,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	// The apply runs under the record's flock, so a concurrent retry runs no hook twice and a
 	// start waits it out. Under the task flocks it is taken without a wait: an apply that took it
 	// first is waited out again with every flock released.
-	e.Sys.beforeApplyLock()
+	e.Sys.hook(beforeApplyLock)
 	lf, err := lockRecord(taskdir.Dir(dir).PendingApply(), syscall.LOCK_EX|syscall.LOCK_NB)
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):

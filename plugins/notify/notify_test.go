@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -110,22 +111,22 @@ func TestTokenRefusalUnwraps(t *testing.T) {
 
 const marker = "SEAT-MARKER-7f3a"
 
-func hook(t *testing.T, hook, config string) (string, error) {
-	return about(t, hook, "exit", "soldier-1", config)
+func runHook(t *testing.T, h hook.Hook, config string) (string, error) {
+	return about(t, h, "exit", "soldier-1", config)
 }
 
-// about runs hook for a notice of kind about seat of task t1 in project p.
-func about(t *testing.T, hook, kind, seat, config string) (string, error) {
+// about runs hook h for a notice of kind about seat of task t1 in project p.
+func about(t *testing.T, h hook.Hook, kind, seat, config string) (string, error) {
 	var out strings.Builder
-	in := `{"v":1,"hook":"` + hook + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"` + kind + `","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
-	err := Main([]string{"hook", hook}, strings.NewReader(in), &out)
+	in := `{"v":1,"hook":"` + h.String() + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"` + kind + `","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
+	err := Main(h, strings.NewReader(in), &out)
 	return strings.TrimSpace(out.String()), err
 }
 
 // The desktop shows only ids, and a desktop-only config sends no ntfy request.
 func TestDesktop(t *testing.T) {
 	f := setup(t, true)
-	if out, err := hook(t, "notice", `{"desktop":true}`); err != nil || out != `{"ok":true}` {
+	if out, err := runHook(t, hook.Notice, `{"desktop":true}`); err != nil || out != `{"ok":true}` {
 		t.Fatalf("%q %v", out, err)
 	}
 	want := []string{"desktop", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox", "false"}
@@ -138,7 +139,7 @@ func TestDesktop(t *testing.T) {
 func TestNtfy(t *testing.T) {
 	f := setup(t, true)
 	token(t, "tk_secret\n", 0o600)
-	if out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+	if out, err := runHook(t, hook.Notice, `{"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
 		t.Fatalf("%q %v", out, err)
 	}
 	r := f.reqs[0]
@@ -155,11 +156,11 @@ func TestNtfy(t *testing.T) {
 		t.Fatal("the request body carries the notice text")
 	}
 	f.reply = 403
-	if out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`); err == nil || out != "" || !strings.Contains(err.Error(), "ntfy answered Forbidden") {
+	if out, err := runHook(t, hook.Notice, `{"ntfy":"https://ntfy.example/topic"}`); err == nil || out != "" || !strings.Contains(err.Error(), "ntfy answered Forbidden") {
 		t.Fatalf("a refused push: %q %v", out, err)
 	}
 	f.fail = errors.New("connection refused")
-	out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
+	out, err := runHook(t, hook.Notice, `{"ntfy":"https://ntfy.example/topic"}`)
 	if err == nil || out != "" || strings.Contains(err.Error(), "topic") || !strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("a failed push: %q %v", out, err)
 	}
@@ -180,7 +181,7 @@ func TestSound(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, true)
-			if out, err := about(t, "notice", tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+			if out, err := about(t, hook.Notice, tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
 				t.Fatalf("%q %v", out, err)
 			}
 			want := []string{"desktop", tc.title, "notice exit_t1_soldier-1_1; run munsu inbox", strconv.FormatBool(tc.sound)}
@@ -202,13 +203,13 @@ func TestMute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, true)
-			if out, err := about(t, "notice", "attention", "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
+			if out, err := about(t, hook.Notice, "attention", "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
 				t.Fatalf("%q %v", out, err)
 			}
 			if (len(f.argv) == 1 && len(f.reqs) == 1) != tc.sent || !tc.sent && (len(f.argv) != 0 || len(f.reqs) != 0) {
 				t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
 			}
-			out, err := hook(t, "doctor", tc.config)
+			out, err := runHook(t, hook.Doctor, tc.config)
 			if err != nil || strings.Contains(out, "muted: notices send nothing") == tc.sent {
 				t.Fatalf("doctor %q %v", out, err)
 			}
@@ -241,7 +242,7 @@ func TestNoticeRefusals(t *testing.T) {
 			} else {
 				token(t, cmp.Or(tc.tok, "tk_secret"), cmp.Or(tc.mode, 0o600))
 			}
-			out, err := hook(t, "notice", cmp.Or(tc.config, `{"ntfy":"https://ntfy.example/topic"}`))
+			out, err := runHook(t, hook.Notice, cmp.Or(tc.config, `{"ntfy":"https://ntfy.example/topic"}`))
 			for _, r := range f.reqs {
 				if r.URL.Scheme != "https" {
 					t.Fatalf("a request went to %s with Authorization %q", r.URL, r.Header.Get("Authorization"))
@@ -271,7 +272,7 @@ func TestNoticeDeadline(t *testing.T) {
 			run = func(ctx context.Context, _ ...string) error { return prodRun(ctx, "sleep", "30") }
 			f.hang = true
 			start := time.Now()
-			out, err := hook(t, "notice", tc.config)
+			out, err := runHook(t, hook.Notice, tc.config)
 			if err == nil || out != "" || time.Since(start) > 5*time.Second {
 				t.Fatalf("out %q err %v after %s", out, err, time.Since(start))
 			}
@@ -320,7 +321,7 @@ func TestDoctorRefusals(t *testing.T) {
 			} else if tc.tok != "" {
 				token(t, tc.tok, cmp.Or(tc.mode, 0o600))
 			}
-			out, err := hook(t, "doctor", tc.config)
+			out, err := runHook(t, hook.Doctor, tc.config)
 			want := `{"checks":["each configured channel is usable; nothing was sent"],"ok":true}`
 			if tc.refuse != "" {
 				b, _ := json.Marshal(map[string]string{"refuse": strings.ReplaceAll(tc.refuse, "{tok}", secrets("ntfy-token"))})

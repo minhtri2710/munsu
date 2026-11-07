@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -142,6 +143,47 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// Branch is the branch HEAD is on in g.Dir. detached is a detached HEAD, which git symbolic-ref
+// -q tells by failing with no message; any other failure is err.
+func (g Git) Branch(ctx context.Context) (branch string, detached bool, err error) {
+	return g.symbolic(ctx, "symbolic-ref", "--short", "-q", "HEAD")
+}
+
+// HeadRef is the ref HEAD points at in g.Dir, read as Branch reads it.
+func (g Git) HeadRef(ctx context.Context) (ref string, detached bool, err error) {
+	return g.symbolic(ctx, "symbolic-ref", "-q", "HEAD")
+}
+
+func (g Git) symbolic(ctx context.Context, args ...string) (string, bool, error) {
+	out, err := g.Run(ctx, args...)
+	if errors.As(err, new(*exec.ExitError)) {
+		return "", true, nil
+	}
+	return out, false, err
+}
+
+// Changes is what git status lists in g.Dir as uncommitted or untracked, "" for none.
+func (g Git) Changes(ctx context.Context) (string, error) {
+	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+}
+
+// Count is how many commits git rev-list args selects.
+func (g Git) Count(ctx context.Context, args ...string) (string, error) {
+	return g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
+}
+
+// Commits says how many commits a Count found: 1 commit, n commits, or, when it failed, that git
+// cannot count them.
+func Commits(n string, err error) string {
+	switch {
+	case err != nil:
+		return fmt.Sprintf("commits that git cannot count (%v)", err)
+	case n == "1":
+		return "1 commit"
+	}
+	return n + " commits"
 }
 
 // ErrNoGit is the error for a git call with no git on the filtered PATH.

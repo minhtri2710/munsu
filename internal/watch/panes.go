@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -54,22 +55,18 @@ func (w *watcher) panes() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if at := w.paned; !at.IsZero() && w.sys.now().Sub(at) >= panePoll {
-		w.once("", "panes", fmt.Sprintf("the pane pass that started at %s still runs; no other starts until it ends", at.UTC().Format(time.RFC3339)))
+		w.once("", key{kind: "panes"}, fmt.Sprintf("the pane pass that started at %s still runs; no other starts until it ends", at.UTC().Format(time.RFC3339)))
 	}
-	w.job("panes", "panes", func() {
+	w.job("panes", key{kind: "panes"}, func() {
 		w.paned = w.sys.now()
 		defer func() {
 			w.paned = time.Time{}
-			delete(w.logged, "panes")
+			delete(w.logged, key{kind: "panes"})
 		}()
 		gc := map[string][]string{}
 		for _, t := range w.tasks() {
 			for _, s := range w.taskDir(t.ID).SeatNames() {
-				if k := "poll " + t.ID + "/" + s; !w.busy[k] {
-					w.busy[k] = true
-					w.poll(t, s, true)
-					delete(w.busy, k)
-				}
+				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })
 			}
 			w.tick(t)
 			p := w.e.Config.Projects[t.Project]
@@ -77,7 +74,7 @@ func (w *watcher) panes() {
 		}
 		for dir, strip := range gc {
 			g := w.e.Git(dir, strip)
-			w.job("gc "+dir, "gc "+dir, func() {
+			w.job("gc "+dir, key{"gc", dir}, func() {
 				ctx := w.ctx
 				var err error
 				w.off(func() {
@@ -89,7 +86,7 @@ func (w *watcher) panes() {
 					}
 				})
 				if err != nil && ctx.Err() == nil {
-					w.once("", "gc "+dir, err.Error())
+					w.once("", key{"gc", dir}, err.Error())
 				}
 			})
 		}
@@ -103,7 +100,7 @@ func (w *watcher) young(t *task.Task, s string) {
 	st, id, err := w.seatDir(t, s).ReadSeat()
 	full := st.Attention == "needs_input" && st.AttentionHash != ""
 	if err == nil && (full || w.sys.now().Sub(id.Start) < quick) {
-		w.job("host "+t.Host, "poll "+t.ID+"/"+s, func() { w.poll(t, s, full) })
+		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
 	}
 }
 
@@ -120,15 +117,27 @@ type paneRead struct {
 	why, other string
 }
 
+// sameRun reports whether generation gen, run by id, is generation now, run by nid: a read of
+// one decides nothing for the other.
+func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
+	return gen == now && id.PID == nid.PID && id.SameStart(nid)
+}
+
+// final reports whether seat s of t, with seat.yaml st, is a reader whose attention or verdict is
+// in, which a poll leaves alone.
+func final(t *task.Task, s string, st *taskdir.Seat) bool {
+	return t.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || t.ReaderDone(s))
+}
+
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
 // on what they found under the flock, which a pass would take, and the pane polled kept is closed.
 func (w *watcher) poll(k *task.Task, s string, full bool) {
-	tag := k.ID + "/" + s
+	tag := seatTag(k, s)
 	at := pane.SeatAddr(tag)
 	st, id, err := w.seatDir(k, s).ReadSeat()
 	host, herr := w.e.Host(k.Host)
 	var r *paneRead
-	if err == nil && herr == nil && !st.Retired && !(k.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || k.ReaderDone(s))) {
+	if err == nil && herr == nil && !st.Retired && !final(k, s, st) {
 		r = &paneRead{gen: st.Gen, id: id}
 		known, gone, probe := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
 		w.off(func() {
@@ -151,7 +160,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	if kill {
 		w.off(func() { err = host.Kill(at, id) })
 		if err != nil && !errors.Is(err, pane.ErrMismatch) {
-			w.once(k.ID, "close "+tag, fmt.Sprintf("close the exited pane of %s: %v", tag, err))
+			w.once(k.ID, key{"close", tag}, fmt.Sprintf("close the exited pane of %s: %v", tag, err))
 		}
 	}
 }
@@ -170,20 +179,20 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if err != nil || st.Retired {
 		return false
 	}
-	reader := t.Layout.Roles[st.Role].Access == "read"
-	if reader && (st.Attention != "" || t.ReaderDone(s)) {
+	if final(t, s, st) {
 		return false
 	}
+	reader := t.Layout.Roles[st.Role].Access == "read"
 	_, err = w.e.Host(t.Host)
 	a, aerr := harness.Load(st.Harness, w.e.Home.Harnesses())
 	if err = cmp.Or(err, aerr); err != nil {
-		w.once(t.ID, "poll "+t.ID+"/"+s, err.Error())
+		w.once(t.ID, pollKey(t, s), err.Error())
 		return false
 	}
-	if r == nil || r.gen != st.Gen || r.id.PID != id.PID || !r.id.SameStart(id) {
+	if r == nil || !sameRun(r.gen, r.id, st.Gen, id) {
 		return false
 	}
-	tag, sn, state := t.ID+"/"+s, w.seenOf(t, s, st.Gen), r.state
+	tag, sn, state := seatTag(t, s), w.seenOf(t, s, st.Gen), r.state
 	if state != proc.Alive {
 		sn.away = time.Time{}
 		if state == proc.Dead && !sn.gone && r.read {
@@ -326,7 +335,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 
 // seenOf is what the watcher knows of seat s's generation gen, new from now.
 func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
-	k := fmt.Sprintf("%s/%s.%d", t.ID, s, gen)
+	k := seenKey(seatTag(t, s), gen)
 	if w.seen[k] == nil {
 		w.seen[k] = &seen{since: w.sys.now()}
 	}
@@ -355,7 +364,7 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string) bool {
 	st.Attention, st.AttentionAt, st.AttentionHash = code, w.sys.now(), screenHash(screen)
 	recorded := w.saveSeat(t, s, st)
-	tag := t.ID + "/" + s
+	tag := seatTag(t, s)
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
 	case "":
@@ -485,8 +494,8 @@ func (w *watcher) tick(t *task.Task) {
 	if len(t.Plugins) == 0 {
 		return
 	}
-	ctx, plugins, c := w.ctx, w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, w.sys.now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
-	w.job(t.UUID, "tick "+t.UUID, func() {
+	ctx, plugins, c := w.ctx, w.e.Plugins, plugin.Call{Hook: hook.Tick, Event: hook.Tick.Event(t.UUID, fmt.Sprint(w.sys.now().Unix())), Project: t.Project, Context: t.PluginContext(w.e)}
+	w.job(t.UUID, key{"tick", t.UUID}, func() {
 		var rs []plugin.Result
 		w.off(func() { rs = plugins.Run(ctx, t.Plugins, c) })
 		w.locked(t, func(t *task.Task) { w.ticked(t, rs) })
@@ -574,11 +583,11 @@ func (w *watcher) doorbells(t *task.Task) {
 	}
 	for _, b := range boxes {
 		switch {
-		case w.busy["ring "+b.addr()]:
+		case w.busy[key{"ring", b.addr()}]:
 		case len(b.t.UnackedMail(b.seat)) == 0:
 			delete(w.bells, b.addr())
 		default:
-			w.job("host "+t.Host, "ring "+b.addr(), func() { w.doorbell(b) })
+			w.job(hostJob(t.Host), key{"ring", b.addr()}, func() { w.doorbell(b) })
 		}
 	}
 }
@@ -745,7 +754,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 // flock.
 func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	if err := w.seatDir(t, s).KeepExit(gen, why); err != nil {
-		w.once(t.ID, "exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
+		w.once(t.ID, key{"exit", seatTag(t, s)}, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
 		return false
 	}
 	return true
@@ -825,14 +834,14 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if err != nil || rerr != nil || st.Attention != "" {
 		return hold
 	}
-	sn := w.seen[fmt.Sprintf("%s.%d", b.addr(), st.Gen)]
+	sn := w.seen[seenKey(b.addr(), st.Gen)]
 	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return hold
 	}
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return hold
 	}
-	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || now.Gen != st.Gen || now.Retired || now.Attention != "" || nid.PID != id.PID || !nid.SameStart(id) || exists(w.seatDir(t, b.seat).Hold()) {
+	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || !sameRun(st.Gen, id, now.Gen, nid) || now.Retired || now.Attention != "" || exists(w.seatDir(t, b.seat).Hold()) {
 		return hold
 	}
 	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })
@@ -873,7 +882,7 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 	}
 	for _, k := range keys {
 		g := groups[k]
-		w.job("host "+k[0], "lead "+k[0]+" "+k[1], func() { w.leadRing(k, g) })
+		w.job(hostJob(k[0]), key{"lead", k[0] + " " + k[1]}, func() { w.leadRing(k, g) })
 	}
 	for k := range w.leads {
 		if groups[k] == nil {
@@ -905,7 +914,7 @@ func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 	for i, t := range g {
 		c, err := t.ClaimLead(mail[i])
 		if err != nil {
-			w.once(t.ID, "lead claim "+t.ID, fmt.Sprintf("claim the lead's mail of task %s: %v", t.ID, err))
+			w.once(t.ID, key{"lead claim", t.ID}, fmt.Sprintf("claim the lead's mail of task %s: %v", t.ID, err))
 		}
 		claimed = claimed || c
 	}
@@ -915,7 +924,7 @@ func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 	var err error
 	w.off(func() { err = ring(t.Lead, l) })
 	if err != nil && !errors.Is(err, pane.ErrHeld) {
-		w.once(t.ID, "lead ring "+t.ID, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
+		w.once(t.ID, key{"lead ring", t.ID}, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
 	}
 }
 
@@ -943,7 +952,7 @@ func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) err
 	var l pane.LeadScreen
 	w.off(func() { l, err = c.LeadRead(t.Lead) })
 	if err != nil {
-		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
+		w.once(t.ID, key{"lead read", t.ID}, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
 	}
 	if err != nil || l.Held != "" || slices.ContainsFunc(g, func(t *task.Task) bool { return !w.same(t) }) {
 		return nil, pane.LeadScreen{}, nil, false

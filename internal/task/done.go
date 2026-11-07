@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -20,7 +21,7 @@ func (t *Task) HandinWaits(seat string) []taskdir.HandinWait {
 	out := t.SeatDir(seat).Waits()
 	for i, h := range out {
 		if h.Error != "" {
-			out[i].Error = plugin.Failure(h.Plugin, "done", h.Error)
+			out[i].Error = plugin.Failure(h.Plugin, hook.Done, h.Error)
 		}
 		out[i].Next = h.Next.UTC().Truncate(time.Second)
 	}
@@ -28,7 +29,7 @@ func (t *Task) HandinWaits(seat string) []taskdir.HandinWait {
 }
 
 // Done is the seat side of munsu done: it writes rw/done for the watcher to consume.
-func Done(e Env, verdict string, body []byte) error {
+func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 	if e.Seat == "" {
 		return errors.New("munsu done runs inside a seat")
 	}
@@ -54,7 +55,7 @@ func Done(e Env, verdict string, body []byte) error {
 		if err != nil {
 			return err
 		}
-		g, ctx := e.Git(s.Tree.Path, nil), context.Background()
+		g := e.Git(s.Tree.Path, nil)
 		h.Sha, err = g.Run(ctx, "rev-parse", "--verify", "HEAD")
 		switch {
 		case err == nil && r.HandIn && h.Sha == t.BaseSha:

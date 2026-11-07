@@ -84,7 +84,7 @@ func (a *app) dashboardCmd() *cobra.Command {
 			if !a.tty {
 				return a.lsCmd().RunE(c, nil)
 			}
-			return dashboard.Run(dashboard.Deps{Home: a.e.Home, Labels: a.e.Config.Labels, Snapshot: a.snapshot, Run: a.quiet})
+			return dashboard.Run(dashboard.Deps{Home: a.e.Home, Labels: a.e.Config.Labels, Snapshot: a.snapshot, Run: a.quiet, Runner: a.runner})
 		}}
 }
 

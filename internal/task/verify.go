@@ -3,7 +3,6 @@ package task
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -90,9 +89,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err != nil {
 		return nil, err
 	}
-	b := make([]byte, 4)
-	rand.Read(b)
-	id := "verify-" + hex.EncodeToString(b)
+	id := "verify-" + hex.EncodeToString(random(4))
 	pl, again := placeOf(e.Home, id), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
 	lk, err := os.OpenFile(e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
@@ -135,7 +132,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
 	err = os.MkdirAll(string(t.dir), 0o700)
 	if err == nil {
-		t.BaseSha, err = scratchRepo(e, a, repo)
+		t.BaseSha, err = scratchRepo(ctx, e, a, repo)
 	}
 	var ly []byte
 	if err == nil {
@@ -290,11 +287,11 @@ func stuck(e Env, pl place, again string, err error) error {
 
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
 // signing the Human's git config sets, and returns its sha.
-func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error) {
+func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (sha string, err error) {
 	if err := os.Mkdir(repo, 0o700); err != nil {
 		return "", err
 	}
-	g, ctx := e.Git(repo, nil), context.Background()
+	g := e.Git(repo, nil)
 	err = os.WriteFile(filepath.Join(repo, "README"), []byte("munsu harness verify\n"), 0o644)
 	if err == nil && a.Isolate.Plant != "" {
 		err = a.Plant(repo)

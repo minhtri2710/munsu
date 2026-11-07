@@ -329,7 +329,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]proc.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: pane.LeadAddr("%1")}
-	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
+	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ, plugin.NewRunner()), Environ: environ, Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
 			return f.host, nil
@@ -337,9 +337,10 @@ func newFixture(t *testing.T) *fixture {
 			return nil, pane.NotInstalled(name)
 		}
 		return pane.New(name, h)
-	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }, Sys: OS()}
+	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Sys: OS()}
 	boot := time.Now()
 	sys := f.e.Sys
+	sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }
 	sys.probe = func(pid int) (proc.Ident, error) { return proc.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
 	sys.execve = func(bin string, argv, env []string) error {
 		m := map[string]string{}
@@ -363,9 +364,27 @@ func (f *fixture) setenv(k, v string) {
 	f.e.Environ = slices.Concat(f.e.Environ, []string{k + "=" + v})
 }
 
-// once makes hook run fn on its next call only.
-func once(hook *func(), fn func()) {
-	*hook = func() { *hook = func() {}; fn() }
+// at makes s's hook run fn, in place of what ran there, each time it reaches p.
+func at(s *Sys, p point, fn func()) {
+	prev := s.hook
+	s.hook = func(q point) {
+		if q != p {
+			prev(q)
+			return
+		}
+		fn()
+	}
+}
+
+// once makes s's hook run fn at p on its next reach of p only.
+func once(s *Sys, p point, fn func()) {
+	done := false
+	at(s, p, func() {
+		if !done {
+			done = true
+			fn()
+		}
+	})
 }
 
 // leadless drops the harness from duo's roles, so they run the lead's.
@@ -406,7 +425,7 @@ func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) stri
 	for hook, out := range outs {
 		os.WriteFile(filepath.Join(dir, hook+".out"), []byte(out), 0o600)
 	}
-	if err := f.e.Plugins.Enable(name, ""); err != nil {
+	if err := f.e.Plugins.Enable(name, "", nil); err != nil {
 		f.t.Fatal(err)
 	}
 	return dir
@@ -532,7 +551,7 @@ func TestStartRefusals(t *testing.T) {
 			os.MkdirAll(filepath.Dir(rec), 0o700)
 			os.WriteFile(rec, nil, 0o600)
 			lf, _ := lockFile(rec)
-			once(&f.e.Sys.beforeApplyWait, func() { os.Remove(rec); store.Unflock(lf) })
+			once(f.e.Sys, beforeApplyWait, func() { os.Remove(rec); store.Unflock(lf) })
 		}, "t1", ""},
 		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"; use tmux, herdr or rex`},
@@ -595,7 +614,7 @@ func TestStartRefusals(t *testing.T) {
 			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
 		{"lead harness from an ancestor process", func(f *fixture) {
 			f.leadless()
-			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
+			f.e.Sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
 		}, "t1", ""},
 		{"--harness names no adapter", func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
 		{"--harness names an adapter", func(f *fixture) { f.harness = "fake" }, "t1", ""},
@@ -631,6 +650,12 @@ func TestStartRefusals(t *testing.T) {
 		{"direct on a detached HEAD", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
 		{"direct on a branch", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
+		{"direct on a primary that is no repo", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.RemoveAll(filepath.Join(f.primary, ".git")) }, "t1",
+			"not a git repository"},
+		{"direct with no git on the PATH", func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			f.e.Environ = append(slices.Clone(f.e.Environ), "PATH="+filepath.Join(filepath.Dir(f.primary), "bin"))
+		}, "t1", "git not found on the filtered PATH"},
 		{"git-worktree on a detached HEAD", func(f *fixture) { git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
 			"is on a detached HEAD, so the task has no base branch; check out the branch tasks should base on with git -C"},
 		{"git-worktree on a detached HEAD with a base", func(f *fixture) {
@@ -646,6 +671,12 @@ func TestStartRefusals(t *testing.T) {
 			f.commit(f.primary, "mine.txt")
 			git(f.t, f.primary, "switch", "-q", "main")
 		}, "t1", "branch munsu/t1-scout-1 exists and has 1 commit past main; pick another task id, or delete it, which drops"},
+		{"a seat branch with two commits exists", func(f *fixture) {
+			git(f.t, f.primary, "switch", "-q", "-c", "munsu/t1-scout-1")
+			f.commit(f.primary, "mine.txt")
+			f.commit(f.primary, "more.txt")
+			git(f.t, f.primary, "switch", "-q", "main")
+		}, "t1", "branch munsu/t1-scout-1 exists and has 2 commits past main"},
 		{"a branch under the id that names no seat exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-notes") }, "t1", ""},
 		{"direct whose path is gone", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.Rename(f.primary, f.primary+".gone") }, "t1",
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
@@ -706,6 +737,10 @@ func TestStartRefusals(t *testing.T) {
 						wantErr = ""
 					}
 					want(t, err, wantErr)
+					// Only a detached HEAD reads as one.
+					if !strings.Contains(tc.name, "detached") && strings.Contains(fmt.Sprint(err), "detached HEAD") {
+						t.Fatalf("err %q reads as a detached HEAD", err)
+					}
 					// The host's own refusal reaches the Human whole, with no prefix or second step.
 					if tc.name == "host missing" && err.Error() != wantErr {
 						t.Fatalf("err %q, want exactly %q", err, wantErr)
@@ -1243,7 +1278,7 @@ func TestDone(t *testing.T) {
 		return func(t *testing.T, f *fixture, _ string) {
 			e := f.e
 			e.Task, e.Seat = "t1", seat
-			if err := Done(e, verdict, []byte(body)); err != nil {
+			if err := Done(context.Background(), e, verdict, []byte(body)); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1326,7 +1361,7 @@ func TestDone(t *testing.T) {
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
 			before, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
-			err = Done(e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
+			err = Done(context.Background(), e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
 			want(t, err, tc.err)
 			after, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			if tc.err != "" {
@@ -1595,7 +1630,7 @@ func TestLeadResolution(t *testing.T) {
 		{"--harness", func(_ *fixture, o *StartOpts, h string) { o.Harness = h }},
 		{"requesting seat", func(_ *fixture, o *StartOpts, h string) { o.seatHarness = h }},
 		{"ancestor process", func(f *fixture, _ *StartOpts, h string) {
-			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
+			f.e.Sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
 		}},
 		{"pick", func(_ *fixture, o *StartOpts, h string) {
 			o.Pick = func(c []string) (string, error) {
@@ -1669,7 +1704,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 		}, "role captain has no harness, so it runs ghost (from your pick): nosuchbin-t3 --version: ", ""},
 		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
 		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
-			f.e.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
+			f.e.Sys.ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
 		}, "role captain has no harness, so it runs ghost (from the agent running munsu): nosuchbin-t3 --version: ", ""},
 		{"own harness not installed", strings.Replace(one, "{count", "{harness: ghost, count", 1), func(*fixture, *StartOpts) {},
 			"role captain: nosuchbin-t3 --version: ", "has no harness"},
@@ -1927,7 +1962,7 @@ func TestDirectStartRace(t *testing.T) {
 			os.MkdirAll(dir, 0o700)
 			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv "+stash+" "+f.e.Home.Tasks("t2")+"\necho '{\"ok\":true}'\n"), 0o700)
-			if err := f.e.Plugins.Enable("race", ""); err != nil {
+			if err := f.e.Plugins.Enable("race", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			f.e.Config.Defaults.Worktree = ""
@@ -1973,7 +2008,7 @@ func TestStartDirRace(t *testing.T) {
 func TestStartLockFails(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.e.Sys.beforeStartLock = func() { os.Mkdir(f.e.Home.Tasks("t1", "start.lock"), 0o700) }
+	at(f.e.Sys, beforeStartLock, func() { os.Mkdir(f.e.Home.Tasks("t1", "start.lock"), 0o700) })
 	_, err := f.start("t1")
 	want(t, err, "start.lock")
 	if _, err := os.Lstat(f.e.Home.Tasks("t1")); !os.IsNotExist(err) {
@@ -1996,7 +2031,7 @@ func TestStartInterrupted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ)
+		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ, plugin.NewRunner())
 		if by := os.Getenv("MUNSU_TEST_START_BY"); by != "" {
 			_, err = Child(context.Background(), f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
 		} else {
@@ -2044,7 +2079,7 @@ func TestStartInterrupted(t *testing.T) {
 			}
 			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(manifest), 0o600)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\ncat >/dev/null\nif [ -f \"$d/block\" ]; then "+escape+"echo $$ > \"$d/pid.tmp\"; mv \"$d/pid.tmp\" \"$d/pid\"; "+wait+"; fi\necho '{\"ok\":true}'\n"), 0o700)
-			if err := f.e.Plugins.Enable("gate", ""); err != nil {
+			if err := f.e.Plugins.Enable("gate", "", nil); err != nil {
 				t.Fatal(err)
 			}
 			if tc.sig != 0 {

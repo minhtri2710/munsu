@@ -42,7 +42,7 @@ func (w *watcher) mark(t *task.Task, s string, m taskdir.Mark) string {
 		return "late"
 	}
 	if err := w.seatDir(t, s).WriteMark(m); err != nil {
-		w.once(t.ID, "verdict "+t.ID+"/"+s+" "+m.String(), err.Error())
+		w.once(t.ID, key{"verdict", seatTag(t, s) + " " + m.String()}, err.Error())
 		return ""
 	}
 	w.tally(t, rd)
@@ -76,7 +76,7 @@ func outcome(t *task.Task, rd taskdir.Round) taskdir.Outcome {
 // holds the flock.
 func (w *watcher) tally(t *task.Task, rd taskdir.Round) {
 	if outcome(t, rd) != taskdir.RoundOpen {
-		w.job(t.UUID, fmt.Sprintf("tally %s %d", t.UUID, rd.N), func() { w.end(t, rd) })
+		w.job(t.UUID, key{"tally", fmt.Sprintf("%s %d", t.UUID, rd.N)}, func() { w.end(t, rd) })
 	}
 }
 
@@ -129,7 +129,7 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 		}
 	})
 	if cut != nil {
-		w.once(t.ID, fmt.Sprintf("rev-parse %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, proj.Path, cut, rd.Sha))
+		w.once(t.ID, key{"rev-parse", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, proj.Path, cut, rd.Sha))
 	}
 	written := false
 	w.locked(t, func(t *task.Task) {
@@ -194,7 +194,7 @@ const tipUnknown = "unknown"
 // line was written. The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) bool {
 	if err := w.taskDir(t.ID).AppendRounds(taskdir.Round{N: rd.N, Sha: rd.Sha, Outcome: out}); err != nil {
-		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
+		w.once(t.ID, key{"tally", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
 	}
 	w.tell(t, rd, out, reads, tip)
@@ -283,7 +283,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
 		if out == taskdir.RoundPass && hs != "" {
 			if root, err := t.Root(w.e); err != nil {
-				w.once(t.ID, "notice "+k.String(), fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+				w.once(t.ID, key{"notice", k.String()}, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
 				w.notice(box{root, "lead"}, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
 			}
@@ -346,13 +346,13 @@ func (w *watcher) retire(t *task.Task) {
 	if !t.Layout.Council {
 		return
 	}
-	w.job(t.UUID, "retire "+t.UUID, func() {
+	w.job(t.UUID, key{"retire", t.UUID}, func() {
 		ctx, e := w.ctx, w.e
 		var r task.StopResult
 		var err error
 		w.off(func() { r, err = t.Retire(ctx, e) })
 		if err != nil {
-			w.once(t.ID, "retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
+			w.once(t.ID, key{"retire", t.ID}, fmt.Sprintf("council %s: %v", t.ID, err))
 		}
 		w.afterStop(t, r)
 	})

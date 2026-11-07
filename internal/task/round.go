@@ -147,7 +147,7 @@ func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
 	ref := "refs/heads/" + s.Branch
 	if err = cmp.Or(err, serr); err == nil && s.Caps().Fetch {
 		var tree worktree.Tree
-		if tree, err = t.owned(e, seat, s); err == nil {
+		if tree, err = t.owned(ctx, e, seat, s); err == nil {
 			_, err = g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref)
 		}
 	}
@@ -253,7 +253,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		}
 		if err == nil && s.Tree.Path != "" {
 			var tree worktree.Tree
-			if tree, err = t.owned(e, name, s); err == nil {
+			if tree, err = t.owned(ctx, e, name, s); err == nil {
 				err = t.release(ctx, e, name, s, tree, t.deliver(e))
 			}
 		}
