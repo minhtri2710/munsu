@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // crew has 3 slots of its own (hand-in, worker, reader), so max_seats 4 leaves one dynamic seat.
@@ -25,7 +25,7 @@ roles:
 
 func (f *fixture) crew(limits string) {
 	f.t.Helper()
-	os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+limits), 0o600)
+	os.WriteFile(f.e.Home.Layouts("crew.yaml"), []byte(crew+limits), 0o600)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Layout: "crew"}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -190,10 +190,10 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 func TestUserPrompts(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
-	os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("keep it small\n"), 0o600)
-	os.WriteFile(f.e.Home.Path("prompts", "style.md"), []byte("gofmt\n"), 0o600)
-	f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"soldier", "reviewer"}}, {File: "style.md", Roles: []string{"soldier", "captain"}}}
+	os.MkdirAll(f.e.Home.Prompts(), 0o700)
+	os.WriteFile(f.e.Home.Prompts("rules.md"), []byte("keep it small\n"), 0o600)
+	os.WriteFile(f.e.Home.Prompts("style.md"), []byte("gofmt\n"), 0o600)
+	f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"soldier", "reviewer"}}, {File: "style.md", Roles: []string{"soldier", "captain"}}}
 	tk := f.mustStart("t1")
 	for role, extra := range map[string]string{"soldier": "\n## rules.md\n\nkeep it small\n\n## style.md\n\ngofmt\n", "reviewer": "\n## rules.md\n\nkeep it small\n"} {
 		own, _ := layout.Prompt(role+".md", t.TempDir())
@@ -211,7 +211,7 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
-	a, err := harness.Load(s.Harness, f.e.Home.Path("harnesses"))
+	a, err := harness.Load(s.Harness, f.e.Home.Harnesses())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -90,7 +91,7 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	case proj.Layout != "":
 		key = "projects." + o.Project + ".layout in config.yaml"
 	}
-	l, err := layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	l, err := layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Layouts())
 	if errors.Is(err, layout.ErrNoLayout) {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -106,7 +107,7 @@ const fixCheck = "fix it, then run munsu check"
 // loadHarness is harness.Load, its refusal for an adapter file that does not load naming the
 // fixCheck step.
 func loadHarness(e Env, h string) (*harness.Adapter, error) {
-	a, err := harness.Load(h, e.Home.Path("harnesses"))
+	a, err := harness.Load(h, e.Home.Harnesses())
 	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
 		return nil, fmt.Errorf("%w; %s", err, fixCheck)
 	}
@@ -275,7 +276,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	}
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
-		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
+		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Layouts()); err != nil {
 			return nil, fmt.Errorf("role %s prompt: %w", name, err)
 		}
 		if prompts[name], err = e.rolePrompt(name, prompts[name]); err != nil {
@@ -341,7 +342,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if refused != nil {
 		return nil, refused
 	}
-	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
+	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
 		return nil, err
 	}
 	if err := os.Mkdir(t.dir, 0o700); err != nil {
@@ -614,14 +615,14 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 		}
 		return nil, nil
 	}
-	h, from, err := leadHarness(e, o, e.Home.Path("harnesses"))
+	h, from, err := leadHarness(e, o, e.Home.Harnesses())
 	if err != nil {
 		return nil, err
 	}
 	fell := map[string]string{}
 	for _, name := range need {
 		r := l.Roles[name]
-		r.Harness = store.Names{h}
+		r.Harness = config.Names{h}
 		l.Roles[name] = r
 		fell[name] = from
 	}
@@ -784,7 +785,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 	warned := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
-			a, err := harness.Load(h, e.Home.Path("harnesses"))
+			a, err := harness.Load(h, e.Home.Harnesses())
 			if err != nil {
 				return err
 			}
@@ -818,7 +819,7 @@ type facts struct {
 func (f *facts) load(h string) *harness.Adapter {
 	a, ok := f.as[h]
 	if !ok {
-		a, _ = harness.Load(h, f.e.Home.Path("harnesses"))
+		a, _ = harness.Load(h, f.e.Home.Harnesses())
 		if f.as == nil {
 			f.as = map[string]*harness.Adapter{}
 		}
@@ -835,7 +836,7 @@ func (f *facts) Isolates(h string) bool {
 // isolates is the isolate rule for a harness name, which restart and verify share; one that
 // does not load cannot isolate.
 func isolates(e Env, h string) bool {
-	a, _ := harness.Load(h, e.Home.Path("harnesses"))
+	a, _ := harness.Load(h, e.Home.Harnesses())
 	return a != nil && len(a.Isolate.Argv) > 0
 }
 
@@ -857,7 +858,7 @@ func refusePending(e Env, id string) error {
 // running apply (applyOf); without, a running one counts as pending.
 func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 	h := e.Home
-	ents, err := os.ReadDir(h.Path("tasks", ".done"))
+	ents, err := os.ReadDir(h.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
@@ -866,7 +867,7 @@ func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
 			continue
 		}
-		dir = h.Path("tasks", ".done", d.Name())
+		dir = h.Done(d.Name())
 		var before func()
 		if wait {
 			before = e.Sys.beforeApplyWait

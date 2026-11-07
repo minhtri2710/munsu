@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/asset"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -31,19 +32,19 @@ type Layout struct {
 }
 
 type Role struct {
-	Harness       store.Names `yaml:",omitempty"`
-	Count         int         `yaml:",omitempty"`
-	Access        string      `yaml:",omitempty"`
-	HandIn        bool        `yaml:"hand_in,omitempty"`
-	Prompt        string      `yaml:",omitempty"`
-	ReportsTo     string      `yaml:"reports_to,omitempty"`
-	CanSpawn      []string    `yaml:"can_spawn,omitempty"`
-	CanStart      bool        `yaml:"can_start,omitempty"`
-	CanManage     []string    `yaml:"can_manage,omitempty"`
-	Args          []string    `yaml:",omitempty"`
-	Model, Effort string      `yaml:",omitempty"`
-	Worktree      string      `yaml:",omitempty"`
-	ProjectConfig bool        `yaml:"project_config,omitempty"`
+	Harness       config.Names `yaml:",omitempty"`
+	Count         int          `yaml:",omitempty"`
+	Access        string       `yaml:",omitempty"`
+	HandIn        bool         `yaml:"hand_in,omitempty"`
+	Prompt        string       `yaml:",omitempty"`
+	ReportsTo     string       `yaml:"reports_to,omitempty"`
+	CanSpawn      []string     `yaml:"can_spawn,omitempty"`
+	CanStart      bool         `yaml:"can_start,omitempty"`
+	CanManage     []string     `yaml:"can_manage,omitempty"`
+	Args          []string     `yaml:",omitempty"`
+	Model, Effort string       `yaml:",omitempty"`
+	Worktree      string       `yaml:",omitempty"`
+	ProjectConfig bool         `yaml:"project_config,omitempty"`
 	// HarnessFrom, ModelFrom and EffortFrom name the config.yaml key Apply took Harness, Model or
 	// Effort from; empty when the layout set it.
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
@@ -354,10 +355,10 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 
 // Apply fills each role's harness, model and effort that the layout leaves out from the
 // project's roles in c, then the defaults' roles.
-func (l *Layout) Apply(c *store.Config, project string) {
+func (l *Layout) Apply(c *config.Config, project string) {
 	for name, r := range l.Roles {
 		for _, o := range []struct {
-			role store.Role
+			role config.Role
 			key  string
 		}{{c.Projects[project].Roles[name], "projects." + project + ".roles." + name}, {c.Defaults.Roles[name], "defaults.roles." + name}} {
 			if len(r.Harness) == 0 && len(o.role.Harness) > 0 {

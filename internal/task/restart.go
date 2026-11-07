@@ -51,7 +51,7 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	_, ierr := t.ident(name)
 	sp.Resume = !fresh && ierr == nil && s.Session != ""
 	if sp.Resume {
-		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Path("harnesses"))
+		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Harnesses())
 		if err == nil {
 			err = a.Resumable(sp)
 		}

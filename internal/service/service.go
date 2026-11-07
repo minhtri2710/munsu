@@ -78,10 +78,11 @@ func execRun(timeout time.Duration, argv ...string) error {
 	return exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
 }
 
-// unit is what a registration says: the job's name, its argv, its env and its home's root.
+// unit is what a registration says: the job's name, its argv, its env and its home.
 type unit struct {
-	Label, Root string
-	Argv        []string
+	Label string
+	Home  store.Home
+	Argv  []string
 	// Env is sorted by key.
 	Env [][2]string
 }
@@ -138,7 +139,7 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 	if err != nil {
 		return unit{}, err
 	}
-	u := unit{Label: Label(s.uid, root), Root: root, Argv: []string{exe, "watch"}}
+	u := unit{Label: Label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, "watch"}}
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
 		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" || k == "REX_SERVER" {
@@ -498,7 +499,7 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 		return b, fmt.Errorf("no new watcher of service %s was ready within %s: pid %d, the one before, still runs; see munsu service status", label, readyWait, old)
 	}
 	if b.Service != label && w != beat.WatcherStopped && w != beat.WatcherUnknown {
-		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, h.Path("watch.lock"))
+		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, h.WatchLock())
 	}
 	return b, fmt.Errorf("the watcher of service %s was not ready within %s (it is %s); see munsu service status", label, readyWait, w)
 }

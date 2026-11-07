@@ -842,7 +842,7 @@ func TestNotices(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			in := h.Path("tasks", "t2", "seats", "lead", "inbox")
+			in := h.Tasks("t2", "seats", "lead", "inbox")
 			if tc.link {
 				write(t, filepath.Join(in, "target"), "from: munsu\n\ntext\n")
 				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
@@ -862,7 +862,7 @@ func TestNotices(t *testing.T) {
 // TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does.
 func TestNoticesSendOrder(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	in := h.Path("tasks", "t2", "seats", "lead", "inbox")
+	in := h.Tasks("t2", "seats", "lead", "inbox")
 	write(t, filepath.Join(in, "exit_t2_a_1"), "from: munsu\n\nsent second\n")
 	write(t, filepath.Join(in, "exit_t2_b_1"), "from: munsu\n\nsent first\n")
 	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
@@ -974,12 +974,12 @@ func TestGolden(t *testing.T) {
 			}
 			r := newRig(t, snap)
 			h := r.m.d.Home
-			write(t, h.Path("watch.log"), strings.Repeat("x", 9000)+"\nrequest a.yaml refused: unknown kind\nnotice exit_fix.login_soldier-1 sent\n")
-			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "attention_fix.login_reviewer-1.r1"),
+			write(t, h.WatchLog(), strings.Repeat("x", 9000)+"\nrequest a.yaml refused: unknown kind\nnotice exit_fix.login_soldier-1 sent\n")
+			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "attention_fix.login_reviewer-1.r1"),
 				"from: munsu\nto: fix.login/lead\n\nseat fix.login/reviewer-1.r1 needs you: permission prompt\nRun munsu attach fix.login/reviewer-1.r1\n")
-			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-2"), "")
-			write(t, h.Path("tasks", "fix.login", "seats", "lead", "ack", "exit_fix.login_soldier-2"), "")
-			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")
+			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-2"), "")
+			write(t, h.Tasks("fix.login", "seats", "lead", "ack", "exit_fix.login_soldier-2"), "")
+			write(t, h.Tasks("fix.login", "seats", "lead", "inbox", "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")
 			r.m.Update(r.m.fetch()())
 			r.m.Update(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
 			r.press(tc.keys...)

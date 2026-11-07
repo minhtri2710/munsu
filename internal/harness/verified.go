@@ -44,12 +44,12 @@ type Verified struct{ Rows []VerifiedRow }
 
 func LoadVerified(h store.Home) (*Verified, error) {
 	v := &Verified{}
-	data, err := os.ReadFile(h.Path("verified.yaml"))
+	data, err := os.ReadFile(h.Verified())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	if err := store.DecodeYAML(data, v); err != nil && err != io.EOF {
-		return nil, fmt.Errorf("%s: %w", h.Path("verified.yaml"), err)
+		return nil, fmt.Errorf("%s: %w", h.Verified(), err)
 	}
 	return v, nil
 }
@@ -84,7 +84,7 @@ func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return err
 	}
-	if err := store.WriteYAML(h.Path("verified.yaml"), &Verified{Rows: rows}); err != nil {
+	if err := store.WriteYAML(h.Verified(), &Verified{Rows: rows}); err != nil {
 		return err
 	}
 	v.Rows = rows

@@ -130,7 +130,7 @@ func TestAttach(t *testing.T) {
 			if c.herdr {
 				h = herdrHost{goneHost{fakeHost{}, live, &attached}}
 			}
-			r.a.host = func(string, string) (pane.Host, error) { return h, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { return h, nil }
 			r.run("attach", c.target)
 			got := r.out.String() + r.err.String()
 			if attached != "" {
@@ -167,8 +167,8 @@ func (tmuxHost) AttachHandsOverTerminal() {}
 // attachHosts builds the host of an attach test: soldier-1 has a pane whose seat reads as state,
 // Dead for a seat that died with its pane kept as tmux does with remain-on-exit, and the lead's
 // pane exists only when leadLive.
-func attachHosts(attached *string, tmux bool, state proc.State, leadLive bool) func(string, string) (pane.Host, error) {
-	return func(string, string) (pane.Host, error) {
+func attachHosts(attached *string, tmux bool, state proc.State, leadLive bool) func(string, store.Home) (pane.Host, error) {
+	return func(string, store.Home) (pane.Host, error) {
 		live := map[string]bool{"fix.login/soldier-1": true, "lead:%1": leadLive}
 		h := lookupHost{goneHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": state}}, live, attached}}
 		if tmux {
@@ -298,7 +298,7 @@ func TestPickers(t *testing.T) {
 			seatYAML(t, gone, "soldier-1", task.Seat{}, false)
 			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
 			var attached string
-			r.a.host = func(string, string) (pane.Host, error) {
+			r.a.host = func(string, store.Home) (pane.Host, error) {
 				return attachHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Alive}}, &attached}, nil
 			}
 			r.a.prompt, r.a.accessible = c.tty, true

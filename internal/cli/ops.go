@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -25,12 +26,12 @@ func (a *app) checkCmd() *cobra.Command {
 			}
 			e := task.Env{Home: h, Environ: a.environ, Sys: a.sys}
 			errs, warns := task.CheckFiles(e)
-			if c, err := store.LoadConfig(h); err == nil {
+			if c, err := config.Load(h); err == nil {
 				warns = append(warns, task.NoLeadHarness(e, c)...)
 			}
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()
-				out := []string{r.Header("check", ui.Tilde(h.Path()), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}
+				out := []string{r.Header("check", ui.Tilde(h.Root), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}
 				var steps []string
 				if len(errs) > 0 {
 					out = append(out, r.Panel("Errors", ui.List(ui.Failed, r.W-6, clean(errs)...), r.W, 0, ui.Failed))
@@ -69,14 +70,14 @@ func (a *app) gcCmd() *cobra.Command {
 				r := a.r()
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
 				if len(gone) == 0 {
-					fmt.Fprintln(w, r.Header(title, ui.Tilde(a.e.Home.Path("tasks", ".done")))+"\n\n "+ui.Mark(ui.Unset, "no stopped task is old enough"))
+					fmt.Fprintln(w, r.Header(title, ui.Tilde(a.e.Home.Done()))+"\n\n "+ui.Mark(ui.Unset, "no stopped task is old enough"))
 					return
 				}
 				kv := make([][2]string, len(gone))
 				for i, g := range gone {
 					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g)}
 				}
-				out := []string{r.Header(title, ui.Tilde(a.e.Home.Path("tasks", ".done")), ui.Badge(ui.Info, strings.ToUpper(count(len(gone), "task")))), "",
+				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
 				if dry {
 					run := "munsu gc"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/config"
 )
 
 // TestLoadAvgReadsHost reads this host's load the way max_load does: /proc/loadavg on linux,
@@ -37,8 +37,8 @@ func TestRolePrompt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.e.Config.Prompts = []store.Prompt{{File: tc.file, Roles: []string{"reviewer"}}}
-			dir := f.e.Home.Path("prompts")
+			f.e.Config.Prompts = []config.Prompt{{File: tc.file, Roles: []string{"reviewer"}}}
+			dir := f.e.Home.Prompts()
 			os.MkdirAll(dir, 0o700)
 			tc.make(filepath.Join(dir, tc.file))
 			_, err := f.e.rolePrompt("reviewer", nil)

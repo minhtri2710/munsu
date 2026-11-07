@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/asset"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -71,7 +72,7 @@ type Manifest struct {
 
 type Host struct {
 	h    store.Home
-	c    *store.Config
+	c    *config.Config
 	path string
 	// environ is the env munsu started with, which a hook's env comes from.
 	environ []string
@@ -84,10 +85,9 @@ type Host struct {
 	CallerSignals bool
 }
 
-func Open(h store.Home, c *store.Config, environ []string) *Host {
-	roots := []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache"), h.Path("verify")}
+func Open(h store.Home, c *config.Config, environ []string) *Host {
 	path, _ := store.LookupEnv(environ, "PATH")
-	return &Host{h: h, c: c, path: store.FilteredPATH(path, roots), environ: environ, self: os.Executable, cache: map[[5]int64]string{}}
+	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[[5]int64]string{}}
 }
 
 // ErrNotInstalled matches the error for a plugin with no plugin.yaml.
@@ -128,7 +128,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 		m.exec, err = p.self()
 		return m, err
 	}
-	dir := p.h.Path("plugins", name)
+	dir := p.h.Plugins(name)
 	data, err := store.ReadNoFollow(filepath.Join(dir, "plugin.yaml"), 64<<10)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, notInstalled{name, dir}
@@ -202,7 +202,7 @@ func (p *Host) execSum(path string) (string, error) {
 }
 
 // check returns the manifest, for an integrity failure its cause, and the pin it judged.
-func (p *Host) check(name string) (*Manifest, string, store.Pin) {
+func (p *Host) check(name string) (*Manifest, string, config.Pin) {
 	m, err := p.load(name)
 	p.mu.Lock()
 	pin, pinned := p.c.Plugins.Pins[name]
@@ -211,10 +211,8 @@ func (p *Host) check(name string) (*Manifest, string, store.Pin) {
 		// A `plugin enable` after this view was read clears the quarantine, so confirm it on disk
 		// before refusing; a file that is missing or does not load keeps the view's pin, so the
 		// refusal writes nothing.
-		if data, err := os.ReadFile(p.h.Path("config.yaml")); err == nil {
-			if c, err := store.ParseConfig(p.h, data); err == nil {
-				pin, pinned = c.Plugins.Pins[name]
-			}
+		if c, err := config.Read(p.h); err == nil {
+			pin, pinned = c.Plugins.Pins[name]
 		}
 	}
 	// A manifest that does not match its pin is trusted for nothing, hooks included.
@@ -265,10 +263,10 @@ func (p *Host) Unfixed(name string) string {
 // quarantine records cause in config.yaml, but only while the pin there is still judged, the
 // one check read, so a view older than the file never quarantines a plugin the Human has since
 // re-enabled. It returns errPinChanged when the pin was not still judged, or the write's error.
-func (p *Host) quarantine(name, cause string, judged store.Pin) error {
-	set := func(c *store.Config) {
+func (p *Host) quarantine(name, cause string, judged config.Pin) error {
+	set := func(c *config.Config) {
 		if c.Plugins.Pins == nil {
-			c.Plugins.Pins = map[string]store.Pin{}
+			c.Plugins.Pins = map[string]config.Pin{}
 		}
 		pin := c.Plugins.Pins[name]
 		pin.Quarantine = cause
@@ -279,7 +277,7 @@ func (p *Host) quarantine(name, cause string, judged store.Pin) error {
 	if judged.Quarantine != "" {
 		return nil
 	}
-	if _, err := store.UpdateConfig(p.h, func(c *store.Config) error {
+	if _, err := config.Update(p.h, func(c *config.Config) error {
 		if c.Plugins.Pins[name] != judged {
 			return errPinChanged
 		}
@@ -331,15 +329,15 @@ func (p *Host) Enable(name, project string) error {
 			}
 		}
 	}
-	pin := store.Pin{Manifest: m.sum}
+	pin := config.Pin{Manifest: m.sum}
 	if m.argv == nil {
 		if pin.Exec, err = p.execSum(m.exec); err != nil {
 			return broken{fmt.Errorf("plugin %s: %w", name, err)}
 		}
 	}
-	return p.record(project, func(c *store.Config) {
+	return p.record(project, func(c *config.Config) {
 		if c.Plugins.Pins == nil {
-			c.Plugins.Pins = map[string]store.Pin{}
+			c.Plugins.Pins = map[string]config.Pin{}
 		}
 		if m.argv == nil {
 			c.Plugins.Pins[name] = pin
@@ -354,14 +352,14 @@ func (p *Host) Disable(name, project string) error {
 	if err := p.c.HasProject(project); err != nil {
 		return err
 	}
-	return p.record(project, func(c *store.Config) { toggle(c, name, project, del, add) })
+	return p.record(project, func(c *config.Config) { toggle(c, name, project, del, add) })
 }
 
 // record applies change to config.yaml as it is now and, once written, to p.c.
-func (p *Host) record(project string, change func(*store.Config)) error {
+func (p *Host) record(project string, change func(*config.Config)) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if _, err := store.UpdateConfig(p.h, func(c *store.Config) error {
+	if _, err := config.Update(p.h, func(c *config.Config) error {
 		if err := c.HasProject(project); err != nil {
 			return err
 		}
@@ -374,7 +372,7 @@ func (p *Host) record(project string, change func(*store.Config)) error {
 	return nil
 }
 
-func toggle(c *store.Config, name, project string, on, off func([]string, string) []string) {
+func toggle(c *config.Config, name, project string, on, off func([]string, string) []string) {
 	if project == "" {
 		c.Plugins.Enabled, c.Plugins.Disabled = on(c.Plugins.Enabled, name), off(c.Plugins.Disabled, name)
 		return
@@ -427,10 +425,10 @@ func (p *Host) List() []Status {
 		list(name, p.c.Projects[name].DisabledPlugins, "disabled")
 	}
 	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
-	dirs, _ := os.ReadDir(p.h.Path("plugins"))
+	dirs, _ := os.ReadDir(p.h.Plugins())
 	for _, d := range dirs {
 		n := d.Name()
-		if _, err := os.Stat(p.h.Path("plugins", n, "plugin.yaml")); err != nil || IsBuiltin(n) || n[0] == '.' || listed(n) {
+		if _, err := os.Stat(p.h.Plugins(n, "plugin.yaml")); err != nil || IsBuiltin(n) || n[0] == '.' || listed(n) {
 			continue
 		}
 		s := Status{Name: n, Source: "user", State: "installed"}
@@ -537,7 +535,7 @@ func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	miss := []string{fmt.Sprintf("no plugin enabled for project %s has the command %q", c.Project, c.Hook)}
 	var untrusted, ucause string
-	var upin store.Pin
+	var upin config.Pin
 	for _, name := range p.Active(c.Project) {
 		m, cause, pin := p.check(name)
 		switch {
@@ -590,7 +588,7 @@ func (p *Host) commands(name string, m *Manifest) []string {
 	return m.Commands
 }
 
-func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin store.Pin, c Call, command bool) Result {
+func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin config.Pin, c Call, command bool) Result {
 	r := Result{Plugin: name}
 	var err error
 	if cause == "" {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -79,7 +80,7 @@ func TestPluginDoctorEmpty(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
 			d := filepath.Join(r.home, ".munsu", "plugins", "p1")
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}})
 			write(t, filepath.Join(d, "plugin.yaml"), []byte("name: p1\nversion: 1\nexec: run\nhooks: [tick]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
 			if c.enable {
@@ -105,7 +106,7 @@ func reviewRepo(t *testing.T, r *rig) {
 	}
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
 }
 
@@ -180,12 +181,12 @@ func noTasks(t *testing.T, r *rig) {
 
 // pinned gives solo's roles harnesses in config.yaml.
 func pinned(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
-		Defaults: store.Defaults{Host: "tmux", Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
-		Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+		Defaults: config.Defaults{Host: "tmux", Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
+		Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 }
 
 func initOnce(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
-		Defaults: store.Defaults{Host: "tmux", Worktree: "direct", Layout: "solo"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+		Defaults: config.Defaults{Host: "tmux", Worktree: "direct", Layout: "solo"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 }

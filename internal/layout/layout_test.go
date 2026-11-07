@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/config"
 )
 
 type facts struct{}
@@ -249,13 +249,13 @@ func TestApply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Apply(&store.Config{
-		Defaults: store.Defaults{Roles: map[string]store.Role{"w": {Harness: store.Names{"d"}, Model: "dm", Effort: "de"}, "r": {Harness: store.Names{"d"}, Model: "dm", Effort: "de"}}},
-		Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Harness: store.Names{"p", "q"}, Effort: "pe"}}}},
+	l.Apply(&config.Config{
+		Defaults: config.Defaults{Roles: map[string]config.Role{"w": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}, "r": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}}},
+		Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Harness: config.Names{"p", "q"}, Effort: "pe"}}}},
 	}, "p")
 	for name, want := range map[string]Role{
-		"w": {Harness: store.Names{"a"}, Model: "own", Effort: "de"},
-		"r": {Harness: store.Names{"p", "q"}, Model: "dm", Effort: "pe"},
+		"w": {Harness: config.Names{"a"}, Model: "own", Effort: "de"},
+		"r": {Harness: config.Names{"p", "q"}, Model: "dm", Effort: "pe"},
 		"x": {},
 	} {
 		if r := l.Roles[name]; !slices.Equal(r.Harness, want.Harness) || r.Model != want.Model || r.Effort != want.Effort {
@@ -270,17 +270,17 @@ func TestApply(t *testing.T) {
 func TestValueSource(t *testing.T) {
 	for _, c := range []struct {
 		name, harness string
-		cfg           store.Config
+		cfg           config.Config
 		want          string
 	}{
-		{"from projects roles", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}},
+		{"from projects roles", "bare", config.Config{Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Model: "m2"}}}}},
 			`role r: harness bare has no model key…model "m2" comes from projects.p.roles.r…drop it there`},
-		{"from defaults roles", "nothink", store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Effort: "high"}}}},
+		{"from defaults roles", "nothink", config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"r": {Effort: "high"}}}},
 			`role r: harness nothink has no effort key…effort "high" comes from defaults.roles.r…drop it there`},
-		{"projects roles win over defaults", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}},
-			Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Model: "m3"}}}}, `model "m2" comes from projects.p.roles.r`},
-		{"from the layout", "bare", store.Config{}, `role r: harness bare has no model key…layout t sets model "own"…drop model`},
-		{"a harness that has the key", "a", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}}, ""},
+		{"projects roles win over defaults", "bare", config.Config{Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Model: "m2"}}}},
+			Defaults: config.Defaults{Roles: map[string]config.Role{"r": {Model: "m3"}}}}, `model "m2" comes from projects.p.roles.r`},
+		{"from the layout", "bare", config.Config{}, `role r: harness bare has no model key…layout t sets model "own"…drop model`},
+		{"a harness that has the key", "a", config.Config{Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Model: "m2"}}}}}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			own := ""

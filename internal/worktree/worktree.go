@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -70,13 +69,11 @@ func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	return t, nil
 }
 
-// Git runs git in Dir with the GitArgv prefix and Env, its PATH filtered of relative entries and of
-// entries under Roots (the seat-writable roots), and the Strip variables (cache_env names) removed.
+// Git runs git in Dir with the GitArgv prefix and Env, the whole env git gets, which the git on
+// Env's PATH is looked up in.
 type Git struct {
-	Dir   string
-	Env   []string
-	Roots []string
-	Strip []string
+	Dir string
+	Env []string
 }
 
 func GitArgv() []string {
@@ -85,7 +82,6 @@ func GitArgv() []string {
 
 func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	path, _ := store.LookupEnv(g.Env, "PATH")
-	path = store.FilteredPATH(path, g.Roots)
 	bin, err := store.LookPath("git", path)
 	if err != nil {
 		return "", ErrNoGit
@@ -100,7 +96,7 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = g.Dir
-	cmd.Env = append(g.env(), "PATH="+path)
+	cmd.Env = g.Env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -123,17 +119,6 @@ type noDir string
 func (d noDir) Error() string { return string(d) + " does not exist" }
 
 func (noDir) Is(target error) bool { return target == ErrNoDir }
-
-func (g Git) env() []string {
-	var env []string
-	for _, kv := range g.Env {
-		name, _, _ := strings.Cut(kv, "=")
-		if name != "PATH" && !slices.Contains(g.Strip, name) {
-			env = append(env, kv)
-		}
-	}
-	return env
-}
 
 // core is a provider made of git calls, which run to completion past ctx's end, so a signal never
 // cuts one mid-write.

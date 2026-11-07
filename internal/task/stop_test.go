@@ -118,7 +118,7 @@ func (f *fixture) breakIndex(tree string) {
 
 // stopped returns the task's .done dirs.
 func (f *fixture) stopped(id string) []string {
-	dirs, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", id+".*"))
+	dirs, _ := filepath.Glob(f.e.Home.Done(id + ".*"))
 	return dirs
 }
 
@@ -425,12 +425,12 @@ func TestStopRefusals(t *testing.T) {
 		{"seat identity unknown in a dir munsu could not have named", unplaced("soldier_9"), ""},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = proc.Dead; return StopOpts{} }, ""},
 		{"no ident, pane kept dead", func(f *fixture, w *Seat) StopOpts {
-			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			os.Remove(f.e.Home.Tasks("t1", "seats", "soldier-1", "ident"))
 			f.host.state["t1/soldier-1"] = proc.Dead
 			return StopOpts{}
 		}, ""},
 		{"no ident, pane alive", func(f *fixture, w *Seat) StopOpts {
-			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			os.Remove(f.e.Home.Tasks("t1", "seats", "soldier-1", "ident"))
 			return StopOpts{}
 		}, ""},
 		{"husk under the seat's tag", func(f *fixture, w *Seat) StopOpts { f.host.husk = "t1/soldier-1"; return StopOpts{} }, ""},
@@ -583,7 +583,7 @@ func TestStopRefusals(t *testing.T) {
 				f.e.Config.Projects["p"] = p
 			}
 			if strings.Contains(tc.name, "--seat") || strings.Contains(tc.name, "worker") {
-				os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
+				os.WriteFile(f.e.Home.Layouts("crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
 				f.e.Config.Defaults.Layout = "crew"
 			}
 			tk := f.mustStart("t1")
@@ -721,17 +721,17 @@ func TestStopContainment(t *testing.T) {
 		forge          func(f *fixture, w *Seat, out string)
 		err            string
 	}{
-		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t") + "/.." },
+		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Tmp() + "/.." },
 			"seat t1/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop t1 --discard again"},
 		{"tmp inside t, branch the seat's", "git-worktree", func(*fixture, *Seat, string) {}, ""},
 		{"tmp nested in a TMPDIR", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = filepath.Join(w.Tmp, "0123abcd") },
 			"/0123abcd is not a TMPDIR munsu makes, HOME/t/<8 hex digits>; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop t1 --discard again"},
-		{"tmp named outside the TMPDIR form", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t", "notahex1") },
+		{"tmp named outside the TMPDIR form", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Tmp("notahex1") },
 			"seat t1/soldier-1: HOME/t/notahex1 is not a TMPDIR munsu makes, HOME/t/<8 hex digits>"},
 		{"tmp root t is a link", "git-worktree", func(f *fixture, w *Seat, out string) {
 			moved := filepath.Join(filepath.Dir(out), "t")
-			os.Rename(f.e.Home.Path("t"), moved)
-			os.Symlink(moved, f.e.Home.Path("t"))
+			os.Rename(f.e.Home.Tmp(), moved)
+			os.Symlink(moved, f.e.Home.Tmp())
 		}, "seat t1/soldier-1: HOME/t is not a real dir: HOME/t is a link; nothing deleted; make it a real dir again, then run munsu stop t1 --discard again"},
 		{"home reached through a link", "git-worktree", func(f *fixture, w *Seat, out string) {
 			link := filepath.Join(filepath.Dir(out), "home")
@@ -740,30 +740,30 @@ func TestStopContainment(t *testing.T) {
 		}, ""},
 		{"clone tree outside the trees dir", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out }, "OUT is not inside HOME/trees/t1"},
 		{"clone tree inside the trees dir", "clone", func(*fixture, *Seat, string) {}, ""},
-		{"clone tree is another seat's", "clone", func(f *fixture, w *Seat, _ string) { w.Tree.Path = f.e.Home.Path("trees", "t1", "reviewer-1.r1") },
+		{"clone tree is another seat's", "clone", func(f *fixture, w *Seat, _ string) { w.Tree.Path = f.e.Home.Trees("t1", "reviewer-1.r1") },
 			"seat t1/soldier-1: HOME/trees/t1/reviewer-1.r1 is not the seat's tree HOME/trees/t1/soldier-1; nothing deleted"},
 		{"clone tree outside the trees dir without --discard", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out },
 			"seat t1/soldier-1: OUT is not inside HOME/trees/t1; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop t1 again"},
 		{"clone tree inside the trees dir without --discard", "clone", func(*fixture, *Seat, string) {}, ""},
 		{"clone tree through a link then ..", "clone", func(f *fixture, w *Seat, out string) {
 			os.MkdirAll(filepath.Join(out, "sub"), 0o700)
-			os.Symlink(filepath.Join(out, "sub"), f.e.Home.Path("trees", "t1", "lnk"))
-			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk") + "/../keep"
+			os.Symlink(filepath.Join(out, "sub"), f.e.Home.Trees("t1", "lnk"))
+			w.Tree.Path = f.e.Home.Trees("t1", "lnk") + "/../keep"
 		}, "HOME/trees/t1/lnk/../keep is not a clean path"},
 		{"tree under a parent linked out", "clone", func(f *fixture, w *Seat, out string) {
-			os.Symlink(filepath.Dir(out), f.e.Home.Path("trees", "t1", "lnk"))
-			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk", "outside")
+			os.Symlink(filepath.Dir(out), f.e.Home.Trees("t1", "lnk"))
+			w.Tree.Path = f.e.Home.Trees("t1", "lnk", "outside")
 		}, "HOME/trees/t1/lnk/outside is not inside HOME/trees/t1"},
 		{"tree under a parent linked back in", "clone", func(f *fixture, w *Seat, _ string) {
-			os.Symlink(f.e.Home.Path("trees", "t1"), f.e.Home.Path("trees", "t1", "lnk"))
-			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk", "soldier-1")
+			os.Symlink(f.e.Home.Trees("t1"), f.e.Home.Trees("t1", "lnk"))
+			w.Tree.Path = f.e.Home.Trees("t1", "lnk", "soldier-1")
 		}, ""},
 		{"tree is a link", "clone", func(f *fixture, w *Seat, out string) {
-			os.Symlink(out, f.e.Home.Path("trees", "t1", "leaf"))
-			w.Tree.Path = f.e.Home.Path("trees", "t1", "leaf")
+			os.Symlink(out, f.e.Home.Trees("t1", "leaf"))
+			w.Tree.Path = f.e.Home.Trees("t1", "leaf")
 		}, "HOME/trees/t1/leaf is not provably inside HOME/trees/t1: HOME/trees/t1/leaf is a link"},
 		{"tree is a real dir beside a link", "clone", func(f *fixture, w *Seat, out string) {
-			os.Symlink(out, f.e.Home.Path("trees", "t1", "leaf"))
+			os.Symlink(out, f.e.Home.Trees("t1", "leaf"))
 		}, ""},
 		{"branch is not the seat's", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Branch = "feature" },
 			"branch feature is not the seat's branch munsu/t1-soldier-1"},
@@ -786,7 +786,7 @@ func TestStopContainment(t *testing.T) {
 			out := filepath.Join(dir, "outside")
 			os.MkdirAll(out, 0o700)
 			os.WriteFile(filepath.Join(out, "keep"), nil, 0o600)
-			os.WriteFile(f.e.Home.Path("sentinel"), nil, 0o600)
+			os.WriteFile(filepath.Join(f.e.Home.Root, "sentinel"), nil, 0o600)
 			git(t, f.primary, "branch", "feature")
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
@@ -797,7 +797,7 @@ func TestStopContainment(t *testing.T) {
 			}
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
-			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
+			for _, p := range []string{filepath.Join(out, "keep"), filepath.Join(f.e.Home.Root, "sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
 					t.Fatalf("%s lost: %v", p, err)
 				}
@@ -848,21 +848,21 @@ func TestSpawnContainment(t *testing.T) {
 			return err
 		}, "seat t1/soldier-1: worktree provider tree returned a tree munsu cannot release: OUT is not inside HOME/trees/t1; nothing recorded; remove that tree by hand, and have tree place it at HOME/trees/t1/soldier-1"},
 		{"plugin tree at dest", func(f *fixture, out string) error {
-			os.MkdirAll(f.e.Home.Path("trees", "t1", "soldier-1"), 0o700)
-			f.treePlugin(f.e.Home.Path("trees", "t1", "soldier-1"))
+			os.MkdirAll(f.e.Home.Trees("t1", "soldier-1"), 0o700)
+			f.treePlugin(f.e.Home.Trees("t1", "soldier-1"))
 			_, err := f.start("t1")
 			return err
 		}, ""},
 		{"plugin acquire exits non-zero", func(f *fixture, out string) error {
-			f.treePlugin(f.e.Home.Path("trees", "t1", "soldier-1"))
-			os.WriteFile(f.e.Home.Path("plugins", "tree", "run"), []byte("#!/bin/sh\ncat >/dev/null\nexit 1\n"), 0o700)
+			f.treePlugin(f.e.Home.Trees("t1", "soldier-1"))
+			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\ncat >/dev/null\nexit 1\n"), 0o700)
 			if err := f.e.Plugins.Enable("tree", ""); err != nil {
 				return err
 			}
 			_, err := f.start("t1")
-			trees, _ := os.ReadDir(f.e.Home.Path("trees", "t1"))
+			trees, _ := os.ReadDir(f.e.Home.Trees("t1"))
 			var s Seat
-			serr := store.ReadYAML(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"), 1<<20, &s)
+			serr := store.ReadYAML(f.e.Home.Tasks("t1", "seats", "soldier-1", "seat.yaml"), 1<<20, &s)
 			if wt := git(f.t, f.primary, "worktree", "list"); len(trees) != 0 || serr != nil || s.Tree.Path != "" || s.Branch != "" || len(f.host.spawned) != 0 || strings.Contains(wt, "\n") {
 				return fmt.Errorf("failed acquire left trees %v, seat.yaml %+v %v, panes %v, worktrees %q", trees, s, serr, f.host.spawned, wt)
 			}
@@ -891,9 +891,9 @@ func TestSpawnContainment(t *testing.T) {
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
-			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
+			f.forgeTree(f.e.Home.Trees("t1", "lnk") + "/../outside")
 			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
-			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Path("trees", "t1", "lnk"))
+			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Trees("t1", "lnk"))
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "seat t1/soldier-1: HOME/trees/t1/lnk/../outside is not provably inside HOME/trees/t1: HOME/trees/t1/lnk/../outside is not a clean path"},
 		{"clone tree's .git links to another repo at adoption", func(f *fixture, out string) error {
@@ -915,8 +915,8 @@ func TestSpawnContainment(t *testing.T) {
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
 		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
-			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
-			f.treePlugin(f.e.Home.Path("trees", "t1", "elsewhere"))
+			os.MkdirAll(f.e.Home.Trees("t1", "elsewhere"), 0o700)
+			f.treePlugin(f.e.Home.Trees("t1", "elsewhere"))
 			f.mustStart("t1")
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			return err
@@ -989,8 +989,8 @@ func (f *fixture) treePlugin(path string) {
 	p := f.e.Config.Projects["p"]
 	p.Worktree = "tree"
 	f.e.Config.Projects["p"] = p
-	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: "+fakeKey+"}\n"...), 0o600)
+	v, _ := os.ReadFile(f.e.Home.Verified())
+	os.WriteFile(f.e.Home.Verified(), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: "+fakeKey+"}\n"...), 0o600)
 }
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
@@ -1017,10 +1017,10 @@ func TestReleaseNotices(t *testing.T) {
 				owner = "kid"
 			}
 			// --discard never reaches a child, so its tree is a clean worktree.
-			tree := f.e.Home.Path("trees", owner, "soldier-1")
+			tree := f.e.Home.Trees(owner, "soldier-1")
 			git(t, f.primary, "worktree", "add", "-q", "--detach", tree)
 			f.treePlugin(tree)
-			os.WriteFile(f.e.Home.Path("plugins", "tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
+			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
 				"echo '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-'$op'\"}]}'\n"), 0o700)
 			if err := f.e.Plugins.Enable("tree", ""); err != nil {
 				t.Fatal(err)
@@ -1046,8 +1046,8 @@ func TestReleaseNotices(t *testing.T) {
 			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "MARK-release") })
 			held := slices.ContainsFunc(r.Notices, func(n plugin.Notice) bool { return strings.HasSuffix(n.Text, "\nMARK-release") })
 			var posted []string
-			for _, glob := range []string{"tasks/.done/*/seats/*/inbox/*", "tasks/*/seats/*/inbox/*"} {
-				files, _ := filepath.Glob(f.e.Home.Path(glob))
+			for _, glob := range []string{f.e.Home.Done("*", "seats", "*", "inbox", "*"), f.e.Home.Tasks("*", "seats", "*", "inbox", "*")} {
+				files, _ := filepath.Glob(glob)
 				for _, p := range files {
 					if b, _ := os.ReadFile(p); strings.Contains(string(b), "MARK-release") {
 						posted = append(posted, p)
@@ -1057,7 +1057,7 @@ func TestReleaseNotices(t *testing.T) {
 			want := []string{}
 			if tc.inbox != "" {
 				id, s, _ := strings.Cut(tc.inbox, "/")
-				want = []string{f.e.Home.Path("tasks", id, "seats", s, "inbox")}
+				want = []string{f.e.Home.Tasks(id, "seats", s, "inbox")}
 			}
 			if printed || held != (tc.inbox == "") || len(posted) != len(want) || len(want) == 1 && filepath.Dir(posted[0]) != want[0] {
 				t.Fatalf("printed %v, held %v, posted %v, warnings %q", printed, held, posted, f.warns)
@@ -1280,7 +1280,7 @@ func TestStopReusedID(t *testing.T) {
 		tk := f.mustStart("t1")
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
 		for s := range int64(2) {
-			os.MkdirAll(f.e.Home.Path("tasks", ".done", fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700)
+			os.MkdirAll(f.e.Home.Done(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700)
 		}
 		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			t.Fatalf("stop %d: %v", i+1, err)
@@ -1364,7 +1364,7 @@ func TestStopped(t *testing.T) {
 			}
 			pid, ps, _ := strings.Cut(parent, "/")
 			var got []string
-			ns, _ := filepath.Glob(f.e.Home.Path("tasks", pid, "seats", ps, "inbox", "stopped_t1_*"))
+			ns, _ := filepath.Glob(f.e.Home.Tasks(pid, "seats", ps, "inbox", "stopped_t1_*"))
 			for _, n := range ns {
 				b, _ := os.ReadFile(n)
 				got = append(got, string(b))
@@ -1742,7 +1742,7 @@ func TestStopDirect(t *testing.T) {
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
-			done := f.e.Home.Path("tasks", ".done")
+			done := f.e.Home.Done()
 			os.MkdirAll(done, 0o500)
 			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})

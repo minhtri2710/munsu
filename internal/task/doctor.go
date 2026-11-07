@@ -77,7 +77,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		return nil, nil, err
 	}
 	for _, n := range strays {
-		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", TaskDir(e.Home, n))
+		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", TaskDir(e.Home, n))
 	}
 	if !watching && len(ts) > 0 {
 		ids := make([]string, len(ts))
@@ -171,10 +171,10 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}
-	ents, _ := os.ReadDir(e.Home.Path("tasks", ".done"))
+	ents, _ := os.ReadDir(e.Home.Done())
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
-		dir, t := e.Home.Path("tasks", ".done", d.Name()), Task{}
+		dir, t := e.Home.Done(d.Name()), Task{}
 		if !ok || !d.IsDir() {
 			continue
 		}

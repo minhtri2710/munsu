@@ -14,7 +14,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -152,11 +151,11 @@ func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
 		return nil, errors.New("ntfy is not an http or https topic URL")
 	}
-	home, err := os.UserHomeDir()
+	h, err := store.Open(os.Environ())
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(home, ".munsu", "secrets", "notify", "ntfy-token")
+	path := h.Secrets("notify", "ntfy-token")
 	unreadable := func(err error) error {
 		return ownFix{fmt.Errorf("%w; make it a regular file readable only by you", err)}
 	}

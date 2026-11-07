@@ -172,7 +172,7 @@ func fakePlugin() int {
 // watcher returns the watcher of the munsu home under home, once its beat proves it runs.
 func watcher(home string) (proc.Ident, error) {
 	var beat struct{ Ident proc.Ident }
-	data, err := os.ReadFile(filepath.Join(home, ".munsu", "watch.beat"))
+	data, err := os.ReadFile(munsuOf(home).WatchBeat())
 	if err == nil {
 		err = yaml.Unmarshal(data, &beat)
 	}
@@ -213,7 +213,7 @@ func (r *rig) install(name string) {
 	if name == "fake" {
 		manifest += "commands: [land]\n"
 	}
-	r.write("h/.munsu/plugins/"+name+"/plugin.yaml", manifest)
+	r.write(r.path("h/.munsu/plugins/"+name+"/plugin.yaml"), manifest)
 	dst, err := os.OpenFile(r.path("h", ".munsu", "plugins", name, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
 	if err == nil {
 		_, err = io.Copy(dst, src)
@@ -308,7 +308,7 @@ func TestPluginCommand(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				r.write("h/.munsu/plugins/fake/nomerge", "")
+				r.write(r.path("h/.munsu/plugins/fake/nomerge"), "")
 			}
 			out, err := r.munsu("land", "pc1")
 			var res struct {
@@ -349,7 +349,7 @@ func TestPluginCommand(t *testing.T) {
 				t.Fatalf("%s: pc1 live %v", tc.name, live)
 			}
 		}
-		why, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", "pc1.*", "stop-reason"))
+		why, _ := filepath.Glob(munsuOf(r.home).Done("pc1.*", "stop-reason"))
 		if len(why) != 1 || strings.TrimSpace(read(why[0])) != `plugin "fake" "land"` {
 			t.Fatalf("stop-reason files %v", why)
 		}

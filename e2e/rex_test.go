@@ -369,7 +369,7 @@ func TestRexLive(t *testing.T) {
 	})
 	home := filepath.Join(root, "h")
 	rexBin, _ := exec.LookPath("rex")
-	for _, err := range []error{os.MkdirAll(filepath.Join(home, ".munsu"), 0o700), os.MkdirAll(filepath.Join(root, "state"), 0o700),
+	for _, err := range []error{os.MkdirAll(munsuOf(home).Root, 0o700), os.MkdirAll(filepath.Join(root, "state"), 0o700),
 		os.MkdirAll(filepath.Join(root, "bin"), 0o700), os.MkdirAll(filepath.Join(root, "tmp"), 0o700),
 		os.MkdirAll(filepath.Join(root, "run"), 0o700), os.MkdirAll(filepath.Join(root, "xdg"), 0o700),
 		os.WriteFile(filepath.Join(root, "empty.lua"), nil, 0o600)} {
@@ -482,7 +482,7 @@ func TestRexLive(t *testing.T) {
 	if p, _ := exec.LookPath("rex"); p != bin {
 		t.Fatalf("the pane host would run %s, not the sandboxed %s", p, bin)
 	}
-	host, err := pane.New("rex", filepath.Join(home, ".munsu"))
+	host, err := pane.New("rex", munsuOf(home))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestRexLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := func() string {
-		data, _ := os.ReadFile(filepath.Join(home, ".munsu", "rex.yaml"))
+		data, _ := os.ReadFile(munsuOf(home).RexRecord())
 		_, s, _ := strings.Cut(string(data), "place: ")
 		return strings.TrimSpace(s)
 	}

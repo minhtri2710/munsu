@@ -661,7 +661,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return t.after(o, ss, n, false, err)
 	}
 	defer func() { store.Unflock(al) }()
-	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
+	if err := os.MkdirAll(e.Home.Done(), 0o700); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
 	direct := t.direct(e)
@@ -726,8 +726,8 @@ func (t *Task) Dir() string { return t.dir }
 // fsyncs both dirs.
 func (t *Task) toDone(e Env) (string, error) {
 	for sec := time.Now().UTC().Unix(); ; sec++ {
-		done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, sec))
-		err := store.Rename(e.Home.Path("tasks"), t.dir, done)
+		done := e.Home.Done(fmt.Sprintf("%s.%d", t.ID, sec))
+		err := store.Rename(e.Home.Tasks(), t.dir, done)
 		if !errors.Is(err, fs.ErrExist) {
 			return done, err
 		}
@@ -918,11 +918,11 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 			gone = append(gone, deleted(s.Branch, tip, primary))
 		}
 		if s.Tmp != "" {
-			store.RemoveAll(e.Home.Path("t"), s.Tmp)
+			store.RemoveAll(e.Home.Tmp(), s.Tmp)
 		}
-		store.RemoveAll(e.Home.Path("cache"), e.Home.Path("cache", t.ID, name))
+		store.RemoveAll(e.Home.Cache(), e.Home.Cache(t.ID, name))
 	}
-	os.Remove(e.Home.Path("cache", t.ID))
+	os.Remove(e.Home.Cache(t.ID))
 	os.Remove(t.treesDir(e))
 	return gone, keep(), nil
 }
@@ -1091,13 +1091,13 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 	}
 	if err == nil && s.Tmp != "" {
 		var q string
-		q, err = prove(s.Tmp, e.Home.Path("t"))
-		if base := filepath.Base(s.Tmp); err == nil && q != "" && (!tmpRE.MatchString(base) || !at(q, e.Home.Path("t", base))) {
-			err = fmt.Errorf("%s is not a TMPDIR munsu makes, %s", s.Tmp, e.Home.Path("t", "<8 hex digits>"))
+		q, err = prove(s.Tmp, e.Home.Tmp())
+		if base := filepath.Base(s.Tmp); err == nil && q != "" && (!tmpRE.MatchString(base) || !at(q, e.Home.Tmp(base))) {
+			err = fmt.Errorf("%s is not a TMPDIR munsu makes, %s", s.Tmp, e.Home.Tmp("<8 hex digits>"))
 		}
 	}
 	if err == nil {
-		_, err = prove(e.Home.Path("cache", t.ID, name), e.Home.Path("cache"))
+		_, err = prove(e.Home.Cache(t.ID, name), e.Home.Cache())
 	}
 	if errors.As(err, new(store.RootError)) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)

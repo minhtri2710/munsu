@@ -408,12 +408,12 @@ func recorded(root string) []proc.Ident {
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
 		ids = append(ids, id)
 	}
-	h := filepath.Join(root, "h", ".munsu")
+	h := munsuOf(filepath.Join(root, "h"))
 	var beat struct{ Ident proc.Ident }
-	if data, err := os.ReadFile(filepath.Join(h, "watch.beat")); err == nil && yaml.Unmarshal(data, &beat) == nil {
+	if data, err := os.ReadFile(h.WatchBeat()); err == nil && yaml.Unmarshal(data, &beat) == nil {
 		ids = append(ids, beat.Ident)
 	}
-	seats, _ := filepath.Glob(filepath.Join(h, "tasks", "*", "seats", "*", "ident"))
+	seats, _ := filepath.Glob(h.Tasks("*", "seats", "*", "ident"))
 	for _, p := range seats {
 		var id proc.Ident
 		if data, err := os.ReadFile(p); err == nil && yaml.Unmarshal(data, &id) == nil {
@@ -431,8 +431,8 @@ func endTmux(root string) error {
 	tmux := filepath.Join(root, "bin", "tmux")
 	_, noTmux := os.Lstat(tmux)
 	for sock, name := range map[string]string{
-		filepath.Join(root, "tmux", "lead"): leadSession(root),
-		filepath.Join(root, seatRel):        "munsu",
+		filepath.Join(root, "tmux", "lead"):          leadSession(root),
+		munsuOf(filepath.Join(root, "h")).TmuxSock(): "munsu",
 	} {
 		if _, err := os.Lstat(sock); err != nil {
 			continue
@@ -455,8 +455,11 @@ func endTmux(root string) error {
 
 func leadSession(root string) string { return "munsu-e2e-" + filepath.Base(root) }
 
-// seatRel is munsu's seat server socket, in the root's munsu home.
-const seatRel = "h/.munsu/tmux.sock"
+// munsuOf is the munsu home under HOME home.
+func munsuOf(home string) store.Home {
+	h, _ := store.Open([]string{"HOME=" + home})
+	return h
+}
 
 // hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
@@ -505,25 +508,25 @@ type rig struct {
 // on a one-commit repo with a bare remote.
 func newRig(t *testing.T, host string) *rig {
 	r := hostRig(t, host)
-	r.write("h/.gitconfig", "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
-	r.write("repo/README", "e2e\n")
+	r.write(r.path("h/.gitconfig"), "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
+	r.write(r.path("repo/README"), "e2e\n")
 	r.git(r.root, "init", "-q", "--bare", "remote.git")
 	r.git(r.repo, "init", "-q")
 	r.git(r.repo, "add", "README")
 	r.git(r.repo, "commit", "-qm", "init")
 	r.git(r.repo, "remote", "add", "origin", r.path("remote.git"))
 	r.git(r.repo, "push", "-q", "origin", "main")
-	r.write("h/.munsu/config.yaml", fmt.Sprintf(`defaults: {host: %s, worktree: git-worktree, layout: solo}
+	r.write(munsuOf(r.home).Config(), fmt.Sprintf(`defaults: {host: %s, worktree: git-worktree, layout: solo}
 labels: {lead: general}
 projects:
   app: {path: %s, plugin_keys: {fake: {remote: %s}, fake2: {remote: %[3]s}}}
 `, host, r.repo, r.path("remote.git")))
-	for _, f := range []string{"layouts/solo.yaml", "harnesses/fake.yaml"} {
+	for _, f := range []string{munsuOf(r.home).Layouts("solo.yaml"), munsuOf(r.home).Harnesses("fake.yaml")} {
 		data, err := os.ReadFile(filepath.Join("testdata", filepath.Base(f)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.write("h/.munsu/"+f, string(data))
+		r.write(f, string(data))
 	}
 	r.must("harness", "verify", "fake", "--project", "app")
 	r.watch()
@@ -540,13 +543,13 @@ func (r *rig) watch() {
 	go func() {
 		defer close(stopped)
 		for ctx.Err() == nil {
-			log, err := os.OpenFile(r.path("h", ".munsu", "watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			log, err := os.OpenFile(munsuOf(r.home).WatchLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 			if err != nil {
 				r.t.Error(err)
 				return
 			}
 			c := exec.CommandContext(ctx, r.path("bin", "munsu"), "watch")
-			c.Env, c.Dir, c.Stdout, c.Stderr = r.env, r.path("h", ".munsu"), log, log
+			c.Env, c.Dir, c.Stdout, c.Stderr = r.env, munsuOf(r.home).Root, log, log
 			c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(syscall.SIGTERM) }, 60*time.Second
 			c.Run()
 			log.Close()
@@ -568,7 +571,7 @@ func (r *rig) ready(old int) {
 			Ident proc.Ident
 			Ready time.Time
 		}
-		data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
+		data, err := os.ReadFile(munsuOf(r.home).WatchBeat())
 		return err == nil && yaml.Unmarshal(data, &b) == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == proc.Alive
 	})
 }
@@ -631,7 +634,7 @@ func (r *rig) tmuxLead() {
 // seats runs the rig's tmux on munsu's seat server.
 func (r *rig) seats(args ...string) string {
 	r.t.Helper()
-	return r.tmux(append([]string{"-S", r.path(seatRel)}, args...)...)
+	return r.tmux(append([]string{"-S", munsuOf(r.home).TmuxSock()}, args...)...)
 }
 
 func (r *rig) tmux(args ...string) string {
@@ -709,7 +712,7 @@ func (r *rig) call(v any, args ...string) error {
 func (r *rig) paneOf(tag string) string {
 	r.t.Helper()
 	if r.host == "tmux" {
-		c := exec.Command(r.path("bin", "tmux"), "-S", r.path(seatRel), "list-panes", "-a", "-F", "#{pane_id} #{@munsu_seat}")
+		c := exec.Command(r.path("bin", "tmux"), "-S", munsuOf(r.home).TmuxSock(), "list-panes", "-a", "-F", "#{pane_id} #{@munsu_seat}")
 		c.Env = r.env
 		out, _ := c.Output()
 		for _, l := range strings.Split(string(out), "\n") {
@@ -751,9 +754,8 @@ func (r *rig) closePane(tag string) {
 
 func (r *rig) path(elem ...string) string { return filepath.Join(append([]string{r.root}, elem...)...) }
 
-func (r *rig) write(rel, data string) {
+func (r *rig) write(p, data string) {
 	r.t.Helper()
-	p := r.path(rel)
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 		r.t.Fatal(err)
 	}
@@ -851,7 +853,7 @@ func (r *rig) evidence() string {
 	ls, err := r.munsu("ls")
 	fmt.Fprintf(&b, "--- munsu ls (%v)\n%s\n", err, ls)
 	files, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "*", "seats", "*", "cfg", "*"))
-	for _, f := range append([]string{r.path("h", ".munsu", "watch.log")}, files...) {
+	for _, f := range append([]string{munsuOf(r.home).WatchLog()}, files...) {
 		if data, err := os.ReadFile(f); err == nil {
 			fmt.Fprintf(&b, "--- %s\n%s\n", f, data[max(0, len(data)-4096):])
 		}

@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -35,7 +36,7 @@ func layoutName(name string) error {
 
 // layoutWriteCmds are layout new, edit and rm, which write and remove user layouts.
 func (a *app) layoutWriteCmds() []*cobra.Command {
-	dir := func() string { return a.e.Home.Path("layouts") }
+	dir := func() string { return a.e.Home.Layouts() }
 	var from string
 	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 		name := as[0]
@@ -129,7 +130,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		}
 		path := a.layoutPath(name)
 		// Under the config lock, so no config.yaml writer names the layout between the check and the remove.
-		l, err := store.LockConfig(a.e.Home)
+		l, err := config.Lock(a.e.Home)
 		if err != nil {
 			return err
 		}
@@ -139,7 +140,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		} else if err != nil {
 			return err
 		}
-		c, err := store.LoadConfig(a.e.Home)
+		c, err := config.Load(a.e.Home)
 		if err != nil {
 			return fmt.Errorf("%w; fix it, then run munsu layout rm %s", err, name)
 		}
@@ -165,7 +166,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 	return []*cobra.Command{add, edit, rm}
 }
 
-func (a *app) layoutPath(name string) string { return a.e.Home.Path("layouts", name+".yaml") }
+func (a *app) layoutPath(name string) string { return a.e.Home.Layouts(name + ".yaml") }
 
 func (a *app) checkLayout(name string) func([]byte) (errs, warns []string) {
 	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e, name, data) }
@@ -196,7 +197,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 	if err != nil {
 		return fmt.Errorf("layout %s: %w; fix it with %s --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check", name, err, again)
 	}
-	dir := a.e.Home.Path("layouts")
+	dir := a.e.Home.Layouts()
 	var copies []string
 	written := false
 	defer func() {

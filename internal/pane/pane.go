@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -134,9 +133,9 @@ func (n NotInstalled) Error() string {
 
 func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
-// New opens host name. home is the munsu home, which holds the tmux seat server's socket and
+// New opens host name. h is the munsu home, which holds the tmux seat server's socket and
 // herdr's and rex's ownership records.
-func New(name, home string) (Host, error) {
+func New(name string, h store.Home) (Host, error) {
 	if name != "tmux" && name != "herdr" && name != "rex" {
 		return nil, fmt.Errorf("unknown pane host %q; use tmux, herdr or rex", name)
 	}
@@ -150,7 +149,7 @@ func New(name, home string) (Host, error) {
 	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now}
 	switch name {
 	case "tmux":
-		sock := filepath.Join(home, "tmux.sock")
+		sock := h.TmuxSock()
 		// sun_path holds the path and its terminating NUL.
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
 			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
@@ -161,9 +160,9 @@ func New(name, home string) (Host, error) {
 		if srv == "" {
 			return nil, errors.New("pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal")
 		}
-		return &rex{d, rexRecord(filepath.Join(home, "rex.yaml")), srv}, nil
+		return &rex{d, rexRecord(h.RexRecord()), srv}, nil
 	}
-	return &herdr{d, herdrRecord(filepath.Join(home, "herdr.yaml"))}, nil
+	return &herdr{d, herdrRecord(h.HerdrRecord())}, nil
 }
 
 // record is a host's ownership record: for each server munsu ran seats on, the one place,

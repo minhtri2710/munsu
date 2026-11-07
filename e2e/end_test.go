@@ -148,15 +148,15 @@ func TestEndProvesOwnership(t *testing.T) {
 		var tmuxSrvs []proc.Ident
 		kill := !tc.kept && tc.recycle == nil
 		if tmuxErr == nil && tc.recycle == nil {
-			tmuxSrvs = []proc.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
-				tmuxSession(t, tmuxBin, root, seatRel, "munsu")}
+			tmuxSrvs = []proc.Ident{tmuxSession(t, tmuxBin, root, filepath.Join(root, "tmux", "lead"), leadSession(root)),
+				tmuxSession(t, tmuxBin, root, munsuOf(filepath.Join(root, "h")).TmuxSock(), "munsu")}
 		}
 		srv, srvExited := sleep(nil)
 		watcher, watcherExited := sleep(nil)
 		seat, seatExited := sleep(&syscall.SysProcAttr{Setpgid: true})
 		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
 		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
-		recordAt(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, tc.recycle)
+		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), watcher.Process.Pid, tc.recycle)
 		recordAt(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, tc.recycle)
 		if tc.owner != "" {
 			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
@@ -195,9 +195,8 @@ func TestEndProvesOwnership(t *testing.T) {
 
 // tmuxSession starts session name on the tmux socket at rel under root, with root/bin/tmux
 // linked to tmuxBin as a rig has it, and returns the server's identity.
-func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) proc.Ident {
+func tmuxSession(t *testing.T, tmuxBin, root, sock, name string) proc.Ident {
 	t.Helper()
-	sock := filepath.Join(root, rel)
 	tm := func(args ...string) ([]byte, error) {
 		return exec.Command(tmuxBin, append([]string{"-S", sock}, args...)...).Output()
 	}
@@ -248,8 +247,8 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.RemoveAll(root) })
-		lead := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
-		seats := tmuxSession(t, tmuxBin, root, seatRel, "munsu")
+		lead := tmuxSession(t, tmuxBin, root, filepath.Join(root, "tmux", "lead"), leadSession(root))
+		seats := tmuxSession(t, tmuxBin, root, munsuOf(filepath.Join(root, "h")).TmuxSock(), "munsu")
 		if tc.stale {
 			for _, id := range []proc.Ident{lead, seats} {
 				syscall.Kill(id.PID, syscall.SIGKILL)
@@ -411,7 +410,7 @@ func TestEndSignals(t *testing.T) {
 		{"a hook that works in the root, recorded nowhere, and exits", nil, nil, false, "", func(root string) { sleepIn(root, "2", nil) }},
 		{"a hook that works in the root, recorded nowhere, and runs on", nil, nil, true, "", func(root string) { sleepIn(root, "60", nil) }},
 		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, starting, func(root string) {
-			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			prep, dst := filepath.Join(root, "beat"), munsuOf(filepath.Join(root, "h")).WatchBeat()
 			write(prep, beat(startingWatcher))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 				t.Fatal(err)
@@ -426,7 +425,7 @@ func TestEndSignals(t *testing.T) {
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 		}},
 		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
-			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			prep, dst := filepath.Join(root, "beat"), munsuOf(filepath.Join(root, "h")).WatchBeat()
 			write(prep, beat(watcher))
 			write(filepath.Join(root, "tmux", "lead"), nil)
 			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))

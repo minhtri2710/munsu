@@ -48,7 +48,7 @@ func dynamic(id string, retired bool) func(*fixture, *Task) {
 
 // trioT4 starts task t4 of layout trio, whose helper reports to soldier.
 func trioT4(f *fixture, _ *Task) {
-	os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
+	os.WriteFile(f.e.Home.Layouts("trio.yaml"), []byte(trio), 0o600)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t4", Brief: "do it", Project: "p", Layout: "trio"}); err != nil {
 		f.t.Fatal(err)
 	}
@@ -56,8 +56,8 @@ func trioT4(f *fixture, _ *Task) {
 
 // toDone moves task id's dir to a tasks/.done record, as a stop does.
 func toDone(f *fixture, id string) {
-	os.MkdirAll(f.e.Home.Path("tasks", ".done"), 0o700)
-	if err := os.Rename(f.e.Home.Path("tasks", id), f.e.Home.Path("tasks", ".done", id+".1700000000")); err != nil {
+	os.MkdirAll(f.e.Home.Done(), 0o700)
+	if err := os.Rename(f.e.Home.Tasks(id), f.e.Home.Done(id+".1700000000")); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -190,7 +190,7 @@ func TestSendRoutes(t *testing.T) {
 				}
 				_, err := Send(e, tc.to, []byte(body), false, steers[tc.name])
 				want(t, err, tc.err)
-				if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
+				if ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox)); len(ents) != 0 {
 					t.Fatalf("refused send wrote %d files", len(ents))
 				}
 				// A dir the refusal left without its task.yaml would refuse a start of its id.
@@ -201,17 +201,17 @@ func TestSendRoutes(t *testing.T) {
 				}
 				return
 			}
-			if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
+			if ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox)); len(ents) != 0 {
 				t.Fatalf("dry run wrote %d files", len(ents))
 			}
 			if _, err := Send(e, tc.to, []byte(body), false, steers[tc.name]); err != nil {
 				t.Fatal(err)
 			}
-			ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox))
+			ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox))
 			if len(ents) != 1 {
 				t.Fatalf("outbox %s holds %d files", tc.outbox, len(ents))
 			}
-			data, _ := os.ReadFile(filepath.Join(f.e.Home.Path("tasks", tc.outbox), ents[0].Name()))
+			data, _ := os.ReadFile(filepath.Join(f.e.Home.Tasks(tc.outbox), ents[0].Name()))
 			id, seat, qualified := strings.Cut(tc.to, "/")
 			if !qualified {
 				id, seat = "t1", tc.to
@@ -381,7 +381,7 @@ func TestResolve(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			// A stopped task under tasks/.done is not live.
-			os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700)
+			os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700)
 			for _, id := range tc.tasks {
 				f.mustStart(id)
 			}
@@ -447,7 +447,7 @@ func TestWaitInbox(t *testing.T) {
 				time.AfterFunc(30*time.Millisecond, func() { put("m9") })
 			}
 			if tc.stop {
-				done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+				done := f.e.Home.Done("t1.1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
 				time.AfterFunc(30*time.Millisecond, func() { os.Rename(tk.dir, done) })
 			}
@@ -511,7 +511,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 			}
 			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, true, nil)
 			want(t, err, tc.err)
-			_, gone := os.Lstat(f.e.Home.Path("tasks", "t1"))
+			_, gone := os.Lstat(f.e.Home.Tasks("t1"))
 			if len(msgs) != map[bool]int{false: 1, true: 2}[tc.stop] || msgs[0].Path != p || tc.stop && (msgs[1].Path != q || msgs[1].Acked || !errors.Is(gone, os.ErrNotExist)) {
 				t.Fatalf("messages %+v, tasks/t1 %v; want %s, then %s unacked if the task stopped", msgs, gone, p, q)
 			}
@@ -585,7 +585,7 @@ func TestInboxClaim(t *testing.T) {
 			if ents, _ := os.ReadDir(ack); len(ents) != map[bool]int{false: 1}[stop] || unacked != 1 {
 				t.Fatalf("%d ack files, %d acked:false copies (rival %+v, outer %+v); want one copy, and one ack unless the task stopped", len(ents), unacked, rivalMsgs, msgs)
 			}
-			if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); stop != errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Lstat(f.e.Home.Tasks("t1")); stop != errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("tasks/t1: %v, stopped %v", err, stop)
 			}
 		})
@@ -618,7 +618,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			if tc.record {
-				done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+				done := f.e.Home.Done("t1.1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
 				if err := os.Rename(tk.dir, done); err != nil {
 					t.Fatal(err)
@@ -674,7 +674,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 					return
 				}
 				if tc.replaced {
-					done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+					done := f.e.Home.Done("t1.1700000000")
 					os.MkdirAll(filepath.Dir(done), 0o700)
 					if err := os.Rename(tk.dir, done); err != nil {
 						t.Fatal(err)

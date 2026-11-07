@@ -71,12 +71,12 @@ func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 var prompts = asset.Kind{Read: func(path string) ([]byte, error) { return store.ReadNoFollow(path, 1<<20) }}
 
 func userPrompt(h store.Home, file string) ([]byte, error) {
-	b, _, err := prompts.Load(h.Path("prompts"), file)
+	b, _, err := prompts.Load(h.Prompts(), file)
 	switch {
 	case errors.Is(err, asset.ErrNotPlain):
-		return nil, fmt.Errorf("%q is not a plain file name in %s", file, h.Path("prompts"))
+		return nil, fmt.Errorf("%q is not a plain file name in %s", file, h.Prompts())
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, noPrompt{file, h.Path("prompts")}
+		return nil, noPrompt{file, h.Prompts()}
 	}
 	return b, err
 }

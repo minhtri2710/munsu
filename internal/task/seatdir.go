@@ -11,7 +11,7 @@ import (
 )
 
 // TaskDir is tasks/<id>.
-func TaskDir(h store.Home, id string) string { return h.Path("tasks", id) }
+func TaskDir(h store.Home, id string) string { return h.Tasks(id) }
 
 // SeatsDir holds the seat dirs of the task dir dir: tasks/<id>, a tasks/.done record or a
 // verify task's.

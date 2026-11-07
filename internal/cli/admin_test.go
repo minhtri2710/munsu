@@ -11,9 +11,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -75,18 +75,18 @@ func TestAdminGolden(t *testing.T) {
 				}
 			}
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
-			cfg := store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
-				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
-				Plugins:  store.PluginConfig{Enabled: []string{"p1"}},
-				Projects: map[string]store.Project{"app": {Path: "/src/app", DisabledPlugins: []string{"p2"}}}}
+			cfg := config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
+				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
+				Plugins:  config.PluginConfig{Enabled: []string{"p1"}},
+				Projects: map[string]config.Project{"app": {Path: "/src/app", DisabledPlugins: []string{"p2"}}}}
 			if c.bare {
-				cfg.Plugins, cfg.Projects = store.PluginConfig{}, nil
+				cfg.Plugins, cfg.Projects = config.PluginConfig{}, nil
 			}
 			// A cause a hook recorded, and a pin mismatch that enable pins again.
 			if cause := map[string]string{"admin-plugin-enable-quarantined.tty.golden": `output field "v" is not allowed`,
 				"admin-plugin-enable-quarantined.json.golden": `output field "v" is not allowed`,
 				"admin-plugin-enable-repin.tty.golden":        "manifest does not match its pin"}[c.name]; cause != "" {
-				cfg.Plugins.Pins = map[string]store.Pin{"p1": {Quarantine: cause}}
+				cfg.Plugins.Pins = map[string]config.Pin{"p1": {Quarantine: cause}}
 			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
 			layouts := filepath.Join(r.home, ".munsu", "layouts")
@@ -137,7 +137,7 @@ func TestAdminGolden(t *testing.T) {
 // installed, in JSON; a fresh home with no plugin dir lists only the built-in notify.
 func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	notify := `{"name": "notify", "source": "built-in", "project": "", "state": "installed"}`
 	for _, c := range []struct {
 		name, want string
@@ -160,7 +160,7 @@ func TestPluginListInstalled(t *testing.T) {
 // harness list is an array of names with their sources.
 func TestShowJSON(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	for _, c := range []struct {
 		args []string
 		path []string
@@ -205,7 +205,7 @@ func TestHarnessShowStale(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"soldier": {Model: c.model}}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Roles: map[string]config.Role{"soldier": {Model: c.model}}}})
 			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
 			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp(c.passed)+"}\n"))
 			var got struct{ Verified []map[string]any }
@@ -220,7 +220,7 @@ func TestHarnessShowStale(t *testing.T) {
 // every built-in, at any depth; the names list stays an array of strings.
 func TestShowJSONOmitsUnset(t *testing.T) {
 	r := newRig(t, false)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	var empty func(path string, v any)
 	empty = func(path string, v any) {
 		switch v := v.(type) {
@@ -366,7 +366,7 @@ func TestListSource(t *testing.T) {
 		t.Run(c.args[0], func(t *testing.T) {
 			r := newRig(t, false)
 			munsu := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(munsu, "config.yaml"), store.Config{})
+			write(t, filepath.Join(munsu, "config.yaml"), config.Config{})
 			builtin, err := os.ReadFile(filepath.Join("..", c.args[0], "builtin", c.dir, c.file))
 			if c.args[0] == "harness" {
 				builtin, err = os.ReadFile(filepath.Join("..", "harness", "builtin", c.file))
@@ -400,7 +400,7 @@ func TestListSource(t *testing.T) {
 			if c.args[0] == "harness" {
 				tty := newRig(t, true)
 				tty.a.width = 120
-				write(t, filepath.Join(tty.home, ".munsu", "config.yaml"), store.Config{})
+				write(t, filepath.Join(tty.home, ".munsu", "config.yaml"), config.Config{})
 				write(t, filepath.Join(tty.home, ".munsu", c.dir, c.file), builtin)
 				if code := tty.run(c.args...); code != 0 {
 					t.Fatalf("exit %d: %s", code, tty.err.String())
@@ -431,7 +431,7 @@ func TestLayoutShowErrors(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 			if c.body != "" {
 				write(t, filepath.Join(r.home, ".munsu", "layouts", "cyc.yaml"), []byte(c.body))
 			}
@@ -494,7 +494,7 @@ func TestAdminErrors(t *testing.T) {
 			r := newRig(t, false)
 			r.plugin(t)
 			munsu := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(munsu, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(munsu, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			write(t, filepath.Join(munsu, "layouts", "broken.yaml"), []byte("roles: [\n"))
 			write(t, filepath.Join(munsu, "harnesses", "broken.yaml"), []byte("colour: red\n"))
 			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
@@ -539,7 +539,7 @@ echo 1.0.0
 		}
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	if code := r.run("harness", "list"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}

@@ -234,7 +234,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if s.Tmp == "" {
 		b := make([]byte, 4)
 		rand.Read(b)
-		s.Tmp = e.Home.Path("t", hex.EncodeToString(b))
+		s.Tmp = e.Home.Tmp(hex.EncodeToString(b))
 	}
 	sd := t.SeatDir(name)
 	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
@@ -260,7 +260,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		}
 	}
 	s.Gen++
-	a, err := harness.Load(s.Harness, e.Home.Path("harnesses"))
+	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return err
 	}
@@ -300,7 +300,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 }
 
 // lockSpawn takes the home-wide spawn.lock; store.Unflock releases it.
-func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.Path("spawn.lock")) }
+func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.SpawnLock()) }
 
 func lockFile(path string) (*os.File, error) {
 	lf, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
@@ -447,7 +447,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	}
 	proj := e.Config.Projects[t.Project]
 	for _, k := range proj.CacheEnv {
-		env[k] = e.Home.Path("cache", t.ID, name, k)
+		env[k] = e.Home.Cache(t.ID, name, k)
 		if err := os.MkdirAll(env[k], 0o700); err != nil {
 			return nil, err
 		}
@@ -478,7 +478,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		n, m := t.Identity(name)
 		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m
 	}
-	env["PATH"] = store.FilteredPATH(env["PATH"], e.Roots())
+	env["PATH"] = store.FilteredPATH(env["PATH"], e.Home.SeatRoots())
 	return env, err
 }
 
@@ -640,7 +640,7 @@ func ExecSeat(e Env, id, name string) error {
 	if err != nil {
 		return err
 	}
-	a, err := harness.Load(s.Harness, e.Home.Path("harnesses"))
+	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return err
 	}

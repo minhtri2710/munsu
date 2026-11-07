@@ -138,7 +138,7 @@ func (m *model) fetch() tea.Cmd {
 			return fetched{err: err}
 		}
 		sel = survivor(seatsOf(s), sel)
-		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.Path("watch.log"), 8<<10), notices: notices(m.d.Home, s)}
+		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.WatchLog(), 8<<10), notices: notices(m.d.Home, s)}
 	}
 }
 

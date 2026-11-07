@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -95,17 +96,17 @@ func (a *app) initCmd() *cobra.Command {
 				}
 			}
 			// The watcher may have written config.yaml during the form, such as a quarantine.
-			var now store.Config
+			var now config.Config
 			changed := false
-			write := func(change func(*store.Config) error) error {
-				wrote, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+			write := func(change func(*config.Config) error) error {
+				wrote, err := config.Update(a.e.Home, func(c *config.Config) error {
 					if err := change(c); err != nil {
 						return err
 					}
 					now = *c
 					return nil
 				})
-				if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
+				if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
 					return fmt.Errorf("%w; fix that, then run munsu init again", err)
 				}
 				changed = changed || wrote
@@ -114,9 +115,9 @@ func (a *app) initCmd() *cobra.Command {
 				}
 				return err
 			}
-			if err := write(func(c *store.Config) error {
+			if err := write(func(c *config.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is recorded.
-				if ldir := a.e.Home.Path("layouts"); ly != "" && !slices.Contains(layout.Layouts.List(ldir), ly) {
+				if ldir := a.e.Home.Layouts(); ly != "" && !slices.Contains(layout.Layouts.List(ldir), ly) {
 					return fmt.Errorf("--layout %q names no built-in or user layout in %s/; pick one from munsu layout list", ly, ldir)
 				}
 				d := &c.Defaults
@@ -137,7 +138,7 @@ func (a *app) initCmd() *cobra.Command {
 						if p, ok := c.Projects[name]; ok && p.Path != top {
 							return fmt.Errorf("project %s already records %s; pass --project with another name", name, p.Path)
 						}
-						pc = store.Project{Path: top}
+						pc = config.Project{Path: top}
 					} else if err := c.HasProject(name); err != nil {
 						return err
 					}
@@ -145,7 +146,7 @@ func (a *app) initCmd() *cobra.Command {
 						pc.Host, pc.Worktree, pc.Layout = cmp.Or(host, pc.Host), cmp.Or(wt, pc.Worktree), cmp.Or(ly, pc.Layout)
 					}
 					if c.Projects == nil {
-						c.Projects = map[string]store.Project{}
+						c.Projects = map[string]config.Project{}
 					}
 					c.Projects[name] = pc
 				}
@@ -180,13 +181,13 @@ func (a *app) initCmd() *cobra.Command {
 				}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
-			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
+			a.emit(map[string]any{"config": a.e.Home.Config(), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": names(a.e.Config.Plugins.Enabled), "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")
 				if changed {
 					head = ui.Good("wrote")
 				}
-				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), ui.Dim("project "), cmp.Or(name, "none"),
+				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Config(), ui.Dim("project "), cmp.Or(name, "none"),
 					ui.Dim(", host "), hv, ui.Dim(", provider "), wv, ui.Dim(", layout "), lv)
 				if !changed {
 					fmt.Fprintln(w, ui.Dim("nothing changed"))
@@ -265,7 +266,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				}
 				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
-			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
+			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts())); len(refs) > 0 {
 				fix := task.DanglingLayoutStep + ", then run munsu check"
 				if a.e.Seat != "" {
 					fix = task.Step(a.e.Up(), "tell %s")
@@ -284,7 +285,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 					refusal = errors.New("no pane host is set; run munsu init, then run munsu doctor")
 					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: "Hosts", label: "not set"})
 				} else {
-					_, err := a.host(host, a.e.Home.Root)
+					_, err := a.host(host, a.e.Home)
 					set := "set host with " + task.EditConfig
 					fix := set
 					if errors.Is(err, pane.ErrNotInstalled) {

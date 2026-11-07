@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/desktop"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 type fake struct {
@@ -1108,15 +1109,16 @@ func TestNewRefusals(t *testing.T) {
 			t.Chdir(both)
 			t.Setenv("PATH", r.path)
 			t.Setenv("REX_SERVER", r.server)
-			h, err := New(r.host, r.home)
+			home := store.Home{Root: r.home}
+			h, err := New(r.host, home)
 			if r.refusal == "" && (err != nil || reflect.TypeOf(h) != reflect.TypeOf(r.want)) ||
 				r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
 				t.Fatalf("New(%q) = %T, %v; want %T, %q", r.host, h, err, r.want, r.refusal)
 			}
-			if tm, ok := h.(*tmux); ok && tm.sock != r.home+"/tmux.sock" {
+			if tm, ok := h.(*tmux); ok && tm.sock != home.TmuxSock() {
 				t.Fatalf("tmux seat socket %q, want it in home %q", tm.sock, r.home)
 			}
-			if rx, ok := h.(*rex); ok && (rx.server != r.server || rx.record.path != r.home+"/rex.yaml") {
+			if rx, ok := h.(*rex); ok && (rx.server != r.server || rx.record.path != home.RexRecord()) {
 				t.Fatalf("rex on %q with record %q, want %q and the record in home %q", rx.server, rx.record.path, r.server, r.home)
 			}
 			if errors.Is(err, ErrNotInstalled) != strings.HasPrefix(r.name, "missing") {

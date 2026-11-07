@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -95,7 +96,7 @@ func TestLsDone(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			dir := r.tasks("t1")
 			taskDir(t, dir, "t1", "solo", tc.rounds)
 			if err := os.MkdirAll(filepath.Join(dir, "seats", "lead"), 0o700); err != nil {
@@ -196,7 +197,7 @@ func TestLsDeadStep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", "solo", tc.rounds)
 			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown || tc.started)
 			if tc.started {
@@ -210,7 +211,7 @@ func TestLsDeadStep(t *testing.T) {
 			case "start":
 				holdStart(t, h, "t1")
 			case "probe":
-				f, err := os.OpenFile(h.Path("tasks", "t1", "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				f, err := os.OpenFile(h.Tasks("t1", "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -219,7 +220,7 @@ func TestLsDeadStep(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "killed":
-				write(t, h.Path("tasks", "t1", "start.lock"), []byte{})
+				write(t, h.Tasks("t1", "start.lock"), []byte{})
 				fallthrough
 			case "other":
 				lk, err := store.LockTasks(h, []string{"t1"})
@@ -257,7 +258,7 @@ func holdStart(t *testing.T, h store.Home, id string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(lk.Unlock)
-	f, err := os.OpenFile(h.Path("tasks", id, "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(h.Tasks(id, "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +329,7 @@ func TestLsSeatNotes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", tc.lay, tc.rounds)
 			for name, s := range tc.seats {
 				seatYAML(t, r.tasks("t1"), name, s, true)
@@ -386,7 +387,7 @@ func TestLsSeatNotes(t *testing.T) {
 			r.host.kept["t1/soldier-1"] = tc.kept
 			if tc.blank {
 				r.host.screen = []string{"", "  "}
-				r.a.host = func(string, string) (pane.Host, error) { return r.host, nil }
+				r.a.host = func(string, store.Home) (pane.Host, error) { return r.host, nil }
 			}
 			if tc.exit != "" {
 				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "exit"), []byte(tc.exit))
@@ -435,7 +436,7 @@ func TestLsNotice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", tc.lay, passed)
 			inbox, ack := r.tasks("t1", "seats", "lead", "inbox"), r.tasks("t1", "seats", "lead", "ack")
 			if tc.parent != "" {
@@ -878,12 +879,12 @@ func TestSeatPaneRefusals(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host,
-				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
-				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: c.host,
+				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
+				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			var attached string
 			built, build := 0, attachHosts(&attached, false, proc.Alive, false)
-			r.a.host = func(name, home string) (pane.Host, error) {
+			r.a.host = func(name string, home store.Home) (pane.Host, error) {
 				built++
 				if name != "tmux" {
 					return nil, pane.NotInstalled(name)
@@ -941,7 +942,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			host := orphanHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Dead}, asked: asked}}
 			write(t, r.tasks(".done", "gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
 			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
-			r.a.host = func(string, string) (pane.Host, error) { built++; return host, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { built++; return host, nil }
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", tc.seat)

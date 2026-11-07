@@ -885,11 +885,11 @@ func (a *app) watchCmd() *cobra.Command {
 			end, err := watch.Run(context.Background(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
-				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
+				b, _ := store.ReadNoFollow(a.e.Home.WatchPID(), 64)
 				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
 					holder, res["pid"] = fmt.Sprintf("watcher pid %d", pid), pid
 				}
-				note := holder + " holds " + a.e.Home.Path("watch.lock") + ", so no pass ran"
+				note := holder + " holds " + a.e.Home.WatchLock() + ", so no pass ran"
 				res["note"] = note
 				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
 				return nil

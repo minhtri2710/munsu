@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -39,24 +40,24 @@ exit $(cat "$0.exit" 2>/dev/null || echo 0)
 type env struct {
 	t *testing.T
 	h store.Home
-	c *store.Config
+	c *config.Config
 	p *Host
 }
 
 func newEnv(t *testing.T) *env {
 	h := store.Home{Root: filepath.Join(t.TempDir(), ".munsu")}
 	os.MkdirAll(h.Root, 0o700)
-	if err := store.WriteYAML(h.Path("config.yaml"), store.Config{Projects: map[string]store.Project{"p": {}, "q": {}}}); err != nil {
+	if err := store.WriteYAML(h.Config(), config.Config{Projects: map[string]config.Project{"p": {}, "q": {}}}); err != nil {
 		t.Fatal(err)
 	}
-	c, err := store.LoadConfig(h)
+	c, err := config.Load(h)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &env{t, h, c, Open(h, c, os.Environ())}
 }
 
-func (e *env) file(name, f string) string { return e.h.Path("plugins", name, f) }
+func (e *env) file(name, f string) string { return e.h.Plugins(name, f) }
 
 func (e *env) install(name string, lines ...string) {
 	e.t.Helper()
@@ -67,7 +68,7 @@ func (e *env) install(name string, lines ...string) {
 	if !strings.Contains(m, "platforms:") {
 		m += "platforms: [darwin, linux]\n"
 	}
-	os.MkdirAll(e.h.Path("plugins", name), 0o700)
+	os.MkdirAll(e.h.Plugins(name), 0o700)
 	if err := os.WriteFile(e.file(name, "plugin.yaml"), []byte(m), 0o600); err != nil {
 		e.t.Fatal(err)
 	}
@@ -110,7 +111,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "absolute exec refused", broken: true, plugin: "a", manifest: "exec: /bin/sh", refuse: "is outside the plugin dir"},
 		{name: "exec symlinked outside refused", broken: true, plugin: "a", refuse: "is outside the plugin dir", setup: func(e *env) {
 			e.install("b")
-			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+			os.MkdirAll(e.h.Plugins("a"), 0o700)
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
 		}},
 		{name: "plain name with exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
@@ -120,7 +121,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "unknown is not a key in plugin.yaml"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
 		{name: "exec in a symlink loop refused", broken: true, plugin: "a", refuse: "too many links", setup: func(e *env) {
-			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+			os.MkdirAll(e.h.Plugins("a"), 0o700)
 			os.Symlink("run", e.file("a", "run"))
 		}},
 		{name: "non-regular exec refused", broken: true, plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
@@ -176,7 +177,7 @@ func TestNotInstalled(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
 			if tc.manifest != "" {
-				os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+				os.MkdirAll(e.h.Plugins("a"), 0o700)
 				os.WriteFile(e.file("a", "plugin.yaml"), []byte(tc.manifest), 0o600)
 			}
 			err := e.p.Enable("a", "")
@@ -239,7 +240,7 @@ func TestPinQuarantine(t *testing.T) {
 		}},
 		{name: "unpinned manifest without the hook still refuses", cause: "no pin", act: func(e *env) {
 			delete(e.c.Plugins.Pins, "a")
-			store.UpdateConfig(e.h, func(c *store.Config) error { delete(c.Plugins.Pins, "a"); return nil })
+			config.Update(e.h, func(c *config.Config) error { delete(c.Plugins.Pins, "a"); return nil })
 			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
@@ -259,7 +260,7 @@ func TestPinQuarantine(t *testing.T) {
 			if len(rs) != 1 || rs[0].OK != (tc.cause == "") || !strings.Contains(rs[0].Refuse, tc.cause) {
 				t.Fatalf("results %+v, want cause %q", rs, tc.cause)
 			}
-			saved, err := store.LoadConfig(e.h)
+			saved, err := config.Load(e.h)
 			if err != nil || !strings.Contains(saved.Plugins.Pins["a"].Quarantine, tc.cause) || (tc.cause == "") != (saved.Plugins.Pins["a"].Quarantine == "") {
 				t.Fatalf("saved quarantine %q, %v", saved.Plugins.Pins["a"].Quarantine, err)
 			}
@@ -273,17 +274,17 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		write func(e *env) error
-		want  func(c *store.Config) bool
+		want  func(c *config.Config) bool
 	}{
 		{"quarantine", func(e *env) error {
 			e.out("a", "{")
 			e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"})
 			return nil
-		}, func(c *store.Config) bool {
+		}, func(c *config.Config) bool {
 			return strings.Contains(c.Plugins.Pins["a"].Quarantine, "malformed output")
 		}},
 		{"enable", func(e *env) error { return e.p.Enable("a", "p") },
-			func(c *store.Config) bool { return slices.Equal(c.Projects["p"].Plugins, []string{"a"}) }},
+			func(c *config.Config) bool { return slices.Equal(c.Projects["p"].Plugins, []string{"a"}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -301,19 +302,19 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 				t.Fatalf("wrote config.yaml while another writer held the lock: %v", err)
 			case <-time.After(300 * time.Millisecond):
 			}
-			c, err := store.LoadConfig(e.h)
+			c, err := config.Load(e.h)
 			if err != nil {
 				t.Fatal(err)
 			}
 			c.Labels = map[string]string{"lead": "other"}
-			if err := store.WriteYAML(e.h.Path("config.yaml"), c); err != nil {
+			if err := store.WriteYAML(e.h.Config(), c); err != nil {
 				t.Fatal(err)
 			}
 			lk.Close()
 			if err := <-done; err != nil {
 				t.Fatal(err)
 			}
-			if c, err = store.LoadConfig(e.h); err != nil || c.Labels["lead"] != "other" || !tc.want(c) {
+			if c, err = config.Load(e.h); err != nil || c.Labels["lead"] != "other" || !tc.want(c) {
 				t.Fatalf("config.yaml %+v, %v", c, err)
 			}
 		})
@@ -329,11 +330,11 @@ func TestEnableClearsQuarantine(t *testing.T) {
 		t.Fatalf("malformed output: %+v", rs)
 	}
 	e.out("a", `{"ok":true}`)
-	os.Remove(e.h.Path("config.yaml"))
+	os.Remove(e.h.Config())
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK || !strings.Contains(rs[0].Refuse, "malformed output") {
 		t.Fatalf("quarantine cleared without enable: %+v", rs)
 	}
-	if _, err := os.Stat(e.h.Path("config.yaml")); err == nil {
+	if _, err := os.Stat(e.h.Config()); err == nil {
 		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
 	}
 	if st := e.p.List(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
@@ -375,7 +376,7 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 			if command {
 				e.enable("a", "")
 			}
-			stale, err := store.LoadConfig(e.h)
+			stale, err := config.Load(e.h)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -385,7 +386,7 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 			if tc.diskPinned {
 				e.enable("a", "")
 			}
-			before, _ := os.ReadFile(e.h.Path("config.yaml"))
+			before, _ := os.ReadFile(e.h.Config())
 			if tc.readOnly {
 				os.Chmod(e.h.Root, 0o500)
 				t.Cleanup(func() { os.Chmod(e.h.Root, 0o700) })
@@ -397,7 +398,7 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 			} else {
 				rs = Open(e.h, stale, os.Environ()).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
 			}
-			after, _ := os.ReadFile(e.h.Path("config.yaml"))
+			after, _ := os.ReadFile(e.h.Config())
 			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
 				t.Fatalf("results %+v", rs)
 			}
@@ -444,7 +445,7 @@ func TestQuarantineConfirmed(t *testing.T) {
 				t.Fatalf("first call %+v, view pin %+v", rs, e.c.Plugins.Pins["a"])
 			}
 			if tc.cleared {
-				disk, err := store.LoadConfig(e.h)
+				disk, err := config.Load(e.h)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -710,7 +711,7 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	if got := e.p.Active("p"); !slices.Equal(got, []string{"a", "c"}) || !slices.Equal(e.p.Active("q"), []string{"a", "b", "d"}) {
 		t.Fatalf("after disable: %v", got)
 	}
-	saved, _ := store.LoadConfig(e.h)
+	saved, _ := config.Load(e.h)
 	if !slices.Equal(saved.Projects["p"].DisabledPlugins, []string{"b"}) || !slices.Equal(saved.Projects["p"].Plugins, []string{"c", "a"}) {
 		t.Fatalf("saved %+v", saved.Projects["p"])
 	}
@@ -742,8 +743,8 @@ func TestListInstalled(t *testing.T) {
 	e.install("noexec")
 	os.Remove(e.file("noexec", "run"))
 	e.install("notify")
-	os.MkdirAll(e.h.Path("plugins", "empty"), 0o700)
-	os.WriteFile(e.h.Path("plugins", "afile"), nil, 0o600)
+	os.MkdirAll(e.h.Plugins("empty"), 0o700)
+	os.WriteFile(e.h.Plugins("afile"), nil, 0o600)
 	got := e.p.List()
 	if len(got) != 5 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
 		!reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", State: "installed", Commands: []string{"merge"}}) ||
@@ -761,10 +762,10 @@ func TestListInstalled(t *testing.T) {
 
 func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	e := newEnv(t)
-	seatBin := e.h.Path("tasks", "x", "seats", "s", "rw")
+	seatBin := e.h.Tasks("x", "seats", "s", "rw")
 	e.p = Open(e.h, e.c, slices.Concat(os.Environ(), []string{"PATH=rel/bin:" + seatBin + ":" + os.Getenv("PATH"), "GIT_DIR=/evil", "FOO=bar",
 		"MUNSU_SEAT=soldier-1", "TZ=UTC"}))
-	e.c.Projects["p"] = store.Project{PluginKeys: map[string]map[string]any{"a": {"repo": "o/r"}}}
+	e.c.Projects["p"] = config.Project{PluginKeys: map[string]map[string]any{"a": {"repo": "o/r"}}}
 	e.install("a", "hooks: [start]")
 	e.enable("a", "")
 	rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start", Event: "U/start/create", Project: "p", Context: map[string]string{"id": "fix.login"}})
@@ -786,7 +787,7 @@ func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	if want := []string{"HOME", "MUNSU_SEAT", "PATH", "TZ"}; !slices.Equal(slices.DeleteFunc(got, func(k string) bool { return k == "USER" || k == "LANG" || k == "TMPDIR" }), want) {
 		t.Fatalf("plugin env keys %v, want %v plus USER, LANG, TMPDIR", got, want)
 	}
-	if dir, _ := filepath.EvalSymlinks(e.h.Path("plugins", "a")); strings.TrimSpace(e.read("a", "run.cwd")) != dir {
+	if dir, _ := filepath.EvalSymlinks(e.h.Plugins("a")); strings.TrimSpace(e.read("a", "run.cwd")) != dir {
 		t.Fatalf("cwd %q, want %q", e.read("a", "run.cwd"), dir)
 	}
 	if args := strings.TrimSpace(e.read("a", "run.args")); args != "hook start" {

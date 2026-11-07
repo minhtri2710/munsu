@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -37,7 +38,7 @@ func home(t *testing.T) (store.Home, []string) {
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.WriteYAML(h.Path("config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}}); err != nil {
+	if err := store.WriteYAML(h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}}); err != nil {
 		t.Fatal(err)
 	}
 	return h, []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C",
@@ -111,7 +112,7 @@ type watcher struct {
 
 func (w *watcher) up(id proc.Ident) func() {
 	return func() {
-		lk, err := os.OpenFile(w.h.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		lk, err := os.OpenFile(w.h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 		if err == nil {
 			err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 		}
@@ -121,7 +122,7 @@ func (w *watcher) up(id proc.Ident) func() {
 			b.Exe, err = beat.ExeOf(w.exe)
 		}
 		if err == nil {
-			err = store.WriteYAML(w.h.Path("watch.beat"), b)
+			err = store.WriteYAML(w.h.WatchBeat(), b)
 		}
 		if err != nil {
 			w.t.Fatal(err)
@@ -204,13 +205,13 @@ func TestRender(t *testing.T) {
 		if i < 0 || u.Env[i][1] != filepath.Dir(h.Root) {
 			t.Fatalf("%s: env %q", goos, u.Env)
 		}
-		u.Root, u.Argv[0], u.Env[i][1] = odd, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
+		u.Home, u.Argv[0], u.Env[i][1] = store.Home{Root: odd}, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
 		escapes := "a<b>&'\"\\\t\r\n%$ x"
 		if goos == "linux" {
 			escapes += "\x01\x7f"
 		}
 		u.Env, wantEnv["ODD"] = append(u.Env, [2]string{"ODD", escapes}), escapes
-		if got, err := s.m.parse(s.m.render(u)); err != nil || !slices.Equal(got.Argv, u.Argv) || !slices.Equal(got.Env, u.Env) || goos == "darwin" && (got.Label != u.Label || got.Root != u.Root) {
+		if got, err := s.m.parse(s.m.render(u)); err != nil || !slices.Equal(got.Argv, u.Argv) || !slices.Equal(got.Env, u.Env) || goos == "darwin" && (got.Label != u.Label || got.Home != u.Home) {
 			t.Errorf("%s: parse(render(u)) = %+v, %v; want %+v", goos, got, err, u)
 		}
 		f := parse(t, goos, s.m.render(u))
@@ -436,7 +437,7 @@ func TestLifecycle(t *testing.T) {
 					b.Exe, err = beat.ExeOf(bin)
 				}
 				if err == nil {
-					err = store.WriteYAML(h.Path("watch.beat"), b)
+					err = store.WriteYAML(h.WatchBeat(), b)
 				}
 				if err != nil {
 					t.Fatal(err)
@@ -472,7 +473,7 @@ func TestLifecycle(t *testing.T) {
 				"install after REX_SERVER dropped": {{Key: "REX_SERVER", Registered: rex2}},
 			}
 			other := s.m.path(Label(uid, "/elsewhere/.munsu"))
-			kept := []string{other, h.Path("tasks", "t1", "task.yaml"), h.Path("config.yaml")}
+			kept := []string{other, h.Tasks("t1", "task.yaml"), h.Config()}
 			for _, step := range []struct {
 				name     string
 				before   func()
@@ -609,7 +610,7 @@ func TestLifecycle(t *testing.T) {
 					b, err := beat.ReadBeat(h)
 					b.Ready, b.Time = time.Time{}, clock
 					if err == nil {
-						err = store.WriteYAML(h.Path("watch.beat"), b)
+						err = store.WriteYAML(h.WatchBeat(), b)
 					}
 					if err != nil {
 						t.Fatal(err)

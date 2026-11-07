@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -73,7 +74,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err != nil {
 		return nil, err
 	}
-	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Layouts())
 	if err != nil && !errors.Is(err, layout.ErrNoLayout) {
 		return nil, fmt.Errorf("%w; %s", err, fixCheck)
 	}
@@ -88,10 +89,10 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err != nil {
 		return nil, err
 	}
-	vdir, again := e.Home.Path("verify"), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
-	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	vdir, again := e.Home.Verify(), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
+	lk, err := os.OpenFile(e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.Path("verify.lock"), again)
+		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.VerifyLock(), again)
 	}
 	if err != nil {
 		return nil, err
@@ -122,7 +123,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		if access == "none" {
 			access = "write"
 		}
-		roles[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
+		roles[name] = layout.Role{Harness: config.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
 			Worktree: r.Worktree}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
@@ -518,7 +519,7 @@ func runs(e Env, r layout.Role, h string) bool {
 func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
-		l, err := layout.Load(ownLayout(e, p), e.Home.Path("layouts"))
+		l, err := layout.Load(ownLayout(e, p), e.Home.Layouts())
 		if errors.Is(err, layout.ErrNoLayout) {
 			return nil, fmt.Errorf("project %s: %w", p, err)
 		} else if err != nil {

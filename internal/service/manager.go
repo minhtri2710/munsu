@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 const (
@@ -110,8 +112,8 @@ func (l launchd) render(u unit) []byte {
 	key("ExitTimeOut", "<integer>60</integer>")
 	key("AbandonProcessGroup", "<true/>")
 	key("ProcessType", str("Interactive"))
-	key("StandardOutPath", str(filepath.Join(u.Root, "watch.log")))
-	key("StandardErrorPath", str(filepath.Join(u.Root, "watch.log")))
+	key("StandardOutPath", str(u.Home.WatchLog()))
+	key("StandardErrorPath", str(u.Home.WatchLog()))
 	b.WriteString("</dict>\n</plist>\n")
 	return []byte(b.String())
 }
@@ -150,7 +152,7 @@ func (launchd) parse(data []byte) (unit, error) {
 			case n == 2 && key == "Label":
 				u.Label = text
 			case n == 2 && key == "StandardOutPath":
-				u.Root = filepath.Dir(text)
+				u.Home = store.Home{Root: filepath.Dir(text)}
 			case n == 3 && key == "ProgramArguments":
 				u.Argv = append(u.Argv, text)
 			case n == 3 && key == "EnvironmentVariables":

@@ -45,12 +45,12 @@ func TestWatcherState(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
 			switch b := tc.beat.(type) {
 			case Beat:
-				store.WriteYAML(h.Path("watch.beat"), b)
+				store.WriteYAML(h.WatchBeat(), b)
 			case string:
-				os.WriteFile(h.Path("watch.beat"), []byte(b), 0o600)
+				os.WriteFile(h.WatchBeat(), []byte(b), 0o600)
 			}
 			if tc.lock {
-				lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 				if err == nil {
 					err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 				}
@@ -63,7 +63,7 @@ func TestWatcherState(t *testing.T) {
 			if got, _ := Readiness(h, probe, now); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}
-			if _, err := os.Lstat(h.Path("watch.lock")); !tc.lock && err == nil {
+			if _, err := os.Lstat(h.WatchLock()); !tc.lock && err == nil {
 				t.Fatal("reading the state created watch.lock")
 			}
 		})

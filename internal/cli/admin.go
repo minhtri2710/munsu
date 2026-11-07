@@ -16,6 +16,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/asset"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -138,7 +139,7 @@ func listed(k asset.Kind, names []string, dir string) []map[string]string {
 }
 
 func (a *app) layoutCmd() *cobra.Command {
-	dir := func() string { return a.e.Home.Path("layouts") }
+	dir := func() string { return a.e.Home.Layouts() }
 	var raw bool
 	c := group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
@@ -348,7 +349,7 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 }
 
 func (a *app) harnessCmd() *cobra.Command {
-	dir := func() string { return a.e.Home.Path("harnesses") }
+	dir := func() string { return a.e.Home.Harnesses() }
 	var raw bool
 	// passes are ad's live passes, each stale when no layout role's model, effort and args, as
 	// config.yaml fills them in each project, give its fingerprint under ad's spawn keys, so start
@@ -362,7 +363,7 @@ func (a *app) harnessCmd() *cobra.Command {
 		if c := a.e.Config; c != nil && len(c.Projects) > 0 {
 			ps = slices.Collect(maps.Keys(c.Projects))
 		}
-		fps, ldir := map[string]bool{}, a.e.Home.Path("layouts")
+		fps, ldir := map[string]bool{}, a.e.Home.Layouts()
 		for _, n := range layout.Layouts.List(ldir) {
 			for _, p := range ps {
 				if l, err := layout.Load(n, ldir); err == nil {
@@ -688,7 +689,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 
 // userAdapterAt adds to an unknown-harness error where a user adapter file goes.
 func (a *app) userAdapterAt(err error) error {
-	return fmt.Errorf("%w, or add one as %s", err, ui.Tilde(a.e.Home.Path("harnesses", "<name>.yaml")))
+	return fmt.Errorf("%w, or add one as %s", err, ui.Tilde(a.e.Home.Harnesses("<name>.yaml")))
 }
 
 func (a *app) verifyCmd() *cobra.Command {
@@ -742,7 +743,7 @@ func (a *app) pluginCmd() *cobra.Command {
 				case errors.Is(err, store.ErrNextStep):
 				case errors.Is(err, plugin.ErrNotInstalled):
 					return fmt.Errorf("%w; install it there, then run %s", err, again)
-				case errors.Is(err, plugin.ErrBroken), errors.Is(err, store.ErrUpdateConfig):
+				case errors.Is(err, plugin.ErrBroken), errors.Is(err, config.ErrUpdate):
 					return fmt.Errorf("%w; fix it, then run %s", err, again)
 				}
 				return err

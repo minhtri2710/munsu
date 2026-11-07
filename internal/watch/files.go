@@ -75,7 +75,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	hosts, needs, sends := map[string]pane.Host{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 {
-		data, _ := store.ReadNoFollow(w.e.Home.Path("watch.needs"), 4<<10)
+		data, _ := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
 		w.noted = string(data)
 		names = strings.Fields(w.noted)
 	}
@@ -177,7 +177,7 @@ func (w *watcher) note(names []string) {
 		b.WriteString(n + "\n")
 	}
 	if s := b.String(); s != w.noted {
-		if err := store.WriteFile(w.e.Home.Path("watch.needs"), []byte(s), 0o600); err != nil {
+		if err := store.WriteFile(w.e.Home.WatchNeeds(), []byte(s), 0o600); err != nil {
 			w.once("", "watch.needs", err.Error())
 			return
 		}
@@ -665,7 +665,7 @@ func (w *watcher) tail(t *task.Task, s string, r *paneRead) string {
 		return ""
 	}
 	rd, tag := r.rd, t.ID+"/"+s
-	if a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses")); err == nil {
+	if a, err := harness.Load(st.Harness, w.e.Home.Harnesses()); err == nil {
 		w.kept(t, s, a, w.seenOf(t, s, st.Gen), rd)
 	}
 	screen, ok := strings.CutPrefix(task.Evidence(rd.Shown()), task.ScreenFrame)
@@ -1530,10 +1530,10 @@ func (w *watcher) leftovers(t *task.Task) {
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
+	ents, _ := os.ReadDir(w.e.Home.Done())
 	ts := w.tasks()
 	for _, d := range ents {
-		if ms, _ := os.ReadDir(w.e.Home.Path("tasks", ".done", d.Name(), "hooks")); !d.IsDir() || len(ms) == 0 {
+		if ms, _ := os.ReadDir(w.e.Home.Done(d.Name(), "hooks")); !d.IsDir() || len(ms) == 0 {
 			continue
 		}
 		if t, err := task.LoadRecord(w.e, d.Name()); err != nil {
@@ -1558,7 +1558,7 @@ func (w *watcher) recover() {
 	done := map[string]bool{}
 	for _, d := range ents {
 		id := d.Name()[:max(0, strings.LastIndex(d.Name(), "."))]
-		if _, err := os.Lstat(w.e.Home.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err != nil || done[id] {
+		if _, err := os.Lstat(w.e.Home.Done(d.Name(), "pending-apply.yaml")); err != nil || done[id] {
 			continue
 		}
 		done[id] = true

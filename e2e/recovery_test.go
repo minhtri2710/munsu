@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
-	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -42,7 +41,7 @@ func TestDoneReplay(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
 		marker := r.path("h", ".munsu", "plugins", "fake", "kill-watcher-at-done")
-		r.write("h/.munsu/plugins/fake/kill-watcher-at-done", "")
+		r.write(r.path("h/.munsu/plugins/fake/kill-watcher-at-done"), "")
 		r.must("start", "replay1", "-m", strings.Join([]string{
 			"soldier: printf 'r\\n' > r.txt && git add r.txt && git commit -qm r && munsu done -m r",
 			"reviewer: munsu done PASS -m ok",
@@ -73,11 +72,11 @@ func TestStopApplyRetry(t *testing.T) {
 		} {
 			r.must("start", tc.id, "-m", "no steps")
 			uuid := r.uuid(tc.id)
-			r.write("h/.munsu/plugins/fake/fail.stop.once", "")
+			r.write(r.path("h/.munsu/plugins/fake/fail.stop.once"), "")
 			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
 				t.Fatalf("%s: the failed apply: %v", tc.name, err)
 			}
-			pending, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", tc.id+".*", "pending-apply.yaml"))
+			pending, _ := filepath.Glob(munsuOf(r.home).Done(tc.id+".*", "pending-apply.yaml"))
 			if len(pending) != 1 {
 				t.Fatalf("%s: pending-apply records %v", tc.name, pending)
 			}
@@ -101,19 +100,19 @@ func TestStopApplyRetry(t *testing.T) {
 // restarted and no pane is left.
 func TestEarlyExitEvidence(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
-		r.write("h/.munsu/layouts/dies.yaml", `name: dies
+		r.write(munsuOf(r.home).Layouts("dies.yaml"), `name: dies
 roles:
   soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--die, "unknown option --nope"]}
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `)
 		// A seat with the soldier's args dies at once, so no live pass can be taken for them;
 		// copies of the rig's passes stand in.
-		h := store.Home{Root: r.path("h", ".munsu")}
+		h := munsuOf(r.home)
 		v, err := harness.LoadVerified(h)
 		if err != nil {
 			t.Fatal(err)
 		}
-		a, err := harness.Load("fake", h.Path("harnesses"))
+		a, err := harness.Load("fake", h.Harnesses())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +170,7 @@ func TestAttentionScrolled(t *testing.T) {
 	// the delivery span at least one 30s pane cycle, while the 1s doorbell steps hold the ring.
 	beat := func() time.Time {
 		var b struct{ Time time.Time }
-		yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "watch.beat"))), &b)
+		yaml.Unmarshal([]byte(read(munsuOf(r.home).WatchBeat())), &b)
 		return b.Time
 	}
 	for after, i := time.Now(), 0; i < 2; i++ {
@@ -216,14 +215,14 @@ func TestAttentionScrolled(t *testing.T) {
 // passes, and its result reaches the captain.
 func TestFleetRecovery(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
-		r.write("h/.munsu/layouts/fleet.yaml", `name: fleet
+		r.write(munsuOf(r.home).Layouts("fleet.yaml"), `name: fleet
 standing: true
 roles:
   captain: {harness: fake, count: 1, access: none, prompt: captain.md, reports_to: lead,
             can_start: true, can_manage: [review, restart, stop]}
 children: {layouts: [solo], max: 4, depth: 1}
 `)
-		r.write("kid.md", strings.Join([]string{
+		r.write(r.path("kid.md"), strings.Join([]string{
 			"soldier: printf 'one\\n' > part1.txt",
 			`soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`,
 			"soldier: printf 'two\\n' > part2.txt && git add part1.txt part2.txt && git commit -qm parts && munsu done -m parts",

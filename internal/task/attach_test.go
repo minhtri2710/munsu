@@ -77,7 +77,7 @@ func TestDeadStep(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			if tc.layout != "" {
-				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
+				os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(tc.layout), 0o600)
 			}
 			var tk *Task
 			if tc.layout == "" {

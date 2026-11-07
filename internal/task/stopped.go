@@ -43,7 +43,7 @@ type DoneRecord struct {
 // Records are the tasks/.done records of id, newest first. The id is matched whole: a.b.<seconds>
 // is not a's.
 func Records(e Env, id string) ([]DoneRecord, error) {
-	ents, err := os.ReadDir(e.Home.Path("tasks", ".done"))
+	ents, err := os.ReadDir(e.Home.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
@@ -52,7 +52,7 @@ func Records(e Env, id string) ([]DoneRecord, error) {
 	var out []DoneRecord
 	for _, d := range ents {
 		if rid, sec, ok := doneName(d.Name()); ok && rid == id && d.IsDir() {
-			out = append(out, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Path("tasks", ".done", d.Name())})
+			out = append(out, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(d.Name())})
 		}
 	}
 	slices.SortFunc(out, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
@@ -106,9 +106,9 @@ func LoadAs(e Env, id, uuid string) (*Task, error) {
 func LoadRecord(e Env, name string) (*Task, error) {
 	id, _, ok := doneName(name)
 	if !ok {
-		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Path("tasks", ".done", name))
+		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
 	}
-	return loadAt(e.Home.Path("tasks", ".done", name), id)
+	return loadAt(e.Home.Done(name), id)
 }
 
 // record loads recs[i], a record of id, with the records older than it.

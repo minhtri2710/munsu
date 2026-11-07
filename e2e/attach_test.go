@@ -148,14 +148,14 @@ func TestDashboardEndsHook(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				r.write("h/.munsu/layouts/solo.yaml", strings.Replace(string(solo), "prompt: soldier.md}", "prompt: soldier.md, worktree: fake}", 1))
+				r.write(munsuOf(r.home).Layouts("solo.yaml"), strings.Replace(string(solo), "prompt: soldier.md}", "prompt: soldier.md, worktree: fake}", 1))
 				r.must("harness", "verify", "fake", "--project", "app")
 				r.must("start", "dash1", "-m", "a seat to restart")
 				r.waitFor("dash1/soldier-1 alive", 30*time.Second, func() bool {
 					tk, _ := r.task("dash1")
 					return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
 				})
-				r.write("h/.munsu/plugins/fake/hang.worktree", "")
+				r.write(r.path("h/.munsu/plugins/fake/hang.worktree"), "")
 
 				quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 				line := "stty cols 120 rows 40; echo $$ > " + quote(r.path("dash.pid")) + "; exec " + quote(r.path("bin", "munsu")) + " dashboard"

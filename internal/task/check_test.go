@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // keyed gives the fake adapter a model and an effort key.
@@ -16,13 +16,13 @@ const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n
 // pass appends live passes of fake for adapter's fingerprint of each model and effort pair,
 // under git-worktree and direct: duo's reader and, with no worktree in config.yaml, its writer.
 func (f *fixture) pass(adapter string, keys ...[2]string) {
-	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+	v, _ := os.ReadFile(f.e.Home.Verified())
 	for _, k := range keys {
 		for _, p := range []string{"git-worktree", "direct"} {
 			v = append(v, "- {harness: fake, version: \"1.0\", provider: "+p+", args: "+argsKey(adapter, k[0], k[1])+"}\n"...)
 		}
 	}
-	os.WriteFile(f.e.Home.Path("verified.yaml"), v, 0o600)
+	os.WriteFile(f.e.Home.Verified(), v, 0o600)
 }
 
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
@@ -49,7 +49,7 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
 			f.pass(fakeHarness+tc.keys, [2]string{}, tc.passed)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
 			if i := slices.IndexFunc(warns, func(w string) bool { return strings.HasPrefix(w, "harness fake has no live pass") }); (i >= 0) != (tc.noPass != "") ||
@@ -58,7 +58,7 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 			} else if i >= 0 {
 				warns = slices.Delete(warns, i, i+1)
 			}
-			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
+			want := []string{f.e.Home.Config() + ": " + tc.err}
 			if len(errs) != 0 || tc.err == "" && len(warns) != 0 || tc.err != "" && !slices.Equal(warns, want) {
 				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
 			}
@@ -86,10 +86,10 @@ func TestCheckConfigRoles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+keyed), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+keyed), 0o600)
 			f.pass(fakeHarness+keyed, [2]string{}, tc.passed)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
-			at := f.e.Home.Path("config.yaml") + ": "
+			at := f.e.Home.Config() + ": "
 			for _, c := range []struct {
 				got  []string
 				want string
@@ -115,7 +115,7 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			path := f.e.Home.Path("layouts", "crew.yaml")
+			path := f.e.Home.Layouts("crew.yaml")
 			errs, warns := CheckLayout(f.e, "crew", []byte(crew+tc.limits))
 			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.HasPrefix(w, path+": ") })
 			var want []string
@@ -143,7 +143,7 @@ func TestLayoutVerifiesPerKey(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
 			q := f.e.Config.Projects["p"]
 			q.Worktree = tc.worktree
 			f.e.Config.Projects["q"] = q
@@ -172,13 +172,13 @@ func TestCheckVerifyStep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
 			l := chk
 			if tc.broken {
 				l = strings.Replace(chk, "prompt: soldier.md}", "prompt: soldier.md, reports_to: checker}", 1)
 			}
-			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(l), 0o600)
-			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+			os.WriteFile(f.e.Home.Layouts("chk.yaml"), []byte(l), 0o600)
+			if _, err := config.Update(f.e.Home, func(c *config.Config) error {
 				p := c.Projects["p"]
 				p.Layout = "chk"
 				c.Projects["p"] = p
@@ -210,9 +210,9 @@ func TestCheckLeadHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.e.Ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600)
-			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600)
+			if _, err := config.Update(f.e.Home, func(c *config.Config) error {
 				p := c.Projects["p"]
 				p.Layout = "open"
 				c.Projects["p"] = p
@@ -220,7 +220,7 @@ func TestCheckLeadHarness(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			c, err := store.LoadConfig(f.e.Home)
+			c, err := config.Load(f.e.Home)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,7 +243,7 @@ func TestCheckLayoutHarness(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			path := f.e.Home.Path("layouts", "board.yaml")
+			path := f.e.Home.Layouts("board.yaml")
 			os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600)
 			errs, _ := CheckFiles(f.e)
 			var want []string

@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,8 +11,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // TestWriteFileNamesTarget: a write into a missing dir names the file it writes, not its temp
@@ -204,9 +201,9 @@ func flockNB(t *testing.T, path string) (*os.File, bool) {
 func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	h := Home{Root: t.TempDir()}
 	for _, id := range []string{"root", "leaf"} {
-		os.MkdirAll(h.Path("tasks", id), 0o700)
+		os.MkdirAll(h.Tasks(id), 0o700)
 	}
-	leaf, ok := flockNB(t, h.Path("tasks", "leaf"))
+	leaf, ok := flockNB(t, h.Tasks("leaf"))
 	if !ok {
 		t.Fatal("leaf not lockable")
 	}
@@ -222,7 +219,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		f, ok := flockNB(t, h.Path("tasks", "root"))
+		f, ok := flockNB(t, h.Tasks("root"))
 		if !ok {
 			break
 		}
@@ -259,7 +256,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	l.Unlock()
 	(<-second).Unlock()
 	for _, id := range []string{"root", "leaf"} {
-		f, ok := flockNB(t, h.Path("tasks", id))
+		f, ok := flockNB(t, h.Tasks(id))
 		if !ok {
 			t.Fatalf("%s still locked after Unlock", id)
 		}
@@ -279,11 +276,11 @@ func TestLockTasksRefusesNonDirectory(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := Home{Root: t.TempDir()}
-			os.MkdirAll(h.Path("tasks", "root"), 0o700)
-			os.MkdirAll(h.Path("tasks", "leaf"), 0o700)
-			os.MkdirAll(h.Path("elsewhere"), 0o700)
-			os.Symlink(h.Path("elsewhere"), h.Path("tasks", "link"))
-			os.WriteFile(h.Path("tasks", "file"), nil, 0o600)
+			os.MkdirAll(h.Tasks("root"), 0o700)
+			os.MkdirAll(h.Tasks("leaf"), 0o700)
+			os.MkdirAll(filepath.Join(h.Root, "elsewhere"), 0o700)
+			os.Symlink(filepath.Join(h.Root, "elsewhere"), h.Tasks("link"))
+			os.WriteFile(h.Tasks("file"), nil, 0o600)
 			l, err := LockTasks(h, []string{"root", tc.id})
 			if tc.refuse == nil {
 				if err != nil {
@@ -299,60 +296,11 @@ func TestLockTasksRefusesNonDirectory(t *testing.T) {
 			if !slices.ContainsFunc(tc.refuse, func(e error) bool { return errors.Is(err, e) }) {
 				t.Fatalf("err %v, want one of %v", err, tc.refuse)
 			}
-			f, ok := flockNB(t, h.Path("tasks", "root"))
+			f, ok := flockNB(t, h.Tasks("root"))
 			if !ok {
 				t.Fatal("root still locked after refusal")
 			}
 			f.Close()
-		})
-	}
-}
-
-func TestConfig(t *testing.T) {
-	h := Home{Root: filepath.Join(t.TempDir(), ".munsu")}
-	c, err := LoadConfig(h)
-	if err != nil || c.MaxTasks != 16 {
-		t.Fatalf("missing config: %+v, %v", c, err)
-	}
-	c.Plugins.Enabled = []string{"acme-forge"}
-	c.Plugins.Pins = map[string]Pin{"acme-forge": {Manifest: "aa", Exec: "bb", Quarantine: "exec changed"}}
-	c.Projects = map[string]Project{"munsu": {
-		Path: "/src/munsu", DisabledPlugins: []string{"notify"},
-		CacheEnv: []string{"GOMODCACHE"}, PluginKeys: map[string]map[string]any{"acme-forge": {"repo": "o/r"}},
-	}}
-	if _, err := UpdateConfig(h, func(got *Config) error { *got = *c; return nil }); err != nil {
-		t.Fatal(err)
-	}
-	back, err := LoadConfig(h)
-	if err != nil ||
-		back.Projects["munsu"].PluginKeys["acme-forge"]["repo"] != "o/r" || back.Plugins.Pins["acme-forge"].Exec != "bb" ||
-		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"notify"}) {
-		t.Fatalf("round trip: %+v, %v", back, err)
-	}
-
-	for _, tc := range []struct {
-		name, yaml, refuse string
-	}{
-		{"unknown project key refused", "projects:\n  p:\n    path: /p\n    cacheenv: [GOCACHE]\n", "line 4: cacheenv is not a key in a project"},
-		{"known project key loads", "projects:\n  p:\n    path: /p\n    cache_env: [GOCACHE]\n", ""},
-		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [notify]\n", ""},
-		{"unknown top keys refused, one line each", "maxtasks: 3\nmaxload: 1\n", "config.yaml: yaml: line 1: maxtasks is not a key at the top level\nyaml: line 2: maxload is not a key at the top level"},
-		{"top key under defaults refused", "defaults:\n  max_tasks: 3\n", "line 2: max_tasks is not a key under defaults; it goes at the top level"},
-		{"known top key loads", "max_tasks: 3\n", ""},
-		{"negative max_load refused", "max_load: -1\n", "max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"},
-		{"NaN max_load refused", "max_load: .nan\n", "max_load NaN is not a number >= 0"},
-		{"infinite max_load refused", "max_load: .inf\n", "max_load +Inf is not a number >= 0"},
-		{"zero max_load loads", "max_load: 0\n", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			os.WriteFile(h.Path("config.yaml"), []byte(tc.yaml), 0o600)
-			_, err := LoadConfig(h)
-			if tc.refuse == "" && err != nil {
-				t.Fatal(err)
-			}
-			if tc.refuse != "" && (err == nil || !strings.Contains(err.Error(), tc.refuse)) {
-				t.Fatalf("err %v, want %q", err, tc.refuse)
-			}
 		})
 	}
 }
@@ -379,11 +327,25 @@ func TestFilteredPATH(t *testing.T) {
 
 func TestPath(t *testing.T) {
 	h, err := Open([]string{"HOME=/y", "HOME=/x"})
-	if err != nil || h.Path("tasks", "a") != "/x/.munsu/tasks/a" {
+	if err != nil || h.Tasks("a") != "/x/.munsu/tasks/a" {
 		t.Fatalf("%+v %v", h, err)
 	}
 	if _, err := Open([]string{"HOME="}); err == nil {
 		t.Fatal("an empty HOME opened a home")
+	}
+	// The names are the home's on-disk layout.
+	for got, want := range map[string]string{
+		h.Config(): "config.yaml", h.Verified(): "verified.yaml", h.TmuxSock(): "tmux.sock", h.HerdrRecord(): "herdr.yaml",
+		h.RexRecord(): "rex.yaml", h.SpawnLock(): "spawn.lock", h.VerifyLock(): "verify.lock", h.WatchLock(): "watch.lock",
+		h.WatchPID(): "watch.pid", h.WatchBeat(): "watch.beat", h.WatchLog(): "watch.log", h.WatchNeeds(): "watch.needs",
+		h.Done("a.1"): "tasks/.done/a.1", h.Trees("a"): "trees/a", h.Tmp("a"): "t/a", h.Cache("a"): "cache/a",
+		h.Verify("a"): "verify/a", h.Layouts("a"): "layouts/a", h.Harnesses("a"): "harnesses/a", h.Plugins("a"): "plugins/a",
+		h.Prompts("a"): "prompts/a", h.Secrets("a"): "secrets/a", h.Edits("a"): "edits/a",
+		strings.Join(h.SeatRoots(), ":"): "tasks:/x/.munsu/trees:/x/.munsu/t:/x/.munsu/cache:/x/.munsu/verify",
+	} {
+		if got != "/x/.munsu/"+want {
+			t.Errorf("%s, want /x/.munsu/%s", got, want)
+		}
 	}
 }
 
@@ -468,90 +430,5 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want)) {
 			t.Errorf("ReadYAML(%s): %v, want %q", c.path, err, c.want)
 		}
-	}
-}
-
-// TestUpdateConfig: UpdateConfig writes config.yaml only for a change that loads, succeeds and
-// differs, and a config.yaml that does not decode is kept. Only its own failure matches
-// ErrUpdateConfig, never a change error. The file written decodes to the changed config.
-func TestUpdateConfig(t *testing.T) {
-	refused := errors.New("refused")
-	dropScout := func(project string) func(*Config) error {
-		return func(c *Config) error { delete(c.Projects[project].PluginKeys["f"], "scout"); return nil }
-	}
-	merged := "projects:\n  web: {path: /src/web, plugin_keys: {f: &base {max_load: 1}}}\n# mine\n<<: *base\nmax_tasks: 2 # own\n"
-	for _, tc := range []struct {
-		name, yaml string
-		change     func(*Config) error
-		err        error
-		want       string
-	}{
-		{"config that does not decode is kept", "projects: [\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBadConfig, "projects: [\n"},
-		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
-		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
-		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
-		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {scout: off}}}\n",
-			func(c *Config) error {
-				p := c.Projects["app"]
-				c.Defaults.Layout, p.Layout = "solo", "fleet"
-				c.Plugins.Enabled = append(c.Plugins.Enabled, "b")
-				delete(p.PluginKeys["f"], "scout")
-				c.Projects["app"] = p
-				return nil
-			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {}}, layout: fleet}\n"},
-		{"a block sequence keeps its indent", "prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
-			"prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
-		{"an anchored block mapping keeps its indent", "labels: &l\n  lead: general\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
-			"labels: &l\n  lead: general\nmax_tasks: 3\n"},
-		{"an emptied block mapping is written", "labels:\n  lead: general\nmax_tasks: 2\n", func(c *Config) error { delete(c.Labels, "lead"); return nil }, nil,
-			"labels: {}\nmax_tasks: 2\n"},
-		{"an anchored block sequence keeps its indent", "prompts: &p\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
-			"prompts: &p\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
-		{"a dropped anchor leaves its alias a plain value", "projects:\n  app: {path: /src/app, plugin_keys: {f: {scout: &o off}}}\n  web: {path: /src/web, plugin_keys: {f: {reviewer: *o}}}\n",
-			dropScout("app"), nil, "projects:\n  app: {path: /src/app, plugin_keys: {f: {}}}\n  web: {path: /src/web, plugin_keys: {f: {reviewer: off}}}\n"},
-		{"a change to an aliased value leaves the alias's project as it was", "projects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n",
-			func(c *Config) error { c.Projects["app"].PluginKeys["f"]["reviewer"] = "off"; return nil }, nil,
-			"projects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off, reviewer: \"off\"}}}\n  web: {path: /src/web, plugin_keys: {f: {scout: off}}}\n"},
-		{"a key from a merge key is dropped", "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr}}}\n",
-			dropScout("app"), nil, "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {}}}\n"},
-		{"a key beside a merge key is dropped alone", "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr, reviewer: off}}}\n",
-			func(c *Config) error { delete(c.Projects["app"].PluginKeys["f"], "reviewer"); return nil }, nil,
-			"projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr}}}\n"},
-		{"a key both written and given by a nested merge in a merge sequence is dropped",
-			"projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  api: {path: /src/api, plugin_keys: {f: &fa {<<: *fr, reviewer: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: [*fa], scout: off}}}\n",
-			dropScout("app"), nil,
-			"projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  api: {path: /src/api, plugin_keys: {f: &fa {<<: *fr, reviewer: off}}}\n  app: {path: /src/app, plugin_keys: {f: {reviewer: \"off\"}}}\n"},
-		{"a mapping with a merge key changes only the key named", merged, func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
-			strings.Replace(merged, "max_tasks: 2", "max_tasks: 3", 1)},
-		{"a mapping without a merge key changes only the key named", strings.Replace(merged, "<<: *base", "max_load: 1", 1), func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
-			strings.Replace(merged, "<<: *base\nmax_tasks: 2", "max_load: 1\nmax_tasks: 3", 1)},
-		{"a key only a merge key gives is written over it", merged, func(c *Config) error { c.MaxLoad = 2; return nil }, nil, merged + "max_load: 2\n"},
-		{"anchors, aliases and merge keys off the changed path stay", "defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n",
-			func(c *Config) error { p := c.Projects["app"]; p.Layout = "fleet"; c.Projects["app"] = p; return nil }, nil,
-			"defaults: &dd {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: fleet}\n  web: {<<: *dd, path: /src/web, plugin_keys: {f: *ro}}\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := Home{Root: t.TempDir()}
-			os.WriteFile(h.Path("config.yaml"), []byte(tc.yaml), 0o600)
-			var want []byte
-			changed, err := UpdateConfig(h, func(c *Config) error {
-				err := tc.change(c)
-				want, _ = yaml.Marshal(c)
-				return err
-			})
-			got, _ := os.ReadFile(h.Path("config.yaml"))
-			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdateConfig) != (tc.err == ErrBadConfig) || string(got) != tc.want || changed != (string(got) != tc.yaml) {
-				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
-			}
-			if err == nil {
-				c, err := ParseConfig(h, got)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if read, _ := yaml.Marshal(c); !bytes.Equal(read, want) {
-					t.Errorf("config.yaml decodes to\n%s\nwant\n%s", read, want)
-				}
-			}
-		})
 	}
 }

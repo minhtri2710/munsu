@@ -11,6 +11,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -81,12 +82,12 @@ func TestInitProjectRefusals(t *testing.T) {
 			r := newRig(t, c.typed != "")
 			repo := r.cwd(t, c.git)
 			dir := func(s string) string { return strings.ReplaceAll(s, "$dir", filepath.Base(repo)) }
-			cfg := store.Config{Projects: map[string]store.Project{}}
+			cfg := config.Config{Projects: map[string]config.Project{}}
 			if c.recorded != "" {
-				cfg.Projects[dir(c.recorded)] = store.Project{Path: repo}
+				cfg.Projects[dir(c.recorded)] = config.Project{Path: repo}
 			}
 			for _, o := range c.others {
-				cfg.Projects[dir(o)] = store.Project{Path: "/src/" + dir(o)}
+				cfg.Projects[dir(o)] = config.Project{Path: "/src/" + dir(o)}
 			}
 			if c.plugin {
 				r.installPlugin(t, "p", "")
@@ -119,15 +120,15 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r.installPlugin(t, "forge", "commands: [pr]\n")
 	r.installPlugin(t, "forge2", "commands: [pr]\n")
 	path := filepath.Join(r.home, ".munsu", "config.yaml")
-	write(t, path, store.Config{})
+	write(t, path, config.Config{})
 	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader("fresh\n2\n1\n6\n")), func() {
-		write(t, path, store.Config{Plugins: store.PluginConfig{Enabled: []string{"forge2"}}})
+		write(t, path, config.Config{Plugins: config.PluginConfig{Enabled: []string{"forge2"}}})
 	}}
 	r.a.prompt, r.a.accessible = true, true
 	if code := r.run("init", "--plugin", "forge"); code == 0 || !strings.Contains(r.err.String(), `plugin forge command "pr" collides with plugin forge2`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,10 +147,10 @@ func TestInitProjectFlags(t *testing.T) {
 		args     []string
 		// note is the path note a run from this repository prints.
 		note  string
-		check func(t *testing.T, c *store.Config, repo string)
+		check func(t *testing.T, c *config.Config, repo string)
 	}{
 		{"project flags record a new project", true, "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"}, "",
-			func(t *testing.T, c *store.Config, repo string) {
+			func(t *testing.T, c *config.Config, repo string) {
 				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "fleet" {
 					t.Errorf("project web %+v", got)
 				}
@@ -159,7 +160,7 @@ func TestInitProjectFlags(t *testing.T) {
 			}},
 		{"project flags change a recorded project and keep its path", true, "", []string{"--project", "app", "--layout", "fleet"},
 			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
-			func(t *testing.T, c *store.Config, _ string) {
+			func(t *testing.T, c *config.Config, _ string) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
 				}
@@ -168,13 +169,13 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"project flags in the project's own repository print no path note", true, "web", []string{"--project", "web", "--layout", "fleet"}, "",
-			func(t *testing.T, c *store.Config, repo string) {
+			func(t *testing.T, c *config.Config, repo string) {
 				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
 					t.Errorf("project web %+v", got)
 				}
 			}},
 		{"flags without a project write the defaults", true, "web", []string{"--layout", "fleet"}, "",
-			func(t *testing.T, c *store.Config, _ string) {
+			func(t *testing.T, c *config.Config, _ string) {
 				if c.Defaults.Layout != "fleet" || c.Projects["web"].Layout != "" {
 					t.Errorf("defaults %+v projects %+v", c.Defaults, c.Projects)
 				}
@@ -183,9 +184,9 @@ func TestInitProjectFlags(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := r.cwd(t, c.git)
-			cfg := store.Config{Projects: map[string]store.Project{"app": {Path: "/src/app"}}}
+			cfg := config.Config{Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
 			if c.recorded != "" {
-				cfg.Projects[c.recorded] = store.Project{Path: repo}
+				cfg.Projects[c.recorded] = config.Project{Path: repo}
 			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
@@ -206,7 +207,7 @@ func TestInitProjectFlags(t *testing.T) {
 			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
 				t.Errorf("notes %q, want %q", out.Notes, note)
 			}
-			got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+			got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -241,7 +242,7 @@ func TestInitProjectNeverAsks(t *testing.T) {
 	if code := r.run("init", "--project", "web", "--layout", "fleet"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
 	if err != nil {
 		t.Fatal(err)
 	}

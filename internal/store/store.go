@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,8 +40,47 @@ func LookupEnv(env []string, key string) (string, bool) {
 	return "", false
 }
 
-func (h Home) Path(elem ...string) string {
+func (h Home) join(elem ...string) string {
 	return filepath.Join(append([]string{h.Root}, elem...)...)
+}
+
+func (h Home) Config() string      { return h.join("config.yaml") }
+func (h Home) Verified() string    { return h.join("verified.yaml") }
+func (h Home) TmuxSock() string    { return h.join("tmux.sock") }
+func (h Home) HerdrRecord() string { return h.join("herdr.yaml") }
+func (h Home) RexRecord() string   { return h.join("rex.yaml") }
+func (h Home) SpawnLock() string   { return h.join("spawn.lock") }
+func (h Home) VerifyLock() string  { return h.join("verify.lock") }
+func (h Home) WatchLock() string   { return h.join("watch.lock") }
+func (h Home) WatchPID() string    { return h.join("watch.pid") }
+func (h Home) WatchBeat() string   { return h.join("watch.beat") }
+func (h Home) WatchLog() string    { return h.join("watch.log") }
+func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
+
+// Tasks is tasks/, which holds a dir per task, and elem under it.
+func (h Home) Tasks(elem ...string) string { return h.join(append([]string{"tasks"}, elem...)...) }
+
+// Done is tasks/.done/, which holds the stopped tasks, and elem under it.
+func (h Home) Done(elem ...string) string { return h.Tasks(append([]string{".done"}, elem...)...) }
+
+func (h Home) Trees(elem ...string) string { return h.join(append([]string{"trees"}, elem...)...) }
+
+// Tmp is t/, which holds the seats' TMPDIRs, and elem under it.
+func (h Home) Tmp(elem ...string) string     { return h.join(append([]string{"t"}, elem...)...) }
+func (h Home) Cache(elem ...string) string   { return h.join(append([]string{"cache"}, elem...)...) }
+func (h Home) Verify(elem ...string) string  { return h.join(append([]string{"verify"}, elem...)...) }
+func (h Home) Layouts(elem ...string) string { return h.join(append([]string{"layouts"}, elem...)...) }
+func (h Home) Harnesses(elem ...string) string {
+	return h.join(append([]string{"harnesses"}, elem...)...)
+}
+func (h Home) Plugins(elem ...string) string { return h.join(append([]string{"plugins"}, elem...)...) }
+func (h Home) Prompts(elem ...string) string { return h.join(append([]string{"prompts"}, elem...)...) }
+func (h Home) Secrets(elem ...string) string { return h.join(append([]string{"secrets"}, elem...)...) }
+func (h Home) Edits(elem ...string) string   { return h.join(append([]string{"edits"}, elem...)...) }
+
+// SeatRoots are the home dirs that hold seat-writable paths.
+func (h Home) SeatRoots() []string {
+	return []string{h.Tasks(), h.Trees(), h.Tmp(), h.Cache(), h.Verify()}
 }
 
 // crashPoint lets tests stop WriteFile between fsync and rename.
@@ -210,7 +248,7 @@ func TryLockTasks(h Home, chain []string) (*Lock, error) {
 func lockTasks(h Home, chain []string, how int) (*Lock, error) {
 	l := &Lock{}
 	for _, id := range chain {
-		f, err := os.OpenFile(h.Path("tasks", id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		f, err := os.OpenFile(h.Tasks(id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 		if errors.Is(err, fs.ErrNotExist) {
 			err = &NoTask{ID: id}
 		}
@@ -251,100 +289,14 @@ func Unflock(f *os.File) {
 	f.Close()
 }
 
-type Config struct {
-	Defaults Defaults
-	Labels   map[string]string
-	MaxTasks int `yaml:"max_tasks"`
-	// MaxLoad is the 1-minute load average per CPU over which start and spawn refuse; 0 is unset.
-	MaxLoad  float64 `yaml:"max_load"`
-	Plugins  PluginConfig
-	Projects map[string]Project
-	Prompts  []Prompt
-}
-
-// Prompt appends ~/.munsu/prompts/<File> to the prompt of each role in Roles, in every layout.
-type Prompt struct {
-	File  string
-	Roles []string
-}
-
-type Defaults struct {
-	Host, Worktree, Layout string
-	Roles                  map[string]Role
-}
-
-// Role sets a layout role's harness, model and effort where the layout leaves them out.
-type Role struct {
-	Harness       Names  `yaml:",omitempty"`
-	Model, Effort string `yaml:",omitempty"`
-}
-
-// Names decodes one name or a list of names.
-type Names []string
-
-func (n *Names) UnmarshalYAML(v *yaml.Node) error {
-	if v.Kind == yaml.ScalarNode {
-		*n = Names{v.Value}
-		return nil
-	}
-	return v.Decode((*[]string)(n))
-}
-
-type PluginConfig struct {
-	Enabled, Disabled []string
-	Pins              map[string]Pin
-}
-
-// Pin holds the sha256 of a plugin's manifest and exec, and any quarantine cause.
-// It detects a change to the plugin between enable and run; it is not a sandbox: whoever can
-// write the plugin's dir can also rewrite its pin in config.yaml.
-type Pin struct{ Manifest, Exec, Quarantine string }
-
-type Project struct {
-	Path, Base, Host, Worktree, Layout string
-	CacheEnv                           []string `yaml:"cache_env"`
-	Plugins                            []string
-	DisabledPlugins                    []string                  `yaml:"disabled_plugins"`
-	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys"`
-	Roles                              map[string]Role
-}
-
-// LoadConfig reads config.yaml; a missing or empty file is an empty config.
-func LoadConfig(h Home) (*Config, error) {
-	data, err := os.ReadFile(h.Path("config.yaml"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	return ParseConfig(h, data)
-}
-
-// ErrBadConfig matches a config.yaml that was read but does not decode or holds a bad value.
-var ErrBadConfig = errors.New("config.yaml does not decode or holds a bad value")
-
 // ErrNextStep matches an error whose message already ends in its one next step, so a caller
 // adds none.
 var ErrNextStep = errors.New("the error names its next step")
-
-type badConfig struct {
-	error
-	next bool
-}
-
-func (e badConfig) Is(target error) bool {
-	return target == ErrBadConfig || e.next && target == ErrNextStep
-}
 
 // Place is where a type a YAML file decodes into sits in that file.
 type Place struct {
 	T     reflect.Type
 	Where string
-}
-
-var configPlaces = []Place{
-	{reflect.TypeFor[Config](), "at the top level"}, {reflect.TypeFor[Defaults](), "under defaults"},
-	{reflect.TypeFor[Project](), "in a project"}, {reflect.TypeFor[Role](), "in a role"},
-	{reflect.TypeFor[Prompt](), "in a prompts entry"}, {reflect.TypeFor[PluginConfig](), "under plugins"},
-	{reflect.TypeFor[Pin](), "in a plugin pin"},
 }
 
 // PlaceKeys rewrites each unknown-key error of a decode into places to name the key's place in
@@ -379,36 +331,9 @@ func PlaceKeys(err error, places []Place) error {
 	return out
 }
 
-// ParseConfig decodes data as the content of h's config.yaml.
-func ParseConfig(h Home, data []byte) (*Config, error) {
-	c := &Config{}
-	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
-		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), PlaceKeys(err, configPlaces)), false}
-	}
-	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
-		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad), true}
-	}
-	if c.MaxTasks == 0 {
-		c.MaxTasks = 16
-	}
-	return c, nil
-}
-
-// HasProject refuses a project name that c does not hold; "" names the defaults.
-func (c *Config) HasProject(name string) error {
-	if _, ok := c.Projects[name]; name != "" && !ok {
-		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", name)
-	}
-	return nil
-}
-
-// LockConfig flocks the home dir, which every config.yaml writer holds from its read to its
-// write. It is a leaf lock: nothing else is locked while it is held.
-func LockConfig(h Home) (*Lock, error) {
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(h.Root, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+// LockDir flocks dir, waiting for another holder.
+func LockDir(dir string) (*Lock, error) {
+	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -417,52 +342,6 @@ func LockConfig(h Home) (*Lock, error) {
 		return nil, err
 	}
 	return &Lock{fds: []*os.File{f}}, nil
-}
-
-// ErrUpdateConfig matches an UpdateConfig failure to lock, read, decode or write config.yaml;
-// a change error does not match.
-var ErrUpdateConfig = errors.New("config.yaml not updated")
-
-type updateConfig struct{ error }
-
-func (updateConfig) Is(target error) bool { return target == ErrUpdateConfig }
-
-func (e updateConfig) Unwrap() error { return e.error }
-
-// UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes it
-// through EditYAML when that changes it. A change error writes nothing and is returned as is.
-func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
-	l, err := LockConfig(h)
-	if err != nil {
-		return false, updateConfig{err}
-	}
-	defer l.Unlock()
-	path := h.Path("config.yaml")
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
-	var before, c *Config
-	if err == nil {
-		before, err = ParseConfig(h, data)
-	}
-	if err == nil {
-		c, err = ParseConfig(h, data)
-	}
-	if err != nil {
-		return false, updateConfig{err}
-	}
-	if err := change(c); err != nil {
-		return false, err
-	}
-	out, err := EditYAML(data, before, c)
-	if err == nil && !bytes.Equal(out, data) {
-		changed, err = true, WriteFile(path, out, 0o600)
-	}
-	if err != nil {
-		return false, updateConfig{err}
-	}
-	return changed, nil
 }
 
 // EditYAML writes into data, a YAML document whose value encodes as before, only the values

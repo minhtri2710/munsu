@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -119,14 +120,14 @@ func (m sim) run(e Env, h *simHost, stop <-chan struct{}, sawTasks *atomic.Bool)
 			return
 		case <-time.After(5 * time.Millisecond):
 		}
-		if ents, _ := os.ReadDir(e.Home.Path("tasks")); len(ents) > 0 {
+		if ents, _ := os.ReadDir(e.Home.Tasks()); len(ents) > 0 {
 			sawTasks.Store(true)
 		}
 		var vt Task
-		if store.ReadYAML(e.Home.Path("verify", "task", "task.yaml"), 1<<20, &vt) != nil {
+		if store.ReadYAML(e.Home.Verify("task", "task.yaml"), 1<<20, &vt) != nil {
 			continue
 		}
-		seats, _ := filepath.Glob(e.Home.Path("verify", "task", "seats", "*"))
+		seats, _ := filepath.Glob(e.Home.Verify("task", "seats", "*"))
 		for _, sd := range seats {
 			m.step(h, vt.ID, sd)
 		}
@@ -223,21 +224,21 @@ func TestVerify(t *testing.T) {
 			os.WriteFile(f.e.getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
 			ran := filepath.Join(t.TempDir(), "version-ran")
 			adapter := strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(adapter), 0o600)
 			for name, body := range verifyLayouts {
-				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(body), 0o600)
+				os.WriteFile(f.e.Home.Layouts(name+".yaml"), []byte(body), 0o600)
 			}
-			os.Remove(f.e.Home.Path("verified.yaml"))
+			os.Remove(f.e.Home.Verified())
 			primary := filepath.Join(t.TempDir(), "no-primary")
-			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree}
+			f.e.Config.Projects["p"] = config.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree}
 			if tc.layout == "configured" {
-				f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Roles: map[string]store.Role{"reviewer": {Model: "m3", Effort: "low"}}}
+				f.e.Config.Projects["p"] = config.Project{Path: primary, Layout: tc.layout, Roles: map[string]config.Role{"reviewer": {Model: "m3", Effort: "low"}}}
 			}
 			f.host.screen, f.host.exits = tc.screen, tc.exits != ""
 			if probe := f.e.Sys.probe; tc.exits == "gone" {
 				// The pid is gone once the seat recorded it.
 				f.e.Sys.probe = func(pid int) (proc.Ident, error) {
-					if ids, _ := filepath.Glob(f.e.Home.Path("verify", "task", "seats", "*", "ident")); len(ids) > 0 {
+					if ids, _ := filepath.Glob(f.e.Home.Verify("task", "seats", "*", "ident")); len(ids) > 0 {
 						return proc.Ident{}, proc.ErrNoProcess
 					}
 					return probe(pid)
@@ -318,8 +319,8 @@ func TestVerify(t *testing.T) {
 			if len(v.Rows) != rows {
 				t.Fatalf("verified rows %+v", v.Rows)
 			}
-			left, _ := filepath.Glob(f.e.Home.Path("verify", "*"))
-			tmps, _ := filepath.Glob(f.e.Home.Path("t", "*"))
+			left, _ := filepath.Glob(f.e.Home.Verify("*"))
+			tmps, _ := filepath.Glob(f.e.Home.Tmp("*"))
 			if _, err := os.Lstat(primary); len(left)+len(tmps) != 0 || sawTasks.Load() || !os.IsNotExist(err) {
 				t.Fatalf("left verify dirs %v, seat tmps %v, task in tasks/ %v, primary %v", left, tmps, sawTasks.Load(), err)
 			}
@@ -335,10 +336,10 @@ func TestVerify(t *testing.T) {
 // verifyHost sets f up for a verify of fake on layout duo, its reader on clone so the writer
 // and the reader are two passes, with no verified rows, and returns the host its seats run on.
 func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
-	os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
-	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600)
-	os.Remove(f.e.Home.Path("verified.yaml"))
-	f.e.Config.Projects["p"] = store.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
+	os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600)
+	os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600)
+	os.Remove(f.e.Home.Verified())
+	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
 	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	// A seat's process runs the harness command, as exec-seat records it in ident.
@@ -377,7 +378,7 @@ func TestVerifyFixedCwd(t *testing.T) {
 	for worktree, writer := range map[string]string{"git-worktree": "trees/soldier-1", "direct": "repo"} {
 		t.Run(worktree, func(t *testing.T) {
 			f := newFixture(t)
-			wantCwds := []string{f.e.Home.Path("verify", writer), f.e.Home.Path("verify", "trees", "reviewer-1.r1")}
+			wantCwds := []string{f.e.Home.Verify(writer), f.e.Home.Verify("trees", "reviewer-1.r1")}
 			for range 2 {
 				_, cwds, err := verifyRun(t, f, worktree)
 				want(t, err, "")
@@ -448,7 +449,7 @@ func TestVerifyRefusals(t *testing.T) {
 		return func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.host.state[f.host.spawned[0]] = proc.Dead
-			seats := f.e.Home.Path("verify", "task", "seats")
+			seats := f.e.Home.Verify("task", "seats")
 			id, _ := os.ReadFile(filepath.Join(seats, "soldier-1", "ident"))
 			os.MkdirAll(filepath.Join(seats, name), 0o700)
 			os.WriteFile(filepath.Join(seats, name, "ident"), id, 0o600)
@@ -462,30 +463,30 @@ func TestVerifyRefusals(t *testing.T) {
 		kept bool
 	}{
 		{"verify.lock held", func(t *testing.T, f *fixture, _ string) {
-			lk, _ := os.OpenFile(f.e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			lk, _ := os.OpenFile(f.e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR, 0o600)
 			t.Cleanup(func() { lk.Close() })
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 				t.Fatal(err)
 			}
 		}, "another munsu harness verify holds " + "HOME/verify.lock; wait for it to end, then run munsu harness verify fake --project p", false},
 		{"verify.lock free", func(t *testing.T, f *fixture, _ string) {
-			os.WriteFile(f.e.Home.Path("verify.lock"), nil, 0o600)
+			os.WriteFile(f.e.Home.VerifyLock(), nil, 0o600)
 		}, "", false},
 		{"verify.lock is a symlink", func(t *testing.T, f *fixture, outside string) {
-			os.Symlink(filepath.Join(outside, "lock"), f.e.Home.Path("verify.lock"))
+			os.Symlink(filepath.Join(outside, "lock"), f.e.Home.VerifyLock())
 		}, "HOME/verify.lock is a symlink; remove it, then run munsu harness verify fake --project p", false},
 		{"verify is a symlink", func(t *testing.T, f *fixture, outside string) {
-			os.Symlink(outside, f.e.Home.Path("verify"))
+			os.Symlink(outside, f.e.Home.Verify())
 		}, "HOME/verify is a symlink; remove it, then run munsu harness verify fake --project p", false},
 		{"verify holds stale trees and a planted link", func(t *testing.T, f *fixture, outside string) {
-			os.MkdirAll(f.e.Home.Path("verify", "repo", "stale"), 0o700)
-			os.MkdirAll(f.e.Home.Path("verify", "trees"), 0o700)
-			os.Symlink(outside, f.e.Home.Path("verify", "trees", "soldier-1"))
+			os.MkdirAll(f.e.Home.Verify("repo", "stale"), 0o700)
+			os.MkdirAll(f.e.Home.Verify("trees"), 0o700)
+			os.Symlink(outside, f.e.Home.Verify("trees", "soldier-1"))
 		}, "", false},
 		{"verify holds a dir it cannot empty", func(t *testing.T, f *fixture, _ string) {
-			os.MkdirAll(f.e.Home.Path("verify", "x", "y"), 0o700)
-			os.Chmod(f.e.Home.Path("verify", "x"), 0o500)
-			t.Cleanup(func() { os.Chmod(f.e.Home.Path("verify", "x"), 0o700) })
+			os.MkdirAll(f.e.Home.Verify("x", "y"), 0o700)
+			os.Chmod(f.e.Home.Verify("x"), 0o500)
+			t.Cleanup(func() { os.Chmod(f.e.Home.Verify("x"), 0o700) })
 		}, "permission denied; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat cannot be checked", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
@@ -496,7 +497,7 @@ func TestVerifyRefusals(t *testing.T) {
 		{"a process has its cwd in an earlier verify's tree", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.e.Sys.cwdWait = 300 * time.Millisecond
-			f.sleepIn(f.e.Home.Path("verify", "trees", "soldier-1"))
+			f.sleepIn(f.e.Home.Verify("trees", "soldier-1"))
 		}, "an earlier harness verify in HOME/verify: the seats of VID are stopped and every tree is kept: a process has its cwd in a tree (pid ", false},
 		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
@@ -504,13 +505,13 @@ func TestVerifyRefusals(t *testing.T) {
 		{"an earlier verify's repo links to a real repo", func(t *testing.T, f *fixture, outside string) {
 			crashRun(t, f)
 			s := &Seat{}
-			store.ReadYAML(f.e.Home.Path("verify", "task", "seats", "soldier-1", "seat.yaml"), 1<<20, s)
+			store.ReadYAML(f.e.Home.Verify("task", "seats", "soldier-1", "seat.yaml"), 1<<20, s)
 			git(t, outside, "init", "-q", "-b", "main")
 			f.commit(outside, "o.txt")
 			git(t, outside, "branch", s.Branch)
-			os.RemoveAll(f.e.Home.Path("verify", "trees", "soldier-1"))
-			os.RemoveAll(f.e.Home.Path("verify", "repo"))
-			os.Symlink(outside, f.e.Home.Path("verify", "repo"))
+			os.RemoveAll(f.e.Home.Verify("trees", "soldier-1"))
+			os.RemoveAll(f.e.Home.Verify("repo"))
+			os.Symlink(outside, f.e.Home.Verify("repo"))
 			t.Cleanup(func() {
 				if git(t, outside, "branch", "--list", s.Branch) == "" {
 					t.Errorf("branch %s lost from the linked repo", s.Branch)
@@ -518,20 +519,20 @@ func TestVerifyRefusals(t *testing.T) {
 			})
 		}, "an earlier harness verify in HOME/verify: the verify repo HOME/verify/repo is not provably inside HOME/verify: HOME/verify/repo is a link; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's task.yaml holds a non-verify id", func(t *testing.T, f *fixture, _ string) {
-			os.MkdirAll(f.e.Home.Path("verify", "task"), 0o700)
-			os.WriteFile(f.e.Home.Path("verify", "task", "task.yaml"), []byte("id: realtask\n"), 0o600)
+			os.MkdirAll(f.e.Home.Verify("task"), 0o700)
+			os.WriteFile(f.e.Home.Verify("task", "task.yaml"), []byte("id: realtask\n"), 0o600)
 		}, `an earlier harness verify in HOME/verify: it holds task "realtask", not a verify task; rm -r HOME/verify, then run munsu harness verify fake --project p`, true},
 		{"an earlier verify's task.yaml does not parse", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			p := f.e.Home.Path("verify", "task", "task.yaml")
+			p := f.e.Home.Verify("task", "task.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, append(data, "dropped_field: 1\n"...), 0o600)
 		}, "field dropped_field not found in type task.Task; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		// A dir munsu could not have named still has its live pid ended before the rm -r.
 		{"an earlier verify's task does not load", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-			seats := f.e.Home.Path("verify", "task", "seats")
+			os.Remove(f.e.Home.Verify("task", "layout.yaml"))
+			seats := f.e.Home.Verify("task", "seats")
 			var id proc.Ident
 			store.ReadYAML(filepath.Join(seats, "soldier-1", "ident"), 1<<20, &id)
 			id.PID = 99999999
@@ -540,17 +541,17 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID, 99999999), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat process is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
+			os.Remove(f.e.Home.Verify("task", "layout.yaml"))
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}, "layout.yaml: no such file or directory; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat process cannot be read", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
+			os.Remove(f.e.Home.Verify("task", "layout.yaml"))
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, errors.New("ps failed") }
 		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's repo is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			os.RemoveAll(f.e.Home.Path("verify", "repo"))
+			os.RemoveAll(f.e.Home.Verify("repo"))
 		}, "HOME/verify/repo does not exist; nothing deleted; end its seats if they still run, then rm -r HOME/verify, then run munsu harness verify fake --project p again", true},
 		{"an earlier verify's seat does not end", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
@@ -558,7 +559,7 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "an earlier harness verify in HOME/verify: the stop of VID/soldier-1 failed and every tree is kept: kill-window failed; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's host is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			p := f.e.Home.Path("verify", "task", "task.yaml")
+			p := f.e.Home.Verify("task", "task.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "host: fake", "host: gone", 1)), 0o600)
 		}, "an earlier harness verify in HOME/verify: pane host gone is not installed; install it, then run munsu harness verify fake --project p, or end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
@@ -572,9 +573,9 @@ func TestVerifyRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
 			tc.setup(t, f, outside)
 			old := slices.Clone(f.host.spawned)
-			_, had := os.Lstat(f.e.Home.Path("verify", "task", "task.yaml"))
+			_, had := os.Lstat(f.e.Home.Verify("task", "task.yaml"))
 			var vt Task
-			store.ReadYAML(f.e.Home.Path("verify", "task", "task.yaml"), 1<<20, &vt)
+			store.ReadYAML(f.e.Home.Verify("task", "task.yaml"), 1<<20, &vt)
 			ps, cwds, err := verifyRun(t, f, "git-worktree")
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OLD", strings.Join(old, ""), "PID", fmt.Sprint(f.host.pid), "VID", vt.ID).Replace(tc.err))
 			v, _ := harness.LoadVerified(f.e.Home)
@@ -586,7 +587,7 @@ func TestVerifyRefusals(t *testing.T) {
 					t.Fatalf("earlier seat %s: %v, kept %v", tag, st, tc.kept)
 				}
 			}
-			if _, left := os.Lstat(f.e.Home.Path("verify", "task", "task.yaml")); had == nil && (left == nil) != (tc.err != "") {
+			if _, left := os.Lstat(f.e.Home.Verify("task", "task.yaml")); had == nil && (left == nil) != (tc.err != "") {
 				t.Fatalf("earlier task.yaml left %v after err %v", left == nil, err)
 			}
 			if strings.Contains(fmt.Sprint(err), "rm -r") != tc.kept {
@@ -613,7 +614,7 @@ func TestLoadTaskID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			dir := f.e.Home.Path("verify", "task")
+			dir := f.e.Home.Verify("task")
 			os.MkdirAll(dir, 0o700)
 			os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: verify-00000001\nproject: p\n"), 0o600)
 			os.WriteFile(filepath.Join(dir, "layout.yaml"), []byte(duo), 0o600)
@@ -637,7 +638,7 @@ func TestNeedsLayoutMissing(t *testing.T) {
 			p := f.e.Config.Projects["p"]
 			p.Layout = tc.layout
 			f.e.Config.Projects["p"] = p
-			a, err := harness.Load("fake", f.e.Home.Path("harnesses"))
+			a, err := harness.Load("fake", f.e.Home.Harnesses())
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -670,13 +671,13 @@ func TestNeeds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(tc.layout), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(tc.layout), 0o600)
 			h := "fake"
 			if strings.HasPrefix(tc.name, "a reader") {
 				h = "noiso"
-				os.WriteFile(f.e.Home.Path("harnesses", "noiso.yaml"), []byte(noiso), 0o600)
+				os.WriteFile(f.e.Home.Harnesses("noiso.yaml"), []byte(noiso), 0o600)
 			}
-			a, err := harness.Load(h, f.e.Home.Path("harnesses"))
+			a, err := harness.Load(h, f.e.Home.Harnesses())
 			if err != nil {
 				t.Fatal(err)
 			}

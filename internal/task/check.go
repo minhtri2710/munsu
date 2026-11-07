@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -21,7 +22,7 @@ import (
 // user layouts with their prompt files and harnesses, adapter files, verified.yaml and plugin
 // manifests. It runs no harness, host or plugin.
 func CheckFiles(e Env) (errs, warns []string) {
-	c, err := store.LoadConfig(e.Home)
+	c, err := config.Load(e.Home)
 	return checkFiles(e, c, err, nil)
 }
 
@@ -29,11 +30,11 @@ func CheckFiles(e Env) (errs, warns []string) {
 // when the harness that role would run here has a version_cmd not on PATH, which a
 // start refuses; each names the step that refusal gives. It runs no harness, but reads the
 // process table, so only munsu check and munsu doctor ask it.
-func NoLeadHarness(e Env, c *store.Config) []string {
+func NoLeadHarness(e Env, c *config.Config) []string {
 	var warns []string
-	hdir := e.Home.Path("harnesses")
+	hdir := e.Home.Harnesses()
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		l, err := layout.Load(cmp.Or(c.Projects[p].Layout, c.Defaults.Layout), e.Home.Path("layouts"))
+		l, err := layout.Load(cmp.Or(c.Projects[p].Layout, c.Defaults.Layout), e.Home.Layouts())
 		if err != nil {
 			continue
 		}
@@ -67,19 +68,19 @@ func NoLeadHarness(e Env, c *store.Config) []string {
 // CheckConfig is CheckFiles with data as the content of config.yaml, so a config can be
 // validated before it is written.
 func CheckConfig(e Env, data []byte) (errs, warns []string) {
-	c, err := store.ParseConfig(e.Home, data)
+	c, err := config.Parse(e.Home, data)
 	return checkFiles(e, c, err, nil)
 }
 
 // CheckLayout is CheckFiles with data as the content of the user layout name, so a layout can
 // be validated before it is written.
 func CheckLayout(e Env, name string, data []byte) (errs, warns []string) {
-	c, err := store.LoadConfig(e.Home)
+	c, err := config.Load(e.Home)
 	return checkFiles(e, c, err, map[string][]byte{name: data})
 }
 
 // checkFiles checks the home, reading each user layout in over from there instead of its file.
-func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (errs, warns []string) {
+func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (errs, warns []string) {
 	h := e.Home
 	bad := func(at string, err error) {
 		for _, l := range strings.Split(err.Error(), "\n") {
@@ -95,17 +96,17 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 		}
 	}
 	if cerr != nil {
-		named(h.Path("config.yaml"), cerr)
-		c = &store.Config{}
+		named(h.Config(), cerr)
+		c = &config.Config{}
 	}
 	v, err := harness.LoadVerified(h)
 	if err != nil {
-		named(h.Path("verified.yaml"), err)
+		named(h.Verified(), err)
 		v = &harness.Verified{}
 	}
 	host := plugin.Open(h, c, e.Environ)
 	e.Config, e.Plugins = c, host
-	hdir := h.Path("harnesses")
+	hdir := h.Harnesses()
 	roles, harnesses, loaded, broken := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}, map[string]*layout.Layout{}
 	rs := readLayouts(e, over)
 	names := make([]string, len(rs))
@@ -146,7 +147,7 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 						for _, hn := range r.Harness {
 							if a, err := harness.Load(hn, hdir); err == nil && !a.Takes(key) {
 								// A warning: start refuses it, but a write that would add it must not fail.
-								if w := h.Path("config.yaml") + ": " + from + ": " + r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(warns, w) {
+								if w := h.Config() + ": " + from + ": " + r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(warns, w) {
 									warns = append(warns, w)
 								}
 							}
@@ -189,19 +190,19 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 	}
 	errs = append(errs, PromptErrors(h, c)...)
 	for _, l := range DanglingLayouts(c, names) {
-		bad(h.Path("config.yaml"), errors.New(l+"; "+DanglingLayoutStep))
+		bad(h.Config(), errors.New(l+"; "+DanglingLayoutStep))
 	}
 	for i, p := range c.Prompts {
-		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Path("config.yaml"), i, p.File)
+		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Config(), i, p.File)
 		for _, r := range p.Roles {
 			if !roles[r] {
 				warns = append(warns, fmt.Sprintf("%s: no layout has role %s", at, r))
 			}
 		}
 	}
-	checkRoles := func(key string, rs map[string]store.Role) {
+	checkRoles := func(key string, rs map[string]config.Role) {
 		for _, rn := range slices.Sorted(maps.Keys(rs)) {
-			r, at := rs[rn], fmt.Sprintf("%s: %s.%s", h.Path("config.yaml"), key, rn)
+			r, at := rs[rn], fmt.Sprintf("%s: %s.%s", h.Config(), key, rn)
 			for _, hn := range r.Harness {
 				if _, err := harness.Load(hn, hdir); err != nil {
 					bad(at, err)
@@ -227,15 +228,15 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))
 		}
 	}
-	dirs, _ := os.ReadDir(h.Path("plugins"))
+	dirs, _ := os.ReadDir(h.Plugins())
 	for _, d := range dirs {
 		var m plugin.Manifest
 		if plugin.IsBuiltin(d.Name()) {
-			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Path("plugins", d.Name()), d.Name()))
+			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Plugins(d.Name()), d.Name()))
 		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool {
 			return s.Name == d.Name() && (s.State == "enabled" || s.State == "quarantined")
 		}) {
-			if err := store.ReadYAML(h.Path("plugins", d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
+			if err := store.ReadYAML(h.Plugins(d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
 				bad("plugin "+d.Name(), err)
 			}
 		}
@@ -245,11 +246,11 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 
 // PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file
 // in the home's prompts dir, one line per problem.
-func PromptErrors(h store.Home, c *store.Config) (errs []string) {
+func PromptErrors(h store.Home, c *config.Config) (errs []string) {
 	for i, p := range c.Prompts {
 		if _, err := userPrompt(h, p.File); err != nil {
 			for _, l := range strings.Split(err.Error(), "\n") {
-				errs = append(errs, fmt.Sprintf("%s: prompts[%d] (%s): %s", h.Path("config.yaml"), i, p.File, l))
+				errs = append(errs, fmt.Sprintf("%s: prompts[%d] (%s): %s", h.Config(), i, p.File, l))
 			}
 		}
 	}
@@ -261,7 +262,7 @@ const DanglingLayoutStep = "pick one from munsu layout list and set it with " + 
 
 // DanglingLayouts are the defaults.layout and projects.<p>.layout values of c that name no
 // layout in names, one line each.
-func DanglingLayouts(c *store.Config, names []string) []string {
+func DanglingLayouts(c *config.Config, names []string) []string {
 	keys := map[string]string{"defaults.layout": c.Defaults.Layout}
 	for p, pc := range c.Projects {
 		keys["projects."+p+".layout"] = pc.Layout
@@ -294,7 +295,7 @@ func (r layoutRead) ok() bool { return r.l != nil && r.bad == nil && len(r.perrs
 
 // readLayouts reads every layout check reads, those of over too.
 func readLayouts(e Env, over map[string][]byte) []layoutRead {
-	ldir := e.Home.Path("layouts")
+	ldir := e.Home.Layouts()
 	names := layout.Layouts.List(ldir)
 	for n := range over {
 		if !slices.Contains(names, n) {
@@ -448,7 +449,7 @@ func LayoutVerifies(e Env, name string) []string {
 	var steps []string
 	listed := map[string][]harness.Key{}
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
-		l, err := layout.Load(name, e.Home.Path("layouts"))
+		l, err := layout.Load(name, e.Home.Layouts())
 		if err != nil {
 			return nil
 		}
@@ -460,7 +461,7 @@ func LayoutVerifies(e Env, name string) []string {
 		}
 		slices.Sort(hs)
 		for _, h := range slices.Compact(hs) {
-			a, err := harness.Load(h, e.Home.Path("harnesses"))
+			a, err := harness.Load(h, e.Home.Harnesses())
 			if err != nil {
 				continue
 			}
@@ -475,7 +476,7 @@ func LayoutVerifies(e Env, name string) []string {
 }
 
 // configProjects are the projects of c, or the defaults alone when it has none.
-func configProjects(c *store.Config) []string {
+func configProjects(c *config.Config) []string {
 	if len(c.Projects) == 0 {
 		return []string{""}
 	}
@@ -485,7 +486,7 @@ func configProjects(c *store.Config) []string {
 // roleProblems are the errors in the prompt file and the harness names of each role of l, and
 // the harnesses to look at further.
 func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
-	ldir, hdir := e.Home.Path("layouts"), e.Home.Path("harnesses")
+	ldir, hdir := e.Home.Layouts(), e.Home.Harnesses()
 	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
 		if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
 			errs = append(errs, fmt.Errorf("role %s prompt: %w", rn, err))

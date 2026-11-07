@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
@@ -28,7 +29,7 @@ limits: {max_seats: 2, max_depth: 1}
 
 // writePost writes the post layout with a children: line ("" for none).
 func (f *fixture) writePost(children string) {
-	os.WriteFile(f.e.Home.Path("layouts", "post.yaml"), []byte(post+children), 0o600)
+	os.WriteFile(f.e.Home.Layouts("post.yaml"), []byte(post+children), 0o600)
 }
 
 // boss starts the root standing task boss on post.
@@ -230,7 +231,7 @@ func TestStopChildren(t *testing.T) {
 			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
 				f.t.Fatal(err)
 			}
-			f.e.Config.Projects["q"] = store.Project{Path: repo2}
+			f.e.Config.Projects["q"] = config.Project{Path: repo2}
 			x, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "x3", Brief: "child work", Layout: "duo", Project: "q"})
 			if err != nil {
 				f.t.Fatal(err)
@@ -250,7 +251,7 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: git cannot read kid/soldier-1's tree HOME/trees/kid/soldier-1 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop kid --discard, or fix git in that tree; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"the parent's teardown refuses after its child stopped", func(f *fixture) (string, StopOpts) {
-			cache := f.e.Home.Path("cache", "boss", "captain-1")
+			cache := f.e.Home.Cache("boss", "captain-1")
 			os.RemoveAll(cache)
 			os.MkdirAll(filepath.Dir(cache), 0o700)
 			if err := os.Symlink(f.primary, cache); err != nil {
@@ -297,7 +298,7 @@ func TestStopChildren(t *testing.T) {
 				}
 			}
 			// The parent's own stop tells no parent seat that its child stopped.
-			if ns, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", "*", "seats", "*", "inbox", "stopped_*")); len(ns) != 0 {
+			if ns, _ := filepath.Glob(f.e.Home.Done("*", "seats", "*", "inbox", "stopped_*")); len(ns) != 0 {
 				f.t.Errorf("stopped notices %v", ns)
 			}
 		}},
@@ -386,7 +387,7 @@ func TestStopChildren(t *testing.T) {
 		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")
-			w.Tmp = f.e.Home.Path("t") + "/.."
+			w.Tmp = f.e.Home.Tmp() + "/.."
 			store.WriteYAML(k.SeatDir("soldier-1").SeatYAML(), w)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: seat kid/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/kid/seats/soldier-1/seat.yaml, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
@@ -474,13 +475,13 @@ func must[T any](v T, _ error) T { return v }
 func TestStopRaces(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
+	os.MkdirAll(f.e.Home.Tasks("gone"), 0o700)
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
 	want(t, err, "parent task gone is gone")
-	if _, err := os.Lstat(f.e.Home.Path("tasks", "kid")); err == nil {
+	if _, err := os.Lstat(f.e.Home.Tasks("kid")); err == nil {
 		t.Fatal("a child of a gone parent was written")
 	}
-	os.Remove(f.e.Home.Path("tasks", "gone"))
+	os.Remove(f.e.Home.Tasks("gone"))
 
 	f.boss("children: {layouts: [duo]}\n")
 	once(&f.e.Sys.beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
@@ -561,16 +562,16 @@ func TestStopPlanMoved(t *testing.T) {
 	t.Run("a create in flight holds the id", func(t *testing.T) {
 		t.Parallel()
 		h, _ := moved(t, func(h *fixture) {
-			os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
-			if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
+			os.MkdirAll(h.e.Home.Done(), 0o700)
+			if err := os.Rename(h.e.Home.Tasks("x"), h.e.Home.Done("x.1700000000")); err != nil {
 				t.Fatal(err)
 			}
-			os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
+			os.Mkdir(h.e.Home.Tasks("x"), 0o700)
 		})
 		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {
 			t.Fatalf("the stale stop over a create in flight: %+v, %v", r, err)
 		}
-		if ents, err := os.ReadDir(h.e.Home.Path("tasks", "x")); err != nil || len(ents) != 0 {
+		if ents, err := os.ReadDir(h.e.Home.Tasks("x")); err != nil || len(ents) != 0 {
 			t.Fatalf("the create in flight's dir %v: %v", ents, err)
 		}
 	})
@@ -582,7 +583,7 @@ func TestStopPlanMoved(t *testing.T) {
 // for its parent's flock.
 func TestManageLock(t *testing.T) {
 	t.Parallel()
-	kidYAML := func(f *fixture) string { return f.e.Home.Path("tasks", "kid", "task.yaml") }
+	kidYAML := func(f *fixture) string { return f.e.Home.Tasks("kid", "task.yaml") }
 	for _, tc := range []struct {
 		name string
 		// between runs after lockFor's first walk, before its flocks.
@@ -861,10 +862,10 @@ func TestResumeFleet(t *testing.T) {
 func TestCouncilChild(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+	os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
-	for _, d := range []string{filepath.Join(c.dir, "round"), filepath.Join(c.dir, "seats"), f.e.Home.Path("trees", "c1")} {
+	for _, d := range []string{filepath.Join(c.dir, "round"), filepath.Join(c.dir, "seats"), f.e.Home.Trees("c1")} {
 		os.RemoveAll(d)
 	}
 	for tag := range f.host.state {
@@ -899,10 +900,10 @@ func TestChildLeadHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			fake2 := strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(fake2), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(fake2), 0o600)
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
-			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600)
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600)
 			f.e.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()

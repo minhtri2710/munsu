@@ -733,7 +733,7 @@ func TestVerifiedRecord(t *testing.T) {
 	if ok, _ := got.Pass("pi", "1.3.0", Key{"clone", ""}); !ok {
 		t.Fatal("recorded pass not found")
 	}
-	os.WriteFile(h.Path("verified.yaml"), []byte("rows: []\nextra: 1\n"), 0o600)
+	os.WriteFile(h.Verified(), []byte("rows: []\nextra: 1\n"), 0o600)
 	if _, err := LoadVerified(h); err == nil || !strings.Contains(err.Error(), "field extra not found") {
 		t.Fatalf("unknown key: %v", err)
 	}

@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -154,7 +154,7 @@ func TestPluginCommand(t *testing.T) {
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
 				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "inbox", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), []byte("from: lead\n\nhi\n"))
 			case "no plugin enabled":
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			}
 			if c.broken {
 				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(brokenConfig))

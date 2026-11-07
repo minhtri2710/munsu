@@ -77,7 +77,7 @@ func TestReviewSupersedes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "tri.yaml"), []byte(tri), 0o600)
+			os.WriteFile(f.e.Home.Layouts("tri.yaml"), []byte(tri), 0o600)
 			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
 			if err != nil {
 				t.Fatal(err)

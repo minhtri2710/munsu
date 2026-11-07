@@ -28,7 +28,7 @@ func doneName(name string) (id string, sec int64, ok bool) {
 // and links, and returns the task id of each record it removed, with its stop time where two
 // share one; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
-	dir := e.Home.Path("tasks", ".done")
+	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -45,7 +45,7 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 			continue
 		}
 		if !dry {
-			if err := store.RemoveAll(e.Home.Path("tasks"), p); err != nil {
+			if err := store.RemoveAll(e.Home.Tasks(), p); err != nil {
 				return records(gone), fmt.Errorf("%w; check %s, then run munsu gc again", err, dir)
 			}
 		}

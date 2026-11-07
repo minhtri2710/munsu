@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 )
@@ -82,7 +82,7 @@ func TestBrokenConfig(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				l.Roles["helper"] = layout.Role{Harness: store.Names{"claude"}, Count: 1, Access: "write", ReportsTo: "soldier", Prompt: "soldier.md"}
+				l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: "write", ReportsTo: "soldier", Prompt: "soldier.md"}
 				write(t, filepath.Join(d, "layout.yaml"), l)
 			}
 			if c.broken {

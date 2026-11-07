@@ -26,9 +26,9 @@ func TestHerdrLive(t *testing.T) {
 	r := hostRig(t, "herdr")
 	t.Setenv("PATH", r.path("bin")+":"+os.Getenv("PATH"))
 	t.Setenv("HERDR_SOCKET_PATH", r.path("h", ".config", "herdr", "herdr.sock"))
-	host, err := pane.New("herdr", r.path("h", ".munsu"))
+	host, err := pane.New("herdr", munsuOf(r.home))
 	if err == nil {
-		err = os.MkdirAll(r.path("h", ".munsu"), 0o700)
+		err = os.MkdirAll(munsuOf(r.home).Root, 0o700)
 	}
 	if err != nil {
 		t.Fatal(err)

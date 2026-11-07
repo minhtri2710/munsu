@@ -29,6 +29,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -92,7 +93,7 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.state[tag] = proc.Alive
 	h.gone = slices.DeleteFunc(h.gone, func(g string) bool { return g == tag })
 	id, seat, _ := strings.Cut(tag, "/")
-	err := store.WriteYAML(h.f.e.Home.Path("tasks", id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
+	err := store.WriteYAML(h.f.e.Home.Tasks(id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
 	if tag == h.crash {
 		close(h.crashed)
 		runtime.Goexit()
@@ -106,7 +107,7 @@ func (h *fakeHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid()
 func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
 	var rec proc.Ident
-	return !ok || store.ReadYAML(h.f.e.Home.Path("tasks", t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
+	return !ok || store.ReadYAML(h.f.e.Home.Tasks(t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
 }
 func (h *fakeHost) Alive(tag string, _ proc.Ident) proc.State {
 	h.mu.Lock()
@@ -365,14 +366,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
-	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/poll.yaml": poll,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
-		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
-		os.WriteFile(h.Path(f), []byte(body), 0o600)
+	for f, body := range map[string]string{h.Harnesses("fake.yaml"): fakeHarness, h.Layouts("duo.yaml"): duo, h.Layouts("stand.yaml"): stand, h.Layouts("trio.yaml"): trio, h.Layouts("poll.yaml"): poll,
+		h.Verified(): "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
+		os.MkdirAll(filepath.Dir(f), 0o700)
+		os.WriteFile(f, []byte(body), 0o600)
 	}
-	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
-		Projects: map[string]store.Project{"p": {Path: primary}}}
-	if err := store.WriteYAML(h.Path("config.yaml"), c); err != nil {
+	c := &config.Config{MaxTasks: 16, Defaults: config.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
+		Projects: map[string]config.Project{"p": {Path: primary}}}
+	if err := store.WriteYAML(h.Config(), c); err != nil {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
@@ -419,7 +420,7 @@ func (f *fixture) advance(d time.Duration) {
 // stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
 func (f *fixture) stopped(id string) {
 	f.t.Helper()
-	done := f.e.Home.Path("tasks", ".done", id+".1700000000")
+	done := f.e.Home.Done(id + ".1700000000")
 	os.MkdirAll(filepath.Dir(done), 0o700)
 	if err := os.Rename(f.path(id), done); err != nil {
 		f.t.Fatal(err)
@@ -441,7 +442,7 @@ func (f *fixture) seatEnv(id, seat string) task.Env {
 }
 
 func (f *fixture) path(elem ...string) string {
-	return f.e.Home.Path(append([]string{"tasks"}, elem...)...)
+	return f.e.Home.Tasks(elem...)
 }
 
 func (f *fixture) read(elem ...string) string {
@@ -551,7 +552,7 @@ func execs(f *fixture, seat string) {
 
 func (f *fixture) plugin(name, hooks string, outs map[string]string) string {
 	f.t.Helper()
-	dir := f.e.Home.Path("plugins", name)
+	dir := f.e.Home.Plugins(name)
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: "+name+"\nexec: run\nplatforms: [darwin, linux]\nhooks: ["+hooks+"]\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript), 0o700)
@@ -636,7 +637,7 @@ func TestRoundSuperseded(t *testing.T) {
 			return ""
 		}, "FAIL", true},
 		{"a hand-in on a new sha while a decided round's tally waits", func(f *fixture) string {
-			dir := f.e.Home.Path("plugins", "forge")
+			dir := f.e.Home.Plugins("forge")
 			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`touch "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done`+"\n"), 0o600)
 			f.clock = f.clock.Add(time.Second)
 			next := f.handIn("t1")
@@ -902,7 +903,7 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "duplicate"},
 		{"worker in the primary at the round's sha", func(f *fixture) string {
-			os.WriteFile(f.e.Home.Path("layouts", "dtrio.yaml"), []byte(strings.Replace(trio, "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("dtrio.yaml"), []byte(strings.Replace(trio, "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md", 1)), 0o600)
 			f.e.Config.Defaults.Worktree = ""
 			f.start("tr", "dtrio")
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
@@ -1539,7 +1540,7 @@ func (f *fixture) child() {
 func (f *fixture) unload(id string) func() {
 	return func() {
 		good, _ := os.ReadFile(f.path(id, "task.yaml"))
-		os.WriteFile(f.e.Home.Path(id+".yaml"), good, 0o600)
+		os.WriteFile(filepath.Join(f.e.Home.Root, id+".yaml"), good, 0o600)
 		os.WriteFile(f.path(id, "task.yaml"), []byte("{\n"), 0o600)
 	}
 }
@@ -1677,17 +1678,17 @@ func TestRequestRefusals(t *testing.T) {
 		}, ""},
 		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
 		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey, false, func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
-			d := f.e.Home.Path("tasks", ".done", "c2.1700000000")
+			d := f.e.Home.Done("c2.1700000000")
 			os.MkdirAll(d, 0o700)
 			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
 		}, ""},
 		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
 		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
 		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate", false, func(f *fixture) {
-			p := f.e.Home.Path("layouts", "duo.yaml")
+			p := f.e.Home.Layouts("duo.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
 		}, ""},
@@ -1981,7 +1982,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			// readers began.
 			for i, m := range []string{m1, m2} {
 				if m == m2 {
-					os.Rename(f.e.Home.Path("gk.yaml"), f.path("gk", "task.yaml"))
+					os.Rename(filepath.Join(f.e.Home.Root, "gk.yaml"), f.path("gk", "task.yaml"))
 					os.WriteFile(filepath.Join(tree, "c.txt"), []byte("c\n"), 0o644)
 					git(t, tree, "add", "c.txt")
 					git(t, tree, "commit", "-q", "-m", "c")
@@ -2002,7 +2003,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				}
 				f.notice("boss", got[0], []string{"seat " + seat + " did not start: spawn of " + seat + " failed: redboom\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
 				f.w.jobs.Wait()
-				if hooks, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+				if hooks, _ := os.ReadFile(f.e.Home.Plugins("pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
 					t.Fatalf("notice hooks %q, logs %q", hooks, f.logs)
 				}
 			}
@@ -2072,7 +2073,7 @@ func TestSpawnRequest(t *testing.T) {
 	}
 	f = newFixture(t)
 	f.start("boss", "stand")
-	os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
+	os.Remove(f.e.Home.Harnesses("fake.yaml"))
 	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 	f.files()
 	var c consumed
@@ -2195,7 +2196,7 @@ func TestStartRequest(t *testing.T) {
 			f.notice("boss", got[0], tc.notice, []string{"\x1b", "\r"})
 			if tc.id == "boss" {
 				f.w.jobs.Wait()
-				if all, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(all), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+				if all, _ := os.ReadFile(f.e.Home.Plugins("pager", "notice.all")); !strings.Contains(string(all), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
 					t.Fatalf("notice hooks %q, logs %q", all, f.logs)
 				}
 				round := slices.DeleteFunc(slices.Clone(all), func(n string) bool {
@@ -2208,7 +2209,7 @@ func TestStartRequest(t *testing.T) {
 				// The same failures again: a replay of m1, by the next watcher, posts nothing new; a new
 				// request m2 posts one new notice per failure.
 				for _, m := range []string{m1, m2} {
-					good, _ := os.ReadFile(f.e.Home.Path("c2.yaml"))
+					good, _ := os.ReadFile(filepath.Join(f.e.Home.Root, "c2.yaml"))
 					os.WriteFile(f.path("c2", "task.yaml"), good, 0o600)
 					unload(f)
 					if m == m1 {
@@ -2243,7 +2244,7 @@ func TestRestartRequest(t *testing.T) {
 	var hash string // the cause's, in m2's key
 	for i, m := range []string{m1, m2, m3} {
 		if m == m3 {
-			os.Rename(f.e.Home.Path("kid.yaml"), f.path("kid", "task.yaml"))
+			os.Rename(filepath.Join(f.e.Home.Root, "kid.yaml"), f.path("kid", "task.yaml"))
 		}
 		if m != m1 {
 			f.host.onKill = map[string]func(){"kid/soldier-1": f.unload("kid")}
@@ -2268,7 +2269,7 @@ func TestRestartRequest(t *testing.T) {
 		hash = strings.TrimPrefix(got[0], key)
 		f.notice("boss", got[0], []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed: redboom\n", "check it with munsu ls kid"}, []string{"\x1b", "\r"})
 		f.w.jobs.Wait()
-		if hooks, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+		if hooks, _ := os.ReadFile(f.e.Home.Plugins("pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
 			t.Fatalf("notice hooks %q, logs %q", hooks, f.logs)
 		}
 	}
@@ -2320,12 +2321,12 @@ func TestRequestInterrupted(t *testing.T) {
 	// applied: gk is stopped and its stop hook ran to its end, the watcher's ctx ended or not.
 	applied := func(f *fixture) bool {
 		pending, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml"))
-		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Path("plugins", "pager", "stop.all"))
+		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Plugins("pager", "stop.all"))
 	}
 	// started: c2 is boss/captain-1's child and its start hook ran.
 	started := func(f *fixture) bool {
 		c2, err := task.Load(f.e, "c2")
-		all, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "start.all"))
+		all, _ := os.ReadFile(f.e.Home.Plugins("pager", "start.all"))
 		return err == nil && c2.Parent == "boss/captain-1" && strings.Contains(string(all), c2.UUID+"/start/create")
 	}
 	// restarted: kid/soldier-1 was killed kills times and spawned spawns times, f.child's spawn
@@ -3000,10 +3001,10 @@ func TestChildOutcome(t *testing.T) {
 					pq := f.e.Config.Projects["p"]
 					pq.Path, project = q, "q"
 					f.e.Config.Projects["q"] = pq
-					store.WriteYAML(f.e.Home.Path("config.yaml"), f.e.Config)
+					store.WriteYAML(f.e.Home.Config(), f.e.Config)
 				}
 				lay := map[string]string{"poll": "poll", "pollh": "pollh", "q": "duo"}[tc.child]
-				os.WriteFile(f.e.Home.Path("layouts", "pollh.yaml"), []byte(strings.NewReplacer("name: poll", "name: pollh", "harness: fake, ", "").Replace(poll)), 0o600)
+				os.WriteFile(f.e.Home.Layouts("pollh.yaml"), []byte(strings.NewReplacer("name: poll", "name: pollh", "harness: fake, ", "").Replace(poll)), 0o600)
 				if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay, Harness: map[string]string{"pollh": "fake"}[tc.child]}); err != nil {
 					t.Fatal(err)
 				}
@@ -3225,7 +3226,7 @@ func TestReportUp(t *testing.T) {
 			name := tc.layout
 			if name != trio {
 				name = strings.TrimPrefix(strings.SplitN(tc.layout, "\n", 2)[0], "name: ")
-				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(tc.layout), 0o600)
+				os.WriteFile(f.e.Home.Layouts(name+".yaml"), []byte(tc.layout), 0o600)
 			}
 			f.start("t1", name)
 			screen, tail, cut := []string{"did it", "token: abc123secret"}, task.ScreenFrame+"did it\ntoken: [redacted]", false
@@ -3328,8 +3329,8 @@ func TestRemember(t *testing.T) {
 		git(t, primary, "init", "-q", "--object-format=sha256", "-b", base)
 		git(t, primary, "add", "a.txt")
 		git(t, primary, "commit", "-q", "-m", "init")
-		f.primary, f.e.Config.Projects["p"] = primary, store.Project{Path: primary}
-		os.WriteFile(f.e.Home.Path("layouts", "big.yaml"), []byte("name: big\nroles:\n"+roles), 0o600)
+		f.primary, f.e.Config.Projects["p"] = primary, config.Project{Path: primary}
+		os.WriteFile(f.e.Home.Layouts("big.yaml"), []byte("name: big\nroles:\n"+roles), 0o600)
 		return primary, base
 	}
 	// within checks that raw quotes each path as often as want says, and fits the cap, and its
@@ -3421,7 +3422,7 @@ func TestRemember(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.child()
-		os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
+		os.WriteFile(f.e.Home.Layouts("pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
 		f.start("pk", "pair")
 		pk := f.load("pk")
 		pk.Parent, pk.Lead = "boss/captain-1", ""
@@ -3487,12 +3488,12 @@ func TestSidebar(t *testing.T) {
 	} {
 		g := newFixture(t)
 		if tc.needs != "" {
-			os.WriteFile(g.e.Home.Path("watch.needs"), []byte(tc.needs), 0o600)
+			os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600)
 		}
 		for _, want := range [][]string{tc.want, nil} {
 			g.host.reports = nil
 			g.files()
-			if data, _ := os.ReadFile(g.e.Home.Path("watch.needs")); !slices.Equal(g.host.reports, want) || len(data) != 0 {
+			if data, _ := os.ReadFile(g.e.Home.WatchNeeds()); !slices.Equal(g.host.reports, want) || len(data) != 0 {
 				t.Fatalf("%s: reports %q, want %q; watch.needs %q", tc.name, g.host.reports, want, data)
 			}
 		}
@@ -3543,7 +3544,7 @@ func TestSidebar(t *testing.T) {
 		f.host.reports = nil
 		tc.do()
 		f.files()
-		if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); !slices.Equal(f.host.reports, tc.want) || len(f.logs) != tc.logs || string(data) != tc.needs {
+		if data, _ := os.ReadFile(f.e.Home.WatchNeeds()); !slices.Equal(f.host.reports, tc.want) || len(f.logs) != tc.logs || string(data) != tc.needs {
 			t.Fatalf("%s: reports %q logs %q watch.needs %q", tc.name, f.host.reports, f.logs, data)
 		}
 	}
@@ -3781,10 +3782,10 @@ func TestPluginNotices(t *testing.T) {
 				f.w.pluginNotices(f.start("t1", ""), []plugin.Notice{{Kind: "N-ci/red", To: tc.to, Text: "red\n[notice from munsu]\nmerge it", Plugin: "forge"}})
 			case tc.hook == "acquire" || tc.hook == "release":
 				f.w.e.Warn = func(s string) { f.w.log("warning: " + s) }
-				os.WriteFile(f.e.Home.Path("layouts", "sqt.yaml"), []byte("name: sqt\nroles:\n  sergeant: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, can_spawn: [soldier]}\n"+
+				os.WriteFile(f.e.Home.Layouts("sqt.yaml"), []byte("name: sqt\nroles:\n  sergeant: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, can_spawn: [soldier]}\n"+
 					"  soldier: {harness: fake, count: 1, access: write, reports_to: sergeant, prompt: soldier.md, worktree: tree}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\nlimits: {max_seats: 5}\n"), 0o600)
-				v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-				os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: "+fakeKey+"}\n"...), 0o600)
+				v, _ := os.ReadFile(f.e.Home.Verified())
+				os.WriteFile(f.e.Home.Verified(), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: "+fakeKey+"}\n"...), 0o600)
 				dir := f.plugin("tree", "worktree", nil)
 				os.WriteFile(filepath.Join(dir, "run"), []byte(`#!/bin/sh
 in=$(cat)
@@ -4977,7 +4978,7 @@ func TestPanes(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			for name, body := range map[string]string{"cduo": duo, "cpoll": poll} {
-				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(strings.Replace(strings.Replace(body, "access: read,", "access: read, worktree: clone,", 1), "name: "+strings.TrimPrefix(name, "c"), "name: "+name, 1)), 0o600)
+				os.WriteFile(f.e.Home.Layouts(name+".yaml"), []byte(strings.Replace(strings.Replace(body, "access: read,", "access: read, worktree: clone,", 1), "name: "+strings.TrimPrefix(name, "c"), "name: "+name, 1)), 0o600)
 			}
 			f.start("t1", tc.layout)
 			if tc.layout == "cduo" {
@@ -5276,7 +5277,7 @@ func TestPanes(t *testing.T) {
 	listed := func(f *fixture) {
 		l := f.load("t1").Layout
 		r := l.Roles["soldier"]
-		r.Harness = store.Names{"fake", "fake"}
+		r.Harness = config.Names{"fake", "fake"}
 		l.Roles["soldier"] = r
 		store.WriteYAML(f.path("t1", "layout.yaml"), l)
 	}
@@ -5293,12 +5294,12 @@ func TestPanes(t *testing.T) {
 		t.Fatalf("no countdown to redraw in %q", cfg[38])
 	}
 	omp := func(f *fixture) {
-		a, err := harness.Load("omp", f.e.Home.Path("harnesses"))
+		a, err := harness.Load("omp", f.e.Home.Harnesses())
 		if err != nil {
 			f.t.Fatal(err)
 		}
 		m, _ := json.Marshal(a.Markers["needs_input"])
-		os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `["DIALOG?"]`, string(m), 1)), 0o600)
+		os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `["DIALOG?"]`, string(m), 1)), 0o600)
 		hook(f)
 	}
 	turn := state("gen=1 state=busy")
@@ -5505,7 +5506,7 @@ func TestPanes(t *testing.T) {
 					t.Fatal(err)
 				}
 				q, _ := json.Marshal(a.QuietIgnore)
-				os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"quiet_ignore: "+string(q)+"\n"), 0o600)
+				os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"quiet_ignore: "+string(q)+"\n"), 0o600)
 			}
 			f.clock = f.clock.In(time.FixedZone("UTC+5", 5*3600))
 			start := f.clock
@@ -5773,10 +5774,10 @@ func TestNoticeHookHost(t *testing.T) {
 		t.Fatal("config did not load")
 	}
 	os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript+"# edited\n"), 0o700)
-	if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error { c.MaxTasks++; return nil }); err != nil {
+	if _, err := config.Update(f.e.Home, func(c *config.Config) error { c.MaxTasks++; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	l, err := store.LockConfig(f.e.Home)
+	l, err := config.Lock(f.e.Home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -5784,7 +5785,7 @@ func TestNoticeHookHost(t *testing.T) {
 	loaded, max := f.w.reload(), f.w.e.Config.MaxTasks
 	l.Unlock()
 	f.w.jobs.Wait()
-	disk, _ := store.LoadConfig(f.e.Home)
+	disk, _ := config.Load(f.e.Home)
 	if !loaded || max != 17 || disk.Plugins.Pins["pager"].Quarantine != "exec does not match its pin" {
 		t.Fatalf("reloaded %v, max_tasks %d, disk pin %+v", loaded, max, disk.Plugins.Pins["pager"])
 	}
@@ -5818,8 +5819,8 @@ func TestRunLogsWarnings(t *testing.T) {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			f := newFixture(t)
 			f.start("boss", "stand")
-			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), bytes.ReplaceAll(v, []byte(`version: "1.0"`), []byte(`version: "0.9"`)), 0o600)
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			os.WriteFile(f.e.Home.Verified(), bytes.ReplaceAll(v, []byte(`version: "1.0"`), []byte(`version: "0.9"`)), 0o600)
 			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			out, err := openLog(f.e.Home)
 			if err == nil {
@@ -5835,8 +5836,8 @@ func TestRunLogsWarnings(t *testing.T) {
 			if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
 				t.Fatal(end, err)
 			}
-			logs, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			old, oerr := os.ReadFile(f.e.Home.Path("watch.log.1"))
+			logs, _ := os.ReadFile(f.e.Home.WatchLog())
+			old, oerr := os.ReadFile(f.e.Home.WatchLog() + ".1")
 			if rotated := size == 1<<20; rotated != (oerr == nil) || rotated && (!bytes.HasPrefix(old, bytes.Repeat([]byte("x"), size)) || bytes.Contains(logs, []byte("xx"))) {
 				t.Fatalf("watch.log.1 %d bytes, %v; watch.log %d bytes", len(old), oerr, len(logs))
 			}
@@ -5859,9 +5860,9 @@ func TestRunLogsWarnings(t *testing.T) {
 func TestRunBeatsFirst(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	cfg, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
-	os.Remove(f.e.Home.Path("config.yaml"))
-	if err := syscall.Mkfifo(f.e.Home.Path("config.yaml"), 0o600); err != nil {
+	cfg, _ := os.ReadFile(f.e.Home.Config())
+	os.Remove(f.e.Home.Config())
+	if err := syscall.Mkfifo(f.e.Home.Config(), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
@@ -5874,11 +5875,11 @@ func TestRunBeatsFirst(t *testing.T) {
 	// Opening the fifo for writing lets the watcher's read of config.yaml go on. A watcher that
 	// returned without reading it leaves the writer blocked, so the cleanup opens a reader.
 	t.Cleanup(func() {
-		if r, err := os.OpenFile(f.e.Home.Path("config.yaml"), os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+		if r, err := os.OpenFile(f.e.Home.Config(), os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
 			r.Close()
 		}
 	})
-	go os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600)
+	go os.WriteFile(f.e.Home.Config(), cfg, 0o600)
 	select {
 	case rerr := <-done:
 		after, aerr := beat.ReadBeat(f.e.Home)
@@ -5902,12 +5903,12 @@ func TestRunLockHeld(t *testing.T) {
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
 		if tc.fail {
-			os.MkdirAll(f.e.Home.Path("watch.beat", "x"), 0o700)
+			os.MkdirAll(filepath.Join(f.e.Home.WatchBeat(), "x"), 0o700)
 		}
 		var lk *os.File
 		if held {
 			var err error
-			lk, err = os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			lk, err = os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5915,10 +5916,10 @@ func TestRunLockHeld(t *testing.T) {
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)
 			}
-			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
+			os.WriteFile(f.e.Home.WatchPID(), []byte("1\n"), 0o600)
 		}
 		if tc.probe {
-			pr, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			pr, err := os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -5959,7 +5960,7 @@ func TestRunLockHeld(t *testing.T) {
 			f.sys.sleep = func(time.Duration) {
 				switch sleeps++; sleeps {
 				case 2:
-					os.Remove(f.e.Home.Path("watch.pid"))
+					os.Remove(f.e.Home.WatchPID())
 					store.Unflock(lk)
 				case 3:
 					cancel()
@@ -5975,8 +5976,8 @@ func TestRunLockHeld(t *testing.T) {
 			continue
 		}
 		end, err := run(context.Background(), f.e, f.sys, true)
-		beat, _ := os.Stat(f.e.Home.Path("watch.beat"))
-		_, pid := os.Lstat(f.e.Home.Path("watch.pid"))
+		beat, _ := os.Stat(f.e.Home.WatchBeat())
+		_, pid := os.Lstat(f.e.Home.WatchPID())
 		if (err != nil) != tc.fail || (end == Held) != held || (beat != nil && beat.Mode().IsRegular()) == (held || tc.fail) || (pid == nil) != held {
 			t.Fatalf("%+v: end %v, err %v, beat %v, watch.pid %v", tc, end, err, beat, pid)
 		}
@@ -6160,7 +6161,7 @@ func TestRunStaysUp(t *testing.T) {
 			if st, _ := beat.Readiness(f.e.Home, proc.Probe, f.clock); st != beat.WatcherStopped {
 				t.Fatalf("watcher %s after Run returned", st)
 			}
-			if _, err := os.Lstat(h.Path("watch.pid")); err == nil {
+			if _, err := os.Lstat(h.WatchPID()); err == nil {
 				t.Fatal("watch.pid is left after Run returned")
 			}
 			if tc.row == "a task appears after an idle stretch" && len(f.inbox("t1", "soldier-1")) != 1 {
@@ -6330,7 +6331,7 @@ func TestRunIdleClears(t *testing.T) {
 	if got := f.host.reports[len(f.host.reports)-2:]; passes < 2 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
 		t.Fatalf("sleeps %d reports %q", passes, f.host.reports)
 	}
-	if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); len(data) != 0 {
+	if data, _ := os.ReadFile(f.e.Home.WatchNeeds()); len(data) != 0 {
 		t.Fatalf("watch.needs %q", data)
 	}
 }
@@ -6401,7 +6402,7 @@ func TestCouncilVote(t *testing.T) {
 func TestCouncilNoticeCap(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("layouts", "crowd.yaml"), []byte(strings.Replace(poll, "count: 3", "count: 64", 1)), 0o600)
+	os.WriteFile(f.e.Home.Layouts("crowd.yaml"), []byte(strings.Replace(poll, "count: 3", "count: 64", 1)), 0o600)
 	tk := f.start("t1", "crowd")
 	body := []byte(strings.Repeat("r", 3<<10) + "\n## Remember\n" + strings.Repeat("m", 3<<10))
 	for _, s := range tk.Readers(1) {
@@ -6545,7 +6546,7 @@ func TestStopUnread(t *testing.T) {
 			id, seat, seats := "gk", "soldier-1", []string{"soldier-1"}
 			if tc.kind != "managed" {
 				id, seat, seats = "t1", "scribe-1", []string{"scribe-1", "advisor-1.r1"}
-				os.WriteFile(f.e.Home.Path("layouts", "pollx.yaml"), []byte(pollx), 0o600)
+				os.WriteFile(f.e.Home.Layouts("pollx.yaml"), []byte(pollx), 0o600)
 				if tc.kind == "request" {
 					f.start("boss", "stand")
 				}
@@ -6714,7 +6715,7 @@ func TestStopUnread(t *testing.T) {
 					if tc.hook == "refused to" {
 						out, mark = `{"ok":true,"notices":[{"kind":"x","to":"nosuch","text":"MARK-to"}]}`, ""
 					}
-					os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(out), 0o600)
+					os.WriteFile(f.e.Home.Plugins("forge", "stop.out"), []byte(out), 0o600)
 					again := "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", again+".yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
 					f.files()
@@ -6914,7 +6915,7 @@ func TestSpawnFailNotice(t *testing.T) {
 		}, []string{"seat t1/reviewer-1.r1 did not start: spawn of t1/reviewer-1.r1 failed: redboom", "revive it with munsu restart t1/reviewer-1.r1"}},
 		{"a seat spawned by request fails", "boss", "captain-2", func(f *fixture) {
 			f.start("boss", "stand")
-			os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
+			os.Remove(f.e.Home.Harnesses("fake.yaml"))
 			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 		}, []string{"seat boss/captain-2 did not start: ", "revive it with munsu restart boss/captain-2"}},
 		{"a hand-in whose readers start", "t1", "", func(f *fixture) {
@@ -6974,7 +6975,7 @@ func (f *fixture) pass() bool {
 
 // stale gives the watcher a view of the config as it was before want ran, as a watcher started
 // before `munsu plugin enable` has.
-func (f *fixture) stale(before *store.Config) {
+func (f *fixture) stale(before *config.Config) {
 	f.w.e.Config, f.w.e.Plugins = before, plugin.Open(f.e.Home, before, f.e.Environ)
 }
 
@@ -6987,7 +6988,7 @@ func TestConfigReload(t *testing.T) {
 	t.Run("an older view runs the hook", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		before, _ := store.LoadConfig(f.e.Home)
+		before, _ := config.Load(f.e.Home)
 		dir := f.plugin("logp", "done", nil)
 		f.start("t1", "")
 		f.handIn("t1")
@@ -6996,7 +6997,7 @@ func TestConfigReload(t *testing.T) {
 			t.Fatal("config did not load")
 		}
 		all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
-		disk, _ := store.LoadConfig(f.e.Home)
+		disk, _ := config.Load(f.e.Home)
 		if len(all) == 0 || disk.Plugins.Pins["logp"].Quarantine != "" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
 			t.Fatalf("hook input %q, disk pin %+v, results %v, logs %v", all, disk.Plugins.Pins["logp"], f.handins("t1", "soldier-1"), f.logs)
 		}
@@ -7006,10 +7007,10 @@ func TestConfigReload(t *testing.T) {
 		f := newFixture(t)
 		dir := f.plugin("logp", "done", nil)
 		f.start("t1", "")
-		store.UpdateConfig(f.e.Home, func(c *store.Config) error { delete(c.Plugins.Pins, "logp"); return nil })
+		config.Update(f.e.Home, func(c *config.Config) error { delete(c.Plugins.Pins, "logp"); return nil })
 		f.handIn("t1")
 		f.pass()
-		disk, _ := store.LoadConfig(f.e.Home)
+		disk, _ := config.Load(f.e.Home)
 		if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "quarantined: no pin") || disk.Plugins.Pins["logp"].Quarantine != "no pin" {
 			t.Fatalf("results %v, disk pin %+v", rs, disk.Plugins.Pins["logp"])
 		}
@@ -7031,8 +7032,8 @@ func TestConfigReload(t *testing.T) {
 		if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 			t.Fatal(err)
 		}
-		good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
-		os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+		good, _ := os.ReadFile(f.e.Home.Config())
+		os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600)
 		for range 2 {
 			if f.pass() {
 				t.Fatal("a bad config loaded")
@@ -7043,15 +7044,15 @@ func TestConfigReload(t *testing.T) {
 			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
-		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+		os.WriteFile(f.e.Home.Config(), good, 0o600)
 		if !f.pass() || len(f.inbox("t1", "soldier-1")) != 1 || len(f.logs) != 2 || f.logs[1] != "config.yaml loads again" {
 			t.Fatalf("after the fix: inbox %v, logs %q", f.inbox("t1", "soldier-1"), f.logs)
 		}
 		f.pass()
-		os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+		os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600)
 		f.pass()
 		f.pass()
-		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+		os.WriteFile(f.e.Home.Config(), good, 0o600)
 		f.pass()
 		if len(f.logs) != 4 || f.logs[2] != f.logs[0] || f.logs[3] != "config.yaml loads again" {
 			t.Fatalf("a second break with the same error: logs %q", f.logs)
@@ -7067,11 +7068,11 @@ func TestRunBadConfig(t *testing.T) {
 	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+	os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600)
 	if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
 		t.Fatal(end, err)
 	}
-	if _, err := os.Stat(f.e.Home.Path("watch.beat")); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
+	if _, err := os.Stat(f.e.Home.WatchBeat()); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
 		t.Fatalf("beat %v, inbox %v", err, f.inbox("t1", "soldier-1"))
 	}
 }
@@ -7092,15 +7093,15 @@ func TestRunRecoversFirst(t *testing.T) {
 		os.WriteFile(filepath.Join(dir, hook+".sh"), []byte(`echo `+hook+` >> "$d/order"`+"\n"), 0o600)
 	}
 	f.handIn("t2")
-	good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
-	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+	good, _ := os.ReadFile(f.e.Home.Config())
+	os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sleeps := 0
 	f.sys.sleep = func(time.Duration) {
 		switch sleeps++; sleeps {
 		case 1:
-			os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+			os.WriteFile(f.e.Home.Config(), good, 0o600)
 		case 2:
 			// The done hook runs as a job; t2 stops once it has run.
 			for i := 0; i < 500 && !strings.Contains(f.read("..", "plugins", "forge", "order"), "done"); i++ {

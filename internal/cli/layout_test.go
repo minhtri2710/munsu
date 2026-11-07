@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -360,7 +361,7 @@ func TestLayoutLead(t *testing.T) {
 	t.Setenv("COLORTERM", "truecolor")
 	t.Setenv("TERM", "xterm-256color")
 	r := newRig(t, true)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	for _, args := range [][]string{{"layout", "show", "solo"}, {"layout", "list"}} {
 		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), ui.Dim("lead")) {
 			t.Errorf("%v: exit %d, no dim lead:\n%q", args, code, r.out.String())
@@ -379,16 +380,16 @@ func TestConfigEditRoles(t *testing.T) {
 	// 4 = high after default, low and medium. Then 5 = clear role reviewer, listed after it.
 	for _, c := range []struct {
 		in   string
-		want map[string]store.Role
+		want map[string]config.Role
 	}{
-		{"2\n1\n6\n4\n4\n1\n0\n\n4\n", map[string]store.Role{"reviewer": {Harness: store.Names{"claude", "pi"}, Effort: "high"}}},
+		{"2\n1\n6\n4\n4\n1\n0\n\n4\n", map[string]config.Role{"reviewer": {Harness: config.Names{"claude", "pi"}, Effort: "high"}}},
 		{"2\n1\n6\n5\n", nil},
 	} {
 		r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
 		if code := r.run("config", "edit"); code != 0 {
 			t.Fatalf("exit %d: %s", code, r.err.String())
 		}
-		got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+		got, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
 		if err != nil || len(got.Defaults.Roles)+len(c.want) > 0 && !reflect.DeepEqual(got.Defaults.Roles, c.want) {
 			t.Errorf("roles %+v %v, want %+v", got.Defaults.Roles, err, c.want)
 		}

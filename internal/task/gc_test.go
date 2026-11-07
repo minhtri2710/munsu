@@ -15,7 +15,7 @@ import (
 // stoppedDir writes tasks/.done/<name> holding task.yaml for id, plus files.
 func (f *fixture) stoppedDir(name, id string, files ...string) string {
 	f.t.Helper()
-	dir := f.e.Home.Path("tasks", ".done", name)
+	dir := f.e.Home.Done(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
@@ -69,20 +69,20 @@ func TestGC(t *testing.T) {
 			outside := t.TempDir()
 			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
 			store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"})
-			os.Symlink(outside, f.e.Home.Path("tasks", ".done", "link.1700000000"))
+			os.Symlink(outside, f.e.Home.Done("link.1700000000"))
 			old := time.Unix(1700000000, 0)
-			os.Chtimes(f.e.Home.Path("tasks", ".done", "acc1"), old, old)
+			os.Chtimes(f.e.Home.Done("acc1"), old, old)
 			if tc.linked {
 				moved := filepath.Join(t.TempDir(), "done")
-				os.Rename(f.e.Home.Path("tasks", ".done"), moved)
-				os.Symlink(moved, f.e.Home.Path("tasks", ".done"))
+				os.Rename(f.e.Home.Done(), moved)
+				os.Symlink(moved, f.e.Home.Done())
 			}
 			gone, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
 			if !slices.Equal(gone, tc.ids) {
 				t.Fatalf("removed %v, want %v", gone, tc.ids)
 			}
-			ents, _ := os.ReadDir(f.e.Home.Path("tasks", ".done"))
+			ents, _ := os.ReadDir(f.e.Home.Done())
 			var left []string
 			for _, d := range ents {
 				left = append(left, d.Name())

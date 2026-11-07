@@ -173,7 +173,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		return false
 	}
 	_, err = w.e.Host(t.Host)
-	a, aerr := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
+	a, aerr := harness.Load(st.Harness, w.e.Home.Harnesses())
 	if err = cmp.Or(err, aerr); err != nil {
 		w.once(t.ID, "poll "+t.ID+"/"+s, err.Error())
 		return false
@@ -824,7 +824,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		}
 		hold = busy
 	}
-	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
+	a, err := harness.Load(st.Harness, w.e.Home.Harnesses())
 	var rd pane.Screen
 	var rerr error
 	w.off(func() { rd, rerr = host.Read(b.addr(), id, 0) })
@@ -953,7 +953,7 @@ func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]stri
 	if err != nil || l.Held != "" || slices.ContainsFunc(g, func(t *task.Task) bool { return !w.same(t) }) {
 		return nil, pane.Lead{}, nil, false
 	}
-	a, err := harness.Load(l.Agent, w.e.Home.Path("harnesses"))
+	a, err := harness.Load(l.Agent, w.e.Home.Harnesses())
 	return lr, l, mail, err == nil && a.Empty(l.Lines)
 }
 

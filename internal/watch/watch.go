@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -237,7 +238,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return Held, err
 	}
-	lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return Held, err
 	}
@@ -256,21 +257,21 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		}
 		if !waited {
 			waited = true
-			b, _ := store.ReadNoFollow(h.Path("watch.pid"), 64)
-			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", cmp.Or(strings.TrimSpace(string(b)), "unknown"), h.Path("watch.lock"))
+			b, _ := store.ReadNoFollow(h.WatchPID(), 64)
+			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", cmp.Or(strings.TrimSpace(string(b)), "unknown"), h.WatchLock())
 		}
 	}
 	id, err := s.probe(os.Getpid())
 	if err != nil {
 		return Ran, err
 	}
-	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
+	if err := store.WriteFile(h.WatchPID(), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
 	w := newWatcher(ctx, e, s)
 	w.e.Warn = func(s string) { w.log("warning: " + s) }
 	defer func() {
-		if err := os.Remove(h.Path("watch.pid")); err != nil {
+		if err := os.Remove(h.WatchPID()); err != nil {
 			w.log(err.Error())
 		}
 	}()
@@ -286,7 +287,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	if err != nil {
 		return Ran, err
 	}
-	if err := store.WriteYAML(h.Path("watch.beat"), b); err != nil {
+	if err := store.WriteYAML(h.WatchBeat(), b); err != nil {
 		return Ran, err
 	}
 	w.log(fmt.Sprintf("watcher pid %d started (%s)%s", id.PID, exe, map[bool]string{true: " for service " + b.Service}[b.Service != ""]))
@@ -314,7 +315,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			if ready {
 				b.Ready = b.Time
 			}
-			if err := store.WriteYAML(h.Path("watch.beat"), b); err != nil {
+			if err := store.WriteYAML(h.WatchBeat(), b); err != nil {
 				return Ran, err
 			}
 		}
@@ -360,14 +361,14 @@ func (w *watcher) reload() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	h := w.e.Home
-	data, err := os.ReadFile(h.Path("config.yaml"))
+	data, err := os.ReadFile(h.Config())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return w.unloaded(err)
 	}
 	if w.viewed && bytes.Equal(data, w.view) {
 		return w.loaded()
 	}
-	c, err := store.ParseConfig(h, data)
+	c, err := config.Parse(h, data)
 	if err != nil {
 		return w.unloaded(err)
 	}
@@ -394,7 +395,7 @@ func (w *watcher) unloaded(err error) bool {
 }
 
 func openLog(h store.Home) (*os.File, error) {
-	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	return os.OpenFile(h.WatchLog(), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
 // LogTo points l, and a crash, at watch.log, where the watcher a service runs logs.
@@ -412,7 +413,7 @@ func LogTo(h store.Home, l *log.Logger) error {
 // when the watcher logs to it through l, as a service's watcher does; then l logs, and a crash
 // writes, to a new watch.log.
 func rotate(h store.Home, l *log.Logger) {
-	p := h.Path("watch.log")
+	p := h.WatchLog()
 	out, ok := l.Writer().(*os.File)
 	fi, err := os.Lstat(p)
 	if !ok || err != nil || fi.Size() < logCap {
@@ -454,7 +455,7 @@ func (w *watcher) once(id, key, msg string) {
 // tasks loads every live task; one that fails to load is logged once and skipped, and a
 // stray is skipped silently. Then the memory of a task no longer in tasks/ is dropped.
 func (w *watcher) tasks() []*task.Task {
-	ents, _ := os.ReadDir(w.e.Home.Path("tasks"))
+	ents, _ := os.ReadDir(w.e.Home.Tasks())
 	var ts []*task.Task
 	live := map[string]bool{}
 	for _, d := range ents {

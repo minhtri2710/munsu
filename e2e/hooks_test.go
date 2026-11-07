@@ -77,7 +77,7 @@ func TestHookOrder(t *testing.T) {
 func TestHookErrors(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
-		marker := func(name string) { r.write("h/.munsu/plugins/fake/"+name, "") }
+		marker := func(name string) { r.write(r.path("h/.munsu/plugins/fake/"+name), "") }
 		clear := func() {
 			for _, m := range []string{"fail.start", "fail.tick", "fail.doctor"} {
 				os.Remove(r.path("h", ".munsu", "plugins", "fake", m))

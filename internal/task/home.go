@@ -39,7 +39,7 @@ func Spawning(h store.Home, name string) bool {
 // Strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor
 // held by a start.
 func Strays(h store.Home) ([]string, error) {
-	ents, err := os.ReadDir(h.Path("tasks"))
+	ents, err := os.ReadDir(h.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

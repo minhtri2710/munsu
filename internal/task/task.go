@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -29,7 +30,7 @@ var protocol string
 
 type Env struct {
 	Home    store.Home
-	Config  *store.Config
+	Config  *config.Config
 	Plugins *plugin.Host
 	Host    func(name string) (pane.Host, error)
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
@@ -89,19 +90,13 @@ func (e Env) warn(s string) {
 	}
 }
 
-// Roots are the home dirs that hold seat-writable paths.
-func (e Env) Roots() []string {
-	h := e.Home
-	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache"), h.Path("verify")}
-}
-
 var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
 
 // taskDir is tasks/<id>, or verify/task for a harness verify task, whose id form no task id
 // can take, so stop, ls and the watcher never see it.
 func (e Env) taskDir(id string) (string, error) {
 	if verifyRE.MatchString(id) {
-		return e.Home.Path("verify", "task"), nil
+		return e.Home.Verify("task"), nil
 	}
 	return TaskDir(e.Home, id), checkID(id)
 }
@@ -111,7 +106,7 @@ func (t *Task) treesDir(e Env) string {
 	if verifyRE.MatchString(t.ID) {
 		return filepath.Join(filepath.Dir(t.dir), "trees")
 	}
-	return e.Home.Path("trees", t.ID)
+	return e.Home.Trees(t.ID)
 }
 
 // primary is the repo munsu runs git in for t: the configured primary, or for a harness
@@ -144,8 +139,18 @@ func configHost(err error) error {
 	return err
 }
 
+// Git runs git in dir with e's env, its PATH filtered of relative entries and of entries under
+// the seat-writable roots, and the strip variables (cache_env names) removed.
 func (e Env) Git(dir string, strip []string) worktree.Git {
-	return worktree.Git{Dir: dir, Env: e.Environ, Strip: strip, Roots: e.Roots()}
+	path, _ := store.LookupEnv(e.Environ, "PATH")
+	var env []string
+	for _, kv := range e.Environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "PATH" && !slices.Contains(strip, name) {
+			env = append(env, kv)
+		}
+	}
+	return worktree.Git{Dir: dir, Env: append(env, "PATH="+store.FilteredPATH(path, e.Home.SeatRoots()))}
 }
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.

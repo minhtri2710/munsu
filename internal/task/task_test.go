@@ -17,11 +17,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // fakeHost records calls. Spawn runs the real ExecSeat, whose exec is stubbed, so each
@@ -65,7 +67,7 @@ type fakeHost struct {
 }
 
 func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
-	lf, err := os.Open(f.e.Home.Path("spawn.lock"))
+	lf, err := os.Open(f.e.Home.SpawnLock())
 	if err == nil {
 		defer lf.Close()
 		err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
@@ -311,14 +313,14 @@ func newFixture(t *testing.T) *fixture {
 	}
 
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
-	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
-		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
-		os.WriteFile(h.Path(f), []byte(body), 0o600)
+	for f, body := range map[string]string{h.Harnesses("fake.yaml"): fakeHarness, h.Layouts("duo.yaml"): duo, h.Layouts("stand.yaml"): stand,
+		h.Verified(): "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
+		os.MkdirAll(filepath.Dir(f), 0o700)
+		os.WriteFile(f, []byte(body), 0o600)
 	}
-	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
-		Projects: map[string]store.Project{"p": {Path: primary}}}
-	if err := store.WriteYAML(h.Path("config.yaml"), c); err != nil {
+	c := &config.Config{MaxTasks: 16, Defaults: config.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
+		Projects: map[string]config.Project{"p": {Path: primary}}}
+	if err := store.WriteYAML(h.Config(), c); err != nil {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
@@ -330,7 +332,7 @@ func newFixture(t *testing.T) *fixture {
 		case "tmux", "herdr":
 			return nil, pane.NotInstalled(name)
 		}
-		return pane.New(name, h.Root)
+		return pane.New(name, h)
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }, Sys: OS()}
 	boot := time.Now()
 	sys := f.e.Sys
@@ -364,7 +366,7 @@ func once(hook *func(), fn func()) {
 
 // leadless drops the harness from duo's roles, so they run the lead's.
 func (f *fixture) leadless() {
-	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.ReplaceAll(duo, "harness: fake, ", "")), 0o600)
+	os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.ReplaceAll(duo, "harness: fake, ", "")), 0o600)
 }
 
 func (f *fixture) start(id string) (*Task, error) {
@@ -393,7 +395,7 @@ cat "$d/$2.out" 2>/dev/null || echo '{"ok":true}'
 // fakePlugin installs and enables a plugin with the manifest lines given.
 func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) string {
 	f.t.Helper()
-	dir := f.e.Home.Path("plugins", name)
+	dir := f.e.Home.Plugins(name)
 	os.MkdirAll(dir, 0o700)
 	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: "+name+"\nexec: run\nplatforms: [darwin, linux]\n"+manifest+"\n"), 0o600)
 	os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript), 0o700)
@@ -475,7 +477,7 @@ func TestStartRefusals(t *testing.T) {
 	// edited writes fake.yaml as fakeHarness with old replaced by new, after its live pass.
 	edited := func(old, new string) func(f *fixture) {
 		return func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, old, new, 1)), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, old, new, 1)), 0o600)
 		}
 	}
 	// keyed writes fake.yaml as fakeHarness with a key template and the soldier's key as val,
@@ -483,17 +485,17 @@ func TestStartRefusals(t *testing.T) {
 	keyed := func(key, val, passed string) func(f *fixture) {
 		return func(f *fixture) {
 			adapter := fakeHarness + key + ": [--" + key + ", \"{" + key + "}\"]\n"
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, "+key+": "+val, 1)), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(adapter), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, "+key+": "+val, 1)), 0o600)
 			model, effort := passed, ""
 			if key == "effort" {
 				model, effort = "", passed
 			}
-			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+			v, _ := os.ReadFile(f.e.Home.Verified())
 			for _, k := range []string{argsKey(adapter, "", ""), argsKey(adapter, model, effort)} {
 				v = append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+k+"}\n"...)
 			}
-			os.WriteFile(f.e.Home.Path("verified.yaml"), v, 0o600)
+			os.WriteFile(f.e.Home.Verified(), v, 0o600)
 		}
 	}
 	const noPass = "role reviewer: fake has no live pass for git-worktree with spawn fingerprint…munsu harness verify fake"
@@ -506,10 +508,10 @@ func TestStartRefusals(t *testing.T) {
 	}{
 		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists in project p (task ids are global); resume it with munsu start t1, or pick another id"},
 		{"other task exists", func(f *fixture) { f.mustStart("t2") }, "t1", ""},
-		{"stray dir at the id", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700) }, "t1", "tasks/t1 is not a task, so task t1 cannot start there; munsu doctor names the step"},
+		{"stray dir at the id", func(f *fixture) { os.MkdirAll(f.e.Home.Tasks("t1"), 0o700) }, "t1", "tasks/t1 is not a task, so task t1 cannot start there; munsu doctor names the step"},
 		{"stray file beside the id", func(f *fixture) {
-			os.MkdirAll(f.e.Home.Path("tasks"), 0o700)
-			os.WriteFile(f.e.Home.Path("tasks", "notes.txt"), nil, 0o600)
+			os.MkdirAll(f.e.Home.Tasks(), 0o700)
+			os.WriteFile(f.e.Home.Tasks("notes.txt"), nil, 0o600)
 		}, "t1", ""},
 		{"max_tasks bounds a seat's child starts, not a lead's", func(f *fixture) { f.mustStart("t2"); f.e.Config.MaxTasks = 1 }, "t1", ""},
 		{"branch exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x-1") }, "t1", "branch munsu/t1-x-1 exists"},
@@ -517,12 +519,12 @@ func TestStartRefusals(t *testing.T) {
 		{"branch of task t1-b does not block t1", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-soldier-1") }, "t1", ""},
 		{"branch of task t1 with role b does not block t1-b", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-1") }, "t1-b", ""},
 		{"pending apply", func(f *fixture) {
-			os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700)
-			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
+			os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700)
+			os.WriteFile(f.e.Home.Done("t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
-		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
+		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700) }, "t1", ""},
 		{"stopped with an apply that ends before the start looks again", func(f *fixture) {
-			rec := f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml")
+			rec := f.e.Home.Done("t1.1700000000", "pending-apply.yaml")
 			os.MkdirAll(filepath.Dir(rec), 0o700)
 			os.WriteFile(rec, nil, 0o600)
 			lf, _ := lockFile(rec)
@@ -548,26 +550,26 @@ func TestStartRefusals(t *testing.T) {
 		{"recorded project whose path is gone", func(f *fixture) { os.Rename(f.primary, f.primary+".gone") }, "t1",
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 		{"role prompt missing", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
 		}, "t1", "role reviewer prompt"},
 		{"role prompt from the layouts dir", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "mine.md"), []byte("mine"), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: mine.md", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("mine.md"), []byte("mine"), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: mine.md", 1)), 0o600)
 		}, "t1", ""},
 		{"harness below min_version", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"9.0\"\n"), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"min_version: \"9.0\"\n"), 0o600)
 		}, "t1", "role reviewer: fake 1.0 is below min_version 9.0; upgrade fake"},
 		{"harness at min_version", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
 		}, "t1", ""},
-		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey + "; run munsu harness verify fake --layout duo --project p"},
+		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Verified(), nil, 0o600) }, "t1", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey + "; run munsu harness verify fake --layout duo --project p"},
 		{"role args with no live pass", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
 		}, "t1", "role reviewer: fake has no live pass for git-worktree with spawn fingerprint " + argsKey(fakeHarness, "", "", "--x") + "; run munsu harness verify fake --layout duo --project p"},
 		{"role args with a live pass", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
-			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(fakeHarness, "", "", "--x")+"}\n"...), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			os.WriteFile(f.e.Home.Verified(), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(fakeHarness, "", "", "--x")+"}\n"...), 0o600)
 		}, "t1", ""},
 		{"harness command changed since its live pass", edited("command: [fakeagent]", "command: [otherbin]"), "t1", noPass},
 		{"harness version_cmd changed since its live pass", edited(`version_cmd: [echo, "1.0"]`, `version_cmd: [echo, "fake 1.0"]`), "t1", noPass},
@@ -594,24 +596,24 @@ func TestStartRefusals(t *testing.T) {
 		{"--harness names no adapter", func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
 		{"--harness names an adapter", func(f *fixture) { f.harness = "fake" }, "t1", ""},
 		{"config roles harness names no adapter", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
-			f.e.Config.Defaults.Roles = map[string]store.Role{"reviewer": {Harness: store.Names{"nope"}}}
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
+			f.e.Config.Defaults.Roles = map[string]config.Role{"reviewer": {Harness: config.Names{"nope"}}}
 		}, "t1", `role reviewer: unknown harness "nope"; list adapters with munsu harness list`},
 		{"config roles harness names an adapter", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
-			f.e.Config.Defaults.Roles = map[string]store.Role{"reviewer": {Harness: store.Names{"fake"}}}
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
+			f.e.Config.Defaults.Roles = map[string]config.Role{"reviewer": {Harness: config.Names{"fake"}}}
 		}, "t1", ""},
 		{"pick with no live pass", func(f *fixture) {
 			f.leadless()
 			f.pick = func(c []string) (string, error) { return c[0], nil }
-			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
 		}, "t1", "no installed adapter has a live pass; run munsu harness verify <name>"},
 		{"pick among live passes", func(f *fixture) {
 			f.leadless()
 			f.pick = func(c []string) (string, error) { return c[0], nil }
 		}, "t1", ""},
 		{"role model on a harness with no model key", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
 		}, "t1", "role soldier: harness fake has no model key"},
 		{"role model on a harness with a model key and its live pass", keyed("model", "m1", "m1"), "t1", ""},
 		{"role model with a live pass for another model", keyed("model", "m2", "m1"), "t1", noSoldierPass},
@@ -660,19 +662,19 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a direct task", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
 			"task t2 already has a direct writer in the primary"},
 		{"direct beside a git-worktree task", func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
-		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Path("tasks", "t2"), 0o700) }, "t1", ""},
+		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Tasks("t2"), 0o700) }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
-			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
+			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"--layout names no layout", func(f *fixture) { f.layout = "nosuch" }, "t1", `--layout: no layout "nosuch" in `},
 		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
 			`projects.p.layout in config.yaml: no layout "nosuch" in `},
 		{"defaults layout names no layout", func(f *fixture) { f.e.Config.Defaults.Layout = "nosuch" }, "t1", `defaults.layout in config.yaml: no layout "nosuch" in `},
 		{"user layout with an unknown key", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(duo+"colour: red\n"), 0o600)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(duo+"colour: red\n"), 0o600)
 		}, "t1", ".munsu/layouts/duo.yaml: yaml: line 5:…munsu check"},
 		{"adapter with an unknown key", func(f *fixture) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"colour: red\n"), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"colour: red\n"), 0o600)
 		}, "t1", ".munsu/harnesses/fake.yaml: yaml: line 9:…munsu check"},
 		{"project layout a user layout over a defaults layout that names none", func(f *fixture) {
 			f.e.Config.Defaults.Layout = "nosuch"
@@ -681,9 +683,9 @@ func TestStartRefusals(t *testing.T) {
 			f.e.Config.Projects["p"] = p
 		}, "t1", ""},
 		{"prompts file present", func(f *fixture) {
-			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
-			os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
-			os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("rules"), 0o600)
+			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
+			os.MkdirAll(f.e.Home.Prompts(), 0o700)
+			os.WriteFile(f.e.Home.Prompts("rules.md"), []byte("rules"), 0o600)
 		}, "t1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -708,8 +710,8 @@ func TestStartRefusals(t *testing.T) {
 						return
 					}
 					// A refusal or a dry run writes nothing: no task dir, tree or branch.
-					_, terr := os.Lstat(f.e.Home.Path("tasks", tc.id))
-					_, rerr := os.Lstat(f.e.Home.Path("trees", tc.id))
+					_, terr := os.Lstat(f.e.Home.Tasks(tc.id))
+					_, rerr := os.Lstat(f.e.Home.Trees(tc.id))
 					out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/"+tc.id+"-soldier-1").Output()
 					if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
 						t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
@@ -800,9 +802,9 @@ func TestSeatServerFence(t *testing.T) {
 			f.setenv("REX_HOME", c.rex)
 			f.setenv("REX_RUNTIME_DIR", c.rexDir)
 			adapter := strings.Replace(fakeHarness, "env: {", "env_pass: [HERDR_SOCKET_PATH, REX_SERVER, REX_HOME, REX_RUNTIME_DIR]\nenv: {HERDR_SOCKET_PATH: /adapter/herdr.sock, REX_SERVER: unix:///adapter/rex.sock, REX_HOME: unix:///adapter/rex.sock, REX_RUNTIME_DIR: /adapter/rex, ", 1)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
-			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(adapter, "", "")+"}\n"...), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(adapter), 0o600)
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			os.WriteFile(f.e.Home.Verified(), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(adapter, "", "")+"}\n"...), 0o600)
 			tk := f.mustStart("t1")
 			s, _ := tk.seat("soldier-1")
 			for k, want := range map[string]string{"HERDR_SOCKET_PATH": filepath.Join(s.Tmp, "herdr.sock"), "REX_SERVER": "unix:///dev/null/rex.sock", "REX_HOME": "unix:///dev/null/rex.sock",
@@ -842,7 +844,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	f := newFixture(t)
 	f.fakePlugin("data", "hooks: [start]", nil)
 	// A relative entry and a seat-writable entry holding a planted harness binary.
-	planted := f.e.Home.Path("trees", "planted")
+	planted := f.e.Home.Trees("planted")
 	os.MkdirAll(planted, 0o700)
 	os.WriteFile(filepath.Join(planted, "fakeagent"), []byte("#!/bin/sh\n"), 0o700)
 	f.setenv("PATH", ".:"+planted+":"+f.e.getenv("PATH"))
@@ -899,7 +901,7 @@ func TestExecSeatRefusals(t *testing.T) {
 			bin := filepath.Join(filepath.Dir(f.primary), "off", "fakeagent")
 			os.MkdirAll(filepath.Dir(bin), 0o700)
 			os.Rename(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent"), bin)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, "[fakeagent]", "["+bin+"]", 1)), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, "[fakeagent]", "["+bin+"]", 1)), 0o600)
 		}, ""},
 		{"harness command not installed", func(f *fixture) { os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")) },
 			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1"},
@@ -990,7 +992,7 @@ func TestReviewRounds(t *testing.T) {
 		t.Fatalf("screen not saved: %q", last)
 	}
 	for _, r := range []string{"reviewer-1.r1", "reviewer-2.r1"} {
-		if _, err := os.Stat(f.e.Home.Path("trees", "t1", r)); !os.IsNotExist(err) || strings.Contains(git(t, f.primary, "worktree", "list"), r) {
+		if _, err := os.Stat(f.e.Home.Trees("t1", r)); !os.IsNotExist(err) || strings.Contains(git(t, f.primary, "worktree", "list"), r) {
 			t.Fatalf("round 1 tree %s kept: %v", r, err)
 		}
 		if rd, err := tk.seat(r); err != nil || rd.Tree.Path != "" {
@@ -1028,7 +1030,7 @@ func TestReviewRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
+			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(tc.layout), 0o600)
 			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				t.Fatal(err)
@@ -1118,7 +1120,7 @@ func TestResume(t *testing.T) {
 // file unless file is empty.
 func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 	return func(f *fixture, tk *Task) {
-		p := f.e.Home.Path("harnesses", harness+".yaml")
+		p := f.e.Home.Harnesses(harness + ".yaml")
 		y, _ := os.ReadFile(p)
 		os.WriteFile(p, append(y, "session_dir: \"{cfg}/sessions\"\n"...), 0o600)
 		dir := filepath.Join(tk.SeatDir("soldier-1").Cfg(), "sessions")
@@ -1196,7 +1198,7 @@ func TestSeatInboxTaskID(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			dir := f.e.Home.Path("verify", "task")
+			dir := f.e.Home.Verify("task")
 			in := filepath.Join(dir, "seats", "soldier-1", "inbox")
 			os.MkdirAll(in, 0o700)
 			os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: verify-00000001\nproject: p\n"), 0o600)
@@ -1241,7 +1243,7 @@ func TestDone(t *testing.T) {
 	}
 	recorded := func(seat, line string) func(*testing.T, *fixture, string) {
 		return func(t *testing.T, f *fixture, _ string) {
-			if err := os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", seat, "verdict"), []byte(line), 0o600); err != nil {
+			if err := os.WriteFile(f.e.Home.Tasks("t1", "seats", seat, "verdict"), []byte(line), 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1289,7 +1291,7 @@ func TestDone(t *testing.T) {
 		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", "PASS req1\n"),
 			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
 		{"reader's verdict while a hand-written done without one waits", "reviewer-1.r1", "FAIL", 10, func(t *testing.T, f *fixture, _ string) {
-			if err := store.WriteYAML(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "rw", "done"), Handin{Body: "one"}); err != nil {
+			if err := store.WriteYAML(f.e.Home.Tasks("t1", "seats", "reviewer-1.r1", "rw", "done"), Handin{Body: "one"}); err != nil {
 				t.Fatal(err)
 			}
 		}, "your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
@@ -1301,7 +1303,7 @@ func TestDone(t *testing.T) {
 			f := newFixture(t)
 			var tk *Task
 			var err error
-			os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
+			os.WriteFile(f.e.Home.Layouts("trio.yaml"), []byte(trio), 0o600)
 			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
 			if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
 				f.work(tk)
@@ -1382,8 +1384,8 @@ func TestSpawnFailureResumes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
+			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = config.Project{Path: f.primary}
 			agent := filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")
 			fix := func() { os.WriteFile(agent, []byte("#!/bin/sh\nexit 1\n"), 0o700) }
 			if !tc.restart {
@@ -1504,7 +1506,7 @@ func TestReviewCloneWriter(t *testing.T) {
 func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+fakeKey+"}\n- {harness: fake, version: \"0.9\", provider: clone, args: "+fakeKey+"}\n"), 0o600)
+	os.WriteFile(f.e.Home.Verified(), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+fakeKey+"}\n- {harness: fake, version: \"0.9\", provider: clone, args: "+fakeKey+"}\n"), 0o600)
 	f.mustStart("t1")
 	if !strings.Contains(strings.Join(f.warns, "\n"), "fake 1.0 has no live pass; it passed at another version") {
 		t.Fatalf("warnings %q", f.warns)
@@ -1559,9 +1561,9 @@ func TestResumeKeepsParent(t *testing.T) {
 func TestHarnessCycles(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fakeKey+"}\n- {harness: fake, version: \"1.0\", provider: clone, args: "+fakeKey+"}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, args: "+fakeKey+"}\n"), 0o600)
-	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
+	os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
+	os.WriteFile(f.e.Home.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fakeKey+"}\n- {harness: fake, version: \"1.0\", provider: clone, args: "+fakeKey+"}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, args: "+fakeKey+"}\n"), 0o600)
+	os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
 	f.work(tk)
 	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
@@ -1587,15 +1589,15 @@ func TestLeadResolution(t *testing.T) {
 	}
 	sources := []source{
 		{"layout", func(f *fixture, _ *StartOpts, h string) {
-			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(strings.Replace(one, "{count", "{harness: "+h+", count", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("one.yaml"), []byte(strings.Replace(one, "{count", "{harness: "+h+", count", 1)), 0o600)
 		}},
 		{"project roles", func(f *fixture, _ *StartOpts, h string) {
 			p := f.e.Config.Projects["p"]
-			p.Roles = map[string]store.Role{"captain": {Harness: store.Names{h}}}
+			p.Roles = map[string]config.Role{"captain": {Harness: config.Names{h}}}
 			f.e.Config.Projects["p"] = p
 		}},
 		{"defaults roles", func(f *fixture, _ *StartOpts, h string) {
-			f.e.Config.Defaults.Roles = map[string]store.Role{"captain": {Harness: store.Names{h}}}
+			f.e.Config.Defaults.Roles = map[string]config.Role{"captain": {Harness: config.Names{h}}}
 		}},
 		{"--harness", func(_ *fixture, o *StartOpts, h string) { o.Harness = h }},
 		{"requesting seat", func(_ *fixture, o *StartOpts, h string) { o.seatHarness = h }},
@@ -1616,12 +1618,12 @@ func TestLeadResolution(t *testing.T) {
 			for n := range sources {
 				h := fmt.Sprintf("h%d", n)
 				adapter := strings.NewReplacer("name: fake", "name: "+h, "fakeagent", h+"agent").Replace(fakeHarness)
-				os.WriteFile(f.e.Home.Path("harnesses", h+".yaml"), []byte(adapter), 0o600)
+				os.WriteFile(f.e.Home.Harnesses(h+".yaml"), []byte(adapter), 0o600)
 				os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", h+"agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 				rows += "- {harness: " + h + ", version: \"1.0\", provider: git-worktree, args: " + argsKey(adapter, "", "") + "}\n"
 			}
-			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(rows), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(one), 0o600)
+			os.WriteFile(f.e.Home.Verified(), []byte(rows), 0o600)
+			os.WriteFile(f.e.Home.Layouts("one.yaml"), []byte(one), 0o600)
 			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
 			for n := i; n < len(sources); n++ {
 				sources[n].set(f, &o, fmt.Sprintf("h%d", n))
@@ -1682,8 +1684,8 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "ghost.yaml"), []byte(strings.NewReplacer("name: fake", "name: ghost", "fakeagent", "ghostagent", `[echo, "1.0"]`, "[nosuchbin-t3, --version]").Replace(fakeHarness)), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(tc.layout), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("ghost.yaml"), []byte(strings.NewReplacer("name: fake", "name: ghost", "fakeagent", "ghostagent", `[echo, "1.0"]`, "[nosuchbin-t3, --version]").Replace(fakeHarness)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("one.yaml"), []byte(tc.layout), 0o600)
 			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
 			tc.set(f, &o)
 			_, err := Start(context.Background(), f.e, o)
@@ -1699,7 +1701,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 func TestCaptainRestartLine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("layouts", "stand.yaml"), []byte(strings.Replace(stand, "prompt: soldier.md", "prompt: soldier.md, can_start: true", 1)), 0o600)
+	os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(strings.Replace(stand, "prompt: soldier.md", "prompt: soldier.md, can_start: true", 1)), 0o600)
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1722,7 +1724,7 @@ func TestCacheEnv(t *testing.T) {
 	f.e.Config.Projects["p"] = p
 	f.mustStart("t1")
 	env := f.execs["soldier-1"].env
-	for k, v := range map[string]string{"GOMODCACHE": f.e.Home.Path("cache", "t1", "soldier-1", "GOMODCACHE"),
+	for k, v := range map[string]string{"GOMODCACHE": f.e.Home.Cache("t1", "soldier-1", "GOMODCACHE"),
 		"GOPROXY": "file:///mc/cache/download,https://proxy.example", "GOFLAGS": "-modcacherw"} {
 		if env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, env[k], v)
@@ -1730,6 +1732,43 @@ func TestCacheEnv(t *testing.T) {
 	}
 	if fi, err := os.Stat(env["GOMODCACHE"]); err != nil || !fi.IsDir() {
 		t.Fatalf("seat cache dir: %v", err)
+	}
+}
+
+// TestGit: the git Env.Git runs comes from a PATH without relative entries and entries under a
+// seat-writable root, and gets e's env without the strip variables (cache_env names).
+func TestGit(t *testing.T) {
+	t.Parallel()
+	out, good, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	h := store.Home{Root: t.TempDir()}
+	seat := h.Trees("t1")
+	os.MkdirAll(seat, 0o700)
+	fake := "#!/bin/sh\n/usr/bin/env > \"$FAKE_OUT/env\"\n"
+	evil := "#!/bin/sh\n/usr/bin/touch \"$FAKE_OUT/evil\"\n"
+	for dir, script := range map[string]string{good: fake, seat: evil, cwd: evil} {
+		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := Env{Home: h, Environ: []string{"FAKE_OUT=" + out, "GOMODCACHE=/human/modcache", "GOCACHE=/human/gocache", "PATH=" + seat + ":.::" + good}}
+	if _, err := e.Git(cwd, []string{"GOMODCACHE"}).Run(context.Background(), "status", "--porcelain"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(out, "evil")); err == nil {
+		t.Fatal("ran a git from a seat root or a relative PATH entry")
+	}
+	env, _ := os.ReadFile(filepath.Join(out, "env"))
+	lines := strings.Split(string(env), "\n")
+	if slices.Contains(lines, "GOMODCACHE=/human/modcache") {
+		t.Fatal("cache variable GOMODCACHE reached git")
+	}
+	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) {
+		t.Fatalf("env lost an unlisted variable or the filtered PATH:\n%s", env)
+	}
+	// A git only under a seat root is no git.
+	e.Environ = []string{"PATH=" + seat}
+	if _, err := e.Git("", nil).Run(context.Background(), "status"); !errors.Is(err, worktree.ErrNoGit) {
+		t.Fatalf("git under a seat root: %v, want ErrNoGit", err)
 	}
 }
 
@@ -1744,7 +1783,7 @@ council: true
 func TestCouncilStart(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+	os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 	var dry []string
 	if d, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
 		dry = d.Spawns()
@@ -1781,7 +1820,7 @@ func TestCouncilResume(t *testing.T) {
 		seats   []string
 	}{
 		{"crash before the round line", func(f *fixture, tk *Task) {
-			for _, d := range []string{filepath.Join(tk.dir, "round"), filepath.Join(tk.dir, "seats"), f.e.Home.Path("trees", "t1")} {
+			for _, d := range []string{filepath.Join(tk.dir, "round"), filepath.Join(tk.dir, "seats"), f.e.Home.Trees("t1")} {
 				os.RemoveAll(d)
 			}
 		}, advisors, "", []string{"advisor-1.r1", "advisor-2.r1"}},
@@ -1793,8 +1832,8 @@ func TestCouncilResume(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
+			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = config.Project{Path: f.primary}
 			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				t.Fatal(err)
@@ -1889,20 +1928,20 @@ func TestDirectStartRace(t *testing.T) {
 			f.e.Config.Defaults.Worktree = tc.worktree
 			f.mustStart("t2")
 			stash := filepath.Join(t.TempDir(), "t2")
-			if err := os.Rename(f.e.Home.Path("tasks", "t2"), stash); err != nil {
+			if err := os.Rename(f.e.Home.Tasks("t2"), stash); err != nil {
 				t.Fatal(err)
 			}
-			dir := f.e.Home.Path("plugins", "race")
+			dir := f.e.Home.Plugins("race")
 			os.MkdirAll(dir, 0o700)
 			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
-			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv "+stash+" "+f.e.Home.Path("tasks", "t2")+"\necho '{\"ok\":true}'\n"), 0o700)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv "+stash+" "+f.e.Home.Tasks("t2")+"\necho '{\"ok\":true}'\n"), 0o700)
 			if err := f.e.Plugins.Enable("race", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.e.Config.Defaults.Worktree = ""
 			_, err := f.start("t1")
 			want(t, err, tc.err)
-			if _, terr := os.Lstat(f.e.Home.Path("tasks", "t1")); (terr == nil) != (tc.err == "") {
+			if _, terr := os.Lstat(f.e.Home.Tasks("t1")); (terr == nil) != (tc.err == "") {
 				t.Fatalf("task dir %v after err %v", terr, err)
 			}
 		})
@@ -1919,7 +1958,7 @@ func TestStartDirRace(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			o := StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
-				return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
+				return os.MkdirAll(f.e.Home.Tasks("t1"), 0o700)
 			}}
 			var err error
 			if child {
@@ -1942,10 +1981,10 @@ func TestStartDirRace(t *testing.T) {
 func TestStartLockFails(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.e.Sys.beforeStartLock = func() { os.Mkdir(f.e.Home.Path("tasks", "t1", "start.lock"), 0o700) }
+	f.e.Sys.beforeStartLock = func() { os.Mkdir(f.e.Home.Tasks("t1", "start.lock"), 0o700) }
 	_, err := f.start("t1")
 	want(t, err, "start.lock")
-	if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(f.e.Home.Tasks("t1")); !os.IsNotExist(err) {
 		t.Fatalf("tasks/t1: %v, want none", err)
 	}
 }
@@ -1961,7 +2000,7 @@ func TestStartInterrupted(t *testing.T) {
 	if home := os.Getenv("MUNSU_TEST_START_HOME"); home != "" {
 		f := newFixture(t)
 		f.e.Home = store.Home{Root: home}
-		c, err := store.LoadConfig(f.e.Home)
+		c, err := config.Load(f.e.Home)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2001,7 +2040,7 @@ func TestStartInterrupted(t *testing.T) {
 			// or under nohup until block is gone. A late hook times out at 1s and first forks a
 			// process into its own session that holds its stdout for 3s, so its reap takes the whole
 			// WaitDelay.
-			dir := f.e.Home.Path("plugins", "gate")
+			dir := f.e.Home.Plugins("gate")
 			os.MkdirAll(dir, 0o700)
 			manifest, escape, wait := "name: gate\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n", "", "exec sleep 30"
 			if tc.late {
@@ -2101,7 +2140,7 @@ func TestStartInterrupted(t *testing.T) {
 				}
 				return
 			}
-			if _, err := os.Lstat(f.e.Home.Path("tasks", "c1")); !errors.Is(err, os.ErrNotExist) {
+			if _, err := os.Lstat(f.e.Home.Tasks("c1")); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("a killed start left tasks/c1: %v", err)
 			}
 			os.Remove(filepath.Join(dir, "block"))
@@ -2167,8 +2206,8 @@ func TestStartGate(t *testing.T) {
 		{"re-create of a read council, which recorded a seat of the new writer's name, as a direct task on an untracked file", false, true, false, false, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
-			os.MkdirAll(f.e.Home.Path("tasks", "t1", "seats", "soldier-1"), 0o700)
-			store.WriteYAML(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"), Seat{Role: "advisor", Provider: "git-worktree"})
+			os.MkdirAll(f.e.Home.Tasks("t1", "seats", "soldier-1"), 0o700)
+			store.WriteYAML(f.e.Home.Tasks("t1", "seats", "soldier-1", "seat.yaml"), Seat{Role: "advisor", Provider: "git-worktree"})
 		}, "has uncommitted or untracked files"},
 		{"re-create of a read council the watcher stops during the checks, its stop apply left pending", false, true, false, true, func(f *fixture) {
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
@@ -2186,14 +2225,14 @@ func TestStartGate(t *testing.T) {
 			}
 			var old *Task
 			if tc.council {
-				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+				os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 				var err error
 				if old, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "advise", Project: f.project, Layout: "board"}); err != nil {
 					t.Fatal(err)
 				}
 				f.round(old, old.BaseSha, "PASS")
 				old.Parent = "boss/captain-1"
-				ack := f.e.Home.Path("tasks", "boss", "seats", "captain-1", "rw", "ack")
+				ack := f.e.Home.Tasks("boss", "seats", "captain-1", "rw", "ack")
 				if err := errors.Join(old.save(), os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, old.NoticeKey("council", 1)), nil, 0o600)); err != nil {
 					t.Fatal(err)
 				}
@@ -2205,7 +2244,7 @@ func TestStartGate(t *testing.T) {
 			var saw, parent string
 			locked := false
 			o := StartOpts{ID: "t1", Project: f.project, Harness: f.harness, Gate: func(gt *Task) error {
-				if fd, err := syscall.Open(f.e.Home.Path("tasks", "t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
+				if fd, err := syscall.Open(f.e.Home.Tasks("t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
 					locked = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
 					syscall.Close(fd)
 				}
@@ -2221,7 +2260,7 @@ func TestStartGate(t *testing.T) {
 				o.Brief = "do it"
 			}
 			_, err := Start(context.Background(), f.e, o)
-			_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
+			_, terr := os.Lstat(f.e.Home.Tasks("t1"))
 			switch {
 			case tc.refuse || tc.err != "":
 				want(t, err, cmp.Or(tc.err, "gate says no"))

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"go.yaml.in/yaml/v3"
 )
@@ -29,7 +29,7 @@ func TestInboxGolden(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = c.width
 			if c.empty {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 			} else {
 				r.fixture(t)
 			}
@@ -70,7 +70,7 @@ func TestShowYAML(t *testing.T) {
 	} {
 		for _, tty := range []bool{true, false} {
 			r := newRig(t, tty)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 			if code := r.run(c.args...); code != 0 || !c.want(r.out.String()) {
 				t.Errorf("%v on a TTY %v: exit %d\n%s%s", c.args, tty, code, r.out.String(), r.err.String())
 			}

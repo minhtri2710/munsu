@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -104,7 +105,7 @@ func newRig(t *testing.T, tty bool) *rig {
 		screen: []string{"working \x1b[31mred\x1b[0m", "\x1b]0;title\x07done"}}
 	r.host = host
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,
-		host: func(name, _ string) (pane.Host, error) {
+		host: func(name string, _ store.Home) (pane.Host, error) {
 			if name != "tmux" {
 				return nil, pane.NotInstalled(name)
 			}
@@ -158,8 +159,8 @@ func (r *rig) fixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
-		Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Labels: map[string]string{"lead": "general"},
+		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
 		Lead: "lead:%1", Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
 	write(t, filepath.Join(d, "layout.yaml"), l)
@@ -292,7 +293,7 @@ func TestInitPrompting(t *testing.T) {
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
-			cfg, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+			cfg, err := config.Load(store.Home{Root: filepath.Join(r.home, ".munsu")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -441,7 +442,7 @@ func TestRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			startable(t, r)
-			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
 		{"start on a dirty primary repeats its flags", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix it's login", "--layout", "solo", "--harness", "fake", "--wait", "--timeout", "1m"},
 			`then run munsu start new1 --harness fake --layout solo -m 'fix it'\\''s login' --project app --timeout 1m --wait`, func(t *testing.T, r *rig) {
@@ -469,7 +470,7 @@ func TestRefusals(t *testing.T) {
 		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a ready watcher.
 		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
 			noWatcher(t, r)
-			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},
@@ -488,9 +489,9 @@ func TestRefusals(t *testing.T) {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", c.seat)
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host,
-				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
-				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: c.host,
+				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
+				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			if c.setup != nil {
 				c.setup(t, r)
 			}
@@ -931,7 +932,7 @@ func TestLeadReviewRerolls(t *testing.T) {
 	}
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
 	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "seat fix.login/reviewer-1.r2: role reviewer has no harness") {
 		t.Fatalf("exit %d: %s", code, r.err.String())
@@ -952,7 +953,7 @@ func TestSpawnLead(t *testing.T) {
 		}
 	}
 	m := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
+	write(t, filepath.Join(m, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
 	write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n" +
 		"  worker: {harness: fake, count: 1, access: write}\n  reviewer: {harness: fake, count: 1, access: read}\nlimits: {max_seats: 4, max_depth: 1}\n"))
@@ -963,7 +964,7 @@ func TestSpawnLead(t *testing.T) {
 	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
 	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
 	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
-	r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+	r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 	r.watcher(t)
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -1011,7 +1012,7 @@ func TestReviewSupersedes(t *testing.T) {
 			out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 			sha := strings.TrimSpace(string(out))
 			m := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
+			write(t, filepath.Join(m, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
 			write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 			l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n  reviewer: {harness: fake, count: 1, access: read}\n"))
 			if err != nil {
@@ -1022,9 +1023,9 @@ func TestReviewSupersedes(t *testing.T) {
 			write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
 			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 			write(t, filepath.Join(m, "tasks", "t1", "round"), []byte(strings.ReplaceAll(tc.round, "%s", sha)))
-			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 			if tc.fail {
-				r.a.host = func(string, string) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
+				r.a.host = func(string, store.Home) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
 			}
 			r.watcher(t)
 			args := []string{"review", "t1"}
@@ -1061,8 +1062,8 @@ func TestStartDefaultProject(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
-				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}}})
 			if c.outside {
 				r.a.cwd = t.TempDir()
 			}
@@ -1094,8 +1095,8 @@ func TestResumeProjectWarning(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
-				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
 			l, err := layout.Load("scout", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
@@ -1207,9 +1208,9 @@ func startable(t *testing.T, r *rig) string {
 	root := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte(startableHarness))
 	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"))
-	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
-		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
-		Projects: map[string]store.Project{"app": {Path: repo}}})
+	write(t, filepath.Join(root, "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
+		Roles: map[string]config.Role{"soldier": {Harness: config.Names{"fake"}}, "reviewer": {Harness: config.Names{"fake"}}}},
+		Projects: map[string]config.Project{"app": {Path: repo}}})
 	return repo
 }
 
@@ -1250,7 +1251,7 @@ func TestClocks(t *testing.T) {
 			if strings.Contains(tc.seat, ".r") {
 				write(t, filepath.Join(d, "seats", tc.seat, "ident"), proc.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
 				host := fakeHost{alive: map[string]proc.State{"fix.login/" + tc.seat: proc.Alive}}
-				r.a.host = func(string, string) (pane.Host, error) { return host, nil }
+				r.a.host = func(string, store.Home) (pane.Host, error) { return host, nil }
 				if !tc.verdict {
 					os.Remove(filepath.Join(d, "seats", tc.seat, "verdict"))
 				}
@@ -1300,8 +1301,8 @@ func TestDoctorHookContext(t *testing.T) {
 		t.Run(map[bool]string{false: "json", true: "tty"}[tty], func(t *testing.T) {
 			r := newRig(t, tty)
 			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
-				Projects: map[string]store.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{Defaults: config.Defaults{Host: "tmux"},
+				Projects: map[string]config.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat >> \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {

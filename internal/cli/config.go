@@ -18,6 +18,7 @@ import (
 
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -70,7 +71,7 @@ func (a *app) configShow(raw bool) error {
 		_, err = a.out.Write(data)
 		return err
 	}
-	d := a.effectiveConfig(a.e.Home.Path("config.yaml"))
+	d := a.effectiveConfig(a.e.Home.Config())
 	a.emit(d, func(w io.Writer) { fmt.Fprintln(w, a.configView(d)) })
 	return nil
 }
@@ -148,7 +149,7 @@ func copyMap[V any](m map[string]V) map[string]V {
 	return out
 }
 
-func configRoles(rs map[string]store.Role) map[string]configRole {
+func configRoles(rs map[string]config.Role) map[string]configRole {
 	out := make(map[string]configRole, len(rs))
 	for n, r := range rs {
 		out[n] = configRole{names(r.Harness), r.Model, r.Effort}
@@ -318,14 +319,14 @@ func (a *app) configForm(project string) error {
 		}
 	}
 	// keys are the host, provider and layout the form asks.
-	get := func(c *store.Config) [3]string {
+	get := func(c *config.Config) [3]string {
 		if project == "" {
 			return [3]string{c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout}
 		}
 		pc := c.Projects[project]
 		return [3]string{pc.Host, pc.Worktree, pc.Layout}
 	}
-	set := func(c *store.Config, k [3]string) {
+	set := func(c *config.Config, k [3]string) {
 		if project == "" {
 			c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout = k[0], k[1], k[2]
 			return
@@ -344,7 +345,7 @@ func (a *app) configForm(project string) error {
 	if err := a.settingsForm(s); err != nil {
 		return err
 	}
-	roles := func(c *store.Config) map[string]store.Role {
+	roles := func(c *config.Config) map[string]config.Role {
 		if project == "" {
 			return c.Defaults.Roles
 		}
@@ -359,7 +360,7 @@ func (a *app) configForm(project string) error {
 		return nil
 	}
 	// The watcher may have written config.yaml during the form, such as a quarantine.
-	changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+	changed, err := config.Update(a.e.Home, func(c *config.Config) error {
 		if err := c.HasProject(project); err != nil {
 			return err
 		}
@@ -378,7 +379,7 @@ func (a *app) configForm(project string) error {
 			delete(rs, role)
 			if entry.Harness != nil || entry.Model != "" || entry.Effort != "" {
 				if rs == nil {
-					rs = map[string]store.Role{}
+					rs = map[string]config.Role{}
 				}
 				rs[role] = entry
 			}
@@ -397,9 +398,9 @@ func (a *app) configForm(project string) error {
 		if err != nil {
 			return err
 		}
-		return a.passesCheck(a.e.Home.Path("config.yaml"), a.checkConfig, after, "fix them, then run munsu config edit again")
+		return a.passesCheck(a.e.Home.Config(), a.checkConfig, after, "fix them, then run munsu config edit again")
 	})
-	if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
+	if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
 		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
 	}
 	if err != nil {
@@ -426,12 +427,12 @@ func (a *app) configFile(project, file string) error {
 			return err
 		}
 	}
-	path := a.e.Home.Path("config.yaml")
+	path := a.e.Home.Config()
 	before, err := readFile(path)
 	if err != nil {
 		return fmt.Errorf("%w; make it a readable file, then run %s", err, editAgain("munsu config edit", file))
 	}
-	if c, err := store.ParseConfig(a.e.Home, before); err == nil {
+	if c, err := config.Parse(a.e.Home, before); err == nil {
 		if err := c.HasProject(project); err != nil {
 			return err
 		}
@@ -492,9 +493,9 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 	}
 	kept, err := a.keepEdit(name, after)
 	if err != nil {
-		return false, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Path("edits"), err, name, again)
+		return false, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Edits(), err, name, again)
 	}
-	drop := func() { store.RemoveAll(a.e.Home.Path("edits"), kept) }
+	drop := func() { store.RemoveAll(a.e.Home.Edits(), kept) }
 	if file == "" {
 		c := exec.Command(argv[0], append(argv[1:], kept)...)
 		c.Stdin, c.Stdout, c.Stderr = a.in, a.out, a.err
@@ -544,28 +545,29 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 		return "", err
 	}
 	defer rt.Close()
-	edits := a.e.Home.Path("edits")
-	if fi, err := rt.Lstat("edits"); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		was, err := rt.Readlink("edits")
+	edits := a.e.Home.Edits()
+	rel := filepath.Base(edits)
+	if fi, err := rt.Lstat(rel); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		was, err := rt.Readlink(rel)
 		if err == nil {
-			err = rt.Remove("edits")
+			err = rt.Remove(rel)
 		}
 		if err != nil {
 			return "", err
 		}
 		a.warn(fmt.Sprintf("removed the link %s to %q; munsu keeps edits in a real dir there", edits, was))
 	}
-	if err := rt.Mkdir("edits", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := rt.Mkdir(rel, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
-	fi, err := rt.Lstat("edits")
+	fi, err := rt.Lstat(rel)
 	if err != nil {
 		return "", err
 	}
 	if !fi.IsDir() {
 		return "", errors.New("it is not a directory")
 	}
-	dir, err := rt.OpenRoot("edits")
+	dir, err := rt.OpenRoot(rel)
 	if err != nil {
 		return "", err
 	}
@@ -586,11 +588,11 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 	return filepath.Join(edits, base), nil
 }
 
-// writeIfSame writes after to path under store.LockConfig only if check passes and path still
+// writeIfSame writes after to path under config.Lock only if check passes and path still
 // holds before, nil for no file, and reports whether path held before. check runs under the
 // lock, so no other writer changes what it read before the write; its error is refused.
 func writeIfSame(h store.Home, path string, before, after []byte, check func() error) (same bool, refused, err error) {
-	l, err := store.LockConfig(h)
+	l, err := config.Lock(h)
 	if err != nil {
 		return false, nil, err
 	}
@@ -630,7 +632,7 @@ func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string)
 }
 
 func (a *app) edited(changed bool) {
-	path := a.e.Home.Path("config.yaml")
+	path := a.e.Home.Config()
 	a.emit(map[string]any{"config": path, "changed": changed}, func(w io.Writer) {
 		if changed {
 			fmt.Fprintf(w, "%s %s\n", ui.Good("wrote"), path)
@@ -647,7 +649,7 @@ type settings struct {
 	// offer is the plugins to offer for enabling.
 	offer []string
 	// inherit is set for a project: each key then offers "", which takes the default.
-	inherit *store.Defaults
+	inherit *config.Defaults
 }
 
 func (a *app) settingsForm(s settings) error {
@@ -665,13 +667,13 @@ func (a *app) settingsForm(s settings) error {
 		}
 		fs = append(fs, huh.NewSelect[string]().Title(title).Options(append(head, huh.NewOptions(opts...)...)...).Value(v))
 	}
-	d := cmp.Or(s.inherit, &store.Defaults{})
+	d := cmp.Or(s.inherit, &config.Defaults{})
 	if s.name != nil {
 		fs = append(fs, huh.NewInput().Title("Project name").Value(s.name))
 	}
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux", "rex")
 	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.Layouts.List(a.e.Home.Path("layouts"))...)
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.Layouts.List(a.e.Home.Layouts())...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))
@@ -684,8 +686,8 @@ func (a *app) settingsForm(s settings) error {
 
 // roleForm asks which entry of roles to set or clear, then its harnesses, model and effort. It
 // returns no name when the Human sets none, and a zero Role to clear one.
-func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) {
-	dir := a.e.Home.Path("layouts")
+func (a *app) roleForm(roles map[string]config.Role) (string, config.Role, error) {
+	dir := a.e.Home.Layouts()
 	names := slices.Collect(maps.Keys(roles))
 	for _, n := range layout.Layouts.List(dir) {
 		if l, err := layout.Load(n, dir); err == nil {
@@ -702,19 +704,19 @@ func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) 
 	}
 	var pick string
 	if err := a.form(huh.NewSelect[string]().Title("Set a role's harness, model and effort").Options(opts...).Value(&pick)); err != nil || pick == "" {
-		return "", store.Role{}, err
+		return "", config.Role{}, err
 	}
 	if n, ok := strings.CutPrefix(pick, "-"); ok {
-		return n, store.Role{}, nil
+		return n, config.Role{}, nil
 	}
 	r := roles[pick]
 	hs := []string(slices.Clone(r.Harness))
 	if err := a.form(a.harnessField("Role "+esc.Strip(pick)+": harnesses (none: the lead's)", &hs)); err != nil {
-		return "", store.Role{}, err
+		return "", config.Role{}, err
 	}
 	r.Harness = keepOrder(r.Harness, hs)
 	if err := a.form(a.modelEffort(r.Harness, &r.Model, &r.Effort)...); err != nil {
-		return "", store.Role{}, err
+		return "", config.Role{}, err
 	}
 	return pick, r, nil
 }
@@ -722,7 +724,7 @@ func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) 
 // harnessField is a multi-select of the adapters with hs selected; a name of hs that is no
 // adapter stays an option.
 func (a *app) harnessField(title string, hs *[]string) huh.Field {
-	opts := harness.Adapters.List(a.e.Home.Path("harnesses"))
+	opts := harness.Adapters.List(a.e.Home.Harnesses())
 	for _, h := range *hs {
 		if !slices.Contains(opts, h) {
 			opts = append(opts, h)
@@ -733,8 +735,8 @@ func (a *app) harnessField(title string, hs *[]string) huh.Field {
 }
 
 // keepOrder is picked in was's order, then the names was lacks; nil when picked is empty.
-func keepOrder(was, picked []string) store.Names {
-	var out store.Names
+func keepOrder(was, picked []string) config.Names {
+	var out config.Names
 	for _, h := range slices.Concat(was, picked) {
 		if slices.Contains(picked, h) && !slices.Contains(out, h) {
 			out = append(out, h)
@@ -748,7 +750,7 @@ func keepOrder(was, picked []string) store.Names {
 func (a *app) modelEffort(hs []string, model, effort *string) []huh.Field {
 	var ads []*harness.Adapter
 	for _, h := range hs {
-		if ad, err := harness.Load(h, a.e.Home.Path("harnesses")); err == nil {
+		if ad, err := harness.Load(h, a.e.Home.Harnesses()); err == nil {
 			ads = append(ads, ad)
 		}
 	}
@@ -794,7 +796,7 @@ func (a *app) offer(project string) []string {
 		disabled = c.Projects[project].DisabledPlugins
 	}
 	var out []string
-	ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
+	ents, _ := os.ReadDir(a.e.Home.Plugins())
 	for _, e := range ents {
 		if n := e.Name(); e.IsDir() && !plugin.IsBuiltin(n) && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
 			out = append(out, n)

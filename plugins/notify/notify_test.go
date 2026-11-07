@@ -71,8 +71,14 @@ func setup(t *testing.T, tool bool) *fake {
 	return f
 }
 
+// secrets is notify's secrets dir in the test's home, and elem under it.
+func secrets(elem ...string) string {
+	h, _ := store.Open(os.Environ())
+	return h.Secrets(append([]string{"notify"}, elem...)...)
+}
+
 func token(t *testing.T, tok string, mode os.FileMode) {
-	dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+	dir := secrets()
 	os.MkdirAll(dir, 0o700)
 	if err := os.WriteFile(filepath.Join(dir, "ntfy-token"), []byte(tok), mode); err != nil {
 		t.Fatal(err)
@@ -82,7 +88,7 @@ func token(t *testing.T, tok string, mode os.FileMode) {
 
 // linkToken makes ntfy-token a symbolic link to an owner-only regular token file.
 func linkToken(t *testing.T, tok string) {
-	dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+	dir := secrets()
 	os.MkdirAll(dir, 0o700)
 	real := filepath.Join(os.Getenv("HOME"), "real-token")
 	if err := os.WriteFile(real, []byte(tok), 0o600); err != nil {
@@ -306,7 +312,7 @@ func TestDoctorRefusals(t *testing.T) {
 			if tc.link {
 				linkToken(t, tc.tok)
 			} else if tc.fifo {
-				dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+				dir := secrets()
 				os.MkdirAll(dir, 0o700)
 				if err := syscall.Mkfifo(filepath.Join(dir, "ntfy-token"), 0o600); err != nil {
 					t.Fatal(err)
@@ -317,7 +323,7 @@ func TestDoctorRefusals(t *testing.T) {
 			out, err := hook(t, "doctor", tc.config)
 			want := `{"checks":["each configured channel is usable; nothing was sent"],"ok":true}`
 			if tc.refuse != "" {
-				b, _ := json.Marshal(map[string]string{"refuse": strings.ReplaceAll(tc.refuse, "{tok}", filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify", "ntfy-token"))})
+				b, _ := json.Marshal(map[string]string{"refuse": strings.ReplaceAll(tc.refuse, "{tok}", secrets("ntfy-token"))})
 				want = string(b)
 			}
 			if err != nil || out != want {

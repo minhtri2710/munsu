@@ -76,26 +76,19 @@ func hostGit(t *testing.T) (Git, string) {
 	return Git{Env: slices.Concat(os.Environ(), []string{"PATH=" + dir + ":" + os.Getenv("PATH")})}, log
 }
 
-func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
+func TestRunPrefixAndEnv(t *testing.T) {
 	out := tempDir(t)
-	good, seat, cwd := tempDir(t), tempDir(t), tempDir(t)
+	good, cwd := tempDir(t), tempDir(t)
 	fake := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_OUT/argv\"\n/usr/bin/env > \"$FAKE_OUT/env\"\n"
-	evil := "#!/bin/sh\n/usr/bin/touch \"$FAKE_OUT/evil\"\n"
-	for dir, script := range map[string]string{good: fake, seat: evil, cwd: evil} {
-		if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("FAKE_OUT", out)
-	t.Setenv("GOMODCACHE", "/human/modcache")
-	t.Setenv("GOCACHE", "/human/gocache")
-
-	g := Git{Dir: cwd, Env: slices.Concat(os.Environ(), []string{"PATH=" + seat + ":.::" + good}), Roots: []string{seat}, Strip: []string{"GOMODCACHE"}}
-	if _, err := g.Run(context.Background(), "status", "--porcelain"); err != nil {
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(fake), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(out, "evil")); err == nil {
-		t.Fatal("ran a git from a seat root or a relative PATH entry")
+	t.Setenv("FAKE_OUT", out)
+	t.Setenv("GOCACHE", "/human/gocache")
+
+	g := Git{Dir: cwd, Env: slices.Concat(os.Environ(), []string{"PATH=" + good})}
+	if _, err := g.Run(context.Background(), "status", "--porcelain"); err != nil {
+		t.Fatal(err)
 	}
 	argv, _ := os.ReadFile(filepath.Join(out, "argv"))
 	want := append(GitArgv(), "status", "--porcelain")
@@ -107,11 +100,8 @@ func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(out, "env"))
 	lines := strings.Split(string(env), "\n")
-	if slices.Contains(lines, "GOMODCACHE=/human/modcache") {
-		t.Fatal("cache variable GOMODCACHE reached git")
-	}
 	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) {
-		t.Fatalf("env lost an unlisted variable or the filtered PATH:\n%s", env)
+		t.Fatalf("env lost a variable or the PATH:\n%s", env)
 	}
 
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler does.
@@ -139,14 +129,12 @@ func TestRunLookGit(t *testing.T) {
 	}
 	tests := []struct {
 		name  string
-		seat  bool
 		make  func(path string) error
 		noGit bool
 	}{
-		{"git under a seat root", true, script(0o755), true},
-		{"git outside the seat roots", false, script(0o755), false},
-		{"git is a directory", false, func(p string) error { return os.Mkdir(p, 0o755) }, true},
-		{"git is not executable", false, script(0o644), true},
+		{"git on the PATH", script(0o755), false},
+		{"git is a directory", func(p string) error { return os.Mkdir(p, 0o755) }, true},
+		{"git is not executable", script(0o644), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,9 +143,6 @@ func TestRunLookGit(t *testing.T) {
 				t.Fatal(err)
 			}
 			g := Git{Env: []string{"PATH=" + dir}}
-			if tt.seat {
-				g.Roots = []string{dir}
-			}
 			_, err := g.Run(context.Background(), "status")
 			if tt.noGit != errors.Is(err, ErrNoGit) || !tt.noGit && err != nil {
 				t.Fatalf("err = %v, want ErrNoGit %v", err, tt.noGit)

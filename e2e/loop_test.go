@@ -131,7 +131,7 @@ func TestLocalLoop(t *testing.T) {
 		if _, ok := r.task("loop1"); ok {
 			t.Fatal("loop1 is still listed after stop")
 		}
-		if done, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", "loop1.*")); len(done) != 1 {
+		if done, _ := filepath.Glob(munsuOf(r.home).Done("loop1.*")); len(done) != 1 {
 			t.Fatalf("tasks/.done holds %v", done)
 		}
 		if out := r.git(r.repo, "branch", "--list", branch); out != "" {
@@ -143,7 +143,7 @@ func TestLocalLoop(t *testing.T) {
 				Ident proc.Ident
 				Time  time.Time
 			}
-			data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
+			data, err := os.ReadFile(munsuOf(r.home).WatchBeat())
 			return err == nil && yaml.Unmarshal(data, &b) == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == proc.Alive
 		})
 	})
@@ -205,7 +205,7 @@ func TestDoorbellLadder(t *testing.T) {
 		}
 		attached := func() bool { return true }
 		if r.host == "tmux" {
-			c := exec.Command(r.path("bin", "tmux"), "-S", r.path(seatRel), "-C", "attach", "-r", "-t", r.paneOf("deaf1/soldier-1"))
+			c := exec.Command(r.path("bin", "tmux"), "-S", munsuOf(r.home).TmuxSock(), "-C", "attach", "-r", "-t", r.paneOf("deaf1/soldier-1"))
 			c.Env = r.env
 			_, err := c.StdinPipe()
 			if err == nil {
@@ -267,7 +267,7 @@ func TestRepoMunsuIgnored(t *testing.T) {
 			"plugins/fake/plugin.yaml": "name: fake\nversion: 1\nexec: run\nhooks: [start, done]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
 			"plugins/fake/run":         "#!/bin/sh\ntouch " + planted + "\n",
 		} {
-			r.write("repo/.munsu/"+f, body)
+			r.write(r.path("repo/.munsu/"+f), body)
 		}
 		if err := os.Chmod(r.path("repo", ".munsu", "plugins", "fake", "run"), 0o755); err != nil {
 			t.Fatal(err)

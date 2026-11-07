@@ -35,7 +35,7 @@ func (g goneHost) PanePID(tag string, id proc.Ident) (int, error) {
 // watching holds f's watch.lock until the test ends, as a running watcher does.
 func watching(f *fixture) {
 	f.t.Helper()
-	lk, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	lk, err := os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err == nil {
 		err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 	}
@@ -60,7 +60,7 @@ func beatAs(f *fixture, state string) {
 		if state == beat.WatcherStale {
 			at = beatID.Start
 		}
-		store.WriteYAML(f.e.Home.Path("watch.beat"), beat.Beat{Ident: beatID, Ready: beatID.Start, Time: at, Exe: beatExe})
+		store.WriteYAML(f.e.Home.WatchBeat(), beat.Beat{Ident: beatID, Ready: beatID.Start, Time: at, Exe: beatExe})
 	}
 	f.e.Sys.probe = func(int) (proc.Ident, error) {
 		return beatID, map[bool]error{true: errors.New("ps failed")}[state == beat.WatcherUnknown]
@@ -75,7 +75,7 @@ func TestDiagnose(t *testing.T) {
 	// A request with a result was answered, and a crash left it in req/ beside its answer.
 	req := func(seat, result string) func(f *fixture) {
 		return func(f *fixture) {
-			p := f.e.Home.Path("tasks", "t1", "seats", seat, "req", "00000000-0000-4000-8000-000000000000.yaml")
+			p := f.e.Home.Tasks("t1", "seats", seat, "req", "00000000-0000-4000-8000-000000000000.yaml")
 			os.MkdirAll(filepath.Dir(p), 0o700)
 			os.WriteFile(p, []byte("kind: spawn\n"), 0o600)
 			if result != "" {
@@ -91,7 +91,7 @@ func TestDiagnose(t *testing.T) {
 	}
 	round := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
-			p := f.e.Home.Path("tasks", "t1", "round")
+			p := f.e.Home.Tasks("t1", "round")
 			os.WriteFile(p, []byte("1 "+sha+" open\n"), 0o600)
 			os.Chtimes(p, time.Now().Add(-age), time.Now().Add(-age))
 		}
@@ -127,10 +127,10 @@ func TestDiagnose(t *testing.T) {
 		}
 	}
 	at := func(elem ...string) func(f *fixture) string {
-		return func(f *fixture) string { return f.e.Home.Path(elem...) }
+		return func(f *fixture) string { return filepath.Join(append([]string{f.e.Home.Root}, elem...)...) }
 	}
 	stray := func(name string) func(f *fixture) {
-		return func(f *fixture) { os.WriteFile(f.e.Home.Path("tasks", name), nil, 0o600) }
+		return func(f *fixture) { os.WriteFile(f.e.Home.Tasks(name), nil, 0o600) }
 	}
 	// strayOf is the finding for a planted inbox's dir, which holds no task.yaml.
 	strayOf := func(n string) string {
@@ -177,19 +177,19 @@ func TestDiagnose(t *testing.T) {
 		{"no watcher, a hand-in, verdicts and mail waiting, and the same in a dir munsu could not have named", beat.WatcherStopped, false, func(f *fixture) {
 			for _, p := range []string{"soldier-1/rw/done", "reviewer-1.r1/rw/done", "reviewer-2.r1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3",
 				"soldier_1/rw/done", "soldier_1/rw/outbox/m4", "soldier_1/rw/req/r1"} {
-				p = f.e.Home.Path("tasks", "t1", "seats", p)
+				p = f.e.Home.Tasks("t1", "seats", p)
 				os.MkdirAll(filepath.Dir(p), 0o700)
 				os.WriteFile(p, nil, 0o600)
 			}
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> " + install}},
 		{"no watcher, two live tasks", beat.WatcherStopped, false, func(f *fixture) {
 			f.mustStart("t2")
-			p := f.e.Home.Path("tasks", "t2", "seats", "soldier-1", "rw", "done")
+			p := f.e.Home.Tasks("t2", "seats", "soldier-1", "rw", "done")
 			os.MkdirAll(filepath.Dir(p), 0o700)
 			os.WriteFile(p, nil, 0o600)
 		}, nil, []string{"no_watcher: tasks t1, t2 are live and no watcher runs; waiting for it: 1 seat hand-in -> " + install}},
 		{"no watcher, a request waiting", beat.WatcherStopped, false, func(f *fixture) {
-			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "rw", "req", "r1")
+			p := f.e.Home.Tasks("t1", "seats", "soldier-1", "rw", "req", "r1")
 			os.MkdirAll(filepath.Dir(p), 0o700)
 			os.WriteFile(p, nil, 0o600)
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> " + install}},
@@ -205,12 +205,12 @@ func TestDiagnose(t *testing.T) {
 		{"seat whose pid runs another program, its pane gone, reported", beat.WatcherReady, false, func(f *fixture) {
 			execd(f)
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(f.e.Home.Tasks("t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"note: seat t1/soldier-1: the seat's pid %p now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %p"}},
 		{"seat exited, exit notice sent", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(f.e.Home.Tasks("t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, nil},
 		{"seat exited at an attention code", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
@@ -228,22 +228,22 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, parent seat climbs out of its dir", beat.WatcherReady, false, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x"), badParent("boss/../../x")}, unreported...)},
 		{"every seat dead at once, unreported, one reader voted", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
+			os.WriteFile(f.e.Home.Tasks("t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = proc.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1"}},
 		{"every seat asked dead at once, each a reader that voted", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
-			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			os.Remove(f.e.Home.Tasks("t1", "seats", "soldier-1", "ident"))
 			for _, tag := range []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
-				os.WriteFile(f.e.Home.Path("tasks", tag[:2], "seats", tag[3:], "verdict"), []byte("PASS ok\n"), 0o600)
+				os.WriteFile(f.e.Home.Tasks(tag[:2], "seats", tag[3:], "verdict"), []byte("PASS ok\n"), 0o600)
 				f.host.state[tag] = proc.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> the verdicts count in round 1, so wait for the round with munsu inbox t1 --wait"}},
 		{"every seat dead at once, one reader absent", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
+			os.WriteFile(f.e.Home.Tasks("t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = proc.Dead
 			}
@@ -258,7 +258,7 @@ func TestDiagnose(t *testing.T) {
 				f.host.state[tag] = proc.Dead
 			}
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(f.e.Home.Tasks("t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1, munsu restart t1/reviewer-2.r1"}},
 		{"two seats dead, one alive", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)

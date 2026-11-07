@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -43,8 +44,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, ""},
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
 			Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
+			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = config.Project{Path: f.primary}
 			c, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				f.t.Fatal(err)
@@ -94,7 +95,7 @@ func TestRestartRefusals(t *testing.T) {
 		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"resume on --harness with a session file", "soldier-1", "plain", withSessionDir("plain", "s.jsonl"), ""},
 		{"resume on a harness that fails to expand", "soldier-1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{cfg:x}\"\n"), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"session_dir: \"{cfg:x}\"\n"), 0o600)
 		}, "harness fake: {cfg:x}: unknown placeholder"},
 		{"dynamic seat whose spawn never finished", "soldier-2", "", func(f *fixture, tk *Task) { f.halfSpawn("soldier-2") },
 			"t1/soldier-2 never finished spawning; resume it with munsu start t1"},
@@ -115,7 +116,7 @@ func TestRestartRefusals(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "plain.yaml"), []byte(plain), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("plain.yaml"), []byte(plain), 0o600)
 			tk := f.mustStart("t1")
 			for _, name := range []string{"soldier", "reviewer"} {
 				r := tk.Layout.Roles[name]

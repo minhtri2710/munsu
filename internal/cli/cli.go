@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -40,7 +41,7 @@ type app struct {
 	terminal bool
 	// width wraps help; 0 when the terminal reports none.
 	width int
-	host  func(name, home string) (pane.Host, error)
+	host  func(name string, h store.Home) (pane.Host, error)
 	// svc is the OS user manager that runs the home's watcher service.
 	svc func() (*service.Service, error)
 	sys *task.Sys
@@ -83,7 +84,7 @@ func Execute() int {
 func processPATH(environ []string) string {
 	h, _ := store.Open(environ)
 	path, _ := store.LookupEnv(environ, "PATH")
-	return store.FilteredPATH(path, task.Env{Home: h}.Roots())
+	return store.FilteredPATH(path, h.SeatRoots())
 }
 
 func (a *app) run(args []string) int {
@@ -183,7 +184,7 @@ func (a *app) open() error {
 	if err != nil {
 		return err
 	}
-	c, err := store.LoadConfig(h)
+	c, err := config.Load(h)
 	switch {
 	case err != nil && a.getenv("MUNSU_SEAT") != "":
 		e := task.Env{Home: h, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Environ: a.environ, Sys: a.sys}
@@ -204,7 +205,7 @@ func (a *app) openOptional(how string) error {
 	if err != nil {
 		return err
 	}
-	c, err := store.LoadConfig(h)
+	c, err := config.Load(h)
 	if err != nil {
 		a.cfgErr, c = err, nil
 	}
@@ -225,7 +226,7 @@ func configFix(err error) string {
 	if errors.Is(err, store.ErrNextStep) {
 		return ""
 	}
-	if errors.Is(err, store.ErrBadConfig) {
+	if errors.Is(err, config.ErrBad) {
 		return "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check"
 	}
 	return "make it a readable file, then run munsu check"
@@ -239,7 +240,7 @@ func (a *app) configStep() string {
 	return configFix(a.cfgErr)
 }
 
-func (a *app) env(h store.Home, c *store.Config) {
+func (a *app) env(h store.Home, c *config.Config) {
 	a.e = task.Env{Home: h, Config: c, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ)
@@ -248,7 +249,7 @@ func (a *app) env(h store.Home, c *store.Config) {
 		if a.e.Seat != "" {
 			return nil, errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or " + task.Step(a.e.Up(), "ask %s"))
 		}
-		return a.host(name, h.Root)
+		return a.host(name, h)
 	}
 }
 

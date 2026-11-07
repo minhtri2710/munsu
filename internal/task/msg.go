@@ -739,7 +739,7 @@ func (m *Message) read(id, rel, parent string) error {
 
 // List loads every live task.
 func List(e Env) ([]*Task, error) {
-	ents, err := os.ReadDir(e.Home.Path("tasks"))
+	ents, err := os.ReadDir(e.Home.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

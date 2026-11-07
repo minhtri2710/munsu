@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -156,7 +157,9 @@ func TestDoctorExit(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-			r.a.host = func(name, _ string) (pane.Host, error) { return pane.New(name, "/"+strings.Repeat("h", 200)) }
+			r.a.host = func(name string, _ store.Home) (pane.Host, error) {
+				return pane.New(name, store.Home{Root: "/" + strings.Repeat("h", 200)})
+			}
 		}}, false, 1, "set host with", 0, "home path too long"},
 		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
 		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
@@ -345,7 +348,7 @@ func TestGCDefault(t *testing.T) {
 		id, _, _ := strings.Cut(name, ".")
 		write(t, filepath.Join(r.home, ".munsu", "tasks", ".done", name, "task.yaml"), task.Task{ID: id})
 	}
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), config.Config{})
 	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1"`) || strings.Contains(r.out.String(), `"t2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}

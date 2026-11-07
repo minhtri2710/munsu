@@ -47,7 +47,7 @@ func ExeOf(path string) (Exe, error) {
 // ReadBeat reads watch.beat; one without its executable reads as unreadable.
 func ReadBeat(h store.Home) (Beat, error) {
 	var b Beat
-	err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b)
+	err := store.ReadYAML(h.WatchBeat(), 4<<10, &b)
 	if err == nil && b.Exe == (Exe{}) {
 		err = errors.New("watch.beat names no executable")
 	}
@@ -83,7 +83,7 @@ func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.T
 		return WatcherStopped, b
 	case err != nil:
 		return WatcherUnknown, b
-	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program || !store.Held(h.Path("watch.lock"), 0):
+	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program || !store.Held(h.WatchLock(), 0):
 		return WatcherStopped, b
 	case b.Ready.IsZero():
 		return WatcherStarting, b
