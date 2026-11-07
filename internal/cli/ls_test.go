@@ -236,7 +236,7 @@ func TestLsDeadStep(t *testing.T) {
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
-			s, err := r.a.snapshot("t1", "")
+			s, err := r.a.snapshot("t1", "", false)
 			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
@@ -246,7 +246,7 @@ func TestLsDeadStep(t *testing.T) {
 			if pills := strings.Join(dashboard.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
-			if s, err = r.a.snapshot("t1", tc.seat); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
+			if s, err = r.a.snapshot("t1", tc.seat, false); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
 				t.Errorf("capture %q note %q: %v, want note %q", s.Capture, s.CaptureNote, err, tc.note)
 			}
 		})
@@ -370,7 +370,7 @@ func TestLsSeatNotes(t *testing.T) {
 					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
 				}
 			}
-			s, err := r.a.snapshot("t1", "")
+			s, err := r.a.snapshot("t1", "", false)
 			if err != nil || len(s.Tasks) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
@@ -458,9 +458,14 @@ func TestLsNotice(t *testing.T) {
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
-			s, err := r.a.snapshot("t1", "")
-			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked {
+			s, err := r.a.snapshot("t1", "", false)
+			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked || s.Tasks[0].Notices != nil || strings.Contains(r.out.String(), "council_t1") {
 				t.Fatalf("snapshot %+v: %v, want unacked %v", s.Tasks, err, tc.unacked)
+			}
+			// Only the dashboard's snapshot reads the notice lines of t1's own lead inbox.
+			s, err = r.a.snapshot("t1", "", true)
+			if want := tc.posted && !tc.acks && tc.parent == ""; err != nil || len(s.Tasks) != 1 || slices.Equal(s.Tasks[0].Notices, []string{"council_t1_u-t1_1"}) != want || !want && s.Tasks[0].Notices != nil {
+				t.Fatalf("dashboard snapshot notices %q: %v", s.Tasks[0].Notices, err)
 			}
 		})
 	}

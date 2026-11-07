@@ -92,31 +92,48 @@ func (e Env) warn(s string) {
 
 var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
 
-// taskDir is tasks/<id>, or verify/task for a harness verify task, whose id form no task id
-// can take, so stop, ls and the watcher never see it.
-func (e Env) taskDir(id string) (taskdir.Dir, error) {
-	if verifyRE.MatchString(id) {
-		return taskdir.Dir(e.Home.Verify("task")), nil
-	}
-	return taskdir.Dir(e.Home.Tasks(id)), checkID(id)
+// verifyID is whether id has the form of a harness verify task's id, which no task id can take.
+func verifyID(id string) bool { return verifyRE.MatchString(id) }
+
+// place is where a task lives: dir, its task dir, tasks/<id> or the tasks/.done record a stop
+// moved it to; trees, the dir its trees go in; and vdir, for a harness verify task only, the
+// verify dir that holds both and the scratch repo standing in for the primary. A verify task
+// has no lead inbox, so whoever ran the command gets its notices.
+type place struct {
+	dir   taskdir.Dir
+	trees string
+	vdir  string
 }
 
-// treesDir holds the task's trees; a verify task keeps them in its verify dir.
-func (t *Task) treesDir(e Env) string {
-	if verifyRE.MatchString(t.ID) {
-		return filepath.Join(filepath.Dir(string(t.dir)), "trees")
+// placeOf is where task id lives: tasks/<id>, or verify/task for a harness verify task, whose
+// id form no task id can take, so stop, ls and the watcher never see it.
+func placeOf(h store.Home, id string) place {
+	if verifyID(id) {
+		return place{taskdir.Dir(h.Verify("task")), h.Verify("trees"), h.Verify()}
 	}
-	return e.Home.Trees(t.ID)
+	return place{taskdir.Dir(h.Tasks(id)), h.Trees(id), ""}
+}
+
+// repo is the scratch repo of a harness verify task's place.
+func (p place) repo() string { return filepath.Join(p.vdir, "repo") }
+
+// place is where task id lives, or why id is no task id.
+func (e Env) place(id string) (place, error) {
+	p := placeOf(e.Home, id)
+	if p.vdir != "" {
+		return p, nil
+	}
+	return p, checkID(id)
 }
 
 // primary is the repo munsu runs git in for t: the configured primary, or for a harness
 // verify the scratch repo, which must be a real dir inside the verify dir.
 func (t *Task) primary(e Env) (string, error) {
 	p := e.Config.Projects[t.Project].Path
-	if !verifyRE.MatchString(t.ID) {
+	if t.vdir == "" {
 		return p, nil
 	}
-	if _, err := store.Inside(p, filepath.Dir(string(t.dir))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := store.Inside(p, t.vdir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("the verify repo %w", err)
 	}
 	return p, nil
@@ -170,7 +187,7 @@ type Task struct {
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
-	dir    taskdir.Dir
+	place  `yaml:"-"`
 }
 
 var (
@@ -180,7 +197,7 @@ var (
 )
 
 func checkID(id string) error {
-	if verifyRE.MatchString(id) {
+	if verifyID(id) {
 		return fmt.Errorf("task id %s is reserved for munsu harness verify; pick another id, for example %s", id, suggest(id))
 	}
 	if idRE.MatchString(id) && !badID.MatchString(id) {
@@ -229,7 +246,7 @@ func suggest(id string) string {
 	if s == "" {
 		return "task1"
 	}
-	if verifyRE.MatchString(s) {
+	if verifyID(s) {
 		return strings.Replace(s, "-", ".", 1)
 	}
 	return s
@@ -244,22 +261,22 @@ func Load(e Env, id string) (*Task, error) { return load(e, id, false) }
 func loadLocked(e Env, id string) (*Task, error) { return load(e, id, true) }
 
 func load(e Env, id string, locked bool) (*Task, error) {
-	dir, err := e.taskDir(id)
+	p, err := e.place(id)
 	if err != nil {
 		return nil, err
 	}
-	t, err := loadAt(dir, id)
-	if err != nil && string(dir) == e.Home.Tasks(id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
-		if _, lerr := os.Lstat(string(dir)); lerr == nil {
-			return nil, &refusal{string(dir) + " is not a task", "munsu doctor names the step"}
+	t, err := loadAt(p, id)
+	if err != nil && p.vdir == "" && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
+		if _, lerr := os.Lstat(string(p.dir)); lerr == nil {
+			return nil, &refusal{string(p.dir) + " is not a task", "munsu doctor names the step"}
 		}
 	}
 	return t, err
 }
 
-// loadAt loads the task id from dir: tasks/<id>, or a tasks/.done record of it.
-func loadAt(dir taskdir.Dir, id string) (*Task, error) {
-	t := &Task{dir: dir}
+// loadAt loads the task id from p: tasks/<id>, or with p.dir a tasks/.done record of it.
+func loadAt(p place, id string) (*Task, error) {
+	t := &Task{place: p}
 	if err := store.ReadYAML(t.dir.TaskYAML(), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, &store.NoTask{ID: id}
@@ -514,7 +531,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	chain := func() ([]string, error) {
 		t, err := Load(e, id)
 		if rec != "" {
-			t, err = loadAt(taskdir.Dir(rec), id)
+			t, err = loadAt(recordPlace(e, id, rec), id)
 		}
 		if err != nil {
 			return nil, err

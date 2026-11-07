@@ -2219,7 +2219,7 @@ func TestStartGate(t *testing.T) {
 				f.round(old, old.BaseSha, "PASS")
 				old.Parent = "boss/captain-1"
 				ack := taskdir.Dir(f.e.Home.Tasks("boss")).Seat("captain-1").Ack()
-				if err := errors.Join(old.save(), os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, old.NoticeKey("council", 1)), nil, 0o600)); err != nil {
+				if err := errors.Join(old.save(), os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, old.NoticeKey(NoticeCouncil, "", 1).String()), nil, 0o600)); err != nil {
 					t.Fatal(err)
 				}
 			}

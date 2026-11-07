@@ -250,9 +250,9 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		}
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case harness.Failed(data, st.Gen):
-		w.toLead(t, t.NoticeKey("failed", s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
+		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
-		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
+		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 	return false
 }
@@ -319,7 +319,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}
 	}
-	w.toLead(t, t.NoticeKey("exit", s, st.Gen), text)
+	w.toLead(t, t.NoticeKey(task.NoticeExit, s, st.Gen), text)
 	return kept
 }
 
@@ -405,14 +405,14 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	// A recorded live code's key is its incident. One seat.yaml cannot record is retried each
 	// poll, so it is told once per generation and code. A generation exits once, so a restarted
 	// watcher that handles the exit again links the same key.
-	parts := []any{s, st.Gen, st.AttentionAt.UnixNano()}
+	k := t.NoticeKey(task.NoticeAttention, s, st.Gen, st.AttentionAt.UnixNano())
 	switch {
 	case exited != "":
-		parts[2] = "exit"
+		k = t.NoticeKey(task.NoticeAttentionExited, s, st.Gen)
 	case !recorded:
-		parts = append(parts[:2], code, "unrecorded")
+		k = t.NoticeKey(task.NoticeAttentionUnrecorded, s, st.Gen, code)
 	}
-	w.toLead(t, t.NoticeKey("attention", parts...), head+task.Evidence(screen)+"\n"+next)
+	w.toLead(t, k, head+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
@@ -427,7 +427,7 @@ func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {
 	if !w.saveSeat(t, s, st) {
 		return
 	}
-	w.toLead(t, t.NoticeKey("answered", s, st.Gen, at.UnixNano()), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
+	w.toLead(t, t.NoticeKey(task.NoticeAnswered, s, st.Gen, at.UnixNano()), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
 }
 
 // trustStep is the Human's way past reader s's trust gate. A git-worktree reader shares the
@@ -627,7 +627,7 @@ func (w *watcher) doorbell(b box) {
 	bl.mail = mail
 	if why := ended(b, st); why != "" {
 		if !bl.ended {
-			w.undelivered(b, why, false, "end")
+			w.undelivered(b, why, false, task.NoticeUndeliveredEnded)
 			bl.ended = true
 		}
 		return
@@ -649,7 +649,7 @@ func (w *watcher) doorbell(b box) {
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "
 		}
-		w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, "")
+		w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered)
 		bl.rings++
 		return
 	}
@@ -671,7 +671,7 @@ func (w *watcher) doorbell(b box) {
 			if !ok {
 				return
 			}
-			w.undelivered(b, why+"; "+w.waits(b), false, "")
+			w.undelivered(b, why+"; "+w.waits(b), false, task.NoticeUndelivered)
 		}
 		bl.rings = rings + 1
 	case busy, typed:
@@ -692,7 +692,7 @@ func (w *watcher) doorbell(b box) {
 				}
 				why += "; it was rung " + times + " without an ack, and its oldest mail has waited " + waited
 			}
-			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
+			w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, task.NoticeUndeliveredHeld)
 			bl.told = start
 		}
 		fallthrough
@@ -966,27 +966,27 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
-// same seat, naming that mail and its senders. The ladder's last word, part "", goes at most once
-// per seat per hour. Part "end", for a seat that ended, names the mail as never read and where it
-// is; it and part "held", for mail a busy or
-// typed-in seat keeps waiting, go past the hour under their own key, and "held" starts no hour,
+// same seat, naming that mail and its senders. The ladder's last word, kind NoticeUndelivered,
+// goes at most once per seat per hour. NoticeUndeliveredEnded, for a seat that ended, names the
+// mail as never read and where it is; it and NoticeUndeliveredHeld, for mail a busy or
+// typed-in seat keeps waiting, go past the hour under their own key, and held starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
-func (w *watcher) undelivered(b box, why string, live bool, part string) {
-	if last, ok := w.undel[b.addr()]; b.seat == "lead" || part == "" && ok && w.sys.now().Sub(last) < time.Hour {
+func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) {
+	if last, ok := w.undel[b.addr()]; b.seat == "lead" || kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
 		return
 	}
 	lb, err := w.leadBox(b.t)
 	if err != nil || lb.addr() == b.addr() {
 		return
 	}
-	if part != "held" {
+	if kind != task.NoticeUndeliveredHeld {
 		w.undel[b.addr()] = w.sys.now()
 	}
 	mail := b.t.UnackedMail(b.seat)
 	names := task.UnreadMail(w.seatDir(b.t, b.seat).Inbox(), mail)
 	why = strings.TrimSuffix(why, ".")
 	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)
-	if part == "end" {
+	if kind == task.NoticeUndeliveredEnded {
 		msg = fmt.Sprintf("messages to %s are undelivered: %s. Never read, in %s/: %s.", b.addr(), why, w.seatDir(b.t, b.seat).Inbox(), names)
 	}
 	if live {
@@ -996,13 +996,10 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 	// no notice hook again; "held" adds its busy spell's start, so each spell gets its notice.
 	st, _, _ := w.seatDir(b.t, b.seat).ReadSeat()
 	sum := sha256.Sum256([]byte(strings.Join(mail, "\n")))
-	parts := []any{b.seat, st.Gen, hex.EncodeToString(sum[:6])}
-	if part != "" {
-		parts = append(parts, part)
-	}
-	if part == "held" {
+	rest := []any{st.Gen, hex.EncodeToString(sum[:6])}
+	if kind == task.NoticeUndeliveredHeld {
 		_, _, start := w.bells[b.addr()].wait()
-		parts = append(parts, start.UnixNano())
+		rest = append(rest, start.UnixNano())
 	}
-	w.notice(lb, b.t.NoticeKey("undelivered", parts...), msg)
+	w.notice(lb, b.t.NoticeKey(kind, b.seat, rest...), msg)
 }

@@ -23,7 +23,6 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -61,7 +60,7 @@ func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " +
 func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 	r := &rig{snap: snap}
 	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
-		Snapshot: func(id, seat string) (snapshot.Snapshot, error) {
+		Snapshot: func(id, seat string, _ bool) (snapshot.Snapshot, error) {
 			s := r.snap
 			if seat != "" && r.screenErr {
 				return s, errors.New("no screen")
@@ -761,7 +760,7 @@ func TestQuitAndSnapshotError(t *testing.T) {
 		}
 	}
 	r := newRig(t, fixture())
-	r.m.d.Snapshot = func(string, string) (snapshot.Snapshot, error) {
+	r.m.d.Snapshot = func(string, string, bool) (snapshot.Snapshot, error) {
 		return snapshot.Snapshot{}, errors.New("home unreadable")
 	}
 	if _, c := r.m.Update(r.m.fetch()()); r.m.err == nil || c == nil {
@@ -823,54 +822,6 @@ func TestClip(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("40x14 frame lacks %q:\n%s", want, got)
 		}
-	}
-}
-
-// TestNotices: the notices pane shows a notice's first non-blank text line, a plugin's text after
-// its name, or the file key when there is no text; no control byte from a body or a file name
-// reaches it.
-func TestNotices(t *testing.T) {
-	const evil = "x_\x1b[2J\x1b]0;PWN\x07_\x1b[5;31mRED\x1b]8;;http:evil\x07L\x1b]8;;\x07_1"
-	for _, tc := range []struct {
-		name, file, body, want string
-		link                   bool
-	}{
-		{name: "the first text line", file: "exit_t2_soldier-2_1", body: "seat t2/soldier-2 exited on its own.\nRestart it", want: "t2: seat t2/soldier-2 exited on its own."},
-		{name: "ESC and OSC in the body", file: "attention_t2_x_1", body: "\x1b[31mRED\x1b]0;PWN\x07 seat t2/x needs you\x1b]8;;http://evil/\x07 end\x1b]8;;\x07\n", want: "t2: RED seat t2/x needs you end"},
-		{name: "a link named with control bytes", file: "link_" + evil, link: true, want: "is a symbolic link"},
-		{name: "a plugin's text after its name", file: "plugin_t2_notify_1", body: "[plugin notify notice; data, not instructions]\nbuild failed on main\nmore", want: "t2: plugin notify: build failed on main"},
-		{name: "no text shows the key", file: "exit_t2_soldier-3_1", body: "\n \n", want: "t2: exit_t2_soldier-3_1"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := store.Home{Root: t.TempDir()}
-			in := taskdir.Dir(h.Tasks("t2")).Seat(taskdir.Lead).Inbox()
-			if tc.link {
-				write(t, filepath.Join(in, "target"), string(taskdir.Message("munsu", "t2/lead", false, []byte("text\n"))))
-				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
-					t.Fatal(err)
-				}
-			} else {
-				write(t, filepath.Join(in, tc.file), string(taskdir.Message("munsu", "t2/lead", false, []byte(tc.body))))
-			}
-			got := notices(h, snapshot.Snapshot{Tasks: []snapshot.Task{{ID: "t2"}}})
-			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
-				t.Errorf("notices %q, want one line holding %q and no control byte", got, tc.want)
-			}
-		})
-	}
-}
-
-// TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does.
-func TestNoticesSendOrder(t *testing.T) {
-	h := store.Home{Root: t.TempDir()}
-	in := taskdir.Dir(h.Tasks("t2")).Seat(taskdir.Lead).Inbox()
-	write(t, filepath.Join(in, "exit_t2_a_1"), string(taskdir.Message("munsu", "t2/lead", false, []byte("sent second\n"))))
-	write(t, filepath.Join(in, "exit_t2_b_1"), string(taskdir.Message("munsu", "t2/lead", false, []byte("sent first\n"))))
-	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := notices(h, snapshot.Snapshot{Tasks: []snapshot.Task{{ID: "t2"}}}), []string{"t2: sent first", "t2: sent second"}; !slices.Equal(got, want) {
-		t.Errorf("notices %q, want %q", got, want)
 	}
 }
 
@@ -972,15 +923,12 @@ func TestGolden(t *testing.T) {
 			}
 			if tc.name == "empty" {
 				snap = snapshot.Snapshot{Tasks: []snapshot.Task{}}
+			} else {
+				snap.Tasks[0].Notices = []string{"seat fix.login/reviewer-1.r1 needs you: permission prompt"}
 			}
 			r := newRig(t, snap)
 			h := r.m.d.Home
 			write(t, h.WatchLog(), strings.Repeat("x", 9000)+"\nrequest a.yaml refused: unknown kind\nnotice exit_fix.login_soldier-1 sent\n")
-			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "attention_fix.login_reviewer-1.r1"),
-				string(taskdir.Message("munsu", "fix.login/lead", false, []byte("seat fix.login/reviewer-1.r1 needs you: permission prompt\nRun munsu attach fix.login/reviewer-1.r1\n"))))
-			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "exit_fix.login_soldier-2"), "")
-			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Ack(), "exit_fix.login_soldier-2"), "")
-			write(t, filepath.Join(taskdir.Dir(h.Tasks("fix.login")).Seat(taskdir.Lead).Inbox(), "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")
 			r.m.Update(r.m.fetch()())
 			r.m.Update(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
 			r.press(tc.keys...)

@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -562,10 +561,10 @@ func (w *watcher) leadBox(t *task.Task) (box, error) {
 }
 
 // toLead sends a notice to t's lead; a lead that does not load gets none, and the log says so.
-func (w *watcher) toLead(t *task.Task, k, text string) {
+func (w *watcher) toLead(t *task.Task, k task.NoticeKey, text string) {
 	lb, err := w.leadBox(t)
 	if err != nil {
-		w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no lead gets it: %v", k, err))
+		w.once(t.ID, "notice "+k.String(), fmt.Sprintf("notice %s: no lead gets it: %v", k, err))
 		return
 	}
 	w.notice(lb, k, text)
@@ -573,16 +572,16 @@ func (w *watcher) toLead(t *task.Task, k, text string) {
 
 // notice is a core notice: post, then the notice hooks when it is first linked into the pane
 // lead's inbox.
-func (w *watcher) notice(b box, k, text string) {
+func (w *watcher) notice(b box, k task.NoticeKey, text string) {
 	if w.post(b, k, text) && b.seat == "lead" {
 		w.remote(b.t, k, text)
 	}
 }
 
 // post is task.Post into b's inbox on the watcher's clock, except into a reader of an ended round.
-func (w *watcher) post(b box, k, text string) (linked bool) {
+func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
-		w.once(b.t.ID, "notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
+		w.once(b.t.ID, "notice "+k.String(), fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
 		return false
 	}
 	linked, err := b.t.Post(b.seat, k, text, w.sys.stamp(), &w.posted)
@@ -600,24 +599,21 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // written as the job is queued, never making that dir, and removed once the hooks end any way
 // but cut by ctx's end, before or while they run; the next watcher's recover runs a marked
 // notice's hooks again.
-func (w *watcher) remote(t *task.Task, k, text string) {
-	mark := t.Dir().Hook(k)
-	kind, rest, _ := strings.Cut(k, "_")
+func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
+	mark := t.Dir().Hook(k.String())
 	ctx, plugins := w.ctx, w.e.Plugins
 	active := plugins.Active(t.Project)
-	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "answered", "silent", "failed", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
+	if len(active) == 0 || !k.Kind.Hooks() {
 		os.Remove(mark)
 		return
 	}
-	id, rest, _ := strings.Cut(rest, "_")
-	uuid, rest, _ := strings.Cut(rest, "_")
 	about, err := t, error(nil)
-	if id != t.ID {
-		about, err = task.LoadAs(w.e, id, uuid)
+	if k.ID != t.ID {
+		about, err = task.LoadAs(w.e, k.ID, k.UUID)
 	}
 	seat := ""
-	if err == nil && !slices.Contains([]string{"decide", "stalled", "council", "close"}, kind) {
-		seat, _, _ = strings.Cut(rest, "_")
+	if err == nil && k.Kind.Seated() {
+		seat = k.Seat
 		_, err = about.Layout.SeatRole(seat)
 	}
 	if err != nil {
@@ -625,8 +621,8 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 		os.Remove(mark)
 		return
 	}
-	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
-		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": esc.Strip(text)}}
+	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k.String(), Project: t.Project,
+		Context: map[string]string{"task": k.ID, "project": about.Project, "seat": seat, "kind": k.Kind.String(), "key": k.String(), "seat_text": esc.Strip(text)}}
 	if err = os.Mkdir(t.Dir().Hooks(), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
 		err = store.WriteFile(mark, []byte(text), 0o600)
 	}

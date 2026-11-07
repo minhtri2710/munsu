@@ -296,7 +296,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if o.DryRun {
 		return t, nil
 	}
-	t.dir = taskdir.Dir(e.Home.Tasks(o.ID))
+	t.place = placeOf(e.Home, o.ID)
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -31,11 +30,12 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-// Deps are the cli's code paths: Snapshot is ls, Run runs one munsu command with in as its stdin.
+// Deps are the cli's code paths: Snapshot is ls, with notices each lead's unacked notice lines
+// too, Run runs one munsu command with in as its stdin.
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
-	Snapshot func(id, seat string) (snapshot.Snapshot, error)
+	Snapshot func(id, seat string, notices bool) (snapshot.Snapshot, error)
 	Run      func(in string, args ...string) error
 }
 
@@ -133,12 +133,12 @@ func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgrou
 func (m *model) fetch() tea.Cmd {
 	sel := m.sel
 	return func() tea.Msg {
-		s, err := m.d.Snapshot("", "")
+		s, err := m.d.Snapshot("", "", true)
 		if err != nil {
 			return fetched{err: err}
 		}
 		sel = survivor(seatsOf(s), sel)
-		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.WatchLog(), 8<<10), notices: notices(m.d.Home, s)}
+		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.WatchLog(), 8<<10), notices: notices(s)}
 	}
 }
 
@@ -149,7 +149,7 @@ func (m *model) read(sel string) []string {
 	if seat == "" {
 		return nil
 	}
-	one, err := m.d.Snapshot(id, seat)
+	one, err := m.d.Snapshot(id, seat, false)
 	if err != nil {
 		return []string{err.Error()}
 	}
@@ -186,41 +186,15 @@ func tail(path string, n int64) []string {
 	return lines
 }
 
-// notices lists the line of each unacked notice in each lead's inbox, in send order. A notice's name is its key,
-// which holds `_`; a seat's message is a uuid, and task ids hold no `_`.
-func notices(h store.Home, s snapshot.Snapshot) []string {
+// notices lists each lead's unacked notice lines, each after its task's id.
+func notices(s snapshot.Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
-		lead := taskdir.Dir(h.Tasks(t.ID)).Seat(taskdir.Lead)
-		ents, _ := taskdir.SendOrder(lead.Inbox())
-		for _, d := range ents {
-			if _, err := os.Lstat(filepath.Join(lead.Ack(), d.Name())); err != nil && taskdir.IsNotice(d.Name()) {
-				out = append(out, t.ID+": "+noticeLine(filepath.Join(lead.Inbox(), d.Name())))
-			}
+		for _, l := range t.Notices {
+			out = append(out, t.ID+": "+l)
 		}
 	}
 	return out
-}
-
-// noticeLine is a notice's first non-blank text line after its header, a plugin's after the
-// plugin's frame line and name, its key when it has no text, or why it is unreadable.
-func noticeLine(path string) string {
-	f, err := store.OpenNoFollow(path)
-	if err != nil {
-		return esc.Strip(err.Error())
-	}
-	defer f.Close()
-	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
-	_, body, _ := taskdir.ParseHead(string(b))
-	by, text := "", esc.Strip(body)
-	if name, rest, ok := plugin.Unframe(text); ok {
-		by, text = "plugin "+name+": ", rest
-	}
-	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
-	if len(lines) == 0 {
-		return esc.Strip(filepath.Base(path))
-	}
-	return by + lines[0]
 }
 
 // execFn runs a command that takes over the terminal while the dashboard is paused.

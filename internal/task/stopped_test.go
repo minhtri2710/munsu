@@ -30,7 +30,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"a parent with no seat", "boss", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: taskdir.Dir(t.TempDir())}
+			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, place: place{dir: taskdir.Dir(t.TempDir())}}
 			if err := tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("a", 40), Outcome: taskdir.RoundOpen}); err != nil {
 				t.Fatal(err)
 			}
@@ -38,7 +38,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 			if tc.parent == "" {
 				tc.inbox, tc.ack = tk.SeatDir("lead").Inbox(), tk.SeatDir("lead").Ack()
 			}
-			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name != "council_c1_u1_1" {
+			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name.String() != "council_c1_u1_1" {
 				t.Errorf("CouncilNotice(%q) = %q, %q, %q, %v; want %q, %q, %v", tc.parent, name, inbox, ack, ok, tc.inbox, tc.ack, tc.ok)
 			}
 		})

@@ -274,17 +274,16 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 }
 
 // refusedNotice tells from, "lead" or a seat of t, why munsu refused its message name to to,
-// "" when unread; a seat that never reads its mail again has its lead told instead. The key's
-// "mail" keeps it apart from a refused hand-in's or request's; a name that is not a uuid is keyed
-// by its sha256, so a long or odd name still makes a short, plain key. to comes from the seat's
-// header and some whys repeat it, so the text cuts name, to and why.
+// "" when unread; a seat that never reads its mail again has its lead told instead. A name that
+// is not a uuid is keyed by its sha256, so a long or odd name still makes a short, plain key. to
+// comes from the seat's header and some whys repeat it, so the text cuts name, to and why.
 func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 	part := name
 	if !taskdir.IsMail(name) {
 		sum := sha256.Sum256([]byte(name))
 		part, name = hex.EncodeToString(sum[:])[:16], plugin.Ends(name, 60, 20)
 	}
-	k, whose := t.NoticeKey("refused", from, "mail", part), "your"
+	k, whose := t.NoticeKey(task.NoticeRefusedMail, from, part), "your"
 	if to != "" {
 		name += " to " + plugin.Ends(to, 60, 20)
 	}
@@ -319,14 +318,14 @@ func (w *watcher) heldNotice(t *task.Task, s string) {
 	if len(ents) == 0 {
 		return
 	}
-	k := t.NoticeKey("held", s, ents[0].Name())
+	k := t.NoticeKey(task.NoticeHeld, s, ents[0].Name())
 	root, err := t.Root(w.e)
 	if err != nil {
-		w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+		w.once(t.ID, "notice "+k.String(), fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 		return
 	}
 	for _, d := range ents {
-		if exists(filepath.Join(w.seatDir(root, "lead").Inbox(), t.NoticeKey("held", s, d.Name()))) {
+		if exists(filepath.Join(w.seatDir(root, "lead").Inbox(), t.NoticeKey(task.NoticeHeld, s, d.Name()).String())) {
 			return
 		}
 	}
@@ -411,7 +410,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		}
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
-			w.notice(box{t, s}, t.NoticeKey("refused", s, req), "munsu refused your hand-in: "+esc.OneLine(err.Error()))
+			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), "munsu refused your hand-in: "+esc.OneLine(err.Error()))
 		} else if r.Access == "read" {
 			if h.Result = w.mark(t, s, taskdir.Mark{Verdict: taskdir.Verdict(h.Verdict), Rest: req}); h.Result == "" {
 				continue
@@ -447,7 +446,7 @@ func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 	if m.Verdict == taskdir.VerdictAbsent {
 		text = fmt.Sprintf("your verdict %s for round %d was ignored: you were recorded absent (%s)", verdict, rd.N, m.Rest)
 	}
-	w.notice(box{t, s}, t.NoticeKey("late", s, req), text)
+	w.notice(box{t, s}, t.NoticeKey(task.NoticeLate, s, req), text)
 }
 
 // record answers consumed file p of task t, in a seat dir's handin/ or req/: it writes v whole
@@ -496,7 +495,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 			first, _, _ := strings.Cut(err.Error(), "\n")
 			why := notTip(h.Sha, t.Branch(s), tip, " ("+first+")")
 			w.record(t, p, handin{h, "refused: " + why})
-			w.notice(box{t, s}, t.NoticeKey("refused", s, req), why)
+			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), why)
 			return
 		}
 		w.record(t, p, handin{h, "ok"})
@@ -555,11 +554,11 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 		if lb.seat == "lead" {
 			lt += w.remember(t, s, req)
 		}
-		w.notice(lb, t.NoticeKey("handin", s, req), lt+screen)
+		w.notice(lb, t.NoticeKey(task.NoticeHandin, s, req), lt+screen)
 	}
 	for _, o := range t.Layout.Seats() {
 		if r, _ := t.Layout.SeatRole(o); r == up {
-			w.notice(box{t, o}, t.NoticeKey("handin", s, req), text(o)+screen)
+			w.notice(box{t, o}, t.NoticeKey(task.NoticeHandin, s, req), text(o)+screen)
 		}
 	}
 }
@@ -745,8 +744,8 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
 		if refusal != "" {
 			w.record(t, p, handin{h, "refused: " + refusal})
-			w.notice(box{t, s}, t.NoticeKey("refused", s, req), refusal)
-			w.toLead(t, t.NoticeKey("refused", s, req), refusal)
+			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), refusal)
+			w.toLead(t, t.NoticeKey(task.NoticeRefused, s, req), refusal)
 			return
 		}
 		// munsu review may have opened a round on this sha while the hooks ran.
@@ -786,7 +785,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 		return
 	}
 	w.once(t.ID, k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
-	w.toLead(t, t.NoticeKey("close", fmt.Sprintf("r%d", n), sha),
+	w.toLead(t, t.CloseKey(n, sha),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, esc.Strip(err.Error())))
 }
 
@@ -796,7 +795,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seatDir(t, s).ReadSeat()
 	step, _ := w.e.DeadStep(t, s)
-	w.toLead(to, t.NoticeKey("spawn", s, st.Gen), failNote(t.ID, s, err, step))
+	w.toLead(to, to.FailKey(t, t.ID, "", s, st.Gen, 0, err), failNote(t.ID, s, err, step))
 }
 
 // failNote is the lead's notice that seat s of task id did not start, or with no s that id did
@@ -830,10 +829,9 @@ func (w *watcher) seatsFailed(by *task.Task, req, id string, n int, err error) s
 }
 
 // failed is seatsFailed for task id, recursing into each KidError; it adds the seats that did not
-// start to seats, and id to ids if it had any other failure. An id that does not load gets its
-// notices keyed on by, with req, which a replay keeps and a new request changes, and the cause's
-// hash for the generation it cannot read, and munsu ls as the step; a seat's too is of task-level
-// kind close, since remote reads a seat of by from a spawn key, and runs no hook for one by lacks.
+// start to seats, and id to ids if it had any other failure. Each notice is keyed by FailKey; an
+// id that does not load gets munsu ls as the step, and a seat's notice is of task-level kind
+// close, since remote reads a seat of by from a spawn key, and runs no hook for one by lacks.
 func (w *watcher) failed(by *task.Task, req, id string, n int, err error, seats, ids *[]string) {
 	fails := task.SpawnFailures(err)
 	var rest []error
@@ -851,26 +849,22 @@ func (w *watcher) failed(by *task.Task, req, id string, n int, err error, seats,
 	if len(rest) > 0 {
 		*ids = append(*ids, id)
 	}
-	sum := func(e error) string {
-		s := sha256.Sum256([]byte(e.Error()))
-		return hex.EncodeToString(s[:6])
-	}
-	r, ls := fmt.Sprintf("r%d", n), "check it with munsu ls "+id
+	ls := "check it with munsu ls " + id
 	if k, lerr := task.Load(w.e, id); lerr == nil {
 		w.locked(k, func(t *task.Task) {
 			for _, f := range fails {
 				w.spawnFailed(by, t, f.Seat, f)
 			}
 			for _, e := range rest {
-				w.toLead(by, t.NoticeKey("close", r, sum(e)), failNote(id, "", e, ls))
+				w.toLead(by, by.FailKey(t, id, req, "", 0, n, e), failNote(id, "", e, ls))
 			}
 		})
 	} else {
 		for _, f := range fails {
-			w.toLead(by, by.NoticeKey("close", id, req, f.Seat, sum(f)), failNote(id, f.Seat, f, ls))
+			w.toLead(by, by.FailKey(nil, id, req, f.Seat, 0, n, f), failNote(id, f.Seat, f, ls))
 		}
 		for _, e := range rest {
-			w.toLead(by, by.NoticeKey("close", id, req, sum(e)), failNote(id, "", e, ls))
+			w.toLead(by, by.FailKey(nil, id, req, "", 0, n, e), failNote(id, "", e, ls))
 		}
 	}
 	for _, k := range kids {
@@ -904,7 +898,7 @@ func (w *watcher) retry(t *task.Task, s, req string) *backoff {
 	b.next = w.sys.now().Add(b.delay)
 	if !b.told && w.sys.now().Sub(b.since) >= time.Hour {
 		b.told = true
-		w.toLead(t, t.NoticeKey("retrying", s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
+		w.toLead(t, t.NoticeKey(task.NoticeRetrying, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
 	return b
 }
@@ -967,7 +961,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 						w.unacted(t, s, name, "", nil)
 						return
 					}
-					w.answer(t, s, name, "refused", why, "")
+					w.answer(t, s, name, task.NoticeRefused, why, "")
 				})
 			})
 			continue
@@ -982,7 +976,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 // refusal: an act that starts or runs after it is served. A request belongs to the task that
 // queued it: once a later task holds the id, an earlier request's hook having stopped t, it is not
 // acted on, and an action that ran is not answered; the watcher log names either.
-func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(ctx context.Context) (result, detail string, err error)) {
+func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(ctx context.Context) (result task.NoticeKind, detail string, err error)) {
 	acting := false
 	w.locked(t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Req(), name)
@@ -1009,16 +1003,17 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(c
 			if errors.As(err, &own) {
 				step = esc.Strip(own.Step)
 			}
-			w.answer(t, s, name, "refused", err.Error(), step)
+			w.answer(t, s, name, task.NoticeRefused, err.Error(), step)
 		default:
 			w.answer(t, s, name, result, detail, "")
 		}
 	})
 	if !answered {
+		word := result.String()
 		if err != nil {
-			result, detail = "refused:", esc.OneLine(err.Error())
+			word, detail = "refused:", esc.OneLine(err.Error())
 		}
-		w.log(fmt.Sprintf("request %s of %s/%s unanswered, %s %s: task %s is no longer the task %s that queued it", name, t.ID, s, result, detail, t.ID, t.UUID))
+		w.log(fmt.Sprintf("request %s of %s/%s unanswered, %s %s: task %s is no longer the task %s that queued it", name, t.ID, s, word, detail, t.ID, t.UUID))
 	}
 }
 
@@ -1060,7 +1055,7 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 	default:
 		step = "; read it there before you act on it yourself"
 	}
-	w.toLead(t, t.NoticeKey("undelivered", s, st.Gen, n),
+	w.toLead(t, t.NoticeKey(task.NoticeUndelivered, s, st.Gen, n),
 		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, taskdir.Answered(p), step))
 }
 
@@ -1122,7 +1117,7 @@ func leadCommand(data []byte, project string) string {
 }
 
 // validate reads request file p, then checks it as action does.
-func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result, detail string, err error), data []byte, why string) {
+func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), data []byte, why string) {
 	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
 	if _, ok := reqUUID(name); ok && err != nil {
 		return nil, nil, err.Error()
@@ -1134,7 +1129,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx contex
 // action checks request name's name, size, fields and grant, and returns the action a valid one
 // runs as a job, holding mu but not the flock. A replay checks the request its consumed file
 // holds here too, and its start only resumes.
-func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func(ctx context.Context) (result, detail string, err error), why string) {
+func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), why string) {
 	req, ok := reqUUID(name)
 	if !ok {
 		return nil, "the file name is not <uuid>.yaml"
@@ -1160,15 +1155,15 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
 			return nil, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
 		}
-		return func(ctx context.Context) (string, string, error) {
+		return func(ctx context.Context) (task.NoticeKind, string, error) {
 			e, seat, err := w.e, "", error(nil)
 			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
 				w.locked(t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
-				return "spawned", q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
+				return task.NoticeSpawned, q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
-			return "spawned", q.ID + "/" + seat, err
+			return task.NoticeSpawned, q.ID + "/" + seat, err
 		}, ""
 	case task.RequestStart:
 		if dry {
@@ -1181,7 +1176,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		if !r.CanStart {
 			return nil, fmt.Sprintf("role %s may not start tasks", role)
 		}
-		return func(ctx context.Context) (string, string, error) {
+		return func(ctx context.Context) (task.NoticeKind, string, error) {
 			e, by := w.e, t.ID+"/"+s
 			var c *task.Task
 			var err error
@@ -1195,7 +1190,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 					w.off(func() { r, err = k.Retire(ctx, e) })
 					w.afterStop(k, r)
 					if err != nil {
-						return "started", "", err
+						return task.NoticeStarted, "", err
 					}
 				}
 				w.off(func() {
@@ -1204,9 +1199,9 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			}
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
-				return "started", q.ID + "; " + w.seatsFailed(t, req, q.ID, w.rounds(q.ID), err), nil
+				return task.NoticeStarted, q.ID + "; " + w.seatsFailed(t, req, q.ID, w.rounds(q.ID), err), nil
 			}
-			return "started", q.ID, err
+			return task.NoticeStarted, q.ID, err
 		}, ""
 	case task.RequestManage:
 	default:
@@ -1243,9 +1238,9 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	case exists(string(w.taskDir(id))) && !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s%s", id, t.ID, s, own)
 	}
-	return func(ctx context.Context) (string, string, error) {
+	return func(ctx context.Context) (task.NoticeKind, string, error) {
 		detail, err := w.manage(ctx, t, s, req, id, seat, m)
-		return "managed", detail, err
+		return task.NoticeManaged, detail, err
 	}, why
 }
 
@@ -1359,7 +1354,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	}
 	for _, u := range r.Unread {
 		_, s, _ := strings.Cut(u.Seat, "/")
-		w.notice(lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, %s.", u.Seat, t.ID, u.Where()))
+		w.notice(lb, t.NoticeKey(task.NoticeUndeliveredStopped, s), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, %s.", u.Seat, t.ID, u.Where()))
 	}
 	posted := len(r.Unread) > 0
 	for _, n := range r.Moved.Route(w.e, r.Notices) {
@@ -1392,12 +1387,12 @@ func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 	act, why := w.action(t, s, name, data, true)
 	switch {
 	case why != "":
-		w.answer(t, s, name, "refused", why, "")
+		w.answer(t, s, name, task.NoticeRefused, why, "")
 	case k.Kind == task.RequestManage && k.Verb != "stop":
-		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran", "")
+		w.answer(t, s, name, task.NoticeRefused, "interrupted, perhaps after it ran", "")
 	default:
 		w.job(t.UUID, "", func() {
-			w.act(t, s, name, leadCommand(data, t.Project), data, func(ctx context.Context) (result, detail string, err error) {
+			w.act(t, s, name, leadCommand(data, t.Project), data, func(ctx context.Context) (result task.NoticeKind, detail string, err error) {
 				result, detail, err = act(ctx)
 				if k.Kind == task.RequestStart && errors.Is(err, task.ErrNotDescendant) {
 					err = errors.New("interrupted, perhaps after it ran")
@@ -1421,9 +1416,9 @@ func (b began) Unwrap() error { return b.error }
 // every step a seat cannot run follows a "; ". Then comes own, the refusal's step that the seat
 // runs itself, or with none the step to ask the seat it reports to; the lead's log keeps the
 // whole text.
-func (w *watcher) answer(t *task.Task, s, name, result, why, own string) {
-	p, text := filepath.Join(w.seatDir(t, s).Req(), name), result+" "+why
-	if result == "refused" {
+func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, why, own string) {
+	p, text := filepath.Join(w.seatDir(t, s).Req(), name), result.String()+" "+why
+	if result == task.NoticeRefused {
 		w.log(fmt.Sprintf("request %s refused: %s", taskdir.Answered(p), why))
 		why, _, _ = strings.Cut(esc.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
@@ -1452,7 +1447,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			case err == nil && c.Acting:
 				w.replay(t, s, d.Name(), []byte(c.Request))
 			default:
-				w.answer(t, s, d.Name(), "refused", "interrupted", "")
+				w.answer(t, s, d.Name(), task.NoticeRefused, "interrupted", "")
 			}
 		}
 	}
@@ -1485,12 +1480,16 @@ func (w *watcher) recover() {
 		ents, _ := os.ReadDir(t.Dir().Hooks())
 		for _, d := range ents {
 			text, err := store.ReadNoFollow(t.Dir().Hook(d.Name()), 1<<20)
+			k, ok := task.ParseNoticeKey(d.Name())
+			if err == nil && !ok {
+				err = errors.New("it is not a notice key")
+			}
 			if err != nil {
 				w.log(fmt.Sprintf("notice %s: no hook runs: %v", d.Name(), err))
 				os.Remove(t.Dir().Hook(d.Name()))
 				continue
 			}
-			w.remote(t, d.Name(), string(text))
+			w.remote(t, k, string(text))
 		}
 	}
 	done := map[string]bool{}

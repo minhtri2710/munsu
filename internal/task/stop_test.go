@@ -622,7 +622,7 @@ func TestStopRefusals(t *testing.T) {
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2))).Replace(tc.err))
+			want(t, err, strings.NewReplacer("<trees>", tk.trees, "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2))).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
 			late := strings.Contains(tc.err, " is kept: ") || strings.Contains(tc.err, " is released: ")
 			// Every blocker the checks before the kills find is one line of the one refusal.
@@ -1055,7 +1055,7 @@ func TestReleaseNotices(t *testing.T) {
 			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "MARK-release") })
 			held := slices.ContainsFunc(r.Notices, func(n plugin.Notice) bool { return strings.HasSuffix(n.Text, "\nMARK-release") })
 			var posted []string
-			for _, glob := range []string{f.e.Home.Done("*", "seats", "*", "inbox", "*"), filepath.Join(taskdir.Dir(f.e.Home.Tasks("*")).Seat("*").Inbox(), "*")} {
+			for _, glob := range []string{filepath.Join(taskdir.Dir(f.e.Home.Done("*")).Seat("*").Inbox(), "*"), filepath.Join(taskdir.Dir(f.e.Home.Tasks("*")).Seat("*").Inbox(), "*")} {
 				files, _ := filepath.Glob(glob)
 				for _, p := range files {
 					if b, _ := os.ReadFile(p); strings.Contains(string(b), "MARK-release") {

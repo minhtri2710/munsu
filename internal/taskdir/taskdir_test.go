@@ -2,10 +2,8 @@ package taskdir
 
 import (
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 )
 
 func read(t *testing.T, p string) string {
@@ -54,24 +52,6 @@ func TestFormats(t *testing.T) {
 		if got := tc.head.StampedBy(tc.sender); got != tc.want {
 			t.Errorf("%q.StampedBy(%q) = %v", tc.head, tc.sender, got)
 		}
-	}
-
-	out := filepath.Join(string(s), "m")
-	if err := os.WriteFile(out, []byte("from: forged\nto: t1/lead\nfrom: again\n\nfrom: body\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.Open(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := time.Unix(1700000000, 0)
-	err = Stamp(string(s), out, f, at, "t1/reviewer-1.r2")
-	f.Close()
-	if fi, _ := os.Stat(out); err != nil || !fi.ModTime().Equal(at) {
-		t.Fatalf("Stamp: %v, mtime %v", err, fi.ModTime())
-	}
-	if got, want := read(t, out), "from: t1/reviewer-1.r2\nto: t1/lead\n\nfrom: body\n"; got != want {
-		t.Errorf("stamped %q, want %q", got, want)
 	}
 
 	if err := d.AppendRounds(Round{N: 1, Sha: "aa", Outcome: RoundOpen}); err != nil {
@@ -154,7 +134,8 @@ func TestFormats(t *testing.T) {
 			t.Errorf("ParseRecord(%q) = %q %d %v", tc.name, id, sec, ok)
 		}
 	}
-	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) {
+	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) ||
+		!slices.Equal(NoticeParts(got), []string{"exit", "t1", "soldier-2", "1"}) {
 		t.Errorf("NoticeName = %q", got)
 	}
 }

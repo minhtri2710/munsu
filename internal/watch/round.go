@@ -53,7 +53,7 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, taskdir.Absent(why))
 }
 
-// outcome is the outcome the verdicts of round rd decide, task.RoundOpen while they do not; a
+// outcome is the outcome the verdicts of round rd decide, taskdir.RoundOpen while they do not; a
 // council's waits for every advisor. The ABSENT that OpenRound gave a reader when it superseded rd
 // is no verdict, so for an ended round it is the outcome its verdicts decided before that.
 func outcome(t *task.Task, rd taskdir.Round) taskdir.Outcome {
@@ -174,10 +174,10 @@ func (w *watcher) silenced(t *task.Task) {
 		}
 		k := council
 		if !t.Layout.Council {
-			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == taskdir.RoundStalled], rd.N)
+			k = t.NoticeKey(map[bool]task.NoticeKind{false: task.NoticeDecide, true: task.NoticeStalled}[rd.Outcome == taskdir.RoundStalled], "", rd.N)
 		}
 		switch {
-		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k)):
+		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k.String())):
 			return
 		case outcome(t, rd) == rd.Outcome:
 			w.tell(t, rd, rd.Outcome, make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
@@ -256,9 +256,9 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
 	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
-	kind := "decide"
+	kind := task.NoticeDecide
 	if out == taskdir.RoundStalled {
-		kind = "stalled"
+		kind = task.NoticeStalled
 	}
 	rest := strings.TrimPrefix(msg, head)
 	if r, ok := strings.CutPrefix(rest, " "); ok {
@@ -273,7 +273,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		body += w.remember(t, hs, req)
 	}
 	body += screens
-	k, tail := t.NoticeKey(kind, rd.N), ""
+	k, tail := t.NoticeKey(kind, "", rd.N), ""
 	if t.Layout.Council {
 		k, _, _, _ = t.CouncilNotice(w.e)
 		tail = concluded(t)
@@ -282,7 +282,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
 		if out == taskdir.RoundPass && hs != "" {
 			if root, err := t.Root(w.e); err != nil {
-				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+				w.once(t.ID, "notice "+k.String(), fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
 				w.notice(box{root, "lead"}, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
 			}
@@ -294,7 +294,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
 	if out == taskdir.RoundFail && hs != "" {
-		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg+screens)
+		w.notice(box{t, hs}, t.NoticeKey(kind, "", rd.N), msg+screens)
 	}
 }
 

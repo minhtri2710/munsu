@@ -55,6 +55,15 @@ func TestTally(t *testing.T) {
 // second outcome line.
 func TestReviewSupersedes(t *testing.T) {
 	t.Parallel()
+	// The open round a review supersedes is the last round of the round file, as Rounds reads
+	// a jumbled one.
+	jumbled := &Task{place: place{dir: taskdir.Dir(t.TempDir())}}
+	if err := os.WriteFile(jumbled.dir.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := jumbled.CurrentRound(); !ok || r.N != 3 {
+		t.Fatalf("open round %+v %v", r, ok)
+	}
 	const tri = "name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 3, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name     string

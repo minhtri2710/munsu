@@ -299,7 +299,7 @@ func TestStopChildren(t *testing.T) {
 				}
 			}
 			// The parent's own stop tells no parent seat that its child stopped.
-			if ns, _ := filepath.Glob(f.e.Home.Done("*", "seats", "*", "inbox", "stopped_*")); len(ns) != 0 {
+			if ns, _ := filepath.Glob(filepath.Join(taskdir.Dir(f.e.Home.Done("*")).Seat("*").Inbox(), "stopped_*")); len(ns) != 0 {
 				f.t.Errorf("stopped notices %v", ns)
 			}
 		}},

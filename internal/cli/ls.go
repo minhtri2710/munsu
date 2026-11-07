@@ -30,7 +30,7 @@ func (a *app) lsCmd() *cobra.Command {
 			if tr && seat == "" {
 				return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
 			}
-			s, err := a.snapshot(id, seat)
+			s, err := a.snapshot(id, seat, false)
 			if err == nil && tr {
 				// The snapshot holds at most id's task; a task ls does not list, such as a harness
 				// verify task, has no transcript under tasks/.
@@ -60,9 +60,10 @@ func (a *app) lsCmd() *cobra.Command {
 	return c
 }
 
-// snapshot is ls's snapshot.Build, with what only the app knows.
-func (a *app) snapshot(id, seat string) (snapshot.Snapshot, error) {
-	in := snapshot.In{CfgErr: a.cfgErr, ServiceStep: a.serviceStep}
+// snapshot is ls's snapshot.Build, with what only the app knows; notices reads the lead notice
+// lines only the dashboard shows.
+func (a *app) snapshot(id, seat string, notices bool) (snapshot.Snapshot, error) {
+	in := snapshot.In{CfgErr: a.cfgErr, ServiceStep: a.serviceStep, Notices: notices}
 	if a.cfgErr != nil {
 		in.ConfigStep = a.configStep()
 	}

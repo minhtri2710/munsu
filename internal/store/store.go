@@ -147,9 +147,12 @@ func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
 	return nil
 }
 
+// TempPrefix starts the name of a file being written, which no reader of its dir takes.
+const TempPrefix = ".tmp-"
+
 // writeTemp writes data to a fsynced temp file beside path and returns its name.
 func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	f, err := os.CreateTemp(filepath.Dir(path), TempPrefix+"*")
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
 		return "", &fs.PathError{Op: "write", Path: path, Err: pe.Err}

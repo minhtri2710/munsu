@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -36,6 +38,40 @@ func (t *Task) UnackedMail(seat string) []string {
 		}
 	}
 	return names
+}
+
+// LeadNotices is the line of each notice among mail, the unacked mail in t's lead inbox as
+// UnackedMail lists it, in its order. A notice's name is its key; a seat's message is a uuid.
+func (t *Task) LeadNotices(mail []string) []string {
+	var out []string
+	in := t.SeatDir(taskdir.Lead).Inbox()
+	for _, m := range mail {
+		if taskdir.IsNotice(m) {
+			out = append(out, noticeLine(filepath.Join(in, m)))
+		}
+	}
+	return out
+}
+
+// noticeLine is a notice's first non-blank text line after its header, a plugin's after the
+// plugin's frame line and name, its key when it has no text, or why it is unreadable.
+func noticeLine(path string) string {
+	f, err := store.OpenNoFollow(path)
+	if err != nil {
+		return esc.Strip(err.Error())
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+	_, body, _ := taskdir.ParseHead(string(b))
+	by, text := "", esc.Strip(body)
+	if name, rest, ok := plugin.Unframe(text); ok {
+		by, text = "plugin "+name+": ", rest
+	}
+	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
+	if len(lines) == 0 {
+		return esc.Strip(filepath.Base(path))
+	}
+	return by + lines[0]
 }
 
 // acked is whether seat acked the message name.

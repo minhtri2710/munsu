@@ -75,6 +75,9 @@ type Task struct {
 	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
 	// watcher stop the task.
 	NoticeUnacked bool `json:"-"`
+	// Notices are not in ls --json: the line of each unacked notice in the lead's inbox, in send
+	// order, read only when In.Notices asks.
+	Notices []string `json:"-"`
 }
 
 // Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
@@ -232,12 +235,13 @@ type Plugin struct {
 
 const ConfigDoesNotLoad = "config.yaml does not load"
 
-// In is what only the caller knows: why config.yaml did not load, the step for it then, and
-// the step for a watcher that is stopped or stale.
+// In is what only the caller knows: why config.yaml did not load, the step for it then, the
+// step for a watcher that is stopped or stale, and whether to read each live task's Notices.
 type In struct {
 	CfgErr      error
 	ConfigStep  string
 	ServiceStep func(state string, b beat.Beat) string
+	Notices     bool
 }
 
 // Build reads every live task, or one, and with seat that seat's capture. A stopped id is
@@ -422,8 +426,12 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
 	dir := taskdir.Dir(e.Home.Tasks(t.ID))
+	mail := t.UnackedMail("lead")
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(t.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
+		Unacked: len(mail), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
+	if in.Notices {
+		v.Notices = t.LeadNotices(mail)
+	}
 	if v.Unacked > 0 {
 		v.UnackedNext = "munsu inbox " + t.ID
 	}

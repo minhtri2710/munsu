@@ -710,7 +710,7 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 	}
 	var last time.Time
 	text := strings.Join(slices.Concat([]string{fmt.Sprintf("task %s was stopped %s", t.ID, how)}, branches, []string{"its record is " + done}), "; ")
-	if _, err := p.Post(seat, t.NoticeKey("stopped"), text, time.Now(), &last); err != nil {
+	if _, err := p.Post(seat, t.NoticeKey(NoticeStopped, ""), text, time.Now(), &last); err != nil {
 		e.warn(fmt.Sprintf("notice of the stop of %s to %s: %v", t.ID, t.Parent, err))
 	}
 }
@@ -920,7 +920,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		store.RemoveAll(e.Home.Cache(), e.Home.Cache(t.ID, name))
 	}
 	os.Remove(e.Home.Cache(t.ID))
-	os.Remove(t.treesDir(e))
+	os.Remove(t.trees)
 	return gone, keep(), nil
 }
 
@@ -1074,8 +1074,8 @@ func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error)
 	var err error
 	if s.Tree.Path != "" && !s.Caps().InPrimary {
 		role, _, _ := t.role(name)
-		prov, want := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))), filepath.Join(t.treesDir(e), name)
-		tree.Path, err = prove(s.Tree.Path, t.treesDir(e))
+		prov, want := worktree.CapsOf(cmp.Or(s.Provider, t.defaultProvider(e, role))), filepath.Join(t.trees, name)
+		tree.Path, err = prove(s.Tree.Path, t.trees)
 		if err == nil && tree.Path != "" && prov.AtSeat && !at(tree.Path, want) {
 			err = fmt.Errorf("%s is not the seat's tree %s", s.Tree.Path, want)
 		}
@@ -1099,8 +1099,8 @@ func (t *Task) owned(e Env, name string, s *taskdir.Seat) (worktree.Tree, error)
 	if errors.As(err, new(store.RootError)) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
 	}
-	if errors.Is(err, worktree.ErrNoDir) && verifyRE.MatchString(t.ID) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(string(t.dir)))
+	if errors.Is(err, worktree.ErrNoDir) && t.vdir != "" {
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, t.vdir)
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with %s", t.ID, name, err, t.Project, EditConfig)
@@ -1409,7 +1409,7 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	if err != nil {
 		return nil, err
 	}
-	t, err := loadAt(taskdir.Dir(dir), id)
+	t, err := loadAt(recordPlace(e, id, dir), id)
 	if err != nil {
 		return nil, err
 	}

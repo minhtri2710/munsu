@@ -214,7 +214,7 @@ func (a *app) startCmd() *cobra.Command {
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
-			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice })
+			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
 			res["messages"] = msgs
 			step, held := outcomeStep(t, msgs)
 			// A wait that ended in an error on a task no longer live has no inbox left to wait on.
@@ -270,7 +270,7 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 	for _, r := range rs {
 		if slices.ContainsFunc(msgs, func(m task.Message) bool {
 			b := filepath.Base(m.Path)
-			return b == t.NoticeKey("decide", r.N) || b == t.NoticeKey("stalled", r.N)
+			return b == t.NoticeKey(task.NoticeDecide, "", r.N).String() || b == t.NoticeKey(task.NoticeStalled, "", r.N).String()
 		}) {
 			held = r
 		}
@@ -935,7 +935,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 	if len(as) == n {
 		return as, nil
 	}
-	s, err := a.snapshot(id, "")
+	s, err := a.snapshot(id, "", false)
 	if err != nil {
 		return nil, err
 	}

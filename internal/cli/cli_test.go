@@ -1315,7 +1315,7 @@ func TestClocks(t *testing.T) {
 			if err := r.a.open(); err != nil {
 				t.Fatal(err)
 			}
-			s, err := r.a.snapshot("fix.login", seat)
+			s, err := r.a.snapshot("fix.login", seat, false)
 			if err != nil {
 				t.Fatal(err)
 			}

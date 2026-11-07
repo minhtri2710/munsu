@@ -94,7 +94,7 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.state[tag] = proc.Alive
 	h.gone = slices.DeleteFunc(h.gone, func(g string) bool { return g == tag })
 	id, seat, _ := strings.Cut(tag, "/")
-	err := store.WriteYAML(h.f.e.Home.Tasks(id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
+	err := store.WriteYAML(taskdir.Dir(h.f.e.Home.Tasks(id)).Seat(seat).Ident(), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
 	if tag == h.crash {
 		close(h.crashed)
 		runtime.Goexit()
@@ -108,7 +108,7 @@ func (h *fakeHost) PanePID(string, proc.Ident) (int, error) { return os.Getpid()
 func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
 	var rec proc.Ident
-	return !ok || store.ReadYAML(h.f.e.Home.Tasks(t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
+	return !ok || store.ReadYAML(taskdir.Dir(h.f.e.Home.Tasks(t)).Seat(seat).Ident(), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
 }
 func (h *fakeHost) Alive(tag string, _ proc.Ident) proc.State {
 	h.mu.Lock()
@@ -402,13 +402,28 @@ func (f *fixture) start(id, layout string) *task.Task {
 	return tk
 }
 
-// key is the notice key of kind about task id; a task that is not live has no uuid.
+// key is the file name of a notice of kind about task id, its parts as written on disk; a task
+// that is not live has no uuid.
 func (f *fixture) key(kind, id string, parts ...any) string {
-	tk := &task.Task{ID: id}
-	if k, err := task.Load(f.e, id); err == nil {
-		tk = k
+	tk := f.about(id)
+	s := []string{kind, tk.ID, tk.UUID}
+	for _, p := range parts {
+		s = append(s, fmt.Sprint(p))
 	}
-	return tk.NoticeKey(kind, parts...)
+	return strings.Join(s, "_")
+}
+
+// nk is the key of a notice of kind about task id.
+func (f *fixture) nk(kind task.NoticeKind, id, seat string, rest ...any) task.NoticeKey {
+	return f.about(id).NoticeKey(kind, seat, rest...)
+}
+
+// about is task id, or with only its id one that is not live.
+func (f *fixture) about(id string) *task.Task {
+	if k, err := task.Load(f.e, id); err == nil {
+		return k
+	}
+	return &task.Task{ID: id}
 }
 
 // advance moves the clock by d while a Run's jobs may read it.
@@ -2635,6 +2650,7 @@ func TestRoute(t *testing.T) {
 	// in for one opened before the stop. A row with no made runs only stopped. A stopped row logs
 	// log, or nothing when log is empty; a live row logs nothing.
 	const gone = "tasks/t1/seats: no such file or directory"
+	nk := (&task.Task{ID: "t1"}).NoticeKey(task.NoticeHandin, "soldier-1", m2)
 	mailed := func(from, to string) func(*fixture, *task.Task) {
 		return func(f *fixture, tk *task.Task) {
 			own, sender := filepath.Join(filepath.Dir(f.e.Home.Root), "opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
@@ -2655,7 +2671,7 @@ func TestRoute(t *testing.T) {
 			f.w.hold(tk, "soldier-1", string(sd), filepath.Join(sd.Outbox(), m1))
 		}, []string{"seats", "soldier-1", "held", m1}, gone},
 		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), nil, "t1/soldier-1 is not a spawned seat"},
-		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}, gone},
+		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, nk, "x") }, []string{"seats", "soldier-1", "inbox", nk.String()}, gone},
 		{"lead ring claim", func(f *fixture, tk *task.Task) { tk.ClaimLead([]string{m1}) }, []string{"seats", "lead", "rung", m1}, ""},
 	} {
 		for _, stop := range map[bool][]bool{false: {true, false}, true: {true}}[tc.made == nil] {
@@ -2855,7 +2871,7 @@ func TestChildHeld(t *testing.T) {
 	store.WriteYAML(f.dir("gk").TaskYAML(), &gk)
 	for range 2 {
 		f.files()
-		f.w.toLead(&gk, f.key("exit", "gk", "soldier-1", 1), "x")
+		f.w.toLead(&gk, f.nk(task.NoticeExit, "gk", "soldier-1", 1), "x")
 	}
 	if l := strings.Join(f.logs, "\n"); strings.Count(l, ": no root lead gets it: ") != 1 || strings.Count(l, "notice "+f.key("exit", "gk", "soldier-1", 1)+": no lead gets it: ") != 1 {
 		t.Fatalf("a lead that does not load: logs %q", f.logs)
@@ -2891,7 +2907,7 @@ func TestLeadBoxParent(t *testing.T) {
 				return fs
 			}
 			before := files()
-			f.w.toLead(kid, f.key("exit", "kid", "soldier-1", 1), "x")
+			f.w.toLead(kid, f.nk(task.NoticeExit, "kid", "soldier-1", 1), "x")
 			_, rootErr := kid.Root(f.e)
 			if tc.inbox != "" {
 				if got := f.read(f.path(filepath.FromSlash(tc.inbox), f.key("exit", "kid", "soldier-1", 1))); got == "" || rootErr != nil {
@@ -5612,24 +5628,24 @@ func TestNoticeHook(t *testing.T) {
 		return slices.DeleteFunc(lines[:len(lines)-1], func(l string) bool { return l == "" })
 	}
 	lead, seat := box{tk, "lead"}, box{tk, "soldier-1"}
-	k, cut := f.key("exit", "t1", "soldier-1", 1), f.key("exit", "t1", "soldier-1", 2)
+	k, cut := f.nk(task.NoticeExit, "t1", "soldier-1", 1), f.nk(task.NoticeExit, "t1", "soldier-1", 2)
 	restart := func() {
 		w := newWatcher(context.Background(), f.e, f.sys)
 		w.recover()
 		w.jobs.Wait()
 	}
 	// ended posts k into b on a watcher the signal ended, so its hooks only leave a marker.
-	ended := func(b box, k string) {
+	ended := func(b box, k task.NoticeKey) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		w := newWatcher(ctx, f.e, f.sys)
 		w.notice(b, k, "seat exited")
 		w.jobs.Wait()
-		if !exists(b.t.Dir().Hook(k)) {
+		if !exists(b.t.Dir().Hook(k.String())) {
 			t.Fatalf("no marker %s", k)
 		}
 	}
-	var held3 string
+	var held3 task.NoticeKey
 	for _, tc := range []struct {
 		name  string
 		send  func()
@@ -5637,29 +5653,29 @@ func TestNoticeHook(t *testing.T) {
 	}{
 		{"exit to the pane lead runs", func() { f.w.notice(lead, k, "seat exited\n\x1b[31mred\x1b[0m") }, 1},
 		{"the same key again runs none", func() { f.w.notice(lead, k, "seat exited") }, 1},
-		{"handin to the pane lead runs none", func() { f.w.notice(lead, f.key("handin", "t1", "w", "r"), "x") }, 1},
-		{"exit to a seat runs none", func() { f.w.notice(seat, f.key("exit", "t1", "x", 1), "x") }, 1},
-		{"decide through toLead runs", func() { f.w.toLead(tk, f.key("decide", "t1", 1), "PASS") }, 2},
-		{"undelivered to the pane lead runs", func() { f.w.notice(lead, f.key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
-		{"held to the pane lead runs", func() { f.w.notice(lead, f.key("held", "t1", "soldier-1", "m"), "x") }, 4},
-		{"held to a seat runs none", func() { f.w.notice(seat, f.key("held", "t1", "x", "m"), "x") }, 4},
-		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, f.key("exit", "t1", "nobody", 1), "x") }, 4},
-		{"held naming no live task runs none", func() { f.w.notice(lead, f.key("held", "gone", "soldier-1", "m"), "x") }, 4},
-		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, f.key("held", "t2", "captain-1", "m"), "x") }, 5},
+		{"handin to the pane lead runs none", func() { f.w.notice(lead, f.nk(task.NoticeHandin, "t1", "w", "r"), "x") }, 1},
+		{"exit to a seat runs none", func() { f.w.notice(seat, f.nk(task.NoticeExit, "t1", "x", 1), "x") }, 1},
+		{"decide through toLead runs", func() { f.w.toLead(tk, f.nk(task.NoticeDecide, "t1", "", 1), "PASS") }, 2},
+		{"undelivered to the pane lead runs", func() { f.w.notice(lead, f.nk(task.NoticeUndelivered, "t1", "soldier-1", 5), "x") }, 3},
+		{"held to the pane lead runs", func() { f.w.notice(lead, f.nk(task.NoticeHeld, "t1", "soldier-1", "m"), "x") }, 4},
+		{"held to a seat runs none", func() { f.w.notice(seat, f.nk(task.NoticeHeld, "t1", "x", "m"), "x") }, 4},
+		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, f.nk(task.NoticeExit, "t1", "nobody", 1), "x") }, 4},
+		{"held naming no live task runs none", func() { f.w.notice(lead, f.nk(task.NoticeHeld, "gone", "soldier-1", "m"), "x") }, 4},
+		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, f.nk(task.NoticeHeld, "t2", "captain-1", "m"), "x") }, 5},
 		{"a plugin notice of a core kind runs none", func() {
 			f.w.pluginNotices(tk, []plugin.Notice{{Kind: "decide", Text: "x", Plugin: "forge"}})
 		}, 5},
-		{"spawn to the pane lead runs", func() { f.w.notice(lead, f.key("spawn", "t1", "soldier-1", 1), "x") }, 6},
-		{"spawn of another task's seat runs", func() { f.w.notice(lead, f.key("spawn", "t2", "captain-1", 1), "x") }, 7},
-		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
-		{"answered to the pane lead runs", func() { f.w.notice(lead, f.key("answered", "t1", "soldier-1", 1, 5), "x") }, 9},
-		{"failed to the pane lead runs", func() { f.w.notice(lead, f.key("failed", "t1", "soldier-1", 1), "x") }, 10},
+		{"spawn to the pane lead runs", func() { f.w.notice(lead, f.nk(task.NoticeSpawn, "t1", "soldier-1", 1), "x") }, 6},
+		{"spawn of another task's seat runs", func() { f.w.notice(lead, f.nk(task.NoticeSpawn, "t2", "captain-1", 1), "x") }, 7},
+		{"close names no seat and runs", func() { f.w.notice(lead, f.nk(task.NoticeClose, "t1", "", "r1", "abc"), "x") }, 8},
+		{"answered to the pane lead runs", func() { f.w.notice(lead, f.nk(task.NoticeAnswered, "t1", "soldier-1", 1, 5), "x") }, 9},
+		{"failed to the pane lead runs", func() { f.w.notice(lead, f.nk(task.NoticeFailed, "t1", "soldier-1", 1), "x") }, 10},
 		{"a notice on an ended watcher runs no hook and keeps its marker", func() { ended(lead, cut) }, 10},
 		{"a restarted watcher runs it once", restart, 11},
 		{"another restart runs none", restart, 11},
 		{"a restart runs held about a task stopped meanwhile, from its record", func() {
 			f.start("t3", "stand")
-			held3 = f.key("held", "t3", "captain-1", "m")
+			held3 = f.nk(task.NoticeHeld, "t3", "captain-1", "m")
 			ended(lead, held3)
 			f.stopped("t3")
 			restart()
@@ -5669,15 +5685,15 @@ func TestNoticeHook(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			k := rec.NoticeKey("undelivered", "captain-1", "stop")
+			k := rec.NoticeKey(task.NoticeUndeliveredStopped, "captain-1")
 			ended(box{rec.Task, "lead"}, k)
 			restart()
-			if c := calls(); len(c) != 13 || !strings.Contains(c[12], rec.UUID+"/notice/"+k) || exists(filepath.Join(rec.Dir, "hooks", k)) {
+			if c := calls(); len(c) != 13 || !strings.Contains(c[12], rec.UUID+"/notice/"+k.String()) || exists(filepath.Join(rec.Dir, "hooks", k.String())) {
 				t.Fatalf("record notice: %d calls, last %q", len(c), c[len(c)-1])
 			}
 		}, 13},
 		{"a marker no active plugin runs is removed", func() {
-			ended(lead, f.key("exit", "t1", "soldier-1", 3))
+			ended(lead, f.nk(task.NoticeExit, "t1", "soldier-1", 3))
 			if err := f.e.Plugins.Disable("pager", ""); err != nil {
 				t.Fatal(err)
 			}
@@ -5696,14 +5712,14 @@ func TestNoticeHook(t *testing.T) {
 		t.Fatalf("logs %q", f.logs)
 	}
 	for i, want := range map[int]map[string]string{
-		0:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
+		0:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k.String(), "seat_text": "seat exited\nred"},
 		1:  {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "seat_text": "PASS"},
 		4:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "seat_text": "x"},
 		5:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
 		6:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
 		7:  {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
-		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut, "seat_text": "seat exited"},
-		11: {"task": "t3", "project": "p", "seat": "captain-1", "kind": "held", "key": held3, "seat_text": "seat exited"},
+		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut.String(), "seat_text": "seat exited"},
+		11: {"task": "t3", "project": "p", "seat": "captain-1", "kind": "held", "key": held3.String(), "seat_text": "seat exited"},
 	} {
 		var in struct {
 			Event   string
@@ -5721,8 +5737,8 @@ func TestNoticeHook(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	running, queued := f.key("failed", "t1", "soldier-1", 2), f.key("failed", "t1", "soldier-1", 3)
 	w := newWatcher(ctx, f.e, f.sys)
-	w.notice(lead, running, "x")
-	w.notice(lead, queued, "x")
+	w.notice(lead, f.nk(task.NoticeFailed, "t1", "soldier-1", 2), "x")
+	w.notice(lead, f.nk(task.NoticeFailed, "t1", "soldier-1", 3), "x")
 	for i := 0; i < 500 && len(calls()) < 14; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -5740,9 +5756,9 @@ func TestNoticeHook(t *testing.T) {
 	// ok hook logs none.
 	refused := f.key("attention", "t1", "soldier-1", 1)
 	os.WriteFile(filepath.Join(dir, "notice.out"), []byte(`{"refuse":"pager down"}`), 0o600)
-	f.w.notice(lead, refused, "blocked")
+	f.w.notice(lead, f.nk(task.NoticeAttention, "t1", "soldier-1", 1), "blocked")
 	f.w.jobs.Wait()
-	if l := logs.String(); strings.Contains(l, "plugin pager notice "+k) || !strings.Contains(l, "plugin pager notice "+refused+": pager down") ||
+	if l := logs.String(); strings.Contains(l, "plugin pager notice "+k.String()) || !strings.Contains(l, "plugin pager notice "+refused+": pager down") ||
 		exists(f.dir("t1").Hook(refused)) || !slices.Contains(f.inbox("t1", "lead"), refused) {
 		t.Fatalf("log %q inbox %v", l, f.inbox("t1", "lead"))
 	}
@@ -5752,7 +5768,7 @@ func TestNoticeHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	f.w.notice(lead, f.key("attention", "t1", "soldier-1", 2), "blocked")
+	f.w.notice(lead, f.nk(task.NoticeAttention, "t1", "soldier-1", 2), "blocked")
 	if d := time.Since(start); d > 500*time.Millisecond || !slices.Contains(f.inbox("t1", "lead"), f.key("attention", "t1", "soldier-1", 2)) {
 		t.Fatalf("the notice took %s, inbox %v", d, f.inbox("t1", "lead"))
 	}
@@ -5783,7 +5799,7 @@ func TestNoticeHookHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.w.notice(box{tk, "lead"}, f.key("exit", "t1", "soldier-1", 1), "seat exited")
+	f.w.notice(box{tk, "lead"}, f.nk(task.NoticeExit, "t1", "soldier-1", 1), "seat exited")
 	loaded, max := f.w.reload(), f.w.e.Config.MaxTasks
 	l.Unlock()
 	f.w.jobs.Wait()
@@ -6816,8 +6832,8 @@ func TestCouncilRerun(t *testing.T) {
 			if seat {
 				id, s = "boss", "captain-1"
 			}
-			if n := f.inbox(id, s); !slices.Contains(n, k.NoticeKey("council", 1)) {
-				t.Fatalf("the rerun's notice %s is not in %v", k.NoticeKey("council", 1), n)
+			if n := f.inbox(id, s); !slices.Contains(n, k.NoticeKey(task.NoticeCouncil, "", 1).String()) {
+				t.Fatalf("the rerun's notice %s is not in %v", k.NoticeKey(task.NoticeCouncil, "", 1).String(), n)
 			}
 		})
 	}
@@ -7197,7 +7213,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(f.inbox("t1", "lead")) != lead {
 		t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
 	}
-	f.w.notice(box{tk, reader}, "decide_t1_9", "late")
+	f.w.notice(box{tk, reader}, tk.NoticeKey(task.NoticeDecide, "", 9), "late")
 	if n := f.inbox("t1", reader); len(n) != 1 {
 		t.Fatalf("a notice was posted into an ended reader: %v", n)
 	}

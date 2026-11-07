@@ -44,6 +44,9 @@ func IsMail(name string) bool { return uuidName.MatchString(name) }
 // or uuid holds.
 func NoticeName(parts ...string) string { return strings.Join(parts, "_") }
 
+// NoticeParts splits a notice's name back into the parts NoticeName joined.
+func NoticeParts(name string) []string { return strings.Split(name, "_") }
+
 // IsNotice is whether name is a notice's, a key NoticeName made.
 func IsNotice(name string) bool { return strings.Contains(name, "_") }
 

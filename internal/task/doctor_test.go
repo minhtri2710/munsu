@@ -123,7 +123,7 @@ func TestDiagnose(t *testing.T) {
 			if inbox != nil {
 				dir := inbox(f)
 				os.MkdirAll(dir, 0o700)
-				os.WriteFile(filepath.Join(dir, tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+				os.WriteFile(filepath.Join(dir, tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
 			}
 		}
 	}
@@ -206,12 +206,12 @@ func TestDiagnose(t *testing.T) {
 		{"seat whose pid runs another program, its pane gone, reported", beat.WatcherReady, false, func(f *fixture) {
 			execd(f)
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
 		}, nil, []string{"note: seat t1/soldier-1: the seat's pid %p now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %p"}},
 		{"seat exited, exit notice sent", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
 		}, nil, nil},
 		{"seat exited at an attention code", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
@@ -259,7 +259,7 @@ func TestDiagnose(t *testing.T) {
 				f.host.state[tag] = proc.Dead
 			}
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1, munsu restart t1/reviewer-2.r1"}},
 		{"two seats dead, one alive", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)

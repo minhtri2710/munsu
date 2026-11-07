@@ -17,8 +17,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// StopReason is what stopped a task, which its tasks/.done record keeps in whyFile: one of the
-// constants, a managed stop's request and requesting seat, or ByPlugin's.
+// StopReason is what stopped a task, which its tasks/.done record keeps in Dir.StopReason: one of
+// the constants, a managed stop's request and requesting seat, or ByPlugin's.
 type StopReason string
 
 const (
@@ -84,7 +84,7 @@ func (r StopReason) Text(parent string) string {
 }
 
 // Record is the newest tasks/.done entry of a stopped task. Why is empty for a record with no
-// whyFile.
+// Dir.StopReason file.
 type Record struct {
 	*Task
 	Dir   string
@@ -131,14 +131,14 @@ func Stopped(e Env, id string) (*Record, error) {
 	if err != nil || len(recs) == 0 {
 		return nil, err
 	}
-	return record(id, recs, 0)
+	return record(e, id, recs, 0)
 }
 
 // stoppedAs returns the tasks/.done record of id that holds the task with uuid, or nil.
 func stoppedAs(e Env, id, uuid string) (*Record, error) {
 	recs, err := Records(e, id)
 	for i := range recs {
-		if r, err := record(id, recs, i); err == nil && r.UUID == uuid {
+		if r, err := record(e, id, recs, i); err == nil && r.UUID == uuid {
 			return r, nil
 		}
 	}
@@ -167,13 +167,20 @@ func LoadRecord(e Env, name string) (*Task, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
 	}
-	return loadAt(taskdir.Dir(e.Home.Done(name)), id)
+	return loadAt(recordPlace(e, id, e.Home.Done(name)), id)
+}
+
+// recordPlace is the place of task id's record in dir: id's own, with dir for its task dir.
+func recordPlace(e Env, id, dir string) place {
+	p := placeOf(e.Home, id)
+	p.dir = taskdir.Dir(dir)
+	return p
 }
 
 // record loads recs[i], a record of id, with the records older than it.
-func record(id string, recs []DoneRecord, i int) (*Record, error) {
+func record(e Env, id string, recs []DoneRecord, i int) (*Record, error) {
 	dir := recs[i].Dir
-	t, err := loadAt(taskdir.Dir(dir), id)
+	t, err := loadAt(recordPlace(e, id, dir), id)
 	if err != nil {
 		return nil, err
 	}
@@ -222,45 +229,45 @@ func (r *Record) mailNotice() error {
 	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, r.SeatDir("lead").Inbox())
 }
 
-// CouncilNotice names t's council notice and the dirs it sits in and the lead acks it in: the
-// lead's, or the parent seat's for a child task. ok is false for a task that is not a council
+// CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:
+// the lead's, or the parent seat's for a child task. ok is false for a task that is not a council
 // or has no round yet, and for a parent that is not a task and seat name: that one still has
-// its name but no dirs.
-func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
+// its key but no dirs.
+func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) {
 	rs, _ := t.dir.Rounds()
 	if !t.Layout.Council || len(rs) == 0 {
-		return "", "", "", false
+		return NoticeKey{}, "", "", false
 	}
-	name, box := t.NoticeKey("council", rs[0].N), t.SeatDir("lead")
+	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir("lead")
 	if t.Parent != "" {
 		pid, ps, ok := t.ParentSeat()
 		if !ok {
-			return name, "", "", false
+			return key, "", "", false
 		}
 		box = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps)
 	}
-	return name, box.Inbox(), box.Ack(), true
+	return key, box.Inbox(), box.Ack(), true
 }
 
 // CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
 // no ack: the watcher stops the council once the lead reads it.
 func (t *Task) CouncilNoticeUnacked(e Env) bool {
-	name, inbox, ack, ok := t.CouncilNotice(e)
+	key, inbox, ack, ok := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
-	_, ierr := os.Lstat(filepath.Join(inbox, name))
-	_, aerr := os.Lstat(filepath.Join(ack, name))
+	_, ierr := os.Lstat(filepath.Join(inbox, key.String()))
+	_, aerr := os.Lstat(filepath.Join(ack, key.String()))
 	return ierr == nil && aerr != nil
 }
 
 // noticeRead reports whether t is a council whose lead has acked its council notice.
 func (t *Task) noticeRead(e Env) bool {
-	name, _, ack, ok := t.CouncilNotice(e)
+	key, _, ack, ok := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
-	_, err := os.Lstat(filepath.Join(ack, name))
+	_, err := os.Lstat(filepath.Join(ack, key.String()))
 	return err == nil
 }
 

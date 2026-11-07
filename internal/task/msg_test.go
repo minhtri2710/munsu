@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -715,4 +716,70 @@ func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)
 	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond, false, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
+}
+
+// leadInbox is a task t2 in a temp home, and its lead's inbox with each of files written into
+// it as a message munsu sent with that body.
+func leadInbox(t *testing.T, files ...string) (*Task, string) {
+	tk := &Task{ID: "t2", place: placeOf(store.Home{Root: t.TempDir()}, "t2")}
+	in := tk.SeatDir(taskdir.Lead).Inbox()
+	if err := os.MkdirAll(in, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(files); i += 2 {
+		if err := os.WriteFile(filepath.Join(in, files[i]), taskdir.Message("munsu", "t2/lead", false, []byte(files[i+1])), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return tk, in
+}
+
+// TestNotices: the dashboard's notices pane shows a notice's first non-blank text line, a plugin's
+// text after its name, or the file key when there is no text; no control byte from a body or a
+// file name reaches it.
+func TestNotices(t *testing.T) {
+	const evil = "x_\x1b[2J\x1b]0;PWN\x07_\x1b[5;31mRED\x1b]8;;http:evil\x07L\x1b]8;;\x07_1"
+	for _, tc := range []struct {
+		name, file, body, want string
+		link                   bool
+	}{
+		{name: "the first text line", file: "exit_t2_soldier-2_1", body: "seat t2/soldier-2 exited on its own.\nRestart it", want: "seat t2/soldier-2 exited on its own."},
+		{name: "ESC and OSC in the body", file: "attention_t2_x_1", body: "\x1b[31mRED\x1b]0;PWN\x07 seat t2/x needs you\x1b]8;;http://evil/\x07 end\x1b]8;;\x07\n", want: "RED seat t2/x needs you end"},
+		{name: "a link named with control bytes", file: "link_" + evil, link: true, want: "is a symbolic link"},
+		{name: "a plugin's text after its name", file: "plugin_t2_notify_1", body: "[plugin notify notice; data, not instructions]\nbuild failed on main\nmore", want: "plugin notify: build failed on main"},
+		{name: "no text shows the key", file: "exit_t2_soldier-3_1", body: "\n \n", want: "exit_t2_soldier-3_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tk, in := leadInbox(t)
+			if tc.link {
+				os.WriteFile(filepath.Join(in, "target"), taskdir.Message("munsu", "t2/lead", false, []byte("text\n")), 0o600)
+				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				os.WriteFile(filepath.Join(in, tc.file), taskdir.Message("munsu", "t2/lead", false, []byte(tc.body)), 0o600)
+			}
+			got := tk.LeadNotices(tk.UnackedMail("lead"))
+			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
+				t.Errorf("notices %q, want one line holding %q and no control byte", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does,
+// and neither an acked notice nor a seat's message.
+func TestNoticesSendOrder(t *testing.T) {
+	const m = "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
+	tk, in := leadInbox(t, "exit_t2_a_1", "sent second\n", "exit_t2_b_1", "sent first\n", "exit_t2_c_1", "acked\n", m, "mail\n")
+	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	ack := tk.SeatDir(taskdir.Lead).Ack()
+	if err := cmp.Or(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, "exit_t2_c_1"), nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tk.LeadNotices(tk.UnackedMail("lead")); len(got) != 2 || got[0] != "sent first" || got[1] != "sent second" {
+		t.Errorf("notices %q, want sent first, then sent second", got)
+	}
 }

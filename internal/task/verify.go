@@ -90,7 +90,10 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err != nil {
 		return nil, err
 	}
-	vdir, again := e.Home.Verify(), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
+	b := make([]byte, 4)
+	rand.Read(b)
+	id := "verify-" + hex.EncodeToString(b)
+	pl, again := placeOf(e.Home, id), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
 	lk, err := os.OpenFile(e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.VerifyLock(), again)
@@ -104,15 +107,12 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	} else if err != nil {
 		return nil, err
 	}
-	if err := reap(ctx, e, vdir, again); err != nil {
+	if err := reap(ctx, e, pl, again); err != nil {
 		return nil, err
 	}
-	b := make([]byte, 4)
-	rand.Read(b)
-	t := &Task{ID: "verify-" + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
-		BaseBranch: "main", Plugins: e.Plugins.Active(project), Layout: l}
-	t.dir = taskdir.Dir(filepath.Join(vdir, "task"))
-	repo := filepath.Join(vdir, "repo")
+	t := &Task{ID: id, UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
+		BaseBranch: "main", Plugins: e.Plugins.Active(project), Layout: l, place: pl}
+	repo := pl.repo()
 	e = scratchEnv(e, project, repo)
 
 	// Each verified role gets one seat of h. An access none role is verified as a writer, which
@@ -166,8 +166,8 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		}
 		passes = append(passes, p)
 	}
-	if err := t.discard(ctx, e, host, vdir, again); err != nil {
-		return passes, fmt.Errorf("verify teardown: %w", stuck(e, vdir, again, err))
+	if err := t.discard(ctx, e, host, again); err != nil {
+		return passes, fmt.Errorf("verify teardown: %w", stuck(e, pl, again, err))
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -229,18 +229,19 @@ func scratchEnv(e Env, project, repo string) Env {
 // refuses a vdir that is a symlink; RemoveAll unlinks a symlink inside it without following it.
 // An earlier task it cannot read, reach or tear down is refused, and the Human ends its seats
 // and removes vdir: a missing host binary does not mean its server and panes are gone.
-func reap(ctx context.Context, e Env, vdir, again string) error {
+func reap(ctx context.Context, e Env, pl place, again string) error {
+	vdir := pl.vdir
 	if fi, err := os.Lstat(vdir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symlink; remove it, then run %s", vdir, again)
 	}
 	var old Task
-	err := store.ReadYAML(taskdir.Dir(filepath.Join(vdir, "task")).TaskYAML(), 1<<20, &old)
+	err := store.ReadYAML(pl.dir.TaskYAML(), 1<<20, &old)
 	if errors.Is(err, fs.ErrNotExist) {
 		if err = os.RemoveAll(vdir); err == nil {
 			return nil
 		}
 	}
-	if err == nil && !verifyRE.MatchString(old.ID) {
+	if err == nil && placeOf(e.Home, old.ID) != pl {
 		err = fmt.Errorf("it holds task %q, not a verify task", old.ID)
 	}
 	var t *Task
@@ -252,23 +253,24 @@ func reap(ctx context.Context, e Env, vdir, again string) error {
 		host, err = e.Host(t.Host)
 	}
 	if err == nil {
-		err = t.discard(ctx, scratchEnv(e, t.Project, filepath.Join(vdir, "repo")), host, vdir, again)
+		err = t.discard(ctx, scratchEnv(e, t.Project, pl.repo()), host, again)
 	}
 	if err != nil {
-		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, stuck(e, vdir, again, err))
+		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, stuck(e, pl, again, err))
 	}
 	return nil
 }
 
-// stuck adds the Human's way out to a verify that cannot clear vdir itself: end the seats
-// whose pids vdir records and still run as those seats, remove vdir, run again. A stepped
-// refusal keeps its own step.
-func stuck(e Env, vdir, again string, err error) error {
+// stuck adds the Human's way out to a verify that cannot clear vdir, pl's verify dir, itself:
+// end the seats whose pids vdir records and still run as those seats, remove vdir, run again. A
+// stepped refusal keeps its own step.
+func stuck(e Env, pl place, again string, err error) error {
 	if errors.As(err, new(stepped)) {
 		return err
 	}
+	vdir := pl.vdir
 	var pids []string
-	idents, _ := filepath.Glob(taskdir.Dir(filepath.Join(vdir, "task")).Seat("*").Ident())
+	idents, _ := filepath.Glob(pl.dir.Seat("*").Ident())
 	for _, p := range idents {
 		var id proc.Ident
 		if store.ReadYAML(p, 1<<20, &id) == nil && proc.Running(id, e.Sys.probe) != proc.Dead {
@@ -422,9 +424,9 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 	}
 }
 
-// discard tears the verify task's seats down, then removes vdir whole. A seat whose
-// identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
-func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again string) error {
+// discard tears the verify task's seats down, then removes its verify dir whole. A seat whose
+// identity cannot be read is refused, as stop refuses it, and the dir stays for the next run.
+func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string) error {
 	ss := map[string]*taskdir.Seat{}
 	for _, name := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
 		if s, err := t.seat(name); err == nil {
@@ -438,7 +440,7 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, vdir, again s
 	if _, _, err := p.teardown(ctx, e, t.deliver(e)); err != nil {
 		return err
 	}
-	return os.RemoveAll(vdir)
+	return os.RemoveAll(t.vdir)
 }
 
 // ScreenFrame opens Evidence's screen.

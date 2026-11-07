@@ -320,7 +320,7 @@ func lockFile(path string) (*os.File, error) {
 func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
-	dest := filepath.Join(t.treesDir(e), name)
+	dest := filepath.Join(t.trees, name)
 	if r.Access == "none" {
 		return os.MkdirAll(t.SeatDir(name).Work(), 0o700)
 	}
@@ -394,7 +394,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		return err
 	}
 	if !inPrimary {
-		if _, err := store.Inside(s.Tree.Path, t.treesDir(e)); err != nil {
+		if _, err := store.Inside(s.Tree.Path, t.trees); err != nil {
 			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
 		}
 	}

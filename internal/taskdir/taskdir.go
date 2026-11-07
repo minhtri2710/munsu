@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // Dir is a task dir: tasks/<id>, a tasks/.done record or a verify task's. Each method is the path
@@ -76,14 +78,11 @@ func (d Dir) Mkdir(p string) error {
 	return nil
 }
 
-// tempPrefix starts the name of a file being written, which no reader of its dir takes.
-const tempPrefix = ".tmp-"
-
 // Temp creates a file in dir that readers of dir skip until it is renamed or linked.
-func Temp(dir string) (*os.File, error) { return os.CreateTemp(dir, tempPrefix+"*") }
+func Temp(dir string) (*os.File, error) { return os.CreateTemp(dir, store.TempPrefix+"*") }
 
-// IsTemp is whether name is a file Temp made.
-func IsTemp(name string) bool { return strings.HasPrefix(name, tempPrefix) }
+// IsTemp is whether name is a file Temp or a store write made.
+func IsTemp(name string) bool { return strings.HasPrefix(name, store.TempPrefix) }
 
 // Answered is where the watcher keeps consumed hand-in or request p, in a seat's handin/ or
 // req/, once it is answered: seats/<s>/answered/<handin|req>/<name>. A p left beside its answer
