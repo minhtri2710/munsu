@@ -1534,6 +1534,15 @@ func (f *fixture) child() {
 	}
 }
 
+// unload is a host hook that makes task id not load, its task.yaml kept as <id>.yaml in HOME.
+func (f *fixture) unload(id string) func() {
+	return func() {
+		good, _ := os.ReadFile(f.path(id, "task.yaml"))
+		os.WriteFile(f.e.Home.Path(id+".yaml"), good, 0o600)
+		os.WriteFile(f.path(id, "task.yaml"), []byte("{\n"), 0o600)
+	}
+}
+
 const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 
 // TestRequestRefusals: one blocking and one nearest valid row per request check, and per
@@ -1877,22 +1886,27 @@ func TestManagedRetire(t *testing.T) {
 }
 
 // TestManagedReviewSupersedes: a seat's review request that ends an open round answers managed
-// with the superseded round and its outcome; over no open round, with the round it opened.
+// with the superseded round and its outcome; over no open round, with the round it opened. When
+// gk does not load once the kill of its old readers began, the lead's notice of a reader that did
+// not start is keyed on the request, with munsu ls as the step, and the notice hooks run; a new
+// request with the same failure posts anew.
 func TestManagedReviewSupersedes(t *testing.T) {
 	t.Parallel()
-	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
+	const review = "kind: manage\nverb: review\ntarget: gk\n"
 	for _, tc := range []struct {
 		row    string
 		opened bool
 		fail   string
 		kill   string // a tag whose kill fails
+		unload string // a tag whose kill makes gk not load
 		want   []string
 	}{
-		{"an open round", true, "", "", []string{"round 1 ended STALLED", "superseded by round 2"}},
-		{"no round", false, "", "", []string{"round 1 opened"}},
-		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.", []string{"superseded by round 2", "did not open its round cleanly"}},
-		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "", []string{"superseded by round 2", "gk/reviewer-2.r2 did not start"}},
-		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "", []string{"round 1 opened", "gk/reviewer-2.r1 did not start"}},
+		{"an open round", true, "", "", "", []string{"round 1 ended STALLED", "superseded by round 2"}},
+		{"no round", false, "", "", "", []string{"round 1 opened"}},
+		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.", "", []string{"superseded by round 2", "did not open its round cleanly"}},
+		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "", "", []string{"superseded by round 2", "gk/reviewer-2.r2 did not start"}},
+		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "", "", []string{"round 1 opened", "gk/reviewer-2.r1 did not start"}},
+		{"an open round, a reader fails to spawn and gk does not load", true, "gk/reviewer-2.", "", "gk/reviewer-1.r1", []string{"superseded by round 2", "gk/reviewer-2.r2 did not start"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -1910,12 +1924,16 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")
-			f.host.fail, f.host.killFail = tc.fail, tc.kill
-			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
+			f.host.fail, f.host.killFail, f.host.failMsg = tc.fail, tc.kill, ": \x1b[31mred\x1b[0m\rboom"
+			if tc.unload != "" {
+				f.host.onKill = map[string]func(){tc.unload: f.unload("gk")}
+				f.plugin("pager", "notice", nil)
+			}
+			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", m1+".yaml"), []byte(review), 0o600)
 			f.files()
 			f.files()
 			var c consumed
-			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
+			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c); err != nil || !strings.Contains(c.Result, "review of gk") || strings.Contains(c.Result, "superseded") != tc.opened || strings.Contains(c.Result, "did not") != (tc.fail+tc.kill != "") ||
 				tc.fail+tc.kill != "" && (!strings.HasSuffix(c.Result, "and the lead has the cause and the step") || slices.ContainsFunc([]string{"spawn of", "failed", "pane server down", "munsu"}, func(k string) bool { return strings.Contains(c.Result, k) })) ||
 				slices.ContainsFunc(tc.want, func(w string) bool { return !strings.Contains(c.Result, w) }) {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
@@ -1951,9 +1969,41 @@ func TestManagedReviewSupersedes(t *testing.T) {
 					t.Fatalf("requester text %q", mixed)
 				}
 			}
-			if tc.fail != "" {
+			if tc.fail != "" && tc.unload == "" {
 				seat := strings.TrimPrefix(tc.fail, "gk/")
 				f.notice("boss", f.key("spawn", "gk", seat, 1), []string{"seat " + tc.fail + " did not start: spawn of " + tc.fail + " failed", "revive it with munsu restart " + tc.fail}, nil)
+			}
+			if tc.unload == "" {
+				return
+			}
+			// m2, over a new commit, fails the same way in round 3, once the kill of round 2's
+			// readers began.
+			for i, m := range []string{m1, m2} {
+				if m == m2 {
+					os.Rename(f.e.Home.Path("gk.yaml"), f.path("gk", "task.yaml"))
+					os.WriteFile(filepath.Join(tree, "c.txt"), []byte("c\n"), 0o644)
+					git(t, tree, "add", "c.txt")
+					git(t, tree, "commit", "-q", "-m", "c")
+					f.host.onKill = map[string]func(){"gk/reviewer-1.r2": f.unload("gk")}
+					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", m2+".yaml"), []byte(review), 0o600)
+					f.files()
+					f.files()
+				}
+				seat := fmt.Sprintf("gk/reviewer-2.r%d", i+2)
+				var c consumed
+				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				all := slices.DeleteFunc(f.inbox("boss", "lead"), func(n string) bool { return !strings.HasPrefix(n, "spawn_") && !strings.HasPrefix(n, "close_") })
+				got := slices.DeleteFunc(slices.Clone(all), func(n string) bool {
+					return !strings.HasPrefix(n, f.key("close", "boss", "gk", m, strings.TrimPrefix(seat, "gk/"))+"_")
+				})
+				if !strings.HasSuffix(c.Result, seat+" did not start, and the lead has the cause and the step") || strings.Contains(c.Result, "failed") || strings.Contains(c.Result, "munsu") || len(all) != i+1 || len(got) != 1 {
+					t.Fatalf("review %s answered %q and posted %v of %v", m, c.Result, got, all)
+				}
+				f.notice("boss", got[0], []string{"seat " + seat + " did not start: spawn of " + seat + " failed: redboom\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
+				f.w.jobs.Wait()
+				if hooks, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+					t.Fatalf("notice hooks %q, logs %q", hooks, f.logs)
+				}
 			}
 		})
 	}
@@ -2062,11 +2112,7 @@ func TestStartRequest(t *testing.T) {
 	// gc/soldier-1, dead.
 	unload := func(f *fixture) {
 		f.host.state["gc/soldier-1"] = pane.Dead
-		f.host.onAlive = map[string]func(){"gc/soldier-1": func() {
-			good, _ := os.ReadFile(f.path("c2", "task.yaml"))
-			os.WriteFile(f.e.Home.Path("c2.yaml"), good, 0o600)
-			os.WriteFile(f.path("c2", "task.yaml"), []byte("{\n"), 0o600)
-		}}
+		f.host.onAlive = map[string]func(){"gc/soldier-1": f.unload("c2")}
 	}
 	for _, tc := range []struct {
 		name           string
@@ -2184,20 +2230,47 @@ func TestStartRequest(t *testing.T) {
 }
 
 // TestRestartRequest: a restart whose seat does not start after the kill is refused with no
-// cause or step in its text, and the lead gets the cause and the seat's dead step.
+// cause or step in its text, and the lead gets the cause and the seat's dead step. When kid does
+// not load once the kill began (m2, m3), the lead gets the cause and munsu ls as the step, keyed
+// on the request, and the notice hooks run: a new request with the same failure posts anew.
 func TestRestartRequest(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.child()
-	f.host.fail = "kid/soldier-1"
-	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte(validReq), 0o600)
-	f.files()
-	var c consumed
-	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "refused: kid/soldier-1 did not start, and the lead has the cause and the step;") || strings.Contains(c.Result, "spawn of") || strings.Contains(c.Result, "munsu restart") {
-		t.Fatalf("a restart that failed answered %q", c.Result)
+	f.plugin("pager", "notice", nil)
+	f.host.fail, f.host.failMsg = "kid/soldier-1", ": \x1b[31mred\x1b[0m\rboom"
+	var hash string // the cause's, in m2's key
+	for i, m := range []string{m1, m2, m3} {
+		if m == m3 {
+			os.Rename(f.e.Home.Path("kid.yaml"), f.path("kid", "task.yaml"))
+		}
+		if m != m1 {
+			f.host.onKill = map[string]func(){"kid/soldier-1": f.unload("kid")}
+		}
+		os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m+".yaml"), []byte(validReq), 0o600)
+		f.files()
+		var c consumed
+		store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+		if !strings.HasPrefix(c.Result, "refused: kid/soldier-1 did not start, and the lead has the cause and the step;") || strings.Contains(c.Result, "spawn of") || strings.Contains(c.Result, "boom") || strings.Contains(c.Result, "munsu restart") || strings.Contains(c.Result, "munsu ls") {
+			t.Fatalf("restart %s answered %q", m, c.Result)
+		}
+		all := slices.DeleteFunc(f.inbox("boss", "lead"), func(n string) bool { return !strings.HasPrefix(n, "spawn_") && !strings.HasPrefix(n, "close_") })
+		if m == m1 {
+			f.notice("boss", f.key("spawn", "kid", "soldier-1", "2"), []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
+			continue
+		}
+		key := f.key("close", "boss", "kid", m, "soldier-1") + "_"
+		got := slices.DeleteFunc(slices.Clone(all), func(n string) bool { return !strings.HasPrefix(n, key) })
+		if len(all) != i+1 || len(got) != 1 || m == m3 && strings.TrimPrefix(got[0], key) != hash {
+			t.Fatalf("restart %s posted %v of %v", m, got, all)
+		}
+		hash = strings.TrimPrefix(got[0], key)
+		f.notice("boss", got[0], []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed: redboom\n", "check it with munsu ls kid"}, []string{"\x1b", "\r"})
+		f.w.jobs.Wait()
+		if hooks, _ := os.ReadFile(f.e.Home.Path("plugins", "pager", "notice.all")); !strings.Contains(string(hooks), got[0]) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "no hook runs") }) {
+			t.Fatalf("notice hooks %q, logs %q", hooks, f.logs)
+		}
 	}
-	f.notice("boss", f.key("spawn", "kid", "soldier-1", "2"), []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
 }
 
 // TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
