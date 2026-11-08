@@ -262,17 +262,11 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 				for i, r := range rs {
 					causes[i] = r.Why
 				}
-				fix := "add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check"
-				if a.e.Seat != "" {
-					fix = task.Step(a.e.Up(), "tell %s")
-				}
+				fix := a.leadStep("add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check")
 				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
 			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts())); len(refs) > 0 {
-				fix := task.DanglingLayoutStep + ", then run munsu check"
-				if a.e.Seat != "" {
-					fix = task.Step(a.e.Up(), "tell %s")
-				}
+				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
 				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
 			}
 			notes = append(notes, task.NoLeadHarness(a.e, c)...)

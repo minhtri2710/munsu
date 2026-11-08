@@ -91,7 +91,7 @@ type rows struct {
 
 func (r rows) Seat(t snapshot.Task, s snapshot.Seat) (string, string, []string) {
 	mk, at := snapshot.Mark(s), t.ID+"/"+s.Name
-	if s.Busy && s.State == snapshot.SeatAlive {
+	if s.Busy {
 		mk = r.m.spin.View()
 	}
 	var under []string

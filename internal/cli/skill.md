@@ -31,7 +31,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its one `no_watcher` finding means the home's watcher is
    not ready while a task is live; `munsu service status` says why. A watcher is stale once its
-   last beat is over 90s old. Every command names the same step: `munsu service restart` for a
+   last beat is over {{.StaleSecs}}s old. Every command names the same step: `munsu service restart` for a
    watcher beside the home's registration file, since restart keeps that registration as it is,
    except that `munsu service status` names `munsu service install`, with what differs, for one
    that is not stale whose registration differs in more than a dropped server; for a stale one
@@ -66,7 +66,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    The adapter's `ready:` markers match the same bottom {{.BottomLines}} lines: the watcher rings no seat before
    its first hook state or ready match. Its `quiet_ignore` lists RE2 regexes tried on each screen
    line, trailing spaces trimmed; a line one matches is left out of the screen's hash, so a change in such lines alone neither restarts the `silent` wait nor saves a new screen, the one `munsu ls` shows from inside a seat, and a
-   bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `gen=$MUNSU_GEN state=<s>` its harness writes to the file `$MUNSU_BUSY`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about 10s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
+   bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `{{.HookLine}}` its harness writes to the file `${{.BusyEnv}}`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about {{.ClearSecs}}s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
@@ -169,7 +169,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat running; from
    inside tmux, press the prefix twice, then `d`. To type in a seat's pane yourself, hold it first,
    or the watcher's ring lands in your text. On tmux it waits while a writable client's last key
-   there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a read-only client, or one whose active pane is another, never holds it. A held ring tries again at the next 30 s poll, draft or not. herdr and rex never wait.
+   there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a read-only client, or one whose active pane is another, never holds it. A held ring tries again at the next {{.PollSecs}} s poll, draft or not. herdr and rex never wait.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}
@@ -263,7 +263,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
   switches. The writers work in it, and a commit of yours on their branch makes munsu refuse
   the next hand-in.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
-- The watcher reads files every second but polls panes about every 30s, so a seat's exit,
+- The watcher reads files every second but polls panes about every {{.PollSecs}}s, so a seat's exit,
   `silent`, `failed` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
 - A seat with access other than `none`, no attention flag and a hook state neither `idle` nor
   `done` gets you one `silent` notice, with no screen, once its screen, less its adapter's
@@ -287,7 +287,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
 - When a writer's screen shows an attention code, such as a trust dialog or a login prompt, you
   get an `attention` notice with its screen, and `munsu ls` shows `NEEDS YOU` and the code beside
   the seat. The Human answers it in the pane: `munsu hold <id>/<seat>`, then
-  `munsu attach <id>/<seat>`, then `munsu hold --off <id>/<seat>`. Once the seat goes on, its markers gone and a hook state other than `failed` or an ack written since the flag, or a `needs_input` dialog about 10s off the screen, munsu
+  `munsu attach <id>/<seat>`, then `munsu hold --off <id>/<seat>`. Once the seat goes on, its markers gone and a hook state other than `failed` or an ack written since the flag, or a `needs_input` dialog about {{.ClearSecs}}s off the screen, munsu
   clears the flag and posts an `answered` notice that makes no sound. Restart only a seat that
   exited or that you want relaunched; `session_not_found`, which its pane cannot answer, takes
   `munsu restart <id>/<seat> --fresh`, and `usage_limit` or `model_unavailable` a restart once the

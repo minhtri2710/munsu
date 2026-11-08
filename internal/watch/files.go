@@ -448,9 +448,9 @@ func (w *watcher) handins(t *task.Task, s string) {
 // lateNotice tells a reader that its second verdict was ignored, while its round is still open:
 // a reader of an ended round is gone by the time another could land.
 func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
-	rd, open := t.CurrentRound()
+	rd, open := t.ReaderRound(s)
 	m, err := w.seatDir(t, s).ReadMark()
-	if !open || roundOf(s) != rd.N || err != nil {
+	if !open || err != nil {
 		return
 	}
 	text := fmt.Sprintf("your later verdict %s for round %d was ignored; a reader's first verdict is final", verdict, rd.N)

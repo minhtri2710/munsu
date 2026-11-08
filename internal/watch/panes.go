@@ -313,7 +313,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		return kept
 	}
 	text := head + task.Evidence(last) + "\n" + next
-	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == layout.AccessRead && roundOf(s) == rd.N {
+	if rd, open := t.ReaderRound(s); open && t.Layout.Roles[st.Role].Access == layout.AccessRead {
 		if due, err := t.RoundDue(); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}

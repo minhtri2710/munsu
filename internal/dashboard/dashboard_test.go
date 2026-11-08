@@ -555,17 +555,13 @@ func TestSpinner(t *testing.T) {
 	if _, c := r.m.Update(r.m.spin.Tick()); c == nil {
 		t.Error("the spinner does not tick on while a seat is busy")
 	}
-	for _, tc := range []struct {
-		busy  bool
-		state snapshot.SeatState
-		spin  bool
-	}{{true, "alive", true}, {true, "dead", false}, {false, "alive", false}} {
+	for _, busy := range []bool{true, false} {
 		snap := fixture()
-		snap.Tasks[0].Seats[0].Busy, snap.Tasks[0].Seats[0].State = tc.busy, tc.state
+		snap.Tasks[0].Seats[0].Busy = busy
 		r.snap = snap
 		r.m.Update(r.m.fetch()())
-		if _, c := r.m.Update(r.m.spin.Tick()); (c != nil) != tc.spin || r.m.spinning != tc.spin {
-			t.Errorf("busy %v %s: spinning %v", tc.busy, tc.state, r.m.spinning)
+		if _, c := r.m.Update(r.m.spin.Tick()); (c != nil) != busy || r.m.spinning != busy {
+			t.Errorf("busy %v: spinning %v", busy, r.m.spinning)
 		}
 	}
 }
@@ -716,7 +712,7 @@ func TestScreenScroll(t *testing.T) {
 
 func TestClip(t *testing.T) {
 	snap := fixture()
-	snap.Tasks[0].Seats[0].State = "retired"
+	snap.Tasks[0].Seats[0].State, snap.Tasks[0].Seats[0].Busy = "retired", false
 	snap.Tasks[1].Seats[0].Hold = true
 	r := newRig(t, snap)
 	r.m.screen = []string{strings.Repeat("w", 200), "\tx\ttab"}

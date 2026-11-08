@@ -171,7 +171,8 @@ type Seat struct {
 	Unreadable   string               `json:"unreadable,omitempty"`
 	HandinWaits  []taskdir.HandinWait `json:"handin_waits,omitempty"`
 	HandinQueued bool                 `json:"handin_queued,omitempty"`
-	Busy         bool                 `json:"-"`
+	// Busy: the seat is alive and its hook state reads busy.
+	Busy bool `json:"-"`
 	// Revives: DeadStep brings the seat back, so a message to it is read.
 	Revives     bool          `json:"-"`
 	Quiet       time.Duration `json:"-"`
@@ -403,7 +404,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			read[sv.Name] = host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)
 			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[read[sv.Name]]
 		}
-		sv.Busy = harness.ParseBusy(ss.Busy, st.Gen) == harness.Working
+		sv.Busy = sv.State == SeatAlive && harness.ParseBusy(ss.Busy, st.Gen) == harness.Working
 		if ss.LastErr == nil && sv.State == SeatAlive && t.CanGoSilent(sv.Name, &st, ss.Busy) {
 			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), t.Layout.Watch.SilentAfter
 		}

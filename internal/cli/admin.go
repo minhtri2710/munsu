@@ -110,7 +110,7 @@ func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) u
 
 func source(k asset.Kind, name, dir string) string {
 	if _, builtin, _ := k.Load(dir, name); builtin {
-		return "built-in"
+		return asset.BuiltIn
 	}
 	if slices.Contains(k.Builtins(), name) {
 		return "user, shadows built-in"
@@ -155,7 +155,7 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
 			from, errs := source(layout.Layouts, as[0], dir()), []string{}
-			if from != "built-in" {
+			if from != asset.BuiltIn {
 				errs = task.LayoutErrors(a.e, l)
 			}
 			var v any = l
@@ -521,7 +521,7 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	var rows [][]string
 	for _, h := range hs {
 		row := []string{ui.Bold(h.name), h.version, h.min}
-		if h.source != "built-in" {
+		if h.source != asset.BuiltIn {
 			row[0] += " " + ui.Dim("("+h.source+")")
 		}
 		if h.failed {
@@ -755,7 +755,7 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			scope = "-"
 		}
 		switch {
-		case s.State == plugin.Installed && s.Source == "built-in":
+		case s.State == plugin.Installed && s.Source == asset.BuiltIn:
 		case s.State == plugin.Installed:
 			notes = append(notes, n+": installed, not enabled")
 			steps = append(steps, "munsu plugin enable "+n)

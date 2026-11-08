@@ -40,9 +40,7 @@ type rule struct {
 	fields []string
 	quiet  bool
 	// call: the event's key is "<subject>.<call>", built by CallEvent and read by Call.
-	call bool
-	// repeats: the event changes on every call, as tick's time does, so it tells no two
-	// notices apart.
+	call    bool
 	repeats bool
 }
 
@@ -122,6 +120,6 @@ func (h Hook) Call(event string, subject bool) string {
 	return c
 }
 
-// Repeats reports whether the hook's event changes on every call, so it tells no two notices
-// apart.
+// Repeats reports whether the hook's event changes on every call, as tick's time does, so it
+// tells no two notices apart.
 func (h Hook) Repeats() bool { return h.rule().repeats }

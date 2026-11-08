@@ -31,7 +31,7 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	switch {
 	case err == nil:
 		// Restart refuses a reader outside the open round, so this one's round is open.
-		if rd, ok := t.readerRound(seat); ok && t.voted(seat) {
+		if rd, ok := t.ReaderRound(seat); ok && t.voted(seat) {
 			return fmt.Sprintf("its verdict counts in round %d, so wait for the round with munsu inbox %s --wait, or %s", rd.N, t.ID,
 				e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s if you need it again", t.ID, seat))), true
 		}
@@ -78,7 +78,7 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 		}
 	}
 	why := "its process exited or its pane was closed"
-	if ss.SeatErr == nil && e.DeadWhy(t, seat, ss.Seat.Gen, ss.Ident) == taskdir.RunsOther {
+	if ss.SeatErr == nil && e.deadWhy(t, seat, ss.Seat.Gen, ss.Ident) == taskdir.RunsOther {
 		why = taskdir.RunsOther
 	}
 	if err := ready(); err != nil {
@@ -157,7 +157,7 @@ func (t *Task) voted(seat string) bool {
 
 func (t *Task) ReaderEnded(seat string) bool {
 	_, r, err := t.role(seat)
-	_, open := t.readerRound(seat)
+	_, open := t.ReaderRound(seat)
 	return err == nil && r.Access == layout.AccessRead && !open
 }
 

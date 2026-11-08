@@ -376,7 +376,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha}
 	if r.Access == layout.AccessRead {
-		rd, ok := t.readerRound(name)
+		rd, ok := t.ReaderRound(name)
 		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}

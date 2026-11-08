@@ -26,18 +26,13 @@ const gitWait = 10 * time.Second
 // hand-in pending, logged.
 const tipWait = time.Minute
 
-func roundOf(seat string) int {
-	n, _ := taskdir.ParseName(seat)
-	return n.Round
-}
-
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
 // open round. A line for an ended round, for one its verdicts already decide, whose outcome line
 // tally's job has yet to write, or after the reader's first line, is late and ignored. A line
 // whose write fails is logged once and returns "", so the caller leaves it to a later pass.
 func (w *watcher) mark(t *task.Task, s string, m taskdir.Mark) string {
-	rd, open := t.CurrentRound()
-	if !open || roundOf(s) != rd.N || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != taskdir.RoundOpen {
+	rd, open := t.ReaderRound(s)
+	if !open || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != taskdir.RoundOpen {
 		return "late"
 	}
 	if err := w.seatDir(t, s).WriteMark(m); err != nil {

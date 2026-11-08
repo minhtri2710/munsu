@@ -18,6 +18,9 @@ type Kind struct {
 	Read    func(path string) ([]byte, error)
 }
 
+// BuiltIn is the source a built-in layout, harness or plugin is listed with.
+const BuiltIn = "built-in"
+
 var ErrNotPlain = fmt.Errorf("not a plain file name: %w", fs.ErrNotExist)
 
 func Plain(name string) bool {

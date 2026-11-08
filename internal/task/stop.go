@@ -520,7 +520,8 @@ func (t *Task) Root(e Env) (*Task, error) {
 	return chain[len(chain)-1], nil
 }
 
-// rootLead names root's lead for a refusal's step: its label, and its pane or that it has none.
+// rootLead names root's lead, for a refusal's step and for StopResult.Reparented: its label, and
+// its pane or that it has none.
 func (e Env) rootLead(root *Task) string {
 	var as []string
 	if l := e.Config.Labels["lead"]; l != "" {
@@ -680,7 +681,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 // done, naming who stopped it and the branches it deleted and kept, under the parent's flock: a
 // parent that is no longer live gets none.
 func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
-	pid, _, ok := t.ParentSeat()
+	pid, _, ok := t.parentSeat()
 	if !ok {
 		return
 	}

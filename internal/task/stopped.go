@@ -230,7 +230,7 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 	}
 	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir("lead")
 	if t.Parent != "" {
-		pid, ps, ok := t.ParentSeat()
+		pid, ps, ok := t.parentSeat()
 		if !ok {
 			return key, "", "", false
 		}

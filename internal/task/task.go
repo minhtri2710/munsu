@@ -228,9 +228,9 @@ func checkID(id string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("task id %q is not valid", id), Step: "use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example " + suggest(id)}
 }
 
-// ParentSeat splits t.Parent into the parent task id and seat. ok is false for a task with no
+// parentSeat splits t.Parent into the parent task id and seat. ok is false for a task with no
 // parent and for a parent that is not a task id and a seat name, so no path is built from it.
-func (t *Task) ParentSeat() (pid, ps string, ok bool) {
+func (t *Task) parentSeat() (pid, ps string, ok bool) {
 	pid, ps, ok = strings.Cut(t.Parent, "/")
 	if _, seat := taskdir.ParseName(ps); !ok || checkID(pid) != nil || ps != taskdir.Lead && !seat {
 		return "", "", false
@@ -337,7 +337,7 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 	}
 	left, open := e.left(t, host, seat, id)
 	switch {
-	case open && e.DeadWhy(t, seat, st.Gen, id) == taskdir.RunsOther:
+	case open && e.deadWhy(t, seat, st.Gen, id) == taskdir.RunsOther:
 		return step + ", " + RestartCloses
 	case left != "":
 		s := left + ", then " + strings.ToLower(step[:1]) + step[1:]
@@ -363,7 +363,7 @@ func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, 
 	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
 }
 
-func (e Env) DeadWhy(t *Task, seat string, gen int, id proc.Ident) string {
+func (e Env) deadWhy(t *Task, seat string, gen int, id proc.Ident) string {
 	if why := t.SeatDir(seat).ExitWhy(gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
 		return why
 	}
@@ -392,20 +392,20 @@ func (t *Task) RoundDue() (time.Time, error) {
 	return at.Add(t.Layout.Watch.ReviewTimeout), err
 }
 
-// ReaderDone reports whether reader seat is past its turn, so the watcher no longer checks it:
+// readerDone reports whether reader seat is past its turn, so the watcher no longer checks it:
 // it has a verdict or is not in the open round.
-func (t *Task) ReaderDone(seat string) bool {
+func (t *Task) readerDone(seat string) bool {
 	if t.voted(seat) {
 		return true
 	}
-	_, ok := t.readerRound(seat)
+	_, ok := t.ReaderRound(seat)
 	return !ok
 }
 
 // ReaderFinal reports whether seat, read as st, is a reader the watcher no longer polls: it has
 // attention, or it is past its turn.
 func (t *Task) ReaderFinal(seat string, st *taskdir.Seat) bool {
-	return t.Layout.Roles[st.Role].Access == layout.AccessRead && (st.Attention != "" || t.ReaderDone(seat))
+	return t.Layout.Roles[st.Role].Access == layout.AccessRead && (st.Attention != "" || t.readerDone(seat))
 }
 
 // CanGoSilent reports whether seat, read as st with busy its hook state, is one the lead is told
@@ -417,7 +417,8 @@ func (t *Task) CanGoSilent(seat string, st *taskdir.Seat, busy []byte) bool {
 		harness.ParseBusy(busy, st.Gen) != harness.Idle && !harness.Failed(busy, st.Gen)
 }
 
-func (t *Task) readerRound(seat string) (taskdir.Round, bool) {
+// ReaderRound is the open round, and whether seat is one of its readers.
+func (t *Task) ReaderRound(seat string) (taskdir.Round, bool) {
 	r, ok := t.CurrentRound()
 	n, _ := taskdir.ParseName(seat)
 	return r, ok && n.Round == r.N
@@ -472,7 +473,7 @@ func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 		if t.Parent == "" {
 			return chain, nil
 		}
-		id, _, ok := t.ParentSeat()
+		id, _, ok := t.parentSeat()
 		if !ok {
 			return nil, t.badParent()
 		}

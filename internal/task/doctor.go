@@ -110,7 +110,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		inbox := t.SeatDir("lead").Inbox()
 		if t.Parent != "" {
 			inbox = ""
-			if pid, ps, ok := t.ParentSeat(); ok {
+			if pid, ps, ok := t.parentSeat(); ok {
 				inbox = placeOf(e.Home, pid).dir.Seat(ps).Inbox()
 			} else {
 				r := t.badParent()
@@ -146,7 +146,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 			if st.Attention == "" && verr != nil && nerr != nil {
 				what := "exited"
-				if e.DeadWhy(t, s, st.Gen, id) == taskdir.RunsOther {
+				if e.deadWhy(t, s, st.Gen, id) == taskdir.RunsOther {
 					what = "runs another program, not the adapter's command,"
 				}
 				unreported = append(unreported, [2]string{s, what})

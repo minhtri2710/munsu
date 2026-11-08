@@ -439,7 +439,7 @@ func (p *Host) List() []Status {
 	for _, n := range slices.Sorted(maps.Keys(builtins)) {
 		if !listed(n) {
 			m, _ := p.load(n)
-			out = append(out, Status{Name: n, Source: "built-in", State: Installed, Commands: m.Commands})
+			out = append(out, Status{Name: n, Source: asset.BuiltIn, State: Installed, Commands: m.Commands})
 		}
 	}
 	return out
@@ -454,7 +454,7 @@ func Entries(h store.Home) []fs.DirEntry {
 
 func source(name string) string {
 	if _, ok := builtins[name]; ok {
-		return "built-in"
+		return asset.BuiltIn
 	}
 	return "user"
 }

@@ -129,7 +129,6 @@ func (t psTable) ancestry(pid int) ([]string, error) {
 
 func (t psTable) loadAvg() ([]byte, error) { return output(t.wait, "sysctl", "-n", "vm.loadavg") }
 
-// output runs name in the C locale and returns its stdout, unless it does not answer within wait.
 func output(wait time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()

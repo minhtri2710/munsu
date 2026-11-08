@@ -32,7 +32,10 @@ limits: {max_seats: 2, max_depth: 1}
 `
 
 func (f *fixture) writePost(children string) {
-	os.WriteFile(f.e.Home.Layouts("post.yaml"), []byte(post+children), 0o600)
+	f.t.Helper()
+	if err := os.WriteFile(f.e.Home.Layouts("post.yaml"), []byte(post+children), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func (f *fixture) boss(children string) {

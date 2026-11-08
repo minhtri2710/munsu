@@ -74,7 +74,14 @@ func (e *env) install(name string, lines ...string) {
 	e.out(name, `{"ok":true}`)
 }
 
-func (e *env) out(name, s string) { os.WriteFile(e.file(name, "run.out"), []byte(s), 0o600) }
+// out fails the test with Error, not Fatal: TestConfigWritersWaitForLock calls it off the test's
+// goroutine.
+func (e *env) out(name, s string) {
+	e.t.Helper()
+	if err := os.WriteFile(e.file(name, "run.out"), []byte(s), 0o600); err != nil {
+		e.t.Error(err)
+	}
+}
 
 func (e *env) read(name, f string) string {
 	data, _ := os.ReadFile(e.file(name, f))

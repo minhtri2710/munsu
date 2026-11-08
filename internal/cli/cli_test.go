@@ -1281,7 +1281,7 @@ func TestClocks(t *testing.T) {
 		verdict          bool
 	}{
 		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
-		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy", busyOut: true},
+		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy"},
 		{name: "idle", busy: "gen=0 state=idle"},
 		{name: "failed", busy: "gen=0 state=failed"},
 		{name: "no hook state yet", silent: true},

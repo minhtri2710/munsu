@@ -289,7 +289,7 @@ func (t *Task) LeadBox(e Env) (*Task, string, error) {
 	if t.Parent == "" {
 		return t, "lead", nil
 	}
-	id, s, ok := t.ParentSeat()
+	id, s, ok := t.parentSeat()
 	if !ok {
 		return nil, "", t.badParent()
 	}

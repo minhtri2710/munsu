@@ -697,7 +697,9 @@ func TestNeeds(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(tc.layout), 0o600)
+			if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(tc.layout), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			h := "fake"
 			if tc.noiso {
 				h = "noiso"

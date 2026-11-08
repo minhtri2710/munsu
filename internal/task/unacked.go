@@ -112,7 +112,7 @@ type queuedMail struct{ dir, name, sender string }
 // dirs' order and each dir's by name: t's Outboxes, and for a child the parent seat's.
 func (t *Task) queued(e Env) map[string][]queuedMail {
 	obs := t.Outboxes()
-	if pid, ps, ok := t.ParentSeat(); ok {
+	if pid, ps, ok := t.parentSeat(); ok {
 		if p, err := Load(e, pid); err == nil {
 			obs = append(obs, slices.DeleteFunc(p.Outboxes(), func(o Outbox) bool { return o.From != ps })...)
 		}

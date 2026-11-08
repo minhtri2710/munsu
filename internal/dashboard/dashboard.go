@@ -490,7 +490,7 @@ func (m *model) click(x, y int) tea.Cmd {
 
 func busy(s snapshot.Snapshot) bool {
 	return slices.ContainsFunc(s.Tasks, func(t snapshot.Task) bool {
-		return slices.ContainsFunc(t.Seats, func(st snapshot.Seat) bool { return st.Busy && st.State == snapshot.SeatAlive })
+		return slices.ContainsFunc(t.Seats, func(st snapshot.Seat) bool { return st.Busy })
 	})
 }
 

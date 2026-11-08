@@ -8,6 +8,7 @@ import (
 	"text/template"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -61,11 +62,13 @@ func skill(root *cobra.Command, w io.Writer) error {
 		return err
 	}
 	return t.Execute(w, struct {
-		PluginTimeout, HookLimit, CommandLimit, StartWait, InboxWait, SilentAfter, Worktree, GCOlder string
-		ScreenLines, BottomLines, TailKiB                                                            int
+		PluginTimeout, HookLimit, CommandLimit, StartWait, InboxWait, SilentAfter, Worktree, GCOlder, HookLine, BusyEnv string
+		ScreenLines, BottomLines, TailKiB, ClearSecs, StaleSecs, PollSecs                                               int
 	}{
 		ui.Dur(plugin.DefaultTimeout), fmt.Sprintf("%ds", plugin.HookLimit/time.Second), ui.Dur(plugin.CommandLimit),
 		ui.Dur(startWait), ui.Dur(inboxWait), ui.Dur(layout.DefaultSilentAfter), worktree.Direct, gcOlder,
+		harness.HookLine("<s>"), harness.BusyEnv,
 		task.ScreenLines, harness.BottomLines, task.Preview >> 10,
+		int(harness.ScreenClear / time.Second), int(beat.StaleAfter / time.Second), int(beat.Interval / time.Second),
 	})
 }

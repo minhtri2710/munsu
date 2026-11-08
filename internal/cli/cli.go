@@ -248,11 +248,14 @@ func configFix(err error) string {
 	return "make it a readable file, then run munsu check"
 }
 
-func (a *app) configStep() string {
+func (a *app) configStep() string { return a.leadStep(configFix(a.cfgErr)) }
+
+// leadStep is fix, a step for the lead; in a seat it is to tell the seat's up with munsu send.
+func (a *app) leadStep(fix string) string {
 	if a.e.Seat != "" {
 		return task.Step(a.e.Up(), "tell %s")
 	}
-	return configFix(a.cfgErr)
+	return fix
 }
 
 func (a *app) env(h store.Home, c *config.Config) {

@@ -6,7 +6,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -17,6 +19,7 @@ import (
 )
 
 func TestSkill(t *testing.T) {
+	secs := func(d time.Duration) string { return strconv.Itoa(int(d / time.Second)) }
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
 		write(t, r.h.Config(), []byte("bogus: [\n"))
@@ -58,7 +61,12 @@ func TestSkill(t *testing.T) {
 			"`silent_after` (default " + ui.Dur(layout.DefaultSilentAfter) + ")",
 			"is " + ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
 			"per command, " + ui.Dur(plugin.DefaultTimeout) + " by default and at most " + ui.Dur(plugin.CommandLimit) + ".",
-			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`"} {
+			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`",
+			"last beat is over " + secs(beat.StaleAfter) + "s old",
+			"the one line `" + harness.HookLine("<s>") + "` its harness writes to the file `$" + harness.BusyEnv + "`",
+			"clears the flag about " + secs(harness.ScreenClear) + "s after the dialog leaves the screen",
+			"dialog about " + secs(harness.ScreenClear) + "s off the screen",
+			"at the next " + secs(beat.Interval) + " s poll", "polls panes about every " + secs(beat.Interval) + "s,"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}
