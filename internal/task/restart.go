@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -68,7 +67,8 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err := t.Kill(e, host, name); err != nil {
 		return err
 	}
-	s.Harness, s.Attention, s.AttentionAt, s.AttentionHash, s.Retired = cmp.Or(harn, s.Harness), "", time.Time{}, "", false
+	s.Harness, s.Retired = cmp.Or(harn, s.Harness), false
+	s.ClearAttention()
 	if fresh {
 		s.Session = ""
 	}

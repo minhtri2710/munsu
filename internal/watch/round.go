@@ -91,8 +91,8 @@ func (w *watcher) tally(t *task.Task, rd taskdir.Round) {
 // from that watcher (silenced).
 func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 	ctx := w.ctx
-	t, err := task.Load(w.e, k.ID)
-	if err != nil || t.UUID != k.UUID {
+	t, ok := w.live(k)
+	if !ok {
 		return
 	}
 	readers := t.Readers(rd.N)

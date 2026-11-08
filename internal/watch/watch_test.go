@@ -3378,6 +3378,11 @@ func TestSidebar(t *testing.T) {
 		{"attention counts again", func() { edit(func(st *taskdir.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
 		{"the last task ends, the count clears", func() { f.stopped("t1") }, []string{"needs "}, 2, ""},
 		{"a cleared count is not sent again", func() {}, nil, 2, ""},
+		{"a task back at a gone id is shown again, as the watcher forgot it", func() {
+			if err := os.Rename(f.e.Home.Done(taskdir.RecordName("t1", 1700000000)), f.path("t1")); err != nil {
+				t.Fatal(err)
+			}
+		}, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
 	} {
 		f.host.reports = nil
 		tc.do()

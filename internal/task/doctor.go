@@ -93,7 +93,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			if r, open := t.CurrentRound(); open && err == nil && time.Now().After(due) {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
-			for _, s := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
+			for _, s := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
 				reqs, _ := filepath.Glob(filepath.Join(t.SeatDir(s).Req(), "*"))
 				for _, p := range reqs {
 					if _, err := os.Lstat(taskdir.Answered(p)); errors.Is(err, os.ErrNotExist) {
@@ -111,7 +111,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		if t.Parent != "" {
 			inbox = ""
 			if pid, ps, ok := t.ParentSeat(); ok {
-				inbox = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps).Inbox()
+				inbox = placeOf(e.Home, pid).dir.Seat(ps).Inbox()
 			} else {
 				r := t.badParent()
 				add("bad_parent", r.Step, "%s", r.Why)
@@ -121,9 +121,8 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		if err != nil {
 			continue
 		}
-		var dead []string
 		var unreported [][2]string
-		probed := 0
+		read := map[string]proc.State{}
 		for _, s := range t.seats() {
 			st, err := t.seat(s)
 			id, ierr := t.ident(s)
@@ -139,11 +138,9 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				continue
 			}
 			husks(host, t.tag(s), id)
-			probed++
-			if host.Alive(t.addr(s), id) != proc.Dead {
+			if read[s] = host.Alive(t.addr(s), id); read[s] != proc.Dead {
 				continue
 			}
-			dead = append(dead, s)
 			if left, _ := e.left(t, host, s, id); left != "" {
 				notes = append(notes, fmt.Sprintf("seat %s: %s", t.tag(s), left))
 			}
@@ -155,9 +152,18 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				unreported = append(unreported, [2]string{s, what})
 			}
 		}
-		// The rule of ls: two or more probed seats that all read dead are one finding, reported
-		// or not, since the host cannot tell a lost pane server from seats that all exited.
-		if len(dead) >= 2 && len(dead) == probed {
+		// The readers of the ended rounds are asked too: one that still runs is no lost server.
+		for _, s := range t.dir.SeatNames() {
+			if _, asked := read[s]; asked {
+				continue
+			}
+			st, err := t.seat(s)
+			id, ierr := t.ident(s)
+			if err == nil && ierr == nil && !st.Retired {
+				read[s] = host.Alive(t.addr(s), id)
+			}
+		}
+		if dead := t.AllDead(read); dead != nil {
 			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
 			continue
 		}
@@ -200,7 +206,7 @@ func waitingOnWatcher(ts []*Task) string {
 			m, _ := filepath.Glob(filepath.Join(dir, "*"))
 			return len(slices.DeleteFunc(m, func(p string) bool { return taskdir.IsTemp(filepath.Base(p)) }))
 		}
-		for _, s := range append(t.dir.SeatNames(), "lead") {
+		for _, s := range t.dir.AllSeatNames() {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
 				if _, r, _ := t.role(s); r.Access == layout.AccessRead {

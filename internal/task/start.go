@@ -300,7 +300,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 		defer lk.Unlock()
-		if _, err := os.Lstat(taskdir.Dir(e.Home.Tasks(chain[0])).TaskYAML()); err != nil {
+		if _, err := os.Lstat(placeOf(e.Home, chain[0]).dir.TaskYAML()); err != nil {
 			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
 		if err := retired(e, t.Parent); err != nil {

@@ -118,10 +118,6 @@ func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 	return gen == now && id.PID == nid.PID && id.SameStart(nid)
 }
 
-func final(t *task.Task, s string, st *taskdir.Seat) bool {
-	return t.Layout.Roles[st.Role].Access == layout.AccessRead && (st.Attention != "" || t.ReaderDone(s))
-}
-
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
 // on what they found under the flock, which a pass would take, and the pane polled kept is closed.
 func (w *watcher) poll(k *task.Task, s string, full bool) {
@@ -130,7 +126,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	st, id, err := w.seatDir(k, s).ReadSeat()
 	host, herr := w.e.Host(k.Host)
 	var r *paneRead
-	if err == nil && herr == nil && !st.Retired && !final(k, s, st) {
+	if err == nil && herr == nil && !st.Retired && !k.ReaderFinal(s, st) {
 		r = &paneRead{gen: st.Gen, id: id}
 		known, gone, probe := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
 		w.off(func() {
@@ -172,7 +168,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if err != nil || st.Retired {
 		return false
 	}
-	if final(t, s, st) {
+	if t.ReaderFinal(s, st) {
 		return false
 	}
 	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
@@ -254,7 +250,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case harness.Failed(data, st.Gen):
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
-	case t.Layout.Roles[st.Role].Access != layout.AccessNone && busy != harness.Idle && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
+	case t.CanGoSilent(s, st, data) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 	return false
@@ -310,7 +306,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		return kept
 	}
 	if st.Attention != "" {
-		st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
+		st.ClearAttention()
 		w.saveSeat(t, s, st)
 	}
 	if t.Layout.Roles[st.Role].Access == layout.AccessRead && w.lapsed(t, s, "exit") {
@@ -352,7 +348,7 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
 // a live one. It reports whether seat.yaml recorded the code.
 func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code string, screen []string, exited string) bool {
-	st.Attention, st.AttentionAt, st.AttentionHash = code, w.sys.now(), screenHash(screen)
+	st.SetAttention(code, w.sys.now(), screenHash(screen))
 	recorded := w.saveSeat(t, s, st)
 	tag := seatTag(t, s)
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
@@ -421,7 +417,7 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 
 func (w *watcher) answered(t *task.Task, s string, st *taskdir.Seat) {
 	code, at := st.Attention, st.AttentionAt
-	st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
+	st.ClearAttention()
 	if !w.saveSeat(t, s, st) {
 		return
 	}

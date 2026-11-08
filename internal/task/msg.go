@@ -16,7 +16,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
-	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -118,7 +117,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat
 	switch {
 	case childLead:
-		fromAddr, dir = t.Parent, taskdir.Dir(e.Home.Tasks(e.Task))
+		fromAddr, dir = t.Parent, placeOf(e.Home, e.Task).dir
 		out = dir.Seat(e.Seat).Outbox()
 	case e.Seat != "" && e.Task == id:
 		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, dir.Seat(e.Seat).Outbox()
@@ -337,14 +336,7 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 const readerWhy = "notices reach only the task's seats or its lead, never a reader"
 
 func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
-	from := n.Hook.String()
-	if n.Hook == hook.Worktree {
-		call := filepath.Base(n.Event)
-		if !subject {
-			call = call[strings.LastIndex(call, ".")+1:]
-		}
-		from += " " + call
-	}
+	from := strings.TrimSpace(n.Hook.String() + " " + n.Hook.Call(n.Event, subject))
 	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), esc.Strip(to), why)
 }
 

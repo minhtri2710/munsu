@@ -59,6 +59,9 @@ func (d Dir) SeatNames() []string {
 	return s
 }
 
+// AllSeatNames is SeatNames, then Lead.
+func (d Dir) AllSeatNames() []string { return append(d.SeatNames(), Lead) }
+
 // Mkdir makes p, a dir inside d, one dir below d at a time, but never d, so a call on a task a
 // stop moved away fails with fs.ErrNotExist and makes no ghost dir at its old place.
 func (d Dir) Mkdir(p string) error {

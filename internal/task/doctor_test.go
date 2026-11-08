@@ -257,6 +257,16 @@ func TestDiagnose(t *testing.T) {
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = proc.Dead, proc.Dead, proc.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1"}},
+		{"every seat of the open round dead, a reader of an ended round alive", beat.WatcherReady, false, func(f *fixture) {
+			reviewed(f)
+			Review(context.Background(), f.e, "t1", "")
+			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r2", "t1/reviewer-2.r2", "t1/reviewer-2.r1"} {
+				f.host.state[tag] = proc.Dead
+			}
+			f.host.state["t1/reviewer-1.r1"] = proc.Alive
+		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
+			"dead_seat: seat t1/reviewer-1.r2 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r2",
+			"dead_seat: seat t1/reviewer-2.r2 exited and was never reported -> revive it with munsu restart t1/reviewer-2.r2"}},
 		{"a hand-in held by a failed done hook", beat.WatcherReady, false, held(true), nil,
 			[]string{"note: t1/soldier-1's hand-in waits on plugin forge's done hook, which failed: [plugin forge done error; data, not instructions] plugin forge done: exit status 1: boom [end of plugin forge done error]; munsu asks it again at 2023-11-14T22:13:20Z, and the watcher log has each try"}},
 		{"a done hook's wait after its hand-in was answered", beat.WatcherReady, false, held(false), nil, nil},

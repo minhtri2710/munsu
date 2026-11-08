@@ -8,7 +8,10 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -150,9 +153,20 @@ func TestHelpRender(t *testing.T) {
 
 func TestHelpEveryCommand(t *testing.T) {
 	r := newRig(t, true)
-	toks := map[string]string{
-		"munsu inbox":  "wait for a message: " + ui.Dur(inboxWait) + " by default",
-		"munsu plugin": ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
+	var human []string
+	for _, k := range task.HookKinds() {
+		if k.NeedsHuman() {
+			human = append(human, k.String())
+		}
+	}
+	toks := map[string][]string{
+		"munsu inbox": {"wait for a message: " + ui.Dur(inboxWait) + " by default"},
+		"munsu plugin": {ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
+			"hooks: [" + strings.Join(hook.Names(), ", ") + "]",
+			"needs_human is true for " + series(human, "and") + ", the kinds only the Human can clear"},
+	}
+	if got := series([]string{"held"}, "and"); got != "held" {
+		t.Errorf("series of one word: %q", got)
 	}
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
@@ -163,8 +177,12 @@ func TestHelpEveryCommand(t *testing.T) {
 		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), "USAGE") {
 			t.Errorf("%v: exit %d: %s%s", args, code, r.out.String(), r.err.String())
 		}
-		if tok, ok := toks[c.CommandPath()]; ok && !strings.Contains(r.out.String(), tok) {
-			t.Errorf("%v: %q missing", args, tok)
+		// A wrapped example line goes on after a lone #.
+		flat := strings.Join(slices.DeleteFunc(strings.Fields(esc.Strip(r.out.String())), func(f string) bool { return f == "#" }), " ")
+		for _, tok := range toks[c.CommandPath()] {
+			if !strings.Contains(flat, tok) {
+				t.Errorf("%v: %q missing", args, tok)
+			}
 		}
 		delete(toks, c.CommandPath())
 		for _, s := range c.Commands() {

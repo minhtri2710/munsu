@@ -33,7 +33,7 @@ func Starting(h store.Home, name string) bool {
 // Spawning probes, without blocking, for tasks/<name>/start.lock, which a start of task name
 // holds while it spawns its seats; other holders of the task's flock never take it.
 func Spawning(h store.Home, name string) bool {
-	return store.Held(taskdir.Dir(h.Tasks(name)).StartLock(), 0)
+	return store.Held(placeOf(h, name).dir.StartLock(), 0)
 }
 
 // Strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor

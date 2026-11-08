@@ -67,7 +67,8 @@ type watcher struct {
 	seen   map[string]*seen
 	leads  map[[2]string]leadQuiet // each lead pane's proven screen, by host and lead tag
 	sent   map[string][]time.Time  // each seat's capped sends in the last minute
-	shown  map[string]string       // each sidebar value last sent
+	shown  map[string]string       // each seat's sidebar value last sent, by seenKey
+	needs  map[string]string       // each host's sidebar count last sent, by host
 	noted  string                  // watch.needs as last read or written
 	posted time.Time               // the mtime of the last notice posted
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
@@ -89,7 +90,7 @@ type watcher struct {
 
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
 		refused: map[string]string{}}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
@@ -485,6 +486,8 @@ func (w *watcher) tasks() []*task.Task {
 	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.recovered, func(k, _ string) bool { return gone(k) })
 	maps.DeleteFunc(w.blocked, func(k string, _ time.Time) bool { return gone(k) })
+	maps.DeleteFunc(w.shown, func(k, _ string) bool { return gone(k) })
+	maps.DeleteFunc(w.bells, func(k string, _ *bell) bool { return gone(k) })
 	return ts
 }
 
@@ -526,14 +529,21 @@ func (w *watcher) try(k *task.Task, fn func(t *task.Task)) bool {
 
 func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 	defer lk.Unlock()
-	if t, err := task.Load(w.e, k.ID); err == nil && t.UUID == k.UUID {
+	if t, ok := w.live(k); ok {
 		fn(t)
 	}
 }
 
-func (w *watcher) same(k *task.Task) bool {
+// live is task k as tasks/<id> holds it now; ok is false once a stop or a later task at the id
+// replaced it.
+func (w *watcher) live(k *task.Task) (t *task.Task, ok bool) {
 	t, err := task.Load(w.e, k.ID)
-	return err == nil && t.UUID == k.UUID
+	return t, err == nil && t.UUID == k.UUID
+}
+
+func (w *watcher) same(k *task.Task) bool {
+	_, ok := w.live(k)
+	return ok
 }
 
 func (w *watcher) taskDir(id string) taskdir.Dir { return taskdir.Dir(w.e.Home.Tasks(id)) }

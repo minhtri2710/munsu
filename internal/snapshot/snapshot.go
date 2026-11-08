@@ -379,7 +379,7 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 }
 
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
-	dir := taskdir.Dir(e.Home.Tasks(t.ID))
+	dir := t.Dir()
 	mail := t.UnackedMail("lead")
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
 		Unacked: len(mail), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
@@ -392,7 +392,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	// From inside a seat Host refuses, so a seat with a pane reads unknown.
 	inSeat := e.Seat != ""
 	host, herr := e.Host(t.Host)
-	asked := map[string]bool{}
+	read := map[string]proc.State{}
 	v.Seats = seats(t, dir, SeatDead, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
@@ -410,18 +410,11 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case herr != nil:
 			sv.State = SeatUnknown
 		default:
-			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)]
-			asked[sv.Name] = true
+			read[sv.Name] = host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)
+			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[read[sv.Name]]
 		}
-		// The watcher's silent rule: a seat with access that is not idle and whose capture,
-		// saved to last.txt on each change outside its adapter's quiet_ignore lines, has not
-		// changed for silent_after. The watcher skips a seat with attention, a reader that is
-		// done, and a seat whose turn failed, which gets failed instead.
-		bz := harness.ParseBusy(ss.Busy, st.Gen)
-		sv.Busy = bz == harness.Working
-		access := t.Layout.Roles[st.Role].Access
-		skipped := st.Attention != "" || access == layout.AccessRead && t.ReaderDone(sv.Name) || harness.Failed(ss.Busy, st.Gen)
-		if ss.LastErr == nil && sv.State == SeatAlive && bz != harness.Idle && access != layout.AccessNone && !skipped {
+		sv.Busy = harness.ParseBusy(ss.Busy, st.Gen) == harness.Working
+		if ss.LastErr == nil && sv.State == SeatAlive && t.CanGoSilent(sv.Name, &st, ss.Busy) {
 			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), t.Layout.Watch.SilentAfter
 		}
 		if (sv.State == SeatDead || inSeat && sv.State == SeatUnknown) && t.ReaderEnded(sv.Name) {
@@ -432,22 +425,10 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
 		}
 	})
-	// The host cannot tell a lost pane server from seats that all exited, so every seat asked
-	// reading dead at once is what it reports.
-	var dead []string
-	for _, sv := range v.Seats {
-		if asked[sv.Name] && sv.State != SeatEnded && sv.State != SeatRetired {
-			if sv.State != SeatDead {
-				dead = nil
-				break
-			}
-			dead = append(dead, sv.Name)
-		}
-	}
-	if len(dead) >= 2 {
+	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
-	rs, _ := t.Dir().Rounds()
+	rs, _ := dir.Rounds()
 	for _, r := range rs {
 		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
 		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {

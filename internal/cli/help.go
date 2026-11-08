@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -98,13 +99,16 @@ func noticeDoc() string {
 	text := "runs once per " + series(all, "or") + " notice first linked into the root task's lead's inbox, never for handin or any other kind, " +
 		"nor for a child's notice to its parent seat, with context {task, project, seat, kind, key, needs_human, seat_text}: seat is empty for " +
 		series(seatless, "and") + ", needs_human is true for " + series(human, "and") + ", the kinds only the Human can clear, and seat_text is " +
-		"the notice's text, which can hold seat screens and repo content; a seat that exits while it shows a code other than usage_limit is " +
+		"the notice's text, which can hold seat screens and repo content; a seat that exits while it shows a code other than " + harness.UsageLimit + " is " +
 		"kind attention, its key ending _exit, not exit; it prints ok, and no notices"
 	return "#   notice      " + strings.ReplaceAll(lipgloss.Wrap(text, 84, ""), "\n", "\n#               ")
 }
 
-// series joins words as "a, b and c", conj in place of and.
+// series joins words as "a, b and c", conj in place of and: one word alone, none as "".
 func series(words []string, conj string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
 	return strings.Join(words[:len(words)-1], ", ") + " " + conj + " " + words[len(words)-1]
 }
 

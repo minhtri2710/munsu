@@ -11,6 +11,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -92,6 +93,27 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 
 func (t *Task) NewRound(seat string) bool {
 	return t.HandinSeat() != "" && errors.As(t.restartable(seat), new(lostReader))
+}
+
+// AllDead is the seats of t that read dead at once, as when munsu's pane server is gone, which
+// the host cannot tell from seats that all exited: read holds each seat dir asked, of any
+// round, and AllDead is nil unless two or more read dead and every other one is a reader of an
+// ended round that reads dead too. A seat that still runs proves the server is there.
+func (t *Task) AllDead(read map[string]proc.State) []string {
+	var dead []string
+	for _, s := range t.dir.SeatNames() {
+		switch st, asked := read[s]; {
+		case !asked || st == proc.Dead && t.ReaderEnded(s):
+		case st != proc.Dead:
+			return nil
+		default:
+			dead = append(dead, s)
+		}
+	}
+	if len(dead) < 2 {
+		return nil
+	}
+	return dead
 }
 
 // AllDeadStep is the lead's step once every seat of the task reads dead at once, as when the

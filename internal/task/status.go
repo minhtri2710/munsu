@@ -24,7 +24,7 @@ func Status(e Env, text string, percent *int) error {
 	case len(text) > taskdir.StatusCap:
 		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), taskdir.StatusCap)
 	}
-	err := store.WriteYAML(taskdir.Dir(e.Home.Tasks(e.Task)).Seat(e.Seat).Status(), taskdir.SeatStatus{Text: text, Percent: percent})
+	err := store.WriteYAML(placeOf(e.Home, e.Task).dir.Seat(e.Seat).Status(), taskdir.SeatStatus{Text: text, Percent: percent})
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", esc.Strip(e.Task), esc.Strip(e.Seat))
 	}

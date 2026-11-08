@@ -74,7 +74,7 @@ munsu init --plugin notify`,
 			if project != "" {
 				dh, dw, dl = "", "", ""
 			}
-			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, was.Worktree, worktree.Direct), cmp.Or(dl, was.Layout, layout.Solo)
+			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, a.e.Config.Worktree("")), cmp.Or(dl, was.Layout, layout.Solo)
 			if a.prompt {
 				s := settings{offer: a.offer("")}
 				if project == "" {

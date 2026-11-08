@@ -909,7 +909,7 @@ type provider struct {
 func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
 	m, cause, pin := v.p.check(v.name)
 	arg["op"] = op
-	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.Event(v.uuid, v.seat+"."+op), Project: v.project, Context: arg})
+	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.CallEvent(v.uuid, v.seat, op), Project: v.project, Context: arg})
 	v.notices(r.Notices)
 	if !r.OK {
 		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %q", v.name, op, r.Refuse)

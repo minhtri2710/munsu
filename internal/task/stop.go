@@ -259,7 +259,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 		return lk, t, nil
 	}
 	lk.Unlock()
-	if _, serr := os.Lstat(taskdir.Dir(e.Home.Tasks(id)).TaskYAML()); err == nil || errors.Is(serr, fs.ErrNotExist) {
+	if _, serr := os.Lstat(placeOf(e.Home, id).dir.TaskYAML()); err == nil || errors.Is(serr, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	return nil, nil, err
@@ -329,7 +329,7 @@ func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tre
 	seats := []string{o.Seat}
 	if o.Seat == "" {
 		seats = nil
-		for _, name := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
+		for _, name := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
 			if _, err := os.Lstat(t.SeatDir(name).SeatYAML()); err == nil {
 				seats = append(seats, name)
 			}

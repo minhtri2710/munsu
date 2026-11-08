@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -401,6 +402,21 @@ func (t *Task) ReaderDone(seat string) bool {
 	return !ok
 }
 
+// ReaderFinal reports whether seat, read as st, is a reader the watcher no longer polls: it has
+// attention, or it is past its turn.
+func (t *Task) ReaderFinal(seat string, st *taskdir.Seat) bool {
+	return t.Layout.Roles[st.Role].Access == layout.AccessRead && (st.Attention != "" || t.ReaderDone(seat))
+}
+
+// CanGoSilent reports whether seat, read as st with busy its hook state, is one the lead is told
+// about once its screen stays the same for silent_after: it has access, no attention and is not
+// a final reader, is not idle, and its turn did not fail, which gets failed instead. The caller
+// keeps the clock.
+func (t *Task) CanGoSilent(seat string, st *taskdir.Seat, busy []byte) bool {
+	return t.Layout.Roles[st.Role].Access != layout.AccessNone && st.Attention == "" && !t.ReaderFinal(seat, st) &&
+		harness.ParseBusy(busy, st.Gen) != harness.Idle && !harness.Failed(busy, st.Gen)
+}
+
 func (t *Task) readerRound(seat string) (taskdir.Round, bool) {
 	r, ok := t.CurrentRound()
 	n, _ := taskdir.ParseName(seat)
@@ -541,7 +557,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 
 func retired(e Env, by string) error {
 	pid, seat, _ := strings.Cut(by, "/")
-	if s, err := taskdir.Dir(e.Home.Tasks(pid)).Seat(seat).Seat(); err == nil && s.Retired {
+	if s, err := placeOf(e.Home, pid).dir.Seat(seat).Seat(); err == nil && s.Retired {
 		return ErrRetired
 	}
 	return nil

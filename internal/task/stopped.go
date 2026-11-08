@@ -235,7 +235,7 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 		if !ok {
 			return key, "", "", false
 		}
-		box = taskdir.Dir(e.Home.Tasks(pid)).Seat(ps)
+		box = placeOf(e.Home, pid).dir.Seat(ps)
 	}
 	return key, box.Inbox(), box.Ack(), true
 }

@@ -435,7 +435,7 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // identity cannot be read is refused, as stop refuses it, and the dir stays for the next run.
 func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string) error {
 	ss := map[string]*taskdir.Seat{}
-	for _, name := range slices.Sorted(slices.Values(append(t.dir.SeatNames(), "lead"))) {
+	for _, name := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}

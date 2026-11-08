@@ -1,6 +1,10 @@
 package hook
 
-import "slices"
+import (
+	"path"
+	"slices"
+	"strings"
+)
 
 type Hook struct {
 	name    string
@@ -35,6 +39,11 @@ type rule struct {
 	fail   Fail
 	fields []string
 	quiet  bool
+	// call: the event's key is "<subject>.<call>", built by CallEvent and read by Call.
+	call bool
+	// repeats: the event changes on every call, as tick's time does, so it tells no two
+	// notices apart.
+	repeats bool
 }
 
 type entry struct {
@@ -45,11 +54,11 @@ type entry struct {
 var rules = []entry{
 	{Start, rule{fail: Closed}},
 	{Done, rule{fail: Retry, fields: []string{"retry"}}},
-	{Tick, rule{fields: []string{"status"}}},
+	{Tick, rule{fields: []string{"status"}, repeats: true}},
 	{Notice, rule{quiet: true}},
 	{Stop, rule{}},
 	{Doctor, rule{fields: []string{"checks"}}},
-	{Worktree, rule{fail: Closed, fields: []string{"path", "git_dir", "common_dir"}}},
+	{Worktree, rule{fail: Closed, fields: []string{"path", "git_dir", "common_dir"}, call: true}},
 }
 
 var command = rule{fields: []string{"then"}}
@@ -94,3 +103,25 @@ func (h Hook) Allows(field string) bool {
 }
 
 func (h Hook) Event(uuid, key string) string { return uuid + "/" + h.name + "/" + key }
+
+// CallEvent is the event of call on subject, for a hook whose event names its call.
+func (h Hook) CallEvent(uuid, subject, call string) string {
+	return h.Event(uuid, subject+"."+call)
+}
+
+// Call is the call event names, with its subject when subject is set, or "" for a hook whose
+// event names no call.
+func (h Hook) Call(event string, subject bool) string {
+	if !h.rule().call {
+		return ""
+	}
+	c := path.Base(event)
+	if !subject {
+		c = c[strings.LastIndex(c, ".")+1:]
+	}
+	return c
+}
+
+// Repeats reports whether the hook's event changes on every call, so it tells no two notices
+// apart.
+func (h Hook) Repeats() bool { return h.rule().repeats }

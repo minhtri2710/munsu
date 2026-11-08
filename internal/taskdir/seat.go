@@ -136,6 +136,13 @@ type Seat struct {
 
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
 
+// SetAttention flags the seat with attention code, set at at on the screen whose hash is hash.
+func (s *Seat) SetAttention(code string, at time.Time, hash string) {
+	s.Attention, s.AttentionAt, s.AttentionHash = code, at, hash
+}
+
+func (s *Seat) ClearAttention() { s.SetAttention("", time.Time{}, "") }
+
 // Seat reads d's seat.yaml; on an error the seat holds what decoded.
 func (d SeatDir) Seat() (*Seat, error) {
 	s := &Seat{}

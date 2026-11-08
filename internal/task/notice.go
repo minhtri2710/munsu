@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
-	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -25,49 +24,56 @@ type NoticeKind struct {
 	at                   int
 }
 
+// noticeKinds are the kinds ParseNoticeKey reads, in the order declare saw them; a variant's word
+// is read as its kind's.
+var noticeKinds []NoticeKind
+
+// declare is kind k, which ParseNoticeKey reads unless it is a variant.
+func declare(k NoticeKind) NoticeKind {
+	if k.part == "" {
+		noticeKinds = append(noticeKinds, k)
+	}
+	return k
+}
+
 var (
-	NoticeExit      = NoticeKind{word: "exit", hooks: true, seated: true}
-	NoticeAttention = NoticeKind{word: "attention", hooks: true, seated: true, human: true}
+	NoticeExit      = declare(NoticeKind{word: "exit", hooks: true, seated: true})
+	NoticeAttention = declare(NoticeKind{word: "attention", hooks: true, seated: true, human: true})
 	// NoticeAttentionExited is an attention code a seat showed as it exited: its exit is the
 	// incident, one per generation.
-	NoticeAttentionExited = NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "exit", at: 1}
+	NoticeAttentionExited = declare(NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "exit", at: 1})
 	// NoticeAttentionUnrecorded is a live code seat.yaml could not record, one per generation
 	// and code.
-	NoticeAttentionUnrecorded = NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "unrecorded", at: 2}
-	NoticeAnswered            = NoticeKind{word: "answered", hooks: true, seated: true}
-	NoticeSilent              = NoticeKind{word: "silent", hooks: true, seated: true}
-	NoticeFailed              = NoticeKind{word: "failed", hooks: true, seated: true}
-	NoticeUndelivered         = NoticeKind{word: "undelivered", hooks: true, seated: true}
+	NoticeAttentionUnrecorded = declare(NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "unrecorded", at: 2})
+	NoticeAnswered            = declare(NoticeKind{word: "answered", hooks: true, seated: true})
+	NoticeSilent              = declare(NoticeKind{word: "silent", hooks: true, seated: true})
+	NoticeFailed              = declare(NoticeKind{word: "failed", hooks: true, seated: true})
+	NoticeDecide              = declare(NoticeKind{word: "decide", hooks: true})
+	NoticeStalled             = declare(NoticeKind{word: "stalled", hooks: true})
+	NoticeCouncil             = declare(NoticeKind{word: "council", hooks: true})
+	NoticeUndelivered         = declare(NoticeKind{word: "undelivered", hooks: true, seated: true})
 	// NoticeUndeliveredEnded names the mail an ended seat never read.
-	NoticeUndeliveredEnded = NoticeKind{word: "undelivered", hooks: true, seated: true, part: "end", at: 2}
+	NoticeUndeliveredEnded = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "end", at: 2})
 	// NoticeUndeliveredHeld names the mail a busy or typed-in seat keeps waiting, one per busy
 	// spell.
-	NoticeUndeliveredHeld = NoticeKind{word: "undelivered", hooks: true, seated: true, part: "held", at: 2}
+	NoticeUndeliveredHeld = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "held", at: 2})
 	// NoticeUndeliveredStopped names the mail a seat a stop ended never read.
-	NoticeUndeliveredStopped = NoticeKind{word: "undelivered", hooks: true, seated: true, part: "stop"}
-	NoticeHeld               = NoticeKind{word: "held", hooks: true, seated: true, human: true}
-	NoticeSpawn              = NoticeKind{word: "spawn", hooks: true, seated: true}
-	NoticeDecide             = NoticeKind{word: "decide", hooks: true}
-	NoticeStalled            = NoticeKind{word: "stalled", hooks: true}
-	NoticeCouncil            = NoticeKind{word: "council", hooks: true}
-	NoticeClose              = NoticeKind{word: "close", hooks: true}
-	NoticeLate               = NoticeKind{word: "late", seated: true}
-	NoticeHandin             = NoticeKind{word: "handin", seated: true}
-	NoticeRetrying           = NoticeKind{word: "retrying", seated: true}
-	NoticeStopped            = NoticeKind{word: "stopped"}
+	NoticeUndeliveredStopped = declare(NoticeKind{word: "undelivered", hooks: true, seated: true, part: "stop"})
+	NoticeHeld               = declare(NoticeKind{word: "held", hooks: true, seated: true, human: true})
+	NoticeSpawn              = declare(NoticeKind{word: "spawn", hooks: true, seated: true})
+	NoticeClose              = declare(NoticeKind{word: "close", hooks: true})
+	NoticeLate               = declare(NoticeKind{word: "late", seated: true})
+	NoticeHandin             = declare(NoticeKind{word: "handin", seated: true})
+	NoticeRetrying           = declare(NoticeKind{word: "retrying", seated: true})
+	NoticeStopped            = declare(NoticeKind{word: "stopped"})
 	// NoticeRefusedMail is a seat's message munsu refused.
-	NoticeRefusedMail = NoticeKind{word: "refused", seated: true, part: "mail"}
+	NoticeRefusedMail = declare(NoticeKind{word: "refused", seated: true, part: "mail"})
 	// The answers to a seat's request, and to its refused hand-in.
-	NoticeRefused = NoticeKind{word: "refused", seated: true}
-	NoticeSpawned = NoticeKind{word: "spawned", seated: true}
-	NoticeStarted = NoticeKind{word: "started", seated: true}
-	NoticeManaged = NoticeKind{word: "managed", seated: true}
+	NoticeRefused = declare(NoticeKind{word: "refused", seated: true})
+	NoticeSpawned = declare(NoticeKind{word: "spawned", seated: true})
+	NoticeStarted = declare(NoticeKind{word: "started", seated: true})
+	NoticeManaged = declare(NoticeKind{word: "managed", seated: true})
 )
-
-// noticeKinds are the kinds ParseNoticeKey reads, a variant's word read as its kind's.
-var noticeKinds = []NoticeKind{NoticeExit, NoticeAttention, NoticeAnswered, NoticeSilent, NoticeFailed,
-	NoticeDecide, NoticeStalled, NoticeCouncil, NoticeUndelivered, NoticeHeld, NoticeSpawn, NoticeClose,
-	NoticeLate, NoticeHandin, NoticeRetrying, NoticeStopped, NoticeRefused, NoticeSpawned, NoticeStarted, NoticeManaged}
 
 // HookKinds are the kinds that run the notice hooks.
 func HookKinds() []NoticeKind {
@@ -144,7 +150,7 @@ func ParseNoticeKey(name string) (k NoticeKey, ok bool) {
 // so no command reads its file name as a flag.
 func (t *Task) noticeKey(n plugin.Notice) NoticeKey {
 	event := n.Event
-	if n.Hook == hook.Tick {
+	if n.Hook.Repeats() {
 		event = ""
 	}
 	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text + "\x00" + event))

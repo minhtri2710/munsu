@@ -75,15 +75,13 @@ func (w *watcher) files() {
 func (w *watcher) sidebar(ts []*task.Task) {
 	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
-	if len(w.shown) == 0 {
+	if len(w.shown) == 0 && len(w.needs) == 0 {
 		data, _ := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
 		w.noted = string(data)
 		names = strings.Fields(w.noted)
 	}
-	for k := range w.shown {
-		if name, ok := strings.CutPrefix(k, "needs "); ok {
-			names = append(names, name)
-		}
+	for name := range w.needs {
+		names = append(names, name)
 	}
 	for _, name := range names {
 		if host, err := w.e.Host(name); err == nil && host.Can().Report != nil {
@@ -110,10 +108,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 				needs[t.Host]++
 				status.Text = "needs you: " + st.Attention
 			}
-			w.show(sends, t.Host, seenKey(tag, st.Gen), status.Text+"\x00"+progress, func() error { return c.Report(pane.SeatAddr(tag), id, status.Text, progress) }, func() bool {
+			w.show(sends, t.Host, sideValue{k: seenKey(tag, st.Gen), v: status.Text + "\x00" + progress, send: func() error { return c.Report(pane.SeatAddr(tag), id, status.Text, progress) }, live: func() bool {
 				now, _, err := w.seatDir(t, s).ReadSeat()
 				return w.same(t) && err == nil && !now.Retired && now.Gen == st.Gen
-			})
+			}})
 		}
 	}
 	var showing []string
@@ -123,10 +121,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
 		}
-		w.show(sends, name, "needs "+name, text, func() error { return c.ReportNeeds(text) }, func() bool {
+		w.show(sends, name, sideValue{needs: true, k: name, v: text, send: func() error { return c.ReportNeeds(text) }, live: func() bool {
 			_, err := w.e.Host(name)
 			return err == nil
-		})
+		}})
 		if text != "" || slices.Contains(listed, name) {
 			showing = append(showing, name)
 		}
@@ -143,10 +141,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 			for i, s := range ss {
 				switch {
 				case errs[i] != nil && !s.live():
-					delete(w.shown, s.k)
+					delete(w.lastSent(s), s.k)
 				case errs[i] != nil:
-					w.log(fmt.Sprintf("sidebar %s: %v", s.k, errs[i]))
-				case s.k == "needs "+name && s.v == "":
+					w.log(fmt.Sprintf("sidebar %s: %v", s, errs[i]))
+				case s.needs && s.v == "":
 					w.note(slices.DeleteFunc(strings.Fields(w.noted), func(n string) bool { return n == name }))
 				}
 			}
@@ -154,19 +152,36 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	}
 }
 
-// live reports whether its seat or host is still current.
+// sideValue is sidebar value v: a seat's under its seenKey k, or with needs a host's count under
+// the host's name k. live reports whether its seat or host is still current.
 type sideValue struct {
-	k, v string
-	send func() error
-	live func() bool
+	needs bool
+	k, v  string
+	send  func() error
+	live  func() bool
 }
 
-func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send func() error, live func() bool) {
-	if old, ok := w.shown[k]; ok && old == v || w.busy[key{"sidebar", host}] {
+func (s sideValue) String() string {
+	if s.needs {
+		return "needs " + s.k
+	}
+	return s.k
+}
+
+// lastSent is the map of the values last sent of s's kind.
+func (w *watcher) lastSent(s sideValue) map[string]string {
+	if s.needs {
+		return w.needs
+	}
+	return w.shown
+}
+
+func (w *watcher) show(sends map[string][]sideValue, host string, s sideValue) {
+	if old, ok := w.lastSent(s)[s.k]; ok && old == s.v || w.busy[key{"sidebar", host}] {
 		return
 	}
-	w.shown[k] = v
-	sends[host] = append(sends[host], sideValue{k, v, send, live})
+	w.lastSent(s)[s.k] = s.v
+	sends[host] = append(sends[host], s)
 }
 
 func (w *watcher) note(names []string) {
@@ -463,13 +478,13 @@ func (w *watcher) record(t *task.Task, p string, v any) {
 // primary, where the hand-in seat merges it, and must be at the handed-in sha.
 func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	ctx, e := w.ctx, w.e
-	t, err := task.Load(e, k.ID)
-	if err != nil || t.UUID != k.UUID {
+	t, ok := w.live(k)
+	if !ok {
 		return
 	}
 	var tip string
 	var r *paneRead
-	var cut error
+	var err, cut error
 	look := w.glance(t, s)
 	w.off(func() {
 		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tipWait)
@@ -666,8 +681,8 @@ func (w *watcher) remembers(t *task.Task, readers []string) string {
 // recorded under it.
 func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	ctx, e, id := w.ctx, w.e, k.ID
-	t, err := task.Load(e, id)
-	if err != nil || t.UUID != k.UUID {
+	t, ok := w.live(k)
+	if !ok {
 		return
 	}
 	dup := false
