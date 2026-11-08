@@ -158,7 +158,7 @@ munsu init --plugin notify`,
 				return err
 			}
 			for _, p := range plugins {
-				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
+				if slices.Contains(now.Plugins.Enabled, p) && a.e.Plugins.Quarantine(p) == "" {
 					continue
 				}
 				if err := a.e.Plugins.Enable(p, "", a.core); errors.Is(err, store.ErrNextStep) {

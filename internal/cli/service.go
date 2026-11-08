@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/service"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
@@ -16,7 +17,7 @@ func (a *app) serviceCmd() *cobra.Command {
 	act := func(use, short, example string, do func(*service.Service) (any, func(io.Writer), error)) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, Example: example, Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
-				return errors.New("a seat cannot manage the watcher service; ask your lead")
+				return errors.New("a seat cannot manage the watcher service; " + task.Step(a.e.Up(), "ask %s"))
 			}
 			s, err := a.svc()
 			if err != nil {

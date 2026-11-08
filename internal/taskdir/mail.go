@@ -15,21 +15,21 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// A message file is its header, a from line, a to line and, for a steered one, Steer, then a
+// A message file is its header, a from line, a to line and, for a steered one, steerLine, then a
 // blank line and the body. Sent mail is named by a uuid; a notice from munsu by its key.
 const (
 	fromLine = "from: "
 	toLine   = "to: "
 )
 
-// Steer is the header line of a message sent with send --steer, whose seat's first ring passes
-// the busy hold.
-const Steer = "steer: yes"
+// steerLine is the header line of a message sent with send --steer, whose seat's first ring
+// passes the busy hold.
+const steerLine = "steer: yes"
 
 func Message(from, to string, steer bool, body []byte) []byte {
 	head := fromLine + from + "\n" + toLine + to + "\n"
 	if steer {
-		head += Steer + "\n"
+		head += steerLine + "\n"
 	}
 	return append([]byte(head+"\n"), body...)
 }
@@ -54,16 +54,24 @@ func ParseHead(data string) (h Head, body string, found bool) {
 	return strings.Split(head, "\n"), body, found
 }
 
+// HeadOf is the header of the message r reads, from only its first 4 KiB; whole is false when
+// the header may run past them.
+func HeadOf(r io.Reader) (h Head, whole bool) {
+	const max = 4 << 10
+	data, _ := io.ReadAll(io.LimitReader(r, max))
+	h, _, found := ParseHead(string(data))
+	return h, found || len(data) < max
+}
+
 // ReadHead is the header of the message at path, read as the watcher's deliver reads it: never
-// through a link, and only its first 4 KiB.
+// through a link, and by HeadOf.
 func ReadHead(path string) Head {
 	f, err := store.OpenNoFollow(path)
 	if err != nil {
 		return nil
 	}
 	defer f.Close()
-	data, _ := io.ReadAll(io.LimitReader(f, 4<<10))
-	h, _, _ := ParseHead(string(data))
+	h, _ := HeadOf(f)
 	return h
 }
 
@@ -88,7 +96,7 @@ func (h Head) To() string {
 	return to
 }
 
-func (h Head) Steered() bool { return slices.Contains(h, Steer) }
+func (h Head) Steered() bool { return slices.Contains(h, steerLine) }
 
 // StampedBy is whether the header is as Stamp leaves it for sender: sender's from line first,
 // and no other.

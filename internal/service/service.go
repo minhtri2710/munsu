@@ -119,7 +119,7 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 	u := unit{Label: Label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, "watch"}}
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" || k == "REX_SERVER" {
+		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || slices.Contains(serverKeys, k) {
 			v, _ = store.LookupEnv(environ, k)
 			u.Env = append(u.Env, [2]string{k, v})
 		}
@@ -139,8 +139,8 @@ func canonical(p string) (string, error) {
 }
 
 // Diff is a part of a registration that differs from what install would write now: argv, an env
-// key, or registration for a file that is not munsu's own. A server key (HERDR_SOCKET_PATH,
-// REX_SERVER) carries both values, empty when absent; no other part does.
+// key, or registration for a file that is not munsu's own. A key of serverKeys carries both
+// values, empty when absent; no other part does.
 type Diff struct {
 	Key        string `json:"key"`
 	Registered string `json:"registered,omitempty"`

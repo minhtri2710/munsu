@@ -89,7 +89,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 					bad = append(bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read branch %s in the primary %s (%v)", b, proj.Path, ferr), Step: fmt.Sprintf("fix git there, then run %s again", again)}})
 				case tip == head:
 					n, cerr := g.Count(ctx, head, "^refs/heads/"+t.BaseBranch)
-					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, worktree.Commits(n, cerr), t.BaseBranch, head))
+					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, commits(n, cerr), t.BaseBranch, head))
 					keeps, heads[b] = append(keeps, b), head
 				default:
 					moved = append(moved, fmt.Sprintf("%s, which only that tree holds, with commits %s does not hold, up to %s", at, t.BaseBranch, head))

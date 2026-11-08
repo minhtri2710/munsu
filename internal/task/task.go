@@ -98,7 +98,7 @@ const (
 )
 
 func OS() *Sys {
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg, ancestry: proc.Ancestry,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		hook: func(point) {}}
 }
@@ -286,7 +286,7 @@ func load(e Env, id string, locked bool) (*Task, error) {
 		return nil, err
 	}
 	t, err := loadAt(p, id)
-	if err != nil && p.vdir == "" && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
+	if err != nil && p.vdir == "" && !IsTask(e.Home, id) && (locked || !starting(e.Home, id)) {
 		if _, lerr := os.Lstat(string(p.dir)); lerr == nil {
 			return nil, &refusal.Refusal{Why: string(p.dir) + " is not a task", Step: "munsu doctor names the step"}
 		}
@@ -427,7 +427,7 @@ func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == layout.AccessRead; i++ {
-			s = append(s, taskdir.ReaderName(name, i, n))
+			s = append(s, taskdir.Name{Role: name, Index: i, Round: n}.String())
 		}
 	}
 	return s
@@ -563,8 +563,8 @@ func retired(e Env, by string) error {
 	return nil
 }
 
-// Descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
-func Descends(e Env, id, seat string) bool {
+// descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
+func descends(e Env, id, seat string) bool {
 	t, err := Load(e, id)
 	if err != nil {
 		return false

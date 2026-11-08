@@ -16,9 +16,12 @@ import (
 
 const (
 	callWait = 10 * time.Second
-	// startWait outlasts ThrottleInterval and RestartSec, 10s, for the calls that wait for the
-	// watcher to start: such a call waits out a throttled spawn.
-	startWait = 30 * time.Second
+	// restartGap is the least time the manager leaves between two spawns of the watcher:
+	// launchd's ThrottleInterval and systemd's RestartSec.
+	restartGap = 10 * time.Second
+	// startWait is for the calls that wait for the watcher to start: such a call waits out a
+	// throttled spawn.
+	startWait = 3 * restartGap
 	// stopBound is how long the manager lets a stopped watcher run before it SIGKILLs it:
 	// launchd's ExitTimeOut, which launchd caps at 60, and systemd's TimeoutStopSec.
 	stopBound = 60 * time.Second
@@ -123,7 +126,7 @@ func (l launchd) render(u unit) []byte {
 	key("EnvironmentVariables", env+"\t</dict>")
 	key("RunAtLoad", "<true/>")
 	key("KeepAlive", "<true/>")
-	key("ThrottleInterval", "<integer>10</integer>")
+	key("ThrottleInterval", fmt.Sprintf("<integer>%d</integer>", restartGap/time.Second))
 	key("ExitTimeOut", fmt.Sprintf("<integer>%d</integer>", stopBound/time.Second))
 	key("AbandonProcessGroup", "<true/>")
 	key("ProcessType", str("Interactive"))
@@ -251,7 +254,7 @@ func (d systemd) render(u unit) []byte {
 	for _, kv := range u.Env {
 		b.WriteString("Environment=" + quote(kv[0]+"="+kv[1]) + "\n")
 	}
-	fmt.Fprintf(&b, "Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=%d\n\n[Install]\nWantedBy=default.target\n", stopBound/time.Second)
+	fmt.Fprintf(&b, "Restart=always\nRestartSec=%d\nKillMode=process\nTimeoutStopSec=%d\n\n[Install]\nWantedBy=default.target\n", restartGap/time.Second, stopBound/time.Second)
 	return []byte(b.String())
 }
 

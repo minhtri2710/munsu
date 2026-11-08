@@ -49,6 +49,7 @@ type table interface {
 	probe(pid int) (Ident, error)
 	procs() (map[int]Proc, error)
 	ancestry(pid int) ([]string, error)
+	loadAvg() ([]byte, error)
 }
 
 const psWait = 10 * time.Second
@@ -68,12 +69,21 @@ func Procs() (map[int]Proc, error) { return sys.procs() }
 
 func Ancestry() ([]string, error) { return sys.ancestry(os.Getppid()) }
 
+// LoadAvg reads the 1-minute load average: /proc/loadavg on linux, vm.loadavg elsewhere.
+func LoadAvg() (float64, error) {
+	b, err := sys.loadAvg()
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseFloat(append(strings.Fields(strings.TrimLeft(string(b), "{ ")), "")[0], 64)
+}
+
 type psTable struct{ wait time.Duration }
 
 // probe reads pid from ps, which reports the start time to the second. On macOS that is the
 // start xnu records once, at fork, which a step of the wall clock never moves.
 func (t psTable) probe(pid int) (Ident, error) {
-	out, err := readPS(t.wait, "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
+	out, err := output(t.wait, "ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		stderr := bytes.TrimSpace(ee.Stderr)
@@ -89,7 +99,7 @@ func (t psTable) probe(pid int) (Ident, error) {
 }
 
 func (t psTable) procs() (map[int]Proc, error) {
-	out, err := readPS(t.wait, "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
+	out, err := output(t.wait, "ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
@@ -110,22 +120,25 @@ func (t psTable) procs() (map[int]Proc, error) {
 }
 
 func (t psTable) ancestry(pid int) ([]string, error) {
-	out, err := readPS(t.wait, "-A", "-ww", "-o", "pid=,ppid=,command=")
+	out, err := output(t.wait, "ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
 	return ancestry(pid, out), nil
 }
 
-func readPS(wait time.Duration, args ...string) ([]byte, error) {
+func (t psTable) loadAvg() ([]byte, error) { return output(t.wait, "sysctl", "-n", "vm.loadavg") }
+
+// output runs name in the C locale and returns its stdout, unless it does not answer within wait.
+func output(wait time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
-	c := exec.CommandContext(ctx, "ps", args...)
+	c := exec.CommandContext(ctx, name, args...)
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	c.WaitDelay = time.Second
 	out, err := c.Output()
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("ps did not answer within %s", wait)
+		return nil, fmt.Errorf("%s did not answer within %s", name, wait)
 	}
 	return out, err
 }

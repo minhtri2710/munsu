@@ -100,8 +100,6 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 
 type ownFix struct{ error }
 
-func (e ownFix) Unwrap() error { return e.error }
-
 func refusal(err error) string {
 	if j, ok := err.(interface{ Unwrap() []error }); ok {
 		var lines []string

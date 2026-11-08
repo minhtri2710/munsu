@@ -154,7 +154,7 @@ func (t *Task) record(seats ...string) error {
 // full refuses one more live seat when the layout's slots and the live dynamic seats fill
 // max_seats, and returns the live dynamic seat its step retires, if any. A dynamic seat whose
 // seat.yaml cannot be read counts as live, and cannot be retired.
-func (t *Task) full() (string, error) {
+func (t *Task) full() (string, *refusal.Refusal) {
 	used, live := t.Layout.Slots(), ""
 	var unread []string
 	for _, s := range slices.Sorted(maps.Keys(t.Dynamic)) {
@@ -816,6 +816,19 @@ type ending struct {
 	id             proc.Ident
 	ok, held, done bool
 	left           []proc.Ident
+}
+
+var errNotWithin = errors.New("not within")
+
+func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
+	for end := time.Now().Add(wait); ; time.Sleep(tick) {
+		if ok, err := f(); ok || err != nil {
+			return err
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("%w %s", errNotWithin, wait)
+		}
+	}
 }
 
 // endGroups gives the groups of closed seats gs hangupWait, together, to exit on the hangup,

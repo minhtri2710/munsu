@@ -146,7 +146,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 	} else if err != nil {
 		return m, broken{fmt.Errorf("plugin %s: exec %s: %w", name, file, reason(err))}
 	}
-	if rel, _ := filepath.Rel(m.dir, m.exec); rel == ".." || strings.HasPrefix(rel, "../") {
+	if !store.Under(m.exec, []string{m.dir}) {
 		return m, outside
 	}
 	return m, nil
@@ -237,10 +237,16 @@ var (
 	errExecPin     = errors.New("exec does not match its pin")
 )
 
-func (p *Host) Unfixed(name string) string {
+// Quarantine is the cause recorded for name's quarantine, "" when it is not quarantined.
+func (p *Host) Quarantine(name string) string {
 	p.mu.Lock()
-	q := p.c.Plugins.Pins[name].Quarantine
-	p.mu.Unlock()
+	defer p.mu.Unlock()
+	return p.c.Plugins.Pins[name].Quarantine
+}
+
+// Unfixed is name's Quarantine, but "" for a pin mismatch.
+func (p *Host) Unfixed(name string) string {
+	q := p.Quarantine(name)
 	if q == errNoPin.Error() || q == errManifestPin.Error() || q == errExecPin.Error() {
 		return ""
 	}
@@ -416,10 +422,9 @@ func (p *Host) List() []Status {
 		list(name, p.c.Projects[name].DisabledPlugins, Disabled)
 	}
 	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
-	dirs, _ := os.ReadDir(p.h.Plugins())
-	for _, d := range dirs {
+	for _, d := range Entries(p.h) {
 		n := d.Name()
-		if _, err := os.Stat(p.h.Plugins(n, "plugin.yaml")); err != nil || IsBuiltin(n) || n[0] == '.' || listed(n) {
+		if _, err := os.Stat(p.h.Plugins(n, "plugin.yaml")); err != nil || !asset.Plain(n) || listed(n) {
 			continue
 		}
 		s := Status{Name: n, Source: "user", State: Installed}
@@ -438,6 +443,13 @@ func (p *Host) List() []Status {
 		}
 	}
 	return out
+}
+
+// Entries is the plugins dir's entries but those with a built-in's name, which enable takes for
+// the built-in; a dir it cannot read has none.
+func Entries(h store.Home) []fs.DirEntry {
+	ents, _ := os.ReadDir(h.Plugins())
+	return slices.DeleteFunc(ents, func(d fs.DirEntry) bool { return IsBuiltin(d.Name()) })
 }
 
 func source(name string) string {
@@ -859,17 +871,9 @@ func frame(plugin, text string) string {
 
 func Failure(name string, h hook.Hook, text string) string {
 	frame := name + " " + h.String() + " error"
-	return framePrefix + frame + frameSuffix + " " + Ends(strings.Join(strings.Fields(esc.Strip(text)), " "), 150, 250) + " [end of plugin " + frame + "]"
-}
-
-// Ends keeps the first head and last tail runes of s, so a failure keeps both the plugin and
-// exit status it opens with and the end of the stderr it closes with.
-func Ends(s string, head, tail int) string {
-	r := []rune(s)
-	if len(r) <= head+tail {
-		return s
-	}
-	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
+	// esc.Ends keeps both the plugin and exit status a failure opens with and the end of the
+	// stderr it closes with.
+	return framePrefix + frame + frameSuffix + " " + esc.Ends(esc.OneLine(text), 150, 250) + " [end of plugin " + frame + "]"
 }
 
 // Unframe is the inverse of frame: the plugin's name and its text, when text starts with the

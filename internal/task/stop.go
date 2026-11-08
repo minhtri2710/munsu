@@ -760,8 +760,11 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
+// subjectCap is the bytes of a seat-written commit subject a stop message quotes.
+const subjectCap = 200
+
 // commitList names the commits that rev-list args selects in g: the newest few, their
-// seat-written subjects quoted within the status cap, and how many more, as " (...)". It is ""
+// seat-written subjects quoted within subjectCap, and how many more, as " (...)". It is ""
 // when args select none.
 func commitList(ctx context.Context, g worktree.Git, args []string) (string, error) {
 	n, err := g.Count(ctx, args...)
@@ -775,7 +778,7 @@ func commitList(ctx context.Context, g worktree.Git, args []string) (string, err
 	var cs []string
 	for _, l := range strings.Split(out, "\n") {
 		h, subj, _ := strings.Cut(l, " ")
-		cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), taskdir.StatusCap)], "")))
+		cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), subjectCap)], "")))
 	}
 	if m, _ := strconv.Atoi(n); m > len(cs) {
 		cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))
@@ -1388,20 +1391,4 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	}
 	r.Moved = t
 	return apply(ctx, e, t, dir, p, r)
-}
-
-// unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
-// failed before writing it, and start resumes it; a reader of a round not open yet is recorded
-// when its round opens.
-func (t *Task) unspawned(name string) error {
-	if _, dyn := t.Dynamic[name]; dyn {
-		return &refusal.Refusal{Why: t.ID + "/" + name + " never finished spawning", Step: "resume it with munsu start " + t.ID}
-	}
-	if s, ok := taskdir.ParseName(name); ok && s.Round > 0 {
-		n := s.Round
-		if rs, _ := t.dir.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
-			return &refusal.Refusal{Why: fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n), Step: fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
-		}
-	}
-	return &refusal.Refusal{Why: t.ID + "/" + name + " is not a spawned seat", Step: "list the seats with munsu ls " + t.ID}
 }

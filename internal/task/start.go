@@ -124,7 +124,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		o.Brief = ""
 	}
 	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it out.
-	if Starting(e.Home, o.ID) {
+	if starting(e.Home, o.ID) {
 		if lk, err := store.LockTasks(e.Home, []string{o.ID}); err == nil {
 			lk.Unlock()
 		}
@@ -230,7 +230,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		if cerr == nil && n == "0" {
 			return nil, &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
 		}
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, worktree.Commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 	}
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
@@ -498,7 +498,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil {
-		if !Descends(e, o.ID, by) {
+		if !descends(e, o.ID, by) {
 			return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s exists and does not descend from %s", o.ID, by), Step: "pick another id"}
 		}
 		return resume(ctx, e, o.ID, by, nil)
@@ -566,7 +566,7 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 	role, _ := p.Layout.SeatRole(seat)
 	var stops []string
 	for _, t := range ts {
-		if slices.Contains(p.Layout.Roles[role].CanManage, layout.VerbStop) && Descends(e, t.ID, by) &&
+		if slices.Contains(p.Layout.Roles[role].CanManage, layout.VerbStop) && descends(e, t.ID, by) &&
 			!slices.ContainsFunc(ts, func(c *Task) bool { return strings.HasPrefix(c.Parent, t.ID+"/") }) {
 			stops = append(stops, "munsu stop "+t.ID)
 		}

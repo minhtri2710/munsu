@@ -50,8 +50,6 @@ func (n Name) String() string {
 	return fmt.Sprintf("%s-%d", n.Role, n.Index)
 }
 
-func ReaderName(role string, i, n int) string { return Name{role, i, n}.String() }
-
 // SeatDir is a seat's dir, seats/<seat>; each method is the path of one file or dir in it.
 type SeatDir string
 

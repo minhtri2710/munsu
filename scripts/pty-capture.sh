@@ -268,7 +268,11 @@ if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
 	[ -z "$away" ] || refuse "$away"
 	hs=$(printf '%s' "$doc" | perl -MJSON::PP -0777 -ne '$d = decode_json($_); print "$_\n" for map { @{$_->{harness}} } map { values %{$_->{roles}} } $d->{defaults}, values %{$d->{projects}}')
 fi
-for l in $(mu layout list --json 2>/dev/null | perl -MJSON::PP -0777 -ne 'print "$_->{name}\n" for grep { $_->{source} ne "built-in" } @{decode_json($_)}'); do
+layouts=$(mu layout list --json 2>/dev/null) || {
+	printf 'pty-capture: note: munsu layout list fails, so no user layout gets its harness commands linked\n'
+	layouts='[]'
+}
+for l in $(printf '%s' "$layouts" | perl -MJSON::PP -0777 -ne 'print "$_->{name}\n" for grep { $_->{source} ne "built-in" } @{decode_json($_)}'); do
 	y=$(mu layout show "$l" --json 2>/dev/null) || {
 		printf 'pty-capture: note: layout %s does not load, so its harness commands get no link\n' "$l"
 		continue

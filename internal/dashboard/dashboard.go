@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,7 +26,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
-	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -160,18 +160,15 @@ func (m *model) read(sel string) []string {
 }
 
 func tail(path string, n int64) []string {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	b, cut, err := store.Tail(path, n)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return nil
+		return []string{err.Error()}
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil
-	}
-	b, _ := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-n), n))
 	lines := strings.Split(esc.Strip(strings.TrimRight(string(b), "\n")), "\n")
-	if fi.Size() > n {
+	if cut {
 		lines = lines[1:]
 	}
 	return lines
@@ -509,12 +506,12 @@ func (m *model) clocks() {
 	m.timers = map[string]timer.Model{}
 	for _, t := range m.snap.Tasks {
 		for _, s := range t.Seats {
-			if s.SilentAfter > 0 && s.State == snapshot.SeatAlive {
+			if s.SilentAfter > 0 {
 				m.timers[t.ID+"/"+s.Name] = timer.New(s.SilentAfter - s.Quiet)
 			}
 		}
 		for _, r := range t.Rounds {
-			if r.Timeout > 0 && r.Outcome == taskdir.RoundOpen {
+			if r.Timeout > 0 {
 				m.timers[roundKey(t.ID, r.N)] = timer.New(r.Timeout - r.Age)
 			}
 		}

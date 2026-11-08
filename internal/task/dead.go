@@ -168,6 +168,22 @@ func (t *Task) NotSpawned(seat string) error {
 	return nil
 }
 
+// unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
+// failed before writing it, and start resumes it; a reader of a round not open yet is recorded
+// when its round opens.
+func (t *Task) unspawned(name string) error {
+	if _, dyn := t.Dynamic[name]; dyn {
+		return &refusal.Refusal{Why: t.ID + "/" + name + " never finished spawning", Step: "resume it with munsu start " + t.ID}
+	}
+	if s, ok := taskdir.ParseName(name); ok && s.Round > 0 {
+		n := s.Round
+		if rs, _ := t.dir.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
+			return &refusal.Refusal{Why: fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n), Step: fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
+		}
+	}
+	return &refusal.Refusal{Why: t.ID + "/" + name + " is not a spawned seat", Step: "list the seats with munsu ls " + t.ID}
+}
+
 // restartable returns nil when the state of seat lets Restart respawn it, a *Refusal when it
 // does not, wrapped in a lostReader for a reader that cannot come back, and any other error
 // when the state cannot be read.
@@ -191,11 +207,10 @@ func (t *Task) restartable(seat string) error {
 	}
 	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
 	if _, dyn := t.Dynamic[seat]; dyn && s.Retired {
-		if live, err := t.full(); live != "" {
-			r := err.(*refusal.Refusal)
+		if live, r := t.full(); live != "" {
 			return &refusal.Refusal{Why: r.Why, Step: fmt.Sprintf("%s, then revive it with munsu restart %s/%s", r.Step, t.ID, seat)}
-		} else if err != nil {
-			return err
+		} else if r != nil {
+			return r
 		}
 	}
 	if r.Access == layout.AccessRead {

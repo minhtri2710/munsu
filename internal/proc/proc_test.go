@@ -139,8 +139,10 @@ func TestProbePSFailures(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if r.script != "" {
-				if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
-					t.Fatal(err)
+				for _, name := range []string{"ps", "sysctl"} {
+					if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			t.Setenv("PATH", dir)
@@ -166,6 +168,10 @@ func TestProbePSFailures(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || hung && time.Since(start) > 25*time.Second {
 					t.Fatalf("procs, ancestry = %v, %v after %s, want process-table errors", perr, aerr, time.Since(start))
 				}
+			}
+			start = time.Now()
+			if _, err := ps.loadAvg(); err == nil || hung != strings.Contains(err.Error(), "sysctl did not answer within 1s") || hung && time.Since(start) > 15*time.Second {
+				t.Fatalf("loadAvg = %v after %s, want an error, cut at 1s when sysctl hangs", err, time.Since(start))
 			}
 		})
 	}
@@ -207,5 +213,18 @@ func TestAncestry(t *testing.T) {
 	}
 	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
 		t.Fatalf("Ancestry() = %q, %v", cmds, err)
+	}
+}
+
+// TestLoadAvgReadsHost reads this host's load the way max_load does: /proc/loadavg on linux,
+// sysctl vm.loadavg on darwin, in any locale of the caller.
+func TestLoadAvgReadsHost(t *testing.T) {
+	for _, lc := range []string{"C", "de_DE.UTF-8"} {
+		t.Run(lc, func(t *testing.T) {
+			t.Setenv("LC_ALL", lc)
+			if l, err := LoadAvg(); err != nil || l < 0 {
+				t.Fatalf("load %v: %v", l, err)
+			}
+		})
 	}
 }

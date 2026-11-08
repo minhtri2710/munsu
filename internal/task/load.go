@@ -2,31 +2,10 @@ package task
 
 import (
 	"fmt"
-	"os"
-	"os/exec"
 	"runtime"
-	"strconv"
-	"strings"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
 )
-
-// loadAvg reads the 1-minute load average: /proc/loadavg on linux, vm.loadavg on darwin.
-func loadAvg() (float64, error) {
-	var b []byte
-	var err error
-	if runtime.GOOS == "linux" {
-		b, err = os.ReadFile("/proc/loadavg")
-	} else {
-		cmd := exec.Command("sysctl", "-n", "vm.loadavg")
-		cmd.Env = append(os.Environ(), "LC_ALL=C")
-		b, err = cmd.Output()
-	}
-	if err != nil {
-		return 0, err
-	}
-	return strconv.ParseFloat(append(strings.Fields(strings.TrimLeft(string(b), "{ ")), "")[0], 64)
-}
 
 // headroom is the host_busy refusal: with max_load set, new work waits while the
 // load per CPU is over it or cannot be read.

@@ -172,8 +172,8 @@ func (q Request) Validate(e Env, t *Task, seat string) *refusal.Refusal {
 	// A stop of a stopped task goes on to Stop, which answers it as the lead's stop does and
 	// checks descent against its record.
 	case !exists && m.Verb != layout.VerbStop:
-		return &refusal.Refusal{Why: cmp.Or(StoppedWhy(e, id), fmt.Sprintf("task %s does not exist", id))}
-	case exists && !Descends(e, id, t.tag(seat)):
+		return &refusal.Refusal{Why: cmp.Or(stoppedWhy(e, id), fmt.Sprintf("task %s does not exist", id))}
+	case exists && !descends(e, id, t.tag(seat)):
 		return &refusal.Refusal{Why: fmt.Sprintf("task %s does not descend from %s%s", id, t.tag(seat), own)}
 	}
 	return nil

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,9 +27,9 @@ import (
 // seat's text, a ## Remember and a screen tail.
 const Preview = 2 << 10
 
-// PathRoom bounds one path or git ref name a notice quotes: Linux's PATH_MAX, the largest of the
+// pathRoom bounds one path or git ref name a notice quotes: Linux's PATH_MAX, the largest of the
 // OSes munsu runs on.
-const PathRoom = 4 << 10
+const pathRoom = 4 << 10
 
 // NoticeText bounds the text of a notice about one seat but its paths: a Preview each for the four
 // seat-authored parts of a one-reader round's PASS decide to the root lead (the reader's text, its
@@ -37,9 +38,9 @@ const PathRoom = 4 << 10
 // seat names, shas and request names.
 const NoticeText = 6 * Preview
 
-// NoticeCap holds that decide whole: NoticeText and a PathRoom each for the eight paths and ref
+// NoticeCap holds that decide whole: NoticeText and a pathRoom each for the eight paths and ref
 // names it quotes, the three cut texts' paths, the primary and the base branch four times.
-const NoticeCap = NoticeText + 8*PathRoom
+const NoticeCap = NoticeText + 8*pathRoom
 
 func CutAt(n int) string { return fmt.Sprintf("cut at %d KiB", n>>10) }
 
@@ -79,6 +80,15 @@ func Plural(n int, one, many string) string {
 }
 
 func Count(n int, noun string) string { return fmt.Sprintf("%d %s", n, Plural(n, noun, noun+"s")) }
+
+// commits counts n, as git's rev-list --count printed it, or says git could not.
+func commits(n string, err error) string {
+	if err != nil {
+		return fmt.Sprintf("commits that git cannot count (%v)", err)
+	}
+	c, _ := strconv.Atoi(n)
+	return n + " " + Plural(c, "commit", "commits")
+}
 
 // ShellArg is s as one shell word: bare when it holds only characters no shell reads, else in
 // single quotes. A leading = is quoted too, which zsh expands to a command's path.

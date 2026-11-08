@@ -291,7 +291,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		s.Tasks = append(s.Tasks, v)
 	}
 	switch {
-	case len(liveIDs(s.Tasks)) == 0:
+	case !slices.ContainsFunc(s.Tasks, func(t Task) bool { return t.State == "live" }):
 	case s.Watcher == beat.WatcherStopped:
 		s.WatcherNote = "no watcher runs, so hand-ins and mail wait"
 	case s.Watcher == beat.WatcherStale:
@@ -301,16 +301,6 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		s.WatcherStep = in.ServiceStep(s.Watcher, b)
 	}
 	return s, nil
-}
-
-func liveIDs(ts []Task) []string {
-	var ids []string
-	for _, t := range ts {
-		if t.State == "live" {
-			ids = append(ids, t.ID)
-		}
-	}
-	return ids
 }
 
 func noSeat(id, seat string) error {
@@ -329,12 +319,12 @@ func olderList(rs []task.DoneRecord) []Older {
 func stoppedView(r *task.Record) Task {
 	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
 		Unacked: len(r.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
-		Stopped: &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, PendingApply: r.PendingApply()},
+		Stopped: &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: string(r.Task.Dir()), PendingApply: r.PendingApply()},
 		Older:   olderList(r.Older)}
 	if v.Unacked > 0 {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
-	v.Seats = seats(r.Task, taskdir.Dir(r.Dir), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
+	v.Seats = seats(r.Task, r.Task.Dir(), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
 	rs, _ := r.Task.Dir().Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N)})
@@ -440,8 +430,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
-			b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
-			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: strings.TrimSpace(esc.Strip(string(b)))})
+			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: pluginStatus(dir, n)})
 		}
 		return v, host
 	}
@@ -459,11 +448,16 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case !slices.Contains(active, n):
 			pv.Drift = "not active now; the snapshot still runs it"
 		}
-		b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
-		pv.Status = strings.TrimSpace(esc.Strip(string(b)))
+		pv.Status = pluginStatus(dir, n)
 		v.Plugins = append(v.Plugins, pv)
 	}
 	return v, host
+}
+
+// pluginStatus is plugin n's status line in dir, "" when it has none or it cannot be read.
+func pluginStatus(dir taskdir.Dir, n string) string {
+	b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
+	return strings.TrimSpace(esc.Strip(string(b)))
 }
 
 func reasons(t *task.Task, n int) []Reason {

@@ -49,9 +49,9 @@ func TestStrays(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
 			tc.setup(t, h)
-			s, err := Strays(h)
+			s, err := strays(h)
 			if err != nil || IsTask(h, "x") != tc.isTask || slices.Equal(s, []string{"x"}) != tc.stray || !tc.stray && len(s) != 0 {
-				t.Fatalf("IsTask %v, Strays %q, %v", IsTask(h, "x"), s, err)
+				t.Fatalf("IsTask %v, strays %q, %v", IsTask(h, "x"), s, err)
 			}
 		})
 	}

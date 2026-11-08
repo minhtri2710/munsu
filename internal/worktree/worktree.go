@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -54,7 +55,9 @@ type Caps struct {
 	// Branches: a seat's own branch lives in the primary's repo, beside a tree of its own.
 	Branches bool
 	// Fetch: the tree is its own repo, so its tip reaches the primary only by a fetch.
-	Fetch  bool
+	Fetch bool
+	// AtSeat: the tree is the seat's own, at its name in the task's trees dir, so a read role
+	// can use it.
 	AtSeat bool
 }
 
@@ -161,15 +164,8 @@ func (g Git) Count(ctx context.Context, args ...string) (string, error) {
 	return g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
 }
 
-func Commits(n string, err error) string {
-	switch {
-	case err != nil:
-		return fmt.Sprintf("commits that git cannot count (%v)", err)
-	case n == "1":
-		return "1 commit"
-	}
-	return n + " commits"
-}
+// ShaRE matches a full git object name, sha-1 or sha-256.
+var ShaRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 var ErrNoGit = errors.New("git not found on the filtered PATH")
 

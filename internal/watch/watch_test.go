@@ -1742,7 +1742,7 @@ func TestRequestRefusals(t *testing.T) {
 				if rec == nil || len(deleted) == 0 {
 					t.Fatalf("record %+v, deleted %v", rec, deleted)
 				}
-				result = strings.Join(append(append([]string{result}, deleted...), "its record is "+rec.Dir), "; ")
+				result = strings.Join(append(append([]string{result}, deleted...), "its record is "+string(rec.Dir())), "; ")
 			}
 			switch {
 			case strings.HasPrefix(tc.body, "kind: spawn"):
@@ -5383,7 +5383,7 @@ func TestNoticeHook(t *testing.T) {
 			k := rec.NoticeKey(task.NoticeUndeliveredStopped, "captain-1")
 			ended(box{rec.Task, "lead"}, k)
 			restart()
-			if c := calls(); len(c) != 13 || !strings.Contains(c[12], rec.UUID+"/notice/"+k.String()) || exists(filepath.Join(rec.Dir, "hooks", k.String())) {
+			if c := calls(); len(c) != 13 || !strings.Contains(c[12], rec.UUID+"/notice/"+k.String()) || exists(filepath.Join(rec.Dir().Hooks(), k.String())) {
 				t.Fatalf("record notice: %d calls, last %q", len(c), c[len(c)-1])
 			}
 		}, 13},
@@ -6525,7 +6525,7 @@ func TestCouncilTextSurvivesStop(t *testing.T) {
 		t.Fatalf("stopped record %+v: %v", r, err)
 	}
 	for _, m := range rels {
-		if b, err := os.ReadFile(filepath.Join(r.Dir, m[1])); err != nil || !strings.HasPrefix(string(b), "reasons of advisor-") {
+		if b, err := os.ReadFile(filepath.Join(string(r.Dir()), m[1])); err != nil || !strings.HasPrefix(string(b), "reasons of advisor-") {
 			t.Fatalf("%s in the record: %q %v", m[1], b, err)
 		}
 	}

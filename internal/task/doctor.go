@@ -70,11 +70,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	if w == beat.WatcherStale {
 		none = fmt.Sprintf("the watcher (pid %d) last beat at %s", b.Ident.PID, b.Time.UTC().Format(time.RFC3339))
 	}
-	strays, err := Strays(e.Home)
+	stray, err := strays(e.Home)
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, n := range strays {
+	for _, n := range stray {
 		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Tasks(n))
 	}
 	if !watching && len(ts) > 0 {

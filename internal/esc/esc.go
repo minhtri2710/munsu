@@ -23,6 +23,15 @@ func Strip(s string) string {
 
 func OneLine(s string) string { return strings.Join(strings.Fields(Strip(s)), " ") }
 
+// Ends keeps the first head and last tail runes of s, joined by " ... " when it cuts.
+func Ends(s string, head, tail int) string {
+	r := []rune(s)
+	if len(r) <= head+tail {
+		return s
+	}
+	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
+}
+
 func escLen(s string) int {
 	if len(s) < 2 {
 		return len(s)

@@ -704,18 +704,18 @@ func (a *app) pluginCmd() *cobra.Command {
 				}
 				return err
 			}
-			res := map[string]string{"plugin": as[0], "project": project, "state": use + "d"}
+			state := map[bool]plugin.State{true: plugin.Enabled, false: plugin.Disabled}[use == "enable"]
+			res := map[string]string{"plugin": as[0], "project": project, "state": string(state)}
 			again := "unless the plugin is fixed first, the next call quarantines it again"
 			if was != "" {
 				res["was_quarantined"], res["note"] = was, again
 			}
 			a.emit(res, func(w io.Writer) {
 				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + esc.Strip(project)}[project == ""])
-				if use == "disable" {
-					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(snapshot.PluginKind(plugin.Disabled), string(plugin.Disabled)), ui.Bold(n), scope)
+				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(snapshot.PluginKind(state), string(state)), ui.Bold(n), scope)
+				if state == plugin.Disabled {
 					return
 				}
-				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(snapshot.PluginKind(plugin.Enabled), string(plugin.Enabled)), ui.Bold(n), scope)
 				if was != "" {
 					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(esc.Strip(was))+"; "+again))
 				}

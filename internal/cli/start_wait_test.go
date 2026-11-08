@@ -123,9 +123,13 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 
 // failWait makes start's wait claim what the lead inbox holds, then fail, as a rival's claim or a
 // stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
+// How "timeout" claims nothing and times out at once, however long the timeout.
 func (r *rig) failWait(t *testing.T, how string) {
 	t.Helper()
 	r.a.waitInbox = func(e task.Env, id, uuid string, _, _ time.Duration, _ func([]task.Message)) ([]task.Message, error) {
+		if how == "timeout" {
+			return nil, task.ErrNoMessage
+		}
 		msgs, err := task.Inbox(e, id, false)
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
@@ -154,7 +158,7 @@ func TestStartWait(t *testing.T) {
 		plugin   string // a plugin notice waits: "held" lands the council notice once it is acked, "with" keeps both
 		vanish   bool
 		unborn   bool   // sc1's round 1 is open and its reader cannot start
-		failed   string // the wait claims the plugin notice, then fails: "stop" moves sc1 to its record first, "read" keeps it live
+		failed   string // as failWait's how
 		code     int
 		msgs     int
 		next     bool
@@ -178,8 +182,8 @@ func TestStartWait(t *testing.T) {
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_u-so1_2"},
 		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_u-so1_2"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
-		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
-			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
+		{name: "timeout keeps the start result", id: "sc1", empty: true, failed: "timeout", args: []string{"--timeout", "10m"}, code: exitTimeout, next: true,
+			err: "no message arrived within 10m; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting: task sc1 stopped"},
 		{name: "a council seat that does not start keeps the start result", id: "sc1", unborn: true, code: 1, err: "seat sc1/scout-1.r1"},
 		{name: "a wait that claimed a notice before the task stopped names the record", id: "sc1", empty: true, plugin: "with", failed: "stop", code: 1, msgs: 1, next: true, err: "stopped waiting: task sc1 stopped"},

@@ -187,11 +187,11 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{}
 		}, "\"c.txt\" and 1 more): drop it with munsu stop t1 --discard, or have a round pass it first"},
-		{"unmerged work whose subject is over the status cap", func(f *fixture, w *taskdir.Seat) StopOpts {
+		{"unmerged work whose subject is over the subject cap", func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
-			git(f.t, w.Tree.Path, "commit", "-q", "--amend", "-m", strings.Repeat("s", taskdir.StatusCap)+"cut\x1b[2J")
+			git(f.t, w.Tree.Path, "commit", "-q", "--amend", "-m", strings.Repeat("s", subjectCap)+"cut\x1b[2J")
 			return StopOpts{}
-		}, "(<h> \"" + strings.Repeat("s", taskdir.StatusCap) + "\"): drop it with munsu stop t1 --discard"},
+		}, "(<h> \"" + strings.Repeat("s", subjectCap) + "\"): drop it with munsu stop t1 --discard"},
 		{"a branch rewritten past the sha a round passed that the base holds", func(f *fixture, w *taskdir.Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			pass := f.commit(w.Tree.Path, "b.txt")
@@ -1359,7 +1359,7 @@ func TestStopped(t *testing.T) {
 				os.Remove(taskdir.Dir(f.stopped("t1")[0]).StopReason())
 			}
 			r, err := Stopped(f.e, "t1")
-			if err != nil || r == nil || r.Why != tc.why || r.Dir != f.stopped("t1")[0] || len(r.Older) != 0 {
+			if err != nil || r == nil || r.Why != tc.why || string(r.Dir()) != f.stopped("t1")[0] || len(r.Older) != 0 {
 				t.Fatalf("record %+v: %v, want why %q", r, err, tc.why)
 			}
 			pid, ps, _ := strings.Cut(parent, "/")
@@ -1371,7 +1371,7 @@ func TestStopped(t *testing.T) {
 			}
 			var notice []string
 			if tc.notice != "" {
-				text := strings.NewReplacer("REC", r.Dir, "DEL", strings.Join(del, "; "), "UNP", strings.Join(res.Unpassed, "; ")).Replace(tc.notice)
+				text := strings.NewReplacer("REC", string(r.Dir()), "DEL", strings.Join(del, "; "), "UNP", strings.Join(res.Unpassed, "; ")).Replace(tc.notice)
 				notice = []string{string(taskdir.Message("munsu", parent, false, []byte(text+"\n")))}
 			}
 			if !slices.Equal(got, notice) {

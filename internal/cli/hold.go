@@ -1,17 +1,15 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"strings"
-	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -70,19 +68,12 @@ func (a *app) releaseCmd() *cobra.Command {
 const transcriptTail = 1 << 20
 
 func transcript(d taskdir.SeatDir, tag string) ([]string, error) {
-	p := d.Transcript()
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	b, _, err := store.Tail(d.Transcript(), transcriptTail)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("seat %s has no transcript: %s and %s seats keep none, and a %s seat has one once it spawns; read its screen with munsu ls %s", tag, pane.Herdr, pane.Rex, pane.Tmux, tag)
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return nil, cmp.Or(err, fmt.Errorf("%s is not a regular file", p))
-	}
-	b, err := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-transcriptTail), transcriptTail))
-	return strings.Split(strings.TrimRight(esc.Strip(string(b)), "\n"), "\n"), err
+	return strings.Split(strings.TrimRight(esc.Strip(string(b)), "\n"), "\n"), nil
 }

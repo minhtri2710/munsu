@@ -255,7 +255,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		return Held, err
 	}
 	defer store.Unflock(lk)
-	Stamp(s.log)
+	s.log.SetFlags(log.LstdFlags | log.LUTC)
 	for waited := false; ; s.sleep(filePoll) {
 		err := exclusive(ctx, lk, s.sleep)
 		if err == nil {
@@ -442,11 +442,6 @@ func rotate(h store.Home, l *log.Logger) {
 	if out != os.Stderr {
 		out.Close()
 	}
-}
-
-func Stamp(l *log.Logger) *log.Logger {
-	l.SetFlags(log.LstdFlags | log.LUTC)
-	return l
 }
 
 // id is the task k is about, "" for none.

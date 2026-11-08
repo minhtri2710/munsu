@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -29,6 +28,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // files is the 1s pass over every live task. It routes every task's mail and makes no host call:
@@ -245,9 +245,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		refuse("not a regular file")
 		return
 	}
-	head := make([]byte, 4<<10)
-	n, _ := io.ReadFull(f, head)
-	h, _, ended := taskdir.ParseHead(string(head[:n]))
+	h, whole := taskdir.HeadOf(f)
 	to = h.To()
 	b, why := w.check(t, o.From, to)
 	if why != "" {
@@ -268,8 +266,8 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		w.once(t.ID, key{"deliver", p}, err.Error())
 		return
 	}
-	// A header that runs past head may hold a from: line head did not see.
-	if !h.StampedBy(o.Sender) || !ended && n == len(head) {
+	// A header that runs past what HeadOf read may hold a from: line it did not see.
+	if !h.StampedBy(o.Sender) || !whole {
 		if err := taskdir.Stamp(own, p, f, fi.ModTime(), o.Sender); err != nil {
 			w.once(t.ID, key{"deliver", p}, err.Error())
 			return
@@ -294,18 +292,18 @@ func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 	part := name
 	if !taskdir.IsMail(name) {
 		sum := sha256.Sum256([]byte(name))
-		part, name = hex.EncodeToString(sum[:])[:16], plugin.Ends(name, 60, 20)
+		part, name = hex.EncodeToString(sum[:])[:16], esc.Ends(name, 60, 20)
 	}
 	k, whose := t.NoticeKey(task.NoticeRefusedMail, from, part), "your"
 	if to != "" {
-		name += " to " + plugin.Ends(to, 60, 20)
+		name += " to " + esc.Ends(to, 60, 20)
 	}
 	st, _, _ := w.seatDir(t, from).ReadSeat()
 	gone := ended(box{t, from}, st) != ""
 	if gone {
 		whose = seatTag(t, from) + "'s"
 	}
-	text := esc.OneLine(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, plugin.Ends(why, 150, 250)))
+	text := esc.OneLine(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, esc.Ends(why, 150, 250)))
 	if from == "lead" || gone {
 		w.toLead(t, k, text)
 		return
@@ -528,7 +526,7 @@ func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
 // own rw/done, so only a full sha is quoted; any other names the tip instead.
 func notTip(sha, branch, tip, detail string) string {
-	if !task.ShaRE.MatchString(sha) {
+	if !worktree.ShaRE.MatchString(sha) {
 		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; commit, then run munsu done again", branch, cmp.Or(tip, "unreadable"))
 	}
 	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
@@ -741,7 +739,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 			for _, r := range held {
 				hw := taskdir.HandinWait{Plugin: r.Plugin, Next: b.next, Delay: b.delay}
 				if r.Failed != nil {
-					hw.Error = plugin.Ends(esc.Strip(r.Failed.Error()), 150, 250)
+					hw.Error = esc.Ends(esc.Strip(r.Failed.Error()), 150, 250)
 					w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, hw.Error, next.Format(time.RFC3339)))
 				}
 				if err := w.taskDir(t.ID).KeepWait(w.seatDir(t, s), req, hw); err != nil {

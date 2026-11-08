@@ -739,7 +739,7 @@ func TestTail(t *testing.T) {
 		want []string
 	}{
 		{"missing", 8, nil},
-		{".", 1 << 20, nil},
+		{".", 1 << 20, []string{dir + " is not a regular file; replace it with a regular file"}},
 		{"small", 8, []string{"a", "b"}},
 		{"big", 8, []string{"c"}},
 	} {

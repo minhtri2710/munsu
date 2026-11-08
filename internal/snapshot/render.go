@@ -13,7 +13,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
-const NoTasks = "no tasks; start one with munsu start <id> -m TEXT"
+// StartOne is the step when no task holds what a view or pick looks for.
+const StartOne = "start one with munsu start <id> -m TEXT"
+
+const NoTasks = "no tasks; " + StartOne
 
 func Label(labels map[string]string, role string) string { return cmp.Or(labels[role], role) }
 

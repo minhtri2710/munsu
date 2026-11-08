@@ -116,9 +116,6 @@ func TestFormats(t *testing.T) {
 			t.Errorf("ParseName(%q) = %+v %v", tc.s, n, ok)
 		}
 	}
-	if got := ReaderName("reviewer", 1, 2); got != "reviewer-1.r2" {
-		t.Errorf("ReaderName = %q", got)
-	}
 
 	for _, tc := range []struct {
 		name string

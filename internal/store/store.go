@@ -210,6 +210,25 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 	return data, nil
 }
 
+// Tail is the last n bytes of the file at path, opened as OpenNoFollow opens it; cut is true
+// when the file holds more.
+func Tail(path string, n int64) (b []byte, cut bool, err error) {
+	f, err := OpenNoFollow(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	b, err = io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-n), n))
+	if err != nil {
+		return nil, false, err
+	}
+	return b, fi.Size() > n, nil
+}
+
 type Lock struct{ fds []*os.File }
 
 type NoTask struct{ ID string }

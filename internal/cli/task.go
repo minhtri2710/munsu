@@ -249,7 +249,7 @@ munsu inbox --wait`,
 				}
 			})
 			if timedOut {
-				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", ui.Dur(timeout), t.ID), exitTimeout}
+				return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
 			}
 			return err
 		}}
@@ -415,9 +415,9 @@ munsu send lead "which config file wins?"`,
 				a.queued("the message waits")
 				// The cap counts in the watcher, so a seat's send knows only what it holds now.
 				if a.e.Seat != "" {
-					if hs, _ := os.ReadDir(taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Held()); len(hs) > 0 {
-						res["held"] = len(hs)
-						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", len(hs))
+					if n := taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Read().Held; n > 0 {
+						res["held"] = n
+						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", n)
 					}
 				}
 			}
@@ -451,6 +451,11 @@ type exitError struct {
 }
 
 func (e exitError) Unwrap() error { return e.error }
+
+// noMessage is an inbox wait's timeout after timeout; keep is the command that waits on.
+func noMessage(timeout time.Duration, keep string) error {
+	return exitError{fmt.Errorf("no message arrived within %s; run %s to keep waiting", ui.Dur(timeout), keep), exitTimeout}
+}
 
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool
@@ -490,7 +495,7 @@ munsu inbox --wait --timeout 5m`,
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll)
 				if errors.Is(err, task.ErrNoMessage) {
-					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
+					return noMessage(timeout, again+" --wait again")
 				}
 			} else {
 				msgs, err = task.Inbox(a.e, id, all)
@@ -905,7 +910,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 		}
 	}
 	if len(opts) == 0 {
-		return nil, errors.New("nothing to pick: no live task has a seat; start one with munsu start <id> -m TEXT")
+		return nil, errors.New("nothing to pick: no live task has a seat; " + snapshot.StartOne)
 	}
 	var v string
 	err = huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title(title).Options(opts...).Value(&v))).

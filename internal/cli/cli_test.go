@@ -493,9 +493,16 @@ func TestRefusals(t *testing.T) {
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `, nil},
 		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"…munsu harness list…~/.munsu/harnesses/<name>.yaml`, nil},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp", nil},
-		{"service install in a seat", "tmux", "soldier-1", []string{"service", "install"}, "a seat cannot manage the watcher service; ask your lead", nil},
-		{"service restart in a seat", "tmux", "soldier-1", []string{"service", "restart"}, "a seat cannot manage the watcher service; ask your lead", nil},
-		{"service uninstall in a seat", "tmux", "soldier-1", []string{"service", "uninstall"}, "a seat cannot manage the watcher service; ask your lead", nil},
+		{"service install in a seat", "tmux", "soldier-1", []string{"service", "install"}, "a seat cannot manage the watcher service; ask the lead…munsu send lead TEXT", nil},
+		{"service restart in a seat", "tmux", "soldier-1", []string{"service", "restart"}, "a seat cannot manage the watcher service; ask the lead…munsu send lead TEXT", nil},
+		{"service uninstall in a seat that reports to a seat", "tmux", "helper-1", []string{"service", "uninstall"}, "a seat cannot manage the watcher service; ask soldier-1…munsu send soldier-1 TEXT", func(t *testing.T, r *rig) {
+			l, err := layout.Load("solo", t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: layout.AccessWrite, ReportsTo: "soldier", Prompt: "soldier.md"}
+			write(t, filepath.Join(r.h.Tasks("fix.login"), "layout.yaml"), l)
+		}},
 		{"service status in a seat", "tmux", "soldier-1", []string{"service", "status"}, "", nil},
 		{"service install from the lead", "tmux", "", []string{"service", "install"}, "", func(t *testing.T, r *rig) {
 			label, self := serviceAt(t, r, os.Getpid(), 0)

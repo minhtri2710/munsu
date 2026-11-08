@@ -24,9 +24,9 @@ func IsTask(h store.Home, name string) bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// Starting probes, without blocking, for the flock a start holds on tasks/<name> while it
+// starting probes, without blocking, for the flock a start holds on tasks/<name> while it
 // writes its task.
-func Starting(h store.Home, name string) bool {
+func starting(h store.Home, name string) bool {
 	return store.Held(h.Tasks(name), syscall.O_DIRECTORY)
 }
 
@@ -36,16 +36,16 @@ func Spawning(h store.Home, name string) bool {
 	return store.Held(placeOf(h, name).dir.StartLock(), 0)
 }
 
-// Strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor
+// strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor
 // held by a start.
-func Strays(h store.Home) ([]string, error) {
+func strays(h store.Home) ([]string, error) {
 	ents, err := os.ReadDir(h.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var s []string
 	for _, d := range ents {
-		if !strings.HasPrefix(d.Name(), ".") && !IsTask(h, d.Name()) && !Starting(h, d.Name()) {
+		if !strings.HasPrefix(d.Name(), ".") && !IsTask(h, d.Name()) && !starting(h, d.Name()) {
 			s = append(s, d.Name())
 		}
 	}

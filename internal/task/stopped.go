@@ -83,7 +83,6 @@ func (r StopReason) Text(parent string) string {
 // Dir.StopReason file.
 type Record struct {
 	*Task
-	Dir   string
 	At    time.Time
 	Older []DoneRecord
 	Why   string
@@ -176,7 +175,7 @@ func record(e Env, id string, recs []DoneRecord, i int) (*Record, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Task: t, Dir: dir, At: recs[i].At, Older: recs[i+1:]}
+	r := &Record{Task: t, At: recs[i].At, Older: recs[i+1:]}
 	r.Why = readReason(t.dir).Text(t.Parent)
 	return r, nil
 }
@@ -184,16 +183,16 @@ func record(e Env, id string, recs []DoneRecord, i int) (*Record, error) {
 // PendingApply is the plugins whose stop apply r's record holds pending, which munsu stop runs;
 // none while that apply runs.
 func (r *Record) PendingApply() []string {
-	if applyOf(r.Dir, nil) != applyPending {
+	if applyOf(string(r.dir), nil) != applyPending {
 		return nil
 	}
-	p, _ := readPending(r.Dir)
+	p, _ := readPending(string(r.dir))
 	return p.Plugins
 }
 
-// StoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:
+// stoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:
 // where its record is read. It is empty when id is live or has no record.
-func StoppedWhy(e Env, id string) string {
+func stoppedWhy(e Env, id string) string {
 	if r, _ := Stopped(e, id); r == nil {
 		return ""
 	}
@@ -204,7 +203,7 @@ func stopped(e Env, id string, err error) error {
 	if !errors.As(err, new(*store.NoTask)) {
 		return err
 	}
-	if why := StoppedWhy(e, id); why != "" {
+	if why := stoppedWhy(e, id); why != "" {
 		return errors.New(why)
 	}
 	return err

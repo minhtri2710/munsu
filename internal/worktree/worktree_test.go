@@ -131,17 +131,17 @@ func TestQueries(t *testing.T) {
 	branch := func(g Git) string { b, d, err := g.Branch(ctx); return fmt.Sprintf("%s %v %v", b, d, err != nil) }
 	ref := func(g Git) string { r, d, err := g.HeadRef(ctx); return fmt.Sprintf("%s %v %v", r, d, err != nil) }
 	changes := func() string { out, err := g.Changes(ctx); return fmt.Sprintf("%q %v", out, err) }
-	count := func(args ...string) string { n, err := g.Count(ctx, args...); return Commits(n, err) }
+	count := func(args ...string) string { n, err := g.Count(ctx, args...); return fmt.Sprintf("%s %v", n, err) }
 	for _, tc := range []struct {
 		name, got, want, argv string
 	}{
 		{"branch", branch(g), "main false false", "symbolic-ref --short -q HEAD"},
 		{"ref", ref(g), "refs/heads/main false false", "symbolic-ref -q HEAD"},
 		{"clean", changes(), `"" <nil>`, "--no-optional-locks status --porcelain --untracked-files=normal"},
-		{"one commit", count(first + ".." + second), "1 commit", "rev-list --count " + first + ".." + second},
-		{"two commits", count("HEAD"), "2 commits", "rev-list --count HEAD"},
-		{"no commit", count(second + "..HEAD"), "0 commits", ""},
-		{"uncountable", count("nosuch"), "commits that git cannot count (git rev-list --count nosuch: fatal: ", ""},
+		{"one commit", count(first + ".." + second), "1 <nil>", "rev-list --count " + first + ".." + second},
+		{"two commits", count("HEAD"), "2 <nil>", "rev-list --count HEAD"},
+		{"no commit", count(second + "..HEAD"), "0 <nil>", ""},
+		{"uncountable", count("nosuch"), " git rev-list --count nosuch: fatal: ", ""},
 		{"no repo", branch(none), " false true", ""},
 		{"no repo ref", ref(none), " false true", ""},
 	} {

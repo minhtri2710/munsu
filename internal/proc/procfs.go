@@ -22,6 +22,8 @@ type procTable struct {
 	stat func(root string, pid int) (procStat, error)
 }
 
+func (t procTable) loadAvg() ([]byte, error) { return os.ReadFile(filepath.Join(t.root, "loadavg")) }
+
 // boot reads root's boot id and its btime, the wall-clock second the kernel now puts the boot at,
 // which moves whenever the wall clock is stepped.
 func boot(root string) (id string, btime int64, err error) {

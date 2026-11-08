@@ -762,8 +762,7 @@ func (a *app) form(fs ...huh.Field) error {
 	return huh.NewForm(huh.NewGroup(fs...)).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
 }
 
-// offer is the installed plugins neither active nor disabled for project, "" for the defaults;
-// a dir with a built-in name is not offered: enable takes the built-in.
+// offer is the installed plugins neither active nor disabled for project, "" for the defaults.
 func (a *app) offer(project string) []string {
 	c := a.e.Config
 	disabled := c.Plugins.Disabled
@@ -771,9 +770,8 @@ func (a *app) offer(project string) []string {
 		disabled = c.Projects[project].DisabledPlugins
 	}
 	var out []string
-	ents, _ := os.ReadDir(a.e.Home.Plugins())
-	for _, e := range ents {
-		if n := e.Name(); e.IsDir() && !plugin.IsBuiltin(n) && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
+	for _, e := range plugin.Entries(a.e.Home) {
+		if n := e.Name(); e.IsDir() && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
 			out = append(out, n)
 		}
 	}
