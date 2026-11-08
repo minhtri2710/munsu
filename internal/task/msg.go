@@ -127,7 +127,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	}
 	route := func(s string) (bool, string) {
 		ok, why := t.Layout.Route(from, s)
-		if _, r, _ := t.role(s); ok && childLead && r.Access != "write" {
+		if _, r, _ := t.role(s); ok && childLead && r.Access != layout.AccessWrite {
 			return false, "a seat acting as a child's lead reaches only that child's writers"
 		}
 		return ok, why
@@ -231,7 +231,7 @@ func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) erro
 }
 
 func readerHint(l *layout.Layout, seat string) string {
-	if n, ok := taskdir.ParseName(seat); ok && n.Round == 0 && l.Roles[n.Role].Access == "read" {
+	if n, ok := taskdir.ParseName(seat); ok && n.Round == 0 && l.Roles[n.Role].Access == layout.AccessRead {
 		return fmt.Sprintf("; %s is a reader role, and its readers are named %[1]s-<i>.r<round>", n.Role)
 	}
 	return ""
@@ -308,7 +308,7 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 		role, _ := t.Layout.SeatRole(to)
 		why := ""
 		switch {
-		case t.Layout.Roles[role].Access == "read":
+		case t.Layout.Roles[role].Access == layout.AccessRead:
 			why = readerWhy
 		case to == "lead":
 		case !slices.Contains(t.seats(), to):
@@ -409,7 +409,7 @@ func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 	if reader {
 		if t, err := Load(e, e.Task); err == nil {
 			role, err := t.Layout.SeatRole(e.Seat)
-			reader = err != nil || t.Layout.Roles[role].Access == "read"
+			reader = err != nil || t.Layout.Roles[role].Access == layout.AccessRead
 		}
 	}
 	if !reader {

@@ -2,11 +2,9 @@ package taskdir
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -23,20 +21,6 @@ type Handin struct {
 	Verdict string `yaml:"verdict,omitempty"`
 	Sha     string `yaml:"sha,omitempty"`
 	Body    string `yaml:"body"`
-}
-
-func CheckHandin(seat, access string, h Handin) error {
-	switch {
-	case len(h.Body) > MaxBody:
-		return fmt.Errorf("the body is over the %d KiB cap; shorten it, or write it to a file in your tree and name that path", MaxBody>>10)
-	case access == "read" && (h.Sha != "" || !slices.Contains(Verdicts, Verdict(h.Verdict))):
-		return errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
-	case access == "write" && h.Verdict != "":
-		return errors.New("a writer hands in with munsu done -m summary, without a verdict")
-	case access != "read" && access != "write":
-		return fmt.Errorf("seat %s has access %s, which refuses munsu done", seat, access)
-	}
-	return nil
 }
 
 // HandinWait is the done hook that holds a pending hand-in: the plugin that asked to retry, the

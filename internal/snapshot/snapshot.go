@@ -15,6 +15,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -398,7 +399,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		sv.Hold, sv.Held = ss.Hold, ss.Held
 		sv.Next = task.NextLines(task.LatestBody(sd))
 		sv.HandinWaits = t.HandinWaits(sv.Name)
-		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != "read"
+		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != layout.AccessRead
 		switch {
 		case st.Retired:
 			sv.State = SeatRetired
@@ -419,8 +420,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		bz := harness.ParseBusy(ss.Busy, st.Gen)
 		sv.Busy = bz == harness.Working
 		access := t.Layout.Roles[st.Role].Access
-		skipped := st.Attention != "" || access == "read" && t.ReaderDone(sv.Name) || harness.Failed(ss.Busy, st.Gen)
-		if ss.LastErr == nil && sv.State == SeatAlive && bz != harness.Idle && access != "none" && !skipped {
+		skipped := st.Attention != "" || access == layout.AccessRead && t.ReaderDone(sv.Name) || harness.Failed(ss.Busy, st.Gen)
+		if ss.LastErr == nil && sv.State == SeatAlive && bz != harness.Idle && access != layout.AccessNone && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), t.Layout.Watch.SilentAfter
 		}
 		if (sv.State == SeatDead || inSeat && sv.State == SeatUnknown) && t.ReaderEnded(sv.Name) {
@@ -503,7 +504,7 @@ func reasons(t *task.Task, n int) []Reason {
 }
 
 func reason(body string) string {
-	for _, l := range strings.Split(task.Without(body, "Remember"), "\n") {
+	for _, l := range strings.Split(task.Shared(body), "\n") {
 		l = strings.TrimSpace(l)
 		if h := strings.TrimLeft(l, "#"); l != "" && (h == l || h != "" && h[0] != ' ') {
 			return l

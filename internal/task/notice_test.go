@@ -11,7 +11,8 @@ import (
 
 // TestNoticeKey pins every key form munsu writes, which names a notice's file and dedups it
 // across watcher restarts: each renders to its bytes, and parses back to the same kind rules,
-// task, seat and bytes. hooks and seated are the remote rules of its kind.
+// task, seat and bytes. hooks and seated are the remote rules of its kind; only attention and
+// held need the Human.
 func TestNoticeKey(t *testing.T) {
 	t.Parallel()
 	by, about := &Task{ID: "t1", UUID: "u1", Layout: &layout.Layout{}}, &Task{ID: "t2", UUID: "u2"}
@@ -56,9 +57,10 @@ func TestNoticeKey(t *testing.T) {
 	} {
 		got := c.key.String()
 		k, ok := ParseNoticeKey(got)
-		if got != c.want || !ok || k.String() != got || k.Kind.Hooks() != c.hooks || k.Kind.Seated() != c.seated ||
-			k.Kind.String() != c.key.Kind.String() || k.ID != c.key.ID || k.UUID != c.key.UUID || k.Seat != c.key.Seat {
-			t.Errorf("%q: got %q, parsed %+v %v; want %q, hooks %v, seated %v", c.want, got, k, ok, c.want, c.hooks, c.seated)
+		human := k.Kind.String() == "attention" || k.Kind.String() == "held"
+		if got != c.want || !ok || k.String() != got || k.Kind.Hooks() != c.hooks || k.Kind.Seated() != c.seated || k.Kind.NeedsHuman() != human ||
+			c.key.Kind.NeedsHuman() != human || k.Kind.String() != c.key.Kind.String() || k.ID != c.key.ID || k.UUID != c.key.UUID || k.Seat != c.key.Seat {
+			t.Errorf("%q: got %q, parsed %+v %v; want %q, hooks %v, seated %v, needs the Human %v", c.want, got, k, ok, c.want, c.hooks, c.seated, human)
 		}
 	}
 	for kind, want := range map[string]string{"-Build!": `^uild_t1_u1_[0-9a-f]{12}$`, "": `^notice_t1_u1_[0-9a-f]{12}$`} {

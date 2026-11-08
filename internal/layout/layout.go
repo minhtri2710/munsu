@@ -38,7 +38,7 @@ type Layout struct {
 type Role struct {
 	Harness       config.Names `yaml:",omitempty"`
 	Count         int          `yaml:",omitempty"`
-	Access        string       `yaml:",omitempty"`
+	Access        Access       `yaml:",omitempty"`
 	HandIn        bool         `yaml:"hand_in,omitempty"`
 	Prompt        string       `yaml:",omitempty"`
 	ReportsTo     string       `yaml:"reports_to,omitempty"`
@@ -101,7 +101,29 @@ func (l *Layout) ChildDepth() int {
 	return cmp.Or(cmp.Or(l.Children, &Children{}).Depth, DefaultChildDepth)
 }
 
-var Accesses = []string{"write", "read", "none"}
+type Access string
+
+const (
+	AccessWrite Access = "write"
+	AccessRead  Access = "read"
+	AccessNone  Access = "none"
+)
+
+var Accesses = []Access{AccessWrite, AccessRead, AccessNone}
+
+func (a Access) CheckHandin(seat string, h taskdir.Handin) error {
+	switch {
+	case len(h.Body) > taskdir.MaxBody:
+		return fmt.Errorf("the body is over the %d KiB cap; shorten it, or write it to a file in your tree and name that path", taskdir.MaxBody>>10)
+	case a == AccessRead && (h.Sha != "" || !slices.Contains(taskdir.Verdicts, taskdir.Verdict(h.Verdict))):
+		return errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
+	case a == AccessWrite && h.Verdict != "":
+		return errors.New("a writer hands in with munsu done -m summary, without a verdict")
+	case a != AccessRead && a != AccessWrite:
+		return fmt.Errorf("seat %s has access %s, which refuses munsu done", seat, a)
+	}
+	return nil
+}
 
 const Solo = "solo"
 
@@ -200,9 +222,9 @@ func (l *Layout) Validate(f Facts) error {
 			bad("role %s: harness names an empty adapter", name)
 		}
 		switch r.Access {
-		case "write":
+		case AccessWrite:
 			writers++
-		case "read":
+		case AccessRead:
 			readers++
 			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
 				bad("role %s: a read role takes no reports_to or can_spawn", name)
@@ -210,35 +232,35 @@ func (l *Layout) Validate(f Facts) error {
 			if r.Worktree != "" && r.Worktree != worktree.Clone && r.Worktree != worktree.GitWorktree {
 				bad("role %s: a read role uses only clone or git-worktree, not %s", name, r.Worktree)
 			}
-		case "none":
+		case AccessNone:
 		default:
 			bad("role %s: access must be write, read or none, not %q", name, r.Access)
 		}
-		if r.ProjectConfig && r.Access != "write" {
+		if r.ProjectConfig && r.Access != AccessWrite {
 			bad("role %s: project_config needs access write", name)
 		}
 		if r.ReportsTo != "" && r.ReportsTo != lead {
 			if t, ok := l.Roles[r.ReportsTo]; !ok {
 				bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
-			} else if t.Access == "read" && (r.Access == "write" || r.Access == "none") {
+			} else if t.Access == AccessRead && (r.Access == AccessWrite || r.Access == AccessNone) {
 				bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
 			}
 		}
 		for _, s := range r.CanSpawn {
 			if t, ok := l.Roles[s]; !ok {
 				bad("role %s: can_spawn %s is not a role", name, s)
-			} else if t.Access == "read" || t.HandIn {
+			} else if t.Access == AccessRead || t.HandIn {
 				bad("role %s: can_spawn names %s, a read or hand-in role", name, s)
 			}
 		}
 		if r.HandIn {
 			handIn++
-			if r.Count != 1 || r.Access != "write" {
+			if r.Count != 1 || r.Access != AccessWrite {
 				bad("role %s: the hand-in role needs count 1 and access write", name)
 			}
 		}
 		for _, h := range r.Harness {
-			if (r.Access == "read" || r.Access == "none") && !f.Isolates(h) {
+			if (r.Access == AccessRead || r.Access == AccessNone) && !f.Isolates(h) {
 				bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
 			}
 		}
@@ -256,7 +278,7 @@ func (l *Layout) Validate(f Facts) error {
 		if l.cycles(name) {
 			bad("role %s: reports_to forms a cycle", name)
 		}
-		if l.Standing && r.Access != "none" {
+		if l.Standing && r.Access != AccessNone {
 			bad("role %s: a standing layout uses only access none", name)
 		}
 		if !l.Standing && (r.CanStart || len(r.CanManage) > 0) {
@@ -323,9 +345,9 @@ func (l *Layout) Route(from, to string) (bool, string) {
 	switch {
 	case fr == lead:
 		return true, "lead reaches every seat"
-	case l.Roles[fr].Access == "read" && tr != lead:
+	case l.Roles[fr].Access == AccessRead && tr != lead:
 		return false, from + " is a reader; readers reach only lead"
-	case l.Roles[tr].Access == "read":
+	case l.Roles[tr].Access == AccessRead:
 		return false, to + " is a reader; only lead reaches it"
 	case l.parent(fr) == tr:
 		return true, fr + " reports to " + tr
@@ -357,7 +379,7 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 		return lead, nil
 	}
 	if n, ok := taskdir.ParseName(seat); ok {
-		if r, ok := l.Roles[n.Role]; ok && (r.Access == "read") == (n.Round > 0) {
+		if r, ok := l.Roles[n.Role]; ok && (r.Access == AccessRead) == (n.Round > 0) {
 			return n.Role, nil
 		}
 	}
@@ -401,7 +423,7 @@ func (l *Layout) Seats() []string {
 	for _, handIn := range []bool{true, false} {
 		for _, name := range l.roleNames() {
 			r := l.Roles[name]
-			if r.Access == "read" || r.HandIn != handIn {
+			if r.Access == AccessRead || r.HandIn != handIn {
 				continue
 			}
 			for i := 1; i <= r.Count; i++ {

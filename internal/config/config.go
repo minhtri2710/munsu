@@ -126,6 +126,10 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 
 const DefaultMaxTasks = 16
 
+func (c *Config) Host(project string) string {
+	return cmp.Or(c.Projects[project].Host, c.Defaults.Host)
+}
+
 func (c *Config) Layout(project string) string {
 	return cmp.Or(c.Projects[project].Layout, c.Defaults.Layout)
 }

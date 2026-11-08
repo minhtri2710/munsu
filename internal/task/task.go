@@ -29,6 +29,12 @@ import (
 //go:embed protocol.md
 var protocol string
 
+// TaskEnv and SeatEnv name the env vars spawn sets in a seat: its task id and seat name.
+const (
+	TaskEnv = "MUNSU_TASK"
+	SeatEnv = "MUNSU_SEAT"
+)
+
 type Env struct {
 	Home    store.Home
 	Config  *config.Config
@@ -404,7 +410,7 @@ func (t *Task) readerRound(seat string) (taskdir.Round, bool) {
 func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
-		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
+		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == layout.AccessRead; i++ {
 			s = append(s, taskdir.ReaderName(name, i, n))
 		}
 	}

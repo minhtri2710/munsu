@@ -175,7 +175,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 		Path: path,
 		Defaults: configDefaults{
 			Host:     pick(c.Defaults.Host, ""),
-			Worktree: pick(c.Defaults.Worktree, worktree.Direct),
+			Worktree: pick(c.Defaults.Worktree, c.Worktree("")),
 			Layout:   pick(c.Defaults.Layout, ""),
 			Roles:    configRoles(c.Defaults.Roles),
 		},
@@ -193,7 +193,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 	for name, pc := range c.Projects {
 		projects[name] = configProject{
 			Path:            pc.Path,
-			Host:            pick(pc.Host, c.Defaults.Host),
+			Host:            pick(pc.Host, c.Host(name)),
 			Worktree:        pick(pc.Worktree, c.Worktree(name)),
 			Layout:          pick(pc.Layout, c.Layout(name)),
 			Base:            pc.Base,
@@ -330,7 +330,7 @@ func (a *app) configForm(project string) error {
 	var plugins []string
 	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: a.offer(project)}
 	if project != "" {
-		s.inherit = &c.Defaults
+		s.inherit = c
 	}
 	if err := a.settingsForm(s); err != nil {
 		return err
@@ -629,7 +629,7 @@ type settings struct {
 	plugins                      *[]string
 	offer                        []string
 	// inherit is set for a project: each key then offers "", which takes the default.
-	inherit *config.Defaults
+	inherit *config.Config
 }
 
 func (a *app) settingsForm(s settings) error {
@@ -647,13 +647,13 @@ func (a *app) settingsForm(s settings) error {
 		}
 		fs = append(fs, huh.NewSelect[string]().Title(title).Options(append(head, huh.NewOptions(opts...)...)...).Value(v))
 	}
-	d := cmp.Or(s.inherit, &config.Defaults{})
+	d := cmp.Or(s.inherit, &config.Config{})
 	if s.name != nil {
 		fs = append(fs, huh.NewInput().Title("Project name").Value(s.name))
 	}
-	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", slices.Clone(pane.Hosts)...)
-	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, worktree.Direct)+")", slices.Clone(worktree.Names)...)
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "unset")+")", layout.Layouts.List(a.e.Home.Layouts())...)
+	sel("Pane host", s.host, "default ("+cmp.Or(d.Defaults.Host, "unset")+")", slices.Clone(pane.Hosts)...)
+	sel("Worktree provider", s.worktree, "default ("+d.Worktree("")+")", slices.Clone(worktree.Names)...)
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", layout.Layouts.List(a.e.Home.Layouts())...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))

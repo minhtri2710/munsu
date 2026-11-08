@@ -37,14 +37,19 @@ type rule struct {
 	quiet  bool
 }
 
-var rules = map[Hook]rule{
-	Start:    {fail: Closed},
-	Stop:     {},
-	Done:     {fail: Retry, fields: []string{"retry"}},
-	Tick:     {fields: []string{"status"}},
-	Notice:   {quiet: true},
-	Doctor:   {fields: []string{"checks"}},
-	Worktree: {fail: Closed, fields: []string{"path", "git_dir", "common_dir"}},
+type entry struct {
+	hook Hook
+	rule rule
+}
+
+var rules = []entry{
+	{Start, rule{fail: Closed}},
+	{Done, rule{fail: Retry, fields: []string{"retry"}}},
+	{Tick, rule{fields: []string{"status"}}},
+	{Notice, rule{quiet: true}},
+	{Stop, rule{}},
+	{Doctor, rule{fields: []string{"checks"}}},
+	{Worktree, rule{fail: Closed, fields: []string{"path", "git_dir", "common_dir"}}},
 }
 
 var command = rule{fields: []string{"then"}}
@@ -53,13 +58,28 @@ func (h Hook) rule() rule {
 	if h.command {
 		return command
 	}
-	return rules[h]
+	if i := h.index(); i >= 0 {
+		return rules[i].rule
+	}
+	return rule{}
+}
+
+func (h Hook) index() int {
+	return slices.IndexFunc(rules, func(r entry) bool { return r.hook == h })
 }
 
 func Named(name string) (Hook, bool) {
 	h := Hook{name: name}
-	_, ok := rules[h]
-	return h, ok
+	return h, h.index() >= 0
+}
+
+// Names are the hooks' names, in their table's order.
+func Names() []string {
+	ns := make([]string, len(rules))
+	for i, r := range rules {
+		ns[i] = r.hook.name
+	}
+	return ns
 }
 
 func (h Hook) String() string { return h.name }

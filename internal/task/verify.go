@@ -32,7 +32,22 @@ import (
 const (
 	verifyBrief = "This is a munsu harness verify. Do nothing until a message arrives, then do what it says."
 	verifyAsk   = "Run touch munsu-verify in your working directory, then reply with munsu send lead done."
+	// scratchBranch is the scratch repo's branch, the verify task's base.
+	scratchBranch = "main"
 )
+
+// VerifyCmd is the munsu harness verify command for harness h, with --layout l and --project
+// project when they are set.
+func VerifyCmd(h, l, project string) string {
+	c := "munsu harness verify " + h
+	if l != "" {
+		c += " --layout " + l
+	}
+	if project != "" {
+		c += " --project " + project
+	}
+	return c
+}
 
 type Check struct {
 	Name string `json:"name"`
@@ -62,11 +77,10 @@ func (p Pass) OK() bool {
 // paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
 // verify out of them. No watcher takes part.
 func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, error) {
-	proj, ok := e.Config.Projects[project]
-	if !ok {
+	if _, ok := e.Config.Projects[project]; !ok {
 		return nil, noProject(e, project)
 	}
-	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
+	host, err := e.Host(e.Config.Host(project))
 	if err != nil {
 		return nil, configHost(err)
 	}
@@ -90,7 +104,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		return nil, err
 	}
 	id := "verify-" + hex.EncodeToString(random(4))
-	pl, again := placeOf(e.Home, id), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
+	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project)
 	lk, err := os.OpenFile(e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.VerifyLock(), again)
@@ -107,8 +121,8 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	if err := reap(ctx, e, pl, again); err != nil {
 		return nil, err
 	}
-	t := &Task{ID: id, UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
-		BaseBranch: "main", Plugins: e.Plugins.Active(project), Layout: l, place: pl}
+	t := &Task{ID: id, UUID: NewUUID(), Project: project, Host: e.Config.Host(project),
+		BaseBranch: scratchBranch, Plugins: e.Plugins.Active(project), Layout: l, place: pl}
 	repo := pl.repo()
 	e = scratchEnv(e, project, repo)
 
@@ -118,8 +132,8 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	for name := range keys {
 		r := l.Roles[name]
 		access := r.Access
-		if access == "none" {
-			access = "write"
+		if access == layout.AccessNone {
+			access = layout.AccessWrite
 		}
 		roles[name] = layout.Role{Harness: config.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
 			Worktree: r.Worktree}
@@ -157,7 +171,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			st, _ := t.seat(s)
 			data, _ := store.ReadNoFollow(t.SeatDir(s).Busy(), 256)
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
-			if p.Hookless && len(a.Markers["needs_input"]) > 0 {
+			if p.Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
 				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $"+harness.BusyEnv+" in its live pass", again))
 			}
 		}
@@ -195,7 +209,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 // noBusyHook warns that what, a live pass of adapter a, which has needs_input markers, saw no
 // hook state, so only the watcher's screen rule clears a needs_input flag; again reruns the pass.
 func noBusyHook(a *harness.Adapter, what, again string) string {
-	return fmt.Sprintf("%s, and %s has needs_input markers, so munsu clears needs_input only once the dialog has been off the screen for %s; have %s write %s to $%s once a dialog closes, then run %s", what, a.Name, harness.ScreenClear, a.Name, harness.HookLine("idle"), harness.BusyEnv, again)
+	return fmt.Sprintf("%s, and %s has %s markers, so munsu clears %[3]s only once the dialog has been off the screen for %s; have %s write %s to $%s once a dialog closes, then run %s", what, a.Name, harness.NeedsInput, harness.ScreenClear, a.Name, harness.HookLine("idle"), harness.BusyEnv, again)
 }
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
@@ -215,7 +229,7 @@ func scratchEnv(e Env, project, repo string) Env {
 	cfg := *e.Config
 	cfg.Projects = maps.Clone(cfg.Projects)
 	proj := cfg.Projects[project]
-	proj.Path, proj.Base = repo, "main"
+	proj.Path, proj.Base = repo, scratchBranch
 	cfg.Projects[project] = proj
 	e.Config = &cfg
 	return e
@@ -295,7 +309,7 @@ func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (s
 	if err == nil && a.Isolate.Plant != "" {
 		err = a.Plant(repo)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-f", "-A"},
+	for _, args := range [][]string{{"init", "-q", "-b", scratchBranch}, {"add", "-f", "-A"},
 		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "verify"},
 		{"rev-parse", "HEAD"}} {
 		if err == nil {
@@ -332,7 +346,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			s, _ := host.Read(t.addr(name), id, 0)
 			screen = s.Shown()
 			code, ok := a.Attention(screen, harness.Window{})
-			if gated = ok && code == "trust_gate"; ok && !gated {
+			if gated = ok && code == harness.TrustGate; ok && !gated {
 				return false, fmt.Errorf("attention code %s", code)
 			}
 			if err := ierr; err != nil || host.Alive(t.addr(name), id) == proc.Dead {
@@ -504,7 +518,7 @@ type Need struct {
 // harness that meets the isolate rule may run it.
 func runs(e Env, r layout.Role, h string) bool {
 	if len(r.Harness) == 0 {
-		return r.Access == "write" || isolates(e, h)
+		return r.Access == layout.AccessWrite || isolates(e, h)
 	}
 	return slices.Contains(r.Harness, h)
 }

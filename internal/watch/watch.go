@@ -400,7 +400,7 @@ func (w *watcher) loaded() bool {
 }
 
 func (w *watcher) unloaded(err error) bool {
-	w.once("", key{"config", err.Error()}, fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", err))
+	w.once("", key{"config", err.Error()}, fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; %s", err, task.FixConfig))
 	return false
 }
 
@@ -615,7 +615,8 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
-		Context: map[string]string{"task": k.ID, "project": about.Project, "seat": seat, "kind": k.Kind.String(), "key": k.String(), "seat_text": esc.Strip(text)}}
+		Context: map[string]any{"task": k.ID, "project": about.Project, "seat": seat, "kind": k.Kind.String(), "key": k.String(), "needs_human": k.Kind.NeedsHuman(),
+			"seat_text": esc.Strip(text)}}
 	if err = os.Mkdir(t.Dir().Hooks(), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
 		err = store.WriteFile(mark, []byte(text), 0o600)
 	}

@@ -26,8 +26,42 @@ import (
 //go:embed builtin
 var builtin embed.FS
 
-var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
-	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit", "needs_input"}
+const (
+	TrustGate         = "trust_gate"
+	HookTrustGate     = "hook_trust_gate"
+	UpdateGate        = "update_gate"
+	LoginRequired     = "login_required"
+	MCPGate           = "mcp_gate"
+	BypassConsentGate = "bypass_consent_gate"
+	ResumeMenu        = "resume_menu"
+	SessionNotFound   = "session_not_found"
+	ModelUnavailable  = "model_unavailable"
+	UsageLimit        = "usage_limit"
+	NeedsInput        = "needs_input"
+)
+
+var Codes = []string{TrustGate, HookTrustGate, UpdateGate, LoginRequired, MCPGate,
+	BypassConsentGate, ResumeMenu, SessionNotFound, ModelUnavailable, UsageLimit, NeedsInput}
+
+// ClearsWithScreen tells whether code's flag clears once its dialog leaves the screen, with no
+// hook state or ack.
+func ClearsWithScreen(code string) bool { return code == NeedsInput }
+
+// Fresh tells whether only a restart with --fresh takes a seat at code on: its pane has nothing
+// to answer.
+func Fresh(code string) bool { return code == SessionNotFound }
+
+// Relaunch is, for a code no dialog answers, when a relaunch of a seat of harness name takes it
+// on; it is empty for every other code.
+func Relaunch(code, name string) string {
+	switch code {
+	case UsageLimit:
+		return "Once the limit resets"
+	case ModelUnavailable:
+		return "Once " + name + " is updated"
+	}
+	return ""
+}
 
 var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
 	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"}}
@@ -310,9 +344,9 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 	for _, code := range Codes {
 		match := w.open()
 		switch code {
-		case "usage_limit":
+		case UsageLimit:
 			match = w.Ended
-		case "needs_input":
+		case NeedsInput:
 			match = !w.Exited
 		}
 		if match && ShowsAny(b, a.Markers[code]) {

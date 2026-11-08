@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
@@ -426,7 +426,7 @@ func (p *stopping) clean(ctx context.Context, e Env) error {
 	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
 		s := p.ss[name]
 		role, r, _ := t.role(name)
-		if r.Access != "write" || s.Caps().InPrimary {
+		if r.Access != layout.AccessWrite || s.Caps().InPrimary {
 			continue
 		}
 		tree, err := p.owned(ctx, e, name)
@@ -1066,14 +1066,14 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 			tree.CommonDir, err = t.primaryGitDir(ctx, e, s.Tree.CommonDir)
 		}
 	}
-	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && !s.Caps().InPrimary && s.Branch != b {
+	if b := seatBranch(t.ID, name); err == nil && s.Branch != "" && !s.Caps().InPrimary && s.Branch != b {
 		err = fmt.Errorf("branch %s is not the seat's branch %s", s.Branch, b)
 	}
 	if err == nil && s.Tmp != "" {
 		var q string
 		q, err = prove(s.Tmp, e.Home.Tmp())
 		if base := filepath.Base(s.Tmp); err == nil && q != "" && (!tmpRE.MatchString(base) || !at(q, e.Home.Tmp(base))) {
-			err = fmt.Errorf("%s is not a TMPDIR munsu makes, %s", s.Tmp, e.Home.Tmp("<8 hex digits>"))
+			err = fmt.Errorf("%s is not a TMPDIR munsu makes, %s", s.Tmp, e.Home.Tmp(tmpShape))
 		}
 	}
 	if err == nil {
@@ -1093,8 +1093,6 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 	}
 	return tree, nil
 }
-
-var tmpRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 func (t *Task) commonDir(ctx context.Context, e Env) (string, error) {
 	primary, err := t.primary(e)

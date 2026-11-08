@@ -47,6 +47,8 @@ munsu check --json`,
 		}}
 }
 
+const gcOlder = "720h"
+
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
@@ -88,7 +90,7 @@ munsu gc --older 168h`,
 			})
 			return err
 		}}
-	c.Flags().StringVar(&typed, "older", "720h", "remove tasks stopped longer ago than this `duration`, a Go duration such as 720h or 90m; d and w are not units")
+	c.Flags().StringVar(&typed, "older", gcOlder, "remove tasks stopped longer ago than this `duration`, a Go duration such as 720h or 90m; d and w are not units")
 	c.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed, remove nothing")
 	return c
 }

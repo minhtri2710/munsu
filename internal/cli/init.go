@@ -171,7 +171,7 @@ munsu init --plugin notify`,
 			var notes []string
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
-				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", name, pc.Path, top))
+				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with %s", name, pc.Path, top, task.EditConfig))
 			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
@@ -278,8 +278,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		}
 		seen := map[string]bool{}
 		for _, p := range projects {
-			pc := c.Projects[p]
-			host, wt := cmp.Or(pc.Host, c.Defaults.Host), c.Worktree(p)
+			host, wt := c.Host(p), c.Worktree(p)
 			if !seen["host "+host] {
 				seen["host "+host] = true
 				if host == "" {

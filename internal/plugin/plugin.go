@@ -487,6 +487,9 @@ type Output struct {
 	worktree.Tree
 }
 
+// ThenStop is the only then a command may print: stop the task once it is ok.
+const ThenStop = "stop"
+
 type Result struct {
 	Plugin string
 	Output
@@ -835,8 +838,8 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
 		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)
 	}
-	if o.Then != "" && o.Then != "stop" {
-		return o, fmt.Sprintf("then %q is not stop", o.Then)
+	if o.Then != "" && o.Then != ThenStop {
+		return o, fmt.Sprintf("then %q is not %s", o.Then, ThenStop)
 	}
 	for i := range o.Notices {
 		o.Notices[i].Text, o.Notices[i].Plugin = frame(name, o.Notices[i].Text), name

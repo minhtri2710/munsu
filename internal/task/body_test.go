@@ -28,12 +28,12 @@ func TestNextLines(t *testing.T) {
 	}
 }
 
-func TestWithout(t *testing.T) {
+func TestShared(t *testing.T) {
 	for _, tc := range []struct{ name, body, want string }{
 		{"a ### heading stays inside", "a\n## Remember\n- c\n### more\n- d\n", "a"},
 		{"## Next ends it", "a\n## Remember\n- c\n## Next\n- d\n", "a\n## Next\n- d\n"},
 	} {
-		if got := Without(tc.body, "Remember"); got != tc.want {
+		if got := Shared(tc.body); got != tc.want {
 			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
 		}
 	}

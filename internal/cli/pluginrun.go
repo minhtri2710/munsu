@@ -96,7 +96,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 	}
 	var stopErr error
 	var sr task.StopResult
-	if r.OK && r.Then == "stop" {
+	if r.OK && r.Then == plugin.ThenStop {
 		stopErr = a.spin("stopping "+id, func() (err error) {
 			sr, err = task.Stop(ctx, a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
 			if a.tty {
@@ -105,7 +105,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 			return err
 		})
 	}
-	stopped := r.OK && r.Then == "stop" && stopErr == nil
+	stopped := r.OK && r.Then == plugin.ThenStop && stopErr == nil
 	notices := jsonNotices(r.Notices)
 	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...), "stop_notices": jsonNotices(sr.Notices),
 		"unpassed": append([]string{}, sr.Unpassed...), "switched": sr.Switched}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -103,7 +104,7 @@ func (t *Task) AllDeadStep(dead []string) string {
 	for _, s := range dead {
 		restart := fmt.Sprintf("munsu restart %s/%s", t.ID, s)
 		switch _, r, err := t.role(s); {
-		case err != nil || r.Access != "read":
+		case err != nil || r.Access != layout.AccessRead:
 			writers = append(writers, restart)
 		case t.restartable(s) != nil:
 			gone = true
@@ -135,7 +136,7 @@ func (t *Task) voted(seat string) bool {
 func (t *Task) ReaderEnded(seat string) bool {
 	_, r, err := t.role(seat)
 	_, open := t.readerRound(seat)
-	return err == nil && r.Access == "read" && !open
+	return err == nil && r.Access == layout.AccessRead && !open
 }
 
 func (t *Task) NotSpawned(seat string) error {
@@ -175,7 +176,7 @@ func (t *Task) restartable(seat string) error {
 			return err
 		}
 	}
-	if r.Access == "read" {
+	if r.Access == layout.AccessRead {
 		m, err := t.SeatDir(seat).ReadMark()
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err

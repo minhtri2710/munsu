@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 	"time"
 
@@ -47,16 +46,16 @@ type config struct {
 	Mute    bool   `json:"mute"`
 }
 
-// call reads only names from the context: the notice text under seat_text never leaves the
-// machine.
+// call reads only names and needs_human from the context: the notice text under seat_text never
+// leaves the machine.
 type call struct {
-	Context struct{ Task, Project, Seat, Kind, Key string } `json:"context"`
-	Config  config                                          `json:"config"`
+	Context struct {
+		Task, Project, Seat, Key string
+		// NeedsHuman marks a notice only the Human can clear; only these make a sound.
+		NeedsHuman bool `json:"needs_human"`
+	} `json:"context"`
+	Config config `json:"config"`
 }
-
-// needsYou are the notice kinds only the Human can clear: a seat's attention code, and mail
-// the cap holds until munsu release. Only these make a sound.
-var needsYou = []string{"attention", "held"}
 
 func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	var c call
@@ -67,7 +66,7 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	if c.Context.Seat != "" {
 		about += "/" + c.Context.Seat
 	}
-	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", slices.Contains(needsYou, c.Context.Kind))
+	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", c.Context.NeedsHuman)
 	if h == hook.Doctor {
 		if err != nil {
 			return json.NewEncoder(out).Encode(map[string]any{"refuse": refusal(err)})

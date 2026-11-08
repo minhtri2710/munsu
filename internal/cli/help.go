@@ -11,6 +11,8 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -44,7 +46,7 @@ munsu plugin enable notify
 #   name: forge
 #   version: 1
 #   exec: forge                    # in its dir, run as forge hook <hook> or forge command <cmd> <args>
-#   hooks: [start, done, tick, notice, stop, doctor, worktree]
+#   hooks: [` + strings.Join(hook.Names(), ", ") + `]
 #   commands: [pr]                 # run as munsu pr <id> [args]
 #   platforms: [darwin, linux]
 #   timeouts: {done: 60s, pr: 5m}  # ` + ui.Dur(plugin.DefaultTimeout) + ` by default, at most ` + fmt.Sprintf("%ds", plugin.HookLimit/time.Second) + ` for a hook and ` + ui.Dur(plugin.CommandLimit) + ` for a command
@@ -68,14 +70,7 @@ munsu plugin enable notify
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
 #   tick        status, one line of at most ` + strconv.Itoa(plugin.StatusCap) + ` bytes that munsu ls shows
-#   notice      runs once per exit, attention, answered, silent, failed, decide, stalled, council,
-#               undelivered, held, spawn or close notice first linked into the root task's
-#               lead's inbox, never for handin or any other kind, nor for a child's notice to
-#               its parent seat, with context {task, project, seat, kind, key, seat_text}: seat
-#               is empty for decide, stalled, council and close, and seat_text is the notice's
-#               text, which can hold seat screens and repo content; a seat that exits while it
-#               shows a code other than usage_limit is kind attention, its key ending _exit, not
-#               exit; it prints ok, and no notices
+` + noticeDoc() + `
 #   stop        ok or refuse; the stop's apply step, run once per task after the cleanup
 #               of your stop or of a managed stop, a seat's stop request under can_manage
 #   doctor      checks, a list of lines
@@ -87,6 +82,31 @@ munsu plugin enable notify
 #               gets no branch or base; acquire and inspect, with context.path, return the tree
 #               as path, git_dir and common_dir; release, with context.tree {path, git_dir,
 #               common_dir}, returns ok`
+
+// noticeDoc is the notice hook's entry in pluginExample, its kinds from task's kind table.
+func noticeDoc() string {
+	var all, seatless, human []string
+	for _, k := range task.HookKinds() {
+		all = append(all, k.String())
+		if !k.Seated() {
+			seatless = append(seatless, k.String())
+		}
+		if k.NeedsHuman() {
+			human = append(human, k.String())
+		}
+	}
+	text := "runs once per " + series(all, "or") + " notice first linked into the root task's lead's inbox, never for handin or any other kind, " +
+		"nor for a child's notice to its parent seat, with context {task, project, seat, kind, key, needs_human, seat_text}: seat is empty for " +
+		series(seatless, "and") + ", needs_human is true for " + series(human, "and") + ", the kinds only the Human can clear, and seat_text is " +
+		"the notice's text, which can hold seat screens and repo content; a seat that exits while it shows a code other than usage_limit is " +
+		"kind attention, its key ending _exit, not exit; it prints ok, and no notices"
+	return "#   notice      " + strings.ReplaceAll(lipgloss.Wrap(text, 84, ""), "\n", "\n#               ")
+}
+
+// series joins words as "a, b and c", conj in place of and.
+func series(words []string, conj string) string {
+	return strings.Join(words[:len(words)-1], ", ") + " " + conj + " " + words[len(words)-1]
+}
 
 func (a *app) helpFunc(c *cobra.Command, _ []string) {
 	w := cmp.Or(a.width, 80)

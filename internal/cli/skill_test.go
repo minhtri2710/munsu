@@ -58,7 +58,7 @@ func TestSkill(t *testing.T) {
 			"`silent_after` (default " + ui.Dur(layout.DefaultSilentAfter) + ")",
 			"is " + ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
 			"per command, " + ui.Dur(plugin.DefaultTimeout) + " by default and at most " + ui.Dur(plugin.CommandLimit) + ".",
-			"`" + worktree.Direct + "`, the default"} {
+			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}

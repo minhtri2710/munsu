@@ -238,7 +238,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 				}
 				return nil
 			}),
-			huh.NewSelect[string]().Title("Access").Options(huh.NewOptions(access...)...).Value(&n.Access),
+			huh.NewSelect[layout.Access]().Title("Access").Options(huh.NewOptions(access...)...).Value(&n.Access),
 			huh.NewConfirm().Title("Hand-in").Value(&n.HandIn)}
 		fields = append(fields, a.modelEffort(n.Harness, &n.Model, &n.Effort)...)
 		fields = append(fields, huh.NewInput().Title("Prompt file").Value(&n.Prompt))

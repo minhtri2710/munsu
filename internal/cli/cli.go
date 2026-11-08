@@ -91,7 +91,7 @@ func processPATH(environ []string) string {
 func (a *app) run(args []string) int {
 	// Checked before parsing, so flag and argument errors are JSON too; words after -- are text.
 	a.outErr = nil
-	a.caller.task, a.caller.seat = a.getenv("MUNSU_TASK"), a.getenv("MUNSU_SEAT")
+	a.caller.task, a.caller.seat = a.getenv(task.TaskEnv), a.getenv(task.SeatEnv)
 	if flags := flagWords(args); slices.Contains(flags, "--json") || slices.Contains(flags, "--json=true") {
 		a.tty, a.prompt = false, false
 	}
@@ -243,7 +243,7 @@ func configFix(err error) string {
 		return ""
 	}
 	if errors.Is(err, config.ErrBad) {
-		return "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check"
+		return task.FixConfig
 	}
 	return "make it a readable file, then run munsu check"
 }

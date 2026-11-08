@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -202,7 +203,7 @@ func waitingOnWatcher(ts []*Task) string {
 		for _, s := range append(t.dir.SeatNames(), "lead") {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
-				if _, r, _ := t.role(s); r.Access == "read" {
+				if _, r, _ := t.role(s); r.Access == layout.AccessRead {
 					verdicts++
 				} else {
 					handins++

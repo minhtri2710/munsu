@@ -45,3 +45,6 @@ func userPrompt(h store.Home, file string) ([]byte, error) {
 
 // EditConfig is how a step changes config.yaml without a terminal: the form needs one.
 const EditConfig = "munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"
+
+// FixConfig is the step for a config.yaml that does not load.
+const FixConfig = "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check"

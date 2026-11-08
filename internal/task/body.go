@@ -10,14 +10,24 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// Section is the text under a body's `## <name>` heading, up to the next level 1 or 2 heading.
-func Section(body, name string) string {
+// A body's sections: `## Next` holds the actions it hands on, `## Remember` what reaches only
+// the lead.
+const (
+	NextSection     = "Next"
+	RememberSection = "Remember"
+)
+
+// section is the text under a body's `## <name>` heading, up to the next level 1 or 2 heading.
+func section(body, name string) string {
 	in, _ := split(body, name)
 	return strings.TrimSpace(in)
 }
 
-func Without(body, name string) string {
-	_, out := split(body, name)
+func Remember(body string) string { return section(body, RememberSection) }
+
+// Shared is a body without its `## Remember` section: what notices and other seats get.
+func Shared(body string) string {
+	_, out := split(body, RememberSection)
 	return out
 }
 
@@ -42,7 +52,7 @@ func split(body, name string) (in, out string) {
 // NextLines are the first nine lines of a body's `## Next` section, one action each.
 func NextLines(body string) []string {
 	var out []string
-	for _, l := range strings.Split(esc.Strip(Section(body, "Next")), "\n") {
+	for _, l := range strings.Split(esc.Strip(section(body, NextSection)), "\n") {
 		l = strings.TrimSpace(l)
 		if n, rest, ok := strings.Cut(l, ". "); ok && n != "" && strings.Trim(n, "0123456789") == "" {
 			l = rest

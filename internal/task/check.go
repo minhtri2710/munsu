@@ -180,8 +180,8 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 				warns = append(warns, w)
 			}
 			// Record puts a harness's latest pass first.
-			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers["needs_input"]) > 0 {
-				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, "munsu harness verify "+n))
+			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
+				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, VerifyCmd(n, "", "")))
 			}
 		}
 	}
@@ -383,13 +383,13 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 	}
 	for _, p := range ps {
 		if k, ok := uncovered(p, e.Config.Layout(p)); ok {
-			return k, "munsu harness verify " + h + " --project " + p, true
+			return k, VerifyCmd(h, "", p), true
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
 			if k, ok := uncovered(p, ln); ok {
-				return k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p), true
+				return k, VerifyCmd(h, ln, p), true
 			}
 		}
 	}
@@ -410,7 +410,7 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 	if _, step, ok := verifyStep(e, v, loaded, a); ok {
 		return step
 	}
-	return "munsu harness verify " + a.Name
+	return VerifyCmd(a.Name, "", "")
 }
 
 func uses(e Env, l *layout.Layout, ln, p, h string) (*Task, bool) {
@@ -455,7 +455,7 @@ func LayoutVerifies(e Env, name string) []string {
 			}
 			keys := slices.Collect(maps.Values(t.verifyRoles(e, a)))
 			if slices.ContainsFunc(keys, func(k harness.Key) bool { return !v.Covers(h, k) && !slices.Contains(listed[h], k) }) {
-				steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
+				steps = append(steps, VerifyCmd(h, name, p))
 				listed[h] = append(listed[h], keys...)
 			}
 		}

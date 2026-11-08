@@ -15,24 +15,25 @@ import (
 
 // NoticeKind is a kind of notice munsu posts: word, its key's first part; hooks, whether it runs
 // the notice hooks once it is first linked into a pane lead's inbox; seated, whether its key
-// names a seat of the task it is about, right after that task's uuid. A variant of a kind shares
-// its word and rules and adds part, a fixed word after the key's first at rest values.
+// names a seat of the task it is about, right after that task's uuid; human, whether only the
+// Human can clear it. A variant of a kind shares its word and rules and adds part, a fixed word
+// after the key's first at rest values.
 type NoticeKind struct {
-	word          string
-	hooks, seated bool
-	part          string
-	at            int
+	word                 string
+	hooks, seated, human bool
+	part                 string
+	at                   int
 }
 
 var (
 	NoticeExit      = NoticeKind{word: "exit", hooks: true, seated: true}
-	NoticeAttention = NoticeKind{word: "attention", hooks: true, seated: true}
+	NoticeAttention = NoticeKind{word: "attention", hooks: true, seated: true, human: true}
 	// NoticeAttentionExited is an attention code a seat showed as it exited: its exit is the
 	// incident, one per generation.
-	NoticeAttentionExited = NoticeKind{word: "attention", hooks: true, seated: true, part: "exit", at: 1}
+	NoticeAttentionExited = NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "exit", at: 1}
 	// NoticeAttentionUnrecorded is a live code seat.yaml could not record, one per generation
 	// and code.
-	NoticeAttentionUnrecorded = NoticeKind{word: "attention", hooks: true, seated: true, part: "unrecorded", at: 2}
+	NoticeAttentionUnrecorded = NoticeKind{word: "attention", hooks: true, seated: true, human: true, part: "unrecorded", at: 2}
 	NoticeAnswered            = NoticeKind{word: "answered", hooks: true, seated: true}
 	NoticeSilent              = NoticeKind{word: "silent", hooks: true, seated: true}
 	NoticeFailed              = NoticeKind{word: "failed", hooks: true, seated: true}
@@ -44,7 +45,7 @@ var (
 	NoticeUndeliveredHeld = NoticeKind{word: "undelivered", hooks: true, seated: true, part: "held", at: 2}
 	// NoticeUndeliveredStopped names the mail a seat a stop ended never read.
 	NoticeUndeliveredStopped = NoticeKind{word: "undelivered", hooks: true, seated: true, part: "stop"}
-	NoticeHeld               = NoticeKind{word: "held", hooks: true, seated: true}
+	NoticeHeld               = NoticeKind{word: "held", hooks: true, seated: true, human: true}
 	NoticeSpawn              = NoticeKind{word: "spawn", hooks: true, seated: true}
 	NoticeDecide             = NoticeKind{word: "decide", hooks: true}
 	NoticeStalled            = NoticeKind{word: "stalled", hooks: true}
@@ -65,8 +66,13 @@ var (
 
 // noticeKinds are the kinds ParseNoticeKey reads, a variant's word read as its kind's.
 var noticeKinds = []NoticeKind{NoticeExit, NoticeAttention, NoticeAnswered, NoticeSilent, NoticeFailed,
-	NoticeUndelivered, NoticeHeld, NoticeSpawn, NoticeDecide, NoticeStalled, NoticeCouncil, NoticeClose,
+	NoticeDecide, NoticeStalled, NoticeCouncil, NoticeUndelivered, NoticeHeld, NoticeSpawn, NoticeClose,
 	NoticeLate, NoticeHandin, NoticeRetrying, NoticeStopped, NoticeRefused, NoticeSpawned, NoticeStarted, NoticeManaged}
+
+// HookKinds are the kinds that run the notice hooks.
+func HookKinds() []NoticeKind {
+	return slices.DeleteFunc(slices.Clone(noticeKinds), func(k NoticeKind) bool { return !k.hooks })
+}
 
 func pluginKind(word string) NoticeKind { return NoticeKind{word: word} }
 
@@ -75,6 +81,8 @@ func (k NoticeKind) String() string { return k.word }
 func (k NoticeKind) Hooks() bool { return k.hooks }
 
 func (k NoticeKind) Seated() bool { return k.seated }
+
+func (k NoticeKind) NeedsHuman() bool { return k.human }
 
 // NoticeKey is a notice's key, which names its file in an inbox and makes it once-only: Kind,
 // the task it is about (ID and UUID), Seat for a seated kind, and Rest, which tells one notice

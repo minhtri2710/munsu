@@ -182,7 +182,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, noProject(e, o.Project)
 	}
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
-	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
+	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	host, err := e.Host(t.Host)
 	if err != nil {
@@ -218,12 +218,12 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
 		return nil, t.gone(e, err)
 	}
-	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*")
+	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(o.ID, "*"))
 	if err != nil {
 		return nil, err
 	}
 	for _, ref := range strings.Fields(refs) {
-		if _, ok := taskdir.ParseName(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")); !ok {
+		if !isSeatBranch(o.ID, ref) {
 			continue
 		}
 		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
@@ -248,7 +248,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		t.Harness = o.Harness
 	}
 	for _, s := range t.Layout.Seats() {
-		if _, r, _ := t.role(s); r.Access == "write" {
+		if _, r, _ := t.role(s); r.Access == layout.AccessWrite {
 			if _, _, err := t.provider(e, "", s, t.deliver(e)); err != nil {
 				return nil, err
 			}
@@ -660,7 +660,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run munsu harness verify <name>"}
+		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run " + VerifyCmd("<name>", "", "")}
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
@@ -727,7 +727,7 @@ func PassStale(e Env, a *harness.Adapter) func(args string) string {
 
 func (t *Task) defaultProvider(e Env, role string) string {
 	r := t.Layout.Roles[role]
-	if r.Access == "read" {
+	if r.Access == layout.AccessRead {
 		return cmp.Or(r.Worktree, worktree.GitWorktree)
 	}
 	return cmp.Or(r.Worktree, e.Config.Worktree(t.Project))
@@ -741,7 +741,7 @@ func (t *Task) direct(e Env) bool {
 		if t.dir != "" {
 			st, _ = t.seat(s)
 		}
-		if r.Access == "write" && worktree.CapsOf(cmp.Or(st.Provider, t.defaultProvider(e, role))).InPrimary {
+		if r.Access == layout.AccessWrite && worktree.CapsOf(cmp.Or(st.Provider, t.defaultProvider(e, role))).InPrimary {
 			return true
 		}
 	}
@@ -804,7 +804,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, t.Layout.Name, t.Project))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}

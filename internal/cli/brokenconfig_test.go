@@ -96,7 +96,7 @@ func TestBrokenConfig(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: "write", ReportsTo: "soldier", Prompt: "soldier.md"}
+				l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: layout.AccessWrite, ReportsTo: "soldier", Prompt: "soldier.md"}
 				write(t, filepath.Join(d, "layout.yaml"), l)
 			}
 			if c.broken {

@@ -61,11 +61,11 @@ func skill(root *cobra.Command, w io.Writer) error {
 		return err
 	}
 	return t.Execute(w, struct {
-		PluginTimeout, HookLimit, CommandLimit, StartWait, InboxWait, SilentAfter, Worktree string
-		ScreenLines, BottomLines, TailKiB                                                   int
+		PluginTimeout, HookLimit, CommandLimit, StartWait, InboxWait, SilentAfter, Worktree, GCOlder string
+		ScreenLines, BottomLines, TailKiB                                                            int
 	}{
 		ui.Dur(plugin.DefaultTimeout), fmt.Sprintf("%ds", plugin.HookLimit/time.Second), ui.Dur(plugin.CommandLimit),
-		ui.Dur(startWait), ui.Dur(inboxWait), ui.Dur(layout.DefaultSilentAfter), worktree.Direct,
+		ui.Dur(startWait), ui.Dur(inboxWait), ui.Dur(layout.DefaultSilentAfter), worktree.Direct, gcOlder,
 		task.ScreenLines, harness.BottomLines, task.Preview >> 10,
 	})
 }

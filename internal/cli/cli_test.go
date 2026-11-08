@@ -1266,18 +1266,19 @@ func startable(t *testing.T, r *rig) string {
 func TestClocks(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
-		name, seat, busy, access string
-		busyOut, silent          bool
-		attention                string
-		round                    []taskdir.Round
-		verdict                  bool
+		name, seat, busy string
+		access           layout.Access
+		busyOut, silent  bool
+		attention        string
+		round            []taskdir.Round
+		verdict          bool
 	}{
 		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
 		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy", busyOut: true},
 		{name: "idle", busy: "gen=0 state=idle"},
 		{name: "failed", busy: "gen=0 state=failed"},
 		{name: "no hook state yet", silent: true},
-		{name: "no access", busy: "gen=0 state=busy", access: "none", busyOut: true},
+		{name: "no access", busy: "gen=0 state=busy", access: layout.AccessNone, busyOut: true},
 		{name: "attention", busy: "gen=0 state=busy", attention: "login", busyOut: true},
 		{name: "open round", round: round(1, "sha"), silent: true},
 		{name: "reader on the open round", seat: "reviewer-1.r1", round: round(1, sha), silent: true},

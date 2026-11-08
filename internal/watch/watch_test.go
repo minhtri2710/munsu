@@ -5411,24 +5411,24 @@ func TestNoticeHook(t *testing.T) {
 	if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice "+f.key("exit", "t1", "nobody", 1)+": no hook runs") || !strings.Contains(l, "notice "+f.key("held", "gone", "soldier-1", "m")+": no hook runs") {
 		t.Fatalf("logs %q", f.logs)
 	}
-	for i, want := range map[int]map[string]string{
-		0:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k.String(), "seat_text": "seat exited\nred"},
-		1:  {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "seat_text": "PASS"},
-		4:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "seat_text": "x"},
-		5:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
-		6:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
-		7:  {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
-		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut.String(), "seat_text": "seat exited"},
-		11: {"task": "t3", "project": "p", "seat": "captain-1", "kind": "held", "key": held3.String(), "seat_text": "seat exited"},
+	for i, want := range map[int]map[string]any{
+		0:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k.String(), "needs_human": false, "seat_text": "seat exited\nred"},
+		1:  {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "needs_human": false, "seat_text": "PASS"},
+		4:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "needs_human": true, "seat_text": "x"},
+		5:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "needs_human": false, "seat_text": "x"},
+		6:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "needs_human": false, "seat_text": "x"},
+		7:  {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "needs_human": false, "seat_text": "x"},
+		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut.String(), "needs_human": false, "seat_text": "seat exited"},
+		11: {"task": "t3", "project": "p", "seat": "captain-1", "kind": "held", "key": held3.String(), "needs_human": true, "seat_text": "seat exited"},
 	} {
 		var in struct {
 			Event   string
-			Context map[string]string
+			Context map[string]any
 		}
 		if err := json.Unmarshal([]byte(calls()[i]), &in); err != nil {
 			t.Fatal(err)
 		}
-		if in.Event != tk.UUID+"/notice/"+want["key"] || !maps.Equal(in.Context, want) {
+		if in.Event != tk.UUID+"/notice/"+want["key"].(string) || !maps.Equal(in.Context, want) {
 			t.Fatalf("event %q context %q", in.Event, in.Context)
 		}
 	}

@@ -284,8 +284,8 @@ func (a *app) request(req any) error {
 	name := task.NewUUID() + ".yaml"
 	err = store.WriteFile(filepath.Join(taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).ReqIn(), name), data, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("MUNSU_TASK and MUNSU_SEAT name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
-			esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
+		return fmt.Errorf("%s and %s name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
+			task.TaskEnv, task.SeatEnv, esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
 	}
 	if err != nil {
 		return err

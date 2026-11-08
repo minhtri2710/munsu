@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
@@ -94,7 +95,7 @@ func (w *watcher) panes() {
 // clear, so the flag clears ScreenClear after its dialog leaves the screen.
 func (w *watcher) young(t *task.Task, s string) {
 	st, id, err := w.seatDir(t, s).ReadSeat()
-	full := st.Attention == "needs_input" && st.AttentionHash != ""
+	full := harness.ClearsWithScreen(st.Attention) && st.AttentionHash != ""
 	if err == nil && (full || w.sys.now().Sub(id.Start) < quick) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
 	}
@@ -118,7 +119,7 @@ func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 }
 
 func final(t *task.Task, s string, st *taskdir.Seat) bool {
-	return t.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || t.ReaderDone(s))
+	return t.Layout.Roles[st.Role].Access == layout.AccessRead && (st.Attention != "" || t.ReaderDone(s))
 }
 
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
@@ -174,7 +175,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if final(t, s, st) {
 		return false
 	}
-	reader := t.Layout.Roles[st.Role].Access == "read"
+	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
 	_, err = w.e.Host(t.Host)
 	a, aerr := harness.Load(st.Harness, w.e.Home.Harnesses())
 	if err = cmp.Or(err, aerr); err != nil {
@@ -226,7 +227,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)})
 	// An open window that is Ended lets every code's markers match.
 	_, shows := a.Attention(screen, harness.Window{Ended: true})
-	if st.Attention != "needs_input" || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
+	if !harness.ClearsWithScreen(st.Attention) || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
 		sn.away = time.Time{}
 	} else if sn.away.IsZero() {
 		sn.away = w.sys.now()
@@ -253,7 +254,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case harness.Failed(data, st.Gen):
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
-	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
+	case t.Layout.Roles[st.Role].Access != layout.AccessNone && busy != harness.Idle && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 	return false
@@ -312,11 +313,11 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
 		w.saveSeat(t, s, st)
 	}
-	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
+	if t.Layout.Roles[st.Role].Access == layout.AccessRead && w.lapsed(t, s, "exit") {
 		return kept
 	}
 	text := head + task.Evidence(last) + "\n" + next
-	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
+	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == layout.AccessRead && roundOf(s) == rd.N {
 		if due, err := t.RoundDue(); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}
@@ -364,14 +365,14 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 	default:
 		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
 	}
-	if code == "session_not_found" {
+	fresh := harness.Fresh(code)
+	if fresh {
 		restart += " --fresh"
 	}
 	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
 	// A waiting doorbell rings once the flag clears; a hold keeps it out while the Human types.
 	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
-	// usage_limit and model_unavailable are no dialog: only a relaunch takes the seat on.
-	relaunch := map[string]string{"usage_limit": "Once the limit resets", "model_unavailable": "Once " + st.Harness + " is updated"}[code]
+	relaunch := harness.Relaunch(code, st.Harness)
 	if relaunch != "" {
 		relaunch = fmt.Sprintf("Its pane cannot answer %s. %s, run %s", code, relaunch, restart)
 		if recorded {
@@ -386,19 +387,19 @@ func (w *watcher) attention(t *task.Task, s string, st *taskdir.Seat, code strin
 		next = w.e.RestartStep(t, s, "Run "+restart) + "."
 	case relaunch != "":
 		next = relaunch + "."
-	case code != "session_not_found" && recorded:
+	case !fresh && recorded:
 		next = answer + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
-	case code != "session_not_found":
+	case !fresh:
 		next = answer + "; run " + restart + " only if it exits or you want it relaunched."
 	}
 	if !recorded && exited == "" {
 		next = "munsu could not record " + code + " (see the watcher log). " + next
 	}
-	read := t.Layout.Roles[st.Role].Access == "read"
+	read := t.Layout.Roles[st.Role].Access == layout.AccessRead
 	if read {
 		next = s + " is now absent, and absence is final."
 	}
-	if read && code == "trust_gate" {
+	if read && code == harness.TrustGate {
 		next += " " + w.trustStep(t, s, st)
 	}
 	// A recorded live code's key is its incident. One seat.yaml cannot record is retried each

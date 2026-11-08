@@ -19,6 +19,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -1341,8 +1342,8 @@ func TestDone(t *testing.T) {
 			var tk *Task
 			var err error
 			os.WriteFile(f.e.Home.Layouts("trio.yaml"), []byte(trio), 0o600)
-			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
-			if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
+			l := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
+			if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: l}); err == nil && strings.Contains(tc.seat, ".r") {
 				f.work(tk)
 				_, _, err = Review(context.Background(), f.e, "t1", "")
 			}
@@ -1369,7 +1370,7 @@ func TestDone(t *testing.T) {
 			rerr := store.ReadYAML(tk.SeatDir(tc.seat).Done(), 1<<20, &h)
 			s, _ := tk.seat(tc.seat)
 			wantSha := ""
-			if _, r, _ := tk.role(tc.seat); r.Access == "write" {
+			if _, r, _ := tk.role(tc.seat); r.Access == layout.AccessWrite {
 				wantSha = git(t, s.Tree.Path, "rev-parse", "HEAD")
 			}
 			if rerr != nil || h.Verdict != tc.verdict || h.Sha != wantSha || len(h.Body) != tc.size {

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -72,11 +73,11 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	depth, maxDepth := t.Dynamic[by]+1, t.Layout.MaxDepth()
 	_, full := t.full()
 	switch {
-	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != "read" && !r.HandIn }):
+	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != layout.AccessRead && !r.HandIn }):
 		return "", fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
 	case !ok:
 		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s has no role %s", t.Layout.Name, role), Step: "spawn one of its roles"}
-	case r.Access == "read" || r.HandIn:
+	case r.Access == layout.AccessRead || r.HandIn:
 		return "", &refusal.Refusal{Why: fmt.Sprintf("role %s is a read or hand-in role, which is never spawned", role), Step: "spawn a worker role"}
 	case lim.MaxSeats == 0:
 		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), Step: "set limits.max_seats with " + t.layoutEdit()}
@@ -232,7 +233,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
 	}
 	if s.Tmp == "" {
-		s.Tmp = e.Home.Tmp(hex.EncodeToString(random(4)))
+		s.Tmp = e.Home.Tmp(seatTmp())
 	}
 	sd := t.SeatDir(name)
 	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
@@ -312,13 +313,31 @@ func lockFile(path string) (*os.File, error) {
 	return lf, nil
 }
 
+// seatBranch is the branch munsu makes for seat of task id; isSeatBranch tells whether branch
+// is one of task id's.
+func seatBranch(id, seat string) string { return "munsu/" + id + "-" + seat }
+
+func isSeatBranch(id, branch string) bool {
+	seat, ok := strings.CutPrefix(branch, seatBranch(id, ""))
+	_, named := taskdir.ParseName(seat)
+	return ok && named
+}
+
+// seatTmp names a seat's fresh TMPDIR under the home's tmp; tmpRE matches only such names, and
+// tmpShape tells them.
+func seatTmp() string { return hex.EncodeToString(random(4)) }
+
+var tmpRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
+
+const tmpShape = "<8 hex digits>"
+
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
 // tree at its round's sha every spawn.
 func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.trees, name)
-	if r.Access == "none" {
+	if r.Access == layout.AccessNone {
 		return os.MkdirAll(t.SeatDir(name).Work(), 0o700)
 	}
 	prov, p, err := t.provider(e, s.Provider, name, t.deliver(e))
@@ -327,7 +346,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	}
 	s.Provider = prov
 	inPrimary := s.Caps().InPrimary
-	if r.Access == "write" && s.Tree.Path != "" {
+	if r.Access == layout.AccessWrite && s.Tree.Path != "" {
 		// A direct tree is the primary, whatever seat.yaml says; any other is proven first.
 		var path string
 		if inPrimary {
@@ -355,8 +374,8 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		}
 		return clearLocks(e, gitDir)
 	}
-	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
-	if r.Access == "read" {
+	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha}
+	if r.Access == layout.AccessRead {
 		rd, ok := t.readerRound(name)
 		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
@@ -417,7 +436,7 @@ func clearLocks(e Env, gitDir string) error {
 func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 	_, r, _ := t.role(name)
 	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: s.Prompt,
-		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args,
+		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume, Isolate: r.Access != layout.AccessWrite || !r.ProjectConfig, RoleArgs: r.Args,
 		Model: r.Model, Effort: r.Effort}
 }
 
@@ -455,7 +474,7 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 	for k, v := range ae {
 		env[k] = v
 	}
-	env["MUNSU_TASK"], env["MUNSU_SEAT"], env[harness.GenEnv] = t.ID, name, strconv.Itoa(s.Gen)
+	env[TaskEnv], env[SeatEnv], env[harness.GenEnv] = t.ID, name, strconv.Itoa(s.Gen)
 	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.SeatDir(name).Brief(), t.dir.Role(s.Role)
 	if _, err := os.Lstat(env["MUNSU_BRIEF"]); errors.Is(err, fs.ErrNotExist) {
 		env["MUNSU_BRIEF"] = t.dir.Brief()
@@ -466,7 +485,7 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 	env["TMPDIR"] = s.Tmp
 	maps.Copy(env, pane.Fence(s.Tmp))
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.SeatDir(name).GitConfig()
-	if t.Layout.Roles[s.Role].Access == "write" {
+	if t.Layout.Roles[s.Role].Access == layout.AccessWrite {
 		n, m := t.Identity(name)
 		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m
 	}

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -44,12 +45,12 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 		return err
 	}
 	h, up := taskdir.Handin{Verdict: verdict, Body: string(body)}, t.Layout.Up(e.Seat)
-	if err := taskdir.CheckHandin(e.Seat, r.Access, h); err != nil && r.Access == "none" {
+	if err := r.Access.CheckHandin(e.Seat, h); err != nil && r.Access == layout.AccessNone {
 		return fmt.Errorf("%w; report with munsu send %s TEXT", err, up)
 	} else if err != nil {
 		return err
 	}
-	if r.Access == "write" {
+	if r.Access == layout.AccessWrite {
 		s, err := t.seat(e.Seat)
 		if err != nil {
 			return err
@@ -70,7 +71,7 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
 	}
-	if r.Access != "read" {
+	if r.Access != layout.AccessRead {
 		return store.WriteYAML(t.SeatDir(e.Seat).Done(), h)
 	}
 	if m, err := t.SeatDir(e.Seat).ReadMark(); !errors.Is(err, fs.ErrNotExist) {

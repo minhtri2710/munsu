@@ -194,7 +194,7 @@ func (a *app) layoutTable(names []string, dir string) string {
 				}
 			}
 			lead = lead || len(r.Harness) == 0
-			if r.Access == "write" {
+			if r.Access == layout.AccessWrite {
 				writers += r.Count
 			}
 		}
@@ -246,7 +246,7 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 			return list(x.Harness)
 		}, nil},
 		{"N", func(x layout.Role) string { return strconv.Itoa(x.Count) }, nil},
-		{"ACCESS", func(x layout.Role) string { return esc.Strip(x.Access) }, nil},
+		{"ACCESS", func(x layout.Role) string { return esc.Strip(string(x.Access)) }, nil},
 		{"HAND-IN", func(x layout.Role) string { return yes(x.HandIn) }, func(x layout.Role) bool { return x.HandIn }},
 		{"PROMPT", func(x layout.Role) string { return esc.Strip(x.Prompt) }, nil},
 		{"MODEL", func(x layout.Role) string { return esc.Strip(x.Model) }, nil},
@@ -464,7 +464,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if ver == "" {
 			break
 		}
-		warn, fail := ad.Check(v, ver, nd.Key, "munsu harness verify "+n+" --project "+nd.Project)
+		warn, fail := ad.Check(v, ver, nd.Key, task.VerifyCmd(n, "", nd.Project))
 		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
 			if other {
 				h.stale = append(h.stale, nd.Provider)

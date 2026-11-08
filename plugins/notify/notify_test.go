@@ -99,12 +99,12 @@ func linkToken(t *testing.T, tok string) {
 const marker = "SEAT-MARKER-7f3a"
 
 func runHook(t *testing.T, h hook.Hook, config string) (string, error) {
-	return about(t, h, "exit", "soldier-1", config)
+	return about(t, h, false, "soldier-1", config)
 }
 
-func about(t *testing.T, h hook.Hook, kind, seat, config string) (string, error) {
+func about(t *testing.T, h hook.Hook, human bool, seat, config string) (string, error) {
 	var out strings.Builder
-	in := `{"v":1,"hook":"` + h.String() + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"` + kind + `","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
+	in := `{"v":1,"hook":"` + h.String() + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"exit","key":"exit_t1_soldier-1_1","needs_human":` + strconv.FormatBool(human) + `,"seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
 	err := Main(h, strings.NewReader(in), &out)
 	return strings.TrimSpace(out.String()), err
 }
@@ -149,18 +149,16 @@ func TestNtfy(t *testing.T) {
 
 func TestSound(t *testing.T) {
 	for _, tc := range []struct {
-		name, kind, seat, title, priority string
-		sound                             bool
+		name, seat, title, priority string
+		human, sound                bool
 	}{
-		{"attention sounds", "attention", "soldier-1", "p · t1/soldier-1", "high", true},
-		{"held sounds", "held", "soldier-1", "p · t1/soldier-1", "high", true},
-		{"exit is silent", "exit", "soldier-1", "p · t1/soldier-1", "low", false},
-		{"answered is silent", "answered", "soldier-1", "p · t1/soldier-1", "low", false},
-		{"decide is silent and names the task", "decide", "", "p · t1", "low", false},
+		{"a notice that needs the Human sounds", "soldier-1", "p · t1/soldier-1", "high", true, true},
+		{"any other is silent", "soldier-1", "p · t1/soldier-1", "low", false, false},
+		{"a seat-less one is silent and names the task", "", "p · t1", "low", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, true)
-			if out, err := about(t, hook.Notice, tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+			if out, err := about(t, hook.Notice, tc.human, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
 				t.Fatalf("%q %v", out, err)
 			}
 			want := []string{"desktop", tc.title, "notice exit_t1_soldier-1_1; run munsu inbox", strconv.FormatBool(tc.sound)}
@@ -181,7 +179,7 @@ func TestMute(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, true)
-			if out, err := about(t, hook.Notice, "attention", "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
+			if out, err := about(t, hook.Notice, true, "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
 				t.Fatalf("%q %v", out, err)
 			}
 			if (len(f.argv) == 1 && len(f.reqs) == 1) != tc.sent || !tc.sent && (len(f.argv) != 0 || len(f.reqs) != 0) {
