@@ -71,7 +71,7 @@ func TestAttach(t *testing.T) {
 		{"a seat with a pane", "fix.login/soldier-1", false, []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
 		{"a lead with no pane", "fix.login/lead", false, nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
 		{"a task with no lead recorded", "fix.login/lead", false, nil, func(t *testing.T, h store.Home, dir string) {
-			p := filepath.Join(dir, "task.yaml")
+			p := taskdir.Dir(dir).TaskYAML()
 			b, err := os.ReadFile(p)
 			if err != nil {
 				t.Fatal(err)
@@ -88,10 +88,10 @@ func TestAttach(t *testing.T) {
 				t.Fatal(err)
 			}
 			id.Program = "claude"
-			write(t, filepath.Join(dir, "seats", "soldier-2", "ident"), id)
+			write(t, taskdir.Dir(dir).Seat("soldier-2").Ident(), id)
 		}, "dead: " + taskdir.RunsOther},
 		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
+			write(t, taskdir.Dir(dir).Seat("soldier-2").Last(), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			holdStart(t, h, "fix.login")
@@ -104,13 +104,13 @@ func TestAttach(t *testing.T) {
 			t.Cleanup(lk.Unlock)
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
 		{"a dead seat whose state cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
+			write(t, taskdir.Dir(dir).Seat("soldier-2").SeatYAML(), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},
 		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", false, nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
 		{"a herdr seat with no ident whose label holds a pane", "fix.login/soldier-2", true, []string{"fix.login/soldier-2"}, nil, "seat fix.login/soldier-2" + dead},
 		{"a seat the task does not have", "fix.login/bogus", false, nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
 		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
+			if err := os.Remove(taskdir.Dir(dir).Seat("soldier-2").SeatYAML()); err != nil {
 				t.Fatal(err)
 			}
 		}, "fix.login/soldier-2 never finished spawning; resume it with munsu start fix.login"},
@@ -286,7 +286,7 @@ func TestPickers(t *testing.T) {
 			gone := r.h.Done("gone.100")
 			taskDir(t, gone, "gone", "solo", nil)
 			seatYAML(t, gone, "soldier-1", taskdir.Seat{}, false)
-			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
+			write(t, taskdir.Dir(gone).Seat("soldier-1").Transcript(), []byte("kept in the record\n"))
 			var attached string
 			r.a.host = func(string, store.Home) (pane.Host, error) {
 				return attachHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Alive}}, &attached}, nil
@@ -296,14 +296,14 @@ func TestPickers(t *testing.T) {
 				r.a.in = iotest.OneByteReader(strings.NewReader(c.in))
 			}
 			if c.other {
-				d := r.h.Tasks()
-				b, err := os.ReadFile(filepath.Join(d, "fix.login", "layout.yaml"))
+				other := taskdir.Dir(r.h.Tasks("fix.other"))
+				b, err := os.ReadFile(taskdir.Dir(r.h.Tasks("fix.login")).LayoutYAML())
 				if err != nil {
 					t.Fatal(err)
 				}
-				write(t, filepath.Join(d, "fix.other", "layout.yaml"), b)
-				write(t, filepath.Join(d, "fix.other", "task.yaml"), task.Task{ID: "fix.other", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main"})
-				write(t, filepath.Join(d, "fix.other", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
+				write(t, other.LayoutYAML(), b)
+				write(t, other.TaskYAML(), task.Task{ID: "fix.other", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main"})
+				write(t, other.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
 			}
 			if c.seat {
 				t.Setenv("MUNSU_TASK", "fix.login")
@@ -314,7 +314,7 @@ func TestPickers(t *testing.T) {
 			if attached != "" {
 				got += "attached " + attached
 			}
-			msgs, _ := filepath.Glob(r.h.Tasks("*", "seats", "lead", "outbox", "*"))
+			msgs, _ := filepath.Glob(filepath.Join(taskdir.Dir(r.h.Tasks("*")).Seat("lead").Outbox(), "*"))
 			for _, m := range msgs {
 				b, err := os.ReadFile(m)
 				if err != nil {

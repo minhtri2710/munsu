@@ -132,7 +132,8 @@ if ($SWEEP) {
   }
 }
 sub sweep {
-  # A run's ids: its run dir's name, or the id in a temp dir's runner record when that id maps back to it.
+  # A run's ids: its run dir's name, or the id in a temp dir's runner record when that id maps
+  # back to it.
   my %ids = map { (split m{/}, $_)[-1] => 1 } grep { -d && !-l } glob("$L/r/*");
   for my $t (grep { -d && !-l } glob("${UT}m.*")) { my $i = (readrec("$t/.runner"))[2] // ''; $ids{$i} = 1 if $i =~ $IDRE && tmp_of("$L/r/$i") eq $t }
   for my $i (grep { $_ =~ $IDRE } sort keys %ids) {

@@ -109,7 +109,8 @@ munsu inbox --wait`,
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
 			case timeout < 0:
-				// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever the task.
+				// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever
+				// the task.
 				c.Flags().Lookup("timeout").Changed = false
 				return fmt.Errorf("--timeout %s is negative; run %s", ui.Dur(timeout), a.startAgain(c, as[0]))
 			}
@@ -480,7 +481,8 @@ munsu inbox --wait --timeout 5m`,
 					return fmt.Errorf("--timeout only applies with --wait; %w", err)
 				}
 				if timeout < 0 {
-					timeout = inboxWait // a negative --timeout is refused, so the step carries the default
+					// A negative --timeout is refused, so the step carries the default.
+					timeout = inboxWait
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, ui.Dur(timeout))
 			}
@@ -812,7 +814,8 @@ func (a *app) attachCmd() *cobra.Command {
 						return err
 					}
 				} else {
-					// Alive, starting, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
+					// Alive, starting, dead and ended are ls's states: a dead seat keeps its step
+					// even when its pane stays.
 					if noIdent || h.Alive(at, ident) == proc.Dead {
 						return dead()
 					}

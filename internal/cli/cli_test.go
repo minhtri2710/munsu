@@ -48,7 +48,8 @@ type fakeHost struct {
 	alive  map[string]proc.State
 	asked  map[string]int // Alive calls per tag, when set
 	screen []string
-	// kept are the dead seats whose pane the host keeps open; a pane neither alive nor kept is gone.
+	// kept are the dead seats whose pane the host keeps open; a pane neither alive nor kept is
+	// gone.
 	kept map[string]bool
 }
 
@@ -198,27 +199,29 @@ func (r *rig) fixture(t *testing.T) {
 	}
 	write(t, r.h.Config(), config.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
-	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
+	td := taskdir.Dir(d)
+	s1, s2, rv := td.Seat("soldier-1"), td.Seat("soldier-2"), td.Seat("reviewer-1.r1")
+	write(t, td.TaskYAML(), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
 		Lead: pane.LeadAddr("%1"), Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
-	write(t, filepath.Join(d, "layout.yaml"), l)
+	write(t, td.LayoutYAML(), l)
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
-	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
-	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
-	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), taskdir.Seat{Role: "reviewer", Harness: "pi"})
-	if err := taskdir.Dir(d).Seat("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
+	write(t, s1.SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
+	write(t, s1.Ident(), proc.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+	write(t, s2.SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
+	write(t, rv.SeatYAML(), taskdir.Seat{Role: "reviewer", Harness: "pi"})
+	if err := rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("## Remember\n- keep\n\n# Review\n\nlooks \x1b[1mgood\x1b[0m\nsecond line\n"))
-	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("hi\n")))
-	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("again\n")))
-	write(t, filepath.Join(d, "seats", "soldier-2", "hold"), []byte{})
+	write(t, rv.Body("req1"), []byte("## Remember\n- keep\n\n# Review\n\nlooks \x1b[1mgood\x1b[0m\nsecond line\n"))
+	write(t, filepath.Join(td.Seat("lead").Inbox(), "m1"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("hi\n")))
+	write(t, s1.Transcript(), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
+	write(t, filepath.Join(s1.Held(), "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("again\n")))
+	write(t, s2.Hold(), []byte{})
 	write(t, filepath.Join(d, "seats", "soldier-1", "rw", "status"), []byte("text: \"tests \\e[31mred\\e[0m\\nsecond line\"\npercent: 40\n"))
 	write(t, filepath.Join(d, "seats", "soldier-2", "rw", "status"), []byte("text: waiting\npercent: 140\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "files", "h1.md"), []byte("done\n\n## Next\n- Merge the PR\n2. Fix \x1b[1mlint\x1b[0m\n\n## Remember\n- keep\n"))
-	if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r1", "transcript"), 0o700); err != nil {
+	write(t, s1.Body("h1"), []byte("done\n\n## Next\n- Merge the PR\n2. Fix \x1b[1mlint\x1b[0m\n\n## Remember\n- keep\n"))
+	if err := os.MkdirAll(rv.Transcript(), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(d, "seats", "soldier-1", "rw", "req"), 0o700); err != nil {
@@ -310,8 +313,7 @@ func TestInitPrompting(t *testing.T) {
 		args   []string
 		layout string
 	}{
-		// Accessible huh: project name, host, provider (1 = direct), layout (6 = solo after advisor, council, council-review, fleet, scout).
-		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n6\n")), nil, "solo"},
+		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n" + settingsIn(layout.Layouts.Builtins(), false, pane.Tmux, worktree.Direct, "solo"))), nil, "solo"},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review"},
 		{"--json never prompts", true, nil, []string{"--json"}, "solo"},
 	} {
@@ -437,7 +439,7 @@ func pinOut(t *testing.T, r *rig, want string) {
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
 	tasks, err := filepath.Glob(r.h.Tasks("*"))
-	seats, err2 := filepath.Glob(r.h.Tasks("*", "seats", "*"))
+	seats, err2 := filepath.Glob(filepath.Join(taskdir.Dir(r.h.Tasks("*")).Seats(), "*"))
 	if err != nil || err2 != nil {
 		t.Fatal(err, err2)
 	}
@@ -514,7 +516,8 @@ func TestRefusals(t *testing.T) {
 			pinOut(t, r, fmt.Sprintf("{\n  \"pid\": %d,\n  \"previous_pid\": %d,\n  \"service\": %q,\n  \"state\": \"ready\"\n}\n", self, os.Getppid(), label))
 		}},
 		{"start with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, notReady, noWatcher},
-		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready watcher.
+		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready
+		// watcher.
 		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
 		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
 			// fix.login's direct writer would hold the new task's primary.
@@ -551,7 +554,8 @@ func TestRefusals(t *testing.T) {
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},
-		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a ready watcher.
+		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a
+		// ready watcher.
 		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			r.a.host = func(string, store.Home) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
@@ -561,7 +565,7 @@ func TestRefusals(t *testing.T) {
 		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			// soldier-1 hands in from a repo of its own, never the test's cwd.
-			write(t, r.h.Tasks("fix.login", "seats", "soldier-1", "seat.yaml"),
+			write(t, taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").SeatYAML(),
 				taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Tree: worktree.Tree{Path: startable(t, r)}})
 		}},
 		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
@@ -695,10 +699,10 @@ func TestSeatRequests(t *testing.T) {
 func TestStopChildrenFlag(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	d := r.h.Tasks("kid")
+	d := taskdir.Dir(r.h.Tasks("kid"))
 	l, _ := layout.Load("solo", t.TempDir())
-	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
-	write(t, filepath.Join(d, "layout.yaml"), l)
+	write(t, d.TaskYAML(), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
+	write(t, d.LayoutYAML(), l)
 	live := "fix.login has live children kid; stop them too with munsu stop fix.login --children stop, or hand them to the lead of root task fix.login (general, pane lead:%1) with munsu stop fix.login --children reparent"
 	for args, want := range map[string]string{
 		"stop fix.login":                 live,
@@ -715,8 +719,9 @@ func TestStopChildrenFlag(t *testing.T) {
 		r.fixture(t)
 		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: plugins},
 			"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
-			write(t, r.h.Tasks(id, "task.yaml"), k)
-			write(t, r.h.Tasks(id, "layout.yaml"), l)
+			d := taskdir.Dir(r.h.Tasks(id))
+			write(t, d.TaskYAML(), k)
+			write(t, d.LayoutYAML(), l)
 		}
 		return r
 	}
@@ -746,7 +751,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
 			t.Errorf("%s: tasks %v after the stop", c.args, names)
 		}
-		if k, err := os.ReadFile(r.h.Tasks("kid2", "task.yaml")); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
+		if k, err := os.ReadFile(taskdir.Dir(r.h.Tasks("kid2")).TaskYAML()); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
 			t.Errorf("%s: kid2 %s, %v", c.args, k, err)
 		}
 	}
@@ -772,7 +777,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := m.run("plugin", "enable", "mover"); code != 0 {
 		t.Fatalf("enable mover: %s", m.err.String())
 	}
-	write(t, m.h.Tasks("kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
+	write(t, taskdir.Dir(m.h.Tasks("kid2")).TaskYAML(), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(m.out.String(), "lone already stopped") || !strings.Contains(m.out.String(), "kid2 stopped with its parent") {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
 	}
@@ -795,15 +800,15 @@ func TestStopChildrenFlag(t *testing.T) {
 		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
 	} {
 		r := lone(false)
-		write(t, r.h.Tasks("lone", "seats", c.seat, "seat.yaml"), taskdir.Seat{Role: c.role, Harness: "claude"})
+		write(t, taskdir.Dir(r.h.Tasks("lone")).Seat(c.seat).SeatYAML(), taskdir.Seat{Role: c.role, Harness: "claude"})
 		cache := r.h.Cache("lone", c.seat)
 		os.MkdirAll(filepath.Dir(cache), 0o700)
 		if err := os.Symlink(r.home, cache); err != nil {
 			t.Fatal(err)
 		}
 		code := r.run(strings.Fields(c.args)...)
-		k, _ := os.ReadFile(r.h.Tasks("kid2", "task.yaml"))
-		_, lerr := os.Stat(r.h.Tasks("lone", "task.yaml"))
+		k, _ := os.ReadFile(taskdir.Dir(r.h.Tasks("kid2")).TaskYAML())
+		_, lerr := os.Stat(taskdir.Dir(r.h.Tasks("lone")).TaskYAML())
 		if code != 1 || !strings.Contains(r.err.String(), "seat lone/"+c.seat+": ") || strings.Contains(r.err.String(), "stopped with its parent") ||
 			strings.Contains(r.err.String(), "handed to") || strings.Contains(r.err.String(), "deleted branch") || lerr != nil || !strings.Contains(string(k), "lone/soldier-1") {
 			t.Errorf("%s: exit %d, lone %v, kid2 %s, stderr %s", c.args, code, lerr, k, r.err.String())
@@ -827,12 +832,12 @@ func TestStopStopped(t *testing.T) {
 	}
 	l, _ := layout.Load("solo", t.TempDir())
 	for _, id := range []string{"old", "pend", "pendj"} {
-		d := r.h.Done(id + ".100")
-		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
-		write(t, filepath.Join(d, "layout.yaml"), l)
-		write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
+		d := taskdir.Dir(r.h.Done(id + ".100"))
+		write(t, d.TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
+		write(t, d.LayoutYAML(), l)
+		write(t, d.StopReason(), []byte("stop\n"))
 		if id != "old" {
-			write(t, filepath.Join(d, "pending-apply.yaml"), []byte("plugins: [tidy, gate]\nevent: u-"+id+"/stop/apply\n"))
+			write(t, d.PendingApply(), []byte("plugins: [tidy, gate]\nevent: u-"+id+"/stop/apply\n"))
 		}
 	}
 	for _, c := range []struct {
@@ -893,7 +898,7 @@ func TestStopUnread(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
-			d := r.h.Tasks("lone")
+			d := taskdir.Dir(r.h.Tasks("lone"))
 			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Dynamic: map[string]int{"soldier-2": 1}},
 				taskdir.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
 			if strings.HasPrefix(c.name, "release notice") {
@@ -909,20 +914,20 @@ func TestStopUnread(t *testing.T) {
 				os.MkdirAll(tree, 0o700)
 				k.Plugins, s.Provider, s.Tree = []string{"tree"}, "tree", worktree.Tree{Path: tree}
 			}
-			write(t, filepath.Join(d, "task.yaml"), k)
+			write(t, d.TaskYAML(), k)
 			name := "solo"
 			if strings.Contains(c.args, "--seat") {
 				name = "squad" // its soldier is not the hand-in seat, so --seat can retire it
 			}
 			l, _ := layout.Load(name, t.TempDir())
-			write(t, filepath.Join(d, "layout.yaml"), l)
-			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
+			write(t, d.LayoutYAML(), l)
+			write(t, d.Seat("soldier-2").SeatYAML(), s)
 			for _, n := range []string{m, "exit_lone_u3_soldier-2_1", q} {
 				if n != q || strings.Contains(c.name, "in the inbox") {
-					write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
+					write(t, filepath.Join(d.Seat("soldier-2").Inbox(), n), taskdir.Message("lead", "lone/soldier-2", false, []byte("hi\n")))
 				}
 				if c.acked {
-					write(t, filepath.Join(d, "seats", "soldier-2", "rw", "ack", n), []byte{})
+					write(t, filepath.Join(string(d), "seats", "soldier-2", "rw", "ack", n), []byte{})
 				}
 			}
 			if c.queued != "" {
@@ -937,9 +942,10 @@ func TestStopUnread(t *testing.T) {
 			}
 			if strings.HasPrefix(c.queued, "par/") {
 				k.Parent, k.Lead = "par/soldier-1", pane.Addr{}
-				write(t, filepath.Join(d, "task.yaml"), k)
-				write(t, r.h.Tasks("par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-				write(t, r.h.Tasks("par", "layout.yaml"), l)
+				write(t, d.TaskYAML(), k)
+				par := taskdir.Dir(r.h.Tasks("par"))
+				write(t, par.TaskYAML(), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+				write(t, par.LayoutYAML(), l)
 			}
 			code := r.run(strings.Fields(c.args)...)
 			out := strings.ReplaceAll(r.out.String(), r.h.Root, "HOME")
@@ -980,7 +986,7 @@ type spawnHost struct {
 
 func (h spawnHost) Spawn(a pane.Addr, _, _ string, _ []string) (int, error) {
 	id, seat, _ := strings.Cut(a.String(), "/")
-	return os.Getpid(), store.WriteYAML(h.h.Tasks(id, "seats", seat, "ident"), proc.Ident{PID: os.Getpid()})
+	return os.Getpid(), store.WriteYAML(taskdir.Dir(h.h.Tasks(id)).Seat(seat).Ident(), proc.Ident{PID: os.Getpid()})
 }
 func (spawnHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
 func (spawnHost) Adopt() (pane.Addr, error)                  { return pane.LeadAddr("%1"), nil }
@@ -1022,16 +1028,17 @@ func TestSpawnLead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, r.h.Tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
-	write(t, r.h.Tasks("t1", "layout.yaml"), l)
-	write(t, r.h.Tasks("t1", "brief.md"), []byte("do it\n"))
-	write(t, r.h.Tasks("t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+	d := taskdir.Dir(r.h.Tasks("t1"))
+	write(t, d.TaskYAML(), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+	write(t, d.LayoutYAML(), l)
+	write(t, d.Brief(), []byte("do it\n"))
+	write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 	r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 	r.watcher(t)
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	if b, _ := os.ReadFile(r.h.Tasks("t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" {
+	if b, _ := os.ReadFile(d.Seat("worker-2").Brief()); string(b) != "do it\n\ntake the parser\n" {
 		t.Fatalf("brief %q", b)
 	}
 }
@@ -1076,10 +1083,11 @@ func TestReviewSupersedes(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			write(t, r.h.Tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
-			write(t, r.h.Tasks("t1", "layout.yaml"), l)
-			write(t, r.h.Tasks("t1", "brief.md"), []byte("do it\n"))
-			write(t, r.h.Tasks("t1", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+			d := taskdir.Dir(r.h.Tasks("t1"))
+			write(t, d.TaskYAML(), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+			write(t, d.LayoutYAML(), l)
+			write(t, d.Brief(), []byte("do it\n"))
+			write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 			writeRounds(t, r.h.Tasks("t1"), round(1, sha, tc.round...))
 			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
 			if tc.fail {
@@ -1108,10 +1116,6 @@ func (r *rig) plugin(t *testing.T) {
 }
 
 func TestStartDefaultProject(t *testing.T) {
-	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		t.Skip("not in a git checkout")
-	}
 	for _, c := range []struct {
 		name    string
 		outside bool
@@ -1120,7 +1124,7 @@ func TestStartDefaultProject(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
-				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}}})
+				Projects: map[string]config.Project{"app": {Path: r.cwd(t, true)}}})
 			if c.outside {
 				r.a.cwd = t.TempDir()
 			}
@@ -1137,10 +1141,6 @@ func TestStartDefaultProject(t *testing.T) {
 }
 
 func TestResumeProjectWarning(t *testing.T) {
-	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
-	if err != nil {
-		t.Skip("not in a git checkout")
-	}
 	const warning = "task sc1 is in project other, so --project app changes nothing"
 	for _, c := range []struct {
 		name string
@@ -1151,14 +1151,14 @@ func TestResumeProjectWarning(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
-				Projects: map[string]config.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
+				Projects: map[string]config.Project{"app": {Path: r.cwd(t, true)}, "other": {Path: t.TempDir()}}})
 			l, err := layout.Load("scout", t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
 			d := r.h.Tasks("sc1")
-			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-			write(t, filepath.Join(d, "layout.yaml"), l)
+			write(t, taskdir.Dir(d).TaskYAML(), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+			write(t, taskdir.Dir(d).LayoutYAML(), l)
 			sha := strings.Repeat("a", 40)
 			writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 			if code := r.run(append([]string{"start", "sc1", "--dry-run", "--json"}, c.args...)...); code != 0 || strings.Contains(r.err.String(), warning) != c.warn {
@@ -1176,8 +1176,8 @@ func TestStartConcludedCouncil(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := r.h.Tasks("sc1")
-	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-	write(t, filepath.Join(d, "layout.yaml"), l)
+	write(t, taskdir.Dir(d).TaskYAML(), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+	write(t, taskdir.Dir(d).LayoutYAML(), l)
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 	if code := r.run("start", "sc1", "--dry-run", "--json"); code != 0 || !strings.Contains(r.out.String(), `"seats": []`) {
@@ -1295,16 +1295,16 @@ func TestClocks(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			d := r.h.Tasks("fix.login")
+			d := taskdir.Dir(r.h.Tasks("fix.login"))
 			if tc.attention != "" {
-				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
+				write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
 			}
 			if strings.Contains(tc.seat, ".r") {
-				write(t, filepath.Join(d, "seats", tc.seat, "ident"), proc.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
+				write(t, d.Seat(tc.seat).Ident(), proc.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
 				host := fakeHost{alive: map[string]proc.State{"fix.login/" + tc.seat: proc.Alive}}
 				r.a.host = func(string, store.Home) (pane.Host, error) { return host, nil }
 				if !tc.verdict {
-					os.Remove(filepath.Join(d, "seats", tc.seat, "verdict"))
+					os.Remove(d.Seat(tc.seat).Verdict())
 				}
 			}
 			if tc.access != "" {
@@ -1312,19 +1312,20 @@ func TestClocks(t *testing.T) {
 				role := l.Roles["soldier"]
 				role.Access = tc.access
 				l.Roles["soldier"] = role
-				write(t, filepath.Join(d, "layout.yaml"), l)
+				write(t, d.LayoutYAML(), l)
 			}
 			seat := cmp.Or(tc.seat, "soldier-1")
 			if tc.busy != "" {
-				write(t, filepath.Join(d, "seats", seat, "rw", "busy"), []byte(tc.busy))
+				write(t, filepath.Join(string(d), "seats", seat, "rw", "busy"), []byte(tc.busy))
 			}
 			if tc.round != nil {
-				writeRounds(t, d, tc.round)
+				writeRounds(t, string(d), tc.round)
 			}
 			ago := time.Now().Add(-2 * time.Minute)
-			write(t, filepath.Join(d, "seats", seat, "last.txt"), []byte("screen\n"))
-			os.Chtimes(filepath.Join(d, "seats", seat, "last.txt"), ago, ago)
-			os.Chtimes(filepath.Join(d, "round"), ago, ago)
+			write(t, d.Seat(seat).Last(), []byte("screen\n"))
+			if err := errors.Join(os.Chtimes(d.Seat(seat).Last(), ago, ago), os.Chtimes(d.Round(), ago, ago)); err != nil {
+				t.Fatal(err)
+			}
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
@@ -1438,13 +1439,15 @@ func TestInitPluginIdempotent(t *testing.T) {
 		t.Fatalf("init: %s", r.err.String())
 	}
 	cfg := r.h.Config()
-	before, _ := os.Stat(cfg)
-	time.Sleep(10 * time.Millisecond)
+	past := time.Now().Add(-time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(cfg, past, past); err != nil {
+		t.Fatal(err)
+	}
 	if code := r.run("init", "--plugin", "p1"); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) {
 		t.Errorf("re-run: exit %d %s%s", code, r.out.String(), r.err.String())
 	}
-	if after, _ := os.Stat(cfg); !after.ModTime().Equal(before.ModTime()) {
-		t.Error("re-run rewrote config.yaml")
+	if after, err := os.Stat(cfg); err != nil || !after.ModTime().Equal(past) {
+		t.Errorf("re-run rewrote config.yaml: %v", err)
 	}
 }
 
@@ -1456,17 +1459,18 @@ func TestDashboardPaths(t *testing.T) {
 	}
 	golden(t, "ls.json.golden", strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
 	r.out.Reset()
-	// The dashboard's send pipes its text, so no flag parsing touches it and the terminal is never read.
+	// The dashboard's send pipes its text, so no flag parsing touches it and the terminal is never
+	// read.
 	for _, text := range []string{"-", "-x hello"} {
 		if err := r.a.quiet(text, "send", "fix.login/soldier-1", "-"); err != nil || r.out.Len() != 0 {
 			t.Errorf("quiet send %q: %v, out %q", text, err, r.out.String())
 		}
 	}
-	sent, _ := filepath.Glob(r.h.Tasks("fix.login", "seats", "lead", "outbox", "*"))
+	sent, _ := filepath.Glob(filepath.Join(taskdir.Dir(r.h.Tasks("fix.login")).Seat("lead").Outbox(), "*"))
 	var bodies []string
 	for _, f := range sent {
 		b, _ := os.ReadFile(f)
-		_, body, _ := strings.Cut(string(b), "\n\n")
+		_, body, _ := taskdir.ParseHead(string(b))
 		bodies = append(bodies, body)
 	}
 	if slices.Sort(bodies); !slices.Equal(bodies, []string{"-", "-x hello"}) {

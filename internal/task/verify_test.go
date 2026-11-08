@@ -186,44 +186,49 @@ func TestVerify(t *testing.T) {
 		exits               string
 		answer              int
 		sim                 sim
+		timesOut            bool
 		want, why, errWords string
 	}{
-		{"all four pass", "", "", "", nil, "", 0, allSteps, duo(pass), "", ""},
-		{"trust_gate answered at the seat", "", "", "", []string{"Yes, I trust this folder"}, "", 3, allSteps, duo(pass), "", ""},
-		{"trust_gate unanswered", "", "", "", []string{"Yes, I trust this folder"}, "", 0, allSteps,
+		{"all four pass", "", "", "", nil, "", 0, allSteps, false, duo(pass), "", ""},
+		{"trust_gate answered at the seat", "", "", "", []string{"Yes, I trust this folder"}, "", 3, allSteps, false, duo(pass), "", ""},
+		{"trust_gate unanswered", "", "", "", []string{"Yes, I trust this folder"}, "", 0, allSteps, true,
 			duo("spawn !idle plant"), "attention code trust_gate, not within", "failed its live pass for git-worktree;"},
-		{"other attention code fails at once", "", "", "", []string{"Please log in"}, "", 0, allSteps,
+		{"other attention code fails at once", "", "", "", []string{"Please log in"}, "", 0, allSteps, false,
 			duo("spawn !idle plant"), "attention code login_required\n", "failed its live pass for git-worktree;"},
-		{"the seat exits", "", "", "", nil, "gone", 0, allSteps, duo("spawn !idle plant"), "the seat exited", "failed its live pass"},
-		{"the seat execs another program", "", "", "", nil, "execs", 0, allSteps, duo("spawn !idle plant"), "now runs munsu, not fakeagent; an adapter's command must stay the program in the pane", "failed its live pass"},
-		{"busy is a symlink", "", "", "", nil, "", 0, sim{busyLink: true, ack: true, touch: true, reply: true},
+		{"the seat exits", "", "", "", nil, "gone", 0, allSteps, false, duo("spawn !idle plant"), "the seat exited", "failed its live pass"},
+		{"the seat execs another program", "", "", "", nil, "execs", 0, allSteps, false, duo("spawn !idle plant"), "now runs munsu, not fakeagent; an adapter's command must stay the program in the pane", "failed its live pass"},
+		{"busy is a symlink", "", "", "", nil, "", 0, sim{busyLink: true, ack: true, touch: true, reply: true}, true,
 			duo("spawn !idle plant"), "not within", "failed its live pass"},
-		{"no hook state but a ready marker", "", "", "", []string{"READY"}, "", 0, sim{ack: true, touch: true, reply: true}, duo(pass), "", ""},
-		{"rings held past the wait", "", "", "", nil, "", 1 << 30, allSteps, duo("spawn idle !ring plant"), "typing", "failed its live pass"},
-		{"no ack", "", "", "", nil, "", 0, sim{busy: true, touch: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
-		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
-		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
-		{"--layout reruns with it", "other", "mixed", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, "reviewer-1.r1 git-worktree: spawn idle !ring plant", "not within",
+		{"no hook state but a ready marker", "", "", "", []string{"READY"}, "", 0, sim{ack: true, touch: true, reply: true}, false, duo(pass), "", ""},
+		{"rings held past the wait", "", "", "", nil, "", 1 << 30, allSteps, false, duo("spawn idle !ring plant"), "typing", "failed its live pass"},
+		{"no ack", "", "", "", nil, "", 0, sim{busy: true, touch: true, reply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
+		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
+		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
+		{"--layout reruns with it", "other", "mixed", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, "reviewer-1.r1 git-worktree: spawn idle !ring plant", "not within",
 			"then run munsu harness verify fake --layout mixed --project p"},
-		{"a planted file ran", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
+		{"a planted file ran", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true}, false,
 			duo("spawn idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
-		{"standing layout", "stand", "", "", nil, "", 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
-		{"writer tree fails", "", "", "missing-provider", nil, "", 0, allSteps,
+		{"standing layout", "stand", "", "", nil, "", 0, allSteps, false, "captain-1 git-worktree: " + pass, "", ""},
+		{"writer tree fails", "", "", "missing-provider", nil, "", 0, allSteps, false,
 			"soldier-1 missing-provider: !spawn | reviewer-1.r1 git-worktree: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider; fix the failed check above, then run munsu harness verify fake --project p"},
-		{"a role that does not list the harness is not tried", "mixed", "", "", nil, "", 0, allSteps, "reviewer-1.r1 git-worktree: " + pass, "", ""},
-		{"no role lists the harness", "other", "", "", nil, "", 0, allSteps, "", "",
+		{"a role that does not list the harness is not tried", "mixed", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"no role lists the harness", "other", "", "", nil, "", 0, allSteps, false, "", "",
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
-		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, "", 0, allSteps, "reviewer-1.r1 git-worktree: " + pass, "", ""},
-		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
-		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
-		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
+		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
+		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			gc, _ := os.ReadFile(f.e.getenv("GIT_CONFIG_GLOBAL"))
 			ignore := filepath.Join(t.TempDir(), "ignore")
-			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
-			os.WriteFile(f.e.getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
+			if err := os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.e.getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			ran := filepath.Join(t.TempDir(), "version-ran")
 			adapter := strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(adapter), 0o600)
@@ -246,9 +251,10 @@ func TestVerify(t *testing.T) {
 					return probe(pid)
 				}
 			}
-			// A row that waits a step out needs only the time the sim takes for the steps before it.
+			// A row that times a step out needs only the time the sim takes for the steps before
+			// it.
 			wait := 1500 * time.Millisecond
-			if strings.Contains(tc.why, "not within") {
+			if tc.timesOut {
 				wait = 500 * time.Millisecond
 			}
 			f.e.Sys.verifyWait, f.e.Sys.verifyTick = wait, 5*time.Millisecond
@@ -338,8 +344,12 @@ func TestVerify(t *testing.T) {
 // verifyHost sets f up for a verify of fake on layout duo, its reader on clone so the writer
 // and the reader are two passes, with no verified rows, and returns the host its seats run on.
 func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
-	os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600)
-	os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600)
+	if err := os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	os.Remove(f.e.Home.Verified())
 	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
 	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
@@ -410,7 +420,8 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		now  func(pid int) (proc.Ident, error)
-		// pids are the groups ended: the new run's two seats, plus the earlier run's seat when proven.
+		// pids are the groups ended: the new run's two seats, plus the earlier run's seat when
+		// proven.
 		pids int
 	}{
 		{"the seat's process runs", nil, 3},
@@ -444,15 +455,23 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 // the seats an interrupted one left, unless one cannot be checked, then clears stale contents
 // without following a link, but a verify dir that is a link is refused.
 func TestVerifyRefusals(t *testing.T) {
-	// unchecked gives seats/<name> soldier-1's ident under a tag the host cannot place, its seat dead.
+	// unchecked gives seats/<name> soldier-1's ident under a tag the host cannot place, its seat
+	// dead.
 	unchecked := func(name string) func(t *testing.T, f *fixture, _ string) {
 		return func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.host.state[f.host.spawned[0]] = proc.Dead
 			seats := f.e.Home.Verify("task", "seats")
-			id, _ := os.ReadFile(filepath.Join(seats, "soldier-1", "ident"))
-			os.MkdirAll(filepath.Join(seats, name), 0o700)
-			os.WriteFile(filepath.Join(seats, name, "ident"), id, 0o600)
+			id, err := os.ReadFile(filepath.Join(seats, "soldier-1", "ident"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Join(seats, name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(seats, name, "ident"), id, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, tc := range []struct {
@@ -470,7 +489,9 @@ func TestVerifyRefusals(t *testing.T) {
 			}
 		}, "another munsu harness verify holds " + "HOME/verify.lock; wait for it to end, then run munsu harness verify fake --project p", false},
 		{"verify.lock free", func(t *testing.T, f *fixture, _ string) {
-			os.WriteFile(f.e.Home.VerifyLock(), nil, 0o600)
+			if err := os.WriteFile(f.e.Home.VerifyLock(), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}, "", false},
 		{"verify.lock is a symlink", func(t *testing.T, f *fixture, outside string) {
 			os.Symlink(filepath.Join(outside, "lock"), f.e.Home.VerifyLock())
@@ -479,9 +500,15 @@ func TestVerifyRefusals(t *testing.T) {
 			os.Symlink(outside, f.e.Home.Verify())
 		}, "HOME/verify is a symlink; remove it, then run munsu harness verify fake --project p", false},
 		{"verify holds stale trees and a planted link", func(t *testing.T, f *fixture, outside string) {
-			os.MkdirAll(f.e.Home.Verify("repo", "stale"), 0o700)
-			os.MkdirAll(f.e.Home.Verify("trees"), 0o700)
-			os.Symlink(outside, f.e.Home.Verify("trees", "soldier-1"))
+			if err := os.MkdirAll(f.e.Home.Verify("repo", "stale"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(f.e.Home.Verify("trees"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, f.e.Home.Verify("trees", "soldier-1")); err != nil {
+				t.Fatal(err)
+			}
 		}, "", false},
 		{"verify holds a dir it cannot empty", func(t *testing.T, f *fixture, _ string) {
 			os.MkdirAll(f.e.Home.Verify("x", "y"), 0o700)
@@ -658,20 +685,21 @@ func TestNeeds(t *testing.T) {
 	noiso := strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)
 	for _, tc := range []struct {
 		name, layout string
+		noiso        bool
 		want         []Need
 	}{
-		{"roles list the harness", duo, []Need{need("git-worktree")}},
-		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
-		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), nil},
-		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), []Need{need("git-worktree", "--x"), need("git-worktree")}},
-		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}}}},
+		{"roles list the harness", duo, false, []Need{need("git-worktree")}},
+		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), false, []Need{need("git-worktree")}},
+		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), false, nil},
+		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), false, []Need{need("git-worktree", "--x"), need("git-worktree")}},
+		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), true, []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(tc.layout), 0o600)
 			h := "fake"
-			if strings.HasPrefix(tc.name, "a reader") {
+			if tc.noiso {
 				h = "noiso"
 				os.WriteFile(f.e.Home.Harnesses("noiso.yaml"), []byte(noiso), 0o600)
 			}

@@ -73,11 +73,19 @@ func TestDiagnose(t *testing.T) {
 	req := func(seat, result string) func(f *fixture) {
 		return func(f *fixture) {
 			p := filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat(seat).Req(), "00000000-0000-4000-8000-000000000000.yaml")
-			os.MkdirAll(filepath.Dir(p), 0o700)
-			os.WriteFile(p, []byte("kind: spawn\n"), 0o600)
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+			if err := os.WriteFile(p, []byte("kind: spawn\n"), 0o600); err != nil {
+				f.t.Fatal(err)
+			}
 			if result != "" {
-				os.MkdirAll(filepath.Dir(taskdir.Answered(p)), 0o700)
-				store.WriteYAML(taskdir.Answered(p), map[string]string{"request": "kind: spawn\n", "result": result})
+				if err := os.MkdirAll(filepath.Dir(taskdir.Answered(p)), 0o700); err != nil {
+					f.t.Fatal(err)
+				}
+				if err := store.WriteYAML(taskdir.Answered(p), map[string]string{"request": "kind: spawn\n", "result": result}); err != nil {
+					f.t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -89,22 +97,34 @@ func TestDiagnose(t *testing.T) {
 	round := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
 			p := taskdir.Dir(f.e.Home.Tasks("t1")).Round()
-			os.WriteFile(p, []byte("1 "+sha+" open\n"), 0o600)
-			os.Chtimes(p, time.Now().Add(-age), time.Now().Add(-age))
+			if err := os.WriteFile(p, []byte("1 "+sha+" open\n"), 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+			if err := os.Chtimes(p, time.Now().Add(-age), time.Now().Add(-age)); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 	}
 	retired := func(f *fixture) {
 		tk, _ := Load(f.e, "t1")
 		tk.Dynamic = map[string]int{"soldier-2": 1}
-		tk.save()
-		os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700)
-		store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), taskdir.Seat{Role: "soldier", Retired: true})
+		if err := tk.save(); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.MkdirAll(string(tk.SeatDir("soldier-2")), 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := store.WriteYAML(tk.SeatDir("soldier-2").SeatYAML(), taskdir.Seat{Role: "soldier", Retired: true}); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	parented := func(parent string) func(f *fixture) {
 		return func(f *fixture) {
 			tk, _ := Load(f.e, "t1")
 			tk.Parent = parent
-			tk.save()
+			if err := tk.save(); err != nil {
+				f.t.Fatal(err)
+			}
 		}
 	}
 	childExited := func(parent string, inbox func(f *fixture) string) func(f *fixture) {
@@ -112,11 +132,14 @@ func TestDiagnose(t *testing.T) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
 			tk.Parent = parent
-			tk.save()
+			if err := tk.save(); err != nil {
+				f.t.Fatal(err)
+			}
 			if inbox != nil {
 				dir := inbox(f)
-				os.MkdirAll(dir, 0o700)
-				os.WriteFile(filepath.Join(dir, tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
+				if err := errors.Join(os.MkdirAll(dir, 0o700), os.WriteFile(filepath.Join(dir, tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)); err != nil {
+					f.t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -124,7 +147,11 @@ func TestDiagnose(t *testing.T) {
 		return func(f *fixture) string { return filepath.Join(append([]string{f.e.Home.Root}, elem...)...) }
 	}
 	stray := func(name string) func(f *fixture) {
-		return func(f *fixture) { os.WriteFile(f.e.Home.Tasks(name), nil, 0o600) }
+		return func(f *fixture) {
+			if err := os.WriteFile(f.e.Home.Tasks(name), nil, 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+		}
 	}
 	strayOf := func(n string) string {
 		return "stray_entry: %h/tasks/" + n + " is not a task, which is a dir holding task.yaml, so munsu skips it -> move it out of %h/tasks"
@@ -142,8 +169,12 @@ func TestDiagnose(t *testing.T) {
 	held := func(pending bool) func(f *fixture) {
 		return func(f *fixture) {
 			tk, _ := Load(f.e, "t1")
-			os.MkdirAll(tk.SeatDir("soldier-1").Retry(), 0o700)
-			store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Retry(), "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+			if err := os.MkdirAll(tk.SeatDir("soldier-1").Retry(), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+			if err := store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Retry(), "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)}); err != nil {
+				f.t.Fatal(err)
+			}
 			if pending {
 				os.MkdirAll(tk.SeatDir("soldier-1").Handin(), 0o700)
 				store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Handin(), "r1"), taskdir.Handin{Sha: sha, Body: "x"})
@@ -170,8 +201,9 @@ func TestDiagnose(t *testing.T) {
 			for _, p := range []string{"soldier-1/rw/done", "reviewer-1.r1/rw/done", "reviewer-2.r1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3",
 				"soldier_1/rw/done", "soldier_1/rw/outbox/m4", "soldier_1/rw/req/r1"} {
 				p = string(taskdir.Dir(f.e.Home.Tasks("t1")).Seat(p))
-				os.MkdirAll(filepath.Dir(p), 0o700)
-				os.WriteFile(p, nil, 0o600)
+				if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, nil, 0o600)); err != nil {
+					f.t.Fatal(err)
+				}
 			}
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> " + install}},
 		{"no watcher, two live tasks", beat.WatcherStopped, false, func(f *fixture) {
@@ -250,7 +282,9 @@ func TestDiagnose(t *testing.T) {
 				f.host.state[tag] = proc.Dead
 			}
 			tk, _ := Load(f.e, "t1")
-			os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600)
+			if err := os.WriteFile(filepath.Join(taskdir.Dir(f.e.Home.Tasks("t1")).Seat("lead").Inbox(), tk.NoticeKey(NoticeExit, "soldier-1", 1).String()), nil, 0o600); err != nil {
+				f.t.Fatal(err)
+			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1, munsu restart t1/reviewer-2.r1"}},
 		{"two seats dead, one alive", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)

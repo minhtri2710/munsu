@@ -15,7 +15,8 @@ rec() { printf '%s\t%s\n' $$ "$(lst $$)"; }
 BM='exec "ssh", qw(-q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max), @ARGV or exit 127'
 bm() { perl -e "$BM" -- "$@"; }
 
-# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
+# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay
+# to 1 s.
 nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 
 # HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
@@ -23,9 +24,9 @@ HX=
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
 unlock() { HX=; rmdir "$MX"; }
 
-# load prints beos-max's 1, 5 and 15 minute load average.
 load() { bm sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2, $3}'; }
-# gate: over 20 at the 1-minute mark, the run waits up to 10 min for the load to drop, then starts anyway.
+# gate: over 20 at the 1-minute mark, the run waits up to 10 min for the load to drop, then
+# starts anyway.
 gate() {
 	n=0
 	while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; do
@@ -48,7 +49,6 @@ e2e() {
 	rex) printf '%s\n' "E2E_HOSTS=rex go test -count=1 -timeout 10m -run '$E2E_REX' -v ./e2e/" ;;
 	esac
 }
-# summaries prints, for each e2e log in dir $1, its result lines and its pass, fail and skip counts.
 summaries() {
 	for f in tmux herdr gate-tests rex; do
 		[ -f "$1/$f.log" ] || continue

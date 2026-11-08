@@ -87,7 +87,7 @@ func TestBrokenConfig(t *testing.T) {
 				r.forge(t)
 			}
 			d := r.h.Tasks("fix.login")
-			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), taskdir.Seat{Role: "reviewer", Harness: "pi"})
+			write(t, taskdir.Dir(d).Seat("reviewer-1.r2").SeatYAML(), taskdir.Seat{Role: "reviewer", Harness: "pi"})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -97,7 +97,7 @@ func TestBrokenConfig(t *testing.T) {
 					t.Fatal(err)
 				}
 				l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: layout.AccessWrite, ReportsTo: "soldier", Prompt: "soldier.md"}
-				write(t, filepath.Join(d, "layout.yaml"), l)
+				write(t, taskdir.Dir(d).LayoutYAML(), l)
 			}
 			if c.broken {
 				write(t, r.h.Config(), []byte(cmp.Or(c.config, brokenConfig)))

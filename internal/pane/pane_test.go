@@ -537,8 +537,8 @@ func TestCommands(t *testing.T) {
 		op   func(Host) error
 		want [][]string // nil: the op's own result is the row's check
 	}{
-		// A key a writable client on the seat's pane pressed under 3s ago holds the ring; one 3s old
-		// or stamped ahead of the clock, a read-only client's, and one on another pane ring.
+		// A key a writable client on the seat's pane pressed under 3s ago holds the ring; one 3s
+		// old or stamped ahead of the clock, a read-only client's, and one on another pane ring.
 		{"tmux", func(h Host) error {
 			tx := h.(*tmux)
 			run, now := tx.run, start.Unix()
@@ -560,8 +560,8 @@ func TestCommands(t *testing.T) {
 			return nil
 		}, [][]string{resolveT, tm(clients...), tm(ring(": munsu message waiting, run munsu inbox")...), tm(ring("\n")...),
 			resolveT, tm(clients...)}},
-		// A pane dead at the listing gets no tmux call; one that tmux finds dead in the ring's own call
-		// gets no paste and no Enter.
+		// A pane dead at the listing gets no tmux call; one that tmux finds dead in the ring's own
+		// call gets no paste and no Enter.
 		{"tmux", func(h Host) error {
 			tx := h.(*tmux)
 			run, listed := tx.run, false
@@ -704,8 +704,9 @@ func TestCommands(t *testing.T) {
 		}, slices.Concat(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9", hungLead), leadReadH("w9:p2"), leadReadH("w9:p3"),
 			leadReadH("w9:p10"), leadReadH("w9:p7"), leadReadH("w9:p8"), leadReadH("w9:p5"),
 			[][]string{{"herdr", "agent", "prompt", "w9:p2", Doorbell}, {"herdr", "agent", "prompt", "w9:p3", Doorbell}})},
-		// A viewer scrolls during the read, so only the second offset moves; then one scrolled before
-		// it returns to the bottom, so only the first does; then herdr answers with no offset.
+		// A viewer scrolls during the read, so only the second offset moves; then one scrolled
+		// before it returns to the bottom, so only the first does; then herdr answers with no
+		// offset.
 		{"herdr", func(h Host) error {
 			one := `{"result":{"pane":{"scroll":{"offset_from_bottom":1}}}}`
 			hd, gets := h.(*herdr), []string{"", one, one, "", `{"result":{"pane":{}}}`}
@@ -1233,8 +1234,7 @@ func TestAttachNeedsTerminal(t *testing.T) {
 // marker anywhere on the screen. Each built-in's composer and markers prove empty only the idle
 // screens of testdata/lead: captures of each harness's lead on tmux, with no SGR, as herdr reads
 // a screen drawn in the default style, and claude's on herdr, as herdr's visible read gave them.
-// Its markers read needs_input only on its dialogs there, and its quiet_ignore leaves out of the
-// silent hash only the lines that tick while a turn runs.
+// Its markers read needs_input only on its dialogs there.
 func TestLeadScreens(t *testing.T) {
 	load := func(name string) *harness.Adapter {
 		a, err := harness.Load(name, t.TempDir())

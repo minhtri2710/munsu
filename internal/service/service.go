@@ -78,7 +78,8 @@ type manager interface {
 	path(label string) string
 	render(u unit) []byte
 	// parse reads back a file render wrote: the argv and env, and where the file holds them the
-	// label and root. It is lenient; differ accepts its answer only when render writes the file back.
+	// label and root. It is lenient; differ accepts its answer only when render writes the file
+	// back.
 	parse(data []byte) (unit, error)
 	load(label, path string) error
 	unload(label string) error

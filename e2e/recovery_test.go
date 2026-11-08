@@ -126,8 +126,8 @@ roles:
 			t.Fatalf("exit notice without the harness's last line:\n%s\n%s", inbox, r.evidence())
 		}
 		r.waitFor("the exited pane closed", 30*time.Second, func() bool { return r.paneOf("die1/soldier-1") == "" })
-		if y := read(r.seatDir("die1", "soldier-1").SeatYAML()); !strings.Contains(y, "\ngen: 1\n") {
-			t.Fatalf("the seat was restarted:\n%s", y)
+		if s, err := r.seatDir("die1", "soldier-1").Seat(); err != nil || s.Gen != 1 {
+			t.Fatalf("the seat was restarted: %+v %v", s, err)
 		}
 	})
 }

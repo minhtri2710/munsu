@@ -154,7 +154,7 @@ func reviewer(t *testing.T, r *rig) {
 	if err := os.MkdirAll(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "verdict")); err != nil {
+	if err := os.Remove(taskdir.Dir(r.h.Tasks("fix.login")).Seat("reviewer-1.r1").Verdict()); err != nil {
 		t.Fatal(err)
 	}
 }

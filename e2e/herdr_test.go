@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +12,6 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
-	"go.yaml.in/yaml/v3"
 )
 
 // TestHerdrLive is the herdr live check, on a private herdr server: a pane's label
@@ -285,13 +283,11 @@ func TestSeatHerdrIsolated(t *testing.T) {
 	if len(before.Workspaces) == 0 || !slices.Equal(before.Workspaces, after.Workspaces) {
 		t.Fatalf("the private server's workspaces were %+v and are now %+v", before.Workspaces, after.Workspaces)
 	}
-	var seat struct {
-		Tmp string `yaml:"tmp"`
+	seat, err := r.seatDir("sock1", "soldier-1").Seat()
+	if err != nil || seat.Tmp == "" {
+		t.Fatalf("seat.yaml %+v: %v", seat, err)
 	}
-	if err := yaml.Unmarshal([]byte(read(r.seatDir("sock1", "soldier-1").SeatYAML())), &seat); err != nil || seat.Tmp == "" {
-		t.Fatalf("seat.yaml tmp %q: %v", seat.Tmp, err)
-	}
-	sock := filepath.Join(seat.Tmp, "herdr.sock")
+	sock := pane.Fence(seat.Tmp)["HERDR_SOCKET_PATH"]
 	out := read(r.fake("sock1", "soldier-1", "herdr.out"))
 	var res struct {
 		Result json.RawMessage

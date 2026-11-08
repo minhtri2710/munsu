@@ -21,7 +21,9 @@ func (f *fixture) pass(adapter string, keys ...[2]string) {
 			v = append(v, "- {harness: fake, version: \"1.0\", provider: "+p+", args: "+argsKey(adapter, k[0], k[1])+"}\n"...)
 		}
 	}
-	os.WriteFile(f.e.Home.Verified(), v, 0o600)
+	if err := os.WriteFile(f.e.Home.Verified(), v, 0o600); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
@@ -69,7 +71,8 @@ func TestCheckConfigRoles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, config, err, warn string
-		passed                  [2]string // the model and effort fake has a live pass for, beside none
+		// passed: the model and effort fake has a live pass for, beside none
+		passed [2]string
 	}{
 		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, "", [2]string{}},
 		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", "", [2]string{}},
@@ -198,7 +201,9 @@ func TestCheckLeadHarness(t *testing.T) {
 			f := newFixture(t)
 			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
-			os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600)
+			if err := os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := config.Update(f.e.Home, func(c *config.Config) error {
 				p := c.Projects["p"]
 				p.Layout = "open"
@@ -229,7 +234,9 @@ func TestCheckLayoutHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			path := f.e.Home.Layouts("board.yaml")
-			os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600)
+			if err := os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			errs, _ := CheckFiles(f.e)
 			var want []string
 			if tc.err != "" {

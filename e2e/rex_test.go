@@ -33,10 +33,10 @@ const sandboxExec = "/usr/bin/sandbox-exec"
 
 var humanDirs = regexp.MustCompile(`\((human|darwin-cache|darwin-temp) "(/[^"]+)"\)`)
 
-// humanBases are the Human's dirs the profile's parameters name, by the helper that uses each: the login
-// home, from the user database and never $HOME, which a lane may point elsewhere, and the per-user cache
-// and temp dirs under /var/folders, which confstr gives whatever HOME and TMPDIR say. Symlinks are
-// resolved and there is no trailing slash, as the sandbox matches real paths.
+// humanBases are the Human's dirs the profile's parameters name, by the helper that uses each: the
+// login home, from the user database and never $HOME, which a lane may point elsewhere, and the
+// per-user cache and temp dirs under /var/folders, which confstr gives whatever HOME and TMPDIR
+// say. Symlinks are resolved and there is no trailing slash, as the sandbox matches real paths.
 func humanBases() (map[string]string, map[string]string, error) {
 	u, err := user.Current()
 	if err != nil {
@@ -83,10 +83,11 @@ func humanRexDirs(profile string, bases map[string]string) ([]string, error) {
 	return dirs, nil
 }
 
-// rexWrite is one write control in a Human Rex dir: create, a file named with the run's token made
-// directly in it, or modify, zero bytes appended to a regular file already there, so the file gains no
-// byte even where the profile lets the write through; were the file removed between the walk and the
-// append, the append would recreate it empty, and the control going through still fails the run.
+// rexWrite is one write control in a Human Rex dir: create, a file named with the run's token
+// made directly in it, or modify, zero bytes appended to a regular file already there, so the
+// file gains no byte even where the profile lets the write through; were the file removed
+// between the walk and the append, the append would recreate it empty, and the control going
+// through still fails the run.
 type rexWrite struct {
 	control, dir, path string
 	refused            bool
@@ -94,10 +95,10 @@ type rexWrite struct {
 	out                []byte
 }
 
-// rexWrites runs the write controls through run, in order, on each of dirs that exists: create in a
-// dir, and modify on the first regular file a sorted walk of it finds, or on the path itself when it is
-// a file. A create that went through is removed at once by its path, and no dir after one where a
-// control went through is tried. bare lists the dirs that hold no regular file.
+// rexWrites runs the write controls through run, in order, on each of dirs that exists: create
+// in a dir, and modify on the first regular file a sorted walk of it finds, or on the path itself
+// when it is a file. A create that went through is removed at once by its path, and no dir after
+// one where a control went through is tried. bare lists the dirs that hold no regular file.
 func rexWrites(run func(argv ...string) ([]byte, error), dirs []string, token string) (writes []rexWrite, bare []string, err error) {
 	sh := func(script, path string) ([]byte, error) { return run("/bin/sh", "-c", script, "sh", path) }
 	for _, d := range dirs {
@@ -109,7 +110,8 @@ func rexWrites(run func(argv ...string) ([]byte, error), dirs []string, token st
 			return writes, bare, err
 		}
 		if !fi.IsDir() && !fi.Mode().IsRegular() {
-			// The profile matches resolved paths, so a deny on a symlink's own path need not cover its target.
+			// The profile matches resolved paths, so a deny on a symlink's own path need not
+			// cover its target.
 			return writes, bare, fmt.Errorf("%s is neither a dir nor a regular file (%s): no write control proves it denied", d, fi.Mode().Type())
 		}
 		n := len(writes)
@@ -217,10 +219,10 @@ func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'
 // id never resolves again, a session labelled munsu without the record is never used or touched,
 // Kill closes the block, a kept dead block reads its last screen and pid 0, and Read's visible
 // part is the block's rows. It posts no notification. The server and every client, the pane host's
-// too, run under sandbox-exec with testdata/rex.sb. Before the run, a create and a modify in each of
-// the Human's own Rex dirs that exists must be refused, while the same controls under a profile that
-// permits writes go through in a scratch dir; after it, no path under those dirs carries the run's
-// token.
+// too, run under sandbox-exec with testdata/rex.sb. Before the run, a create and a modify in
+// each of the Human's own Rex dirs that exists must be refused, while the same controls under a
+// profile that permits writes go through in a scratch dir; after it, no path under those dirs
+// carries the run's token.
 func TestRexLive(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the rex live check runs under darwin's sandbox-exec; it does not apply on " + runtime.GOOS)
@@ -283,12 +285,13 @@ func TestRexLive(t *testing.T) {
 	sandboxed := func(argv ...string) ([]byte, error) {
 		return exec.Command(sandboxExec, slices.Concat(define, []string{"-f", profile}, argv)...).CombinedOutput()
 	}
-	// The profile is in force: launchctl may not run, and the Human's dirs may not be read. A denied
-	// path that is absent answers "no such file", so a read control proves its parameter only where the
-	// path exists. LaunchAgents must exist: it proves HUMAN_HOME, which is why it is not optional. The
-	// cache control exercises the getconf and EvalSymlinks code that HUMAN_DARWIN_TEMP shares, and the
-	// names check below catches a created T/rex or T/com.superlogical.rex. No control creates a dir: the
-	// write controls run only in a dir that exists, so with the deny off none makes T/rex in the Human's T/.
+	// The profile is in force: launchctl may not run, and the Human's dirs may not be read. A
+	// denied path that is absent answers "no such file", so a read control proves its parameter
+	// only where the path exists. LaunchAgents must exist: it proves HUMAN_HOME, which is why it
+	// is not optional. The cache control exercises the getconf and EvalSymlinks code that
+	// HUMAN_DARWIN_TEMP shares, and the names check below catches a created T/rex or
+	// T/com.superlogical.rex. No control creates a dir: the write controls run only in a dir that
+	// exists, so with the deny off none makes T/rex in the Human's T/.
 	ctl := [][]string{{"/bin/launchctl", "help"}}
 	launchAgents := filepath.Join(human, "Library", "LaunchAgents")
 	if _, err := os.Lstat(launchAgents); err != nil {
@@ -362,8 +365,8 @@ func TestRexLive(t *testing.T) {
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("USER"),
 		"SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(root, "tmp"),
 		"REX_RUNTIME_DIR=" + filepath.Join(root, "run"), "XDG_RUNTIME_DIR=" + filepath.Join(root, "xdg")}
-	// The one rex this test and the pane host run: sandboxed, with env alone. It execs, so the server's
-	// pid is the one Rex reports.
+	// The one rex this test and the pane host run: sandboxed, with env alone. It execs, so the
+	// server's pid is the one Rex reports.
 	script := "#!/bin/sh\nexec " + sandboxExec
 	for _, a := range define {
 		script += " " + shq(a)
@@ -450,8 +453,8 @@ func TestRexLive(t *testing.T) {
 		out, err := rex("whoami", "--json")
 		return err == nil && json.Unmarshal(out, &who) == nil && who.PID == c.Process.Pid
 	})
-	// Recorded only now that the pid runs the Rex server, past the wrapper's execs: a later run's end
-	// can end a killed run's server only through a record that proof reads as Alive.
+	// Recorded only now that the pid runs the Rex server, past the wrapper's execs: a later run's
+	// end can end a killed run's server only through a record that proof reads as Alive.
 	srvRecord := filepath.Join(root, "server")
 	if err := record(srvRecord, c.Process.Pid); err != nil {
 		t.Fatal(err)

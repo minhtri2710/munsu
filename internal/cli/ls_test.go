@@ -42,8 +42,8 @@ func taskDir(t *testing.T, dir, id, lay string, rounds []taskdir.Round) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{}})
-	write(t, filepath.Join(dir, "layout.yaml"), l)
+	write(t, taskdir.Dir(dir).TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{}})
+	write(t, taskdir.Dir(dir).LayoutYAML(), l)
 	if rounds != nil {
 		writeRounds(t, dir, rounds)
 	}
@@ -68,7 +68,8 @@ func TestLsDone(t *testing.T) {
 		unknown string // the seat given an ident the fake host does not know
 		child   bool   // a live task t2 is a child of t1's soldier-1
 		done    bool
-		raw     map[string]string // paths under seats/ by hand, to their text; a path ending in / is a dir
+		// raw: paths under seats/ by hand, to their text; a path ending in / is a dir
+		raw map[string]string
 	}{
 		{"a dead seat and a passed round", passed, map[string]taskdir.Seat{"soldier-1": {}}, "", false, true, nil},
 		{"a retired seat and a failed round", round(1, sha, taskdir.RoundFail), map[string]taskdir.Seat{"soldier-1": {Retired: true}}, "", false, true, nil},
@@ -91,7 +92,7 @@ func TestLsDone(t *testing.T) {
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			dir := r.h.Tasks("t1")
 			taskDir(t, dir, "t1", "solo", tc.rounds)
-			if err := os.MkdirAll(filepath.Join(dir, "seats", "lead"), 0o700); err != nil {
+			if err := os.MkdirAll(string(taskdir.Dir(dir).Seat("lead")), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			for name, s := range tc.seats {
@@ -99,14 +100,15 @@ func TestLsDone(t *testing.T) {
 			}
 			for p, text := range tc.raw {
 				if !strings.HasSuffix(p, "/") {
-					write(t, filepath.Join(dir, "seats", p), []byte(text))
-				} else if err := os.MkdirAll(filepath.Join(dir, "seats", p), 0o700); err != nil {
+					write(t, filepath.Join(taskdir.Dir(dir).Seats(), p), []byte(text))
+				} else if err := os.MkdirAll(filepath.Join(taskdir.Dir(dir).Seats(), p), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.child {
-				write(t, r.h.Tasks("t2", "task.yaml"), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/soldier-1", Plugins: []string{}})
-				write(t, r.h.Tasks("t2", "layout.yaml"), mustLayout(t, "solo"))
+				t2 := taskdir.Dir(r.h.Tasks("t2"))
+				write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/soldier-1", Plugins: []string{}})
+				write(t, t2.LayoutYAML(), mustLayout(t, "solo"))
 			}
 			ls := func(state string) {
 				r.a.tty = false
@@ -133,7 +135,7 @@ func TestLsDone(t *testing.T) {
 					if i < 0 || got.Seats[i].State != "unreadable" || len(got.Seats[i].Next) != 0 || !strings.Contains(r.out.String(), `"state": "unreadable"`) {
 						t.Fatalf("%s: seat %s not an unreadable row: %s", state, name, r.out.String())
 					}
-					for _, tok := range []string{"seat.yaml of t1/" + name + ": ", "; fix or remove " + filepath.Join(dir, "seats", name, "seat.yaml")} {
+					for _, tok := range []string{"seat.yaml of t1/" + name + ": ", "; fix or remove " + taskdir.Dir(dir).Seat(name).SeatYAML()} {
 						if why := got.Seats[i].Unreadable; !strings.Contains(strings.ReplaceAll(why, r.h.Done("t1.100"), dir), tok) {
 							t.Errorf("%s: unreadable %q lacks %q", state, why, tok)
 						}
@@ -171,7 +173,8 @@ func TestLsDeadStep(t *testing.T) {
 		state            snapshot.SeatState
 		step, end        string
 		revives          bool
-		last, note       string // last: the seat's saved capture; note: ls <id>/<seat>'s capture note
+		// last: the seat's saved capture; note: ls <id>/<seat>'s capture note
+		last, note string
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
@@ -194,13 +197,13 @@ func TestLsDeadStep(t *testing.T) {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
 			if tc.last != "" {
-				write(t, filepath.Join(r.h.Tasks("t1"), "seats", tc.seat, "last.txt"), []byte(tc.last))
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), []byte(tc.last))
 			}
 			switch tc.holder {
 			case "start":
 				holdStart(t, r.h, "t1")
 			case "probe":
-				f, err := os.OpenFile(r.h.Tasks("t1", "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				f, err := os.OpenFile(taskdir.Dir(r.h.Tasks("t1")).StartLock(), os.O_CREATE|os.O_RDWR, 0o600)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -209,7 +212,7 @@ func TestLsDeadStep(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "killed":
-				write(t, r.h.Tasks("t1", "start.lock"), []byte{})
+				write(t, taskdir.Dir(r.h.Tasks("t1")).StartLock(), []byte{})
 				fallthrough
 			case "other":
 				lk, err := store.LockTasks(r.h, []string{"t1"})
@@ -245,7 +248,7 @@ func holdStart(t *testing.T, h store.Home, id string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(lk.Unlock)
-	f, err := os.OpenFile(h.Tasks(id, "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	f, err := os.OpenFile(taskdir.Dir(h.Tasks(id)).StartLock(), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +273,9 @@ func TestLsSeatNotes(t *testing.T) {
 		why, note string // soldier-1's exit reason and ls t1/soldier-1's screen note
 		kept      bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank     bool   // and that pane shows nothing
-		wait      string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after; "queued" is a hand-in the watcher has not taken
+		// wait: soldier-1's failed done hook's wait, "held" for a pending hand-in, "answered"
+		// after; "queued" is a hand-in the watcher has not taken
+		wait string
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]taskdir.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
@@ -323,10 +328,10 @@ func TestLsSeatNotes(t *testing.T) {
 			if tc.wait == "queued" {
 				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
-				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "retry", "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Retry(), "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
 			}
 			if tc.wait == "held" {
-				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "handin", "r1"), taskdir.Handin{Sha: sha, Body: "x"})
+				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Handin(), "r1"), taskdir.Handin{Sha: sha, Body: "x"})
 			}
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
@@ -421,11 +426,12 @@ func TestLsNotice(t *testing.T) {
 			r.watcher(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.h.Tasks("t1"), "t1", tc.lay, passed)
-			inbox, ack := r.h.Tasks("t1", "seats", "lead", "inbox"), r.h.Tasks("t1", "seats", "lead", "ack")
+			lead := taskdir.Dir(r.h.Tasks("t1")).Seat("lead")
+			inbox, ack := lead.Inbox(), lead.Ack()
 			if tc.parent != "" {
-				write(t, r.h.Tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u-t1", Project: "app", Host: "tmux", BaseBranch: "main", Parent: tc.parent, Plugins: []string{}})
+				write(t, taskdir.Dir(r.h.Tasks("t1")).TaskYAML(), task.Task{ID: "t1", UUID: "u-t1", Project: "app", Host: "tmux", BaseBranch: "main", Parent: tc.parent, Plugins: []string{}})
 				taskDir(t, r.h.Tasks("boss"), "boss", "solo", nil)
-				inbox, ack = r.h.Tasks("boss", "seats", "captain-1", "inbox"), r.h.Tasks("boss", "seats", "captain-1", "rw", "ack")
+				inbox, ack = taskdir.Dir(r.h.Tasks("boss")).Seat("captain-1").Inbox(), r.h.Tasks("boss", "seats", "captain-1", "rw", "ack")
 			}
 			if tc.posted {
 				write(t, filepath.Join(inbox, "council_t1_u-t1_1"), []byte("notice\n"))
@@ -544,32 +550,33 @@ func TestLsStopped(t *testing.T) {
 			}
 			for _, rc := range tc.records {
 				dir := r.h.Done(rc.name)
+				td, s1 := taskdir.Dir(dir), taskdir.Dir(dir).Seat("soldier-1")
 				id, _, _ := taskdir.ParseRecord(rc.name)
 				taskDir(t, dir, id, rc.lay, rc.rounds)
 				if rc.dynamic != nil {
 					var k task.Task
-					store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &k)
+					store.ReadYAML(td.TaskYAML(), 1<<20, &k)
 					k.Dynamic = rc.dynamic
-					write(t, filepath.Join(dir, "task.yaml"), k)
+					write(t, td.TaskYAML(), k)
 				}
 				if rc.reason != "" {
-					write(t, filepath.Join(dir, "stop-reason"), []byte(rc.reason+"\n"))
+					write(t, td.StopReason(), []byte(rc.reason+"\n"))
 				}
 				for name, s := range rc.seats {
 					seatYAML(t, dir, name, s, false)
 				}
 				if rc.seats != nil {
 					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "status"), []byte("text: tests red\npercent: 40\n"))
-					write(t, filepath.Join(dir, "seats", "soldier-1", "last.txt"), []byte("saved \x1b[1mscreen\x1b[0m\n"))
-					write(t, filepath.Join(dir, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jtyped\r\n"))
-					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), taskdir.Message("gone/soldier-1", "gone/lead", false, []byte("hi\n")))
+					write(t, s1.Last(), []byte("saved \x1b[1mscreen\x1b[0m\n"))
+					write(t, s1.Transcript(), []byte("\x1b[2Jtyped\r\n"))
+					write(t, filepath.Join(td.Seat("lead").Inbox(), "m1"), taskdir.Message("gone/soldier-1", "gone/lead", false, []byte("hi\n")))
 				}
 				if rc.leadRead {
-					write(t, filepath.Join(dir, "seats", "lead", "ack", "m1"), []byte{})
+					write(t, filepath.Join(td.Seat("lead").Ack(), "m1"), []byte{})
 				}
 				const uuid = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 				if rc.mail != "" {
-					write(t, filepath.Join(dir, "seats", "soldier-1", "inbox", uuid), taskdir.Message("lead", "gone/soldier-1", false, []byte("x\n")))
+					write(t, filepath.Join(s1.Inbox(), uuid), taskdir.Message("lead", "gone/soldier-1", false, []byte("x\n")))
 				}
 				if rc.mail == "read" {
 					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "ack", uuid), []byte{})
@@ -578,10 +585,10 @@ func TestLsStopped(t *testing.T) {
 					keepExit(t, dir, "soldier-2", rc.exit)
 				}
 				if rc.pending != nil {
-					write(t, filepath.Join(dir, "pending-apply.yaml"), map[string]any{"plugins": rc.pending, "discard": false, "event": "u/stop/apply"})
+					write(t, td.PendingApply(), map[string]any{"plugins": rc.pending, "discard": false, "event": "u/stop/apply"})
 				}
 				if rc.running {
-					lf, _ := os.Open(filepath.Join(dir, "pending-apply.yaml"))
+					lf, _ := os.Open(td.PendingApply())
 					syscall.Flock(int(lf.Fd()), syscall.LOCK_EX)
 					t.Cleanup(func() { store.Unflock(lf) })
 				}
@@ -625,10 +632,10 @@ func TestLsStopped(t *testing.T) {
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Capture, s.Transcript, s.TranscriptNote, want, older)
 			}
-			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's inbox, in
-			// the JSON too, as a lead with no pane is never rung with it.
+			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's
+			// inbox, in the JSON too, as a lead with no pane is never rung with it.
 			step := fmt.Sprintf("%s has 1 message unacked: its lead mail is in ~/.munsu/tasks/.done/%s.%d/seats/lead/inbox/", id, id, tc.at.Unix())
-			next := fmt.Sprintf(`"unacked_next": "its lead mail is in %s/"`, filepath.Join(want.Path, "seats", "lead", "inbox"))
+			next := fmt.Sprintf(`"unacked_next": "its lead mail is in %s/"`, taskdir.Dir(want.Path).Seat("lead").Inbox())
 			if steps := snapshot.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) ||
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
@@ -662,7 +669,7 @@ func TestLsStoppedReasons(t *testing.T) {
 	r.fixture(t)
 	dir := r.h.Done("gone.100")
 	taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
-	write(t, filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md"), []byte("# Report\n\nanswered\n"))
+	write(t, taskdir.Dir(dir).Seat("scout-1.r1").Body("req1"), []byte("# Report\n\nanswered\n"))
 	if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -673,7 +680,7 @@ func TestLsStoppedReasons(t *testing.T) {
 	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
 		t.Fatalf("%v: %s", err, r.out.String())
 	}
-	want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md")}}
+	want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")}}
 	if got := s.Tasks[0].Rounds[0].Reasons; !slices.Equal(got, want) {
 		t.Errorf("reasons %+v, want %+v", got, want)
 	}
@@ -695,7 +702,7 @@ func TestLsStoppedGolden(t *testing.T) {
 			for _, n := range []string{"scout.q.100", "scout.q.200"} {
 				taskDir(t, r.h.Done(n), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 			}
-			write(t, r.h.Done("scout.q.200", "stop-reason"), []byte("council\n"))
+			write(t, taskdir.Dir(r.h.Done("scout.q.200")).StopReason(), []byte("council\n"))
 			seatYAML(t, r.h.Done("scout.q.200"), "scout-1.r1", taskdir.Seat{Role: "scout"}, false)
 			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -800,7 +807,7 @@ func TestLsWatcher(t *testing.T) {
 func TestLsEndedReaderUnacked(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	in := r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "inbox")
+	in := taskdir.Dir(r.h.Tasks("fix.login")).Seat("reviewer-1.r1").Inbox()
 	write(t, filepath.Join(in, "refused_fix.login_reviewer-1.r1_req1"), taskdir.Message("munsu", "fix.login/reviewer-1.r1", false, []byte("refused\n")))
 	if code := r.run("ls", "--json"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
@@ -913,8 +920,9 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			r.fixture(t)
 			asked, built := map[string]int{}, 0
 			host := orphanHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Dead}, asked: asked}}
-			write(t, r.h.Done("gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
-			write(t, r.h.Done("gone.100", "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
+			gone := taskdir.Dir(r.h.Done("gone.100"))
+			write(t, gone.TaskYAML(), task.Task{ID: "gone", Host: "tmux"})
+			write(t, gone.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
 			r.a.host = func(string, store.Home) (pane.Host, error) { built++; return host, nil }
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")

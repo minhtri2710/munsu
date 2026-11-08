@@ -36,7 +36,8 @@ func TestAttachStdin(t *testing.T) {
 			return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
 		})
 	}
-	// Seats spawn with new-window -d, so att1's window stays current until something selects att2's.
+	// Seats spawn with new-window -d, so att1's window stays current until something selects
+	// att2's.
 	windowOf := func(tag string) string {
 		for _, l := range strings.Split(r.seats("list-panes", "-a", "-F", "#{window_id} #{@munsu_seat}"), "\n") {
 			if w, label, _ := strings.Cut(l, " "); label == tag {
@@ -115,8 +116,9 @@ func TestDashboardEndsHook(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				r := newRig(t, "tmux")
-				// Runs before newRig's end(root): it kills script, which this row starts, and munsu and
-				// the hook, read from their own pid files, only while each is the process probed then.
+				// Runs before newRig's end(root): it kills script, which this row starts, and
+				// munsu and the hook, read from their own pid files, only while each is the
+				// process probed then.
 				var c *exec.Cmd
 				var held []proc.Ident
 				t.Cleanup(func() {
@@ -140,8 +142,8 @@ func TestDashboardEndsHook(t *testing.T) {
 					return proc.Ident{}
 				}
 				r.plugin()
-				// The soldier's tree comes from the fake's worktree hook, which the restart's adoption
-				// calls.
+				// The soldier's tree comes from the fake's worktree hook, which the restart's
+				// adoption calls.
 				solo, err := os.ReadFile("testdata/solo.yaml")
 				if err != nil {
 					t.Fatal(err)
@@ -168,8 +170,8 @@ func TestDashboardEndsHook(t *testing.T) {
 				}
 				defer screen.Close()
 				c.Stdin, c.Stdout, c.Stderr = in, screen, screen
-				// Caught here, SIGHUP starts at its default in munsu even when this run inherited it
-				// ignored.
+				// Caught here, SIGHUP starts at its default in munsu even when this run
+				// inherited it ignored.
 				hup := make(chan os.Signal, 1)
 				signal.Notify(hup, syscall.SIGHUP)
 				defer signal.Stop(hup)

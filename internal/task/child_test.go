@@ -194,32 +194,38 @@ func TestChildRefusals(t *testing.T) {
 func TestStopChildren(t *testing.T) {
 	t.Parallel()
 	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
+	type rowOn uint8
+	const (
+		onLate      rowOn = 1 << iota // the refusal follows the kills
+		onInterrupt                   // the stop's ctx ends before it runs
+	)
 	for _, tc := range []struct {
 		name  string
+		on    rowOn
 		setup func(f *fixture) (string, StopOpts)
 		err   string
 		live  []string
 		check func(f *fixture, r StopResult)
 	}{
-		{"live child without --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{} },
+		{"live child without --children", 0, func(f *fixture) (string, StopOpts) { return "boss", StopOpts{} },
 			"boss has live children kid; stop them too with munsu stop boss --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop boss --children reparent", []string{"boss", "kid"}, nil},
-		{"no live child", func(f *fixture) (string, StopOpts) { return "kid", StopOpts{} }, "", []string{"boss"}, nil},
-		{"unknown --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{Children: "keep"} },
+		{"no live child", 0, func(f *fixture) (string, StopOpts) { return "kid", StopOpts{} }, "", []string{"boss"}, nil},
+		{"unknown --children", 0, func(f *fixture) (string, StopOpts) { return "boss", StopOpts{Children: "keep"} },
 			`--children takes stop or reparent, not "keep"`, []string{"boss", "kid"}, nil},
-		{"a child's unmerged work refuses the whole stop", func(f *fixture) (string, StopOpts) {
+		{"a child's unmerged work refuses the whole stop", 0, func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1 (KID \"b.txt\"): drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
-		{"a child's uncommitted changes beside its unmerged work refuse the whole stop", func(f *fixture) (string, StopOpts) {
+		{"a child's uncommitted changes beside its unmerged work refuse the whole stop", 0, func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard\nchild task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1 (KID \"b.txt\"): drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
-		{"a child's unmerged work in another project's primary", func(f *fixture) (string, StopOpts) {
+		{"a child's unmerged work in another project's primary", 0, func(f *fixture) (string, StopOpts) {
 			repo2 := filepath.Join(filepath.Dir(f.primary), "repo2")
 			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
 				f.t.Fatal(err)
@@ -232,18 +238,18 @@ func TestStopChildren(t *testing.T) {
 			f.commit(must(x.seat("soldier-1")).Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; no round passed munsu/x3-soldier-1 (X3 \"b.txt\"): drop it with munsu stop x3 --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
-		{"a child's uncommitted changes refuse the whole stop", func(f *fixture) (string, StopOpts) {
+		{"a child's uncommitted changes refuse the whole stop", 0, func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
-		{"a child's tree whose HEAD git cannot read", func(f *fixture) (string, StopOpts) {
+		{"a child's tree whose HEAD git cannot read", 0, func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			f.unborn(must(k.seat("soldier-1")).Tree.Path)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: git cannot read kid/soldier-1's tree HOME/trees/kid/soldier-1 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop kid --discard, or fix git in that tree; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
-		{"the parent's teardown refuses after its child stopped", func(f *fixture) (string, StopOpts) {
+		{"the parent's teardown refuses after its child stopped", 0, func(f *fixture) (string, StopOpts) {
 			cache := f.e.Home.Cache("boss", "captain-1")
 			os.RemoveAll(cache)
 			os.MkdirAll(filepath.Dir(cache), 0o700)
@@ -252,7 +258,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "child task kid is stopped: seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
-		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
+		{"a child discarded first lets the parent stop", 0, func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
@@ -265,14 +271,14 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("kid record %+v, %v; want why --discard", r, err)
 			}
 		}},
-		{"a child's merged work", func(f *fixture) (string, StopOpts) {
+		{"a child's merged work", 0, func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 			return "boss", StopOpts{Children: "stop"}
 		}, "", nil, nil},
-		{"--children stop recurses", func(f *fixture) (string, StopOpts) {
+		{"--children stop recurses", 0, func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "stop"}
@@ -295,7 +301,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("stopped notices %v", ns)
 			}
 		}},
-		{"--seat with live children", func(f *fixture) (string, StopOpts) {
+		{"--seat with live children", 0, func(f *fixture) (string, StopOpts) {
 			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			b, _ := Load(f.e, "boss")
@@ -303,7 +309,7 @@ func TestStopChildren(t *testing.T) {
 			b.save()
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "boss/captain-2 has live children k2; stop them too with munsu stop boss --seat captain-2 --children stop, or hand them to the lead of root task boss (general, no pane) with munsu stop boss --seat captain-2 --children reparent", []string{"boss", "k2", "kid"}, nil},
-		{"--seat with live children, reparent", func(f *fixture) (string, StopOpts) {
+		{"--seat with live children, reparent", 0, func(f *fixture) (string, StopOpts) {
 			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			return "boss", StopOpts{Seat: "captain-2", Children: "reparent"}
@@ -312,7 +318,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("reparented k2 %+v, reported %v", k, r.Reparented)
 			}
 		}},
-		{"--seat whose seat has no child", func(f *fixture) (string, StopOpts) {
+		{"--seat whose seat has no child", 0, func(f *fixture) (string, StopOpts) {
 			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "", []string{"boss", "kid"}, func(f *fixture, _ StopResult) {
@@ -320,7 +326,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Error("captain-2 not retired")
 			}
 		}},
-		{"reparent", func(f *fixture) (string, StopOpts) {
+		{"reparent", 0, func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "reparent"}
@@ -333,7 +339,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("grandchild parent %q", g.Parent)
 			}
 		}},
-		{"reparent, then the stop apply fails", func(f *fixture) (string, StopOpts) {
+		{"reparent, then the stop apply fails", onLate, func(f *fixture) (string, StopOpts) {
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			b, _ := Load(f.e, "boss")
 			b.Plugins = append(b.Plugins, "forge")
@@ -344,7 +350,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
 			}
 		}},
-		{"a stop apply its ctx's end interrupted", func(f *fixture) (string, StopOpts) {
+		{"a stop apply its ctx's end interrupted", onLate | onInterrupt, func(f *fixture) (string, StopOpts) {
 			f.fakePlugin("forge", "hooks: [stop]", nil)
 			k, _ := Load(f.e, "kid")
 			k.Plugins = append(k.Plugins, "forge")
@@ -355,11 +361,11 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("record %+v: %v; want forge's apply pending", r, err)
 			}
 		}},
-		{"a child's teardown fails in --children stop", func(f *fixture) (string, StopOpts) {
+		{"a child's teardown fails in --children stop", onLate, func(f *fixture) (string, StopOpts) {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			return "boss", StopOpts{Children: "stop"}
 		}, "the seats of kid are stopped and every tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
-		{"a child's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
+		{"a child's stop apply fails in --children stop", onLate, func(f *fixture) (string, StopOpts) {
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			for _, id := range []string{"boss", "kid"} {
 				k, _ := Load(f.e, id)
@@ -368,7 +374,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			return "boss", StopOpts{Children: "stop"}
 		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]; then run munsu stop boss --children stop again", []string{"boss"}, nil},
-		{"a grandchild's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
+		{"a grandchild's stop apply fails in --children stop", onLate, func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
@@ -377,14 +383,14 @@ func TestStopChildren(t *testing.T) {
 			k.save()
 			return "boss", StopOpts{Children: "stop"}
 		}, "task gk is stopped and its stop apply is pending in HOME/tasks/.done/gk.SECS/pending-apply.yaml, which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]; then run munsu stop boss --children stop again", []string{"boss", "k1", "kid"}, nil},
-		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
+		{"a child's stepped refusal names the rerun once", 0, func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")
 			w.Tmp = f.e.Home.Tmp() + "/.."
 			store.WriteYAML(k.SeatDir("soldier-1").SeatYAML(), w)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: seat kid/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/kid/seats/soldier-1/seat.yaml, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
-		{"reparent from a nested task", func(f *fixture) (string, StopOpts) {
+		{"reparent from a nested task", 0, func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "k1", StopOpts{Children: "reparent"}
@@ -393,7 +399,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("grandchild %+v, want the root pane as lead", g)
 			}
 		}},
-		{"a task whose id extends the parent's", func(f *fixture) (string, StopOpts) {
+		{"a task whose id extends the parent's", 0, func(f *fixture) (string, StopOpts) {
 			if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss2", Brief: "x", Project: f.project, Layout: "post"}); err != nil {
 				f.t.Fatal(err)
 			}
@@ -415,7 +421,7 @@ func TestStopChildren(t *testing.T) {
 				t.Fatalf("dry run changed something: killed %v, files changed %v", f.host.killed, !maps.Equal(f.snapshot(), snap))
 			}
 			ctx, cancel := context.WithCancel(context.Background())
-			if strings.Contains(tc.name, "interrupted") {
+			if tc.on&onInterrupt != 0 {
 				cancel()
 			}
 			defer cancel()
@@ -433,13 +439,13 @@ func TestStopChildren(t *testing.T) {
 			if wantErr := strings.NewReplacer(recs...).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
 				t.Fatalf("err %v, want %q", err, wantErr)
 			}
-			// The cwd check and the stop apply follow the kills, which a dry run never reaches, and a
-			// dry run stops no child, so its refusal is not led by the children stopped.
+			// The cwd check and the stop apply follow the kills, which a dry run never reaches,
+			// and a dry run stops no child, so its refusal is not led by the children stopped.
 			stop := fmt.Sprint(err)
 			if err != nil && len(r.Stopped) > 0 {
 				_, stop, _ = strings.Cut(stop, " stopped: ")
 			}
-			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != stop {
+			if late := tc.on&onLate != 0; late && derr != nil || !late && fmt.Sprint(derr) != stop {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
 			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
@@ -468,7 +474,9 @@ func must[T any](v T, _ error) T { return v }
 func TestStopRaces(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.MkdirAll(f.e.Home.Tasks("gone"), 0o700)
+	if err := os.MkdirAll(f.e.Home.Tasks("gone"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
 	want(t, err, "parent task gone is gone")
 	if _, err := os.Lstat(f.e.Home.Tasks("kid")); err == nil {
@@ -559,7 +567,9 @@ func TestStopPlanMoved(t *testing.T) {
 			if err := os.Rename(h.e.Home.Tasks("x"), h.e.Home.Done("x.1700000000")); err != nil {
 				t.Fatal(err)
 			}
-			os.Mkdir(h.e.Home.Tasks("x"), 0o700)
+			if err := os.Mkdir(h.e.Home.Tasks("x"), 0o700); err != nil {
+				t.Fatal(err)
+			}
 		})
 		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {
 			t.Fatalf("the stale stop over a create in flight: %+v, %v", r, err)
@@ -852,7 +862,9 @@ func TestCouncilChild(t *testing.T) {
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
 	for _, d := range []string{c.dir.Round(), c.dir.Seats(), f.e.Home.Trees("c1")} {
-		os.RemoveAll(d)
+		if err := os.RemoveAll(d); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for tag := range f.host.state {
 		f.host.state[tag] = proc.Dead
@@ -884,10 +896,19 @@ func TestChildLeadHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			fake2 := strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)
-			os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(fake2), 0o600)
-			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
-			v, _ := os.ReadFile(f.e.Home.Verified())
-			os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600)
+			if err := os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(fake2), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			v, err := os.ReadFile(f.e.Home.Verified())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()

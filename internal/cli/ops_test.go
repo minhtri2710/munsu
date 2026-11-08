@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestDoctorStuckState(t *testing.T) {
@@ -343,7 +344,7 @@ func TestGCDefault(t *testing.T) {
 	young := "t2." + strconv.FormatInt(time.Now().Add(-29*24*time.Hour).Unix(), 10)
 	for _, name := range []string{"t1.1700000000", young} {
 		id, _, _ := strings.Cut(name, ".")
-		write(t, r.h.Done(name, "task.yaml"), task.Task{ID: id})
+		write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 	}
 	write(t, r.h.Config(), config.Config{})
 	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1"`) || strings.Contains(r.out.String(), `"t2"`) {
@@ -433,7 +434,7 @@ func TestOpsGolden(t *testing.T) {
 			write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
 			for _, name := range []string{"fix.login.1700000000", "fix.docs.1700000100"} {
 				id, _, _ := strings.Cut(name, ".1")
-				write(t, r.h.Done(name, "task.yaml"), task.Task{ID: id})
+				write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 			}
 			code := r.run(c.args...)
 			if code != map[bool]int{true: 1}[c.args[0] == "check"] {

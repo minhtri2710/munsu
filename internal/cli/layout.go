@@ -138,7 +138,8 @@ munsu layout edit mine --file new-mine.yaml`,
 			return err
 		}
 		path := a.layoutPath(name)
-		// Under the config lock, so no config.yaml writer names the layout between the check and the remove.
+		// Under the config lock, so no config.yaml writer names the layout between the check and
+		// the remove.
 		l, err := config.Lock(a.e.Home)
 		if err != nil {
 			return err
@@ -230,7 +231,8 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 			access = append(access, r.Access)
 		}
 		fields := []huh.Field{huh.NewNote().Title(title),
-			// An empty count keeps the role's: the accessible form reads an empty line as the default.
+			// An empty count keeps the role's: the accessible form reads an empty line as the
+			// default.
 			huh.NewInput().Title("Count").Value(&count).Validate(func(s string) error {
 				s = strings.TrimSpace(s)
 				if _, err := strconv.Atoi(s); s != "" && err != nil {

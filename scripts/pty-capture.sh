@@ -38,7 +38,6 @@ tm() {
 		TMUX_TMPDIR="$ROOT/tmux" "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@" </dev/null
 }
 
-# near_real_home DIR: DIR is the real home, holds it, or is inside it.
 near_real_home() {
 	d=${1%/}
 	case $REAL_HOME/ in "$d"/*) return 0 ;; esac
@@ -48,7 +47,8 @@ near_real_home() {
 
 # The ownership proof for a stray process is this run's unique root in its arguments, as the
 # tmux servers' -S and libexec paths put it, or its cwd or an open file under the root, as every
-# pane, seat and watcher has. It reads no process environment, which may hold another agent's secrets.
+# pane, seat and watcher has. It reads no process environment, which may hold another agent's
+# secrets.
 root_pids() {
 	{
 		ps -A -ww -o pid=,args= | while read -r pid rest; do

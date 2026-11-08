@@ -103,7 +103,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		t.Fatalf("env lost a variable or the PATH:\n%s", env)
 	}
 
-	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler does.
+	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler
+	// does.
 	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; kill $!; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\n/bin/sleep 30 & wait $!\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
 		t.Fatal(err)
@@ -223,7 +224,9 @@ func TestAcquireInspectRelease(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
 		reader   bool
-		branch   string // the writer's branch before Acquire: "", "base", "commit" past it, "held" by another worktree, or the "primary"'s
+		// branch: the writer's branch before Acquire: "", "base", "commit" past it, "held" by
+		// another worktree, or the "primary"'s
+		branch string
 	}{
 		{"git-worktree", false, ""},
 		{"git-worktree", true, ""},

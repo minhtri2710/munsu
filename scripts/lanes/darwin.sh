@@ -9,7 +9,7 @@
 # the lock ~/.paseo/locks/munsu-darwin names its holder by pid and ps lstart, and a run reclaims
 # it from a holder that is gone. The source goes over ssh stdin as a git archive of the SHA; the
 # remote run dir is removed on every exit. A SIGKILLed runner skips its trap, so a local guard ends
-# ssh within 2 s of its death, and darwin-wrap.pl's heartbeat turns the dead ssh into SIGPIPE and a
+# ssh within 1 s of its death, and darwin-wrap.pl's heartbeat turns the dead ssh into SIGPIPE and a
 # teardown. A silent network drop ends ssh after 60 s (ServerAlive 15 s x 4); the remote run then
 # dies by SIGPIPE once the connection closes, or the next run ends its orphaned wrapper.
 # Exit: 0 green, 1 a lane failed, 2 usage, 3 lock or sweep, 4 unreachable,

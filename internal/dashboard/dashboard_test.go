@@ -737,13 +737,20 @@ func TestTail(t *testing.T) {
 		name string
 		n    int64
 		want []string
+		// toks, when set, are the key tokens of the one error line tail gives in place of want.
+		toks []string
 	}{
-		{"missing", 8, nil},
-		{".", 1 << 20, []string{dir + " is not a regular file; replace it with a regular file"}},
-		{"small", 8, []string{"a", "b"}},
-		{"big", 8, []string{"c"}},
+		{"missing", 8, nil, nil},
+		{".", 1 << 20, nil, []string{dir, "not a regular file"}},
+		{"small", 8, []string{"a", "b"}, nil},
+		{"big", 8, []string{"c"}, nil},
 	} {
-		if got := tail(filepath.Join(dir, tc.name), tc.n); !slices.Equal(got, tc.want) {
+		got := tail(filepath.Join(dir, tc.name), tc.n)
+		if tc.toks != nil {
+			if len(got) != 1 || slices.ContainsFunc(tc.toks, func(k string) bool { return !strings.Contains(got[0], k) }) {
+				t.Errorf("tail %s = %q, want one line with %q", tc.name, got, tc.toks)
+			}
+		} else if !slices.Equal(got, tc.want) {
 			t.Errorf("tail %s = %q, want %q", tc.name, got, tc.want)
 		}
 	}

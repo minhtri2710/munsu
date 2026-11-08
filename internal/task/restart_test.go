@@ -68,7 +68,9 @@ func TestRestartRefusals(t *testing.T) {
 			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 		}, ""},
 		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
-			os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600)
+			if err := os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600); err != nil {
+				f.t.Fatal(err)
+			}
 		},
 			"t1/lead is not a spawned seat; list the seats with munsu ls t1"},
 		{"writer index past the role's count", "soldier-99", "", nil, "t1/soldier-99 is not a spawned seat"},
@@ -177,7 +179,9 @@ func TestRestartSession(t *testing.T) {
 		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
-		store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
+		if err := store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w); err != nil {
+			t.Fatal(err)
+		}
 		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
 		}

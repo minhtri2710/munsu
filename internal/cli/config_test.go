@@ -19,6 +19,9 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // A row with in runs on a terminal with that stdin; a row with editor sets $EDITOR to write that
@@ -26,6 +29,7 @@ import (
 func TestConfigRefusals(t *testing.T) {
 	const prompts = "prompts: [{file: rules.md, roles: [soldier]}]\n"
 	const project = "projects: {app: {path: /src/app}}\n"
+	builtins := layout.Layouts.Builtins()
 	for _, c := range []struct {
 		name, config, in, editor string
 		files                    map[string]string
@@ -36,12 +40,10 @@ func TestConfigRefusals(t *testing.T) {
 	}{
 		{"form without a terminal", "", "", "", nil, nil,
 			"munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --file PATH with the whole new file, or --editor", "", ""},
-		// Accessible huh: host 2 = tmux, provider 2 = git-worktree, layout 6 = solo.
-		{"form on a terminal", "", "2\n2\n6\n", "", nil, nil, "", "worktree: git-worktree", ""},
+		{"form on a terminal", "", settingsIn(builtins, false, pane.Tmux, worktree.GitWorktree, "solo"), "", nil, nil, "", "worktree: git-worktree", ""},
 		{"form for an unknown project", project, "1\n", "", nil, []string{"--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
-		// Project keys: host 3 = tmux, provider 1 = default, layout 1 = default.
-		{"form for a known project", project, "3\n1\n1\n", "", nil, []string{"--project", "app"}, "", "host: tmux", ""},
+		{"form for a known project", project, settingsIn(builtins, true, pane.Tmux, "", ""), "", nil, []string{"--project", "app"}, "", "host: tmux", ""},
 		{"editor for an unknown project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"editor for a known project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "app"}, "", "max_tasks: 3", ""},
@@ -51,7 +53,7 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor names no layout", "", "", "defaults: {layout: nosuch}\n", nil, []string{"--editor"},
 			`config.yaml not written; munsu check would report new errors:\n$HOME/.munsu/config.yaml: defaults.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor`, "", ""},
 		{"editor names a built-in layout", "", "", "defaults: {layout: squad}\n", nil, []string{"--editor"}, "", "layout: squad", ""},
-		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", "2\n2\n6\n", "",
+		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", settingsIn(builtins, false, pane.Tmux, worktree.GitWorktree, "solo"), "",
 			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", ""},
 		{"form with a config that does not parse", "projects: [\n", "", "", nil, nil,
 			"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
@@ -74,12 +76,12 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor writes an unknown key", "", "", "max_lode: 3\n", nil, []string{"--editor"}, "line 1: max_lode is not a key at the top level", "", ""},
 		{"editor writes a top-level key under defaults", "", "", "defaults: {max_tasks: 3}\n", nil, []string{"--editor"}, "line 1: max_tasks is not a key under defaults; it goes at the top level", "", ""},
 		{"editor writes a known key", "", "", "max_load: 3\n", nil, []string{"--editor"}, "", "max_load: 3", ""},
-		{"file with the editor", "", "", "max_tasks: 3\n", map[string]string{"../cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml", "--editor"},
+		{"file with the editor", "", "", "max_tasks: 3\n", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml", "--editor"},
 			"--file and --editor each give the whole new file; run munsu config edit --file $HOME/cand.yaml, or munsu config edit --editor", "", ""},
-		{"file without a terminal", "", "", "", map[string]string{"../cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
+		{"file without a terminal", "", "", "", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
 		{"file from stdin", "", "max_tasks: 3\n", "", nil, []string{"--file", "-"}, "", "max_tasks: 3", ""},
-		{"file fixes a config that does not parse", "projects: [\n", "", "", map[string]string{"../cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
-		{"file adds an error check reports", "", "", "", map[string]string{"../cand.yaml": prompts}, []string{"--file", "$HOME/cand.yaml"},
+		{"file fixes a config that does not parse", "projects: [\n", "", "", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
+		{"file adds an error check reports", "", "", "", map[string]string{"$HOME/cand.yaml": prompts}, []string{"--file", "$HOME/cand.yaml"},
 			"rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor\\nyour edit is kept in $HOME/.munsu/edits/config-", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -89,7 +91,11 @@ func TestConfigRefusals(t *testing.T) {
 				write(t, cfg, []byte(c.config))
 			}
 			for f, body := range c.files {
-				write(t, filepath.Join(r.h.Root, f), []byte(body))
+				if p, ok := strings.CutPrefix(f, "$HOME/"); ok {
+					write(t, filepath.Join(r.home, p), []byte(body))
+				} else {
+					write(t, filepath.Join(r.h.Root, f), []byte(body))
+				}
 			}
 			t.Setenv("VISUAL", "")
 			t.Setenv("EDITOR", "")
@@ -144,8 +150,8 @@ func TestFormKeepsConcurrentWrite(t *testing.T) {
 		write(t, cfg, []byte("plugins: {enabled: [p1]}\n"))
 		write(t, r.h.Plugins("p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
 		quarantine := func() { write(t, cfg, []byte("plugins: {enabled: [p1], pins: {p1: {quarantine: exec changed}}}\n")) }
-		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
-		r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader("2\n1\n6\n")), quarantine}, true, true
+		in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+		r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader(in)), quarantine}, true, true
 		code := r.run(args...)
 		if got, _ := os.ReadFile(cfg); code != 0 || !strings.Contains(string(got), "quarantine: exec changed") || !strings.Contains(string(got), "host: tmux") {
 			t.Errorf("%v: exit %d\n%s%s", args, code, got, r.err.String())
@@ -178,8 +184,8 @@ func TestRacedConfigNextStep(t *testing.T) {
 			during := func() { write(t, cfg, []byte(c.during)) }
 			var err error
 			if c.args[0] == "config" || c.args[0] == "init" {
-				// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
-				r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader("2\n1\n6\n")), during}, true, true
+				in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader(in)), during}, true, true
 				r.run(c.args...)
 				var out struct{ Error string }
 				json.Unmarshal(r.err.Bytes(), &out)
@@ -202,6 +208,27 @@ func TestRacedConfigNextStep(t *testing.T) {
 	}
 }
 
+// settingsIn answers the accessible settings form, whose selects number their options from 1: the
+// host, the provider and the layout, layouts listing the layout options. A project form offers
+// each key's default first, and "" picks it.
+func settingsIn(layouts []string, project bool, host, provider, lay string) string {
+	var b strings.Builder
+	for _, c := range []struct {
+		opts []string
+		v    string
+	}{{pane.Hosts, host}, {worktree.Names, provider}, {layouts, lay}} {
+		if project {
+			c.opts = append([]string{""}, c.opts...)
+		}
+		i := slices.Index(c.opts, c.v)
+		if i < 0 {
+			panic(fmt.Sprintf("%q is not among %q", c.v, c.opts))
+		}
+		fmt.Fprintf(&b, "%d\n", i+1)
+	}
+	return b.String()
+}
+
 type onRead struct {
 	r io.Reader
 	f func()
@@ -221,8 +248,9 @@ func TestOffer(t *testing.T) {
 	r.plugin(t)
 	write(t, r.h.Plugins("notify", "plugin.yaml"), []byte("name: notify\nhooks: [doctor]\n"))
 	write(t, r.h.Config(), config.Config{})
-	// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo, then the first plugin offered.
-	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("2\n1\n6\n1\n0\n")), true, true
+	// The plugins select then takes 1, the first plugin offered, and 0 to end.
+	in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo") + "1\n0\n"
+	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 	if code := r.run("config", "edit"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -391,19 +419,18 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		args []string
-		in   string
+		form bool
 		code int
 		want string
 		// layout, when set, is what the other writer does to the user layout the --file names,
 		// "removed" or "kept", in place of changing config.yaml.
 		layout string
 	}{
-		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
-		{"form", []string{"config", "edit"}, "2\n1\n6\n", 0, "host: tmux", ""},
-		{"init", []string{"init"}, "2\n1\n6\n", 0, "host: tmux", ""},
-		{"editor", []string{"config", "edit", "--editor"}, "", 1, "", ""},
-		{"file naming a layout removed meanwhile", []string{"config", "edit", "--file", "c.yaml"}, "", 1, "", "removed"},
-		{"file naming a layout kept meanwhile", []string{"config", "edit", "--file", "c.yaml"}, "", 0, "", "kept"},
+		{"form", []string{"config", "edit"}, true, 0, "host: tmux", ""},
+		{"init", []string{"init"}, true, 0, "host: tmux", ""},
+		{"editor", []string{"config", "edit", "--editor"}, false, 1, "", ""},
+		{"file naming a layout removed meanwhile", []string{"config", "edit", "--file", "c.yaml"}, false, 1, "", "removed"},
+		{"file naming a layout kept meanwhile", []string{"config", "edit", "--file", "c.yaml"}, false, 0, "", "kept"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -415,19 +442,19 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 			mine := r.h.Layouts("mine.yaml")
 			write(t, mine, []byte(mineYAML))
 			write(t, "c.yaml", []byte("max_tasks: 2\ndefaults: {layout: mine}\n"))
-			if c.in != "" {
-				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
+			if c.form {
+				in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			} else {
 				dir := t.TempDir()
 				write(t, filepath.Join(dir, "ed"), []byte("echo 'max_tasks: 3' > \"$1\"\n"))
 				t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
 				r.a.in = strings.NewReader("")
 			}
-			lk, err := os.Open(filepath.Dir(cfg))
+			lk, err := config.Lock(r.h)
 			if err != nil {
 				t.Fatal(err)
 			}
-			syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 			done := make(chan int)
 			go func() { done <- r.run(c.args...) }()
 			select {
@@ -445,7 +472,7 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 			default:
 				write(t, cfg, []byte(other))
 			}
-			lk.Close()
+			lk.Unlock()
 			code := <-done
 			got, _ := os.ReadFile(cfg)
 			if code != c.code || !strings.Contains(string(got), kept) || !strings.Contains(string(got), c.want) || c.layout == "removed" && string(got) != kept {

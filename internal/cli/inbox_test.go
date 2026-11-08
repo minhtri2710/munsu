@@ -48,9 +48,9 @@ func TestInboxWait(t *testing.T) {
 			if down {
 				noWatcher(t, r)
 			}
-			lead := r.h.Tasks("fix.login", "seats", "lead")
+			lead := taskdir.Dir(r.h.Tasks("fix.login")).Seat("lead")
 			if tc.seat != "" {
-				write(t, r.h.Tasks("fix.login", "seats", "soldier-1", "inbox", "m1"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("hi\n")))
+				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").Inbox(), "m1"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("hi\n")))
 				t.Setenv("MUNSU_TASK", tc.seat)
 				t.Setenv("MUNSU_SEAT", "soldier-1")
 			}
@@ -61,7 +61,7 @@ func TestInboxWait(t *testing.T) {
 			}
 			if tc.land {
 				time.AfterFunc(30*time.Millisecond, func() {
-					os.WriteFile(filepath.Join(lead, "inbox", "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("later\n")), 0o600)
+					os.WriteFile(filepath.Join(lead.Inbox(), "m2"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("later\n")), 0o600)
 				})
 			}
 			if code := r.run(append([]string{"inbox", "--json"}, tc.args...)...); code != tc.code {
@@ -87,7 +87,7 @@ func TestInboxWait(t *testing.T) {
 			if err := json.Unmarshal(r.out.Bytes(), &msgs); err != nil || len(msgs) != 1 || msgs[0].Acked {
 				t.Fatalf("messages %s: %v", r.out.String(), err)
 			}
-			if _, err := os.Lstat(filepath.Join(lead, "ack", filepath.Base(msgs[0].Path))); err != nil {
+			if _, err := os.Lstat(filepath.Join(lead.Ack(), filepath.Base(msgs[0].Path))); err != nil {
 				t.Fatalf("not acked: %v", err)
 			}
 		})

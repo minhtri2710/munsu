@@ -6,11 +6,11 @@
 # gate with one `ssh prod-vm status`, bounded to 30s; a failed, timed-out or refused call, or one
 # that prints no `name status` line, exits 8. A listed container is healthy when its status starts
 # with Up and ends in (healthy) or has no parenthesized part (no healthcheck); one that appears on
-# more than one status line reads duplicate, and a df that prints no free count blocks. The names are
-# listed, outside the repo, in ~/.config/munsu-lanes/prod-containers: one container name per line,
-# blank lines and text after a # ignored. A missing or empty list, a line with more than one name,
-# or a name with characters other than letters, digits, . _ or -, fails closed with exit 2, so
-# chain.sh runs no local lane.
+# more than one status line reads duplicate, and a df that prints no free count blocks. The names
+# are listed, outside the repo, in ~/.config/munsu-lanes/prod-containers: one container name per
+# line, blank lines and text after a # ignored. A missing or empty list, a line with more than one
+# name, or a name with characters other than letters, digits, . _ or -, fails closed with exit 2,
+# so chain.sh runs no local lane.
 set -u
 set -f
 F=$HOME/.config/munsu-lanes/prod-containers

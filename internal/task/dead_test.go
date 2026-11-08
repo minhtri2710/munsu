@@ -37,38 +37,40 @@ func TestDeadStep(t *testing.T) {
 	fitted := strings.Replace(crew, "name: crew", "name: board", 1) + "limits: {max_seats: 4, max_depth: 1}\n"
 	for _, tc := range []struct {
 		name, layout, seat string
-		setup              func(f *fixture, tk *Task)
-		want               string
-		revives            bool
+		// runs: the seat's pid still runs, as another program.
+		runs    bool
+		setup   func(f *fixture, tk *Task)
+		want    string
+		revives bool
 	}{
-		{"a writer", "", "soldier-1", nil, "revive it with munsu restart t1/soldier-1", true},
-		{"a writer whose pid runs another program", "", "soldier-1", nil, "revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again", true},
-		{"a writer whose pid runs another program, its pane gone", "", "soldier-1", gone, "the seat's pid PID now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill PID, then revive it with munsu restart t1/soldier-1", true},
-		{"a writer whose pid ran another program, gone with its pane", "", "soldier-1", goneKept, "revive it with munsu restart t1/soldier-1", true},
-		{"a reader of the open round", "", "reviewer-1.r2", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
-		{"a reader of the open round that voted", "", "reviewer-1.r1", verdict("reviewer-1.r1", taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "ok"}), "its verdict counts in round 1, so wait for the round with munsu inbox t1 --wait, or revive it with munsu restart t1/reviewer-1.r1 if you need it again", true},
-		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
-		{"a reader of an ended round, readers only", scout, "scout-1.r1", func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
-		{"an absent council advisor", board, "advisor-1.r1", func(f *fixture, tk *Task) {
+		{"a writer", "", "soldier-1", false, nil, "revive it with munsu restart t1/soldier-1", true},
+		{"a writer whose pid runs another program", "", "soldier-1", true, nil, "revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again", true},
+		{"a writer whose pid runs another program, its pane gone", "", "soldier-1", true, gone, "the seat's pid PID now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill PID, then revive it with munsu restart t1/soldier-1", true},
+		{"a writer whose pid ran another program, gone with its pane", "", "soldier-1", false, goneKept, "revive it with munsu restart t1/soldier-1", true},
+		{"a reader of the open round", "", "reviewer-1.r2", false, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
+		{"a reader of the open round that voted", "", "reviewer-1.r1", false, verdict("reviewer-1.r1", taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "ok"}), "its verdict counts in round 1, so wait for the round with munsu inbox t1 --wait, or revive it with munsu restart t1/reviewer-1.r1 if you need it again", true},
+		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", false, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
+		{"a reader of an ended round, readers only", scout, "scout-1.r1", false, func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
+		{"an absent council advisor", board, "advisor-1.r1", false, func(f *fixture, tk *Task) {
 			tk.SeatDir("advisor-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictBlocked})
 		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
-		{"a seat the layout lacks", "", "soldier-99", nil, "list the seats with munsu ls t1", false},
-		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", func(f *fixture, tk *Task) {
+		{"a seat the layout lacks", "", "soldier-99", false, nil, "list the seats with munsu ls t1", false},
+		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", false, func(f *fixture, tk *Task) {
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 		}, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-3, then revive it with munsu restart t1/worker-2", false},
-		{"a retired dynamic seat when an unreadable seat fills max_seats", fitted, "worker-2", func(f *fixture, tk *Task) {
+		{"a retired dynamic seat when an unreadable seat fills max_seats", fitted, "worker-2", false, func(f *fixture, tk *Task) {
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			os.WriteFile(tk.SeatDir("worker-3").SeatYAML(), []byte("{"), 0o600)
 		}, "4 seats fill max_seats 4; munsu counts worker-3 of task t1 as live, since it cannot read their seat.yaml; raise limits.max_seats with munsu layout edit board --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", false},
-		{"a retired dynamic seat when a slot is free", fitted, "worker-2", func(f *fixture, tk *Task) {
+		{"a retired dynamic seat when a slot is free", fitted, "worker-2", false, func(f *fixture, tk *Task) {
 			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 		}, "revive it with munsu restart t1/worker-2", true},
-		{"a seat.yaml that cannot be parsed", "", "soldier-1", func(f *fixture, tk *Task) {
+		{"a seat.yaml that cannot be parsed", "", "soldier-1", false, func(f *fixture, tk *Task) {
 			os.WriteFile(tk.SeatDir("soldier-1").SeatYAML(), []byte("{"), 0o600)
 		}, "its state cannot be read (%v); check it with munsu ls t1/soldier-1", false},
 	} {
@@ -97,9 +99,9 @@ func TestDeadStep(t *testing.T) {
 				want = fmt.Sprintf(want, serr)
 			}
 			want = strings.ReplaceAll(want, "PID", strconv.Itoa(os.Getpid()))
-			// The fixture reads every pid as munsu, another program than the seat's; the other rows'
-			// seats exited.
-			if !strings.Contains(want, RestartCloses) && !strings.Contains(want, "now runs") {
+			// The fixture reads every pid as munsu, another program than the seat's; the other
+			// rows' seats exited.
+			if !tc.runs {
 				f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 			}
 			if got, revives := f.e.DeadStep(tk, tc.seat); got != want || revives != tc.revives {

@@ -28,10 +28,8 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	var open, moved, keeps, drops []string
 	var bad []error
 	tipsOf, heads := map[string][]string{}, map[string]string{}
-	// hb is the hand-in seat's tip, read once by the first --seat check that needs it.
 	var hb string
 	var hbErr error
-	// check adds branch to open while one of tips is not in the base branch.
 	check := func(branch string, tips []string) bool {
 		var err error
 		for _, c := range tips {
@@ -100,7 +98,6 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
 			tips = append(tips, b)
 		}
-		// With no tip, the tree and the branch are both gone: no work is left.
 		if len(tips) > 0 {
 			check(s.Branch, tips)
 		}

@@ -211,7 +211,6 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	case moved:
 		r.Already = true
 	case err != nil && len(r.Stopped) > 0:
-		// A later failure leads with the children already stopped, as after leads with seats.
 		kids := slices.Sorted(slices.Values(r.Stopped))
 		err = fmt.Errorf("%s %s %s stopped: %w", Plural(len(kids), "child task", "child tasks"), and(kids), Plural(len(kids), "is", "are"), err)
 	}
@@ -366,7 +365,6 @@ func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tre
 	}
 	switch {
 	case o.Children == ChildrenStop && tree:
-		// --discard never propagates.
 		for _, k := range p.kids {
 			kp, err := planStop(ctx, e, k, StopOpts{Children: ChildrenStop, By: StopParent, DryRun: o.DryRun}, again, true)
 			if err != nil {
@@ -449,7 +447,8 @@ func (p *stopping) clean(ctx context.Context, e Env) error {
 			continue
 		}
 		// With no HEAD git can read, as on an unborn branch, status lists every file as added,
-		// so the tree's changes are unread rather than uncommitted; git runs there, so release does.
+		// so the tree's changes are unread rather than uncommitted; git runs there, so release
+		// does.
 		if _, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD"); err != nil {
 			bad = append(bad, t.unread(at, "changes are not proven committed", err, o, again, true))
 			continue
@@ -521,7 +520,7 @@ func (t *Task) Root(e Env) (*Task, error) {
 	return chain[len(chain)-1], nil
 }
 
-// rootLead names root's lead as ls does: its label, and its pane or that it has none.
+// rootLead names root's lead for a refusal's step: its label, and its pane or that it has none.
 func (e Env) rootLead(root *Task) string {
 	var as []string
 	if l := e.Config.Labels["lead"]; l != "" {

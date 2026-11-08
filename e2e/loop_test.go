@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/proc"
-	"go.yaml.in/yaml/v3"
 )
 
 func (r *rig) killWatcher() {
@@ -55,13 +54,9 @@ func TestLocalLoop(t *testing.T) {
 		// waits in step 1 for release, so it is alive on both sides of the stop.
 		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("loop1", "soldier-1", "log")), " step 1 begin") })
 		seatIdent := func() proc.Ident {
-			var id proc.Ident
-			data, err := os.ReadFile(r.seatDir("loop1", "soldier-1").Ident())
-			if err == nil {
-				err = yaml.Unmarshal(data, &id)
-			}
+			id, err := r.seatDir("loop1", "soldier-1").ReadIdent()
 			if err != nil || id.PID <= 0 || id.Start.IsZero() {
-				t.Fatalf("soldier-1's ident %q: %v", data, err)
+				t.Fatalf("soldier-1's ident %+v: %v", id, err)
 			}
 			return id
 		}
@@ -218,7 +213,8 @@ func TestDoorbellLadder(t *testing.T) {
 		// A re-ring never comes before its 90s, less a second as the fake's date rounds to whole
 		// seconds; a slow pass or seat under load may ring later, up to well short of two re-ring
 		// periods. The notice wait holds that: the first ring's pass within 30s, three re-rings of
-		// up to 150s and the notice on a pass 90s to 120s after ring 4 make 10m, a minute short of 11.
+		// up to 150s and the notice on a pass 90s to 120s after ring 4 make 10m, a minute short
+		// of 11.
 		ok := ro && len(deaf) == 4
 		for i := 1; ok && i < len(deaf); i++ {
 			ok = deaf[i]-deaf[i-1] >= 89 && deaf[i]-deaf[i-1] <= 150

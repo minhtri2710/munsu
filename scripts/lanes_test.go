@@ -42,7 +42,8 @@ func TestRexVerdict(t *testing.T) {
 }
 
 // TestProdHealth runs prod-health.sh with stub ssh, df and du first on PATH under a temp HOME. The
-// stub ssh logs "ok" for the one allowed argv and "bad" for any other. A list of "!" writes no list.
+// stub ssh logs "ok" for the one allowed argv and "bad" for any other. A list of "!" writes no
+// list.
 func TestProdHealth(t *testing.T) {
 	const up = "jay-app Up 20 minutes (healthy)\napex-prod-gateway Up 20 minutes (healthy)\napex-prod-app Up 21 minutes (healthy)\n"
 	for _, r := range []struct {
@@ -142,14 +143,14 @@ esac
 }
 
 // TestChain runs chain.sh from a copy of lanes/ whose external calls are stubs, under a temp HOME,
-// LC_ALL=en_US.UTF-8 TZ=ICT-7 and on a throwaway repo: it exits non-zero whenever a lane it ran did,
-// writes the e2e logs under ~/.paseo/reports/munsu/e2e/<sha7>-<tag> only when it ran e2e, creates
-// nothing on usage or an unknown commit, and a run of the linux lane sees the snapshot's holder
-// record as chain.sh's pid and its lstart in the C, UTC0 form. A row's args follow the checkout;
-// "@" is the commit's full sha. First, each name in e2e-select.sh's lists, each ^(A|B)$, is a
-// top-level test of ../e2e in exactly one of herdr, gate and rex, and a gate or rex test is also in
-// skip: so a skipped test runs in its own list, and a test runs twice only as its tmux and herdr
-// subtests.
+// LC_ALL=en_US.UTF-8 TZ=ICT-7 and on a throwaway repo: it exits non-zero whenever a lane it ran
+// did, writes the e2e logs under ~/.paseo/reports/munsu/e2e/<sha7>-<tag> only when it ran e2e,
+// creates nothing on usage or an unknown commit, and a run of the linux lane sees the snapshot's
+// holder record as chain.sh's pid and its lstart in the C, UTC0 form. A row's args follow the
+// checkout; "@" is the commit's full sha. First, each name in e2e-select.sh's lists, each ^(A|B)$,
+// is a top-level test of ../e2e in exactly one of herdr, gate and rex, and a gate or rex test is
+// also in skip: so a skipped test runs in its own list, and a test runs twice only as its tmux
+// and herdr subtests.
 func TestChain(t *testing.T) {
 	t.Run("e2e selections", func(t *testing.T) {
 		src, err := filepath.Glob("../e2e/*_test.go")
@@ -267,7 +268,8 @@ func TestChain(t *testing.T) {
 			if (paseo == nil) != ran || (code == 2 || code == 9) && len(made) != 0 {
 				t.Fatalf("home holds %v (.paseo: %v) after a run that ran e2e %v", made, paseo, ran)
 			}
-			// sha.txt prints each selection's line as run: the shell takes the quotes off the lists.
+			// sha.txt prints each selection's line as run: the shell takes the quotes off the
+			// lists.
 			for f, tok := range map[string]string{"sha.txt": "-run '/^tmux$' -skip '^(TestHerdrLive|", "tmux.log": "-run /^tmux$ -skip ^(TestHerdrLive|",
 				"herdr.log": "-skip /^tmux$ -v ./e2e/ TMUX=unset REX_SESSION=r", "rex.log": "-run ^(TestRexLive)$ -v ./e2e/ TMUX=unset REX_SESSION=unset"} {
 				if data, _ := os.ReadFile(filepath.Join(home, ".paseo", "reports", "munsu", "e2e", sha[:7]+"-"+cmp.Or(words[1:]...), f)); ran && !strings.Contains(string(data), tok) {
@@ -296,8 +298,8 @@ func put(t *testing.T, files map[string]string) {
 
 // TestSnapSweep runs snap-sweep.sh under LC_ALL=en_US.UTF-8 TZ=ICT-7 and a temp HOME with a stub ps
 // that answers every lstart with STUB_LSTART, with $LC_ALL and $TZ appended unless they are C and
-// UTC0, the form chain.sh writes: a snapshot goes only when its .holder, a file in a real dir, names
-// a numeric pid whose start time is not the recorded one.
+// UTC0, the form chain.sh writes: a snapshot goes only when its .holder, a file in a real dir,
+// names a numeric pid whose start time is not the recorded one.
 func TestSnapSweep(t *testing.T) {
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
@@ -516,8 +518,9 @@ func TestDarwinWrap(t *testing.T) {
 					t.Cleanup(func() { ln.Close() })
 					socks = append(socks, p)
 				}
-				// The owner, gone, comes after dir a, which has none: the e2e suite, which may sweep
-				// /tmp/munsu-e2e.* at the same time, leaves a root it cannot end whole alone.
+				// The owner, gone, comes after dir a, which has none: the e2e suite, which may
+				// sweep /tmp/munsu-e2e.* at the same time, leaves a root it cannot end whole
+				// alone.
 				prog := tmp
 				if r.root == "other" {
 					prog = "/tmp/elsewhere"
@@ -568,24 +571,25 @@ func TestDarwinWrap(t *testing.T) {
 // HOME, from a copy of lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci
 // (start waits while $HOME/hold.start exists, stop while $HOME/hold.stop does), `docker ps` listing
 // $HOME/containers, `docker rm -f`, vm.loadavg ($HOME/load, else 1.00) and the lane run, whose rc
-// is STUB_RUN and whose lane script it keeps in $HOME/lane.sh; the stub ps answers from $HOME/ps.tab ("pid field= value" lines), else the real ps,
-// and appends $LC_ALL and $TZ to an lstart unless they are C and UTC0; the stub cat of darwin's
-// lock holder notes "rel holds the mutex" and waits while $HOME/hold.rel exists; the stub sleep,
-// while $HOME/nap exists, runs it instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the
-// stub ssh of darwin's sweep or remote run notes it runs and runs until a TERM, which it notes as
-// "ssh ended". Every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7.
+// is STUB_RUN and whose lane script it keeps in $HOME/lane.sh; the stub ps answers from
+// $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
+// lstart unless they are C and UTC0; the stub cat of darwin's lock holder notes "rel holds the
+// mutex" and waits while $HOME/hold.rel exists; the stub sleep, while $HOME/nap exists, runs it
+// instead of sleeping. With $HOME/hold.sweep or $HOME/hold.run the stub ssh of darwin's sweep or
+// remote run notes it runs and runs until a TERM, which it notes as "ssh ended". Every row runs
+// with LC_ALL=en_US.UTF-8 TZ=ICT-7.
 // A sweep row (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one
-// container; the e2e row runs `linux.sh <sha> e2e`; a slot record fills both slots, or for a darwin row is its lock holder. A row whose
-// kind has an at token runs the script for the commit, TERMs its process group, or with own the
-// script alone, once the token is in the log and drops the hold; a nap row's nap frees the wait
-// after its first check. A darwin row's log is its output, and the run dir starts with a first
-// run's runner.log, which is kept, as is the live holder's lock, only while the run waits for the
-// lock. A chain row runs linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with
-// STUB_RUN=run, and checks the log keeps the first run before the second's start line; run 3 starts
-// the second with ci up and no lock holder, so it ABORTs. tokens are in the log in order after its
-// last start line, which holds one EXIT line, and no row leaves a mutex behind. A darwin TERM
-// during the sweep or the remote run leaves .stop, which ends that step, and its EXIT line follows
-// the step's end.
+// container; the e2e row runs `linux.sh <sha> e2e`; a slot record fills both slots, or for a
+// darwin row is its lock holder. A row whose kind has an at token runs the script for the
+// commit, TERMs its process group, or with own the script alone, once the token is in the log
+// and drops the hold; a nap row's nap frees the wait after its first check. A darwin row's log
+// is its output, and the run dir starts with a first run's runner.log, which is kept, as is the
+// live holder's lock, only while the run waits for the lock. A chain row runs linux.sh green for
+// the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and checks the log keeps
+// the first run before the second's start line; run 3 starts the second with ci up and no lock
+// holder, so it ABORTs. tokens are in the log in order after its last start line, which holds one
+// EXIT line, and no row leaves a mutex behind. A darwin TERM during the sweep or the remote run
+// leaves .stop, which ends that step, and its EXIT line follows the step's end.
 func TestLinux(t *testing.T) {
 	real := map[string]string{}
 	for _, n := range []string{"ps", "cat", "sleep"} {

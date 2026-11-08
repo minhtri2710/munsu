@@ -92,9 +92,9 @@ func TestAdminGolden(t *testing.T) {
 					write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  w: {harness: mine, count: 1, access: write, hand_in: true, prompt: "+prompt+"}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"))
 				}
 			}
-			builtin, err := os.ReadFile(filepath.Join("..", "layout", "builtin", "layouts", "council-review.yaml"))
-			if err != nil {
-				t.Fatal(err)
+			builtin, isBuiltin, err := layout.Source("council-review", t.TempDir())
+			if err != nil || !isBuiltin {
+				t.Fatalf("built-in council-review: %v, built-in %v", err, isBuiltin)
 			}
 			write(t, r.h.Layouts("council-review.yaml"), builtin)
 			key := func(h string) string {
@@ -309,22 +309,22 @@ func TestHarnessVersionReason(t *testing.T) {
 func TestListSource(t *testing.T) {
 	for _, c := range []struct {
 		args    []string
-		builtin string
+		builtin func(dir, name string) ([]byte, bool, error)
 		user    func(store.Home, ...string) string
 		file    string
 		name    string
 		linked  string // a built-in the user dir holds a dangling link of, as does gone
 		want    map[string]string
 	}{
-		{[]string{"layout", "list"}, filepath.Join("..", "layout", "builtin", "layouts"), store.Home.Layouts, "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
-		{[]string{"harness", "list"}, filepath.Join("..", "harness", "builtin"), store.Home.Harnesses, "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
+		{[]string{"layout", "list"}, layout.Layouts.Load, store.Home.Layouts, "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
+		{[]string{"harness", "list"}, harness.Adapters.Load, store.Home.Harnesses, "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			r := newRig(t, false)
 			write(t, r.h.Config(), config.Config{})
-			builtin, err := os.ReadFile(filepath.Join(c.builtin, c.file))
-			if err != nil {
-				t.Fatal(err)
+			builtin, isBuiltin, err := c.builtin(t.TempDir(), c.name)
+			if err != nil || !isBuiltin {
+				t.Fatalf("built-in %s: %v, built-in %v", c.name, err, isBuiltin)
 			}
 			write(t, c.user(r.h, c.file), builtin)
 			write(t, c.user(r.h, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))

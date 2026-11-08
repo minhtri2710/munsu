@@ -1,6 +1,6 @@
-# Body of darwin.sh, run by darwin-wrap.pl in the snapshot dir: sh -c BODY body <part> <sha> <outdir>.
-# The e2e selections come from the snapshot's scripts/lanes/e2e-select.sh and their command lines
-# from its lib.sh; darwin-wrap.pl has already set the private env.
+# Body of darwin.sh, run by darwin-wrap.pl in the snapshot dir: sh -c BODY body <part> <sha>
+# <outdir>. The e2e selections come from the snapshot's scripts/lanes/e2e-select.sh and their
+# command lines from its lib.sh; darwin-wrap.pl has already set the private env.
 set -u
 PART=$1 SHA=$2 O=$3 F=0
 ld() { printf '%s %s load%s\n' "$(date -u +%TZ)" "$1" "$(sysctl -n vm.loadavg | tr -d '{}')" >> "$O/load.txt"; }

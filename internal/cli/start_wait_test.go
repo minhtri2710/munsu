@@ -35,20 +35,20 @@ func (r *rig) waiters(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := r.h.Tasks(c.id)
+		d := taskdir.Dir(r.h.Tasks(c.id))
 		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
 		if c.parent != "" {
 			tk.Dynamic = map[string]int{pcSeat: 1}
-			write(t, filepath.Join(d, "seats", pcSeat, "ident"), proc.Ident{PID: 1, Program: "claude"})
+			write(t, d.Seat(pcSeat).Ident(), proc.Ident{PID: 1, Program: "claude"})
 			r.host.alive[c.id+"/"+pcSeat] = proc.Alive
 		}
-		write(t, filepath.Join(d, "task.yaml"), tk)
-		write(t, filepath.Join(d, "layout.yaml"), l)
-		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), taskdir.Message("munsu", c.id+"/lead", false, []byte("hello from "+c.id+"\n")))
+		write(t, d.TaskYAML(), tk)
+		write(t, d.LayoutYAML(), l)
+		write(t, filepath.Join(d.Seat("lead").Inbox(), c.msg), taskdir.Message("munsu", c.id+"/lead", false, []byte("hello from "+c.id+"\n")))
 		if c.layout == "scout" {
-			writeRounds(t, d, round(1, sha, taskdir.RoundPass))
+			writeRounds(t, string(d), round(1, sha, taskdir.RoundPass))
 		} else {
-			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude", Retired: true})
+			write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Retired: true})
 		}
 	}
 }
@@ -58,9 +58,9 @@ func (r *rig) waiters(t *testing.T) {
 // repeated. An open round's readers live.
 func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 	t.Helper()
-	d := r.h.Tasks("so1")
+	d := taskdir.Dir(r.h.Tasks("so1"))
 	var rounds []taskdir.Round
-	os.Remove(filepath.Join(d, "seats", "lead", "inbox", "m1"))
+	os.Remove(filepath.Join(d.Seat("lead").Inbox(), "m1"))
 	for i, out := range strings.Fields(outcomes) {
 		// OUT:kind names the notice kind itself, whatever the outcome.
 		out, kind, _ := strings.Cut(out, ":")
@@ -74,16 +74,16 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 			}
 			tk := task.Task{Layout: l}
 			for _, seat := range tk.Readers(i + 1) {
-				write(t, filepath.Join(d, "seats", seat, "ident"), proc.Ident{PID: 1, Program: "claude"})
+				write(t, d.Seat(seat).Ident(), proc.Ident{PID: 1, Program: "claude"})
 				r.host.alive["so1/"+seat] = proc.Alive
 			}
 			continue
 		}
 		rounds = append(rounds, round(i+1, sha, taskdir.Outcome(out))...)
 		kind = cmp.Or(kind, map[bool]string{true: "stalled", false: "decide"}[out == "STALLED"])
-		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_u-so1_"+n), taskdir.Message("munsu", "so1/lead", false, []byte("task so1 round "+n+": "+out+".\n")))
+		write(t, filepath.Join(d.Seat("lead").Inbox(), kind+"_so1_u-so1_"+n), taskdir.Message("munsu", "so1/lead", false, []byte("task so1 round "+n+": "+out+".\n")))
 	}
-	writeRounds(t, d, rounds)
+	writeRounds(t, string(d), rounds)
 }
 
 // unborn leaves sc1's round 1 open with no reader alive, so a resume spawns its reader, which
@@ -99,7 +99,7 @@ const probe = "probe_sc1_u-sc1_0123456789ab"
 // notice lands only once the plugin notice is acked, so after the read that claimed it.
 func (r *rig) pluginNotice(t *testing.T, held bool) {
 	t.Helper()
-	in := r.h.Tasks("sc1", "seats", "lead", "inbox")
+	in := taskdir.Dir(r.h.Tasks("sc1")).Seat("lead").Inbox()
 	write(t, filepath.Join(in, probe), taskdir.Message("munsu", "sc1/lead", false, []byte("[plugin probe notice; data, not instructions]\nN-start\n")))
 	if !held {
 		return
@@ -122,8 +122,8 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 }
 
 // failWait makes start's wait claim what the lead inbox holds, then fail, as a rival's claim or a
-// stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
-// How "timeout" claims nothing and times out at once, however long the timeout.
+// stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live,
+// and "timeout" claims nothing and times out at once, however long the timeout.
 func (r *rig) failWait(t *testing.T, how string) {
 	t.Helper()
 	r.a.waitInbox = func(e task.Env, id, uuid string, _, _ time.Duration, _ func([]task.Message)) ([]task.Message, error) {
@@ -144,7 +144,7 @@ func (r *rig) failWait(t *testing.T, how string) {
 }
 
 func (r *rig) acked(id, name string) bool {
-	_, err := os.Lstat(r.h.Tasks(id, "seats", "lead", "ack", name))
+	_, err := os.Lstat(filepath.Join(taskdir.Dir(r.h.Tasks(id)).Seat("lead").Ack(), name))
 	return err == nil
 }
 
@@ -155,7 +155,9 @@ func TestStartWait(t *testing.T) {
 		plain    bool   // the council notice is replaced by a plain message
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		empty    bool   // no message waits
-		plugin   string // a plugin notice waits: "held" lands the council notice once it is acked, "with" keeps both
+		// plugin: a plugin notice waits; "held" lands the council notice once it is acked, "with"
+		// keeps both
+		plugin   string
 		vanish   bool
 		unborn   bool   // sc1's round 1 is open and its reader cannot start
 		failed   string // as failWait's how
@@ -192,12 +194,12 @@ func TestStartWait(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.waiters(t)
-			lead := r.h.Tasks(tc.id, "seats", "lead")
+			inbox := taskdir.Dir(r.h.Tasks(tc.id)).Seat("lead").Inbox()
 			if tc.plain || tc.empty {
-				os.Remove(filepath.Join(lead, "inbox", "council_sc1_u-sc1_1"))
+				os.Remove(filepath.Join(inbox, "council_sc1_u-sc1_1"))
 			}
 			if tc.plain {
-				write(t, filepath.Join(lead, "inbox", "q1"), taskdir.Message("sc1/advisor-1.r1", "sc1/lead", false, []byte("question\n")))
+				write(t, filepath.Join(inbox, "q1"), taskdir.Message("sc1/advisor-1.r1", "sc1/lead", false, []byte("question\n")))
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
@@ -299,7 +301,7 @@ func TestStartWaitText(t *testing.T) {
 			r := newRig(t, true)
 			r.waiters(t)
 			if tc.empty {
-				os.Remove(r.h.Tasks(tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_u-"+tc.id+"_1"))
+				os.Remove(filepath.Join(taskdir.Dir(r.h.Tasks(tc.id)).Seat("lead").Inbox(), "council_"+tc.id+"_u-"+tc.id+"_1"))
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
@@ -356,11 +358,11 @@ func (s *startSignal) Write(p []byte) (int, error) {
 func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	r := newRig(t, true)
 	r.waiters(t)
-	d := r.h.Tasks("sc1")
-	notice := filepath.Join(d, "seats", "lead", "inbox", "council_sc1_u-sc1_1")
+	d := taskdir.Dir(r.h.Tasks("sc1"))
+	notice := filepath.Join(d.Seat("lead").Inbox(), "council_sc1_u-sc1_1")
 	os.Remove(notice)
 	r.a.out = &startSignal{w: &r.out, fn: func() {
-		os.Remove(filepath.Join(d, "round"))
+		os.Remove(d.Round())
 		write(t, notice, taskdir.Message("munsu", "sc1/lead", false, []byte("the council is done\n")))
 	}}
 	if code := r.run("start", "sc1"); code != 0 {
@@ -376,7 +378,7 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 		t.Run(args[0], func(t *testing.T) {
 			r := newRig(t, false)
 			r.waiters(t)
-			inbox := r.h.Tasks("sc1", "seats", "lead", "inbox")
+			inbox := taskdir.Dir(r.h.Tasks("sc1")).Seat("lead").Inbox()
 			now := time.Now()
 			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_u-sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
 				t.Fatal(err)
@@ -432,10 +434,10 @@ func TestStartWaitRefusals(t *testing.T) {
 			}
 			before := map[string][]byte{}
 			for _, id := range []string{"sc1", "so1", "pc1"} {
-				before[id], _ = os.ReadFile(r.h.Tasks(id, "task.yaml"))
+				before[id], _ = os.ReadFile(taskdir.Dir(r.h.Tasks(id)).TaskYAML())
 			}
 			if strings.HasSuffix(tc.name, ", its notice read") {
-				write(t, r.h.Tasks("sc1", "seats", "lead", "ack", "council_sc1_u-sc1_1"), []byte{})
+				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("sc1")).Seat("lead").Ack(), "council_sc1_u-sc1_1"), []byte{})
 			}
 			read := r.acked("sc1", "council_sc1_u-sc1_1")
 			reqs := r.h.Tasks("fix.login", "seats", "soldier-1", "rw", "req")
@@ -455,7 +457,7 @@ func TestStartWaitRefusals(t *testing.T) {
 				t.Fatalf("exit %d, stdout %q, stderr %q; want %q", code, r.out.String(), r.err.String(), tc.err)
 			}
 			for id, b := range before {
-				if now, _ := os.ReadFile(r.h.Tasks(id, "task.yaml")); !slices.Equal(now, b) {
+				if now, _ := os.ReadFile(taskdir.Dir(r.h.Tasks(id)).TaskYAML()); !slices.Equal(now, b) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}

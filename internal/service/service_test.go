@@ -359,7 +359,8 @@ func TestLifecycle(t *testing.T) {
 			dir := t.TempDir()
 			m := &fake{}
 			s := New(goos, dir, uid, m.run)
-			clock := time.Now().In(time.FixedZone("ICT", 7*60*60)) // off UTC, so a beat left in its zone shows
+			// Off UTC, so a beat left in its zone shows.
+			clock := time.Now().In(time.FixedZone("ICT", 7*60*60))
 			s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 			bin, at := filepath.Join(t.TempDir(), "munsu"), time.Unix(1700000000, 0)
 			put := func(data string, at time.Time, moved bool) {

@@ -16,13 +16,14 @@ import (
 )
 
 // Run as config, layout or harness, the fake is the munsu next to it, which pty-capture.sh asks
-// for the config, user layouts and adapters of the copy. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
-// "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
-// "cwd" to leave detached processes behind that their cwd ties to the root, one with an empty
-// environment, "argv" to leave ones that only their argv ties to it, and the path of a binary that sleeps when run with
-// "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
-// before the capture. With <marker>.hold present it then holds the pane until the script's reap
-// ends it, so the pane cannot die before a signal the test sends.
+// for the config, user layouts and adapters of the copy. Otherwise it takes the marker path, a
+// tmux socket to talk to ("-" none, "@root" the pane's own, "env:<path>" through $TMUX instead of
+// -S, "label:<name>" through -L), "cwd" to leave detached processes behind that their cwd ties to
+// the root, one with an empty environment, "argv" to leave ones that only their argv ties to it,
+// and the path of a binary that sleeps when run with "pty-sleeper". It lists sessions before it
+// prints, so a refusal reaches the outer script before the capture. With <marker>.hold present
+// it then holds the pane until the script's reap ends it, so the pane cannot die before a signal
+// the test sends.
 const fakeBinary = `#!/bin/sh
 case $1 in config | layout | harness) exec "$(dirname "$0")/munsu" "$@" ;; esac
 printf ran > "$1"
@@ -75,15 +76,25 @@ func TestMain(m *testing.M) {
 
 type row struct {
 	name string
-	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
+	// mode: "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper"
+	// runs the pane's tmux
+	mode string
 	// script mode
-	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-relative, config-escaped, config-flow, config-worktree, config-inside
+	// fixture: temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp,
+	// inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside,
+	// config-relative, config-escaped, config-flow, config-worktree, config-inside
+	fixture string
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
-	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
-	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label for a plain -L label
-	detach  string // cwd or argv: what alone ties the fake's detached processes to the root
-	hup     bool   // send SIGHUP once the detached processes are up
+	// tmpdir: "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long
+	// for a tmux socket path of 103 and 104 bytes
+	tmpdir string
+	// sock: "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a
+	// server outside the root, decoy-label for one reached through a -L label with slashes, label
+	// for a plain -L label
+	sock   string
+	detach string // cwd or argv: what alone ties the fake's detached processes to the root
+	hup    bool   // send SIGHUP once the detached processes are up
 	// guard mode
 	env string // clean, herdr, herdr-on-path, home-unset, home-real, home-wrong, tmpdir-outside
 	// wrapper mode: @out is a socket outside the root, @in one under it, @outdir and @indir their

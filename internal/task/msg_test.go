@@ -73,10 +73,6 @@ func TestSendRoutes(t *testing.T) {
 	// notes are tokens of the lead's note on a send to a dead seat; every other send has none.
 	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1",
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
-	// steers are the rows sent with --steer; --steer to a root task's lead is refused.
-	steers := map[string]bool{"reader steers lead": true, "reader steers a herdr lead": true, "reader steers a lead with no pane": true, "lead steers a seat": true, "child's seat steers its lead": true}
-	// stops are the rows whose task stops between send's checks and its outbox, so a dry run passes.
-	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true, "parent stopped between Load and the outbox mkdir": true}
 	lead := func(host string, a pane.Addr) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
 			tk.Host, tk.Lead = host, a
@@ -86,45 +82,50 @@ func TestSendRoutes(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name, task, seat, to string
-		err, from, outbox    string
+		name string
+		// steer sends with --steer, which a root task's lead refuses; stop has the task stop
+		// between send's checks and its outbox, so a dry run passes.
+		steer, stop       bool
+		task, seat, to    string
+		err, from, outbox string
 		// setup runs once t1 has its round 1 open.
 		setup func(*fixture, *Task)
 	}{
-		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
-		{"lead to a dead seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
+		{"lead to a seat", false, false, "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"lead to a dead seat", false, false, "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
-		{"lead to a dead absent reader", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
+		{"lead to a dead absent reader", false, false, "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
 			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Absent("timeout"))
 			f.host.state["t1/reviewer-1.r1"] = proc.Dead
 			f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
 		}},
-		{"lead to its own lead", "", "", "t1/lead", "", "lead", "t1/seats/lead/outbox", nil},
-		{"lead to its own lead, stopped before its outbox", "", "", "t1/lead", "task t1 stopped; munsu ls t1 shows its record", "", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
+		{"lead to its own lead", false, false, "", "", "t1/lead", "", "lead", "t1/seats/lead/outbox", nil},
+		{"lead to its own lead, stopped before its outbox", false, true, "", "", "t1/lead", "task t1 stopped; munsu ls t1 shows its record", "", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
 			f.e.Warn = func(string) { toDone(f, "t1") }
 		}},
-		{"lead to a child's lead", "", "", "t2/lead", "", "lead", "t2/seats/lead/outbox", nil},
-		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
-		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", nil},
-		{"lead to a reader role's base name", "", "", "t1/reviewer-1", "reviewer-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1; reviewer is a reader role, and its readers are named reviewer-<i>.r<round>", "", "t1/seats/lead/outbox", nil},
-		{"lead to a name of no role", "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
-		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
-		{"reader steers lead", "t1", "reviewer-1.r1", "lead", "--steer…only notified on fake, never rung…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
-		{"reader steers a herdr lead", "t1", "reviewer-1.r1", "lead", "--steer…rung only at an idle, empty composer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("herdr", pane.LeadAddr("%1"))},
-		{"reader steers a lead with no pane", "t1", "reviewer-1.r1", "lead", "--steer…has no pane…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("fake", pane.Addr{})},
-		{"lead steers a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
-		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
-		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
-		// Send reads nothing of the sender's own task before its outbox, so a stop before Send is that window.
-		{"parent stopped between Load and the outbox mkdir", "t1", "soldier-1", "t2/soldier-1", "outbox of task t1…is gone", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, _ *Task) { toDone(f, "t1") }},
-		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
-		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
-		{"child's seat steers its lead", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
-		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
-		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is a reader of round 2, which has not opened; it spawns when round 2 opens; munsu ls t1 lists the open round's readers", "", "t1/seats/lead/outbox", nil},
-		{"hand-in seat to a sibling start has not spawned yet", "t4", "soldier-1", "t4/helper-1", "", "t4/soldier-1", "t4/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
+		{"lead to a child's lead", false, false, "", "", "t2/lead", "", "lead", "t2/seats/lead/outbox", nil},
+		{"lead by bare name", false, false, "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"reader to a writer", false, false, "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", nil},
+		{"lead to a reader role's base name", false, false, "", "", "t1/reviewer-1", "reviewer-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1; reviewer is a reader role, and its readers are named reviewer-<i>.r<round>", "", "t1/seats/lead/outbox", nil},
+		{"lead to a name of no role", false, false, "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"reader to lead", false, false, "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"reader steers lead", true, false, "t1", "reviewer-1.r1", "lead", "--steer…only notified on fake, never rung…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"reader steers a herdr lead", true, false, "t1", "reviewer-1.r1", "lead", "--steer…rung only at an idle, empty composer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("herdr", pane.LeadAddr("%1"))},
+		{"reader steers a lead with no pane", true, false, "t1", "reviewer-1.r1", "lead", "--steer…has no pane…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("fake", pane.Addr{})},
+		{"lead steers a seat", true, false, "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"child lead to the child's reader", false, false, "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
+		{"child lead to the child's writer", false, false, "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
+		// Send reads nothing of the sender's own task before its outbox, so a stop before Send is
+		// that window.
+		{"parent stopped between Load and the outbox mkdir", false, true, "t1", "soldier-1", "t2/soldier-1", "outbox of task t1…is gone", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, _ *Task) { toDone(f, "t1") }},
+		{"seat to a task it does not lead", false, false, "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
+		{"seat to its own task", false, false, "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
+		{"child's seat steers its lead", true, false, "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
+		{"lead to an unspawned writer", false, false, "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader of a round not yet open", false, false, "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is a reader of round 2, which has not opened; it spawns when round 2 opens; munsu ls t1 lists the open round's readers", "", "t1/seats/lead/outbox", nil},
+		{"hand-in seat to a sibling start has not spawned yet", false, false, "t4", "soldier-1", "t4/helper-1", "", "t4/soldier-1", "t4/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
 			f.host.spawning = func(tag string) {
 				e := f.e
 				e.Task, e.Seat = "t4", "soldier-1"
@@ -137,33 +138,33 @@ func TestSendRoutes(t *testing.T) {
 			}
 			trioT4(f, tk)
 		}},
-		{"child lead to the child's unspawned writer", "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", nil},
-		{"lead to a retired dynamic seat", "", "", "t1/soldier-2", "t1/soldier-2 is retired, so nothing is queued for it; revive it with munsu restart t1/soldier-2", "", "t1/seats/lead/outbox", dynamic("t1", true)},
-		{"lead to a live dynamic seat", "", "", "t1/soldier-2", "", "lead", "t1/seats/lead/outbox", dynamic("t1", false)},
-		{"child lead to the child's retired writer", "t1", "soldier-1", "t2/soldier-2", "t2/soldier-2 is retired, so nothing is queued for it; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", dynamic("t2", true)},
-		{"lead to a writer role's name", "", "", "t1/soldier", "soldier is a role of layout duo, not a seat; name one of its seats, such as t1/soldier-1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
-		{"lead to a reader role's name", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; name one of its seats, such as t1/reviewer-1.r1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
-		{"lead to a reader role's name with no open round", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", endRound},
-		{"reader to a writer role's name", "t1", "reviewer-1.r1", "soldier", "soldier is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
-		{"lead to a stopped task", "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
-		{"seat to a stopped task", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
-		{"seat to a task a plugin command with a \"; \" stopped", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped (stopped by plugin forge after munsu deploy -m 'a; b'); send to lead instead", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
+		{"child lead to the child's unspawned writer", false, false, "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", nil},
+		{"lead to a retired dynamic seat", false, false, "", "", "t1/soldier-2", "t1/soldier-2 is retired, so nothing is queued for it; revive it with munsu restart t1/soldier-2", "", "t1/seats/lead/outbox", dynamic("t1", true)},
+		{"lead to a live dynamic seat", false, false, "", "", "t1/soldier-2", "", "lead", "t1/seats/lead/outbox", dynamic("t1", false)},
+		{"child lead to the child's retired writer", false, false, "t1", "soldier-1", "t2/soldier-2", "t2/soldier-2 is retired, so nothing is queued for it; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", dynamic("t2", true)},
+		{"lead to a writer role's name", false, false, "", "", "t1/soldier", "soldier is a role of layout duo, not a seat; name one of its seats, such as t1/soldier-1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader role's name", false, false, "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; name one of its seats, such as t1/reviewer-1.r1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader role's name with no open round", false, false, "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", endRound},
+		{"reader to a writer role's name", false, false, "t1", "reviewer-1.r1", "soldier", "soldier is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"lead to a stopped task", false, false, "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
+		{"seat to a stopped task", false, false, "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
+		{"seat to a task a plugin command with a \"; \" stopped", false, false, "t1", "soldier-1", "t3/soldier-1", "task t3 stopped (stopped by plugin forge after munsu deploy -m 'a; b'); send to lead instead", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
 			stopT3(f, tk)
 			if err := ByPlugin("forge", "deploy -m 'a; b'").write(taskdir.Dir(f.e.Home.Done("t3.1700000000"))); err != nil {
 				f.t.Fatal(err)
 			}
 		}},
-		{"seat to a missing task", "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},
-		{"worker to a missing task", "t4", "helper-1", "t9/soldier-1", "no task t9; send to soldier-1 instead", "", "t4/seats/helper-1/rw/outbox", trioT4},
-		{"worker to the seat it reports to", "t4", "helper-1", "t4/soldier-1", "", "t4/helper-1", "t4/seats/helper-1/rw/outbox", trioT4},
-		{"lead by bare name to a dynamic seat never spawned", "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
+		{"seat to a missing task", false, false, "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},
+		{"worker to a missing task", false, false, "t4", "helper-1", "t9/soldier-1", "no task t9; send to soldier-1 instead", "", "t4/seats/helper-1/rw/outbox", trioT4},
+		{"worker to the seat it reports to", false, false, "t4", "helper-1", "t4/soldier-1", "", "t4/helper-1", "t4/seats/helper-1/rw/outbox", trioT4},
+		{"lead by bare name to a dynamic seat never spawned", false, false, "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
 			tk.Dynamic = map[string]int{"soldier-2": 1}
 			if err := tk.save(); err != nil {
 				f.t.Fatal(err)
 			}
 		}},
-		{"lead to a reader of an ended round", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
-		{"lead by bare name to a reader of an ended round", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
+		{"lead to a reader of an ended round", false, false, "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
+		{"lead by bare name to a reader of an ended round", false, false, "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -183,13 +184,13 @@ func TestSendRoutes(t *testing.T) {
 			e := f.e
 			e.Task, e.Seat = tc.task, tc.seat
 			body := strings.Repeat("x", taskdir.MaxBody)
-			_, err := Send(e, tc.to, []byte(body), true, steers[tc.name])
-			want(t, err, map[bool]string{false: tc.err}[stops[tc.name]])
+			_, err := Send(e, tc.to, []byte(body), true, tc.steer)
+			want(t, err, map[bool]string{false: tc.err}[tc.stop])
 			if tc.err != "" {
 				if tc.outbox == "" {
 					return
 				}
-				_, err := Send(e, tc.to, []byte(body), false, steers[tc.name])
+				_, err := Send(e, tc.to, []byte(body), false, tc.steer)
 				want(t, err, tc.err)
 				if ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox)); len(ents) != 0 {
 					t.Fatalf("refused send wrote %d files", len(ents))
@@ -205,7 +206,7 @@ func TestSendRoutes(t *testing.T) {
 			if ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox)); len(ents) != 0 {
 				t.Fatalf("dry run wrote %d files", len(ents))
 			}
-			if _, err := Send(e, tc.to, []byte(body), false, steers[tc.name]); err != nil {
+			if _, err := Send(e, tc.to, []byte(body), false, tc.steer); err != nil {
 				t.Fatal(err)
 			}
 			ents, _ := os.ReadDir(f.e.Home.Tasks(tc.outbox))
@@ -217,7 +218,7 @@ func TestSendRoutes(t *testing.T) {
 			if !qualified {
 				id, seat = "t1", tc.to
 			}
-			if want := string(taskdir.Message(tc.from, id+"/"+seat, steers[tc.name], []byte(body))); string(data) != want {
+			if want := string(taskdir.Message(tc.from, id+"/"+seat, tc.steer, []byte(body))); string(data) != want {
 				t.Fatalf("message head %q, %d bytes, want %d", data[:min(len(data), 80)], len(data), len(want))
 			}
 			if got := strings.Join(f.warns, "\n"); got != warns[tc.name] {
@@ -371,7 +372,9 @@ func TestResolve(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			// A stopped task under tasks/.done is not live.
-			os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700)
+			if err := os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			for _, id := range tc.tasks {
 				f.mustStart(id)
 			}
@@ -485,7 +488,9 @@ func TestWaitInboxHeldRival(t *testing.T) {
 			os.WriteFile(p, []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
 			os.WriteFile(q, []byte("from: munsu\n\nsilent\n"), 0o600)
 			old := time.Now().Add(-time.Minute)
-			os.Chtimes(p, old, old)
+			if err := os.Chtimes(p, old, old); err != nil {
+				t.Fatal(err)
+			}
 			claims := 0
 			at(f.e.Sys, beforeClaim, func() {
 				if claims++; claims != 2 {
@@ -650,8 +655,12 @@ func TestWaitInboxReplaced(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			in := tk.SeatDir("lead").Inbox()
-			os.MkdirAll(in, 0o700)
-			os.WriteFile(filepath.Join(in, "probe_t1_x_0123456789ab"), []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
+			if err := os.MkdirAll(in, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(in, "probe_t1_x_0123456789ab"), []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			later := tk
 			replace := func() {
 				if later != tk {
@@ -676,8 +685,12 @@ func TestWaitInboxReplaced(t *testing.T) {
 				} else {
 					later = &Task{dir: tk.dir}
 				}
-				os.MkdirAll(later.SeatDir("lead").Inbox(), 0o700)
-				os.WriteFile(filepath.Join(later.SeatDir("lead").Inbox(), "m2"), []byte("from: t1/x\n\nhi"), 0o600)
+				if err := os.MkdirAll(later.SeatDir("lead").Inbox(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(later.SeatDir("lead").Inbox(), "m2"), []byte("from: t1/x\n\nhi"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 			// The first read claims the notice and passes it on, and the task is replaced before
 			// the next poll.

@@ -1,14 +1,14 @@
 #!/bin/zsh
 # chain.sh <checkout> <full sha> <tag> [e2e|linux]: the linux lane on beos-max, then e2e
-# tmux/herdr/gate/rex here, for one exact SHA, run in a git-archive snapshot so the checkout may keep
-# moving. Its helpers come from the dir it lives in. Chains may run at once;
+# tmux/herdr/gate/rex here, for one exact SHA, run in a git-archive snapshot so the checkout may
+# keep moving. Its helpers come from the dir it lives in. Chains may run at once;
 # prod-health.sh is checked around the local e2e run and an unhealthy or unconfigured production
 # stops the chain before it. Each e2e run owns its mktemp root, so e2e runs need no lock.
 # A 4th argument runs only that part. <tag> is letters, digits, . _ - and names the log dir
-# ~/.paseo/reports/munsu/e2e/<sha7>-<tag>. Exits 2 on usage, 9 when the commit or snapshot fails, 8 when
-# production is unhealthy (before e2e: nothing ran; after: the e2e run may have disturbed it, so the
-# run is not green), else 1 when any lane it ran exited non-zero, after every lane's line, the
-# summaries and the cleanup.
+# ~/.paseo/reports/munsu/e2e/<sha7>-<tag>. Exits 2 on usage, 9 when the commit or snapshot fails,
+# 8 when production is unhealthy (before e2e: nothing ran; after: the e2e run may have disturbed
+# it, so the run is not green), else 1 when any lane it ran exited non-zero, after every lane's
+# line, the summaries and the cleanup.
 set -u
 H=${0:A:h}
 . "$H/lib.sh"
@@ -21,14 +21,14 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) usage;; esac
 "$H/snap-sweep.sh"
 mkdir -p "$HOME/.cache" && W=$(mktemp -d "$HOME/.cache/munsu-snap.XXXXXX") || exit 9; T=
 rec > "$W/.holder"
-# A normal exit or TERM/INT/HUP removes the snapshot (with its GOCACHE) and the e2e TMPDIR. A SIGKILL
-# skips the trap; the next chain sweeps that snapshot once its holder is gone.
+# A normal exit or TERM/INT/HUP removes the snapshot (with its GOCACHE) and the e2e TMPDIR. A
+# SIGKILL skips the trap; the next chain sweeps that snapshot once its holder is gone.
 trap 'cd / && rm -rf "$W" ${T:+"$T"}' EXIT
 trap 'exit 143' TERM INT HUP
 git -C "$C" archive "$SHA" | tar -x -C "$W" || { echo "SNAPSHOT FAILED"; exit 9; }
 cd "$W" || exit 9
-# Each chain builds into its own cache inside the snapshot, removed with it: snapshot paths differ, so
-# the shared ~/Library/Caches/go-build kept a copy per chain and filled the disk (2026-10-27).
+# Each chain builds into its own cache inside the snapshot, removed with it: snapshot paths differ,
+# so the shared ~/Library/Caches/go-build kept a copy per chain and filled the disk (2026-10-27).
 export GOCACHE="$W/.gocache"
 PH=$H/prod-health.sh
 . "$H/e2e-select.sh"

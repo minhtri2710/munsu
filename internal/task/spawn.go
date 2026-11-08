@@ -244,7 +244,8 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := t.tree(ctx, e, name, s); err != nil {
 		return err
 	}
-	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves none.
+	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves
+	// none.
 	if err := os.MkdirAll(s.Tmp, 0o700); err != nil {
 		return err
 	}
@@ -347,7 +348,6 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	s.Provider = prov
 	inPrimary := s.Caps().InPrimary
 	if r.Access == layout.AccessWrite && s.Tree.Path != "" {
-		// A direct tree is the primary, whatever seat.yaml says; any other is proven first.
 		var path string
 		if inPrimary {
 			path, err = t.primary(e)

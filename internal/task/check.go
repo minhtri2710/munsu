@@ -143,7 +143,8 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 					if _, from := r.Key(key); from != "" {
 						for _, hn := range r.Harness {
 							if a, err := harness.Load(hn, hdir); err == nil && !a.Takes(key) {
-								// A warning: start refuses it, but a write that would add it must not fail.
+								// A warning: start refuses it, but a write that would add it must
+								// not fail.
 								if w := h.Config() + ": " + from + ": " + r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(warns, w) {
 									warns = append(warns, w)
 								}

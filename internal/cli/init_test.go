@@ -12,6 +12,9 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 func (r *rig) cwd(t *testing.T, git bool) string {
@@ -51,7 +54,8 @@ func TestInitProjectRefusals(t *testing.T) {
 		others   []string
 		args     []string
 		refusal  string
-		// typed is the answers to the TTY form, which asks the project name, host, provider and layout.
+		// typed is the project name typed into the TTY form, which then asks host, provider and
+		// layout.
 		typed string
 	}{
 		{"project unrecorded outside a repository", false, false, "", nil, []string{"--project", "web"},
@@ -63,8 +67,8 @@ func TestInitProjectRefusals(t *testing.T) {
 		{"repository name taken by another path", true, false, "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
 		{"repository name taken by another path with a plugin to enable", true, true, "", []string{"$dir"}, []string{"--plugin", "p"}, "already records /src/$dir; pass --project with another name", ""},
 		{"repository name recorded at the repository", true, false, "$dir", nil, nil, "", ""},
-		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo\n2\n1\n6\n"},
-		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh\n2\n1\n6\n"},
+		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo"},
+		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh"},
 		{"project layout that names no layout", true, false, "", nil, []string{"--project", "web", "--layout", "nosuch"},
 			`--layout \"nosuch\" names no built-in or user layout in`, ""},
 		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `--layout \"nosuch\" names no built-in or user layout in`, ""},
@@ -91,7 +95,8 @@ func TestInitProjectRefusals(t *testing.T) {
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
-				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.typed)), true, true
+				in := c.typed + "\n" + settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			}
 			code := r.run(append([]string{"init"}, c.args...)...)
 			got, refusal := r.err.String(), dir(c.refusal)
@@ -113,7 +118,8 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r.installPlugin(t, "forge2", "commands: [pr]\n")
 	path := r.h.Config()
 	write(t, path, config.Config{})
-	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader("fresh\n2\n1\n6\n")), func() {
+	in := "fresh\n" + settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader(in)), func() {
 		write(t, path, config.Config{Plugins: config.PluginConfig{Enabled: []string{"forge2"}}})
 	}}
 	r.a.prompt, r.a.accessible = true, true

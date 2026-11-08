@@ -13,7 +13,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/ui"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 const mineYAML = `# my team
@@ -121,10 +123,10 @@ func TestLayoutRefusals(t *testing.T) {
 		{"editor while mine.yaml changes", "", nil, []string{"edit", "mine", "--editor"}, two, mineYAML + "# meanwhile\n",
 			"mine.yaml not written; it changed while you edited, and your edit is kept in "},
 		{"editor while mine.yaml stays", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
-		{"file with the editor", "", map[string]string{"../../cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml", "--editor"}, two, "",
+		{"file with the editor", "", map[string]string{"$HOME/cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml", "--editor"}, two, "",
 			"--file and --editor each give the whole new file; run munsu layout edit mine --file $HOME/cand.yaml, or munsu layout edit mine --editor"},
-		{"file without a terminal", "", map[string]string{"../../cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "", ""},
-		{"file adds an error check reports", "", map[string]string{"../../cand.yaml": zero}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "",
+		{"file without a terminal", "", map[string]string{"$HOME/cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "", ""},
+		{"file adds an error check reports", "", map[string]string{"$HOME/cand.yaml": zero}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "",
 			"mine.yaml not written; munsu check would report new errors:\n$HOME/.munsu/layouts/mine.yaml: role w: count must be at least 1\n$HOME/.munsu/layouts/mine.yaml: role w: the hand-in role needs count 1 and access write\nyour edit is kept in $HOME/.munsu/edits/mine-"},
 		{"rm of a built-in", "", nil, []string{"rm", "solo"}, "", "",
 			"no user layout solo in $HOME/.munsu/layouts/; rm removes user layouts only; list them with munsu layout list"},
@@ -140,7 +142,11 @@ func TestLayoutRefusals(t *testing.T) {
 			r := newRig(t, false)
 			dir := layoutHome(t, r, c.config)
 			for f, body := range c.files {
-				write(t, filepath.Join(dir, f), []byte(body))
+				if p, ok := strings.CutPrefix(f, "$HOME/"); ok {
+					write(t, filepath.Join(r.home, p), []byte(body))
+				} else {
+					write(t, filepath.Join(dir, f), []byte(body))
+				}
 			}
 			if c.edit != "" {
 				fakeEditor(t, c.edit, c.during, filepath.Join(dir, "mine.yaml"))
@@ -158,7 +164,7 @@ func TestLayoutRefusals(t *testing.T) {
 				if code != 0 {
 					t.Fatalf("exit %d: %s", code, r.err.String())
 				}
-				if cand, ok := c.files["../../cand.yaml"]; ok && readDir(t, dir)["mine.yaml"] != cand {
+				if cand, ok := c.files["$HOME/cand.yaml"]; ok && readDir(t, dir)["mine.yaml"] != cand {
 					t.Errorf("mine.yaml is not the --file input:\n%s", readDir(t, dir)["mine.yaml"])
 				}
 				if c.args[0] == "new" {
@@ -251,7 +257,10 @@ roles:
 	if data, _ := os.ReadFile(filepath.Join(dir, "mine.yaml")); string(data) != want {
 		t.Errorf("mine.yaml after the form:\n%s\nwant\n%s", data, want)
 	}
-	builtin, _ := os.ReadFile(filepath.Join("..", "layout", "builtin", "prompts", "soldier.md"))
+	builtin, err := layout.Prompt("soldier.md", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
 		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
 	}
@@ -355,15 +364,16 @@ func TestConfigEditRoles(t *testing.T) {
 	r := newRig(t, false)
 	layoutHome(t, r, "labels: {lead: general}\n")
 	os.Remove(r.h.Layouts("mine.yaml"))
-	// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo; role 4 = reviewer
-	// after none, advisor and captain; harness 4 = pi, 1 = claude, 0 ends; model empty; effort
-	// 4 = high after default, low and medium. Then 5 = clear role reviewer, listed after it.
+	// The role form follows, accessible huh: role 4 = reviewer after none, advisor and captain;
+	// harness 4 = pi, 1 = claude, 0 ends; model empty; effort 4 = high after default, low and
+	// medium. Then 5 = clear role reviewer, listed after it.
+	settings := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
 	for _, c := range []struct {
 		in   string
 		want map[string]config.Role
 	}{
-		{"2\n1\n6\n4\n4\n1\n0\n\n4\n", map[string]config.Role{"reviewer": {Harness: config.Names{"claude", "pi"}, Effort: "high"}}},
-		{"2\n1\n6\n5\n", nil},
+		{settings + "4\n4\n1\n0\n\n4\n", map[string]config.Role{"reviewer": {Harness: config.Names{"claude", "pi"}, Effort: "high"}}},
+		{settings + "5\n", nil},
 	} {
 		r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
 		if code := r.run("config", "edit"); code != 0 {

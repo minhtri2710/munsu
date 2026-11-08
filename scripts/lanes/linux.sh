@@ -2,12 +2,12 @@
 # linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
 # on beos-max. Usage: linux.sh <sha> [e2e] | --sweep. With e2e it runs lane 1 and the
 # tmux e2e and gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log). Logs go to
-# ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run, sha
-# <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after the last
-# such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci containers run at
-# once: each run takes a slot ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci
-# mutex) naming its process group, which the runner leads; a slot whose group has no live member is
-# reclaimed.
+# ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run,
+# sha <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after
+# the last such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci
+# containers run at once: each run takes a slot ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir,
+# under the colima-ci mutex) naming its process group, which the runner leads; a slot whose group
+# has no live member is reclaimed.
 # Runs once per delivery at the exact merge head. beos-max unreachable = the lane FAILS (exit 4);
 # there is no local fallback. The ci profile is shared (apex, jay-garden): every use holds the
 # local lock ~/.paseo/locks/colima-ci, owner "ci shared holders", one holders/<pid> per run; the
@@ -85,14 +85,13 @@ LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-# prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)
-# and jay-garden (tools/remote/beos-max.sh), which write and prune the same dir; it moves to a
-# pid+lstart holder only when all three move together.
+# prune's *sh test and the empty holders/<pid> file are shared with apexinvest
+# (scripts/lib/ci-lock.sh) and jay-garden (tools/remote/beos-max.sh), which write and prune the
+# same dir; it moves to a pid+lstart holder only when all three move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
 SL=$ST/locks/munsu-linux-slots
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
 mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(lst "$g")" = "$s" ] && return 0; done; return 1; }
-# orphans removes each munsu-linux-*-<pid> container whose runner holds no slot.
 orphans() {
   for c in $(R "$D ps -a --filter name=^munsu-linux- --format {{.Names}}"); do
     o=${c##*-}
@@ -160,7 +159,8 @@ while :; do
   [ $n -eq 0 ] && say "lock held by: $(cat "$LK/owner" 2>/dev/null); waiting"
   n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: lock still held after 30m"; quit 3; }; nap
 done
-# release drops this run's holder; under a foreign owner (a "stuck: ..." note) it touches nothing else.
+# release drops this run's holder; under a foreign owner (a "stuck: ..." note) it touches
+# nothing else.
 release() {
   lock
   rm -f "$LK/holders/$$"

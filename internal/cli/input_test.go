@@ -6,10 +6,8 @@ import (
 	"os"
 	"reflect"
 	"strings"
-	"syscall"
 	"testing"
 
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/watch"
 )
@@ -67,7 +65,7 @@ func TestWatchInSeat(t *testing.T) {
 				t.Setenv("MUNSU_SEAT", tc.seat)
 			} else {
 				// A watcher that already runs keeps the lead's call from running a pass.
-				holdWatchLock(t, r.h)
+				r.watcher(t)
 			}
 			code := r.run("watch", "--once")
 			if tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) || tc.refusal == "" && code != 0 {
@@ -87,7 +85,7 @@ func TestWatchHeld(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
-			holdWatchLock(t, r.h)
+			r.watcher(t)
 			if tc.pid != "" {
 				write(t, r.h.WatchPID(), []byte(tc.pid))
 			}
@@ -120,20 +118,5 @@ func TestWatchEnd(t *testing.T) {
 		if got := watchEnd(tc.end); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("end %v: %q, want %q", tc.end, got, tc.want)
 		}
-	}
-}
-
-func holdWatchLock(t *testing.T, h store.Home) {
-	t.Helper()
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { lk.Close() })
-	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		t.Fatal(err)
 	}
 }

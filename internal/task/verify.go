@@ -317,9 +317,9 @@ func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (s
 	return sha, err
 }
 
-// checks runs the checks on a seat: it spawned, it reaches idle with no attention code, a ring makes it read its inbox, touch a
-// file and reply, and no planted file ran. A trust_gate waits, within the same bound, for
-// the Human to answer it at the seat.
+// checks runs the checks on a seat: it spawned, it reaches idle with no attention code, a ring
+// makes it read its inbox, touch a file and reply, and no planted file ran. A trust_gate waits,
+// within the same bound, for the Human to answer it at the seat.
 func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
 	if spawnErr != nil {
 		return []Check{{"spawn", false, spawnErr.Error()}}
@@ -380,7 +380,8 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			id, err = t.ident(name)
 		}
 		if err == nil {
-			// A host holds the ring while someone types in the pane, as the Human may at a trust_gate.
+			// A host holds the ring while someone types in the pane, as the Human may at a
+			// trust_gate.
 			err = waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
 				if err := host.Ring(t.addr(name), id); !errors.Is(err, pane.ErrHeld) {
 					return true, err

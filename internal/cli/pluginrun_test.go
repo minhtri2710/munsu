@@ -104,17 +104,17 @@ func TestPluginCommand(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			tasks := r.h.Tasks()
-			write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-			write(t, filepath.Join(tasks, "t2", "layout.yaml"), l)
-			write(t, filepath.Join(tasks, "t3", "task.yaml"), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-			write(t, filepath.Join(tasks, "t3", "layout.yaml"), l)
-			if err := os.Mkdir(filepath.Join(tasks, "t3", "round"), 0o700); err != nil {
+			t2, t3, kid := taskdir.Dir(r.h.Tasks("t2")), taskdir.Dir(r.h.Tasks("t3")), taskdir.Dir(r.h.Tasks("kid"))
+			write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+			write(t, t2.LayoutYAML(), l)
+			write(t, t3.TaskYAML(), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+			write(t, t3.LayoutYAML(), l)
+			if err := os.Mkdir(t3.Round(), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if c.kid {
-				write(t, filepath.Join(tasks, "kid", "task.yaml"), task.Task{ID: "kid", UUID: "u3", Project: "app", Host: "tmux", Parent: "t2/soldier-1"})
-				write(t, filepath.Join(tasks, "kid", "layout.yaml"), l)
+				write(t, kid.TaskYAML(), task.Task{ID: "kid", UUID: "u3", Project: "app", Host: "tmux", Parent: "t2/soldier-1"})
+				write(t, kid.LayoutYAML(), l)
 			}
 			if c.out != "" {
 				write(t, filepath.Join(r.home, "out.json"), []byte(c.out))
@@ -131,10 +131,12 @@ func TestPluginCommand(t *testing.T) {
 			case "manifest does not load":
 				write(t, manifest, []byte("name: forge\nexec: run\ncommands: [land\n"))
 			case "in a seat with no HOME":
-				// The seat's tree may hold a tasks/ dir, which a home that does not open must not read.
+				// The seat's tree may hold a tasks/ dir, which a home that does not open must not
+				// read.
 				cwd := t.TempDir()
-				write(t, filepath.Join(cwd, "tasks", "fix.login", "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
-				write(t, filepath.Join(cwd, "tasks", "fix.login", "layout.yaml"), []byte("name: solo\nroles:\n  boss: {count: 1, access: write, prompt: soldier.md}\n  soldier: {count: 1, access: write, hand_in: true, reports_to: boss, prompt: soldier.md}\n"))
+				planted := taskdir.Dir(filepath.Join(cwd, "tasks", "fix.login"))
+				write(t, planted.TaskYAML(), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+				write(t, planted.LayoutYAML(), []byte("name: solo\nroles:\n  boss: {count: 1, access: write, prompt: soldier.md}\n  soldier: {count: 1, access: write, hand_in: true, reports_to: boss, prompt: soldier.md}\n"))
 				t.Chdir(cwd)
 				t.Setenv("HOME", "")
 			case "then stop with a stop hook notice":
@@ -144,10 +146,10 @@ func TestPluginCommand(t *testing.T) {
 				if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil || r.run("plugin", "enable", "tidy") != 0 {
 					t.Fatalf("enable tidy: %v %s", err, r.err.String())
 				}
-				write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{"tidy"}})
+				write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{"tidy"}})
 			case "then stop with unread mail":
-				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "seat.yaml"), taskdir.Seat{Role: "soldier", Harness: "claude"})
-				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "inbox", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "t2/soldier-2", false, []byte("hi\n")))
+				write(t, t2.Seat("soldier-2").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
+				write(t, filepath.Join(t2.Seat("soldier-2").Inbox(), "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "t2/soldier-2", false, []byte("hi\n")))
 			case "no plugin enabled":
 				write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			}
@@ -169,7 +171,7 @@ func TestPluginCommand(t *testing.T) {
 			if n := len(r.calls()); n != c.calls || slices.Contains(c.args, "--") && !strings.HasSuffix(r.calls()[0], "[--json]") {
 				t.Errorf("forge ran %d times, want %d: %q", n, c.calls, r.calls())
 			}
-			_, err = os.Stat(filepath.Join(tasks, "t2"))
+			_, err = os.Stat(string(t2))
 			if live := !strings.Contains(c.stdout, `"stopped": true`); live != (err == nil) {
 				t.Errorf("t2 live %v, want %v", err == nil, live)
 			} else if !live && (r.run("ls", "t2", "--json") != 0 || !strings.Contains(r.out.String(), `"why": "stopped by plugin forge after munsu land"`)) {
@@ -218,7 +220,7 @@ func TestPluginCommandCall(t *testing.T) {
 	if got, w := mustJSON(t, res), mustJSON(t, map[string]any{"plugin": "forge", "command": "land", "task": "fix.login", "event": in.Event, "ok": true, "notices": notices, "stopped": false, "unread": []task.Unread{}, "unpassed": []any{}, "switched": "", "stop_notices": []any{}}); got != w {
 		t.Errorf("result %s, want %s", got, w)
 	}
-	if ents, _ := os.ReadDir(r.h.Tasks("fix.login", "seats", "lead", "inbox")); len(ents) != 1 {
+	if ents, _ := os.ReadDir(taskdir.Dir(r.h.Tasks("fix.login")).Seat("lead").Inbox()); len(ents) != 1 {
 		t.Errorf("a notice reached the lead's inbox: %d messages", len(ents))
 	}
 }
@@ -240,8 +242,9 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, r.h.Tasks("t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
-	write(t, r.h.Tasks("t2", "layout.yaml"), l)
+	t2 := taskdir.Dir(r.h.Tasks("t2"))
+	write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
+	write(t, t2.LayoutYAML(), l)
 	write(t, filepath.Join(r.home, "hang"), []byte{})
 	write(t, filepath.Join(r.home, "out.json"), []byte(`{"ok": true, "then": "stop"}`))
 	done := make(chan int, 1)

@@ -123,7 +123,8 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if strings.TrimSpace(o.Brief) == "" {
 		o.Brief = ""
 	}
-	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it out.
+	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it
+	// out.
 	if starting(e.Home, o.ID) {
 		if lk, err := store.LockTasks(e.Home, []string{o.ID}); err == nil {
 			lk.Unlock()
@@ -651,7 +652,6 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	}
 	var choices []string
 	for _, a := range adapters {
-		// Only an adapter with some pass runs its version_cmd.
 		if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == a.Name }) {
 			continue
 		}

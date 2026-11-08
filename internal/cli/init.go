@@ -119,7 +119,8 @@ munsu init --plugin notify`,
 				return err
 			}
 			if err := write(func(c *config.Config) error {
-				// Under the config lock, so layout rm cannot remove the layout before it is recorded.
+				// Under the config lock, so layout rm cannot remove the layout before it is
+				// recorded.
 				if ldir := a.e.Home.Layouts(); ly != "" && !slices.Contains(layout.Layouts.List(ldir), ly) {
 					return fmt.Errorf("--layout %q names no built-in or user layout in %s/; pick one from munsu layout list", ly, ldir)
 				}

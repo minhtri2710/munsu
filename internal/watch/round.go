@@ -115,9 +115,9 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 			}
 		}
 		if ref {
-			// The branch as the primary holds it, which a push from there pushes; no fetch runs on
-			// the pass, and a ref that cannot be read, in gitWait too, keeps the integrate step of a
-			// branch still at the sha. A job running at the signal still reads it.
+			// The branch as the primary holds it, which a push from there pushes; no fetch runs
+			// on the pass, and a ref that cannot be read, in gitWait too, keeps the integrate
+			// step of a branch still at the sha. A job running at the signal still reads it.
 			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
 			defer cancel()
 			var err error

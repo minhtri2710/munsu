@@ -317,7 +317,8 @@ func TestMarkers(t *testing.T) {
 		{"claude", "mcp_gate", " Space to select · Esc to reject all", true},
 		{"claude", "mcp_gate", "MCP server failed to connect recently; not retrying yet", false},
 		{"claude", "needs_input", "⏺ All tests pass.\n\n" + strings.Repeat("─", 100) + "\n  Resume this conversation?\n\n  This conversation has been inactive for 1h 4m and is 182.3k tokens long. Resuming it will use about 12% of your 5-hour usage limit.\n\n  ❯ Resume\n    Start a new conversation\n\n  Enter to confirm · Esc to dismiss", true},
-		// The same dialog at 50 columns with a draft behind it: 15 lines, its title out of the bottom 12.
+		// The same dialog at 50 columns with a draft behind it: 15 lines, its title out of the
+		// bottom 12.
 		{"claude", "needs_input", "  Resume this conversation?\n\n  This conversation has been inactive for 1h 4m\n  and is 182.3k tokens long. Resuming it will use\n  about 12% of your 5-hour usage limit.\n  Your unsent message will still be there after\n  you answer.\n\n  ❯ Resume\n    Start a new conversation\n    Claude can look this one up if you refer to\n    it later\n\n  ↑/↓ to pick a row first · Enter to confirm ·\n  Esc to dismiss", true},
 		{"claude", "needs_input", "  Goal active · running 3m · 2 turns · 12.3k tokens\n  /goal clear to stop early · Esc to dismiss", false},
 	} {
@@ -564,7 +565,9 @@ func TestPrepare(t *testing.T) {
 			os.Mkdir(cfg, 0o700)
 			outside := t.TempDir()
 			os.WriteFile(filepath.Join(outside, "victim"), []byte("keep"), 0o600)
-			os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, tc.assets[0]))
+			if err := os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, tc.assets[0])); err != nil {
+				t.Fatal(err)
+			}
 			a := load(t, tc.harness)
 			s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Isolate: true}
 			if err := a.Prepare(s); err != nil {
@@ -652,9 +655,13 @@ func TestResumeRefusal(t *testing.T) {
 	file := func(name string) func(t *testing.T, cfg string) {
 		return func(t *testing.T, cfg string) {
 			dir := filepath.Join(cfg, "sessions")
-			os.MkdirAll(dir, 0o700)
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if name != "" {
-				os.WriteFile(filepath.Join(dir, name), nil, 0o600)
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
@@ -670,13 +677,19 @@ func TestResumeRefusal(t *testing.T) {
 		{"session file a link", "omp", true, func(t *testing.T, cfg string) {
 			file("")(t, cfg)
 			real := filepath.Join(t.TempDir(), "s.jsonl")
-			os.WriteFile(real, nil, 0o600)
-			os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl"))
+			if err := os.WriteFile(real, nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl")); err != nil {
+				t.Fatal(err)
+			}
 		}, true},
 		{"session dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
 			other := t.TempDir()
 			file("s.jsonl")(t, other)
-			os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions"))
+			if err := os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions")); err != nil {
+				t.Fatal(err)
+			}
 		}, true},
 		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false},
 		{"fresh spawn with no session dir", "omp", false, func(*testing.T, string) {}, false},

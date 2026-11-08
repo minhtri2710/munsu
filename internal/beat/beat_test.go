@@ -40,11 +40,15 @@ func TestWatcherState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			h := store.Home{Root: t.TempDir()}
+			var err error
 			switch b := tc.beat.(type) {
 			case Beat:
-				store.WriteYAML(h.WatchBeat(), b)
+				err = store.WriteYAML(h.WatchBeat(), b)
 			case string:
-				os.WriteFile(h.WatchBeat(), []byte(b), 0o600)
+				err = os.WriteFile(h.WatchBeat(), []byte(b), 0o600)
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 			if tc.lock {
 				lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)

@@ -20,18 +20,24 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 		f.t.Fatal(err)
 	}
 	if id != "" {
-		store.WriteYAML(filepath.Join(dir, "task.yaml"), Task{ID: id, Host: "fake"})
+		if err := store.WriteYAML(filepath.Join(dir, "task.yaml"), Task{ID: id, Host: "fake"}); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	for _, p := range files {
-		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
-		os.WriteFile(filepath.Join(dir, p), nil, 0o600)
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700); err != nil {
+			f.t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, p), nil, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
 	}
 	return dir
 }
 
-// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running apply,
-// another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
-// It names each record by its task id, with its stop time where two records share one.
+// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running
+// apply, another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a
+// link. It names each record by its task id, with its stop time where two records share one.
 func TestGC(t *testing.T) {
 	t.Parallel()
 	now := strconv.FormatInt(time.Now().Unix(), 10)
@@ -61,17 +67,24 @@ func TestGC(t *testing.T) {
 			}
 			f.stoppedDir("new."+now, "new")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
-			lf, _ := lockFile(taskdir.Dir(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml")).PendingApply())
+			lf, err := lockFile(taskdir.Dir(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml")).PendingApply())
+			if err != nil {
+				t.Fatal(err)
+			}
 			defer store.Unflock(lf)
 			f.stoppedDir("acc1", "acc1")
 			f.stoppedDir("dbl1", "")
 			f.stoppedDir("other.1700000000", "else")
 			outside := t.TempDir()
 			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
-			store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"})
+			if err := store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"}); err != nil {
+				t.Fatal(err)
+			}
 			os.Symlink(outside, f.e.Home.Done("link.1700000000"))
 			old := time.Unix(1700000000, 0)
-			os.Chtimes(f.e.Home.Done("acc1"), old, old)
+			if err := os.Chtimes(f.e.Home.Done("acc1"), old, old); err != nil {
+				t.Fatal(err)
+			}
 			if tc.linked {
 				moved := filepath.Join(t.TempDir(), "done")
 				os.Rename(f.e.Home.Done(), moved)
