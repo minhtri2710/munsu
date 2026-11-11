@@ -134,6 +134,26 @@ func (k Kept) String() string {
 	return fmt.Sprintf("kept branch %s at %s in %s: %s's tree was on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)
 }
 
+// Detached is the commits on the HEAD of seat Seat's tree Tree that no branch holds, which a --discard
+// stop deletes with the tree: Sha is that HEAD, Commits names the newest of them, and Restore
+// makes a branch of it in the primary Repo.
+type Detached struct {
+	Seat    string `json:"seat"`
+	Tree    string `json:"tree"`
+	Sha     string `json:"sha"`
+	Repo    string `json:"repo"`
+	Commits string `json:"commits"`
+	Restore string `json:"restore"`
+}
+
+func (d Detached) text(verb string) string {
+	return fmt.Sprintf("%s commits no branch holds%s, on the HEAD of %s's tree %s; restore them with %s", verb, d.Commits, d.Seat, d.Tree, d.Restore)
+}
+
+func (d Detached) String() string { return d.text("dropped") }
+
+func (d Detached) Would() string { return d.text("would drop") }
+
 // fileCap is the files a Dropped or a done warning names.
 const fileCap = 10
 
@@ -182,6 +202,7 @@ func fileList(files []string, n int) string {
 // files a --discard stop deletes with the seats' trees.
 type StopResult struct {
 	Dropped    []Dropped
+	Detached   []Detached
 	Deleted    []Deleted
 	Kept       []Kept
 	Already    bool
@@ -334,8 +355,10 @@ type stopping struct {
 	stops  []*stopping
 	root   *Task
 	again  string
-	// dropped is what teardown found a --discard stop deletes in the trees.
-	dropped []Dropped
+	// dropped is what teardown found a --discard stop deletes in the trees, and detached the commits
+	// no branch holds that go with them.
+	dropped  []Dropped
+	detached []Detached
 }
 
 type proof struct {
@@ -612,7 +635,7 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 		}
 	}
 	tg, kept, err := p.teardown(ctx, e, p.t.deliver(e))
-	r.Deleted, r.Kept, r.Dropped = append(r.Deleted, tg...), append(r.Kept, kept...), append(r.Dropped, p.dropped...)
+	r.Deleted, r.Kept, r.Dropped, r.Detached = append(r.Deleted, tg...), append(r.Kept, kept...), append(r.Dropped, p.dropped...), append(r.Detached, p.detached...)
 	if err == nil {
 		p.noteDirect(e)
 	}
@@ -665,7 +688,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		}()
 	}
 	tg, kept, err := p.teardown(ctx, e, notices)
-	r.Dropped = append(r.Dropped, p.dropped...)
+	r.Dropped, r.Detached = append(r.Dropped, p.dropped...), append(r.Detached, p.detached...)
 	if r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...); err != nil {
 		return err
 	}
@@ -841,6 +864,96 @@ func (p *stopping) dropOf(ctx context.Context, e Env, name string) (Dropped, boo
 	return Dropped{t.tag(name), tree.Path, len(files), files[:min(len(files), fileCap)]}, true
 }
 
+// fetches reports whether seat name's tree is a clone, whose commits reach the primary only by a
+// fetch.
+func (p *stopping) fetches(e Env, name string) bool {
+	role, _, _ := p.t.role(name)
+	return worktree.CapsOf(cmp.Or(p.ss[name].Provider, p.t.defaultProvider(e, role))).Fetch
+}
+
+// strayList names the commits on the HEAD of seat name's tree g that nothing outliving the tree
+// holds: in a git-worktree tree, no branch, remote or tag, the primary sharing them; in a clone,
+// not its seat branch, which a stop fetches into the primary, nor its remotes, the primary's.
+// Its other branches die with it.
+func (p *stopping) strayList(ctx context.Context, e Env, name string, g worktree.Git) (string, error) {
+	if !p.fetches(e, name) {
+		return commitList(ctx, g, []string{"HEAD", "--not", "--branches", "--remotes", "--tags"})
+	}
+	args := []string{"HEAD", "--not", "--remotes"}
+	if _, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+p.ss[name].Branch); err == nil {
+		args = append(args, "refs/heads/"+p.ss[name].Branch)
+	}
+	return commitList(ctx, g, args)
+}
+
+// strayOf is the commits on the HEAD of writer seat name's tree that no branch holds, which a
+// --discard stop deletes with the tree: none for a reader, a direct writer, a seat with no tree or
+// a HEAD git cannot read.
+func (p *stopping) strayOf(ctx context.Context, e Env, name string) (Detached, bool) {
+	t, proj := p.t, e.Config.Projects[p.t.Project]
+	if _, r, _ := t.role(name); !p.o.Discard || r.Access != layout.AccessWrite || p.ss[name].Caps().InPrimary {
+		return Detached{}, false
+	}
+	tree, err := p.owned(ctx, e, name)
+	if err != nil || tree.Path == "" {
+		return Detached{}, false
+	}
+	if _, err := os.Lstat(tree.Path); err != nil {
+		return Detached{}, false
+	}
+	g := e.Git(tree.Path, proj.CacheEnv)
+	cs, err := p.strayList(ctx, e, name, g)
+	if err != nil || cs == "" {
+		return Detached{}, false
+	}
+	head, err := g.Run(ctx, "rev-parse", "--verify", "HEAD")
+	primary, perr := t.primary(e)
+	if err != nil || perr != nil {
+		return Detached{}, false
+	}
+	return Detached{t.tag(name), tree.Path, head, primary, strings.TrimPrefix(cs, " "), fmt.Sprintf("git -C %s branch %s-detached %s", primary, seatBranch(t.ID, name), head)}, true
+}
+
+// rescue fetches into the primary g what only seat name's clone holds, before its release removes
+// it: the seat's branch, so the stop deletes it there and names a restore, and, with head, the
+// tree's HEAD. A fetch that fails warns and leaves the stop as it was; head is then not kept.
+func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name string, head bool) bool {
+	t, s := p.t, p.ss[name]
+	tree, err := p.owned(ctx, e, name)
+	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil {
+		return false
+	}
+	warn := func(what string, err error) {
+		e.warn(fmt.Sprintf("seat %s: git cannot fetch its %s into the primary %s (%v), so its commits there are lost with the clone", t.tag(name), what, g.Dir, err))
+	}
+	ref := "refs/heads/" + s.Branch
+	if _, err := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", ref); s.Branch != "" && err == nil {
+		if _, err := g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref); err != nil {
+			warn("branch "+s.Branch, err)
+		}
+	}
+	if !head {
+		return false
+	}
+	if _, err := g.Run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--", tree.Path, "HEAD"); err != nil {
+		warn("HEAD", err)
+		return false
+	}
+	return true
+}
+
+// doomedTip is doomed's tip, but for a clone's seat, whose branch only the clone holds until a
+// stop fetches it, the clone's tip.
+func (p *stopping) doomedTip(ctx context.Context, e Env, g worktree.Git, name string) (string, bool) {
+	s := p.ss[name]
+	if tree, err := p.owned(ctx, e, name); s.Branch != "" && err == nil && tree.Path != "" && p.fetches(e, name) {
+		if tip, err := e.Git(tree.Path, e.Config.Projects[p.t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err == nil {
+			return tip, true
+		}
+	}
+	return doomed(ctx, g, s)
+}
+
 // subjectCap is the bytes of a seat-written commit subject a stop message quotes.
 const subjectCap = 200
 
@@ -949,7 +1062,10 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 			if d, ok := p.dropOf(gctx, e, name); ok {
 				p.dropped = append(p.dropped, d)
 			}
-			if tip, ok := doomed(gctx, g, ss[name]); ok {
+			if d, ok := p.strayOf(gctx, e, name); ok {
+				p.detached = append(p.detached, d)
+			}
+			if tip, ok := p.doomedTip(gctx, e, g, name); ok {
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
 		}
@@ -978,11 +1094,18 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		tree, _ := p.owned(gctx, e, name)
 		// Read before release removes the tree, recorded once it has.
 		d, drops := p.dropOf(gctx, e, name)
+		sd, strays := p.strayOf(gctx, e, name)
+		if p.fetches(e, name) {
+			strays = p.rescue(gctx, e, g, name, strays) && strays
+		}
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
 		}
 		if drops {
 			p.dropped = append(p.dropped, d)
+		}
+		if strays {
+			p.detached = append(p.detached, sd)
 		}
 		if tip, ok := doomed(gctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.

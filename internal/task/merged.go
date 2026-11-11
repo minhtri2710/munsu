@@ -28,6 +28,9 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	var open, moved, keeps, drops []string
 	var bad []error
 	tipsOf, heads := map[string][]string{}, map[string]string{}
+	// own is a branch's own tip, which commits names in place of tipsOf's when a tree's HEAD, held
+	// by no branch, is among the tips.
+	own := map[string]string{}
 	var hb string
 	var hbErr error
 	check := func(branch string, tips []string) bool {
@@ -77,6 +80,9 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			}
 			if b := t.seatBranch(ctx, e, tree.Path, s); b == "" {
 				tips = append(tips, head)
+				if cs, _ := p.strayList(ctx, e, name, e.Git(tree.Path, proj.CacheEnv)); cs != "" {
+					moved = append(moved, fmt.Sprintf("%s/%s's HEAD holds commits no branch holds%s", t.ID, name, cs))
+				}
 			} else if check(b, []string{head}) {
 				at := fmt.Sprintf("%s/%s's tree is on %s, a branch munsu did not make, in place of %s", t.ID, name, b, s.Branch)
 				// A git-worktree tree shares its branches with the primary, which the stop keeps; a
@@ -96,7 +102,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			}
 		}
 		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
-			tips = append(tips, b)
+			tips, own[s.Branch] = append(tips, b), b
 		}
 		if len(tips) > 0 {
 			check(s.Branch, tips)
@@ -173,7 +179,11 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	// commits names the commits of b that the base and not do not hold, as commitList does. It is
 	// "" when git cannot list them.
 	commits := func(b string, not ...string) string {
-		args := slices.Concat(tipsOf[b], []string{"^refs/heads/" + t.BaseBranch})
+		tips := tipsOf[b]
+		if o, ok := own[b]; ok {
+			tips = []string{o}
+		}
+		args := slices.Concat(tips, []string{"^refs/heads/" + t.BaseBranch})
 		for _, n := range not {
 			args = append(args, "^"+n)
 		}

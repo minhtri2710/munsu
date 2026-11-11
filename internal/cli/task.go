@@ -360,7 +360,7 @@ munsu spawn fix.api soldier -m "take the API half"`,
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry, steer bool
-	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. A text over 256 KiB is refused; write it to a file in your tree and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. A text over 256 KiB is refused; write it to a file and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu send fix.login/soldier-1 "merge main in first"
 # a reader, once its round is open
 git diff | munsu send fix.login/reviewer-1.r1 -
@@ -700,6 +700,9 @@ munsu stop fix.login --discard --children stop`,
 				for _, d := range r.Dropped {
 					a.warn(d.String())
 				}
+				for _, d := range r.Detached {
+					a.warn(d.String())
+				}
 				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 					a.warn(k + " handed to " + r.Reparented[k])
 				}
@@ -716,7 +719,7 @@ munsu stop fix.login --discard --children stop`,
 			maps.Copy(reparented, r.Reparented)
 			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "pending_apply": append([]string{}, r.Pending...),
 				"stopped_children": append([]string{}, kids...), "deleted": append([]task.Deleted{}, r.Deleted...), "kept": append([]task.Kept{}, r.Kept...),
-				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...), "switched": r.Switched, "dropped": append([]task.Dropped{}, r.Dropped...)}
+				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...), "switched": r.Switched, "dropped": append([]task.Dropped{}, r.Dropped...), "detached": append([]task.Detached{}, r.Detached...)}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
@@ -727,6 +730,9 @@ munsu stop fix.login --discard --children stop`,
 						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would delete branch %s at %s in %s", d.Branch, d.Sha, d.Repo)))
 					}
 					for _, d := range r.Dropped {
+						fmt.Fprintln(w, ui.Warn(d.Would()))
+					}
+					for _, d := range r.Detached {
 						fmt.Fprintln(w, ui.Warn(d.Would()))
 					}
 					for _, k := range r.Kept {
@@ -760,6 +766,9 @@ munsu stop fix.login --discard --children stop`,
 					fmt.Fprintln(w, ui.Dim(b))
 				}
 				for _, d := range r.Dropped {
+					fmt.Fprintln(w, ui.Warn(d.String()))
+				}
+				for _, d := range r.Detached {
 					fmt.Fprintln(w, ui.Warn(d.String()))
 				}
 				if r.Switched != "" {
