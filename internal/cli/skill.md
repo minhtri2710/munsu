@@ -228,7 +228,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`, each with that command as `restore`, and the children a `--children stop` stopped under
-   `stopped_children`. A clone task's stop first fetches each seat's branch into the primary; `--discard` also names, under `detached`, commits on a tree's HEAD that no branch holds, with a `restore`.
+   `stopped_children`. A clone task's stop first fetches each seat's branch, and every other branch only its clone holds, into the primary (the latter kept, under `kept`, with its clone name as `from`); `--discard` also names, under `detached`, commits on a tree's HEAD that no branch holds, with a `restore`.
    `--dry-run` runs the checks before the kills and prints what the stop would stop, delete and hand off, or its refusal, which names every blocker those checks find,
    stopping and deleting nothing. The cwd check runs only on the real stop, and a `--seat` dry run
    in a clone task fetches the hand-in seat's branch into the primary.

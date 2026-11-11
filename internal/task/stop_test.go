@@ -193,6 +193,21 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: discard}
 		}
 	}
+	// switchedBack commits on a clone-local branch feature, then returns to the seat's branch at the
+	// base; with clash, the primary holds a feature of other work.
+	switchedBack := func(discard, clash bool) func(f *fixture, w *taskdir.Seat) StopOpts {
+		return func(f *fixture, w *taskdir.Seat) StopOpts {
+			if clash {
+				git(f.t, f.primary, "switch", "-q", "-c", "feature")
+				f.commit(f.primary, "other.txt")
+				git(f.t, f.primary, "switch", "-q", "main")
+			}
+			git(f.t, w.Tree.Path, "switch", "-q", "-c", "feature")
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "switch", "-q", w.Branch)
+			return StopOpts{Discard: discard}
+		}
+	}
 	// onMain commits on the clone's own main, a branch that dies with the clone.
 	onMain := func(discard bool) func(f *fixture, w *taskdir.Seat) StopOpts {
 		return func(f *fixture, w *taskdir.Seat) StopOpts {
@@ -321,7 +336,7 @@ func TestStopRefusals(t *testing.T) {
 			return o
 		}, "; munsu stop t1 --discard stops the task and keeps munsu/t1-mine for your own git"},
 		{"clone tree on a branch the seat made with an unreviewed commit", onClone, mine(false),
-			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, which only that tree holds, with commits main does not hold, up to <head>; no round passed munsu/t1-mine: drop it with munsu stop t1 --discard, or have a round pass it first; --discard drops munsu/t1-mine with t1/soldier-1's tree"},
+			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, and munsu/t1-mine has 1 commit past main, up to <head>; munsu stop t1 --discard stops the task and keeps munsu/t1-mine, unreviewed, for your own git"},
 		{"clone tree on a branch the seat made with an unreviewed commit, discarded", onClone, mine(true), ""},
 		{"clone tree on a branch the seat made, which git cannot read in the primary", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
 			o := mine(false)(f, w)
@@ -477,8 +492,11 @@ func TestStopRefusals(t *testing.T) {
 		{"tree detached with a commit no branch holds past the branch, discarded", 0, detach(true), ""},
 		{"clone tree detached with a commit no branch holds past the branch, discarded", onClone, detach(true), ""},
 		{"clone tree on main with a commit past the branch", onClone, onMain(false),
-			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"b.txt\")"},
+			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits only this clone holds (<h> \"b.txt\")"},
 		{"clone tree on main with a commit past the branch, discarded", onClone, onMain(true), ""},
+		{"clone tree with a commit on a branch it switched back from", onClone, switchedBack(false, false), ""},
+		{"clone tree with a commit on a branch it switched back from, discarded", onClone, switchedBack(true, false), ""},
+		{"clone tree with a commit on a branch it switched back from, whose name the primary holds with other work", onClone, switchedBack(false, true), ""},
 		{"clone writer with unmerged work, discarded", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
@@ -806,7 +824,7 @@ func TestStopRefusals(t *testing.T) {
 				t.Fatalf("dropped files %q, want %q", r.Dropped[0].Files, paths)
 			}
 			// A --discard stop names the commits no branch holds, which only a detached HEAD leaves.
-			if got, detached := len(r.Detached), strings.Contains(tc.name, "detached with a commit no branch holds past the branch, discarded") || strings.HasPrefix(tc.name, "clone tree on ") && strings.HasSuffix(tc.name, ", discarded"); got != map[bool]int{false: 0, true: 1}[detached] ||
+			if got, detached := len(r.Detached), strings.Contains(tc.name, "detached with a commit no branch holds past the branch, discarded"); got != map[bool]int{false: 0, true: 1}[detached] ||
 				got == 1 && (!strings.Contains(r.Detached[0].String(), "commits no branch holds") || !strings.Contains(r.Detached[0].String(), r.Detached[0].Sha[:7]) || !strings.Contains(d.Detached[0].Would(), "would drop commits no branch holds")) {
 				t.Fatalf("detached %+v, dry run %+v", r.Detached, d.Detached)
 			}
@@ -840,6 +858,24 @@ func TestStopRefusals(t *testing.T) {
 			for i := range left {
 				left[i].Restore = ""
 			}
+			// A branch kept from a clone, under its own name or, when the primary holds that name with
+			// other work, under one of the stop's, is in the primary at the tip named.
+			from := map[string]string{
+				"clone tree on a branch the seat made with an unreviewed commit, discarded":                                "munsu/t1-mine",
+				"clone tree on main with a commit past the branch, discarded":                                              "main",
+				"clone tree with a commit on a branch it switched back from":                                               "feature",
+				"clone tree with a commit on a branch it switched back from, discarded":                                    "feature",
+				"clone tree with a commit on a branch it switched back from, whose name the primary holds with other work": "feature",
+			}[tc.name]
+			for _, k := range r.Kept {
+				if tip, _ := exec.Command("git", "-C", f.primary, "rev-parse", "--verify", "-q", "refs/heads/"+k.Branch).Output(); strings.TrimSpace(string(tip)) != k.Sha {
+					t.Fatalf("kept %+v is not in the primary at its sha: %q", k, tip)
+				}
+			}
+			if renamed := strings.Contains(tc.name, "other work") || from == "main"; from != "" && (len(r.Kept) != 1 || r.Kept[0].From != from || renamed != (r.Kept[0].Branch != from)) {
+				t.Fatalf("kept %+v, want one from %q, renamed %v", r.Kept, from, renamed)
+			}
+			kept = slices.DeleteFunc(kept, func(d Deleted) bool { return !strings.HasPrefix(d.Branch, "munsu/") })
 			if !slices.Equal(left, kept) || slices.ContainsFunc(r.Kept, func(k Kept) bool { return k.Seat != "t1/soldier-1" }) {
 				t.Fatalf("the primary keeps %+v, the stop says it kept %+v", left, r.Kept)
 			}

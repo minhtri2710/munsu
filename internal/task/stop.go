@@ -124,14 +124,29 @@ func (d Deleted) String() string {
 	return fmt.Sprintf("deleted branch %s at %s; restore it with %s", d.Branch, d.Sha, d.Restore)
 }
 
-// Kept is a branch a seat's tree was on in place of its munsu branch, which a stop never deletes.
+// Kept is a branch a seat made in place of its munsu branch, which a stop never deletes. A clone's
+// branch only the clone holds, which a stop fetches into the primary before it removes the clone,
+// has From, the name it had there; it is Branch in the primary, unless the primary holds that
+// name with other work.
 type Kept struct {
 	Deleted
 	Seat string `json:"seat"`
+	From string `json:"from,omitempty"`
+}
+
+func (k Kept) text(is, how string) string {
+	if k.From == "" {
+		return fmt.Sprintf("%s branch %s at %s in %s: %s's tree %s on it, and a stop deletes only the branches munsu made", is, k.Branch, k.Sha, k.Repo, k.Seat, how)
+	}
+	return fmt.Sprintf("%s branch %s at %s in %s: %s's clone %s it as %s, and a stop fetches it there before it removes the clone", is, k.Branch, k.Sha, k.Repo, k.Seat, how, k.From)
 }
 
 func (k Kept) String() string {
-	return fmt.Sprintf("kept branch %s at %s in %s: %s's tree was on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)
+	return k.text("kept", map[bool]string{true: "held", false: "was"}[k.From != ""])
+}
+
+func (k Kept) Would() string {
+	return k.text("would keep", map[bool]string{true: "holds", false: "is"}[k.From != ""])
 }
 
 // Detached is the commits on the HEAD of seat Seat's tree Tree that no branch holds, which a --discard
@@ -871,17 +886,17 @@ func (p *stopping) fetches(e Env, name string) bool {
 	return worktree.CapsOf(cmp.Or(p.ss[name].Provider, p.t.defaultProvider(e, role))).Fetch
 }
 
-// strayList names the commits on the HEAD of seat name's tree g that nothing outliving the tree
-// holds: in a git-worktree tree, no branch, remote or tag, the primary sharing them; in a clone,
-// not its seat branch, which a stop fetches into the primary, nor its remotes, the primary's.
-// Its other branches die with it.
-func (p *stopping) strayList(ctx context.Context, e Env, name string, g worktree.Git) (string, error) {
-	if !p.fetches(e, name) {
-		return commitList(ctx, g, []string{"HEAD", "--not", "--branches", "--remotes", "--tags"})
-	}
-	args := []string{"HEAD", "--not", "--remotes"}
-	if _, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+p.ss[name].Branch); err == nil {
-		args = append(args, "refs/heads/"+p.ss[name].Branch)
+// strayList names the commits on the HEAD of seat name's tree g that no branch holds, which the
+// primary shares with a git-worktree tree. A clone's other branches are fetched into the primary
+// by a stop, so with rescued they hold commits too; a refusal, which comes before any fetch, counts
+// only its seat branch and its remotes, the primary's.
+func (p *stopping) strayList(ctx context.Context, e Env, name string, g worktree.Git, rescued bool) (string, error) {
+	args := []string{"HEAD", "--not", "--branches", "--remotes", "--tags"}
+	if p.fetches(e, name) && !rescued {
+		args = []string{"HEAD", "--not", "--remotes"}
+		if _, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+p.ss[name].Branch); err == nil {
+			args = append(args, "refs/heads/"+p.ss[name].Branch)
+		}
 	}
 	return commitList(ctx, g, args)
 }
@@ -902,7 +917,7 @@ func (p *stopping) strayOf(ctx context.Context, e Env, name string) (Detached, b
 		return Detached{}, false
 	}
 	g := e.Git(tree.Path, proj.CacheEnv)
-	cs, err := p.strayList(ctx, e, name, g)
+	cs, err := p.strayList(ctx, e, name, g, true)
 	if err != nil || cs == "" {
 		return Detached{}, false
 	}
@@ -914,14 +929,52 @@ func (p *stopping) strayOf(ctx context.Context, e Env, name string) (Detached, b
 	return Detached{t.tag(name), tree.Path, head, primary, strings.TrimPrefix(cs, " "), fmt.Sprintf("git -C %s branch %s-detached %s", primary, seatBranch(t.ID, name), head)}, true
 }
 
+// cloneBranches are the branches of seat name's clone, other than its munsu branch, whose commits
+// neither that branch nor the clone's remotes, the primary's, hold: they die with the clone. Each
+// is Kept in the primary under its own name, as a git-worktree seat's branch is, or, when the
+// primary holds that name with other work, under munsu/<task>-<seat>-<name>-<sha7>, which no
+// other work holds. The clone's tip is Sha; a branch git cannot read is left out.
+func (p *stopping) cloneBranches(ctx context.Context, e Env, g worktree.Git, name string) []Kept {
+	t, s := p.t, p.ss[name]
+	tree, err := p.owned(ctx, e, name)
+	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil || s.Branch == "" || !p.fetches(e, name) {
+		return nil
+	}
+	cg := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv)
+	out, err := cg.Run(ctx, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/")
+	if err != nil {
+		return nil
+	}
+	not := []string{"--not", "--remotes"}
+	if _, err := cg.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+s.Branch); err == nil {
+		not = append(not, "refs/heads/"+s.Branch)
+	}
+	var ks []Kept
+	for l := range strings.Lines(out) {
+		ref, tip, _ := strings.Cut(strings.TrimSpace(l), " ")
+		b, _ := strings.CutPrefix(ref, "refs/heads/")
+		if n, err := cg.Count(ctx, slices.Concat([]string{tip}, not)...); b == s.Branch || err != nil || n == "0" {
+			continue
+		}
+		to := b
+		if have, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+b); err == nil && have != tip {
+			to = fmt.Sprintf("munsu/%s-%s-%s-%.7s", t.ID, name, b, tip)
+		}
+		ks = append(ks, Kept{Deleted{Branch: to, Sha: tip, Repo: g.Dir}, t.tag(name), b})
+	}
+	slices.SortFunc(ks, func(x, y Kept) int { return strings.Compare(x.Branch, y.Branch) })
+	return ks
+}
+
 // rescue fetches into the primary g what only seat name's clone holds, before its release removes
-// it: the seat's branch, so the stop deletes it there and names a restore, and, with head, the
-// tree's HEAD. A fetch that fails warns and leaves the stop as it was; head is then not kept.
-func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name string, head bool) bool {
+// it: the seat's branch, so the stop deletes it there and names a restore, its cloneBranches, which
+// it returns as kept, and, with head, the tree's HEAD. A fetch that fails warns and leaves the stop
+// as it was; head, or that branch, is then not kept.
+func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name string, head bool) (bool, []Kept) {
 	t, s := p.t, p.ss[name]
 	tree, err := p.owned(ctx, e, name)
 	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil {
-		return false
+		return false, nil
 	}
 	warn := func(what string, err error) {
 		e.warn(fmt.Sprintf("seat %s: git cannot fetch its %s into the primary %s (%v), so its commits there are lost with the clone", t.tag(name), what, g.Dir, err))
@@ -932,14 +985,23 @@ func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name strin
 			warn("branch "+s.Branch, err)
 		}
 	}
+	var kept []Kept
+	for _, k := range p.cloneBranches(ctx, e, g, name) {
+		// No +: a branch of other work in the primary is never moved.
+		if _, err := g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "refs/heads/"+k.From+":refs/heads/"+k.Branch); err != nil {
+			warn("branch "+k.From, err)
+			continue
+		}
+		kept = append(kept, k)
+	}
 	if !head {
-		return false
+		return false, kept
 	}
 	if _, err := g.Run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--", tree.Path, "HEAD"); err != nil {
 		warn("HEAD", err)
-		return false
+		return false, kept
 	}
-	return true
+	return true, kept
 }
 
 // doomedTip is doomed's tip, but for a clone's seat, whose branch only the clone holds until a
@@ -1044,7 +1106,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		if ss[name].Caps().InPrimary {
 			continue
 		}
-		if b := t.seatBranch(gctx, e, tree.Path, ss[name]); b != "" {
+		// A clone's branches are Kept by cloneBranches.
+		if b := t.seatBranch(gctx, e, tree.Path, ss[name]); b != "" && !p.fetches(e, name) {
 			made[name] = b
 		}
 	}
@@ -1052,13 +1115,15 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		for _, name := range slices.Sorted(maps.Keys(made)) {
 			tip, err := g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+made[name])
 			if err == nil && !slices.ContainsFunc(gone, func(d Deleted) bool { return d.Branch == made[name] }) {
-				kept = append(kept, Kept{Deleted{Branch: made[name], Sha: tip, Repo: primary}, t.tag(name)})
+				kept = append(kept, Kept{Deleted{Branch: made[name], Sha: tip, Repo: primary}, t.tag(name), ""})
 			}
 		}
 		return kept
 	}
+	var fetched []Kept
 	if o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
+			fetched = append(fetched, p.cloneBranches(gctx, e, g, name)...)
 			if d, ok := p.dropOf(gctx, e, name); ok {
 				p.dropped = append(p.dropped, d)
 			}
@@ -1069,7 +1134,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
 		}
-		return gone, keep(), nil
+		return gone, append(keep(), fetched...), nil
 	}
 	names, trees := slices.Sorted(maps.Keys(ss)), []string(nil)
 	if closed, unended, err := t.kill(e, p.host, names...); err != nil {
@@ -1096,7 +1161,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		d, drops := p.dropOf(gctx, e, name)
 		sd, strays := p.strayOf(gctx, e, name)
 		if p.fetches(e, name) {
-			strays = p.rescue(gctx, e, g, name, strays) && strays
+			ok, ks := p.rescue(gctx, e, g, name, strays)
+			strays, fetched = strays && ok, append(fetched, ks...)
 		}
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
@@ -1127,7 +1193,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	}
 	os.Remove(e.Home.Cache(t.ID))
 	os.Remove(t.trees)
-	return gone, keep(), nil
+	return gone, append(keep(), fetched...), nil
 }
 
 // unkilled leads err, a failure of the kills, with what they did, which a seat's request result
