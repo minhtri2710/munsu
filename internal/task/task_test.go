@@ -794,6 +794,14 @@ func TestStartRefusals(t *testing.T) {
 		{"adapter with an unknown key", 0, func(f *fixture) {
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"colour: red\n"), 0o600)
 		}, "t1", ".munsu/harnesses/fake.yaml: yaml: line 9:…munsu check"},
+		{"user layout that does not validate", 0, func(f *fixture) {
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "count: 2", "count: 0", 1)), 0o600)
+		}, "t1", "layout duo does not validate…count must be at least 1…; fix it, then run munsu check"},
+		{"layout that validates until config gives a reader a harness that cannot isolate", onExact, func(f *fixture) {
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
+			os.WriteFile(f.e.Home.Harnesses("noiso.yaml"), []byte(strings.Replace(strings.Replace(fakeHarness, "name: fake", "name: noiso", 1), "isolate: {argv: [--isolate]}\n", "", 1)), 0o600)
+			f.e.Config.Defaults.Roles = map[string]config.Role{"reviewer": {Harness: []string{"noiso"}}}
+		}, "t1", "layout duo does not validate\nrole reviewer: harness noiso cannot isolate, which access read needs"},
 		{"project layout a user layout over a defaults layout that names none", 0, func(f *fixture) {
 			f.e.Config.Defaults.Layout = "nosuch"
 			p := f.e.Config.Projects["p"]

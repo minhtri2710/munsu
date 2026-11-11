@@ -258,6 +258,7 @@ func TestPinQuarantine(t *testing.T) {
 			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
+		{name: "missing platforms quarantines", manifest: "# platforms: none", cause: "names no platforms"},
 		{name: "empty platforms quarantines", manifest: "platforms: []", cause: "names no platforms"},
 		{name: "platform mismatch quarantines", manifest: "platforms: [plan9]", cause: "is not in the manifest"},
 		{name: "output over 1 MiB quarantines", cause: "output is over 1 MiB", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 1<<20-10)) }},
