@@ -895,7 +895,11 @@ func TestStopUnread(t *testing.T) {
 		{"queued, in the inbox and read", "stop lone --seat soldier-2 --json", false, true, false, "lone/seats/lead/outbox", []string{`"unread": []`}},
 		{"all read", "stop lone --json", false, true, false, "", []string{`"unread": []`}},
 		{"retired seat", "stop lone --json", false, false, true, "", []string{`"unread": []`}},
-		{"release notice", "stop lone --discard --json", false, true, false, "", []string{`"unread": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
+		{"release notice, files dropped", "stop lone --discard --json", false, true, false, "", []string{`"dropped": [`, `"count": 2`, `"left.txt"`, `/soldier-2"`}},
+		{"release notice, files dropped, dry run", "stop lone --discard --dry-run --json", false, true, false, "", []string{`"dropped": [`, `"count": 2`, `"left.txt"`}},
+		{"release notice, files dropped on a TTY", "stop lone --discard", true, true, false, "", []string{"dropped 2 files (uncommitted, untracked or ignored) with lone/soldier-2's tree", "left.txt"}},
+		{"release notice, files dropped on a TTY, dry run", "stop lone --discard --dry-run", true, true, false, "", []string{"would drop 2 files (uncommitted, untracked or ignored) with lone/soldier-2's tree", "left.txt"}},
+		{"release notice", "stop lone --discard --json", false, true, false, "", []string{`"unread": []`, `"dropped": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
 		{"release notice on a TTY", "stop lone --discard", true, true, false, "", []string{"lone stopped\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -915,6 +919,13 @@ func TestStopUnread(t *testing.T) {
 					t.Fatalf("enable tree: %s", r.err.String())
 				}
 				os.MkdirAll(tree, 0o700)
+				if strings.Contains(c.name, "dropped") {
+					if out, err := exec.Command("git", "init", "-q", tree).CombinedOutput(); err != nil {
+						t.Fatalf("git init: %v\n%s", err, out)
+					}
+					write(t, filepath.Join(tree, "left.txt"), []byte("x"))
+					write(t, filepath.Join(tree, "right.txt"), []byte("y"))
+				}
 				k.Plugins, s.Provider, s.Tree = []string{"tree"}, "tree", worktree.Tree{Path: tree}
 			}
 			write(t, d.TaskYAML(), k)
@@ -974,7 +985,7 @@ func TestStopUnread(t *testing.T) {
 					}
 				}
 			}
-			if printed := strings.Contains(r.err.String(), "\nMARK-release"); printed != (c.name == "release notice on a TTY") {
+			if printed := strings.Contains(r.err.String(), "\nMARK-release"); printed != (c.tty && strings.HasPrefix(c.name, "release notice") && !strings.Contains(c.name, "dry run")) {
 				t.Fatalf("release notice printed %v: %s", printed, r.err.String())
 			}
 		})

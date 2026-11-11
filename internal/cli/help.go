@@ -43,6 +43,9 @@ munsu help start`
 
 var pluginExample = `munsu plugin list
 munsu plugin enable notify
+# munsu init --plugin notify enables it too; its keys go under projects.<project>.plugin_keys.notify,
+# set with munsu config edit --file PATH: desktop: true, ntfy: <topic URL>, mute: true (send
+# nothing); it needs desktop or ntfy, and munsu plugin doctor notify checks them
 # your own plugin: write ~/.munsu/plugins/forge/plugin.yaml, then munsu plugin enable forge
 #   name: forge
 #   version: 1
