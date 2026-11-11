@@ -216,6 +216,8 @@ func (p *Host) check(name string) (*Manifest, string, config.Pin) {
 		return m, pin.Quarantine, pin
 	case err != nil:
 		return m, err.Error(), pin
+	case len(m.Platforms) == 0:
+		return m, "the manifest names no platforms; list " + runtime.GOOS + " under platforms:", pin
 	case !slices.Contains(m.Platforms, runtime.GOOS):
 		return m, "platform " + runtime.GOOS + " is not in the manifest", pin
 	case m.argv != nil:

@@ -49,7 +49,7 @@ munsu plugin enable notify
 #   exec: forge                    # in its dir, run as forge hook <hook> or forge command <cmd> <args>
 #   hooks: [` + strings.Join(hook.Names(), ", ") + `]
 #   commands: [pr]                 # run as munsu pr <id> [args]
-#   platforms: [darwin, linux]
+#   platforms: [darwin, linux]     # required: a manifest naming none is quarantined
 #   timeouts: {done: 60s, pr: 5m}  # ` + ui.Dur(plugin.DefaultTimeout) + ` by default, at most ` + fmt.Sprintf("%ds", plugin.HookLimit/time.Second) + ` for a hook and ` + ui.Dur(plugin.CommandLimit) + ` for a command
 # a hook reads one JSON object on stdin (v, hook, event, context, config, git_argv) and prints
 # one (at most 1 MiB, or the plugin is quarantined): ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to

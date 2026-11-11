@@ -259,7 +259,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if err := t.Layout.Validate(&facts{e: e}); err != nil {
-		return nil, fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err)
+		return nil, fmt.Errorf("layout %s does not validate; fix it, then run munsu check\n%w", t.Layout.Name, err)
 	}
 	ly, err := yaml.Marshal(t.Layout)
 	if err != nil {

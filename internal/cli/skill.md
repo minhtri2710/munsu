@@ -25,7 +25,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `--worktree` and `--layout` set that project's keys; without it they set the defaults.
    `--layout` takes only a name `munsu layout list` shows; init refuses any other before it
    writes. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
-   `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
+   `munsu doctor` names what is missing, each with its fix; it parses no harness or layout file (`munsu check` does), but it
    fails on a layout `config.yaml` names that does not exist. Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it

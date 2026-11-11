@@ -1716,7 +1716,7 @@ func TestRequestRefusals(t *testing.T) {
 		}, ""},
 		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
 		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
-		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate", false, func(f *fixture) {
+		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate; fix it, then run munsu check", false, func(f *fixture) {
 			p := f.e.Home.Layouts("duo.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
