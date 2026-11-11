@@ -413,13 +413,15 @@ func TestLsNotice(t *testing.T) {
 		parent       string
 		posted, acks bool
 		unacked      bool
+		mail         []string // files under seats/, the queued count is those not temp
 	}{
-		{"posted and unread", "scout", "", true, false, true},
-		{"posted and read", "scout", "", true, true, false},
-		{"not posted yet", "scout", "", false, false, false},
-		{"not a council", "solo", "", true, false, false},
-		{"a child's notice unread in the parent seat", "scout", "boss/captain-1", true, false, true},
-		{"a child's notice read in the parent seat", "scout", "boss/captain-1", true, true, false},
+		{"posted and unread", "scout", "", true, false, true, nil},
+		{"posted and read", "scout", "", true, true, false, nil},
+		{"not posted yet", "scout", "", false, false, false, nil},
+		{"not a council", "solo", "", true, false, false, nil},
+		{"a child's notice unread in the parent seat", "scout", "boss/captain-1", true, false, true, nil},
+		{"a child's notice read in the parent seat", "scout", "boss/captain-1", true, true, false, nil},
+		{"mail waiting in outboxes and released/, a temp file not", "solo", "", false, false, false, []string{"lead/outbox/m1", "soldier-1/rw/outbox/m2", "soldier-1/released/m3", "soldier-1/rw/outbox/.tmp-m4"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -433,6 +435,9 @@ func TestLsNotice(t *testing.T) {
 				taskDir(t, r.h.Tasks("boss"), "boss", "solo", nil)
 				inbox, ack = taskdir.Dir(r.h.Tasks("boss")).Seat("captain-1").Inbox(), r.h.Tasks("boss", "seats", "captain-1", "rw", "ack")
 			}
+			for _, m := range tc.mail {
+				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seats(), m), []byte{})
+			}
 			if tc.posted {
 				write(t, filepath.Join(inbox, "council_t1_u-t1_1"), []byte("notice\n"))
 			}
@@ -443,6 +448,9 @@ func TestLsNotice(t *testing.T) {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
 			s, err := r.a.snapshot("t1", "", false)
+			if want := len(slices.DeleteFunc(slices.Clone(tc.mail), func(m string) bool { return strings.Contains(m, "/.tmp-") })); err == nil && len(s.Tasks) == 1 && s.Tasks[0].Queued != want {
+				t.Fatalf("queued %d, want %d", s.Tasks[0].Queued, want)
+			}
 			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked || s.Tasks[0].Notices != nil || strings.Contains(r.out.String(), "council_t1") {
 				t.Fatalf("snapshot %+v: %v, want unacked %v", s.Tasks, err, tc.unacked)
 			}

@@ -481,6 +481,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 		return
 	}
 	var tip string
+	var behind bool
 	var r *paneRead
 	var err, cut error
 	look := w.glance(t, s)
@@ -491,6 +492,8 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 			cut = err
 		} else if err == nil && tip == h.Sha && look != nil {
 			r = look()
+		} else if err == nil && tip != h.Sha {
+			behind = t.Behind(gctx, e, h.Sha, tip)
 		}
 	})
 	if cut != nil {
@@ -500,12 +503,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	w.locked(t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
 		if err != nil || tip != h.Sha {
-			detail := ""
-			if err != nil {
-				first, _, _ := strings.Cut(err.Error(), "\n")
-				detail = " (" + first + ")"
-			}
-			why := notTip(h.Sha, t.Branch(s), tip, detail)
+			why := notTip(h.Sha, t.Branch(s), tip, err, behind)
 			w.record(t, p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), why)
 			return
@@ -526,15 +524,25 @@ func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
 
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
 // own rw/done, so only a full sha is quoted; any other names the tip instead. The seat usually
-// committed after it handed in, so the step is to hand in again at the tip, not to commit.
-func notTip(sha, branch, tip, detail string) string {
+// committed after it handed in, so the step is to hand in again at the tip, unless the sha is
+// not on the branch at all, where the seat must first get its commit onto it. err is why the tip
+// is unreadable, behind whether the sha is an ancestor of the tip.
+func notTip(sha, branch, tip string, err error, behind bool) string {
 	if !worktree.ShaRE.MatchString(sha) {
 		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; run munsu done again at the tip", branch, cmp.Or(tip, "unreadable"))
 	}
-	if tip == "" {
+	switch {
+	case tip == "":
+		detail := ""
+		if err != nil {
+			first, _, _ := strings.Cut(err.Error(), "\n")
+			detail = " (" + first + ")"
+		}
 		return fmt.Sprintf("hand-in %s is not the tip of %s%s; run munsu done again at the tip", sha, branch, detail)
+	case behind:
+		return fmt.Sprintf("hand-in %s is not the tip of %s: the branch moved on to %s; run munsu done again at the tip", sha, branch, tip)
 	}
-	return fmt.Sprintf("hand-in %s is not the tip of %s: the branch moved on to %s; run munsu done again at the tip", sha, branch, tip)
+	return fmt.Sprintf("hand-in %s is not on %s, whose tip is %s; check out %s (or bring the commit onto it), then run munsu done", sha, branch, tip, branch)
 }
 
 // reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has
@@ -711,7 +719,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		} else if tip, err := t.Tip(gctx, e, s); err != nil && gctx.Err() != nil {
 			cut = err
 		} else if err != nil || tip != h.Sha {
-			refusal = notTip(h.Sha, t.Branch(s), tip, "")
+			refusal = notTip(h.Sha, t.Branch(s), tip, err, err == nil && t.Behind(gctx, e, h.Sha, tip))
 		} else if err := t.Strangers(gctx, e, s, h.Sha); err != nil && gctx.Err() != nil {
 			cut = err
 		} else if err != nil {

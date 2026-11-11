@@ -150,6 +150,17 @@ func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
 	return sha, t.gone(e, err)
 }
 
+// Behind is whether sha is on the line ending at tip, so the branch moved on past it; a sha git
+// cannot find or that is off the branch is not.
+func (t *Task) Behind(ctx context.Context, e Env, sha, tip string) bool {
+	primary, err := t.primary(e)
+	if err != nil {
+		return false
+	}
+	_, err = e.Git(primary, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "merge-base", "--is-ancestor", sha, tip)
+	return err == nil
+}
+
 // Identity is the committer name and email every writer seat commits with.
 func (t *Task) Identity(seat string) (name, email string) {
 	return "munsu " + t.tag(seat), seat + "@" + t.ID + ".munsu.invalid"
