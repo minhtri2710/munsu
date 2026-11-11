@@ -712,7 +712,7 @@ func TestStartRefusals(t *testing.T) {
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
 		{"direct on a branch", 0, func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
 		{"direct on a primary that is no repo", 0, func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.RemoveAll(filepath.Join(f.primary, ".git")) }, "t1",
-			"not a git repository"},
+			"of project p is not a git repository"},
 		{"direct with no git on the PATH", 0, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			f.e.Environ = append(slices.Clone(f.e.Environ), "PATH="+filepath.Join(filepath.Dir(f.primary), "bin"))

@@ -131,7 +131,11 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if msg := strings.TrimSpace(stderr.String()); errors.As(err, new(*exec.ExitError)) && msg != "" {
-		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		e := fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		if strings.Contains(msg, "not a git repository") {
+			return "", notRepo{e}
+		}
+		return "", e
 	} else if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
@@ -170,6 +174,13 @@ var ShaRE = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 var ErrNoGit = errors.New("git not found on the filtered PATH")
 
 var ErrNoDir = errors.New("git dir does not exist")
+
+var ErrNotRepo = errors.New("not a git repository")
+
+// notRepo keeps git's own message and is ErrNotRepo.
+type notRepo struct{ error }
+
+func (notRepo) Is(target error) bool { return target == ErrNotRepo }
 
 type noDir string
 

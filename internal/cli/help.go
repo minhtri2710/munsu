@@ -52,7 +52,7 @@ munsu plugin enable notify
 #   platforms: [darwin, linux]
 #   timeouts: {done: 60s, pr: 5m}  # ` + ui.Dur(plugin.DefaultTimeout) + ` by default, at most ` + fmt.Sprintf("%ds", plugin.HookLimit/time.Second) + ` for a hook and ` + ui.Dur(plugin.CommandLimit) + ` for a command
 # a hook reads one JSON object on stdin (v, hook, event, context, config, git_argv) and prints
-# one: ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
+# one (at most 1 MiB, or the plugin is quarantined): ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
 # names, or its lead when to is empty or lead, a to naming a reader, neither a layout seat nor a
 # seat munsu spawn added, or a spawned seat since retired being refused, never moved to the lead,
 # the refusal naming the hook and logged in the watcher's log (watch.log under the service, stderr
