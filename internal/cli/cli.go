@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -138,6 +139,10 @@ func (a *app) run(args []string) int {
 	xerr := execute()
 	if xerr == nil && a.outErr != nil {
 		c, xerr = nil, fmt.Errorf("munsu could not write its output: %w", a.outErr)
+	}
+	if errors.Is(xerr, huh.ErrUserAborted) {
+		fmt.Fprintln(a.err, "left the form; nothing was changed")
+		return 1
 	}
 	if xerr != nil {
 		a.fail(c, xerr)

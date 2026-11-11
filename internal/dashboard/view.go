@@ -304,11 +304,13 @@ func (m *model) header(r ui.R) string {
 		sub += fmt.Sprintf(" · %d unacked", unacked)
 	}
 	lines := strings.Split(r.Header("dashboard", sub, snapshot.Pills(m.snap)...), "\n")
-	if m.snap.WatcherStep != "" {
-		lines = append(lines, ui.Warn(m.snap.WatcherNote+": "+m.snap.WatcherStep))
-	}
 	for i := range lines {
 		lines[i] = snapshot.Clip(lines[i], r.W)
+	}
+	if m.snap.WatcherStep != "" {
+		for l := range strings.SplitSeq(ui.WrapWords(m.snap.WatcherNote+": "+m.snap.WatcherStep, r.W), "\n") {
+			lines = append(lines, ui.Warn(l))
+		}
 	}
 	return strings.Join(lines, "\n")
 }

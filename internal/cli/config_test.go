@@ -41,6 +41,7 @@ func TestConfigRefusals(t *testing.T) {
 		{"form without a terminal", "", "", "", nil, nil,
 			"munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --file PATH with the whole new file, or --editor", "", ""},
 		{"form on a terminal", "", settingsIn(builtins, false, pane.Tmux, worktree.GitWorktree, "solo"), "", nil, nil, "", "worktree: git-worktree", ""},
+		{"form left with ctrl+c", "", "\x03", "", nil, nil, "left the form; nothing was changed", "", ""},
 		{"form for an unknown project", project, "1\n", "", nil, []string{"--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"form for a known project", project, settingsIn(builtins, true, pane.Tmux, "", ""), "", nil, []string{"--project", "app"}, "", "host: tmux", ""},
@@ -112,7 +113,7 @@ func TestConfigRefusals(t *testing.T) {
 				r.a.in = strings.NewReader("")
 			}
 			if c.in != "" {
-				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
+				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, c.in != "\x03"
 			}
 			args := []string{"config", "edit"}
 			for _, a := range c.args {

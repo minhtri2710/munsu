@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"charm.land/bubbles/v2/key"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/config"
@@ -759,7 +760,13 @@ func (a *app) modelEffort(hs []string, model, effort *string) []huh.Field {
 }
 
 func (a *app) form(fs ...huh.Field) error {
-	return huh.NewForm(huh.NewGroup(fs...)).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+	// huh's footer lists a field's own keys only, so each key that ends a field names the way out.
+	// Esc stays the filter's: huh's form would take it before the field does.
+	km := huh.NewDefaultKeyMap()
+	for _, k := range []*key.Binding{&km.Select.Next, &km.Select.Submit, &km.MultiSelect.Next, &km.MultiSelect.Submit, &km.Input.Next, &km.Input.Submit, &km.Confirm.Next, &km.Confirm.Submit} {
+		k.SetHelp(k.Help().Key, k.Help().Desc+" • ctrl+c leave")
+	}
+	return huh.NewForm(huh.NewGroup(fs...)).WithKeyMap(km).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
 }
 
 // offer is the installed plugins neither active nor disabled for project, "" for the defaults.

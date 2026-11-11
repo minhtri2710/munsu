@@ -360,7 +360,7 @@ munsu spawn fix.api soldier -m "take the API half"`,
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry, steer bool
-	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. A text over 256 KiB is refused; write it to a file in your tree and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu send fix.login/soldier-1 "merge main in first"
 # a reader, once its round is open
 git diff | munsu send fix.login/reviewer-1.r1 -
