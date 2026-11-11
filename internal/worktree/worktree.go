@@ -164,6 +164,23 @@ func (g Git) Changes(ctx context.Context) (string, error) {
 	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 }
 
+// Files lists every file with an uncommitted change or untracked, one path per file. The branch
+// header git prints first is skipped: Run trims its output, which would eat the leading space of
+// the first status line.
+func (g Git) Files(ctx context.Context) ([]string, error) {
+	out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--branch", "--untracked-files=all")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for l := range strings.Lines(out) {
+		if l = strings.TrimRight(l, "\n"); len(l) > 3 && !strings.HasPrefix(l, "## ") {
+			files = append(files, l[3:])
+		}
+	}
+	return files, nil
+}
+
 func (g Git) Count(ctx context.Context, args ...string) (string, error) {
 	return g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
 }

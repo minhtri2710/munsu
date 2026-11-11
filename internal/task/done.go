@@ -50,6 +50,7 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 	} else if err != nil {
 		return err
 	}
+	var left []string
 	if r.Access == layout.AccessWrite {
 		s, err := t.seat(e.Seat)
 		if err != nil {
@@ -70,9 +71,15 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 			}
 			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
+		left, _ = g.Files(ctx)
 	}
 	if r.Access != layout.AccessRead {
-		return store.WriteYAML(t.SeatDir(e.Seat).Done(), h)
+		err := store.WriteYAML(t.SeatDir(e.Seat).Done(), h)
+		if err == nil && len(left) > 0 {
+			e.warn(fmt.Sprintf("handed in %s, the commit alone; %s left out, uncommitted or untracked in your tree: %s",
+				h.Sha, Count(len(left), "file"), fileList(left[:min(len(left), fileCap)], len(left))))
+		}
+		return err
 	}
 	if m, err := t.SeatDir(e.Seat).ReadMark(); !errors.Is(err, fs.ErrNotExist) {
 		name, _ := taskdir.ParseName(e.Seat)

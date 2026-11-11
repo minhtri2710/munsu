@@ -1425,6 +1425,11 @@ func TestDone(t *testing.T) {
 			"/soldier-1 has no commit yet; commit your work there, then run munsu done again"},
 		{"hand-in seat at the base sha", "soldier-1", "", 10, nil, "is the task's base sha, so there is nothing to review; commit your work, then run munsu done again, or tell the lead with munsu send lead TEXT"},
 		{"hand-in seat past the base sha", "soldier-1", "", 10, commit, ""},
+		{"hand-in seat with files beside the commit", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
+			commit(t, f, tree)
+			os.WriteFile(filepath.Join(tree, "README"), []byte("edit\n"), 0o644)
+			os.WriteFile(filepath.Join(tree, "left.txt"), nil, 0o644)
+		}, ""},
 		{"hand-in seat at the latest round's sha", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
@@ -1473,9 +1478,18 @@ func TestDone(t *testing.T) {
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
+			f.warns = nil
 			before, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			err = Done(context.Background(), e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
 			want(t, err, tc.err)
+			// Files beside the commit are warned as left out of the hand-in, which still goes through.
+			if tc.name == "hand-in seat with files beside the commit" {
+				if len(f.warns) != 1 || !strings.Contains(f.warns[0], "the commit alone; 2 files left out") || !strings.Contains(f.warns[0], "left.txt") || !strings.Contains(f.warns[0], "README") {
+					t.Fatalf("warns %q", f.warns)
+				}
+			} else if len(f.warns) != 0 {
+				t.Fatalf("warns %q", f.warns)
+			}
 			after, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			if tc.err != "" {
 				if tc.seat != "" && string(after) != string(before) {

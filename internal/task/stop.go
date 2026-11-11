@@ -134,6 +134,35 @@ func (k Kept) String() string {
 	return fmt.Sprintf("kept branch %s at %s in %s: %s's tree was on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)
 }
 
+// fileCap is the files a Dropped or a done warning names.
+const fileCap = 10
+
+// Dropped is the files of seat Seat's tree Tree that a --discard stop deletes with it, uncommitted
+// and untracked: Count of them, and the first fileCap as Files. Ignored files are not counted.
+type Dropped struct {
+	Seat  string   `json:"seat"`
+	Tree  string   `json:"tree"`
+	Count int      `json:"count"`
+	Files []string `json:"files"`
+}
+
+func (d Dropped) text(verb string) string {
+	return fmt.Sprintf("%s %s with %s's tree %s, which no branch holds: %s", verb, Count(d.Count, "uncommitted or untracked file"), d.Seat, d.Tree, fileList(d.Files, d.Count))
+}
+
+func (d Dropped) String() string { return d.text("dropped") }
+
+func (d Dropped) Would() string { return d.text("would drop") }
+
+// fileList names files, which are the first of n.
+func fileList(files []string, n int) string {
+	s := strings.Join(files, ", ")
+	if n > len(files) {
+		s += fmt.Sprintf(" (and %d more)", n-len(files))
+	}
+	return s
+}
+
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted and Kept,
 // each child task it Stopped, each it Reparented, with the root task's lead it went to, and the
 // mail each seat a whole-task stop ended never read, Unread, all also when a later step fails;
@@ -142,8 +171,10 @@ func (k Kept) String() string {
 // as its tasks/.done record holds it; and Notices, for the caller to deliver: the stop apply
 // hooks' notices, and the release notices of a whole stop whose lead inbox moves or retires with
 // it, or that the watcher runs; Unpassed, each direct task's unpassed warning, also warned; and
-// Switched, what a direct stop's switch of the primary to the base branch did.
+// Switched, what a direct stop's switch of the primary to the base branch did; and Dropped, the
+// files a --discard stop deletes with the seats' trees.
 type StopResult struct {
+	Dropped    []Dropped
 	Deleted    []Deleted
 	Kept       []Kept
 	Already    bool
@@ -296,6 +327,8 @@ type stopping struct {
 	stops  []*stopping
 	root   *Task
 	again  string
+	// dropped is what teardown found a --discard stop deletes in the trees.
+	dropped []Dropped
 }
 
 type proof struct {
@@ -572,7 +605,10 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 		}
 	}
 	tg, kept, err := p.teardown(ctx, e, p.t.deliver(e))
-	r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...)
+	r.Deleted, r.Kept, r.Dropped = append(r.Deleted, tg...), append(r.Kept, kept...), append(r.Dropped, p.dropped...)
+	if err == nil && p.o.Discard && p.o.Seat == "" && p.t.direct(e) {
+		e.warn(directDiscard(e.Config.Projects[p.t.Project].Path))
+	}
 	if err == nil {
 		r.Unread = append(r.Unread, p.t.neverRead(e, p.ss)...)
 	}
@@ -622,6 +658,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		}()
 	}
 	tg, kept, err := p.teardown(ctx, e, notices)
+	r.Dropped = append(r.Dropped, p.dropped...)
 	if r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...); err != nil {
 		return err
 	}
@@ -729,6 +766,9 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 	ctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g, home := e.Git(proj.Path, proj.CacheEnv), cmp.Or(proj.Base, "main")
 	dirty, serr := g.Changes(ctx)
+	if discard {
+		e.warn(directDiscard(proj.Path))
+	}
 	if dirty != "" {
 		e.warn(fmt.Sprintf("uncommitted changes in %s stay for the Human", proj.Path))
 	}
@@ -758,6 +798,34 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 		}
 	}
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
+}
+
+// directDiscard is the note on --discard of a direct task, whose work is in the primary.
+func directDiscard(primary string) string {
+	return fmt.Sprintf("--discard drops nothing of a direct task: its files and commits are in the primary %s, which a stop keeps", primary)
+}
+
+// drops records the files of every writer's tree that a --discard stop deletes: one with no tree,
+// or whose files git cannot list, adds none. A direct writer's tree is the primary, which a stop
+// keeps.
+func (p *stopping) drops(ctx context.Context, e Env) {
+	t, proj := p.t, e.Config.Projects[p.t.Project]
+	p.dropped = nil
+	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
+		if _, r, _ := t.role(name); r.Access != layout.AccessWrite || p.ss[name].Caps().InPrimary {
+			continue
+		}
+		tree, err := p.owned(ctx, e, name)
+		if err != nil || tree.Path == "" {
+			continue
+		}
+		if _, err := os.Lstat(tree.Path); err != nil {
+			continue
+		}
+		if files, err := e.Git(tree.Path, proj.CacheEnv).Files(ctx); err == nil && len(files) > 0 {
+			p.dropped = append(p.dropped, Dropped{t.tag(name), tree.Path, len(files), files[:min(len(files), fileCap)]})
+		}
+	}
 }
 
 // subjectCap is the bytes of a seat-written commit subject a stop message quotes.
@@ -864,6 +932,9 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return kept
 	}
 	if o.DryRun {
+		if o.Discard {
+			p.drops(gctx, e)
+		}
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
 			if tip, ok := doomed(gctx, g, ss[name]); ok {
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
@@ -888,6 +959,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		if err := p.unsaved(gctx, e); err != nil {
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
+	} else {
+		p.drops(gctx, e)
 	}
 	for i, name := range names {
 		s := ss[name]

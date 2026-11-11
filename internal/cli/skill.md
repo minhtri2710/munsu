@@ -73,7 +73,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
    prints; `timeouts:` is {{.PluginTimeout}} by default, at most {{.HookLimit}} for a hook and {{.CommandLimit}} for a command. The
    `notice` hook runs on notices to you such as `attention` and `exit`, each kind named there, so
-   a plugin like notify reaches the Human away from the terminal.
+   a plugin like notify reaches the Human away from the terminal. Enable notify with `munsu plugin enable notify`, which `munsu init --plugin notify` also does; its keys, per project under `plugin_keys.notify`, are `desktop: true` (an OS notification), `ntfy: <topic URL>` and `mute: true` (send nothing), and it needs `desktop` or `ntfy`; `munsu plugin doctor notify` checks them.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
