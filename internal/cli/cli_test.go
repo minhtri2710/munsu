@@ -453,6 +453,7 @@ func TestRefusals(t *testing.T) {
 		"send with no ready watcher":                           {"the home's watcher is stopped, so the message waits for it; install its service with munsu service install"},
 		"a seat's send beside held mail with no ready watcher": {"so the message waits for it; it moves once a watcher runs", `"held": 1`},
 		"a seat's hand-in with no ready watcher":               {"so the hand-in waits for it; it moves once a watcher runs"},
+		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
 	}
 	for _, c := range []struct {
 		name, host, seat string

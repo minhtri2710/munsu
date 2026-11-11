@@ -68,6 +68,9 @@ munsu service status --json`, RunE: func(*cobra.Command, []string) error {
 			if err != nil {
 				return err
 			}
+			if a.e.Seat != "" && st.Next != "" {
+				st.Next = task.Step(a.e.Up(), "ask %s")
+			}
 			a.emit(st, func(w io.Writer) {
 				rows := [][2]string{{"service", st.Service}, {"manager", st.Manager}, {"registration", st.Registration},
 					{"state", st.State}, {"watcher", st.Watcher}, {"current", strconv.FormatBool(st.Current)}, {"restart needed", strconv.FormatBool(st.RestartNeeded)}}

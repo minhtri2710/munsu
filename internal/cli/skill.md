@@ -415,7 +415,7 @@ and puts the rest of its release and `stop` notices in the stopped task's lead's
 `[plugin <name> notice to <seat>; ...]` when `to` named a seat; a root task's go in its record,
 and the notification to the lead's pane names that path. A lead with no pane gets none:
 `munsu ls <id>` names where its unacked mail is. A command is never retried; Ctrl-C kills the
-plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change to
+plugin's processes. Output that breaks this shape or is over 1 MiB quarantines the plugin, and so does a change to
 its manifest or exec; the commands its manifest now declares refuse until you fix it and run
 `munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command
 reads as unknown, and the error names the plugin and why its manifest does not load.

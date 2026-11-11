@@ -165,6 +165,9 @@ func (t *Task) gone(e Env, err error) error {
 	if errors.Is(err, worktree.ErrNoDir) {
 		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", then run the command again"}
 	}
+	if errors.Is(err, worktree.ErrNotRepo) {
+		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s is not a git repository", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", or run git init there, then run the command again"}
+	}
 	return err
 }
 
