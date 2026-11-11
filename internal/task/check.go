@@ -243,6 +243,17 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	return errs, warns
 }
 
+// GoneProjects are the projects of c whose path does not exist, which start refuses; the Step of
+// each is the config fix start names.
+func GoneProjects(c *config.Config) (rs []*refusal.Refusal) {
+	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
+		if _, err := os.Stat(c.Projects[p].Path); errors.Is(err, fs.ErrNotExist) {
+			rs = append(rs, &refusal.Refusal{Why: noPath(c.Projects[p].Path, p), Step: noPathStep})
+		}
+	}
+	return rs
+}
+
 // PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file
 // in the home's prompts dir.
 func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {

@@ -362,7 +362,7 @@ func TestResolve(t *testing.T) {
 		{"bare name in two tasks", "", "soldier-1", "", "seat soldier-1 is ambiguous; name one of t1/soldier-1, t2/soldier-1", []string{"t1", "t2"}},
 		{"bare name is a task id", "", "t1", "", "t1 is a task, not a seat; name one of its seats as t1/<seat>, or list them with munsu ls t1", []string{"t1"}},
 		{"bare name in one task", "", "soldier-1", "t1", "", []string{"t1"}},
-		{"bare name nowhere", "", "nope-1", "", "no live task has a seat nope-1; name it as <id>/nope-1", []string{"t1"}},
+		{"bare name nowhere", "", "nope-1", "", "no live task has a seat nope-1; list the live seats with munsu ls", []string{"t1"}},
 		{"bare lead from the lead", "", "lead", "", "only in a seat…<id>/lead", []string{"t1"}},
 		{"bare name in a seat", "soldier-1", "soldier-1", "t2", "", []string{"t1", "t2"}},
 		{"full address", "", "t2/soldier-1", "t2", "", []string{"t1", "t2"}},

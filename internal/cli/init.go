@@ -268,6 +268,9 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 				fix := a.leadStep("add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check")
 				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
+			for _, r := range task.GoneProjects(c) {
+				cs = append(cs, check{Name: "project path", Detail: esc.Strip(r.Why), Fix: a.leadStep(r.Step + ", then run munsu doctor"), group: "Config", label: "project path"})
+			}
 			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts())); len(refs) > 0 {
 				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
 				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})

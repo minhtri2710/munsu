@@ -161,9 +161,15 @@ func (t *Task) primary(e Env) (string, error) {
 	return p, nil
 }
 
+const noPathStep = "fix it with " + EditConfig
+
+func noPath(path, project string) string {
+	return fmt.Sprintf("path %s of project %s does not exist", path, project)
+}
+
 func (t *Task) gone(e Env, err error) error {
 	if errors.Is(err, worktree.ErrNoDir) {
-		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", then run the command again"}
+		return &refusal.Refusal{Why: noPath(e.Config.Projects[t.Project].Path, t.Project), Step: noPathStep + ", then run the command again"}
 	}
 	if errors.Is(err, worktree.ErrNotRepo) {
 		return &refusal.Refusal{Why: fmt.Sprintf("path %s of project %s is not a git repository", e.Config.Projects[t.Project].Path, t.Project), Step: "fix it with " + EditConfig + ", or run git init there, then run the command again"}

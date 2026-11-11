@@ -224,6 +224,11 @@ func TestDiagnose(t *testing.T) {
 		{"dot file in tasks", beat.WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", beat.WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
+		{"seat exited, its stop did not finish", beat.WatcherReady, false, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = proc.Dead
+			tk, _ := Load(f.e, "t1")
+			store.WriteYAML(tk.dir.StopPending(), pendingStop{Cmd: "munsu stop t1 --seat soldier-1", Seat: "soldier-1"})
+		}, nil, []string{"dead_seat: the stop of seat t1/soldier-1 did not finish -> its stop did not finish: run munsu stop t1 --seat soldier-1 again"}},
 		{"seat whose pid runs another program, unreported", beat.WatcherReady, false, execd, []string{"t1/soldier-1"},
 			[]string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again"}},
 		{"seat whose pid runs another program, its pane gone, reported", beat.WatcherReady, false, func(f *fixture) {

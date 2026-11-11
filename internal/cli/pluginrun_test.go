@@ -203,7 +203,7 @@ func TestPluginCommandCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	sha := strings.Repeat("a", 40)
-	want := map[string]any{"task": "fix.login", "project": "app", "primary": "/src/app", "base_branch": "main", "branch": "munsu/fix.login-soldier-1",
+	want := map[string]any{"task": "fix.login", "project": "app", "primary": r.home, "base_branch": "main", "branch": "munsu/fix.login-soldier-1",
 		"rounds": []any{map[string]any{"n": 1.0, "sha": sha, "outcome": "PASS"}}}
 	if b, w := mustJSON(t, in.Context), mustJSON(t, want); in.V != 1 || in.Command != "land" || b != w {
 		t.Errorf("stdin v %d command %q context %s, want %s", in.V, in.Command, b, w)
