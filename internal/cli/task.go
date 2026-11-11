@@ -736,7 +736,7 @@ munsu stop fix.login --discard --children stop`,
 						fmt.Fprintln(w, ui.Warn(d.Would()))
 					}
 					for _, k := range r.Kept {
-						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would keep branch %s at %s in %s: %s's tree is on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)))
+						fmt.Fprintln(w, ui.Dim(k.Would()))
 					}
 					for _, k := range slices.Sorted(maps.Keys(reparented)) {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))

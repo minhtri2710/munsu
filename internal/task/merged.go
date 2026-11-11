@@ -25,7 +25,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
 	proj := e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var open, moved, keeps, drops []string
+	var open, moved, keeps []string
 	var bad []error
 	tipsOf, heads := map[string][]string{}, map[string]string{}
 	// own is a branch's own tip, which commits names in place of tipsOf's when a tree's HEAD, held
@@ -80,24 +80,25 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			}
 			if b := t.seatBranch(ctx, e, tree.Path, s); b == "" {
 				tips = append(tips, head)
-				if cs, _ := p.strayList(ctx, e, name, e.Git(tree.Path, proj.CacheEnv)); cs != "" {
-					moved = append(moved, fmt.Sprintf("%s/%s's HEAD holds commits no branch holds%s", t.ID, name, cs))
+				// A clone's other branches die with it, so only its seat branch and remotes count.
+				if cs, _ := p.strayList(ctx, e, name, e.Git(tree.Path, proj.CacheEnv), false); cs != "" {
+					moved = append(moved, fmt.Sprintf("%s/%s's HEAD holds commits %s%s", t.ID, name, map[bool]string{true: "only this clone holds", false: "no branch holds"}[p.fetches(e, name)], cs))
 				}
 			} else if check(b, []string{head}) {
 				at := fmt.Sprintf("%s/%s's tree is on %s, a branch munsu did not make, in place of %s", t.ID, name, b, s.Branch)
 				// A git-worktree tree shares its branches with the primary, which the stop keeps; a
-				// clone's live only in the clone, which release removes.
-				tip, ferr := g.Run(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/"+b)
-				switch {
-				case ferr != nil:
+				// clone's branch the stop fetches there first, and counts against the clone's remotes.
+				_, ferr := g.Run(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/"+b)
+				cg, base := g, "refs/heads/"+t.BaseBranch
+				if p.fetches(e, name) {
+					cg, base = e.Git(tree.Path, proj.CacheEnv), "refs/remotes/origin/"+t.BaseBranch
+				}
+				if ferr != nil {
 					bad = append(bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read branch %s in the primary %s (%v)", b, proj.Path, ferr), Step: fmt.Sprintf("fix git there, then run %s again", again)}})
-				case tip == head:
-					n, cerr := g.Count(ctx, head, "^refs/heads/"+t.BaseBranch)
+				} else {
+					n, cerr := cg.Count(ctx, head, "^"+base)
 					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, commits(n, cerr), t.BaseBranch, head))
 					keeps, heads[b] = append(keeps, b), head
-				default:
-					moved = append(moved, fmt.Sprintf("%s, which only that tree holds, with commits %s does not hold, up to %s", at, t.BaseBranch, head))
-					drops = append(drops, fmt.Sprintf("%s with %s/%s's tree", b, t.ID, name))
 				}
 			}
 		}
@@ -256,9 +257,6 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			step += ", or have a round pass " + Plural(len(unreviewed), "it", "them") + " first"
 		}
 		steps = append(steps, step)
-	}
-	if len(drops) > 0 {
-		steps = append(steps, "--discard drops "+and(drops))
 	}
 	rule := fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch)
 	// A --seat stop checks the hand-in seat's branch too, so its refusal states that rule. Only a
