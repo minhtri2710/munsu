@@ -169,6 +169,10 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		}
 		for _, u := range unreported {
 			step, _ := e.DeadStep(t, u[0])
+			if t.stopAgain(u[0]) != "" {
+				add("dead_seat", step, "the stop of seat %s did not finish", t.tag(u[0]))
+				continue
+			}
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}

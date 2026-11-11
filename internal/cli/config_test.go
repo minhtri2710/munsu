@@ -529,7 +529,7 @@ func TestDoctorGolden(t *testing.T) {
 			if c.failing {
 				// Project x's name carries an OSC 52 that no render may pass on.
 				write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\n"+
-					`projects: {app: {path: /src/app}, web: {path: /src/web, worktree: nope}, "x\e]52;c;cGF3bmVk\a": {path: /src/x}}`+"\n"))
+					`projects: {app: {path: `+r.home+`}, web: {path: `+r.home+`, worktree: nope}, "x\e]52;c;cGF3bmVk\a": {path: `+r.home+`}}`+"\n"))
 				os.Remove(r.h.WatchBeat())
 			}
 			if code := r.run("doctor"); code != map[bool]int{true: 1}[c.failing] {

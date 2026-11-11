@@ -24,6 +24,9 @@ munsu check --json`,
 			errs, warns := task.CheckFiles(a.e)
 			if c, err := config.Load(a.e.Home); err == nil {
 				warns = append(warns, task.NoLeadHarness(a.e, c)...)
+				for _, r := range task.GoneProjects(c) {
+					warns = append(warns, a.e.Home.Config()+": "+r.Why+"; "+r.Step+", then run munsu check")
+				}
 			}
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()

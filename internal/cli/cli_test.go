@@ -198,7 +198,7 @@ func (r *rig) fixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, r.h.Config(), config.Config{Labels: map[string]string{"lead": "general"},
-		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+		Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: r.home}}})
 	td := taskdir.Dir(d)
 	s1, s2, rv := td.Seat("soldier-1"), td.Seat("soldier-2"), td.Seat("reviewer-1.r1")
 	write(t, td.TaskYAML(), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
@@ -555,7 +555,7 @@ func TestRefusals(t *testing.T) {
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
-		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},
+		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "of project app is not a git repository", nil},
 		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a
 		// ready watcher.
 		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
@@ -582,7 +582,7 @@ func TestRefusals(t *testing.T) {
 			}
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: c.host,
 				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
-				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+				Projects: map[string]config.Project{"app": {Path: r.home}}})
 			if c.setup != nil {
 				c.setup(t, r)
 			}
@@ -1365,7 +1365,7 @@ func TestDoctorHookContext(t *testing.T) {
 			r := newRig(t, tty)
 			r.fixture(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
-				Projects: map[string]config.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
+				Projects: map[string]config.Project{"app": {Path: r.home}, "web": {Path: r.home}}})
 			r.plugin(t)
 			write(t, r.h.Plugins("p1", "run"), []byte("#!/bin/sh\ncat >> \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {
@@ -1375,7 +1375,7 @@ func TestDoctorHookContext(t *testing.T) {
 				t.Fatalf("doctor: %s", r.err.String())
 			}
 			in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
-			if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"web"`) {
+			if !strings.Contains(string(in), `"primary":"`+r.home+`"`) || !strings.Contains(string(in), `"project":"web"`) {
 				t.Errorf("doctor hook stdin lacks primary and project: %s", in)
 			}
 			if strings.Contains(r.err.String(), "repo red") {

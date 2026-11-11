@@ -26,7 +26,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `--layout` takes only a name `munsu layout list` shows; init refuses any other before it
    writes. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it
-   fails on a layout `config.yaml` names that does not exist. Its `dead_seat` names a dead seat
+   fails on a layout `config.yaml` names that does not exist, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its one `no_watcher` finding means the home's watcher is
@@ -139,8 +139,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    tasks started afterwards, since a task keeps its copy, and `munsu config edit` accepts one only
    when its file is already in `~/.munsu/prompts/`.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, and `queued` mail a `send` left that a stopped watcher has not routed yet.
-   `munsu dashboard` is that view live on a terminal, for the Human; its keys run attach, send,
-   review, restart and stop on the selection, and `munsu help dashboard` lists them. Its capture
+   `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
+   review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
    pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
    Only it shows a seat's time left before `silent`; `munsu ls`, text or JSON, has no such timer.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for

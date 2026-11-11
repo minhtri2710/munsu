@@ -872,7 +872,7 @@ func TestSeatPaneRefusals(t *testing.T) {
 			r.fixture(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: c.host,
 				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"claude"}}, "reviewer": {Harness: config.Names{"pi"}}}},
-				Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
+				Projects: map[string]config.Project{"app": {Path: r.home}}})
 			var attached string
 			built, build := 0, attachHosts(&attached, false, proc.Alive, false)
 			r.a.host = func(name string, home store.Home) (pane.Host, error) {

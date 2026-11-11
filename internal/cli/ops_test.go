@@ -106,7 +106,7 @@ func TestDoctorExit(t *testing.T) {
 	}
 	config := func(projects string) func(*testing.T, *rig) {
 		return func(t *testing.T, r *rig) {
-			write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\nprojects: {"+projects+"}\n"))
+			write(t, r.h.Config(), []byte("labels: {lead: general}\ndefaults: {host: tmux}\nprojects: {"+strings.ReplaceAll(projects, "/src/app", r.home)+"}\n"))
 		}
 	}
 	enable := func(reply string) func(*testing.T, *rig) {
@@ -171,6 +171,8 @@ func TestDoctorExit(t *testing.T) {
 		{"project layout a user layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: mine}"), func(t *testing.T, r *rig) {
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 		}}, true, 0, "✓ ok  app  direct", 0, ""},
+		{"project path gone", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/gone}")}, true, 1,
+			"project path  path /src/gone of project app does not exist", 1, "doctor found 1 failed check;"},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
 		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, one},
@@ -287,12 +289,13 @@ func TestCheck(t *testing.T) {
 			`"$HOME/.munsu/config.yaml: projects.app.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},
 		{"project layout a user layout", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed,
 			"config.yaml": "projects: {app: {path: /src/app, layout: mine}}\n"}, 0, `"errors": [],`},
+		{"project path gone", map[string]string{"config.yaml": "projects: {app: {path: /src/gone}}\n"}, 0, `path /src/gone of project app does not exist; fix it with munsu config edit`},
 		{"enabled plugin without its pin", map[string]string{"config.yaml": "plugins: {enabled: [p1]}\n", "plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 1, "plugin p1: no pin; fix it, then run munsu plugin enable p1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			for f, body := range tc.files {
-				write(t, filepath.Join(r.h.Root, f), []byte(body))
+				write(t, filepath.Join(r.h.Root, f), []byte(strings.ReplaceAll(body, "/src/app", `"`+r.home+`"`)))
 			}
 			code := r.run("check")
 			if out := strings.ReplaceAll(r.out.String(), r.home, "$HOME"); code != tc.code || !strings.Contains(out, tc.report) {

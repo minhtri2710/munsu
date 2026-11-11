@@ -753,7 +753,7 @@ func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string,
 	case len(hits) == 0 && addr == "lead":
 		return "", "", errors.New("a bare lead names its own task's lead only in a seat; name it as <id>/lead")
 	case len(hits) == 0:
-		return "", "", fmt.Errorf("no live task has a seat %s; name it as <id>/%s", addr, addr)
+		return "", "", fmt.Errorf("no live task has a seat %s; list the live seats with munsu ls", addr)
 	case len(hits) > 1:
 		return "", "", &AmbiguousError{addr, hits}
 	}
