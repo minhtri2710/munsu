@@ -26,6 +26,7 @@ case $PART in (mac|e2e|all) ;; (*) echo "usage: darwin.sh <sha> [mac|e2e|all] [t
 case $TAG in (''|*[!A-Za-z0-9._-]*) echo "tag: letters, digits, . _ - only"; exit 2;; esac
 S7=$(printf %.7s "$SHA")
 UT=$(getconf DARWIN_USER_TEMP_DIR)
+case $UT in (/*/) ;; (*) echo "no DARWIN_USER_TEMP_DIR"; exit 2;; esac
 T=${UT}m.$$ R=$HOME/.cache/munsu-lanes/$S7-$$
 # The longest socket path the e2e makes under TMPDIR; over 100 bytes the run refuses to start.
 [ $((${#T} + 33)) -le 100 ] || { echo "TMPDIR $T leaves no room for a tmux socket under 100 bytes"; exit 2; }
@@ -86,10 +87,25 @@ down() {
   [ -z "$rt" ] && say "no e2e root left" || say "LEFT e2e roots: $(echo $rt)"
   cd / && rm -rf "$R" "$T" && say "removed $R and $T"
 }
-# renv runs a command in the run's private env: what the host's terminal and harness set is unset,
+# renv execs a command (call it in a subshell, or in the background, where $! is then that command)
+# in the run's private env: what the host's terminal and harness set is unset, every HERDR_ name the
+# herdr binary or munsu reads among it (found by grepping the repo and the binary's strings),
 # HOME and TMUX_TMPDIR (so the default herdr socket too) are in the run dir.
 renv() {
-  env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH -u TMUX -u TMUX_PANE -u NO_COLOR -u GOFLAGS -u GOENV -u GOTMPDIR \
+  exec env \
+    -u HERDR_ACTION -u HERDR_ACTIVE_PANE_CWD -u HERDR_ACTIVE_PANE_ID -u HERDR_ACTIVE_TAB_ID -u HERDR_ACTIVE_WORKSPACE_ID \
+    -u HERDR_AGENT_DETECTION_MANIFEST_CATALOG_URL -u HERDR_BIN_PATH -u HERDR_CHANNEL -u HERDR_CLIENT_SOCKET_PATH -u HERDR_CONFIG_PATH \
+    -u HERDR_DEBUG_OSC_EVIDENCE -u HERDR_DEVIN_LIST_JSON -u HERDR_DISABLE_SOUND -u HERDR_ENV -u HERDR_EXPECTED_BUILD_ID \
+    -u HERDR_FAKE_PRODUCT_ANNOUNCEMENT_BODY -u HERDR_FAKE_PRODUCT_ANNOUNCEMENT_BODY_FILE -u HERDR_FAKE_PRODUCT_ANNOUNCEMENT_ID \
+    -u HERDR_FAKE_PRODUCT_ANNOUNCEMENT_TITLE -u HERDR_FAKE_UPDATE_NOTES_VERSION -u HERDR_FAKE_UPDATE_VERSION -u HERDR_HOME \
+    -u HERDR_HOOK_INPUT_FILE -u HERDR_INSTALL_DIR -u HERDR_INTEGRATION_ID -u HERDR_INTEGRATION_VERSION -u HERDR_LOG \
+    -u HERDR_MACOS_SERVER_CONTEXT -u HERDR_MANIFEST_URL -u HERDR_OMP_IDLE_DEBOUNCE_MS -u HERDR_OMP_RETRY_GRACE_MS -u HERDR_PANE_ID \
+    -u HERDR_PANE_RUNTIME_ID -u HERDR_PLUGIN_ACTION_ID -u HERDR_PLUGIN_CLICKED_URL -u HERDR_PLUGIN_CONFIG_DIR \
+    -u HERDR_PLUGIN_CONTEXT_JSON -u HERDR_PLUGIN_ENTRYPOINT_ID -u HERDR_PLUGIN_EVENT -u HERDR_PLUGIN_EVENT_JSON -u HERDR_PLUGIN_ID \
+    -u HERDR_PLUGIN_LINK_HANDLER_ID -u HERDR_PLUGIN_ROOT -u HERDR_PLUGIN_STATE_DIR -u HERDR_REATTACH_COMMAND -u HERDR_REMOTE_BINARY \
+    -u HERDR_REMOTE_KEYBINDINGS -u HERDR_REMOTE_PREFERENCES_IDENTITY -u HERDR_RENDER_PROF -u HERDR_SESSION -u HERDR_SOCKET_PATH \
+    -u HERDR_STARTUP_CWD -u HERDR_TAB_ID -u HERDR_TEST_HANDOFF_IMPORT_FAIL -u HERDR_WORKSPACE_ID \
+    -u TMUX -u TMUX_PANE -u NO_COLOR -u GOFLAGS -u GOENV -u GOTMPDIR \
     HOME="$R/h" TMPDIR="$T" TMUX_TMPDIR="$R/tmux" GOCACHE="$R/gocache" GOPATH="$GP" GOTOOLCHAIN=local "$@"
 }
 
@@ -130,12 +146,13 @@ mkdir -p "$HOME/.cache/munsu-lanes"
 R0=$R T0=$T
 sweepold
 R=$R0 T=$T0
-mkdir "$R" "$R/src" "$R/h" "$R/tmux" "$T" || { say "ABORT: cannot make $R and $T"; rel; quit 3; }
+mkdir "$R" || { say "ABORT: cannot make $R"; rel; quit 3; }
 MADE=1
 rec > "$R/.holder"
+mkdir "$R/src" "$R/h" "$R/tmux" "$T" || { say "ABORT: cannot make the dirs of $R and $T"; down; rel; quit 3; }
 for d in /tmp/munsu-e2e.*; do [ -e "$d" ] && echo "$d"; done > "$R/e2e-before"
 git -C "$M" archive "$SHA" | tar -x -C "$R/src" || { say "ABORT: git archive of $SHA failed"; down; rel; quit 3; }
-cd "$R/src" || exit 3
+cd "$R/src" || { down; rel; quit 3; }
 say "run (bound 3600s)"
 renv perl -e "$GUARD" $$ 3600 sh "$H/darwin-body.sh" "$PART" "$SHA" "$O" > "$O/body.log" 2>&1 &
 P=$!

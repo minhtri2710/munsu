@@ -44,7 +44,7 @@ func TestHostVerdict(t *testing.T) {
 }
 
 // record writes, byte for byte, the owner record scripts/testdata/e2e-owner.yaml that
-// TestDarwinWrap gives darwin-wrap.pl, which reads its program line.
+// TestDarwin gives darwin.sh, which reads its program line.
 func TestEndProvesOwnership(t *testing.T) {
 	{
 		golden := filepath.Join("..", "scripts", "testdata", "e2e-owner.yaml")

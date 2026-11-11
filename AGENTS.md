@@ -29,9 +29,9 @@ skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, re
 `-skip` list and its own list in `scripts/lanes/e2e-select.sh`.
 
 A darwin run touches only `~/.cache/munsu-lanes/<sha7>-<pid>`, its `TMPDIR`
-(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, and the tmux and herdr servers
-on sockets in those dirs. A linux run touches only colima profile `ci` and containers named
-`munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
+(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, the tmux and herdr servers
+on sockets in those dirs, the go module cache, `~/.paseo/locks/munsu-darwin` and its log dir. A linux run touches only colima profile `ci`, the shared
+`~/.paseo/locks/colima-ci` and `munsu-linux-slots`, and containers named `munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
 context, another project's files, containers or processes, or a server the run did not start.
 Signal only processes the run recorded, never `pkill` or `killall`.
 

@@ -120,7 +120,7 @@ version) echo "go version stub"; exit 0;;
 list) echo example.com/p; exit 0;;
 build|vet) exit ${STUB_BUILD:-0};;
 esac
-echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset}" >> "$STUB_LOG"
+echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset} HERDR_CONFIG_PATH=${HERDR_CONFIG_PATH-unset}" >> "$STUB_LOG"
 case " $* " in
 *' -json '*) exit ${STUB_MAC:-0};;
 *" -run ^$ "*) [ "${STUB_ROOT-}" = run ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); exit 0;;
@@ -134,7 +134,10 @@ tmux)
     d=$TMPDIR; [ "$STUB_ROOT" = other ] && d=/tmp/elsewhere
     sed "s|/TMPDIR|$d|" "$STUB_GOLDEN" > "$r/owner"
   fi
-  if [ -n "${STUB_HOLD-}" ]; then echo "held $$" >> "$STUB_LOG"; while :; do sleep 0.1; done; fi
+  if [ -n "${STUB_HOLD-}" ]; then
+    trap '' TERM; echo "held $$" >> "$STUB_LOG"
+    while :; do [ -d "$TMPDIR" ] || echo "tmpdir gone while running" >> "$STUB_LOG"; sleep 0.1; done
+  fi
   exit ${STUB_TMUX:-0};;
 herdr) exit ${STUB_HERDR:-0};;
 *) exit ${STUB_GATE:-0};;
@@ -184,7 +187,7 @@ func TestDarwin(t *testing.T) {
 		{"gate fails", "@ all t", "STUB_GATE=1", "", 1, []string{"GATE EXIT=1", "DARWIN EXIT=1"}, ""},
 		{"live lock holder, TERM while waiting", "@ all t", "", "livelock", 143, []string{"lock held by", "DARWIN EXIT=143"}, "reclaiming"},
 		{"gone lock holder", "@ all t", "", "gonelock", 0, append([]string{"reclaiming", "sweeping"}, green...), "lock held by"},
-		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "TMUX EXIT"},
+		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "gone while running"},
 		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "e2e sweep of", "no e2e root left"}, ""},
 		{"e2e root another process made", "@ all t", "STUB_ROOT=other", "root", 0, []string{"no e2e root left"}, "kill-server"},
 	} {
@@ -198,7 +201,7 @@ func TestDarwin(t *testing.T) {
 				filepath.Join(bin, "rex"):   "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
 			})
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
-				"TMUX=1", "HERDR_ENV=1", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
+				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
 			if r.stub != "" {
 				env = append(env, r.stub)
 			}
@@ -333,7 +336,7 @@ func TestDarwin(t *testing.T) {
 			if h, _ := os.ReadFile(filepath.Join(locks, "munsu-darwin", "holder")); (len(h) != 0) != (r.kind == "livelock") {
 				t.Errorf("lock holder %q left, want it only for another run's live holder", h)
 			}
-			if r.name == "all lanes pass" && (!strings.Contains(string(log), "TMUX=unset HERDR_ENV=unset NO_COLOR=unset") || !strings.Contains(string(log), "HOME=munsu-lanes/"+sha[:7])) {
+			if r.name == "all lanes pass" && (!strings.Contains(string(log), "TMUX=unset HERDR_ENV=unset NO_COLOR=unset HERDR_CONFIG_PATH=unset") || !strings.Contains(string(log), "HOME=munsu-lanes/"+sha[:7])) {
 				t.Errorf("calls %q lack the unset env or the run dir HOME", log)
 			}
 		})

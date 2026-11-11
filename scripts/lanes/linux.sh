@@ -65,9 +65,9 @@ LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-# prune's *sh test and the empty holders/<pid> file are shared with apexinvest
-# (scripts/lib/ci-lock.sh) and jay-garden (tools/remote/beos-max.sh), which write and prune the
-# same dir; it moves to a pid+lstart holder only when all three move together.
+# prune's *sh test and the empty holders/<pid> file are the format the other projects that share
+# ci (apex, jay-garden) write and prune in the same dir; it moves to a pid+lstart holder only when
+# all of them move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
 SL=$ST/locks/munsu-linux-slots
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
