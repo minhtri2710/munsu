@@ -258,6 +258,11 @@ func (h *herdr) Spawn(a Addr, cwd, _ string, argv []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	// herdr starts the pane in a login shell, whose profile may reset PATH; the seat gets this
+	// process's, as in a tmux pane.
+	if path := h.env("PATH"); path != "" {
+		argv = append([]string{"env", "PATH=" + path}, argv...)
+	}
 	_, err = h.hr("pane", "run", p.PaneID, "exec "+shellJoin(argv))
 	return pid, err
 }
