@@ -30,7 +30,11 @@ func (d Dir) StartLock() string    { return d.at("start.lock") }
 func (d Dir) Round() string        { return d.at("round") }
 func (d Dir) PendingApply() string { return d.at("pending-apply.yaml") }
 func (d Dir) StopReason() string   { return d.at("stop-reason") }
-func (d Dir) Seats() string        { return d.at("seats") }
+
+// StopPending holds the stop whose release of a tree failed, its command to run again and the seat
+// it was for, written then and removed once a stop of that seat gets past its teardown.
+func (d Dir) StopPending() string { return d.at("stop-pending") }
+func (d Dir) Seats() string       { return d.at("seats") }
 
 // Role is roles/<role>.md, the role's prompt.
 func (d Dir) Role(role string) string { return d.at("roles", role+".md") }

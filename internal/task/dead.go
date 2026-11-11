@@ -26,6 +26,10 @@ func (l lostReader) Unwrap() error { return l.error }
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
 // revives is true only when the step restarts this seat.
 func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
+	// A seat whose release failed in a stop is finished by that stop again, which a restart is not.
+	if cmd := t.stopAgain(seat); cmd != "" {
+		return fmt.Sprintf("its stop did not finish: run %s again", cmd), false
+	}
 	err := t.restartable(seat)
 	var r *refusal.Refusal
 	switch {
@@ -121,9 +125,15 @@ func (t *Task) AllDead(read map[string]proc.State) []string {
 // voted, since a new round drops the votes in, and give a new round only for a reader that does
 // not come back. With only voted readers dead, the step is to wait for their round's tally.
 func (t *Task) AllDeadStep(dead []string) string {
-	var writers, readers []string
+	var writers, readers, finish []string
 	gone := false
 	for _, s := range dead {
+		if cmd := t.stopAgain(s); cmd != "" {
+			if !slices.Contains(finish, cmd) {
+				finish = append(finish, cmd)
+			}
+			continue
+		}
 		restart := fmt.Sprintf("munsu restart %s/%s", t.ID, s)
 		switch _, r, err := t.role(s); {
 		case err != nil || r.Access != layout.AccessRead:
@@ -135,6 +145,9 @@ func (t *Task) AllDeadStep(dead []string) string {
 		}
 	}
 	var steps []string
+	for _, cmd := range finish {
+		steps = append(steps, "run "+cmd+" again to finish the stop that failed")
+	}
 	if len(writers) > 0 {
 		steps = append(steps, "restart the writers with "+strings.Join(writers, ", "))
 	}
