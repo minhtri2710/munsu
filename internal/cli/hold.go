@@ -54,6 +54,9 @@ func (a *app) releaseCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if n > 0 {
+				a.queued("the released messages wait")
+			}
 			a.emit(map[string]any{"seat": as[0], "released": n}, func(w io.Writer) {
 				if n == 0 {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(as[0]), ui.Dim("has no held messages"))

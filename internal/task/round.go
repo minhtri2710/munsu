@@ -151,8 +151,11 @@ func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
 }
 
 // Behind is whether sha is on the line ending at tip, so the branch moved on past it; a sha git
-// cannot find or that is off the branch is not.
+// cannot find, that is no full sha, or that is off the branch is not.
 func (t *Task) Behind(ctx context.Context, e Env, sha, tip string) bool {
+	if !worktree.ShaRE.MatchString(sha) {
+		return false
+	}
 	primary, err := t.primary(e)
 	if err != nil {
 		return false

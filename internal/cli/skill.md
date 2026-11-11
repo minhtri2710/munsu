@@ -77,7 +77,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
-   writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its retry.
+   writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its retry. Leaving a form, such as `munsu config edit`'s, with ctrl+c exits 1 and changes nothing.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -148,7 +148,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    it exits 3 when `--timeout` (default {{.InboxWait}}) passes with nothing, so set `--timeout` below your shell tool's
    limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. While lead mail waits, the pane that ran `munsu start` is notified `munsu: unread messages for task <id>; run munsu inbox`: on herdr a herdr notification, on Rex a desktop notification, on tmux a `display-message` on the status line of the client tmux picks, not in the pane. A herdr lead also gets the doorbell line typed into its pane, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; munsu types nothing else into your pane. A lead with no pane gets neither. When you are not between steps, keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
    In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
-   live child task, and its latest round has an outcome; a stopped task's record reads the same.
+   live child task, and its latest round has an outcome; a stopped task's record reads the same and lists `older`, the `at` and `path` of earlier runs of its id.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -314,8 +314,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
 A seat's brief names its commands; knowing them tells you what it can and cannot do.
 - `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
 - `munsu send lead TEXT` or `munsu send <seat> TEXT` sends, up to 256 KiB (a longer text is refused; send a file's path); the layout's `reports_to` edges decide the route.
-- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. It returns at once; the watcher checks the hand-in after, and a refusal lands in the seat's inbox. A hand-in with no commit past
-  the task's base is refused to the seat alone; you get no notice. A worker, any writer but the
+- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. It returns at once; the watcher checks the hand-in after. The hand-in seat's `munsu done` with no commit past
+  the task's base is refused to the seat alone. A later watcher refusal (not the tip of its branch, a `done` hook) lands in that seat's inbox and in yours as a `refused` notice; a worker's lands in its own alone. A worker, any writer but the
   hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to (you,
   in squad); the hand-in seat merges the worker's branch with `git merge --no-ff --no-edit`, in
   squad once you name it to it. A reader ends with `munsu done PASS|FAIL|BLOCKED -m REASONS`. A
