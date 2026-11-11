@@ -236,6 +236,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 	}
+	raw := t.Layout
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
@@ -259,7 +260,12 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if err := t.Layout.Validate(&facts{e: e}); err != nil {
-		return nil, fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err)
+		// munsu check validates the layout file as written, so it names this only when the file itself fails.
+		step := ""
+		if raw.Validate(&facts{e: e}) != nil {
+			step = fixCheck
+		}
+		return nil, refusal.Lead("", fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err), step)
 	}
 	ly, err := yaml.Marshal(t.Layout)
 	if err != nil {
