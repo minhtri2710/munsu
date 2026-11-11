@@ -101,7 +101,7 @@ func TestInboxWaitNoTask(t *testing.T) {
 		err  string
 	}{
 		{"lead wait with no live task", []string{"--wait", "--timeout", "0"}, "stopped waiting: no live task to wait on"},
-		{"lead timeout without wait, no live task", []string{"--timeout", "1m"}, "--timeout only applies with --wait; no live task to wait on"},
+		{"lead timeout without wait, no live task", []string{"--timeout", "1m"}, "--timeout only applies with --wait"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)

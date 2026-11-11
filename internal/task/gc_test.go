@@ -61,7 +61,7 @@ func TestGC(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt")
+			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt", "seats/lead/inbox/m1", "seats/lead/inbox/m2", "seats/lead/ack/m2")
 			if tc.dup {
 				f.stoppedDir("old.1600000000", "old")
 			}
@@ -92,8 +92,16 @@ func TestGC(t *testing.T) {
 			}
 			gone, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
-			if !slices.Equal(gone, tc.ids) {
-				t.Fatalf("removed %v, want %v", gone, tc.ids)
+			var got []string
+			for _, g := range gone {
+				got = append(got, g.Task)
+				// old.1700000000 holds one lead mail never acked; no other record holds any.
+				if want := strings.HasPrefix(g.Task, "old") && !strings.Contains(g.Task, "2020"); (g.Unacked == 1) != want || g.Unacked > 1 {
+					t.Errorf("%s: %d unacked lead mails, mail expected %v", g.Task, g.Unacked, want)
+				}
+			}
+			if !slices.Equal(got, tc.ids) {
+				t.Fatalf("removed %v, want %v", got, tc.ids)
 			}
 			ents, _ := os.ReadDir(f.e.Home.Done())
 			var left []string

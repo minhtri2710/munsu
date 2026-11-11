@@ -496,7 +496,7 @@ func CheckInbox(e Env, id, uuid string) error {
 func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 	boxes, err := inboxDirs(e, id)
 	if err == nil && len(boxes) == 0 {
-		err = errors.New("no live task to wait on")
+		err = ErrNoLive
 	}
 	if err == nil && uuid != "" && id != "" && e.Seat == "" && boxes[0].uuid != uuid {
 		err = store.Missing(id)
@@ -506,6 +506,9 @@ func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 	}
 	return boxes, err
 }
+
+// ErrNoLive is a wait with no live task to wait on.
+var ErrNoLive = errors.New("no live task to wait on")
 
 // ErrNoMessage is WaitInbox running out of time.
 var ErrNoMessage = errors.New("no message arrived")

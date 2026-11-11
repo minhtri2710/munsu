@@ -477,7 +477,9 @@ munsu inbox --wait --timeout 5m`,
 				again += " --all"
 			}
 			if !wait && c.Flags().Changed("timeout") {
-				if err := task.CheckInbox(a.e, id, ""); err != nil {
+				if err := task.CheckInbox(a.e, id, ""); errors.Is(err, task.ErrNoLive) {
+					return errors.New("--timeout only applies with --wait")
+				} else if err != nil {
 					return fmt.Errorf("--timeout only applies with --wait; %w", err)
 				}
 				if timeout < 0 {

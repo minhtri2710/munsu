@@ -61,7 +61,7 @@ func TestSkill(t *testing.T) {
 			"`silent_after` (default " + ui.Dur(layout.DefaultSilentAfter) + ")",
 			"is " + ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
 			"per command, " + ui.Dur(plugin.DefaultTimeout) + " by default and at most " + ui.Dur(plugin.CommandLimit) + ".",
-			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`",
+			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`", "lead mail never acked too; each task is listed with that count",
 			"last beat is over " + secs(beat.StaleAfter) + "s old",
 			"the one line `" + harness.HookLine("<s>") + "` its harness writes to the file `$" + harness.BusyEnv + "`",
 			"clears the flag about " + secs(harness.ScreenClear) + "s after the dialog leaves the screen",
