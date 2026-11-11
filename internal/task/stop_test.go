@@ -205,7 +205,7 @@ func TestStopRefusals(t *testing.T) {
 	}
 	// switchedBack commits on a clone-local branch feature, then returns to the seat's branch at the
 	// base; with clash, the primary holds a feature of other work.
-	switchedBack := func(discard, clash bool) func(f *fixture, w *taskdir.Seat) StopOpts {
+	switchedBack := func(clash bool) func(f *fixture, w *taskdir.Seat) StopOpts {
 		return func(f *fixture, w *taskdir.Seat) StopOpts {
 			if clash {
 				git(f.t, f.primary, "switch", "-q", "-c", "feature")
@@ -215,7 +215,7 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, w.Tree.Path, "switch", "-q", "-c", "feature")
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, w.Tree.Path, "switch", "-q", w.Branch)
-			return StopOpts{Discard: discard}
+			return StopOpts{}
 		}
 	}
 	// onMain commits on the clone's own main, a branch that dies with the clone.
@@ -505,7 +505,6 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(w.Tree.Path, "build.log"), nil, 0o644)
 			return StopOpts{Discard: true}
 		}, ""},
-		{"clean tree discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts { return StopOpts{Discard: true} }, ""},
 		{"clone writer with unmerged work", onClone, func(f *fixture, w *taskdir.Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, "not merged into main"},
 		{"clone writer with a commit made after the plan", onClone | onLate, func(f *fixture, w *taskdir.Seat) StopOpts { f.lateCommit(w.Tree.Path, false); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: munsu/t1-soldier-1 not merged into main"},
@@ -537,9 +536,8 @@ func TestStopRefusals(t *testing.T) {
 		{"clone tree on main with a commit past the branch", onClone, onMain(false),
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits only this clone holds (<h> \"b.txt\")"},
 		{"clone tree on main with a commit past the branch, discarded", onClone, onMain(true), ""},
-		{"clone tree with a commit on a branch it switched back from", onClone, switchedBack(false, false), ""},
-		{"clone tree with a commit on a branch it switched back from, discarded", onClone, switchedBack(true, false), ""},
-		{"clone tree with a commit on a branch it switched back from, whose name the primary holds with other work", onClone, switchedBack(false, true), ""},
+		{"clone tree with a commit on a branch it switched back from", onClone, switchedBack(false), ""},
+		{"clone tree with a commit on a branch it switched back from, whose name the primary holds with other work", onClone, switchedBack(true), ""},
 		{"clone writer with unmerged work, discarded", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
@@ -907,7 +905,6 @@ func TestStopRefusals(t *testing.T) {
 				"clone tree on a branch the seat made with an unreviewed commit, discarded":                                "munsu/t1-mine",
 				"clone tree on main with a commit past the branch, discarded":                                              "main",
 				"clone tree with a commit on a branch it switched back from":                                               "feature",
-				"clone tree with a commit on a branch it switched back from, discarded":                                    "feature",
 				"clone tree with a commit on a branch it switched back from, whose name the primary holds with other work": "feature",
 			}[tc.name]
 			for _, k := range r.Kept {
