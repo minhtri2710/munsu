@@ -80,7 +80,7 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			}
 			if b := t.seatBranch(ctx, e, tree.Path, s); b == "" {
 				tips = append(tips, head)
-				if cs, _ := commitList(ctx, e.Git(tree.Path, proj.CacheEnv), []string{"HEAD", "--not", "--branches", "--remotes", "--tags"}); cs != "" {
+				if cs, _ := p.strayList(ctx, e, name, e.Git(tree.Path, proj.CacheEnv)); cs != "" {
 					moved = append(moved, fmt.Sprintf("%s/%s's HEAD holds commits no branch holds%s", t.ID, name, cs))
 				}
 			} else if check(b, []string{head}) {

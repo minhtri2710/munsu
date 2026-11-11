@@ -871,6 +871,21 @@ func (p *stopping) fetches(e Env, name string) bool {
 	return worktree.CapsOf(cmp.Or(p.ss[name].Provider, p.t.defaultProvider(e, role))).Fetch
 }
 
+// strayList names the commits on the HEAD of seat name's tree g that nothing outliving the tree
+// holds: in a git-worktree tree, no branch, remote or tag, the primary sharing them; in a clone,
+// not its seat branch, which a stop fetches into the primary, nor its remotes, the primary's.
+// Its other branches die with it.
+func (p *stopping) strayList(ctx context.Context, e Env, name string, g worktree.Git) (string, error) {
+	if !p.fetches(e, name) {
+		return commitList(ctx, g, []string{"HEAD", "--not", "--branches", "--remotes", "--tags"})
+	}
+	args := []string{"HEAD", "--not", "--remotes"}
+	if _, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+p.ss[name].Branch); err == nil {
+		args = append(args, "refs/heads/"+p.ss[name].Branch)
+	}
+	return commitList(ctx, g, args)
+}
+
 // strayOf is the commits on the HEAD of writer seat name's tree that no branch holds, which a
 // --discard stop deletes with the tree: none for a reader, a direct writer, a seat with no tree or
 // a HEAD git cannot read.
@@ -887,7 +902,7 @@ func (p *stopping) strayOf(ctx context.Context, e Env, name string) (Detached, b
 		return Detached{}, false
 	}
 	g := e.Git(tree.Path, proj.CacheEnv)
-	cs, err := commitList(ctx, g, []string{"HEAD", "--not", "--branches", "--remotes", "--tags"})
+	cs, err := p.strayList(ctx, e, name, g)
 	if err != nil || cs == "" {
 		return Detached{}, false
 	}

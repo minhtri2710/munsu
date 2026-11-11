@@ -193,6 +193,14 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: discard}
 		}
 	}
+	// onMain commits on the clone's own main, a branch that dies with the clone.
+	onMain := func(discard bool) func(f *fixture, w *taskdir.Seat) StopOpts {
+		return func(f *fixture, w *taskdir.Seat) StopOpts {
+			git(f.t, w.Tree.Path, "switch", "-q", "main")
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{Discard: discard}
+		}
+	}
 	lockBranch := func(f *fixture, w *taskdir.Seat) string {
 		p := filepath.Join(f.primary, ".git", "refs", "heads", w.Branch+".lock")
 		os.MkdirAll(filepath.Dir(p), 0o755)
@@ -468,6 +476,9 @@ func TestStopRefusals(t *testing.T) {
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"d.txt\"); no round passed munsu/t1-soldier-1 (<br> \"b.txt\"): drop it with munsu stop t1 --discard"},
 		{"tree detached with a commit no branch holds past the branch, discarded", 0, detach(true), ""},
 		{"clone tree detached with a commit no branch holds past the branch, discarded", onClone, detach(true), ""},
+		{"clone tree on main with a commit past the branch", onClone, onMain(false),
+			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"b.txt\")"},
+		{"clone tree on main with a commit past the branch, discarded", onClone, onMain(true), ""},
 		{"clone writer with unmerged work, discarded", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
@@ -795,8 +806,8 @@ func TestStopRefusals(t *testing.T) {
 				t.Fatalf("dropped files %q, want %q", r.Dropped[0].Files, paths)
 			}
 			// A --discard stop names the commits no branch holds, which only a detached HEAD leaves.
-			if got, detached := len(r.Detached), strings.Contains(tc.name, "detached with a commit no branch holds past the branch, discarded"); got != map[bool]int{false: 0, true: 1}[detached] ||
-				got == 1 && (!strings.Contains(r.Detached[0].String(), "commits no branch holds") || !strings.Contains(r.Detached[0].String(), "d.txt") || !strings.Contains(d.Detached[0].Would(), "would drop commits no branch holds")) {
+			if got, detached := len(r.Detached), strings.Contains(tc.name, "detached with a commit no branch holds past the branch, discarded") || strings.HasPrefix(tc.name, "clone tree on ") && strings.HasSuffix(tc.name, ", discarded"); got != map[bool]int{false: 0, true: 1}[detached] ||
+				got == 1 && (!strings.Contains(r.Detached[0].String(), "commits no branch holds") || !strings.Contains(r.Detached[0].String(), r.Detached[0].Sha[:7]) || !strings.Contains(d.Detached[0].Would(), "would drop commits no branch holds")) {
 				t.Fatalf("detached %+v, dry run %+v", r.Detached, d.Detached)
 			}
 			if len(r.Dropped) != min(len(drops), 1) || len(r.Dropped) == 1 && len(r.Dropped[0].Files) > fileCap {
