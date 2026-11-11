@@ -1,32 +1,27 @@
-# Body of darwin.sh, run by darwin-wrap.pl in the snapshot dir: sh -c BODY body <part> <sha>
-# <outdir>. The e2e selections come from the snapshot's scripts/lanes/e2e-select.sh and their
-# command lines from its lib.sh; darwin-wrap.pl has already set the private env.
+# Body of darwin.sh, run by it in the snapshot dir under the run's private env: sh darwin-body.sh
+# <part> <sha> <outdir>. The e2e selections come from the snapshot's scripts/lanes/e2e-select.sh
+# and their command lines from its lib.sh.
 set -u
 PART=$1 SHA=$2 O=$3 F=0
-ld() { printf '%s %s load%s\n' "$(date -u +%TZ)" "$1" "$(sysctl -n vm.loadavg | tr -d '{}')" >> "$O/load.txt"; }
-ld start
 if [ "$PART" != e2e ]; then
-  { echo "snapshot of $SHA (git archive over ssh into $PWD) on beos-max: macOS $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, $(go version)"
+  { echo "snapshot of $SHA (git archive into $PWD): macOS $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, $(go version)"
     echo "lane2: go test -json -race -count=1 -p 2 -timeout 30m <every package but ./e2e>, no -run filter"
     sh -c 'go build ./... && go vet ./... && test -z "$(gofmt -l .)" && GOOS=linux go vet ./... && GOOS=linux go build ./...'; r=$?; echo "LANE1 EXIT=$r"; [ $r -eq 0 ] || F=1
     perl -e 'alarm 2400; exec @ARGV' go test -json -race -count=1 -p 2 -timeout 30m $(go list ./... | grep -v /e2e) > "$O/mac.json" 2> "$O/mac.stderr"; r=$?; echo $r > "$O/lane2.rc"; [ $r -eq 0 ] || F=1
     cat "$O/mac.stderr"; rm -f "$O/mac.stderr"; } > "$O/mac.txt" 2>&1
-  ld mac
 fi
 if [ "$PART" != mac ]; then
   . scripts/lanes/e2e-select.sh
   . scripts/lanes/lib.sh
-  { echo "snapshot of $SHA (git archive over ssh into $PWD) on beos-max: $(go version), $(tmux -V) at $(command -v tmux), $(herdr --version) at $(command -v herdr)"
+  { echo "snapshot of $SHA (git archive into $PWD): $(go version), $(tmux -V) at $(command -v tmux), $(herdr --version) at $(command -v herdr)"
     echo "env: HERDR_*, TMUX, TMUX_PANE, NO_COLOR unset; HOME, TMUX_TMPDIR in the run dir; TMPDIR $TMPDIR"
     echo "tmux: $(e2e tmux)"
     echo "herdr: $(e2e herdr)"
     echo "gate: $(e2e gate)"
-    echo "rex: $(e2e rex), where rex is on PATH"; } > "$O/sha.txt"
-  eval "$(e2e tmux)" > "$O/tmux.log" 2>&1; r=$?; echo "TMUX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld tmux
-  eval "$(e2e herdr)" > "$O/herdr.log" 2>&1; r=$?; echo "HERDR EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld herdr
-  eval "$(e2e gate)" > "$O/gate-tests.log" 2>&1; r=$?; echo "GATE EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld gate
-  if command -v rex >/dev/null; then
-    eval "$(e2e rex)" > "$O/rex.log" 2>&1; sh scripts/lanes/rex-verdict.sh $? "$O/rex.log" >> "$O/e2e.txt" || F=1; ld rex
-  else echo "rex: NOT RUN (no rex on host)" >> "$O/e2e.txt"; fi
+    echo "rex: NOT RUN (agents may not run rex)"; } > "$O/sha.txt"
+  eval "$(e2e tmux)" > "$O/tmux.log" 2>&1; r=$?; echo "TMUX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
+  eval "$(e2e herdr)" > "$O/herdr.log" 2>&1; r=$?; echo "HERDR EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
+  eval "$(e2e gate)" > "$O/gate-tests.log" 2>&1; r=$?; echo "GATE EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
+  echo "rex: NOT RUN" >> "$O/e2e.txt"
 fi
 exit $F

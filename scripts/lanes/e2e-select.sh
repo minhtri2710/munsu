@@ -1,4 +1,4 @@
-# The e2e selections of every lane, sourced by chain.sh, linux.sh and darwin-body.sh. The tmux run
+# The e2e selections of every lane, sourced by linux.sh and darwin-body.sh. The tmux run
 # takes each top-level test's tmux subtest but those in E2E_SKIP; herdr, gate and rex each run their
 # own list. A test owned by herdr, gate or rex is in its list and in E2E_SKIP; a test with both a
 # tmux and a herdr subtest is in E2E_HERDR only.

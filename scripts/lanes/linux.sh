@@ -1,26 +1,22 @@
 #!/bin/sh
-# linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
-# on beos-max. Usage: linux.sh <sha> [e2e] | --sweep. With e2e it runs lane 1 and the
-# tmux e2e and gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log). Logs go to
+# linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci on
+# this host. Usage: linux.sh <sha> [e2e] | --sweep. With e2e it runs lane 1 and the tmux e2e and
+# gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log). Logs go to
 # ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run,
 # sha <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after
-# the last such line (chain.sh reads linux.sh's exit code, not the log). At most 2 munsu ci
-# containers run at once: each run takes a slot ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir,
-# under the colima-ci mutex) naming its process group, which the runner leads; a slot whose group
-# has no live member is reclaimed.
-# Runs once per delivery at the exact merge head. beos-max unreachable = the lane FAILS (exit 4);
-# there is no local fallback. The ci profile is shared (apex, jay-garden): every use holds the
-# local lock ~/.paseo/locks/colima-ci, owner "ci shared holders", one holders/<pid> per run; the
-# first holder starts ci, the last stops it. The source goes to the container as a git archive of
-# the SHA on stdin; nothing of the checkout is left on beos-max.
-# A runner killed without its trap (SIGKILL) cannot clean up, so: a local guard ends ssh within 2 s
-# of the runner's death; the remote wrapper removes the container on every exit and writes a
-# heartbeat each 60 s, so a dead ssh (no HUP without a pty) becomes SIGPIPE; under the lock each run
-# removes each munsu-linux-*-<pid> container no slot records by that pid and its ps lstart. A dead
-# last holder leaves ci up until the next run or `linux.sh --sweep`, which stops ci when no live
-# holder is left.
-# Every ssh sends ServerAlive probes (15 s x 4), so a silently dropped route ends the local side
-# after about 60 s; the next run's orphan check then removes the container left behind.
+# the last such line. At most 2 munsu ci containers run at once: each run takes a slot
+# ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci mutex) naming its process
+# group, which the runner leads; a slot whose group has no live member is reclaimed.
+# Runs once per delivery at the exact merge head. The ci profile is shared (apex, jay-garden):
+# every use holds the lock ~/.paseo/locks/colima-ci, owner "ci shared holders", one holders/<pid>
+# per run; the first holder starts ci (creating it with 2 cpu, 4 GiB, 30 GiB disk if it does not
+# exist), the last stops it. Docker is always `docker --context colima-ci`: the global context and
+# profile default are never touched. The source goes to the container as a git archive of the SHA
+# on stdin; nothing of the checkout is left behind.
+# A runner killed without its trap (SIGKILL) cannot clean up: lib.sh GUARD ends the docker client
+# within 1 s of the runner's death, and under the lock each run removes each munsu-linux-*-<pid>
+# container no slot records by that pid and its ps lstart. A dead last holder leaves ci up until the
+# next run or `linux.sh --sweep`, which stops ci when no live holder is left.
 set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
@@ -48,23 +44,6 @@ fi
 RUN=$(printf '%s\n' "$RUN" | base64 | tr -d '\n')
 IMG=munsu-linux:go1.27.2-b2
 D="docker --context colima-ci"
-WRAP=$(base64 <<'PL' | tr -d '\n'
-use POSIX ":sys_wait_h";
-my ($ctx, $name, @cmd) = @ARGV;
-$| = 1;
-my $p = fork;
-if (!$p) { exec @cmd or exit 127 }
-sub rmc { system("docker --context $ctx rm -f $name >/dev/null 2>&1") }
-sub z { my $rc = shift; kill 'TERM', $p; rmc(); exit $rc }
-$SIG{HUP} = sub { z(129) }; $SIG{TERM} = sub { z(143) }; $SIG{PIPE} = sub { z(141) };
-my $n = 0;
-while (1) {
-  if (waitpid($p, WNOHANG) > 0) { my $s = $?; rmc(); exit(($s & 127) ? 128 + ($s & 127) : $s >> 8) }
-  sleep 5;
-  print "lane heartbeat\n" unless ++$n % 12;
-}
-PL
-)
 # say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
 # `R ... >>"$LOG"` call, whose stdout is the log.
 exec 3>&1
@@ -72,28 +51,29 @@ say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&3; }
 # quit frees the mutex if this run holds it, writes the run's EXIT line and exits rc $1: every exit
 # after the start line has that line, and only one, so a signal between the two is ignored.
 quit() { trap '' TERM INT HUP; [ -z "$HX" ] || unlock; say "$EX EXIT=$1"; exit "$1"; }
-# R runs one sh command line on beos-max (its login shell is fish, so wrap in /bin/sh -c);
-# fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
-R() { bm "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
-ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
+# R runs one sh command line, its stderr on its stdout.
+R() { /bin/sh -c "$1" 2>&1; }
+# ci prints the profile's state (Running, Stopped), or nothing when it does not exist; cstart
+# creates it with the sizes the shared profile has, or starts it.
+ci() { colima list -p ci 2>/dev/null | awk '$1=="ci"{print $2}'; }
+cstart() { if [ -z "$(ci)" ]; then colima start -p ci --cpu 2 --memory 4 --disk 30 --activate=false; else colima start -p ci --activate=false; fi 2>&1; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
 trap 'quit 143' TERM INT HUP
-say "host beos-max, colima profile ci"
-R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the merge waits"; quit 4; }
+say "host local, colima profile ci"
 LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-# prune's *sh test and the empty holders/<pid> file are shared with apexinvest
-# (scripts/lib/ci-lock.sh) and jay-garden (tools/remote/beos-max.sh), which write and prune the
-# same dir; it moves to a pid+lstart holder only when all three move together.
+# prune's *sh test and the empty holders/<pid> file are the format the other projects that share
+# ci (apex, jay-garden) write and prune in the same dir; it moves to a pid+lstart holder only when
+# all of them move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
 SL=$ST/locks/munsu-linux-slots
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
 mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(lst "$g")" = "$s" ] && return 0; done; return 1; }
 orphans() {
-  for c in $(R "$D ps -a --filter name=^munsu-linux- --format {{.Names}}"); do
+  for c in $(R "$D ps -a --filter name=^munsu-linux- --format {{.Names}} 2>/dev/null"); do
     o=${c##*-}
     mine "$o" || { say "orphan container $c (runner $o gone): removing"; R "$D rm -f $c" >>"$LOG"; }
   done
@@ -146,13 +126,13 @@ while :; do
   lock
   if [ -d "$LK" ] && [ "$(cat "$LK/owner" 2>/dev/null)" = "$SHARED" ]; then
     prune; : > "$LK/holders/$$"
-    [ "$(ci)" = Running ] || { say "colima start ci (joined)"; R 'colima start -p ci --activate=false' >>"$LOG"; }
+    [ "$(ci)" = Running ] || { say "colima start ci (joined)"; cstart >>"$LOG"; }
     unlock; break
   elif mkdir "$LK" 2>/dev/null; then
     printf '%s\n' "$SHARED" > "$LK/owner"; mkdir "$LK/holders"; : > "$LK/holders/$$"
-    [ "$(ci)" = Stopped ] || { say "ABORT: ci on beos-max is '$(ci)' with no lock holder"; rm -r "$LK"; unlock; quit 3; }
+    case $(ci) in (Stopped|'') ;; (*) say "ABORT: ci is '$(ci)' with no lock holder"; rm -r "$LK"; unlock; quit 3;; esac
     say "colima start ci"
-    R 'colima start -p ci --activate=false' >>"$LOG" || { say "ABORT: colima start failed"; R 'colima stop -p ci' >>"$LOG"; rm -r "$LK"; unlock; quit 3; }
+    cstart >>"$LOG" || { say "ABORT: colima start failed"; R 'colima stop -p ci' >>"$LOG"; rm -r "$LK"; unlock; quit 3; }
     unlock; break
   fi
   unlock
@@ -175,40 +155,36 @@ release() {
 [ "$(ci)" = Running ] || { say "ABORT: ci is '$(ci)' after start"; release; quit 3; }
 lock; orphans; unlock
 P=
-# An interrupt removes this run's container on beos-max and confirms it is gone before the lock is
-# released; if it cannot confirm, the lock stays held under a "stuck: ..." owner.
-gone() { R true && [ "$(R "$D ps -aq --filter name=^$NAME\$" | wc -l)" -eq 0 ]; }
+# An interrupt removes this run's container and confirms it is gone before the lock is released;
+# if it cannot confirm (docker's own error counts as a container), the lock stays held under a
+# "stuck: ..." owner.
+gone() { x=$(R "$D ps -aq --filter name=^$NAME\$"); [ -z "$x" ]; }
 interrupted() {
   trap '' TERM INT HUP
-  say "INTERRUPTED: removing container $NAME on beos-max before releasing the lock"
+  say "INTERRUPTED: removing container $NAME before releasing the lock"
   R "$D rm -f $NAME" >>"$LOG"
   if gone; then
     [ -n "$P" ] && wait $P 2>/dev/null
     release
   else
     lock
-    printf 'stuck: munsu %s container %s on beos-max since %s; see ~/.paseo/reports/munsu/handoff.md\n' "$S7" "$NAME" "$(date -u +%FT%TZ)" > "$LK/owner"
+    printf 'stuck: munsu %s container %s since %s; see ~/.paseo/reports/munsu/handoff.md\n' "$S7" "$NAME" "$(date -u +%FT%TZ)" > "$LK/owner"
     unlock
     say "STUCK: could not confirm $NAME gone; lock kept"
   fi
-  say "load at end (1 5 15 min): $(load)"
   quit 143
 }
 trap interrupted TERM INT HUP
-R "$D image inspect $IMG >/dev/null 2>&1" || R "printf \"FROM golang:1.27.2-bookworm\\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\\nUSER runner\\n\" | $D build -q -t $IMG -" >>"$LOG"
-gate
+R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.2-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
-# The run's ssh has no ConnectTimeout, unlike bm's: R true has just reached beos-max, and a connect
-# bound here would be a new timeout on the run.
-( git -C "$M" archive "$SHA" | perl -e '$r=shift; $t=time+1800; $p=fork; if(!$p){exec @ARGV or exit 127} while(1){ if(waitpid($p,1)>0){exit(($?&127)?128+($?&127):$?>>8)} if(!kill(0,$r) || time>$t){kill("TERM",$p); waitpid($p,0); exit 124} sleep 2 }' $$ ssh -q -o BatchMode=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; perl -MMIME::Base64 -e '\''eval decode_base64 shift; exit 99'\'' $WRAP colima-ci $NAME $D run --rm -i --name $NAME -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc $IMG sh -c \"echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh\" 2>&1'" >>"$LOG" 2>/dev/null ) &
+( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name $NAME -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc $IMG sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
 P=$!
-# A trapped signal interrupts wait, so the trap runs while the remote run is still going.
+# A trapped signal interrupts wait, so the trap runs while the run is still going.
 wait $P
 rc=$?
-# The remote run is over, so a signal from here on has nothing to interrupt; ignoring it keeps
-# release() from running twice (its lock() would wait on its own mutex).
+# The run is over, so a signal from here on has nothing to interrupt; ignoring it keeps release()
+# from running twice (its lock() would wait on its own mutex).
 trap '' TERM INT HUP
 [ $rc -eq 0 ] || R "$D rm -f $NAME" >>"$LOG"
-say "load at end (1 5 15 min): $(load)"
 release
 quit $rc
