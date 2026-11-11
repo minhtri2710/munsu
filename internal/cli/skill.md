@@ -140,7 +140,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    when its file is already in `~/.munsu/prompts/`.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, and `queued` mail a `send` left that a stopped watcher has not routed yet.
    `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
-   review, restart and stop, `x` only on a spawned seat, and `munsu help dashboard` lists them. Its capture
+   review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
    pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
    Only it shows a seat's time left before `silent`; `munsu ls`, text or JSON, has no such timer.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
