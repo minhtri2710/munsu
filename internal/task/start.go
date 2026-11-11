@@ -217,7 +217,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		return nil, t.gone(e, err)
+		if gone := t.gone(e, err); errors.As(gone, new(*refusal.Refusal)) || !strings.Contains(err.Error(), "Needed a single revision") {
+			return nil, gone
+		}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet (%v)", t.BaseBranch, o.Project, err), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again), Cause: err}
 	}
 	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(o.ID, "*"))
 	if err != nil {

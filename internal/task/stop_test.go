@@ -1313,6 +1313,11 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	want(t, err, "")
+	// A plugin the apply quarantined stays failed until it is enabled, so the step names that.
+	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"status":"x"}`), 0o600)
+	f.mustStart("t2")
+	_, err = Stop(context.Background(), f.e, "t2", StopOpts{})
+	want(t, err, "run munsu plugin enable forge, then retry it with munsu stop t2")
 	_, err = Stop(context.Background(), f.e, "t9", StopOpts{})
 	want(t, err, "no task t9, so there is nothing to stop; list the tasks with munsu ls")
 	_, err = Stop(context.Background(), f.e, "T1", StopOpts{})
