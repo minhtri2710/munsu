@@ -43,7 +43,7 @@ munsu hold --off fix.login/soldier-1`,
 }
 
 func (a *app) releaseCmd() *cobra.Command {
-	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Long: "Deliver a seat's messages held by the mail cap. With a stopped watcher it warns that they wait for it, but only when it releases some.", Args: a.pickArgs(1, 1), GroupID: "seat",
+	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Long: "Deliver a seat's messages held by the mail cap. With a stopped or stale watcher it warns that they wait for it, but only when it releases some.", Args: a.pickArgs(1, 1), GroupID: "seat",
 		Example: `munsu release fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Release which seat's held messages?", true, "")

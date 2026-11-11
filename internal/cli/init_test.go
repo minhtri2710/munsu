@@ -14,7 +14,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -186,14 +185,8 @@ func TestInitProjectFlags(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			r.a.host = func(n string, _ store.Home) (pane.Host, error) {
-				if n == pane.Herdr {
-					return nil, pane.NotInstalled(n)
-				}
-				return r.host, nil
-			}
 			repo := r.cwd(t, c.git)
-			cfg := config.Config{Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
+			cfg := config.Config{Defaults: config.Defaults{Host: pane.Tmux}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
 			if c.recorded != "" {
 				cfg.Projects[c.recorded] = config.Project{Path: repo}
 			}

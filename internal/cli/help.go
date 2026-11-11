@@ -70,7 +70,7 @@ munsu plugin enable notify
 #   start       ok or refuse
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
-#   tick        ok: true still, and status, one line of at most ` + strconv.Itoa(plugin.StatusCap) + ` bytes that munsu ls shows
+#   tick        ok: true (or refuse) and status, one line of at most ` + strconv.Itoa(plugin.StatusCap) + ` bytes that munsu ls shows
 ` + noticeDoc() + `
 #   stop        ok or refuse; the stop's apply step, run once per task after the cleanup
 #               of your stop or of a managed stop, a seat's stop request under can_manage
