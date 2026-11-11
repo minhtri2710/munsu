@@ -76,6 +76,9 @@ func taskLine(labels map[string]string, t Task) string {
 	if t.Unacked > 0 {
 		meta = append(meta, ui.Warn(fmt.Sprintf("%d unacked", t.Unacked)))
 	}
+	if t.Queued > 0 {
+		meta = append(meta, ui.Warn(fmt.Sprintf("%d queued for the watcher", t.Queued)))
+	}
 	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 

@@ -858,15 +858,18 @@ func write(t *testing.T, path, s string) {
 
 func TestWatcherNote(t *testing.T) {
 	for _, tc := range []struct{ name, note, step string }{
-		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu inbox t1 --wait"},
+		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu service install, or munsu watch in the foreground where no user manager should run it"},
 		{"none", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot.Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []snapshot.Task{{ID: "t1", State: "live"}}}
-			head := newRig(t, s).m.header(ui.R{W: 120})
-			if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") {
-				t.Fatalf("header %q", head)
+			for _, w := range []int{120, 40} {
+				head := strings.Join(strings.Fields(plain(newRig(t, s).m.header(ui.R{W: w}))), " ")
+				if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") || strings.Contains(head, "…") {
+					t.Fatalf("width %d: header %q", w, head)
+				}
 			}
+			head := newRig(t, s).m.header(ui.R{W: 120})
 			if !strings.Contains(head, "1 task") || strings.Contains(head, "1 tasks") {
 				t.Errorf("header %q, want 1 task", head)
 			}

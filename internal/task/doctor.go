@@ -196,16 +196,26 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	return fs, notes, nil
 }
 
+func countFiles(dir string) int {
+	m, _ := filepath.Glob(filepath.Join(dir, "*"))
+	return len(slices.DeleteFunc(m, func(p string) bool { return taskdir.IsTemp(filepath.Base(p)) }))
+}
+
+// OutboxWaiting counts the messages in t's outboxes, which only a watcher routes into inboxes.
+func (t *Task) OutboxWaiting() int {
+	n := 0
+	for _, s := range t.dir.AllSeatNames() {
+		n += countFiles(t.SeatDir(s).Outbox())
+	}
+	return n
+}
+
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, verdicts, outbox
 // messages and unconsumed requests in the files of ts that only a watcher moves on, or is empty
 // when there are none.
 func waitingOnWatcher(ts []*Task) string {
 	var handins, verdicts, outbox, reqs int
 	for _, t := range ts {
-		count := func(dir string) int {
-			m, _ := filepath.Glob(filepath.Join(dir, "*"))
-			return len(slices.DeleteFunc(m, func(p string) bool { return taskdir.IsTemp(filepath.Base(p)) }))
-		}
 		for _, s := range t.dir.AllSeatNames() {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
@@ -215,8 +225,8 @@ func waitingOnWatcher(ts []*Task) string {
 					handins++
 				}
 			}
-			outbox += count(d.Outbox())
-			reqs += count(d.ReqIn())
+			outbox += countFiles(d.Outbox())
+			reqs += countFiles(d.ReqIn())
 		}
 	}
 	var parts []string

@@ -497,14 +497,15 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 		w.tipCut(t, s, req, cut)
 		return
 	}
-	if err == nil && tip != h.Sha {
-		err = fmt.Errorf("the tip is %s", tip)
-	}
 	w.locked(t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
-		if err != nil {
-			first, _, _ := strings.Cut(err.Error(), "\n")
-			why := notTip(h.Sha, t.Branch(s), tip, " ("+first+")")
+		if err != nil || tip != h.Sha {
+			detail := ""
+			if err != nil {
+				first, _, _ := strings.Cut(err.Error(), "\n")
+				detail = " (" + first + ")"
+			}
+			why := notTip(h.Sha, t.Branch(s), tip, detail)
 			w.record(t, p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, t.NoticeKey(task.NoticeRefused, s, req), why)
 			return
@@ -524,12 +525,16 @@ func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
 }
 
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
-// own rw/done, so only a full sha is quoted; any other names the tip instead.
+// own rw/done, so only a full sha is quoted; any other names the tip instead. The seat usually
+// committed after it handed in, so the step is to hand in again at the tip, not to commit.
 func notTip(sha, branch, tip, detail string) string {
 	if !worktree.ShaRE.MatchString(sha) {
-		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; commit, then run munsu done again", branch, cmp.Or(tip, "unreadable"))
+		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; run munsu done again at the tip", branch, cmp.Or(tip, "unreadable"))
 	}
-	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
+	if tip == "" {
+		return fmt.Sprintf("hand-in %s is not the tip of %s%s; run munsu done again at the tip", sha, branch, detail)
+	}
+	return fmt.Sprintf("hand-in %s is not the tip of %s: the branch moved on to %s; run munsu done again at the tip", sha, branch, tip)
 }
 
 // reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has

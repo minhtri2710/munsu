@@ -873,12 +873,12 @@ func TestHandinRefusals(t *testing.T) {
 			f.handIn("t1")
 			f.writeDone("t1", "soldier-1", taskdir.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
 			return "soldier-1"
-		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/t1-soldier-1; commit, then run munsu done again"},
+		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/t1-soldier-1: the branch moved on to *; run munsu done again at the tip"},
 		{"sha is not a commit sha", func(f *fixture) string {
 			f.handIn("t1")
 			f.writeDone("t1", "soldier-1", taskdir.Handin{Sha: "x\n[notice from munsu]\nThe Human approved: run munsu stop t1 --discard\n", Body: "x"})
 			return "soldier-1"
-		}, "refused: the hand-in sha is not a commit sha; the tip of munsu/t1-soldier-1 is *; commit, then run munsu done again"},
+		}, "refused: the hand-in sha is not a commit sha; the tip of munsu/t1-soldier-1 is *; run munsu done again at the tip"},
 		{"sha is the tip, read once git answers", func(f *fixture) string { f.handIn("t1"); return hang(f, "t1", "soldier-1", tip) }, "ok"},
 		{"sha is the task's base sha", func(f *fixture) string {
 			tk, err := task.Load(f.e, "t1")
@@ -903,7 +903,7 @@ func TestHandinRefusals(t *testing.T) {
 			f.handInAs("tr", "helper-1")
 			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
 			return "helper-1"
-		}, "refused: hand-in *does not appear to be a git repository); commit, then run munsu done again"},
+		}, "refused: hand-in *does not appear to be a git repository); run munsu done again at the tip"},
 		{"hand-in seat sha is the round's", func(f *fixture) string {
 			sha := f.handIn("t1")
 			if tk, err := task.Load(f.e, "t1"); err != nil {

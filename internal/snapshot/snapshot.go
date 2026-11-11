@@ -50,12 +50,15 @@ type Task struct {
 	Unacked int    `json:"unacked"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
 	// for: munsu inbox <id>, or a stopped task's record lead inbox.
-	UnackedNext string   `json:"unacked_next,omitempty"`
-	Seats       []Seat   `json:"seats"`
-	Rounds      []Round  `json:"rounds"`
-	Plugins     []Plugin `json:"plugins"`
-	Stopped     *Stopped `json:"stopped,omitempty"`
-	Older       []Older  `json:"older,omitzero"`
+	UnackedNext string `json:"unacked_next,omitempty"`
+	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
+	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
+	Queued  int      `json:"queued,omitempty"`
+	Seats   []Seat   `json:"seats"`
+	Rounds  []Round  `json:"rounds"`
+	Plugins []Plugin `json:"plugins"`
+	Stopped *Stopped `json:"stopped,omitempty"`
+	Older   []Older  `json:"older,omitzero"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
@@ -373,7 +376,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	dir := t.Dir()
 	mail := t.UnackedMail("lead")
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(mail), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
+		Unacked: len(mail), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
 	}

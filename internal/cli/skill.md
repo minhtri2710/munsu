@@ -84,8 +84,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
 2. **Start the task** from your own pane. The layout picks the seats: `munsu layout list`
    shows them, `munsu layout show <name>` shows one with its file shape. `solo` is one writer
    and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers,
-   but it sets no `reports_to`, so the sergeant and each soldier reach only you and cannot message one
-   another; for that, copy it with `munsu layout new` and set `reports_to: sergeant` on `soldier`.
+   but it sets no `reports_to`, so the sergeant and each soldier reach only you. In a copy (`munsu layout new`) with
+   `reports_to: sergeant` on `soldier`, soldier and sergeant message each other, but soldiers do not reach one another and a soldier no longer reaches you.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role's `prompt:` names a file beside the layout, in `~/.munsu/layouts/`, or a built-in prompt; its seat reads `$MUNSU_ROLE`, the task's copy of it with the `config.yaml` `prompts` for the role appended, taken at start, so a later edit does not reach it. It reads its brief in `$MUNSU_BRIEF`: the task's, plus the `-m` text of the `munsu spawn` that added it. A role's `count`, its seats, is at least 1.
    A role that sets no harness runs yours, the agent running munsu, or the one `--harness` names,
@@ -138,7 +138,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    project, and a brief for a taken id is refused. `prompts` entries in `config.yaml` apply to
    tasks started afterwards, since a task keeps its copy, and `munsu config edit` accepts one only
    when its file is already in `~/.munsu/prompts/`.
-3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
+3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, and `queued` mail a `send` left that a stopped watcher has not routed yet.
    `munsu dashboard` is that view live on a terminal, for the Human; its keys run attach, send,
    review, restart and stop on the selection, and `munsu help dashboard` lists them. Its capture
    pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
@@ -313,8 +313,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
 
 A seat's brief names its commands; knowing them tells you what it can and cannot do.
 - `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
-- `munsu send lead TEXT` or `munsu send <seat> TEXT` sends; the layout's `reports_to` edges decide the route.
-- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A hand-in with no commit past
+- `munsu send lead TEXT` or `munsu send <seat> TEXT` sends, up to 256 KiB (a longer text is refused; send a file's path); the layout's `reports_to` edges decide the route.
+- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. It returns at once; the watcher checks the hand-in after, and a refusal lands in the seat's inbox. A hand-in with no commit past
   the task's base is refused to the seat alone; you get no notice. A worker, any writer but the
   hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to (you,
   in squad); the hand-in seat merges the worker's branch with `git merge --no-ff --no-edit`, in
