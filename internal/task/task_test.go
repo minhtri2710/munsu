@@ -801,7 +801,7 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
 			os.WriteFile(f.e.Home.Harnesses("noiso.yaml"), []byte(strings.Replace(strings.Replace(fakeHarness, "name: fake", "name: noiso", 1), "isolate: {argv: [--isolate]}\n", "", 1)), 0o600)
 			f.e.Config.Defaults.Roles = map[string]config.Role{"reviewer": {Harness: []string{"noiso"}}}
-		}, "t1", "layout duo does not validate\nrole reviewer: harness noiso cannot isolate, which access read needs"},
+		}, "t1", "layout duo does not validate\nrole reviewer: harness noiso, from defaults.roles.reviewer in config.yaml, cannot isolate, which access read needs; drop it there or pick a harness that isolates"},
 		{"project layout a user layout over a defaults layout that names none", 0, func(f *fixture) {
 			f.e.Config.Defaults.Layout = "nosuch"
 			p := f.e.Config.Projects["p"]

@@ -261,7 +261,11 @@ func (l *Layout) Validate(f Facts) error {
 		}
 		for _, h := range r.Harness {
 			if (r.Access == AccessRead || r.Access == AccessNone) && !f.Isolates(h) {
-				bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
+				if r.HarnessFrom == "" {
+					bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
+				} else {
+					errs = append(errs, &refusal.Refusal{Why: fmt.Sprintf("role %s: harness %s, from %s in config.yaml, cannot isolate, which access %s needs", name, h, r.HarnessFrom, r.Access), Step: "drop it there or pick a harness that isolates"})
+				}
 			}
 		}
 		for _, o := range [][2]string{{"model", r.Model}, {"effort", r.Effort}} {

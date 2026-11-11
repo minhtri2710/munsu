@@ -52,7 +52,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (ls <id> of a stopped task shows them), so run --dry-run first.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -66,7 +66,7 @@ munsu gc --older 168h`,
 			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			key := map[bool]string{true: "would_remove", false: "removed"}[dry]
-			a.emit(map[string]any{key: append([]string{}, gone...), "dry_run": dry}, func(w io.Writer) {
+			a.emit(map[string]any{key: append([]task.Gone{}, gone...), "dry_run": dry}, func(w io.Writer) {
 				r := a.r()
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
 				if len(gone) == 0 {
@@ -75,7 +75,7 @@ munsu gc --older 168h`,
 				}
 				kv := make([][2]string, len(gone))
 				for i, g := range gone {
-					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g)}
+					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked)}
 				}
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
@@ -93,6 +93,14 @@ munsu gc --older 168h`,
 	c.Flags().StringVar(&typed, "older", gcOlder, "remove tasks stopped longer ago than this `duration`, a Go duration such as 720h or 90m; d and w are not units")
 	c.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed, remove nothing")
 	return c
+}
+
+// mail says how many unacked lead mails a task's removal takes with it, under gc's own verb.
+func mail(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" · %s never acked, removed too", task.Count(n, "lead mail"))
 }
 
 func badUnit(s string) string {

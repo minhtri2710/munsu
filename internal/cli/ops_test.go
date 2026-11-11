@@ -347,7 +347,10 @@ func TestGCDefault(t *testing.T) {
 		write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 	}
 	write(t, r.h.Config(), config.Config{})
-	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1"`) || strings.Contains(r.out.String(), `"t2"`) {
+	for _, m := range []string{"m1", "m2"} {
+		write(t, taskdir.Dir(r.h.Done("t1.1700000000")).Seat("lead").Inbox()+"/"+m, []byte("hi"))
+	}
+	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"task": "t1"`) || !strings.Contains(r.out.String(), `"unacked": 2`) || strings.Contains(r.out.String(), `"t2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	if _, err := os.Stat(r.h.Done(young)); err != nil {
@@ -436,6 +439,7 @@ func TestOpsGolden(t *testing.T) {
 				id, _, _ := strings.Cut(name, ".1")
 				write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 			}
+			write(t, taskdir.Dir(r.h.Done("fix.login.1700000000")).Seat("lead").Inbox()+"/m1", []byte("hi"))
 			code := r.run(c.args...)
 			if code != map[bool]int{true: 1}[c.args[0] == "check"] {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
