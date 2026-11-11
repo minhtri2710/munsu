@@ -137,8 +137,8 @@ func (k Kept) String() string {
 // fileCap is the files a Dropped or a done warning names.
 const fileCap = 10
 
-// Dropped is the files of seat Seat's tree Tree that a --discard stop deletes with it, uncommitted
-// and untracked: Count of them, and the first fileCap as Files. Ignored files are not counted.
+// Dropped is the files of seat Seat's tree Tree that a --discard stop deletes with it, uncommitted,
+// untracked or ignored: Count of them, and the first fileCap as Files, with their true paths.
 type Dropped struct {
 	Seat  string   `json:"seat"`
 	Tree  string   `json:"tree"`
@@ -147,16 +147,23 @@ type Dropped struct {
 }
 
 func (d Dropped) text(verb string) string {
-	return fmt.Sprintf("%s %s with %s's tree %s, which no branch holds: %s", verb, Count(d.Count, "uncommitted or untracked file"), d.Seat, d.Tree, fileList(d.Files, d.Count))
+	return fmt.Sprintf("%s %s (uncommitted, untracked or ignored) with %s's tree %s, which no branch holds: %s", verb, Count(d.Count, "file"), d.Seat, d.Tree, fileList(d.Files, d.Count))
 }
 
 func (d Dropped) String() string { return d.text("dropped") }
 
 func (d Dropped) Would() string { return d.text("would drop") }
 
-// fileList names files, which are the first of n.
+// fileList names files, which are the first of n, each on one line: a path may hold a newline or an
+// escape.
 func fileList(files []string, n int) string {
-	s := strings.Join(files, ", ")
+	s := strings.Join(slices.Collect(func(yield func(string) bool) {
+		for _, f := range files {
+			if !yield(esc.OneLine(f)) {
+				return
+			}
+		}
+	}), ", ")
 	if n > len(files) {
 		s += fmt.Sprintf(" (and %d more)", n-len(files))
 	}
@@ -606,8 +613,8 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 	}
 	tg, kept, err := p.teardown(ctx, e, p.t.deliver(e))
 	r.Deleted, r.Kept, r.Dropped = append(r.Deleted, tg...), append(r.Kept, kept...), append(r.Dropped, p.dropped...)
-	if err == nil && p.o.Discard && p.o.Seat == "" && p.t.direct(e) {
-		e.warn(directDiscard(e.Config.Projects[p.t.Project].Path))
+	if err == nil {
+		p.noteDirect(e)
 	}
 	if err == nil {
 		r.Unread = append(r.Unread, p.t.neverRead(e, p.ss)...)
@@ -662,6 +669,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	if r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...); err != nil {
 		return err
 	}
+	p.noteDirect(e)
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -766,9 +774,6 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 	ctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g, home := e.Git(proj.Path, proj.CacheEnv), cmp.Or(proj.Base, "main")
 	dirty, serr := g.Changes(ctx)
-	if discard {
-		e.warn(directDiscard(proj.Path))
-	}
 	if dirty != "" {
 		e.warn(fmt.Sprintf("uncommitted changes in %s stay for the Human", proj.Path))
 	}
@@ -800,32 +805,40 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
-// directDiscard is the note on --discard of a direct task, whose work is in the primary.
-func directDiscard(primary string) string {
-	return fmt.Sprintf("--discard drops nothing of a direct task: its files and commits are in the primary %s, which a stop keeps", primary)
-}
-
-// drops records the files of every writer's tree that a --discard stop deletes: one with no tree,
-// or whose files git cannot list, adds none. A direct writer's tree is the primary, which a stop
-// keeps.
-func (p *stopping) drops(ctx context.Context, e Env) {
-	t, proj := p.t, e.Config.Projects[p.t.Project]
-	p.dropped = nil
+// noteDirect says that --discard drops nothing of the seats that write in the primary, which a
+// stop keeps.
+func (p *stopping) noteDirect(e Env) {
+	var seats []string
 	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
-		if _, r, _ := t.role(name); r.Access != layout.AccessWrite || p.ss[name].Caps().InPrimary {
-			continue
-		}
-		tree, err := p.owned(ctx, e, name)
-		if err != nil || tree.Path == "" {
-			continue
-		}
-		if _, err := os.Lstat(tree.Path); err != nil {
-			continue
-		}
-		if files, err := e.Git(tree.Path, proj.CacheEnv).Files(ctx); err == nil && len(files) > 0 {
-			p.dropped = append(p.dropped, Dropped{t.tag(name), tree.Path, len(files), files[:min(len(files), fileCap)]})
+		if _, r, _ := p.t.role(name); p.o.Discard && r.Access == layout.AccessWrite && p.ss[name].Caps().InPrimary {
+			seats = append(seats, p.t.tag(name))
 		}
 	}
+	if len(seats) > 0 {
+		e.warn(fmt.Sprintf("--discard drops nothing of %s, whose work is in the primary %s, which a stop keeps", and(seats), e.Config.Projects[p.t.Project].Path))
+	}
+}
+
+// dropOf is the files a --discard stop deletes with seat name's tree, which release removes whole,
+// ignored files included: none for a reader, a direct writer, a seat with no tree, or a tree whose
+// files git cannot list.
+func (p *stopping) dropOf(ctx context.Context, e Env, name string) (Dropped, bool) {
+	t, proj := p.t, e.Config.Projects[p.t.Project]
+	if _, r, _ := t.role(name); !p.o.Discard || r.Access != layout.AccessWrite || p.ss[name].Caps().InPrimary {
+		return Dropped{}, false
+	}
+	tree, err := p.owned(ctx, e, name)
+	if err != nil || tree.Path == "" {
+		return Dropped{}, false
+	}
+	if _, err := os.Lstat(tree.Path); err != nil {
+		return Dropped{}, false
+	}
+	files, err := e.Git(tree.Path, proj.CacheEnv).Files(ctx, true)
+	if err != nil || len(files) == 0 {
+		return Dropped{}, false
+	}
+	return Dropped{t.tag(name), tree.Path, len(files), files[:min(len(files), fileCap)]}, true
 }
 
 // subjectCap is the bytes of a seat-written commit subject a stop message quotes.
@@ -932,10 +945,10 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return kept
 	}
 	if o.DryRun {
-		if o.Discard {
-			p.drops(gctx, e)
-		}
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
+			if d, ok := p.dropOf(gctx, e, name); ok {
+				p.dropped = append(p.dropped, d)
+			}
 			if tip, ok := doomed(gctx, g, ss[name]); ok {
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
@@ -959,14 +972,17 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		if err := p.unsaved(gctx, e); err != nil {
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
-	} else {
-		p.drops(gctx, e)
 	}
 	for i, name := range names {
 		s := ss[name]
 		tree, _ := p.owned(gctx, e, name)
+		// Read before release removes the tree, recorded once it has.
+		d, drops := p.dropOf(gctx, e, name)
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
+		}
+		if drops {
+			p.dropped = append(p.dropped, d)
 		}
 		if tip, ok := doomed(gctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.

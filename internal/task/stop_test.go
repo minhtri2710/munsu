@@ -350,8 +350,12 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(ro, "f"), nil, 0o600)
 			os.Chmod(ro, 0o500)
 			f.t.Cleanup(func() { os.Chmod(ro, 0o700) })
-			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+			r, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: ")
+			// The tree is kept, and a failed release says nothing of it dropped.
+			if len(r.Dropped) != 0 {
+				f.t.Fatalf("a failed release says it dropped %+v", r.Dropped)
+			}
 			os.Chmod(ro, 0o700)
 			f.host.killed = nil
 			return StopOpts{Discard: true}
@@ -403,9 +407,17 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{Discard: true}
 		}, ""},
-		{"untracked file in a new dir discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+		{"untracked files with odd names discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			os.Mkdir(filepath.Join(w.Tree.Path, "dir"), 0o755)
-			os.WriteFile(filepath.Join(w.Tree.Path, "dir", "x y.txt"), nil, 0o644)
+			os.WriteFile(filepath.Join(w.Tree.Path, "dir", "x \"ü\".txt"), nil, 0o644)
+			os.WriteFile(filepath.Join(w.Tree.Path, "line\nbreak.txt"), nil, 0o644)
+			return StopOpts{Discard: true}
+		}, ""},
+		{"ignored files only discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			os.WriteFile(filepath.Join(w.Tree.Path, ".gitignore"), []byte("*.log\n"), 0o644)
+			git(f.t, w.Tree.Path, "add", ".gitignore")
+			git(f.t, w.Tree.Path, "commit", "-q", "-m", "ignore")
+			os.WriteFile(filepath.Join(w.Tree.Path, "build.log"), nil, 0o644)
 			return StopOpts{Discard: true}
 		}, ""},
 		{"clean tree discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts { return StopOpts{Discard: true} }, ""},
@@ -720,11 +732,20 @@ func TestStopRefusals(t *testing.T) {
 			}
 			// A --discard stop names the files it drops, and none for a tree with none.
 			drops := map[string][]string{
-				"uncommitted changes discarded": {"dropped 13 uncommitted or untracked files", "t1/soldier-1", "tracked.txt", "u08.txt", "(and 3 more)"},
-				"uncommitted changes made after the plan, then the stop run again with --discard": {"dropped 1 uncommitted or untracked file", "late.txt"},
-				"--seat on a dynamic seat with a modified tracked file discarded":                 {"dropped 1 uncommitted or untracked file", "t1/worker-2", "b.txt"},
-				"untracked file in a new dir discarded":                                           {"dropped 1 uncommitted or untracked file with", "dir/x y.txt"},
+				"uncommitted changes discarded": {"dropped 13 files", "t1/soldier-1", "tracked.txt", "u08.txt", "(and 3 more)"},
+				"uncommitted changes made after the plan, then the stop run again with --discard": {"dropped 1 file", "late.txt"},
+				"--seat on a dynamic seat with a modified tracked file discarded":                 {"dropped 1 file", "t1/worker-2", "b.txt"},
+				"untracked files with odd names discarded":                                        {"dropped 2 files", "line break.txt"},
+				"ignored files only discarded":                                                    {"dropped 1 file", "build.log"},
 			}[tc.name]
+			// The true paths, git's quoting undone, are in the result; the text shows one line each.
+			paths := map[string][]string{
+				"untracked files with odd names discarded": {"dir/x \"ü\".txt", "line\nbreak.txt"},
+				"ignored files only discarded":             {"build.log"},
+			}[tc.name]
+			if paths != nil && (!slices.Equal(r.Dropped[0].Files, paths) || strings.Contains(r.Dropped[0].String(), "\n")) {
+				t.Fatalf("dropped files %q, want %q", r.Dropped[0].Files, paths)
+			}
 			if len(r.Dropped) != min(len(drops), 1) || len(r.Dropped) == 1 && len(r.Dropped[0].Files) > fileCap {
 				t.Fatalf("dropped %+v, want tokens %q", r.Dropped, drops)
 			}
@@ -1764,6 +1785,14 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 // so in its result.
 func TestStopDirect(t *testing.T) {
 	t.Parallel()
+	// mixed is the row whose layout has a direct writer beside a git-worktree one.
+	const mixed = "a direct soldier beside a worktree worker"
+	const mixedLayout = `name: mixed
+roles:
+  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}
+  worker:  {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md, worktree: git-worktree}
+  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
+`
 	const none = "no round of t1 passed, so no round passed the commits on feat since it started ("
 	for _, tc := range []struct {
 		name string
@@ -1822,14 +1851,14 @@ func TestStopDirect(t *testing.T) {
 		}, "feat",
 			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}, []string{none, `"a.txt")`}},
 		{"discard with commits", nil, func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{Discard: true} }, "main",
-			[]string{"--discard drops nothing of a direct task: its files and commits are in the primary %s, which a stop keeps", "commits BASE..TIP stay on feat; undo by hand (git revert)"}, []string{none, `"b.txt")`}},
+			[]string{"--discard drops nothing of t1/soldier-1, whose work is in the primary %s, which a stop keeps", "commits BASE..TIP stay on feat; undo by hand (git revert)"}, []string{none, `"b.txt")`}},
 		{"discard without commits", nil, func(f *fixture) StopOpts {
 			// The dry run says it too, and the stop's warnings are cleared after the setup.
 			if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true, DryRun: true}); err != nil || len(f.warns) != 1 || !strings.Contains(f.warns[0], "--discard drops nothing") {
 				f.t.Fatalf("dry run err %v, warns %q", err, f.warns)
 			}
 			return StopOpts{Discard: true}
-		}, "main", []string{"--discard drops nothing of a direct task: its files and commits are in the primary %s, which a stop keeps"}, nil},
+		}, "main", []string{"--discard drops nothing of t1/soldier-1, whose work is in the primary %s, which a stop keeps"}, nil},
 		{"process with its cwd in the primary", nil, func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil, nil},
 		{"primary on another branch", nil, func(f *fixture) StopOpts {
 			git(f.t, f.primary, "switch", "-q", "-c", "other")
@@ -1866,6 +1895,17 @@ func TestStopDirect(t *testing.T) {
 			os.Chmod(done, 0o700)
 			return StopOpts{}
 		}, "main", nil, []string{none, `"b.txt")`}},
+		{mixed, nil, func(f *fixture) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			w, _ := tk.seat("worker-1")
+			os.WriteFile(filepath.Join(w.Tree.Path, "wip.txt"), nil, 0o644)
+			r, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true, DryRun: true})
+			// The worktree seat's files are named dropped, and only the direct seat gets the note.
+			if err != nil || len(r.Dropped) != 1 || r.Dropped[0].Seat != "t1/worker-1" || r.Dropped[0].Files[0] != "wip.txt" || len(f.warns) != 1 || strings.Contains(f.warns[0], "worker-1") {
+				f.t.Fatalf("dry run err %v, dropped %+v, warns %q", err, r.Dropped, f.warns)
+			}
+			return StopOpts{Discard: true}
+		}, "main", []string{"--discard drops nothing of t1/soldier-1, whose work is in the primary %s, which a stop keeps"}, nil},
 		{"config moved off direct after start", nil, func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil, nil},
 		{"primary back on home", nil, func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil, nil},
 	} {
@@ -1875,6 +1915,10 @@ func TestStopDirect(t *testing.T) {
 			f.e.Sys.cwdWait = 300 * time.Millisecond
 			f.e.Config.Defaults.Worktree = ""
 			git(t, f.primary, "switch", "-q", "-c", "feat")
+			if tc.name == mixed {
+				os.WriteFile(f.e.Home.Layouts("mixed.yaml"), []byte(mixedLayout), 0o600)
+				f.e.Config.Defaults.Layout = "mixed"
+			}
 			tk := f.mustStart("t1")
 			o := tc.setup(f)
 			tip := git(t, f.primary, "rev-parse", "feat")

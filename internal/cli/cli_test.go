@@ -897,8 +897,8 @@ func TestStopUnread(t *testing.T) {
 		{"retired seat", "stop lone --json", false, false, true, "", []string{`"unread": []`}},
 		{"release notice, files dropped", "stop lone --discard --json", false, true, false, "", []string{`"dropped": [`, `"count": 2`, `"left.txt"`, `/soldier-2"`}},
 		{"release notice, files dropped, dry run", "stop lone --discard --dry-run --json", false, true, false, "", []string{`"dropped": [`, `"count": 2`, `"left.txt"`}},
-		{"release notice, files dropped on a TTY", "stop lone --discard", true, true, false, "", []string{"dropped 2 uncommitted or untracked files with lone/soldier-2's tree", "left.txt"}},
-		{"release notice, files dropped on a TTY, dry run", "stop lone --discard --dry-run", true, true, false, "", []string{"would drop 2 uncommitted or untracked files with lone/soldier-2's tree", "left.txt"}},
+		{"release notice, files dropped on a TTY", "stop lone --discard", true, true, false, "", []string{"dropped 2 files (uncommitted, untracked or ignored) with lone/soldier-2's tree", "left.txt"}},
+		{"release notice, files dropped on a TTY, dry run", "stop lone --discard --dry-run", true, true, false, "", []string{"would drop 2 files (uncommitted, untracked or ignored) with lone/soldier-2's tree", "left.txt"}},
 		{"release notice", "stop lone --discard --json", false, true, false, "", []string{`"unread": []`, `"dropped": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
 		{"release notice on a TTY", "stop lone --discard", true, true, false, "", []string{"lone stopped\n"}},
 	} {

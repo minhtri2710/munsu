@@ -71,7 +71,7 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 			}
 			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
-		left, _ = g.Files(ctx)
+		left, _ = g.Files(ctx, false)
 	}
 	if r.Access != layout.AccessRead {
 		err := store.WriteYAML(t.SeatDir(e.Seat).Done(), h)

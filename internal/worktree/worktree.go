@@ -164,18 +164,28 @@ func (g Git) Changes(ctx context.Context) (string, error) {
 	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 }
 
-// Files lists every file with an uncommitted change or untracked, one path per file. The branch
-// header git prints first is skipped: Run trims its output, which would eat the leading space of
-// the first status line.
-func (g Git) Files(ctx context.Context) ([]string, error) {
-	out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--branch", "--untracked-files=all")
+// Files lists every file with an uncommitted change or untracked, and with ignored every ignored
+// file, one literal path per file. The branch header git prints first is skipped: Run trims its
+// output, which would eat the leading space of the first status line. A rename lists its new path
+// once.
+func (g Git) Files(ctx context.Context, ignored bool) ([]string, error) {
+	args := []string{"--no-optional-locks", "status", "--porcelain", "-z", "--branch", "--untracked-files=all"}
+	if ignored {
+		args = append(args, "--ignored")
+	}
+	out, err := g.Run(ctx, args...)
 	if err != nil {
 		return nil, err
 	}
 	var files []string
-	for l := range strings.Lines(out) {
-		if l = strings.TrimRight(l, "\n"); len(l) > 3 && !strings.HasPrefix(l, "## ") {
-			files = append(files, l[3:])
+	es := strings.Split(out, "\x00")
+	for i := 1; i < len(es); i++ {
+		if len(es[i]) < 4 {
+			continue
+		}
+		files = append(files, es[i][3:])
+		if strings.ContainsAny(es[i][:2], "RC") {
+			i++
 		}
 	}
 	return files, nil
