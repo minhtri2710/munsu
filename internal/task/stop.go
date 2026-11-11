@@ -1216,7 +1216,7 @@ func cwdFree(e Env, trees []string, again string) error {
 // pending-apply record. Its failure leads with the stopped task and that record, which a seat's
 // request result keeps; each failed hook's error, as plugin text, follows its step.
 func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
-	var ran, failed, why []string
+	var ran, failed, why, enable []string
 	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: hook.Stop, Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
@@ -1225,6 +1225,9 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 			ran = append(ran, r.Plugin)
 		case r.Failed != nil:
 			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, hook.Stop, r.Failed.Error()))
+			if e.Plugins.Quarantine(r.Plugin) != "" {
+				enable = append(enable, "munsu plugin enable "+r.Plugin)
+			}
 		default:
 			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, hook.Stop, "refused: "+r.Refuse))
 		}
@@ -1236,7 +1239,11 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 	} else {
 		p.Plugins = failed
 		if err = store.WriteYAML(rec, p); err == nil {
-			err = &refusal.Refusal{Why: "stop apply failed for " + strings.Join(failed, ", "), Step: "retry it with munsu stop " + t.ID + "; " + strings.Join(why, " ")}
+			retry := "retry it with munsu stop " + t.ID
+			if len(enable) > 0 {
+				retry = "fix the plugin, run " + strings.Join(enable, " and ") + ", then " + retry
+			}
+			err = &refusal.Refusal{Why: "stop apply failed for " + strings.Join(failed, ", "), Step: retry + "; " + strings.Join(why, " ")}
 		}
 	}
 	if err != nil {

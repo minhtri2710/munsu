@@ -185,6 +185,9 @@ munsu init --plugin notify`,
 				}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
+			if _, err := a.host(hv, a.e.Home); errors.Is(err, pane.ErrNotInstalled) {
+				notes = append(notes, fmt.Sprintf("%v, or set host with %s", err, task.EditConfig))
+			}
 			a.emit(map[string]any{"config": a.e.Home.Config(), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": names(a.e.Config.Plugins.Enabled), "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")

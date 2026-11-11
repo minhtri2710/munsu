@@ -14,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -164,6 +165,12 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("defaults %+v", c.Defaults)
 				}
 			}},
+		{"a host that is not installed adds a note and still exits 0", true, "", []string{"--project", "web", "--host", "herdr"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
+			func(t *testing.T, c *config.Config, _ string) {
+				if c.Projects["web"].Host != "herdr" {
+					t.Errorf("project web %+v", c.Projects["web"])
+				}
+			}},
 		{"project flags in the project's own repository print no path note", true, "web", []string{"--project", "web", "--layout", "fleet"}, "",
 			func(t *testing.T, c *config.Config, repo string) {
 				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
@@ -179,6 +186,12 @@ func TestInitProjectFlags(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
+			r.a.host = func(n string, _ store.Home) (pane.Host, error) {
+				if n == pane.Herdr {
+					return nil, pane.NotInstalled(n)
+				}
+				return r.host, nil
+			}
 			repo := r.cwd(t, c.git)
 			cfg := config.Config{Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
 			if c.recorded != "" {
@@ -199,7 +212,9 @@ func TestInitProjectFlags(t *testing.T) {
 				t.Errorf("plugins is null, want []: %s", r.out.String())
 			}
 			note := strings.ReplaceAll(c.note, "$repo", repo)
-			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool { return !strings.Contains(n, "recorded path") })
+			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool {
+				return !strings.Contains(n, "recorded path") && !strings.Contains(n, "not installed")
+			})
 			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
 				t.Errorf("notes %q, want %q", out.Notes, note)
 			}

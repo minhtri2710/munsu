@@ -725,6 +725,8 @@ func TestStartRefusals(t *testing.T) {
 			p.Base = "main"
 			f.e.Config.Projects["p"] = p
 		}, "t1", ""},
+		{"git-worktree on a branch with no commit", 0, func(f *fixture) { git(f.t, f.primary, "symbolic-ref", "HEAD", "refs/heads/unborn") }, "t1",
+			"branch unborn of project p has no commit yet"},
 		{"a seat branch at the base exists", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-scout-1") }, "t1",
 			"branch munsu/t1-scout-1 exists; delete it or pick another task id"},
 		{"a seat branch with work exists", 0, func(f *fixture) {
