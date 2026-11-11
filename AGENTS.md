@@ -14,29 +14,26 @@ go test -race ./...
 CI runs the last three on ubuntu and macos, with tmux installed. `go test -race ./...` includes
 `./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
 
-Heavy lanes test one exact full sha from a `git archive`, never the checkout:
+Heavy lanes test one exact full sha from a `git archive`, never the checkout, on this host:
 
 ```sh
-zsh scripts/lanes/chain.sh <checkout> <full sha> <tag> [e2e|linux]   # linux lane, then e2e here
-sh scripts/lanes/linux.sh <sha>                                      # linux lane on beos-max
-sh scripts/lanes/darwin.sh <sha> all <tag>                           # darwin lanes on beos-max
+sh scripts/lanes/linux.sh <sha>              # unit lane in colima profile ci; `<sha> e2e` for tmux e2e
+sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~/.paseo/reports/munsu/darwin-lanes/<sha7>-<tag>
 ```
 
-`<tag>` (letters, digits, `.`, `_`, `-`) names the run's log dir `<sha7>-<tag>`, in a dir under
-`~/.paseo/reports/munsu/`. The lanes need ssh to `beos-max` (BatchMode), colima profile `ci`
-there for `linux.sh`, and for `chain.sh` ssh to `prod-vm` (BatchMode; `prod-health.sh` runs only
-its `status`) and a `prod-health.sh` container list in `~/.config/munsu-lanes/prod-containers`:
-chain.sh stops when production is unhealthy, unreachable or unconfigured.
+They need tmux, herdr, jq, go, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
+(2 cpu, 4 GiB, 30 GiB) if missing, starts it, and stops it when it is the last holder of the shared
+`~/.paseo/locks/colima-ci`. Logs: `~/.paseo/reports/munsu/linux/`. Run one darwin lane at a time.
+Agents may not run rex, so the rex selection never runs (`rex: NOT RUN`). The tmux e2e selection
+skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, rex or a gate joins the
+`-skip` list and its own list in `scripts/lanes/e2e-select.sh`.
 
-Run one darwin lane at a time. The tmux e2e selection skips the herdr, rex and gate tests; a new
-top-level e2e test owned by herdr, rex or a gate joins the `-skip` list and its own list in
-`scripts/lanes/e2e-select.sh`.
-
-On beos-max a run touches only `~/munsu-lanes`, its own per-run temp dirs, the e2e suite's
-`/tmp/munsu-e2e.*`, the user-level brew tmux that `~/munsu-lanes/bin/tmux` links to, and colima
-profile `ci` through `linux.sh`; never colima `default`, another project's files, containers or
-processes, or a server the run did not start. Signal only processes the run recorded, never
-`pkill` or `killall`.
+A darwin run touches only `~/.cache/munsu-lanes/<sha7>-<pid>`, its `TMPDIR`
+(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, and the tmux and herdr servers
+on sockets in those dirs. A linux run touches only colima profile `ci` and containers named
+`munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
+context, another project's files, containers or processes, or a server the run did not start.
+Signal only processes the run recorded, never `pkill` or `killall`.
 
 ## Rules
 
