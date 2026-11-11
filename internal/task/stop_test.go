@@ -175,6 +175,16 @@ func TestStopRefusals(t *testing.T) {
 		}
 	}
 	const dirty = "uncommitted changes in t1/worker-2's tree <trees>/worker-2; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"
+	// lockedTree makes a tree at path that fails its release until the returned func is called.
+	lockedTree := func(f *fixture, path string) func() {
+		ro := filepath.Join(path, "ro")
+		os.Mkdir(ro, 0o700)
+		os.WriteFile(filepath.Join(ro, "f"), nil, 0o600)
+		os.Chmod(ro, 0o500)
+		unlock := func() { os.Chmod(ro, 0o700) }
+		f.t.Cleanup(unlock)
+		return unlock
+	}
 	reviewed := func(f *fixture, w *taskdir.Seat) {
 		tk, _ := Load(f.e, "t1")
 		f.work(tk)
@@ -387,11 +397,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, "t1/soldier-1 is stopped, the stop of t1/worker-1 failed and every tree is kept: close failed"},
 		{"clone tree whose release fails partway, then the stop run again", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
-			ro := filepath.Join(w.Tree.Path, "ro")
-			os.Mkdir(ro, 0o700)
-			os.WriteFile(filepath.Join(ro, "f"), nil, 0o600)
-			os.Chmod(ro, 0o500)
-			f.t.Cleanup(func() { os.Chmod(ro, 0o700) })
+			unlock := lockedTree(f, w.Tree.Path)
 			r, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: …run munsu stop t1 --discard again")
 			// ls and doctor name that rerun for the seat, not munsu restart.
@@ -403,9 +409,41 @@ func TestStopRefusals(t *testing.T) {
 			if len(r.Dropped) != 0 {
 				f.t.Fatalf("a failed release says it dropped %+v", r.Dropped)
 			}
-			os.Chmod(ro, 0o700)
+			unlock()
 			f.host.killed = nil
 			return StopOpts{Discard: true}
+		}, ""},
+		{"a whole stop whose release fails names the stop for every seat, then runs again", onClone | onReaders, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.work(tk)
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			unlock := lockedTree(f, w.Tree.Path)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+			want(f.t, err, "run munsu stop t1 --discard again")
+			if step := tk.AllDeadStep([]string{"soldier-1", "reviewer-1.r1", "reviewer-2.r1"}); !strings.Contains(step, "munsu stop t1 --discard") || strings.Contains(step, "restart") {
+				f.t.Fatalf("all-dead step %q", step)
+			}
+			unlock()
+			f.host.killed = nil
+			return StopOpts{Discard: true}
+		}, ""},
+		{"a seat stop whose release fails leaves another dead seat its restart", onClone | onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
+			k := spawned(f)
+			unlock := lockedTree(f, k.Tree.Path)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			want(f.t, err, "run munsu stop t1 --seat worker-2 --discard again")
+			tk, _ := Load(f.e, "t1")
+			if step, _ := f.e.DeadStep(tk, "worker-2"); !strings.Contains(step, "munsu stop t1 --seat worker-2 --discard") {
+				f.t.Fatalf("worker-2 dead step %q", step)
+			}
+			if step, revives := f.e.DeadStep(tk, "worker-1"); !revives || strings.Contains(step, "munsu stop") {
+				f.t.Fatalf("worker-1 dead step %q revives %v", step, revives)
+			}
+			unlock()
+			f.host.killed = nil
+			return StopOpts{Seat: "worker-2", Discard: true}
 		}, ""},
 		{"a branch git cannot delete", onLate | onTreeless, func(f *fixture, w *taskdir.Seat) StopOpts { lockBranch(f, w); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is released: git branch -D munsu/t1-soldier-1: "},

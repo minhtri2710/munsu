@@ -708,7 +708,9 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return err
 	}
 	p.noteDirect(e)
-	os.Remove(t.dir.StopPending())
+	if pr, ok := t.pendingStop(); ok && (o.Seat == "" || pr.Seat == o.Seat) {
+		os.Remove(t.dir.StopPending())
+	}
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1262,7 +1264,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 		did = append(did, "the release of "+t.tag(names[released])+" failed")
 		tree = "every other tree"
 		step = "run " + o.Typed(t.ID) + " again to finish it"
-		store.WriteFile(t.dir.StopPending(), []byte(o.Typed(t.ID)), 0o600)
+		store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
 	}
 	of := "the " + Plural(len(freed), "tree", "trees") + " of "
 	switch {
@@ -1277,6 +1279,24 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 		did = append(did, of+t.are(freed)+" released", "every other tree is kept")
 	}
 	return refusal.Lead(and(did)+": ", err, step)
+}
+
+// pendingStop is the stop whose release of a tree failed: Cmd runs it again, for Seat, or for
+// every seat when Seat is empty.
+type pendingStop struct{ Cmd, Seat string }
+
+func (t *Task) pendingStop() (pendingStop, bool) {
+	var p pendingStop
+	return p, store.ReadYAML(t.dir.StopPending(), 1<<10, &p) == nil && p.Cmd != ""
+}
+
+// stopAgain is the command that finishes the stop of seat, "" unless a stop's failed release left
+// it for that stop to finish.
+func (t *Task) stopAgain(seat string) string {
+	if p, ok := t.pendingStop(); ok && (p.Seat == "" || p.Seat == seat) {
+		return p.Cmd
+	}
+	return ""
 }
 
 func (t *Task) are(ns []string) string {

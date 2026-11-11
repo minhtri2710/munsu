@@ -31,8 +31,8 @@ func (d Dir) Round() string        { return d.at("round") }
 func (d Dir) PendingApply() string { return d.at("pending-apply.yaml") }
 func (d Dir) StopReason() string   { return d.at("stop-reason") }
 
-// StopPending holds the stop command to run again, written when a stop's release of a tree fails
-// and removed once a stop gets past its teardown.
+// StopPending holds the stop whose release of a tree failed, its command to run again and the seat
+// it was for, written then and removed once a stop of that seat gets past its teardown.
 func (d Dir) StopPending() string { return d.at("stop-pending") }
 func (d Dir) Seats() string       { return d.at("seats") }
 
