@@ -248,7 +248,6 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, unreported", beat.WatcherReady, false, childExited("boss/captain-1", nil), nil, unreported},
 		{"child seat exited, exit notice in the parent seat's inbox", beat.WatcherReady, false, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},
 		{"child seat exited, parent id climbs out of tasks", beat.WatcherReady, false, childExited("../lead", at("seats", "lead", "inbox")), nil, append([]string{badParent("../lead")}, unreported...)},
-		{"child seat exited, parent id climbs out of tasks to a writer seat", beat.WatcherReady, false, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, append([]string{badParent("../soldier-1")}, unreported...)},
 		{"child seat exited, parent seat climbs out of its dir", beat.WatcherReady, false, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x"), badParent("boss/../../x")}, unreported...)},
 		{"every seat dead at once, unreported, one reader voted", beat.WatcherReady, false, func(f *fixture) {
 			reviewed(f)

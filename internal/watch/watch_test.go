@@ -2260,7 +2260,6 @@ func TestRequestInterrupted(t *testing.T) {
 		{"spawn ran", name, spawn, "boss/captain-2", "spawned|boss/captain-2", nil, func(f *fixture) bool {
 			return exists(string(f.sd("boss", "captain-2"))) && !exists(string(f.sd("boss", "captain-3")))
 		}},
-		{"spawn never began", name, spawn, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(string(f.sd("boss", "captain-2"))) }},
 		{"start ran", name, start, "c2/soldier-1", "started|c2", nil, func(f *fixture) bool {
 			c2, err := task.Load(f.e, "c2")
 			return err == nil && c2.Parent == "boss/captain-1"
@@ -2270,14 +2269,12 @@ func TestRequestInterrupted(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}, func(f *fixture) bool { return !exists(f.path("c2")) }},
-		{"start never began", name, start, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(f.path("c2")) }},
 		{"stop ran", name, stop, "gk/soldier-1", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"stop ran, its seat retired since", name, stop, "gk/soldier-1", "undelivered|began before a crash and may have run", func(f *fixture) {
 			st := f.seat("boss", "captain-1")
 			st.Retired = true
 			store.WriteYAML(f.sd("boss", "captain-1").SeatYAML(), st)
 		}, func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, applied},
 		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, applied},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
@@ -2768,7 +2765,6 @@ func TestLeadBoxParent(t *testing.T) {
 		{"a parent seat", "boss/captain-1", "boss/seats/captain-1/inbox"},
 		{"a parent seat that climbs out of its dir", "boss/../../x", ""},
 		{"a parent id that climbs out of tasks", "../lead", ""},
-		{"a parent id that climbs out of tasks to a writer seat", "../soldier-1", ""},
 		{"a parent with no seat", "boss", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

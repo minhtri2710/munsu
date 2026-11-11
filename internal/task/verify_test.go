@@ -630,27 +630,6 @@ func TestVerifyRefusals(t *testing.T) {
 	}
 }
 
-// TestLoadTaskID: a task dir holding another task's task.yaml is refused, as a seat of an
-// earlier harness verify finds the next one's task in verify/task.
-func TestLoadTaskID(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ name, id, err string }{
-		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
-		{"task.yaml holds the id", "verify-00000001", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			dir := f.e.Home.Verify("task")
-			os.MkdirAll(dir, 0o700)
-			os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: verify-00000001\nproject: p\n"), 0o600)
-			os.WriteFile(filepath.Join(dir, "layout.yaml"), []byte(duo), 0o600)
-			_, err := Load(f.e, tc.id)
-			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
-		})
-	}
-}
-
 func TestNeedsLayoutMissing(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

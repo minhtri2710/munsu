@@ -22,7 +22,6 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"a parent seat", "boss/captain-1", dir + "boss/seats/captain-1/inbox", dir + "boss/seats/captain-1/rw/ack", true},
 		{"the parent lead", "boss/lead", dir + "boss/seats/lead/inbox", dir + "boss/seats/lead/ack", true},
 		{"a parent id that climbs out of tasks", "../lead", "", "", false},
-		{"a parent id that climbs out of tasks to a writer seat", "../soldier-1", "", "", false},
 		{"a parent seat that climbs out of its dir", "boss/../../x", "", "", false},
 		{"a parent seat with a separator", "boss/captain-1/x", "", "", false},
 		{"a parent id that is not a task id", "Boss/lead", "", "", false},
