@@ -429,6 +429,7 @@ func TestOpsGolden(t *testing.T) {
 		{"check-120.tty.golden", 120, []string{"check"}},
 		{"gc-dry-run-80.tty.golden", 80, []string{"gc", "--dry-run", "--older", "24h"}},
 		{"gc-dry-run-120.tty.golden", 120, []string{"gc", "--dry-run", "--older", "24h"}},
+		{"gc-80.tty.golden", 80, []string{"gc", "--older", "24h"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -443,6 +444,9 @@ func TestOpsGolden(t *testing.T) {
 			code := r.run(c.args...)
 			if code != map[bool]int{true: 1}[c.args[0] == "check"] {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			if c.args[0] == "gc" && strings.Contains(r.out.String(), "would be removed too") != (c.args[1] == "--dry-run") {
+				t.Errorf("the mail line does not follow gc's verb:\n%s", r.out.String())
 			}
 			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
 		})

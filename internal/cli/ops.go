@@ -52,7 +52,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (ls <id> of a stopped task shows them), so run --dry-run first.", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -75,7 +75,7 @@ munsu gc --older 168h`,
 				}
 				kv := make([][2]string, len(gone))
 				for i, g := range gone {
-					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked)}
+					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked, dry)}
 				}
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
@@ -96,11 +96,11 @@ munsu gc --older 168h`,
 }
 
 // mail says how many unacked lead mails a task's removal takes with it, under gc's own verb.
-func mail(n int) string {
+func mail(n int, dry bool) string {
 	if n == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" · %s never acked, removed too", task.Count(n, "lead mail"))
+	return fmt.Sprintf(" · %s never acked, %s too", task.Count(n, "lead mail"), map[bool]string{true: "would be removed", false: "removed"}[dry])
 }
 
 func badUnit(s string) string {
