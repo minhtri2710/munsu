@@ -40,16 +40,24 @@ func (f *fixture) work(tk *Task) string {
 	return f.commit(s.Tree.Path, "work.txt")
 }
 
-// heads are the munsu branches in the primary at their tips, as Stop reports a deletion.
+// heads are the munsu branches at their tips, as Stop reports a deletion: those in the primary, and
+// each seat's own branch that only its clone tree under the trees dir holds, which overrides.
 func (f *fixture) heads() []Deleted {
-	var ds []Deleted
-	out, _ := exec.Command("git", "-C", f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/").Output()
-	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if b, sha, ok := strings.Cut(l, " "); ok {
-			ds = append(ds, Deleted{b, sha, f.primary, "git -C " + f.primary + " branch " + b + " " + sha})
+	m := map[string]Deleted{}
+	read := func(repo string, ref string) {
+		out, _ := exec.Command("git", "-C", repo, "for-each-ref", "--format=%(refname:short) %(objectname)", ref).Output()
+		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if b, sha, ok := strings.Cut(l, " "); ok {
+				m[b] = Deleted{b, sha, f.primary, "git -C " + f.primary + " branch " + b + " " + sha}
+			}
 		}
 	}
-	return ds
+	read(f.primary, "refs/heads/munsu/")
+	trees, _ := filepath.Glob(f.e.Home.Trees("*", "*"))
+	for _, tree := range trees {
+		read(tree, "refs/heads/"+seatBranch(filepath.Base(filepath.Dir(tree)), filepath.Base(tree)))
+	}
+	return slices.SortedFunc(maps.Values(m), func(x, y Deleted) int { return strings.Compare(x.Branch, y.Branch) })
 }
 
 func (f *fixture) wantGone(before, gone []Deleted) {
@@ -176,8 +184,18 @@ func TestStopRefusals(t *testing.T) {
 		git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 		f.host.killErr, f.host.killAt = errors.New("close failed"), "t1/reviewer-2.r1"
 	}
+	// detach commits on the branch, then on a detached HEAD that no branch holds.
+	detach := func(discard bool) func(f *fixture, w *taskdir.Seat) StopOpts {
+		return func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach")
+			f.commit(w.Tree.Path, "d.txt")
+			return StopOpts{Discard: discard}
+		}
+	}
 	lockBranch := func(f *fixture, w *taskdir.Seat) string {
 		p := filepath.Join(f.primary, ".git", "refs", "heads", w.Branch+".lock")
+		os.MkdirAll(filepath.Dir(p), 0o755)
 		if err := os.WriteFile(p, nil, 0o600); err != nil {
 			f.t.Fatal(err)
 		}
@@ -191,6 +209,7 @@ func TestStopRefusals(t *testing.T) {
 		onLate                       // the refusal follows the kills
 		onTreeless                   // the refusal leaves no writer tree: gone before, or released
 		onRetired                    // the --seat stop finds its seat already retired
+		onNoFetch                    // git cannot fetch the clone's branch into the primary, so the stop keeps today's result and warns
 	)
 	for _, tc := range []struct {
 		name  string
@@ -445,6 +464,19 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
 			return StopOpts{}
 		}, ""},
+		{"tree detached with a commit no branch holds past the branch", 0, detach(false),
+			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"d.txt\"); no round passed munsu/t1-soldier-1 (<br> \"b.txt\"): drop it with munsu stop t1 --discard"},
+		{"tree detached with a commit no branch holds past the branch, discarded", 0, detach(true), ""},
+		{"clone tree detached with a commit no branch holds past the branch, discarded", onClone, detach(true), ""},
+		{"clone writer with unmerged work, discarded", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{Discard: true}
+		}, ""},
+		{"clone writer with unmerged work, discarded, whose branch cannot be fetched", onClone | onNoFetch, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			lockBranch(f, w)
+			return StopOpts{Discard: true}
+		}, ""},
 		{"squash merge by hand", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--squash", w.Branch)
@@ -657,6 +689,7 @@ func TestStopRefusals(t *testing.T) {
 			head, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "HEAD").Output()
 			short, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "--short", "HEAD").Output()
 			w2, _ := exec.Command("git", "-C", f.primary, "rev-parse", "--short", "-q", "--verify", "munsu/t1-worker-2").Output()
+			br, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "--short", "-q", "--verify", "refs/heads/"+w.Branch).Output()
 			_, ierr := os.Lstat(tk.SeatDir("soldier-1").Ident())
 			st := f.host.state["t1/soldier-1"]
 			ran := st != proc.Unknown && (ierr == nil || st == proc.Dead)
@@ -672,7 +705,7 @@ func TestStopRefusals(t *testing.T) {
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, strings.NewReplacer("<trees>", tk.trees, "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2))).Replace(tc.err))
+			want(t, err, strings.NewReplacer("<trees>", tk.trees, "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2)), "<br>", strings.TrimSpace(string(br))).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never
 			// reaches.
 			late := tc.on&onLate != 0
@@ -685,10 +718,10 @@ func TestStopRefusals(t *testing.T) {
 			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
 				t.Fatalf("refused dry run says %+v", d)
 			}
-			if tc.err == "" && !reflect.DeepEqual(d.Dropped, r.Dropped) {
-				t.Fatalf("dry run drops %+v, stop drops %+v", d.Dropped, r.Dropped)
+			if tc.err == "" && (!reflect.DeepEqual(d.Dropped, r.Dropped) || !reflect.DeepEqual(d.Detached, r.Detached)) {
+				t.Fatalf("dry run drops %+v and %+v, stop drops %+v and %+v", d.Dropped, d.Detached, r.Dropped, r.Detached)
 			}
-			if tc.err == "" && (d.Already != already || !slices.Equal(d.Deleted, gone) || !slices.Equal(d.Kept, r.Kept)) {
+			if tc.err == "" && tc.on&onNoFetch == 0 && (d.Already != already || !slices.Equal(d.Deleted, gone) || !slices.Equal(d.Kept, r.Kept)) {
 				t.Fatalf("dry run says already %v, deleted %+v, kept %+v; stop says already %v, deleted %+v, kept %+v", d.Already, d.Deleted, d.Kept, already, gone, r.Kept)
 			}
 			if len(recs) != 0 {
@@ -722,12 +755,27 @@ func TestStopRefusals(t *testing.T) {
 				}
 				return
 			}
-			f.wantGone(before, gone)
+			if tc.on&onNoFetch == 0 {
+				f.wantGone(before, gone)
+			} else if len(gone) != 0 || len(f.warns) != 1 || !strings.Contains(f.warns[0], "cannot fetch") || !strings.Contains(f.warns[0], "t1/soldier-1") {
+				t.Fatalf("a failed fetch deleted %+v with warns %q, want none deleted and one warn", gone, f.warns)
+			}
+			// What a stop names to restore is in the primary's objects, as a clone's was fetched there.
+			for _, d := range gone {
+				if err := exec.Command("git", "-C", f.primary, "cat-file", "-e", d.Sha+"^{commit}").Run(); err != nil {
+					t.Fatalf("restore %q: %v", d.Restore, err)
+				}
+			}
+			for _, d := range r.Detached {
+				if err := exec.Command("git", "-C", f.primary, "cat-file", "-e", d.Sha+"^{commit}").Run(); err != nil || !strings.Contains(d.Restore, "branch munsu/t1-soldier-1-detached "+d.Sha) {
+					t.Fatalf("restore %q: %v", d.Restore, err)
+				}
+			}
 			warns := map[string][]string{
 				"no ident, pane alive":      {"seat t1/soldier-1: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: fake-attach t1/soldier-1"},
 				"husk under the seat's tag": {"seat t1/soldier-1: t1/soldier-1 is left open and is not this seat's process; close it by hand: fake-focus husk t1/soldier-1"},
 			}[tc.name]
-			if !slices.Equal(f.warns, warns) {
+			if tc.on&onNoFetch == 0 && !slices.Equal(f.warns, warns) {
 				t.Fatalf("warns %q, want %q", f.warns, warns)
 			}
 			// A --discard stop names the files it drops, and none for a tree with none.
@@ -745,6 +793,11 @@ func TestStopRefusals(t *testing.T) {
 			}[tc.name]
 			if paths != nil && (!slices.Equal(r.Dropped[0].Files, paths) || strings.Contains(r.Dropped[0].String(), "\n")) {
 				t.Fatalf("dropped files %q, want %q", r.Dropped[0].Files, paths)
+			}
+			// A --discard stop names the commits no branch holds, which only a detached HEAD leaves.
+			if got, detached := len(r.Detached), strings.Contains(tc.name, "detached with a commit no branch holds past the branch, discarded"); got != map[bool]int{false: 0, true: 1}[detached] ||
+				got == 1 && (!strings.Contains(r.Detached[0].String(), "commits no branch holds") || !strings.Contains(r.Detached[0].String(), "d.txt") || !strings.Contains(d.Detached[0].Would(), "would drop commits no branch holds")) {
+				t.Fatalf("detached %+v, dry run %+v", r.Detached, d.Detached)
 			}
 			if len(r.Dropped) != min(len(drops), 1) || len(r.Dropped) == 1 && len(r.Dropped[0].Files) > fileCap {
 				t.Fatalf("dropped %+v, want tokens %q", r.Dropped, drops)

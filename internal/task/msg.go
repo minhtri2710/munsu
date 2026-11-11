@@ -161,7 +161,11 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		}
 	}
 	if len(body) > taskdir.MaxBody {
-		return "", fmt.Errorf("the message is over the %d KiB cap; shorten it, or write it to a file in your tree and send its path", taskdir.MaxBody>>10)
+		file := "a file"
+		if e.Seat != "" {
+			file += " in your tree"
+		}
+		return "", fmt.Errorf("the message is over the %d KiB cap; shorten it, or write it to %s and send its path", taskdir.MaxBody>>10, file)
 	}
 	if dryRun {
 		return why, nil

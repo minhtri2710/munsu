@@ -35,7 +35,7 @@ func TestSendStdin(t *testing.T) {
 		in      func(t *testing.T) io.Reader
 		refusal string
 	}{
-		{"stdin over the cap", func(t *testing.T) io.Reader { return &capStream{t: t} }, "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
+		{"stdin over the cap", func(t *testing.T) io.Reader { return &capStream{t: t} }, "the message is over the 256 KiB cap; shorten it, or write it to a file and send its path"},
 		{"stdin at the cap", func(*testing.T) io.Reader { return strings.NewReader(strings.Repeat("x", taskdir.MaxBody)) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
