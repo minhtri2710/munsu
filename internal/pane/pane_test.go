@@ -1020,7 +1020,7 @@ func TestPaneRecordOwner(t *testing.T) {
 				rec, argv, server = rexRecord(path), []string{"munsu", "exec-seat", "t1", "soldier-1"}, rexSrv
 				h = &rex{deps{run: f.run}, rec, rexSrv}
 			} else {
-				h = &herdr{deps{run: f.run, env: func(string) string { return "" }}, rec, ""}
+				h = &herdr{deps{run: f.run, env: func(k string) string { return map[string]string{"PATH": "/lead bin:/usr/bin"}[k] }}, rec, ""}
 			}
 			pid, err := h.Spawn(seatAt, "/w", "/h/transcript", argv)
 			if r.refusal == "permission denied" {
@@ -1037,7 +1037,7 @@ func TestPaneRecordOwner(t *testing.T) {
 				return
 			}
 			want := append(slices.Clone(r.calls), []string{"herdr", "pane", "rename", r.pane, seatTag},
-				[]string{"herdr", "pane", "process-info", "--pane", r.pane}, []string{"herdr", "pane", "run", r.pane, "exec '/opt/my bin/munsu' exec-seat t1 soldier-1"})
+				[]string{"herdr", "pane", "process-info", "--pane", r.pane}, []string{"herdr", "pane", "run", r.pane, "exec env 'PATH=/lead bin:/usr/bin' '/opt/my bin/munsu' exec-seat t1 soldier-1"})
 			if r.kind == "rex" {
 				want = append(slices.Clone(r.calls), rexArgs("block", "call", "-s", r.owned, "-b", r.pane, "process"))
 			}
