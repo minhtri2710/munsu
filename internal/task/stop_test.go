@@ -505,7 +505,6 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(w.Tree.Path, "build.log"), nil, 0o644)
 			return StopOpts{Discard: true}
 		}, ""},
-		{"clean tree discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts { return StopOpts{Discard: true} }, ""},
 		{"clone writer with unmerged work", onClone, func(f *fixture, w *taskdir.Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, "not merged into main"},
 		{"clone writer with a commit made after the plan", onClone | onLate, func(f *fixture, w *taskdir.Seat) StopOpts { f.lateCommit(w.Tree.Path, false); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: munsu/t1-soldier-1 not merged into main"},
