@@ -708,6 +708,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return err
 	}
 	p.noteDirect(e)
+	os.Remove(t.dir.StopPending())
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -1256,9 +1257,12 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	if o.Seat != "" {
 		did = []string{"seat " + t.tag(o.Seat) + " is stopped"}
 	}
+	step := ""
 	if failed {
 		did = append(did, "the release of "+t.tag(names[released])+" failed")
 		tree = "every other tree"
+		step = "run " + o.Typed(t.ID) + " again to finish it"
+		store.WriteFile(t.dir.StopPending(), []byte(o.Typed(t.ID)), 0o600)
 	}
 	of := "the " + Plural(len(freed), "tree", "trees") + " of "
 	switch {
@@ -1272,7 +1276,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	default:
 		did = append(did, of+t.are(freed)+" released", "every other tree is kept")
 	}
-	return refusal.Lead(and(did)+": ", err, "")
+	return refusal.Lead(and(did)+": ", err, step)
 }
 
 func (t *Task) are(ns []string) string {

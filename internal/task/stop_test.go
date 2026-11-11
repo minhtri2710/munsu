@@ -393,7 +393,12 @@ func TestStopRefusals(t *testing.T) {
 			os.Chmod(ro, 0o500)
 			f.t.Cleanup(func() { os.Chmod(ro, 0o700) })
 			r, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
-			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: ")
+			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: …run munsu stop t1 --discard again")
+			// ls and doctor name that rerun for the seat, not munsu restart.
+			tk, _ := Load(f.e, "t1")
+			if step, revives := f.e.DeadStep(tk, "soldier-1"); revives || !strings.Contains(step, "munsu stop t1 --discard") || strings.Contains(step, "restart") {
+				f.t.Fatalf("dead step %q revives %v", step, revives)
+			}
 			// The tree is kept, and a failed release says nothing of it dropped.
 			if len(r.Dropped) != 0 {
 				f.t.Fatalf("a failed release says it dropped %+v", r.Dropped)

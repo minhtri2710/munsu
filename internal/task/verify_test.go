@@ -39,7 +39,10 @@ attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please l
 var verifyLayouts = map[string]string{
 	"mixed": "name: mixed\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
 		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], model: m2, effort: high, prompt: reviewer.md}\n",
-	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
+	"other": "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
+	// pw's reviewer asks a plugin for its tree, which start and check refuse for a read role.
+	"pw": "name: pw\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, worktree: wt, prompt: reviewer.md}\n",
 	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
 	"open":   "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
 	// configured's reviewer takes its model and effort from config.yaml's project roles.
@@ -215,6 +218,7 @@ func TestVerify(t *testing.T) {
 		{"no role lists the harness", "other", "", "", nil, "", 0, allSteps, false, "", "",
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
 		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"a read role on a plugin gets git-worktree and a warning", "pw", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
@@ -307,6 +311,11 @@ func TestVerify(t *testing.T) {
 				if want := p.OK() && !tc.sim.busy; p.Hookless != want || hooked != want {
 					t.Fatalf("%s hookless %v, warned %v, want %v: %q", p.Seat, p.Hookless, hooked, want, f.warns)
 				}
+			}
+			if warned := slices.ContainsFunc(f.warns, func(w string) bool {
+				return strings.Contains(w, "layout pw does not validate") && strings.Contains(w, "a read role uses only clone or git-worktree, not wt")
+			}); warned != (tc.layout == "pw") {
+				t.Fatalf("layout warning %v, warns %q", warned, f.warns)
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)

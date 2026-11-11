@@ -219,7 +219,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    A spawned seat with a clean tree and no commit outside the hand-in seat's branch and the base
    retires with `munsu stop <id> --seat <seat>`, no `--discard`, which, as its dry run, names the
    mail the seat never read; a layout's own seats stop only with the task. A worker with its own
-   commits retires once the hand-in seat merges its branch, which in a git-worktree task its hand-in notice and the refusal name; `munsu restart <id>/<seat>` revives a retired seat.
+   commits retires once the hand-in seat merges its branch, which in a git-worktree task its hand-in notice and the refusal name; `munsu restart <id>/<seat>` revives a retired seat. `munsu stop <id> --seat <seat> --discard` drops that seat's commits and uncommitted changes.
    ```sh
 {{ex "munsu stop"}}
    ```
@@ -236,7 +236,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    cleanup, still leaves the task stopped, with its apply pending, and names the hook's error, as
    do the answer to a managed stop, a seat's `stop` request under `can_manage`, and the watcher's log;
    `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`;
-   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`.
+   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`. A stop whose release of a tree failed, as a worktree plugin's can, names the plugin and its reason and leaves the task live with its seats stopped; `munsu ls <id>` names `munsu stop <id>` for that seat, not `munsu restart`, and running the stop again finishes the release.
    Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
    and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
    refuse, since nothing is left to change.

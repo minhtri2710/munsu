@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -94,6 +95,16 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		return nil, err
 	}
 	l = l.Apply(e.Config, project)
+	if errs := LayoutErrors(e, l); len(errs) > 0 {
+		e.warn(fmt.Sprintf("layout %s does not validate, so munsu start refuses it: %s", l.Name, strings.Join(errs, "; ")))
+	}
+	// As start does, a read role gets a clone or git-worktree tree, never a plugin's.
+	for name, r := range l.Roles {
+		if r.Access == layout.AccessRead && !worktree.CapsOf(r.Worktree).AtSeat {
+			r.Worktree = ""
+			l.Roles[name] = r
+		}
+	}
 	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return runs(e, r, h) }) {
 		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
 	}
