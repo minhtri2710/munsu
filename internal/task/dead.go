@@ -27,7 +27,7 @@ func (l lostReader) Unwrap() error { return l.error }
 // revives is true only when the step restarts this seat.
 func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	// A seat whose release failed in a stop is finished by that stop again, which a restart is not.
-	if cmd := t.stopAgain(seat); cmd != "" {
+	if cmd := t.StopAgain(seat); cmd != "" {
 		return fmt.Sprintf("its stop did not finish: run %s again", cmd), false
 	}
 	err := t.restartable(seat)
@@ -128,7 +128,7 @@ func (t *Task) AllDeadStep(dead []string) string {
 	var writers, readers, finish []string
 	gone := false
 	for _, s := range dead {
-		if cmd := t.stopAgain(s); cmd != "" {
+		if cmd := t.StopAgain(s); cmd != "" {
 			if !slices.Contains(finish, cmd) {
 				finish = append(finish, cmd)
 			}

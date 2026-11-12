@@ -247,11 +247,21 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 // each is the config fix start names.
 func GoneProjects(c *config.Config) (rs []*refusal.Refusal) {
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		if _, err := os.Stat(c.Projects[p].Path); errors.Is(err, fs.ErrNotExist) {
+		if GoneProject(c, p) {
 			rs = append(rs, &refusal.Refusal{Why: noPath(c.Projects[p].Path, p), Step: noPathStep})
 		}
 	}
 	return rs
+}
+
+// GoneProject is whether project p of c is named and its path does not exist.
+func GoneProject(c *config.Config, p string) bool {
+	pr, ok := c.Projects[p]
+	if !ok {
+		return false
+	}
+	_, err := os.Stat(pr.Path)
+	return errors.Is(err, fs.ErrNotExist)
 }
 
 // PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file

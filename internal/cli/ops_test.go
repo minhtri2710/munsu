@@ -173,6 +173,8 @@ func TestDoctorExit(t *testing.T) {
 		}}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"project path gone", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/gone}")}, true, 1,
 			"project path  path /src/gone of project app does not exist", 1, "doctor found 1 failed check;"},
+		{"project path gone, its provider unknown", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/gone, worktree: nope}")}, true, 1,
+			"project path  path /src/gone of project app does not exist", 1, "doctor found 1 failed check;"},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
 		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, one},

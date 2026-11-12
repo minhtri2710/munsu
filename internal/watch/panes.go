@@ -294,7 +294,12 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	case taskdir.RunsOther:
 		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(other, taskdir.RunsOther), task.CommandRule)
 	}
-	next = w.e.RestartStep(t, s, next)
+	stop := t.StopAgain(s)
+	if stop != "" {
+		next = fmt.Sprintf("Its stop did not finish: run %s again", stop)
+	} else {
+		next = w.e.RestartStep(t, s, next)
+	}
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
@@ -313,7 +318,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		return kept
 	}
 	text := head + task.Evidence(last) + "\n" + next
-	if rd, open := t.ReaderRound(s); open && t.Layout.Roles[st.Role].Access == layout.AccessRead {
+	if rd, open := t.ReaderRound(s); open && stop == "" && t.Layout.Roles[st.Role].Access == layout.AccessRead {
 		if due, err := t.RoundDue(); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}
