@@ -522,7 +522,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	ts, err := List(e)
+	ts, err := Guarded(e)
 	if err != nil {
 		return nil, err
 	}
@@ -778,7 +778,7 @@ func (t *Task) primaryFree(ctx context.Context, e Env, again string) error {
 }
 
 func (t *Task) shared(e Env) error {
-	ts, err := List(e)
+	ts, err := Guarded(e)
 	if err != nil {
 		return err
 	}

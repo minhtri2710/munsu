@@ -700,6 +700,17 @@ func List(e Env) ([]*Task, error) {
 	return ts, err
 }
 
+// Guarded is List for a command that counts or consults every task before it goes on: a record
+// that does not load keeps it from going on, as it did before Scan skipped it, with that
+// record's message.
+func Guarded(e Env) ([]*Task, error) {
+	ts, bad, err := Scan(e)
+	for _, b := range bad {
+		err = errors.Join(err, &refusal.Refusal{Why: b.Dir + " cannot be loaded, so the tasks it may hold cannot be counted: " + b.Why(), Step: b.Step(), Cause: b.Err})
+	}
+	return ts, err
+}
+
 // Bad is a tasks/ dir whose task does not load, and why: its task.yaml or layout.yaml does not
 // parse, task.yaml names another id, or a file cannot be read.
 type Bad struct {

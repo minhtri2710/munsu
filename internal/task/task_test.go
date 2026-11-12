@@ -767,6 +767,12 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a direct task", 0, func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
 			"task t2 already has a direct writer in the primary…; stop it with munsu stop t2, or give this task's writers their own trees with worktree: git-worktree"},
 		{"direct beside a git-worktree task", 0, func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
+		{"direct beside a task record that does not parse", 0, func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			if err := errors.Join(os.MkdirAll(f.e.Home.Tasks("t2"), 0o700), os.WriteFile(f.e.Home.Tasks("t2", "task.yaml"), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "t1", "t2 cannot be loaded…t2/task.yaml does not parse…fix or restore"},
 		{"direct beside a half-made task dir", 0, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			if err := os.MkdirAll(f.e.Home.Tasks("t2"), 0o700); err != nil {

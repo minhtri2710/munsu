@@ -503,7 +503,7 @@ func (t *Task) Spawns() []string {
 }
 
 func (t *Task) kids(e Env, seat string) ([]*Task, error) {
-	ts, err := List(e)
+	ts, err := Guarded(e)
 	var out []*Task
 	for _, c := range ts {
 		if p, s, _ := strings.Cut(c.Parent, "/"); p == t.ID && (seat == "" || s == seat) {

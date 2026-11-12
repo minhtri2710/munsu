@@ -3,6 +3,7 @@ package task
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -136,6 +137,12 @@ func TestChildRefusals(t *testing.T) {
 			f.e.Config.MaxTasks = 2
 		}, "", StartOpts{}, "2 tasks fill max_tasks 2; stop one of yours whose work is done with munsu stop k1"},
 		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, ""},
+		{"max_tasks room beside a record that does not parse", "children: {layouts: [duo]}\n", func(f *fixture) {
+			f.e.Config.MaxTasks = 2
+			if err := errors.Join(os.MkdirAll(f.e.Home.Tasks("crash"), 0o700), os.WriteFile(f.e.Home.Tasks("crash", "task.yaml"), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "", StartOpts{}, "crash cannot be loaded…crash/task.yaml does not parse…fix or restore"},
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "post")

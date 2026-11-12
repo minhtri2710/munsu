@@ -78,6 +78,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Tasks(n))
 	}
 	for _, b := range bad {
+		live[filepath.Base(b.Dir)] = true
 		add("stray_entry", b.Step(), "%s cannot be loaded, so munsu skips it: %s", b.Dir, b.Why())
 	}
 	if !watching && len(ts) > 0 {

@@ -317,6 +317,13 @@ func TestDiagnose(t *testing.T) {
 		}, nil, nil},
 		{"pane of a stopped task", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
 			[]string{"orphan_pane: a pane is tagged t0/soldier-1, but task t0 is stopped -> fake-attach t0/soldier-1, then close the pane"}},
+		{"pane of a stopped task whose id a record that does not parse holds", beat.WatcherReady, false, func(f *fixture) {
+			f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident")
+			if err := errors.Join(os.MkdirAll(f.e.Home.Tasks("t0"), 0o700), os.WriteFile(f.e.Home.Tasks("t0", "task.yaml"), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, []string{"t0/soldier-1"},
+			[]string{"stray_entry: %h/tasks/t0 cannot be loaded, so munsu skips it: %h/tasks/t0/task.yaml does not parse: EOF -> fix or restore %h/tasks/t0/task.yaml; only if its seats no longer run, move %h/tasks/t0 out of %h/tasks"}},
 		{"pane of a stopped task under a dir munsu could not have named", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier_1/ident") }, []string{"t0/soldier_1"}, nil},
 		{"stopped task, pane gone", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
 		{"live seat with a husk under its tag", beat.WatcherReady, false, func(f *fixture) { f.host.husk = "t1/soldier-1" }, nil,
