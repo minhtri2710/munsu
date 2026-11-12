@@ -42,11 +42,16 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "a stray dir", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
 			os.MkdirAll(r.h.Tasks("half"), 0o700)
 		}},
-		{name: "an empty task.yaml", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+		{name: "an empty task.yaml", cmd: "doctor", kind: "stray_entry", next: "fix or restore TASKS/crash/task.yaml; only if its seats no longer run, move TASKS/crash out of TASKS", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
 		}},
-		{name: "a truncated task.yaml", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+		{name: "a truncated task.yaml", cmd: "doctor", kind: "stray_entry", next: "fix or restore TASKS/crash/layout.yaml; only if its seats no longer run, move TASKS/crash out of TASKS", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("crash", "task.yaml"), []byte("id: crash\nuuid: d43b5f99-dd"))
+		}},
+		{name: "a task.yaml that is a link", cmd: "doctor", kind: "stray_entry", next: "fix what keeps munsu from reading TASKS/crash, then run the command again", setup: func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.h.Root, "real.yaml"), []byte("id: crash\n"))
+			os.MkdirAll(r.h.Tasks("crash"), 0o700)
+			os.Symlink(filepath.Join(r.h.Root, "real.yaml"), r.h.Tasks("crash", "task.yaml"))
 		}},
 		{name: "ls beside an empty task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
@@ -73,7 +78,7 @@ func TestDoctorStuckState(t *testing.T) {
 			}
 			var out struct {
 				Tasks    []struct{ ID string }
-				Skipped  []string
+				Skipped  []struct{ Dir string }
 				Findings []task.Finding
 			}
 			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
@@ -91,7 +96,7 @@ func TestDoctorStuckState(t *testing.T) {
 				}
 				return
 			}
-			next := tc.next
+			next := strings.ReplaceAll(tc.next, "TASKS", r.h.Tasks())
 			if next == "" {
 				next = "move it out of " + r.h.Tasks()
 			}

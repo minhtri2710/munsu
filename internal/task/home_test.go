@@ -1,7 +1,9 @@
 package task
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -73,18 +75,27 @@ func TestStrays(t *testing.T) {
 // tasks that load, and a Load of its id names the record.
 func TestScanBad(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ row, yaml, err string }{
-		{"an empty task.yaml", "", "task crash does not load…move HOME out of TASKS"},
-		{"a truncated task.yaml", "id: crash\nuuid: d43b5f99-dd", "crash/layout.yaml: no such file"},
+	for _, tc := range []struct {
+		row, yaml, err string
+		link           bool
+	}{
+		{"an empty task.yaml", "", "crash/task.yaml does not parse: EOF; fix or restore HOME/task.yaml; only if its seats no longer run, move HOME out of TASKS", false},
+		{"a truncated task.yaml", "id: crash\nuuid: d43b5f99-dd", "crash/layout.yaml: no such file", false},
+		{"another id", "id: other\n", "no task crash: HOME holds task other; if a seat asked, it outlived its task, so end it; otherwise rename HOME", false},
+		{"a task.yaml that cannot be read", "id: crash\n", "crash/task.yaml is a symbolic link", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.mustStart("t1")
-			if err := os.MkdirAll(f.e.Home.Tasks("crash"), 0o700); err != nil {
-				t.Fatal(err)
+			real, rec := filepath.Join(f.e.Home.Root, "real.yaml"), f.e.Home.Tasks("crash", "task.yaml")
+			err := errors.Join(os.MkdirAll(f.e.Home.Tasks("crash"), 0o700), os.WriteFile(real, []byte(tc.yaml), 0o600))
+			if tc.link {
+				err = errors.Join(err, os.Symlink(real, rec))
+			} else {
+				err = errors.Join(err, os.Rename(real, rec))
 			}
-			if err := os.WriteFile(f.e.Home.Tasks("crash", "task.yaml"), []byte(tc.yaml), 0o600); err != nil {
+			if err != nil {
 				t.Fatal(err)
 			}
 			ts, bad, err := Scan(f.e)

@@ -309,21 +309,45 @@ func loadAt(p place, id string) (*Task, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, store.Missing(id)
 		}
-		return nil, t.unloadable(id, err)
+		if pe := (*store.ParseError)(nil); errors.As(err, &pe) {
+			return nil, &refusal.Refusal{Why: pe.Path + " does not parse: " + pe.Err.Error(), Step: recordStep(err, string(t.dir)), Cause: pe}
+		}
+		return nil, err
 	}
 	if t.ID != id {
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", id, t.dir, t.ID), Step: fmt.Sprintf("if a seat asked, it outlived its task, so end it; otherwise move %s out of %s", t.dir, filepath.Dir(string(t.dir)))}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", id, t.dir, t.ID), Step: "if a seat asked, it outlived its task, so end it; otherwise " + recordStep(errIDMismatch, string(t.dir)), Cause: errIDMismatch}
 	}
 	data, err := store.ReadNoFollow(t.dir.LayoutYAML(), 1<<20)
 	if err == nil {
 		t.Layout, err = layout.Parse(data)
 	}
+	if err != nil {
+		err = layoutError{err}
+	}
 	return t, err
 }
 
-// unloadable is the refusal of a task whose record cannot be read, which munsu never edits.
-func (t *Task) unloadable(id string, err error) error {
-	return &refusal.Refusal{Why: fmt.Sprintf("task %s does not load: %v", id, err), Step: fmt.Sprintf("move %s out of %s, then run the command again", t.dir, filepath.Dir(string(t.dir)))}
+var errIDMismatch = errors.New("task.yaml holds another id")
+
+// layoutError is a layout.yaml that cannot be read or parsed; its text is the cause's.
+type layoutError struct{ error }
+
+func (e layoutError) Unwrap() error { return e.error }
+
+// recordStep is the step for the tasks/ dir whose record failed to load with err. munsu never
+// edits or moves the record, and a live task's seats run untracked once it is out of tasks/, so
+// moving it is the step only when no seat runs.
+func recordStep(err error, dir string) string {
+	away := fmt.Sprintf("only if its seats no longer run, move %s out of %s", dir, filepath.Dir(dir))
+	switch pe, le := (*store.ParseError)(nil), (layoutError{}); {
+	case errors.Is(err, errIDMismatch):
+		return fmt.Sprintf("rename %s to the id its task.yaml holds, or fix that id; %s", dir, away)
+	case errors.As(err, &le):
+		return fmt.Sprintf("fix or restore %s; %s", filepath.Join(dir, "layout.yaml"), away)
+	case errors.As(err, &pe):
+		return fmt.Sprintf("fix or restore %s; %s", filepath.Join(dir, "task.yaml"), away)
+	}
+	return fmt.Sprintf("fix what keeps munsu from reading %s, then run the command again", dir)
 }
 
 func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }

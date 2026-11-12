@@ -312,6 +312,11 @@ func (m *model) header(r ui.R) string {
 			lines = append(lines, ui.Warn(l))
 		}
 	}
+	for _, k := range m.snap.Skipped {
+		for l := range strings.SplitSeq(ui.WrapWords(k.Line(), r.W), "\n") {
+			lines = append(lines, ui.Warn(l))
+		}
+	}
 	return strings.Join(lines, "\n")
 }
 

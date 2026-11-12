@@ -115,3 +115,13 @@ func TestInboxWaitNoTask(t *testing.T) {
 		})
 	}
 }
+
+// TestInboxSkipsBad: inbox --all reads the tasks that load and names the record it skips.
+func TestInboxSkipsBad(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
+	if code := r.run("inbox", "--json", "--all"); code != 0 || !strings.Contains(r.err.String(), "munsu skips "+r.h.Tasks("crash")) || !strings.Contains(r.out.String(), `"task": "fix.login"`) {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, r.out.String(), r.err.String())
+	}
+}
