@@ -25,6 +25,7 @@ func TestDoctorStuckState(t *testing.T) {
 		name, cmd, kind, next string
 		setup                 func(t *testing.T, r *rig)
 		gone                  bool // the home does not exist, and doctor does not make it
+		skipped               int  // ls names this many unloadable task records
 	}{
 		{name: "a watcher runs", cmd: "doctor"},
 		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: unregistered, setup: func(t *testing.T, r *rig) {
@@ -41,6 +42,18 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "a stray dir", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
 			os.MkdirAll(r.h.Tasks("half"), 0o700)
 		}},
+		{name: "an empty task.yaml", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
+		}},
+		{name: "a truncated task.yaml", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+			write(t, r.h.Tasks("crash", "task.yaml"), []byte("id: crash\nuuid: d43b5f99-dd"))
+		}},
+		{name: "ls beside an empty task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
+			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
+		}, skipped: 1},
+		{name: "ls beside a truncated task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
+			write(t, r.h.Tasks("crash", "task.yaml"), []byte("id: crash\nuuid: d43b5f99-dd"))
+		}, skipped: 1},
 		{name: "ls beside a stray file", cmd: "ls", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("notes.txt"), []byte("x"))
 		}},
@@ -60,13 +73,14 @@ func TestDoctorStuckState(t *testing.T) {
 			}
 			var out struct {
 				Tasks    []struct{ ID string }
+				Skipped  []string
 				Findings []task.Finding
 			}
 			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
 				t.Fatalf("exit %d, stdout %q: %v; %s", code, r.out.String(), err, r.err.String())
 			}
 			if tc.cmd == "ls" {
-				if code != 0 || len(out.Tasks) != 1 || out.Tasks[0].ID != "fix.login" {
+				if code != 0 || len(out.Tasks) != 1 || out.Tasks[0].ID != "fix.login" || len(out.Skipped) != tc.skipped {
 					t.Errorf("exit %d, tasks %+v: %s", code, out.Tasks, r.err.String())
 				}
 				return

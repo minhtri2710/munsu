@@ -3,6 +3,7 @@ package task
 import (
 	"os"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -64,6 +65,37 @@ func TestStrays(t *testing.T) {
 			if err != nil || IsTask(h, "x") != tc.isTask || slices.Equal(s, []string{"x"}) != tc.stray || !tc.stray && len(s) != 0 {
 				t.Fatalf("IsTask %v, strays %q, %v", IsTask(h, "x"), s, err)
 			}
+		})
+	}
+}
+
+// TestScanBad: a task.yaml that does not parse leaves its dir out of Scan and List, beside the
+// tasks that load, and a Load of its id names the record.
+func TestScanBad(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ row, yaml, err string }{
+		{"an empty task.yaml", "", "task crash does not load…move HOME out of TASKS"},
+		{"a truncated task.yaml", "id: crash\nuuid: d43b5f99-dd", "crash/layout.yaml: no such file"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.mustStart("t1")
+			if err := os.MkdirAll(f.e.Home.Tasks("crash"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(f.e.Home.Tasks("crash", "task.yaml"), []byte(tc.yaml), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			ts, bad, err := Scan(f.e)
+			if err != nil || len(ts) != 1 || ts[0].ID != "t1" || len(bad) != 1 || bad[0].Dir != f.e.Home.Tasks("crash") {
+				t.Fatalf("Scan = %d tasks, %+v, %v", len(ts), bad, err)
+			}
+			if ls, err := List(f.e); err != nil || len(ls) != 1 {
+				t.Fatalf("List = %d tasks, %v", len(ls), err)
+			}
+			_, err = Load(f.e, "crash")
+			want(t, err, strings.NewReplacer("HOME", f.e.Home.Tasks("crash"), "TASKS", f.e.Home.Tasks()).Replace(tc.err))
 		})
 	}
 }

@@ -687,23 +687,37 @@ func (m *Message) read(id string, dir taskdir.Dir, parent string) error {
 	return nil
 }
 
+// List is the tasks that load; a record that does not is left to Scan, so one bad record
+// does not take a command on another task down.
 func List(e Env) ([]*Task, error) {
+	ts, _, err := Scan(e)
+	return ts, err
+}
+
+// Bad is a tasks/ dir holding a task.yaml that does not load, and why.
+type Bad struct {
+	Dir string
+	Err error
+}
+
+// Scan is List with the dirs it skipped, which doctor and ls name. Nothing in them is touched.
+func Scan(e Env) (ts []*Task, bad []Bad, err error) {
 	ents, err := os.ReadDir(e.Home.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	var ts []*Task
 	for _, d := range ents {
 		if !IsTask(e.Home, d.Name()) {
 			continue
 		}
-		t, err := Load(e, d.Name())
-		if err != nil {
-			return nil, err
+		t, lerr := Load(e, d.Name())
+		if lerr != nil {
+			bad = append(bad, Bad{e.Home.Tasks(d.Name()), lerr})
+			continue
 		}
 		ts = append(ts, t)
 	}
-	return ts, err
+	return ts, bad, err
 }
 
 // AmbiguousError is a bare seat name that more than one live task has; Hits are their addresses.

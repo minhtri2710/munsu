@@ -29,7 +29,7 @@ type Finding struct {
 // Pane hosts are only read, and not at all from a seat, whose tmux cannot reach munsu's pane
 // server.
 func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []string, error) {
-	ts, err := List(e)
+	ts, bad, err := Scan(e)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -76,6 +76,9 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	}
 	for _, n := range stray {
 		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Tasks(n))
+	}
+	for _, b := range bad {
+		add("stray_entry", "move it out of "+e.Home.Tasks(), "%s is a task record that does not load, so munsu skips it: %v", b.Dir, b.Err)
 	}
 	if !watching && len(ts) > 0 {
 		ids := make([]string, len(ts))

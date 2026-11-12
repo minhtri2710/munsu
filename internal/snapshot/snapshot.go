@@ -30,6 +30,9 @@ type Snapshot struct {
 	// StoppedMail is the stopped tasks that hold unacked lead mail, which Tasks leaves out; only
 	// a snapshot of no id has it.
 	StoppedMail []task.Gone `json:"stopped_mail,omitempty"`
+	// Skipped is the tasks/ dirs whose task.yaml does not load, which Tasks leaves out; only a
+	// snapshot of no id has it.
+	Skipped []string `json:"skipped,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
 	WatcherNote    string   `json:"-"`
@@ -222,7 +225,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	s := Snapshot{Tasks: []Task{}}
 	var b beat.Beat
 	s.Watcher, b = beat.Readiness(e.Home, proc.Probe, time.Now())
-	ts, err := task.List(e)
+	ts, bad, err := task.Scan(e)
 	if err != nil {
 		return s, err
 	}
@@ -299,6 +302,9 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	}
 	if id == "" {
 		s.StoppedMail = task.StoppedMail(e)
+		for _, b := range bad {
+			s.Skipped = append(s.Skipped, b.Dir)
+		}
 	}
 	switch {
 	case !slices.ContainsFunc(s.Tasks, func(t Task) bool { return t.State == "live" }):

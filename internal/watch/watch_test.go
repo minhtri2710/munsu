@@ -879,7 +879,7 @@ func TestHandinRefusals(t *testing.T) {
 			f.handIn("t1")
 			f.writeDone("t1", "soldier-1", taskdir.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
 			return "soldier-1"
-		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not on munsu/t1-soldier-1, whose tip is"},
+		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not on munsu/t1-soldier-1, whose tip is *amended or rewritten, run munsu done again at the tip; if it is on another branch, check out munsu/t1-soldier-1"},
 		{"sha is not a commit sha", func(f *fixture) string {
 			f.handIn("t1")
 			// The seat's string never reaches git merge-base.

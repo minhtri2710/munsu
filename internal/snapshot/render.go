@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -389,6 +390,9 @@ func Steps(s Snapshot) []string {
 		if t.Unacked > 0 {
 			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
 		}
+	}
+	for _, d := range s.Skipped {
+		out = append(out, "ls skips "+ui.Tilde(d)+", a task record that does not load: move it out of "+ui.Tilde(filepath.Dir(d)))
 	}
 	if len(s.StoppedMail) > 0 {
 		held := make([]string, len(s.StoppedMail))

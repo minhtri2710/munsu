@@ -309,16 +309,21 @@ func loadAt(p place, id string) (*Task, error) {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, store.Missing(id)
 		}
-		return nil, err
+		return nil, t.unloadable(id, err)
 	}
 	if t.ID != id {
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", id, t.dir, t.ID), Step: "the seat that asked outlived its task, so end it"}
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", id, t.dir, t.ID), Step: fmt.Sprintf("if a seat asked, it outlived its task, so end it; otherwise move %s out of %s", t.dir, filepath.Dir(string(t.dir)))}
 	}
 	data, err := store.ReadNoFollow(t.dir.LayoutYAML(), 1<<20)
 	if err == nil {
 		t.Layout, err = layout.Parse(data)
 	}
 	return t, err
+}
+
+// unloadable is the refusal of a task whose record cannot be read, which munsu never edits.
+func (t *Task) unloadable(id string, err error) error {
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s does not load: %v", id, err), Step: fmt.Sprintf("move %s out of %s, then run the command again", t.dir, filepath.Dir(string(t.dir)))}
 }
 
 func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }
