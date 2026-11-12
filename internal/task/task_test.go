@@ -1348,7 +1348,7 @@ func TestResumeRefusals(t *testing.T) {
 func TestSeatInboxTaskID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, id, err string }{
-		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; if a seat asked, it outlived its task, so end it; otherwise rename HOME/verify/task to the id its task.yaml holds, or fix that id; only if its seats no longer run, move HOME/verify/task out of HOME/verify"},
+		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; if a seat asked, it outlived its task, so end it; otherwise only if its seats no longer run, move HOME/verify/task out of HOME/verify"},
 		{"task.yaml holds the id", "verify-00000001", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -81,7 +81,8 @@ func TestScanBad(t *testing.T) {
 	}{
 		{"an empty task.yaml", "", "crash/task.yaml does not parse: EOF; fix or restore HOME/task.yaml; only if its seats no longer run, move HOME out of TASKS", false},
 		{"a truncated task.yaml", "id: crash\nuuid: d43b5f99-dd", "crash/layout.yaml: no such file", false},
-		{"another id", "id: other\n", "no task crash: HOME holds task other; if a seat asked, it outlived its task, so end it; otherwise rename HOME", false},
+		{"another id", "id: other\n", "no task crash: HOME holds task other; if a seat asked, it outlived its task, so end it; otherwise if it is task other's own record, rename it to TASKS/other; otherwise only if its seats no longer run, move HOME out of TASKS", false},
+		{"another id, whose dir exists", "id: t1\n", "holds task t1; if a seat asked, it outlived its task, so end it; otherwise it is a copy of task t1, whose own record stays; move HOME out of TASKS", false},
 		{"a task.yaml that cannot be read", "id: crash\n", "crash/task.yaml is a symbolic link", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
