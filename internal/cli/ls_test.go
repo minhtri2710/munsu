@@ -648,6 +648,15 @@ func TestLsStopped(t *testing.T) {
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
+			// A bare ls lists no stopped task, so it names the ones that hold lead mail.
+			var bare snapshot.Snapshot
+			code = r.run("ls", "--json")
+			json.Unmarshal(r.out.Bytes(), &bare)
+			line := "stopped tasks hold unacked lead mail: " + id + " (1 message); read it with munsu ls <id>"
+			if code != 0 || len(bare.StoppedMail) != min(tc.unacked, 1) || slices.Contains(snapshot.Steps(bare), line) != (tc.unacked > 0) {
+				t.Errorf("bare ls: exit %d, stopped mail %+v, steps %q, want %v", code, bare.StoppedMail, snapshot.Steps(bare), tc.unacked > 0)
+			}
+			r.run(tc.args...)
 			if strings.Contains(r.out.String(), `"capture_note"`) != (tc.note != "") || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note != "" && !strings.Contains(r.out.String(), `"capture": []`) {
 				t.Errorf("screen note %q, want %q: %s", s.CaptureNote, tc.note, r.out.String())
 			}

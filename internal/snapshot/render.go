@@ -390,6 +390,13 @@ func Steps(s Snapshot) []string {
 			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
 		}
 	}
+	if len(s.StoppedMail) > 0 {
+		held := make([]string, len(s.StoppedMail))
+		for i, g := range s.StoppedMail {
+			held[i] = fmt.Sprintf("%s (%s)", g.Task, task.Count(g.Unacked, "message"))
+		}
+		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read it with munsu ls <id>")
+	}
 	return out
 }
 

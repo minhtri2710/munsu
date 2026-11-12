@@ -27,6 +27,9 @@ import (
 
 type Snapshot struct {
 	Tasks []Task `json:"tasks"`
+	// StoppedMail is the stopped tasks that hold unacked lead mail, which Tasks leaves out; only
+	// a snapshot of no id has it.
+	StoppedMail []task.Gone `json:"stopped_mail,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
 	WatcherNote    string   `json:"-"`
@@ -293,6 +296,9 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 			}
 		}
 		s.Tasks = append(s.Tasks, v)
+	}
+	if id == "" {
+		s.StoppedMail = task.StoppedMail(e)
 	}
 	switch {
 	case !slices.ContainsFunc(s.Tasks, func(t Task) bool { return t.State == "live" }):

@@ -4844,6 +4844,15 @@ func TestPanes(t *testing.T) {
 			f.notice("t1", f.key("attention", "t1", tc.seat, 1, f.clock.UnixNano()), []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
+	t.Run("stop pending", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.start("t1", "")
+		os.WriteFile(f.dir("t1").StopPending(), []byte("cmd: munsu stop t1\n"), 0o600)
+		f.host.state["t1/soldier-1"] = proc.Dead
+		f.panes()
+		f.notice("t1", f.key("exit", "t1", "soldier-1", "1"), []string{"Its stop did not finish: run munsu stop t1 again"}, []string{"munsu restart"})
+	})
 	t.Run("absence", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

@@ -1290,9 +1290,9 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 	return p, store.ReadYAML(t.dir.StopPending(), 1<<10, &p) == nil && p.Cmd != ""
 }
 
-// stopAgain is the command that finishes the stop of seat, "" unless a stop's failed release left
+// StopAgain is the command that finishes the stop of seat, "" unless a stop's failed release left
 // it for that stop to finish.
-func (t *Task) stopAgain(seat string) string {
+func (t *Task) StopAgain(seat string) string {
 	if p, ok := t.pendingStop(); ok && (p.Seat == "" || p.Seat == seat) {
 		return p.Cmd
 	}

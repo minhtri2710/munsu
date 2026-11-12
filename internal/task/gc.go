@@ -57,6 +57,26 @@ type Gone struct {
 	Unacked int    `json:"unacked"`
 }
 
+// StoppedMail is each stopped task, newest record only, that holds unacked lead mail, by id. A
+// record that cannot be read is left out: munsu ls <id> names its error.
+func StoppedMail(e Env) (out []Gone) {
+	ents, _ := os.ReadDir(e.Home.Done())
+	seen := map[string]bool{}
+	for _, d := range ents {
+		id, _, ok := doneName(d.Name())
+		if !ok || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if r, err := Stopped(e, id); err == nil && r != nil {
+			if n := len(r.UnackedMail("lead")); n > 0 {
+				out = append(out, Gone{id, n})
+			}
+		}
+	}
+	return out
+}
+
 func records(names []string, unacked map[string]int) []Gone {
 	n := map[string]int{}
 	for _, name := range names {
