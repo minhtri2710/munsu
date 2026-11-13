@@ -35,7 +35,7 @@ type tpane struct {
 	dead bool
 }
 
-func (t *tmux) seats() []string { return []string{"tmux", "-S", t.sock} }
+func (t *tmux) seats() []string { return []string{t.bin, "-S", t.sock} }
 
 type tmuxError struct {
 	error
@@ -60,7 +60,7 @@ func (t *tmux) resolve(a Addr) (tpane, error) {
 		if sock == "" {
 			return tpane{}, errBadTag
 		}
-		srv, opt, val = []string{"tmux", "-S", sock}, "@munsu_lead", v
+		srv, opt, val = []string{t.bin, "-S", sock}, "@munsu_lead", v
 	}
 	if val == "" {
 		return tpane{}, errBadTag
@@ -278,7 +278,7 @@ func (t *tmux) Adopt() (Addr, error) {
 	if pane == "" || sock == "" {
 		return Addr{}, ErrNoPane
 	}
-	srv := []string{"tmux", "-S", sock}
+	srv := []string{t.bin, "-S", sock}
 	out, err := t.tm(srv, "show-options", "-p", "-q", "-v", "-t", pane, "@munsu_lead")
 	if err != nil {
 		return Addr{}, err

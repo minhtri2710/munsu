@@ -82,6 +82,8 @@ func TestCheckConfigRoles(t *testing.T) {
 		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", "", [2]string{"", "high"}},
 		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter", [2]string{}},
 		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", "", [2]string{}},
+		{"negative max_tasks", "max_tasks: -1\n", "", "max_tasks -1 is not a number >= 1, so every child start is refused; set one such as 16, or remove it, with " + EditConfig, [2]string{}},
+		{"positive max_tasks", "max_tasks: 1\n", "", "", [2]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

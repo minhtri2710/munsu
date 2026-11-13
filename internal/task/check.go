@@ -100,6 +100,10 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		named(h.Config(), cerr)
 		c = &config.Config{}
 	}
+	if c.MaxTasks < 0 {
+		// A warning, so a config write that holds it is not refused.
+		warns = append(warns, fmt.Sprintf("%s: max_tasks %d is not a number >= 1, so every child start is refused; set one such as 16, or remove it, with %s", h.Config(), c.MaxTasks, EditConfig))
+	}
 	v, err := harness.LoadVerified(h)
 	if err != nil {
 		named(h.Verified(), err)
