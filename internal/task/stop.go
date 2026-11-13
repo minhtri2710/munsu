@@ -1623,9 +1623,6 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 		}
 		if !r.OK && e.Plugins.Disabled(r.Plugin, t.Project) {
 			off = append(off, r.Plugin)
-			if !slices.Contains(enable, "munsu plugin enable "+r.Plugin) {
-				enable = append(enable, "munsu plugin enable "+r.Plugin+map[bool]string{true: " --project " + t.Project}[t.Project != ""])
-			}
 		}
 	}
 	rec := taskdir.Dir(done).PendingApply()
@@ -1638,10 +1635,12 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 			retry := "retry it with munsu stop " + t.ID
 			if len(enable) > 0 {
 				retry = "fix the plugin, run " + strings.Join(enable, " and ") + ", then " + retry
+			} else if len(off) > 0 {
+				retry = "fix what the hook error names, then run munsu stop " + t.ID + " again"
 			}
 			failure := "stop apply failed for " + strings.Join(failed, ", ")
 			if len(off) > 0 {
-				failure += "; " + strings.Join(off, ", ") + " " + Plural(len(off), "is", "are") + " disabled, but its pending apply still runs"
+				failure += "; " + strings.Join(off, ", ") + " " + Plural(len(off), "is", "are") + " disabled, but this stop's pending apply still runs " + Plural(len(off), "its", "their") + " stop hook"
 			}
 			err = &refusal.Refusal{Why: failure, Step: retry + "; " + strings.Join(why, " ")}
 		}

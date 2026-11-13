@@ -431,9 +431,8 @@ func TestFailedExitStdout(t *testing.T) {
 		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
 		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
-		{"gc that cannot delete what it moved out lists it, then fails naming the leftover", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
 		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
-		{"gc that retries a delete once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
+		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -471,9 +470,11 @@ func TestFailedExitStdout(t *testing.T) {
 					os.Chmod(stale, 0o500)
 				}
 				if strings.HasPrefix(tc.name, "gc that finishes") {
-					// killed has its mail and task.yaml; nogo lost its task.yaml.
+					// killed has two mails and its task.yaml, a count no other record here holds; nogo lost its task.yaml.
 					write(t, taskdir.Dir(r.h.Done("killed.1700000200.gc")).TaskYAML(), task.Task{ID: "killed"})
-					write(t, filepath.Join(r.h.Done("killed.1700000200.gc"), "seats", "lead", "inbox", "m1"), []byte("x"))
+					for _, m := range []string{"m1", "m2"} {
+						write(t, filepath.Join(r.h.Done("killed.1700000200.gc"), "seats", "lead", "inbox", m), []byte("x"))
+					}
 					write(t, filepath.Join(r.h.Done("nogo.1700000300.gc"), "f"), []byte("x"))
 				}
 				defer func() {
@@ -484,13 +485,10 @@ func TestFailedExitStdout(t *testing.T) {
 						t.Errorf("fix.docs left: %v, fix.login mail left: %v, want %v", gone == nil, kept == nil, failed)
 					}
 				}()
-				if strings.HasPrefix(tc.name, "gc that retries") || strings.HasPrefix(tc.name, "gc that cannot") {
+				if strings.HasPrefix(tc.name, "gc that cannot") {
 					defer func() {
 						if !strings.Contains(r.err.String(), "fix.login.1700000000.gc") || !strings.Contains(r.err.String(), "fix what it names, then run munsu gc again") {
 							t.Errorf("stderr does not name the leftover and the step: %s", r.err.String())
-						}
-						if !strings.HasPrefix(tc.name, "gc that retries") {
-							return
 						}
 						unlock()
 						r.out.Reset()
@@ -512,7 +510,7 @@ func TestFailedExitStdout(t *testing.T) {
 				assertFailedStreams(t, r, tc.empty)
 			}
 			if strings.HasPrefix(tc.name, "gc that finishes") {
-				if !strings.Contains(r.out.String(), "cannot be read") || !strings.Contains(r.out.String(), `"unacked": 1`) {
+				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "cannot be read") {
 					t.Errorf("stdout does not list both leftovers with their counts: %q", r.out.String())
 				}
 				if ents, _ := filepath.Glob(r.h.Done("*.gc")); len(ents) != 0 {
