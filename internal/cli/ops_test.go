@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -420,14 +421,17 @@ func TestFailedExitStdout(t *testing.T) {
 		code  int
 		out   string
 		empty bool
+		not   string // stdout must not hold this
 	}{
-		{"gc with a negative --older", []string{"gc", "--older", "-1s"}, 1, "", true},
-		{"gc with a valid --older", []string{"gc", "--older", "1s"}, 0, `"dry_run": false`, false},
-		{"inbox of an unknown task", []string{"inbox", "nosuch", "--json"}, 1, "", true},
-		{"inbox of a known task", []string{"inbox", "fix.login", "--json"}, 0, `"from": "fix.login/soldier-1"`, false},
-		{"inbox --wait of an unknown task", []string{"inbox", "nosuch", "--wait", "--timeout", "1s", "--json"}, 1, "", true},
-		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false},
-		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false},
+		{"gc with a negative --older", []string{"gc", "--older", "-1s"}, 1, "", true, ""},
+		{"gc with a valid --older", []string{"gc", "--older", "1s"}, 0, `"dry_run": false`, false, ""},
+		{"inbox of an unknown task", []string{"inbox", "nosuch", "--json"}, 1, "", true, ""},
+		{"inbox of a known task", []string{"inbox", "fix.login", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
+		{"inbox --wait of an unknown task", []string{"inbox", "nosuch", "--wait", "--timeout", "1s", "--json"}, 1, "", true, ""},
+		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
+		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
+		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
+		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -435,9 +439,33 @@ func TestFailedExitStdout(t *testing.T) {
 			if strings.HasPrefix(tc.name, "check") {
 				write(t, r.h.Config(), []byte("max_lode: 1\n"))
 			}
+			if strings.HasPrefix(tc.name, "gc that fails") {
+				// gc visits fix.docs before fix.login; a read-only dir in fix.login makes its removal fail.
+				if os.Geteuid() == 0 {
+					t.Skip("root removes a read-only dir")
+				}
+				for _, name := range []string{"fix.docs.1700000100", "fix.login.1700000000"} {
+					id, _, _ := strings.Cut(name, ".1")
+					write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
+				}
+				locked := filepath.Join(r.h.Done("fix.login.1700000000"), "locked")
+				write(t, filepath.Join(locked, "f"), []byte("x"))
+				os.Chmod(locked, 0o500)
+				t.Cleanup(func() { os.Chmod(locked, 0o700) })
+			}
 			code := r.run(tc.args...)
-			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) {
-				t.Errorf("exit %d, want %d; stdout %q (want empty %v, containing %q); stderr %s", code, tc.code, r.out.String(), tc.empty, tc.out, r.err.String())
+			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
+				t.Errorf("exit %d, want %d; stdout %q (want empty %v, containing %q, without %q); stderr %s", code, tc.code, r.out.String(), tc.empty, tc.out, tc.not, r.err.String())
+			}
+			if tc.code != 0 {
+				assertFailedStreams(t, r, tc.empty)
+			}
+			if strings.HasPrefix(tc.name, "gc that fails") {
+				_, gone := os.Stat(r.h.Done("fix.docs.1700000100"))
+				_, kept := os.Stat(r.h.Done("fix.login.1700000000"))
+				if gone == nil || kept != nil {
+					t.Errorf("fix.docs left: %v, fix.login left: %v", gone == nil, kept == nil)
+				}
 			}
 		})
 	}
@@ -474,5 +502,18 @@ func TestOpsGolden(t *testing.T) {
 			}
 			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
 		})
+	}
+}
+
+// assertFailedStreams: after a failed run stdout is empty or one JSON value, and stderr holds the error.
+func assertFailedStreams(t *testing.T, r *rig, emptyOut bool) {
+	t.Helper()
+	var v, e map[string]any
+	dec := json.NewDecoder(bytes.NewReader(r.out.Bytes()))
+	if !emptyOut && (dec.Decode(&v) != nil || dec.More()) {
+		t.Errorf("stdout is not one JSON value: %q", r.out.String())
+	}
+	if json.Unmarshal(r.err.Bytes(), &e) != nil || e["error"] == nil {
+		t.Errorf("stderr holds no error: %q", r.err.String())
 	}
 }

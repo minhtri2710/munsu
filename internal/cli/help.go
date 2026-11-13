@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -229,7 +230,7 @@ func (a *app) fail(c *cobra.Command, err error) {
 	if usage {
 		b.WriteString(examples(c))
 	}
-	if c != nil && !c.Hidden && !strings.Contains(err.Error(), "--help") {
+	if r := (*refusal.Refusal)(nil); c != nil && !c.Hidden && !strings.Contains(err.Error(), "--help") && !(errors.As(err, &r) && r.Step != "") {
 		fmt.Fprintf(&b, "\n  %s%s%s\n", ui.Dim("run "), ui.Good(c.CommandPath()+" --help"), ui.Dim(" for usage and examples"))
 	}
 	lipgloss.Fprintln(a.err, b.String())

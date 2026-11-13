@@ -1197,7 +1197,7 @@ func TestSpawnContainment(t *testing.T) {
 				return fmt.Errorf("failed acquire left trees %v, seat.yaml %+v %v, panes %v, worktrees %q", trees, s, serr, f.host.spawned, wt)
 			}
 			return err
-		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},
+		}, `plugin tree worktree: exit status 1…its worktree acquire failed; fix the plugin, which declares no doctor hook, then run the command again`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
