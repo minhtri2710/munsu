@@ -433,10 +433,13 @@ func TestFailedExitStdout(t *testing.T) {
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
 		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
 		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
+		{"gc that cannot delete what it moved out says so in text", []string{"gc", "--older", "1s"}, 1, "still on disk", false, "removed too"},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, false)
+			text := strings.HasSuffix(tc.name, "in text")
+			r := newRig(t, text)
+			r.a.width = 200 // wide enough that a panel wraps none of the tokens asserted below
 			r.fixture(t)
 			if strings.HasPrefix(tc.name, "check") {
 				write(t, r.h.Config(), []byte("max_lode: 1\n"))
@@ -490,6 +493,12 @@ func TestFailedExitStdout(t *testing.T) {
 						if !strings.Contains(r.err.String(), "fix.login.1700000000.gc") || !strings.Contains(r.err.String(), "fix what it names, then run munsu gc again") {
 							t.Errorf("stderr does not name the leftover and the step: %s", r.err.String())
 						}
+						if !strings.Contains(r.err.String(), "locked/f") {
+							t.Errorf("stderr does not name the path that was refused: %s", r.err.String())
+						}
+						if left := `"left": ` + strconv.Quote(r.h.Done("fix.login.1700000000.gc")); !text && !strings.Contains(r.out.String(), left) {
+							t.Errorf("stdout does not say the record is left on disk (%s): %s", left, r.out.String())
+						}
 						unlock()
 						r.out.Reset()
 						r.err.Reset()
@@ -502,15 +511,26 @@ func TestFailedExitStdout(t *testing.T) {
 					}()
 				}
 			}
+			if strings.HasPrefix(tc.name, "gc that finishes") {
+				r.a.tty = true
+				if r.run("gc", "--older", "1s", "--dry-run"); !strings.Contains(r.out.String(), "unacked lead mail unknown") {
+					t.Errorf("the text of a leftover with no readable count does not say unknown: %q", r.out.String())
+				}
+				r.a.tty = false
+				r.out.Reset()
+				r.err.Reset()
+			}
 			code := r.run(tc.args...)
 			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
 				t.Errorf("exit %d, want %d; stdout %q (want empty %v, containing %q, without %q); stderr %s", code, tc.code, r.out.String(), tc.empty, tc.out, tc.not, r.err.String())
 			}
 			if tc.code != 0 {
-				assertFailedStreams(t, r, tc.empty)
+				if !text {
+					assertFailedStreams(t, r, tc.empty)
+				}
 			}
 			if strings.HasPrefix(tc.name, "gc that finishes") {
-				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "cannot be read") {
+				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "task.yaml is gone") || !strings.Contains(r.out.String(), `"unacked": null`) {
 					t.Errorf("stdout does not list both leftovers with their counts: %q", r.out.String())
 				}
 				if ents, _ := filepath.Glob(r.h.Done("*.gc")); len(ents) != 0 {

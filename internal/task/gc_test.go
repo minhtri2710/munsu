@@ -100,13 +100,13 @@ func TestGC(t *testing.T) {
 			if _, err := os.Stat(f.e.Home.Done("lost.1700000000.gc")); tc.err == "" && (err == nil) != tc.dry {
 				t.Errorf("leftover kept %v, dry run %v", err == nil, tc.dry)
 			}
-			gone = slices.DeleteFunc(gone, func(g Gone) bool { return tc.err == "" && g.Task == "lost"+leftoverNote })
+			gone = slices.DeleteFunc(gone, func(g Removed) bool { return tc.err == "" && g.Task == "lost"+leftoverNote })
 			var got []string
 			for _, g := range gone {
 				got = append(got, g.Task)
 				// old.1700000000 holds one lead mail never acked; no other record holds any.
-				if want := strings.HasPrefix(g.Task, "old") && !strings.Contains(g.Task, "2020"); (g.Unacked == 1) != want || g.Unacked > 1 {
-					t.Errorf("%s: %d unacked lead mails, mail expected %v", g.Task, g.Unacked, want)
+				if want := strings.HasPrefix(g.Task, "old") && !strings.Contains(g.Task, "2020"); (*g.Unacked == 1) != want || *g.Unacked > 1 {
+					t.Errorf("%s: %d unacked lead mails, mail expected %v", g.Task, *g.Unacked, want)
 				}
 			}
 			if !slices.Equal(got, tc.ids) {
