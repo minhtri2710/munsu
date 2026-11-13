@@ -56,7 +56,7 @@ func TestGC(t *testing.T) {
 		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old"}, false, false},
 		{"two records of one id", 720 * time.Hour, false, "", []string{"old.1600000000", "old.1700000000"},
 			[]string{"old stopped 2020-09-13T12:26:40Z", "old stopped 2023-11-14T22:13:20Z"}, false, true},
-		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, nil, true, false},
+		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; fix what it names, then run munsu gc again", nil, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -66,6 +66,7 @@ func TestGC(t *testing.T) {
 				f.stoppedDir("old.1600000000", "old")
 			}
 			f.stoppedDir("new."+now, "new")
+			f.stoppedDir("lost.1700000000.gc", "lost")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
 			lf, err := lockFile(taskdir.Dir(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml")).PendingApply())
 			if err != nil {
@@ -90,8 +91,16 @@ func TestGC(t *testing.T) {
 				os.Rename(f.e.Home.Done(), moved)
 				os.Symlink(moved, f.e.Home.Done())
 			}
-			gone, err := GC(f.e, tc.older, tc.dry)
+			gone, skipped, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
+			if tc.err == "" && (len(skipped) != 1 || skipped[0].Task != "pend" || skipped[0].Next != "munsu stop pend") {
+				t.Errorf("skipped %v, want pend with the step munsu stop pend", skipped)
+			}
+			// A leftover of an earlier gc is finished at any age, or named and kept by a dry run.
+			if _, err := os.Stat(f.e.Home.Done("lost.1700000000.gc")); tc.err == "" && (err == nil) != tc.dry {
+				t.Errorf("leftover kept %v, dry run %v", err == nil, tc.dry)
+			}
+			gone = slices.DeleteFunc(gone, func(g Gone) bool { return tc.err == "" && g.Task == "lost"+leftoverNote })
 			var got []string
 			for _, g := range gone {
 				got = append(got, g.Task)
@@ -108,6 +117,7 @@ func TestGC(t *testing.T) {
 			for _, d := range ents {
 				left = append(left, d.Name())
 			}
+			left = slices.DeleteFunc(left, func(n string) bool { return n == "lost.1700000000.gc" })
 			names := []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000", "run.1700000000"}
 			if tc.dup {
 				names = append(names, "old.1600000000")

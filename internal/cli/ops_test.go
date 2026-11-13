@@ -431,6 +431,8 @@ func TestFailedExitStdout(t *testing.T) {
 		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
 		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
+		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
+		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -439,8 +441,10 @@ func TestFailedExitStdout(t *testing.T) {
 			if strings.HasPrefix(tc.name, "check") {
 				write(t, r.h.Config(), []byte("max_lode: 1\n"))
 			}
-			if strings.HasPrefix(tc.name, "gc that fails") {
-				// gc visits fix.docs before fix.login; a read-only dir in fix.login makes its removal fail.
+			if strings.HasPrefix(tc.name, "gc that") {
+				// gc visits fix.docs before fix.login, which holds one unacked lead mail. With an
+				// undeletable leftover on its trash name the move out of .done fails and touches nothing;
+				// a read-only dir in it makes the delete after the move fail.
 				if os.Geteuid() == 0 {
 					t.Skip("root removes a read-only dir")
 				}
@@ -448,10 +452,55 @@ func TestFailedExitStdout(t *testing.T) {
 					id, _, _ := strings.Cut(name, ".1")
 					write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 				}
+				mail := filepath.Join(r.h.Done("fix.login.1700000000"), "seats", "lead", "inbox", "m1")
+				write(t, mail, []byte("x"))
 				locked := filepath.Join(r.h.Done("fix.login.1700000000"), "locked")
-				write(t, filepath.Join(locked, "f"), []byte("x"))
-				os.Chmod(locked, 0o500)
-				t.Cleanup(func() { os.Chmod(locked, 0o700) })
+				if !strings.HasPrefix(tc.name, "gc that finishes") {
+					write(t, filepath.Join(locked, "f"), []byte("x"))
+					os.Chmod(locked, 0o500)
+				}
+				unlock := func() {
+					os.Chmod(locked, 0o700)
+					os.Chmod(filepath.Join(r.h.Done("fix.login.1700000000.gc"), "locked"), 0o700)
+				}
+				t.Cleanup(unlock)
+				if strings.HasPrefix(tc.name, "gc that fails") {
+					stale := filepath.Join(r.h.Done("fix.login.1700000000.gc"), "locked")
+					write(t, filepath.Join(stale, "f"), []byte("x"))
+					os.Chmod(stale, 0o500)
+				}
+				if strings.HasPrefix(tc.name, "gc that finishes") {
+					// killed has two mails and its task.yaml, a count no other record here holds; nogo lost its task.yaml.
+					write(t, taskdir.Dir(r.h.Done("killed.1700000200.gc")).TaskYAML(), task.Task{ID: "killed"})
+					for _, m := range []string{"m1", "m2"} {
+						write(t, filepath.Join(r.h.Done("killed.1700000200.gc"), "seats", "lead", "inbox", m), []byte("x"))
+					}
+					write(t, filepath.Join(r.h.Done("nogo.1700000300.gc"), "f"), []byte("x"))
+				}
+				defer func() {
+					failed := strings.HasPrefix(tc.name, "gc that fails")
+					_, gone := os.Stat(r.h.Done("fix.docs.1700000100"))
+					_, kept := os.Stat(mail)
+					if gone == nil || (kept == nil) != failed {
+						t.Errorf("fix.docs left: %v, fix.login mail left: %v, want %v", gone == nil, kept == nil, failed)
+					}
+				}()
+				if strings.HasPrefix(tc.name, "gc that cannot") {
+					defer func() {
+						if !strings.Contains(r.err.String(), "fix.login.1700000000.gc") || !strings.Contains(r.err.String(), "fix what it names, then run munsu gc again") {
+							t.Errorf("stderr does not name the leftover and the step: %s", r.err.String())
+						}
+						unlock()
+						r.out.Reset()
+						r.err.Reset()
+						if code := r.run(tc.args...); code != 0 {
+							t.Errorf("the retry exits %d: %s%s", code, r.out.String(), r.err.String())
+						}
+						if _, err := os.Stat(r.h.Done("fix.login.1700000000.gc")); err == nil {
+							t.Error("the retry left fix.login.1700000000.gc")
+						}
+					}()
+				}
 			}
 			code := r.run(tc.args...)
 			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
@@ -460,11 +509,12 @@ func TestFailedExitStdout(t *testing.T) {
 			if tc.code != 0 {
 				assertFailedStreams(t, r, tc.empty)
 			}
-			if strings.HasPrefix(tc.name, "gc that fails") {
-				_, gone := os.Stat(r.h.Done("fix.docs.1700000100"))
-				_, kept := os.Stat(r.h.Done("fix.login.1700000000"))
-				if gone == nil || kept != nil {
-					t.Errorf("fix.docs left: %v, fix.login left: %v", gone == nil, kept == nil)
+			if strings.HasPrefix(tc.name, "gc that finishes") {
+				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "cannot be read") {
+					t.Errorf("stdout does not list both leftovers with their counts: %q", r.out.String())
+				}
+				if ents, _ := filepath.Glob(r.h.Done("*.gc")); len(ents) != 0 {
+					t.Errorf("leftovers kept: %v", ents)
 				}
 			}
 		})

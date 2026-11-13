@@ -1599,6 +1599,28 @@ func TestStopApplyRetry(t *testing.T) {
 	f.mustStart("t2")
 	_, err = Stop(context.Background(), f.e, "t2", StopOpts{})
 	want(t, err, "run munsu plugin enable forge, then retry it with munsu stop t2")
+	// A plugin disabled since the stop keeps its pending apply, which still runs its hook: the failure
+	// says so and asks for no enable, and the retry passes once the hook is fixed while it stays disabled.
+	if err := f.e.Plugins.Enable("forge", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"remote down"}`), 0o600)
+	f.mustStart("t3")
+	_, err = Stop(context.Background(), f.e, "t3", StopOpts{})
+	want(t, err, "stop apply failed for forge; retry it with munsu stop t3;")
+	if err := f.e.Plugins.Disable("forge", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Stop(context.Background(), f.e, "t3", StopOpts{})
+	want(t, err, "forge is disabled, but this stop's pending apply still runs its stop hook; fix what the hook error names, then run munsu stop t3 again;")
+	if strings.Contains(err.Error(), "plugin enable") {
+		t.Fatalf("a disabled plugin's apply needs no enable: %v", err)
+	}
+	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"ok":true}`), 0o600)
+	_, err = Stop(context.Background(), f.e, "t3", StopOpts{})
+	if want(t, err, ""); slices.Contains(f.e.Plugins.Active(""), "forge") {
+		t.Fatal("the retry enabled forge")
+	}
 	_, err = Stop(context.Background(), f.e, "t9", StopOpts{})
 	want(t, err, "no task t9, so there is nothing to stop; list the tasks with munsu ls")
 	_, err = Stop(context.Background(), f.e, "T1", StopOpts{})

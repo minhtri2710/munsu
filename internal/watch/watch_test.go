@@ -1491,6 +1491,11 @@ func TestRecoverStopApply(t *testing.T) {
 	if err := errors.Join(os.MkdirAll(string(bogus), 0o700), os.WriteFile(bogus.PendingApply(), []byte("plugins: []\n"), 0o600)); err != nil {
 		t.Fatal(err)
 	}
+	// A record gc moved aside and has not yet deleted is no record, and logs nothing.
+	gcd := taskdir.Dir(f.e.Home.Done("leftover.1700000000.gc"))
+	if err := errors.Join(os.MkdirAll(gcd.Hooks(), 0o700), os.WriteFile(gcd.Hook("k"), []byte("x"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
 	// A job runs while the re-delivered stop's hook waits.
 	os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(`: > "$d/waiting"; until [ -e "$d/go" ]; do sleep 0.05; done`), 0o600)
 	recovered, ran := make(chan struct{}), make(chan struct{})
@@ -1525,8 +1530,8 @@ func TestRecoverStopApply(t *testing.T) {
 	if recs, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("t1.*")).PendingApply()); len(recs) != 0 {
 		t.Fatalf("pending apply left %v", recs)
 	}
-	if slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "zz") }) {
-		t.Fatalf("recover stopped task zz for dir zz.b: %q", f.logs)
+	if slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "zz") || strings.Contains(l, "leftover") }) {
+		t.Fatalf("recover stopped task zz for dir zz.b, or logged a leftover gc dir: %q", f.logs)
 	}
 	recs, _ := task.Records(f.e, "t1")
 	inbox := taskdir.Dir(recs[0].Dir).Seat("lead").Inbox()
