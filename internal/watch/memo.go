@@ -19,7 +19,7 @@ const racy = 2 * time.Second
 //
 // It holds on a local POSIX home, where an entry added to a dir moves its mtime and ctime, and a
 // file is replaced by a rename. A filesystem with an attribute cache (NFS, SMB, sshfs, a VM bind
-// mount) can show a stale Stamp, and then mail is seen late.
+// mount) can show a stale Stamp, and then mail, requests, hand-ins and seat changes are seen late.
 type memo struct {
 	clock func() time.Time // the kernel's clock, not the watcher's
 	empty map[string]store.Stamp

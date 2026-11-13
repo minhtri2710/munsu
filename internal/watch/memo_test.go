@@ -12,25 +12,30 @@ func TestDirMemo(t *testing.T) {
 	tests := []struct {
 		name  string
 		clock func(dir string) func() time.Time
+		back  bool // dir's mtime is set back an hour before the first listing, its ctime is now
 		// change makes mail land in dir after its first empty listing, where dir is a dir.
 		change func(t *testing.T, dir string)
 		kept   bool // the first listing's emptiness is remembered
 	}{
-		{"mail after an empty skip", func(string) func() time.Time { return later }, func(t *testing.T, dir string) {
+		{"mail after an empty skip", func(string) func() time.Time { return later }, false, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "m"))
 		}, true},
 		{"mail inside the guard window", func(dir string) func() time.Time {
 			fi, _ := os.Lstat(dir)
 			return func() time.Time { return fi.ModTime().Add(time.Second) }
-		}, func(t *testing.T, dir string) { write(t, filepath.Join(dir, "m")) }, false},
-		{"mail with the mtime set back", func(string) func() time.Time { return later }, func(t *testing.T, dir string) {
+		}, false, func(t *testing.T, dir string) { write(t, filepath.Join(dir, "m")) }, false},
+		{"mail inside the guard window of a ctime, the mtime set back", func(string) func() time.Time {
+			soon := time.Now().Add(time.Second) // the ctime is just now: inside the guard, the mtime an hour back is not
+			return func() time.Time { return soon }
+		}, true, func(t *testing.T, dir string) { write(t, filepath.Join(dir, "m")) }, false},
+		{"mail with the mtime set back", func(string) func() time.Time { return later }, false, func(t *testing.T, dir string) {
 			fi, _ := os.Lstat(dir)
 			write(t, filepath.Join(dir, "m"))
 			if err := os.Chtimes(dir, fi.ModTime(), fi.ModTime()); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
-		{"a linked dir", func(string) func() time.Time { return later }, func(t *testing.T, dir string) {
+		{"a linked dir", func(string) func() time.Time { return later }, false, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "m"))
 		}, false},
 	}
@@ -47,6 +52,12 @@ func TestDirMemo(t *testing.T) {
 			} else if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
+			if tc.back {
+				hourAgo := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(dir, hourAgo, hourAgo); err != nil {
+					t.Fatal(err)
+				}
+			}
 			reads := 0
 			read := func(p string) ([]os.DirEntry, error) { reads++; return os.ReadDir(p) }
 			m := newMemo()
@@ -57,12 +68,14 @@ func TestDirMemo(t *testing.T) {
 			if _, _ = m.list(dir, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged empty dir must be skipped, a fresh one read", reads)
 			}
+			m.prune()
+			m.prune()
+			if len(m.empty) != 0 {
+				t.Fatalf("a dir that no pass touched is still remembered: %v", m.empty)
+			}
 			tc.change(t, dir)
 			if ents, _ := m.list(dir, read); len(ents) != 1 {
 				t.Fatalf("listed %v after mail landed, want it", ents)
-			}
-			if m.prune(); len(m.empty) != 0 {
-				t.Fatalf("a dir that held mail is still remembered as empty: %v", m.empty)
 			}
 		})
 	}
@@ -81,11 +94,12 @@ func TestFileMemo(t *testing.T) {
 		name   string
 		clock  func(p string) func() time.Time
 		link   bool
+		back   bool // p's mtime is set back an hour before the first read, its ctime is now
 		change func(t *testing.T, p string)
 		kept   bool // the first read is remembered
 	}{
-		{"rewritten after a remembered read", later, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, true},
-		{"rewritten to the same size with the mtime set back", later, false, func(t *testing.T, p string) {
+		{"rewritten after a remembered read", later, false, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, true},
+		{"rewritten to the same size with the mtime set back", later, false, false, func(t *testing.T, p string) {
 			fi, _ := os.Lstat(p)
 			writeAs(t, p, "b")
 			if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
@@ -95,13 +109,23 @@ func TestFileMemo(t *testing.T) {
 		{"rewritten inside the guard window", func(p string) func() time.Time {
 			fi, _ := os.Lstat(p)
 			return func() time.Time { return fi.ModTime().Add(time.Second) }
-		}, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, false},
-		{"a linked file", later, true, func(t *testing.T, p string) { writeAs(t, p, "b") }, false},
+		}, false, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, false},
+		{"rewritten inside the guard window of a ctime, the mtime set back", func(string) func() time.Time {
+			soon := time.Now().Add(time.Second) // the ctime is just now: inside the guard, the mtime an hour back is not
+			return func() time.Time { return soon }
+		}, false, true, func(t *testing.T, p string) { writeAs(t, p, "b") }, false},
+		{"a linked file", later, true, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			p := filepath.Join(t.TempDir(), "f")
 			writeAs(t, p, "a")
+			if tc.back {
+				hourAgo := time.Now().Add(-time.Hour)
+				if err := os.Chtimes(p, hourAgo, hourAgo); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if tc.link {
 				if err := os.Rename(p, p+".target"); err != nil {
 					t.Fatal(err)
@@ -119,6 +143,11 @@ func TestFileMemo(t *testing.T) {
 			}
 			if _, _ = readFile(m, p, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged remembered file must not be read again, any other must", reads)
+			}
+			m.prune()
+			m.prune()
+			if len(m.files) != 0 {
+				t.Fatalf("a file that no pass touched is still remembered: %v", m.files)
 			}
 			tc.change(t, p)
 			if v, _ := readFile(m, p, read); v != "b" {

@@ -3454,6 +3454,13 @@ func TestSidebar(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
+		{"a task whose flock is held keeps the host's count", func() {
+			lk, err := store.LockTasks(f.e.Home, []string{"t1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(lk.Unlock)
+		}, nil, 2, "fake\n"},
 	} {
 		f.host.reports = nil
 		tc.do()

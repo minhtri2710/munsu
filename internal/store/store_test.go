@@ -408,22 +408,3 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 		}
 	}
 }
-
-func TestStampMovesOnASameSizeRewriteWithMtimeSetBack(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "f")
-	if err := os.WriteFile(p, []byte("a"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	fi, _ := os.Lstat(p)
-	before := StampOf(fi)
-	if err := os.WriteFile(p, []byte("b"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
-		t.Fatal(err)
-	}
-	fi, _ = os.Lstat(p)
-	if after := StampOf(fi); after == before || slices.Equal(after[:4], before[:4]) == false {
-		t.Fatalf("stamp %v after the rewrite, %v before: want only the ctime moved", after, before)
-	}
-}

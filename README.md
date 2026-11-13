@@ -13,7 +13,7 @@ prints the guide for the agent that leads tasks. No task starts until the home's
 `munsu service install`, or `munsu watch` in the foreground where no user manager should run it.
 
 munsu's home (`~/.munsu`) must be on a local POSIX filesystem, for its locks, hard links and change
-detection. On one with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail late.
+detection. On one with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late.
 
 ## Install
 
