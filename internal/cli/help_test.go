@@ -67,15 +67,17 @@ func TestJSONError(t *testing.T) {
 	}
 }
 
-// TestRefusalHelpHint: a TTY refusal names the command's --help, except a hidden command's,
-// which the Human never runs: exec-seat's refusal reaches a seat's screen and transcript.
+// TestRefusalHelpHint: a TTY error names the command's --help, except a hidden command's, which
+// the Human never runs (exec-seat's refusal reaches a seat's screen and transcript), and a
+// refusal with a step, which names the step instead.
 func TestRefusalHelpHint(t *testing.T) {
 	for _, c := range []struct {
 		args      []string
 		err, hint string
 	}{
 		{[]string{"exec-seat", "nosuch", "soldier-1"}, "no task nosuch", ""},
-		{[]string{"stop", "nosuch"}, "no task nosuch", "run munsu stop --help for usage and examples"},
+		{[]string{"stop", "nosuch"}, "list the tasks with munsu ls", ""},
+		{[]string{"spawn", "x"}, "usage: munsu spawn", "run munsu spawn --help for usage and examples"},
 	} {
 		r := newRig(t, true)
 		if code := r.run(c.args...); code != 1 || !strings.Contains(r.err.String(), c.err) || strings.Contains(r.err.String(), "--help") != (c.hint != "") || !strings.Contains(r.err.String(), c.hint) {

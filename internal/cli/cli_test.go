@@ -1117,6 +1117,9 @@ func TestReviewSupersedes(t *testing.T) {
 			if code := r.run(args...); code != map[bool]int{true: 1}[tc.fail] || !strings.Contains(r.out.String(), tc.want) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
 				t.Fatalf("exit %d, want %q and not %q: %s%s", code, tc.want, tc.not, r.out.String(), r.err.String())
 			}
+			if tc.fail && !tc.tty {
+				assertFailedStreams(t, r, false)
+			}
 		})
 	}
 }

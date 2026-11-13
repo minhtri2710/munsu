@@ -614,6 +614,11 @@ func TestStartRefusals(t *testing.T) {
 			dir := f.fakePlugin("gate", "hooks: [start]", nil)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
 			f.e.Plugins.Enable("gate", "", nil)
+		}, "t1", "plugin gate start: exit status 3: boom; fix the plugin, which declares no doctor hook, or disable it with munsu plugin disable gate"},
+		{"start hook of a plugin with a doctor hook crashes", onHook | onExact, func(f *fixture) {
+			dir := f.fakePlugin("gate", "hooks: [start, doctor]", nil)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
+			f.e.Plugins.Enable("gate", "", nil)
 		}, "t1", "plugin gate start: exit status 3: boom; check the plugin with munsu plugin doctor gate, or disable it with munsu plugin disable gate"},
 		{"start hook ok", 0, func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) }, "t1", ""},
 		{"provider plugin without a worktree hook", 0, func(f *fixture) {

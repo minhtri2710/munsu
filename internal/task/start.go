@@ -336,7 +336,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		switch {
 		case r.OK || refused != nil:
 		case r.Failed != nil:
-			refused = r.Crash()
+			refused = e.Plugins.Crash(r, "")
 		default:
 			refused = &refusal.Refusal{Why: fmt.Sprintf("plugin %s refused start: %s", r.Plugin, r.Refuse)}
 		}

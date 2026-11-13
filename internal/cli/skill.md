@@ -424,6 +424,6 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report
 state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
-Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed.
+Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 
 {{commands}}
