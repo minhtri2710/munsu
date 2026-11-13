@@ -27,6 +27,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/minhtri2710/munsu/plugins/notify"
@@ -510,6 +511,11 @@ type Result struct {
 	Failed error
 }
 
+// Crash is Failed as a refusal: the plugin did not answer, which is not the plugin refusing.
+func (r Result) Crash() *refusal.Refusal {
+	return &refusal.Refusal{Why: r.Failed.Error(), Step: "check the plugin with munsu plugin doctor " + r.Plugin + ", or disable it with munsu plugin disable " + r.Plugin, Cause: r.Failed}
+}
+
 func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	var out []Result
 	for _, name := range plugins {
@@ -917,8 +923,11 @@ func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktr
 	arg["op"] = op
 	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.CallEvent(v.uuid, v.seat, op), Project: v.project, Context: arg})
 	v.notices(r.Notices)
+	if r.Failed != nil {
+		return worktree.Tree{}, r.Crash()
+	}
 	if !r.OK {
-		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %q", v.name, op, r.Refuse)
+		return worktree.Tree{}, &refusal.Refusal{Why: fmt.Sprintf("plugin %s worktree %s: %q", v.name, op, r.Refuse)}
 	}
 	return r.Tree, nil
 }
