@@ -44,7 +44,7 @@ func TestBrokenConfig(t *testing.T) {
 		{"doctor", "", true, []string{"doctor", "--json"}, 1, "", "host, provider and plugin checks skipped: " + doesNotLoad, ""},
 		{"doctor loads", "", false, []string{"doctor", "--json"}, 0, "", `"name": "host tmux"`, ""},
 		{"inbox", "", true, []string{"inbox", "--json"}, 0, leadWarn, `"from": "fix.login/soldier-1"`, ""},
-		{"send", "", true, []string{"send", "fix.login/soldier-2", "hi", "--json"}, 0, leadWarn, `"sent": true`, ""},
+		{"send", "", true, []string{"send", "fix.login/soldier-2", "hi", "--json"}, 0, leadWarn, `"on_hold": true`, ""},
 		{"send in a seat", "fix.login/soldier-1", true, []string{"send", "lead", "hi", "--json"}, 0, seatWarn, `"sent": true`, ""},
 		{"status", "fix.login/soldier-1", true, []string{"status", "-m", "x", "--json"}, 0, seatWarn, `"status": true`, ""},
 		{"done", "fix.login/reviewer-1.r2", true, []string{"done", "PASS", "-m", "ok", "--json"}, 0, seatWarn, `"done": true`, ""},

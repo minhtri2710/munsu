@@ -408,10 +408,13 @@ munsu send lead "which config file wins?"`,
 			if err != nil {
 				return err
 			}
-			res, note, held := map[string]any{"to": as[0], "route": why, "sent": !dry}, "", ""
+			res, note, held, hold := map[string]any{"to": as[0], "route": why, "sent": !dry}, "", "", ""
 			if !dry {
 				if note = a.e.DeadNote(as[0]); note != "" {
 					res["note"] = note
+				}
+				if hold = a.e.HoldNote(as[0]); hold != "" {
+					res["on_hold"] = true
 				}
 				a.queued("the message waits")
 				// The cap counts in the watcher, so a seat's send knows only what it holds now.
@@ -430,6 +433,10 @@ munsu send lead "which config file wins?"`,
 				}
 				if note != "" {
 					fmt.Fprintln(w, ui.Dim(note))
+				}
+				// A dead seat's note leads: its bell waits for the restart first.
+				if hold != "" && note == "" {
+					fmt.Fprintln(w, ui.Dim(hold))
 				}
 				if held != "" {
 					fmt.Fprintln(w, ui.Warn(held))

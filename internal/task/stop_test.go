@@ -48,7 +48,7 @@ func (f *fixture) heads() []Deleted {
 		out, _ := exec.Command("git", "-C", repo, "for-each-ref", "--format=%(refname:short) %(objectname)", ref).Output()
 		for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if b, sha, ok := strings.Cut(l, " "); ok {
-				m[b] = Deleted{b, sha, f.primary, "git -C " + f.primary + " branch " + b + " " + sha}
+				m[b] = deleted(b, sha, f.primary)
 			}
 		}
 	}
@@ -234,6 +234,11 @@ func TestStopRefusals(t *testing.T) {
 		}
 		return p
 	}
+	merged := func(f *fixture, w *taskdir.Seat) {
+		f.commit(w.Tree.Path, "b.txt")
+		git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
+		git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+	}
 	type rowOn uint8
 	const (
 		onClone    rowOn = 1 << iota // the project's trees are clones
@@ -243,6 +248,7 @@ func TestStopRefusals(t *testing.T) {
 		onTreeless                   // the refusal leaves no writer tree: gone before, or released
 		onRetired                    // the --seat stop finds its seat already retired
 		onNoFetch                    // git cannot fetch the clone's branch into the primary, so the stop keeps today's result and warns
+		onSpace                      // the project's path holds a space, so a restore line must quote it
 	)
 	for _, tc := range []struct {
 		name  string
@@ -358,7 +364,7 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 			return StopOpts{}
 		}, ""},
-		{"unmerged work discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+		{"unmerged work discarded", onSpace, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
 		}, ""},
@@ -543,7 +549,7 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"tree detached with a commit no branch holds past the branch", 0, detach(false),
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"d.txt\"); no round passed munsu/t1-soldier-1 (<br> \"b.txt\"): drop it with munsu stop t1 --discard"},
-		{"tree detached with a commit no branch holds past the branch, discarded", 0, detach(true), ""},
+		{"tree detached with a commit no branch holds past the branch, discarded", onSpace, detach(true), ""},
 		{"clone tree detached with a commit no branch holds past the branch, discarded", onClone, detach(true), ""},
 		{"clone tree on main with a commit past the branch", onClone, onMain(false),
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits only this clone holds (<h> \"b.txt\")"},
@@ -561,12 +567,39 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: true}
 		}, ""},
 		{"clone writer with merged work whose branch cannot be fetched", onClone | onNoFetch | onLate, func(f *fixture, w *taskdir.Seat) StopOpts {
-			f.commit(w.Tree.Path, "b.txt")
-			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
-			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			merged(f, w)
 			lockBranch(f, w)
 			return StopOpts{}
 		}, "the seats of t1 are stopped and every tree is kept: seat t1/soldier-1: git cannot fetch the branch munsu/t1-soldier-1 of its clone <trees>/soldier-1 into the primary <primary> (…); the clone is kept; resolve the fetch, such as a ref in the primary whose name clashes with the branch, then run munsu stop t1 again, or run munsu stop t1 --discard to drop the clone"},
+		{"clone writer with merged work whose branch name a primary ref clashes with", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			merged(f, w)
+			git(f.t, f.primary, "branch", w.Branch+"/x")
+			return StopOpts{}
+		}, "seat t1/soldier-1: git cannot fetch the branch munsu/t1-soldier-1 of its clone <trees>/soldier-1 into the primary <primary> (the primary holds munsu/t1-soldier-1/x, which clashes with munsu/t1-soldier-1); the clone is kept; resolve the fetch…run munsu stop t1 again"},
+		{"clone writer with merged work whose branch name a primary branch is a leading part of", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			merged(f, w)
+			git(f.t, f.primary, "branch", "munsu")
+			return StopOpts{}
+		}, "(the primary holds munsu, which clashes with munsu/t1-soldier-1); the clone is kept"},
+		{"clone writer with merged work, beside a primary ref that clashes with no branch", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			merged(f, w)
+			git(f.t, f.primary, "branch", "munsu-t1-soldier-1/x")
+			return StopOpts{}
+		}, ""},
+		{"clone writer with merged work whose branch cannot be fetched, then the stop run again", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			merged(f, w)
+			lock := lockBranch(f, w)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
+			want(f.t, err, "git cannot fetch the branch munsu/t1-soldier-1")
+			// ls and doctor name the stop to run again, not munsu restart.
+			tk, _ := Load(f.e, "t1")
+			if step, revives := f.e.DeadStep(tk, "soldier-1"); revives || !strings.Contains(step, "munsu stop t1") || strings.Contains(step, "restart") {
+				f.t.Fatalf("dead step %q revives %v", step, revives)
+			}
+			os.Remove(lock)
+			f.host.killed = nil
+			return StopOpts{}
+		}, ""},
 		{"squash merge by hand", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--squash", w.Branch)
@@ -760,6 +793,15 @@ func TestStopRefusals(t *testing.T) {
 			f := newFixture(t)
 			f.e.Sys.cwdWait = 300 * time.Millisecond
 			clone := tc.on&onClone != 0
+			if tc.on&onSpace != 0 {
+				spaced := filepath.Join(filepath.Dir(f.primary), "re po")
+				if err := os.Rename(f.primary, spaced); err != nil {
+					t.Fatal(err)
+				}
+				p := f.e.Config.Projects["p"]
+				f.primary, p.Path = spaced, spaced
+				f.e.Config.Projects["p"] = p
+			}
 			if clone {
 				p := f.e.Config.Projects["p"]
 				p.Worktree = "clone"
@@ -952,6 +994,19 @@ func TestStopRefusals(t *testing.T) {
 			}
 			if ran != slices.Equal(f.host.killed, kills) {
 				t.Fatalf("killed %v", f.host.killed)
+			}
+			// Each restore line runs in a shell, also for a project path with a space.
+			var restores []string
+			for _, d := range gone {
+				restores = append(restores, d.Restore)
+			}
+			for _, d := range r.Detached {
+				restores = append(restores, d.Restore)
+			}
+			for _, c := range restores {
+				if out, err := exec.Command("sh", "-c", c).CombinedOutput(); err != nil {
+					t.Fatalf("restore %q: %v: %s", c, err, out)
+				}
 			}
 			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(t, err, "")

@@ -117,7 +117,7 @@ type Deleted struct {
 }
 
 func deleted(branch, sha, repo string) Deleted {
-	return Deleted{branch, sha, repo, fmt.Sprintf("git -C %s branch %s %s", repo, branch, sha)}
+	return Deleted{branch, sha, repo, fmt.Sprintf("git -C %s branch %s %s", ShellArg(repo), ShellArg(branch), sha)}
 }
 
 func (d Deleted) String() string {
@@ -823,9 +823,9 @@ func (t *Task) leave(ctx context.Context, e Env, discard bool, r *StopResult) {
 		e.warn(fmt.Sprintf("commits %s..%s stay on %s; undo by hand (git revert)", t.BaseSha, tip, t.BaseBranch))
 	}
 	head, _, _ := g.Branch(ctx)
-	step := fmt.Sprintf("switch it with git -C %s switch %s", proj.Path, home)
+	step := fmt.Sprintf("switch it with git -C %s switch %s", ShellArg(proj.Path), ShellArg(home))
 	if dirty != "" {
-		step = fmt.Sprintf("commit the changes, or stash them with git -C %s stash -u, then %s", proj.Path, step)
+		step = fmt.Sprintf("commit the changes, or stash them with git -C %s stash -u, then %s", ShellArg(proj.Path), step)
 	}
 	var why error
 	switch {
@@ -929,7 +929,7 @@ func (p *stopping) strayOf(ctx context.Context, e Env, name string) (Detached, b
 	if err != nil || perr != nil {
 		return Detached{}, false
 	}
-	return Detached{t.tag(name), tree.Path, head, primary, strings.TrimPrefix(cs, " "), fmt.Sprintf("git -C %s branch %s-detached %s", primary, seatBranch(t.ID, name), head)}, true
+	return Detached{t.tag(name), tree.Path, head, primary, strings.TrimPrefix(cs, " "), fmt.Sprintf("git -C %s branch %s %s", ShellArg(primary), ShellArg(seatBranch(t.ID, name)+"-detached"), head)}, true
 }
 
 // cloneBranches are the branches of seat name's clone, other than its munsu branch, whose commits
@@ -980,9 +980,7 @@ func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name strin
 		return false, nil, nil
 	}
 	var fails []error
-	fail := func(what string, err error) {
-		fails = append(fails, fmt.Errorf("seat %s: git cannot fetch the %s of its clone %s into the primary %s (%v)", t.tag(name), what, tree.Path, g.Dir, err))
-	}
+	fail := func(what string, err error) { fails = append(fails, t.fetchFail(name, what, tree.Path, g, err)) }
 	ref := "refs/heads/" + s.Branch
 	if _, err := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", ref); s.Branch != "" && err == nil {
 		if _, err := g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref); err != nil {
@@ -1006,6 +1004,55 @@ func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name strin
 		return false, kept, fails
 	}
 	return true, kept, fails
+}
+
+func (t *Task) fetchFail(name, what, clone string, g worktree.Git, err error) error {
+	return fmt.Errorf("seat %s: git cannot fetch the %s of its clone %s into the primary %s (%v)", t.tag(name), what, clone, g.Dir, err)
+}
+
+// refClash is the ref in g that keeps the branch from being created: one named by a leading part
+// of it, or one beneath it, as git cannot hold both munsu/t1-a and munsu/t1-a/x. A dry run and the
+// stop's check before its kills use it, as git fetch --dry-run writes no ref and so finds none.
+func refClash(ctx context.Context, g worktree.Git, branch string) string {
+	parts := strings.Split(branch, "/")
+	for i := 1; i < len(parts); i++ {
+		if _, err := g.Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+strings.Join(parts[:i], "/")); err == nil {
+			return strings.Join(parts[:i], "/")
+		}
+	}
+	out, _ := g.Run(ctx, "for-each-ref", "--count=1", "--format=%(refname:short)", "refs/heads/"+branch+"/")
+	return out
+}
+
+// clashes are the fetches of rescue that name a ref in the primary g already holds a part of, as
+// rescue would return them, but without any write.
+func (p *stopping) clashes(ctx context.Context, e Env, g worktree.Git, name string) []error {
+	t, s := p.t, p.ss[name]
+	tree, err := p.owned(ctx, e, name)
+	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil || !p.fetches(e, name) {
+		return nil
+	}
+	var fails []error
+	check := func(what, branch string) {
+		if c := refClash(ctx, g, branch); c != "" {
+			fails = append(fails, t.fetchFail(name, what, tree.Path, g, fmt.Errorf("the primary holds %s, which clashes with %s", c, branch)))
+		}
+	}
+	if _, err := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && err == nil {
+		check("branch "+s.Branch, s.Branch)
+	}
+	for _, k := range p.cloneBranches(ctx, e, g, name) {
+		check("branch "+k.From, k.Branch)
+	}
+	return fails
+}
+
+// rescueRefusal is the refusal of fails, the fetches that rescue or clashes found failing.
+func (p *stopping) rescueRefusal(fails []error) *refusal.Refusal {
+	return &refusal.Refusal{
+		Why:  errors.Join(fails...).Error() + "; the clone is kept",
+		Step: fmt.Sprintf("resolve the fetch, such as a ref in the primary whose name clashes with the branch, then run %s again, or run %s --discard to drop the clone", p.again, p.again),
+	}
 }
 
 // doomedTip is doomed's tip, but for a clone's seat, whose branch only the clone holds until a
@@ -1124,6 +1171,17 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		}
 		return kept
 	}
+	// A fetch that a clashing ref would fail is refused here, before any kill, by the stop and its
+	// dry run alike.
+	if !o.Discard {
+		var fails []error
+		for _, name := range slices.Sorted(maps.Keys(ss)) {
+			fails = append(fails, p.clashes(gctx, e, g, name)...)
+		}
+		if len(fails) > 0 {
+			return nil, nil, p.rescueRefusal(fails)
+		}
+	}
 	var fetched []Kept
 	if o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
@@ -1169,10 +1227,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		}
 	}
 	if !o.Discard && len(fails) > 0 {
-		return nil, nil, t.after(o, ss, 0, false, &refusal.Refusal{
-			Why:  errors.Join(fails...).Error() + "; the clone is kept",
-			Step: fmt.Sprintf("resolve the fetch, such as a ref in the primary whose name clashes with the branch, then run %s again, or run %s --discard to drop the clone", again, again),
-		})
+		t.markStop(o)
+		return nil, nil, t.after(o, ss, 0, false, p.rescueRefusal(fails))
 	}
 	for _, f := range fails {
 		e.warn(f.Error() + ", so its commits there are lost with the clone")
@@ -1281,7 +1337,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 		did = append(did, "the release of "+t.tag(names[released])+" failed")
 		tree = "every other tree"
 		step = "run " + o.Typed(t.ID) + " again to finish it"
-		store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
+		t.markStop(o)
 	}
 	of := "the " + Plural(len(freed), "tree", "trees") + " of "
 	switch {
@@ -1298,7 +1354,13 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	return refusal.Lead(and(did)+": ", err, step)
 }
 
-// pendingStop is the stop whose release of a tree failed: Cmd runs it again, for Seat, or for
+// markStop leaves o for the Human to run again, which ls, doctor and the watcher's notices name
+// in place of a restart for a seat the stop already killed: after a failed release or a refused rescue.
+func (t *Task) markStop(o StopOpts) {
+	store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
+}
+
+// pendingStop is the stop that failed or refused once its seats were killed: Cmd runs it again, for Seat, or for
 // every seat when Seat is empty.
 type pendingStop struct{ Cmd, Seat string }
 
@@ -1307,8 +1369,8 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 	return p, store.ReadYAML(t.dir.StopPending(), 1<<10, &p) == nil && p.Cmd != ""
 }
 
-// StopAgain is the command that finishes the stop of seat, "" unless a stop's failed release left
-// it for that stop to finish.
+// StopAgain is the command that finishes the stop of seat, "" unless a stop that failed or refused
+// after its kills left it for that stop to finish.
 func (t *Task) StopAgain(seat string) string {
 	if p, ok := t.pendingStop(); ok && (p.Seat == "" || p.Seat == seat) {
 		return p.Cmd
@@ -1405,7 +1467,7 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; make it a real dir again")
 	}
 	if errors.Is(err, worktree.ErrNoDir) && t.vdir != "" {
-		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; end its seats if they still run, then rm -r "+t.vdir)
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; end its seats if they still run, then rm -r "+ShellArg(t.vdir))
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
 		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, fmt.Sprintf("nothing deleted; fix the path of project %s with %s", t.Project, EditConfig))

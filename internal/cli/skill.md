@@ -236,7 +236,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    cleanup, still leaves the task stopped, with its apply pending, and names the hook's error, as
    do the answer to a managed stop, a seat's `stop` request under `can_manage`, and the watcher's log;
    `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`;
-   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`. A stop whose release of a tree failed, as a worktree plugin's can, names the plugin and its reason and leaves the task live with its seats stopped; `munsu ls <id>`, `munsu doctor` and the watcher's exit notice name that stop again, not `munsu restart`, for the seats it covers (every seat of a whole stop, one seat of a `--seat` stop), and running it finishes the release.
+   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`. A stop whose release of a tree failed, as a worktree plugin's can, names the plugin and its reason and leaves the task live with its seats stopped, as does a clone stop whose fetch of a seat's branches into the primary failed after the kills; `munsu ls <id>`, `munsu doctor` and the watcher's exit notice name that stop again, not `munsu restart`, for the seats it covers (every seat of a whole stop, one seat of a `--seat` stop), and running it finishes the release.
    Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
    and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
    refuse, since nothing is left to change.

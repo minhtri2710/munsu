@@ -211,7 +211,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		var detached bool
 		if t.BaseBranch, detached, err = g.Branch(gctx); detached {
-			return nil, &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", ShellArg(proj.Path), o.Project, EditConfig, again)}
 		} else if err != nil {
 			return nil, t.gone(e, err)
 		}
@@ -766,13 +766,13 @@ func (t *Task) primaryFree(ctx context.Context, e Env, again string) error {
 	b, detached, err := g.Branch(ctx)
 	switch {
 	case detached:
-		return &refusal.Refusal{Why: fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), Step: fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
+		return &refusal.Refusal{Why: fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), Step: fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", ShellArg(proj.Path), again)}
 	case err != nil:
 		return t.gone(e, err)
 	}
 	t.BaseBranch = b
 	if out, err := g.Changes(ctx); err != nil || out != "" {
-		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), Step: fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
+		return cmp.Or[error](err, &refusal.Refusal{Why: fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), Step: fmt.Sprintf("commit or remove them (git -C %s status), then run %s", ShellArg(proj.Path), again)})
 	}
 	return t.shared(e)
 }
