@@ -126,10 +126,15 @@ func list[S ~string](s []S) string {
 	return esc.Strip(strings.Join(t, ", "))
 }
 
-func listed(k asset.Kind, names []string, dir string) []map[string]string {
+// listed is the --json of a list command: each asset's name, source, and the error load gives
+// it, if any, as "invalid".
+func listed(k asset.Kind, names []string, dir string, load func(name, dir string) error) []map[string]string {
 	out := make([]map[string]string, len(names))
 	for i, n := range names {
 		out[i] = map[string]string{"name": n, "source": source(k, n, dir)}
+		if err := load(n, dir); err != nil {
+			out[i]["invalid"] = err.Error()
+		}
 	}
 	return out
 }
@@ -142,7 +147,7 @@ munsu layout show squad
 munsu layout new mine --from squad`,
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), Example: `munsu layout list`, RunE: func(*cobra.Command, []string) error {
 			names := layout.Layouts.List(dir())
-			a.emit(listed(layout.Layouts, names, dir()), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
+			a.emit(listed(layout.Layouts, names, dir(), func(n, d string) error { _, err := layout.Load(n, d); return err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
@@ -374,7 +379,7 @@ munsu harness verify claude --project app`,
 					needs[n], needErr = task.Needs(a.e, ad)
 				}
 			}
-			a.emit(listed(harness.Adapters, names, dir()), func(w io.Writer) {
+			a.emit(listed(harness.Adapters, names, dir(), func(n, d string) error { _, err := harness.Load(n, d); return err }), func(w io.Writer) {
 				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {

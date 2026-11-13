@@ -100,7 +100,7 @@ func TestGC(t *testing.T) {
 			if _, err := os.Stat(f.e.Home.Done("lost.1700000000.gc")); tc.err == "" && (err == nil) != tc.dry {
 				t.Errorf("leftover kept %v, dry run %v", err == nil, tc.dry)
 			}
-			gone = slices.DeleteFunc(gone, func(g Removed) bool { return tc.err == "" && g.Task == "lost"+leftoverNote })
+			gone = slices.DeleteFunc(gone, func(g Removed) bool { return g.Task == "lost"+leftoverNote && (g.Left != "") == (tc.err != "") })
 			var got []string
 			for _, g := range gone {
 				got = append(got, g.Task)

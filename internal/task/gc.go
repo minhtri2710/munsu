@@ -45,9 +45,8 @@ const (
 // pending apply is returned as skipped. A record is moved to <record>.gc before it is deleted, so
 // a failed move touches nothing. A failed delete leaves the record listed as removed, with the
 // count read before the move, and gc goes on; the error it returns at the end names each dir to
-// delete by hand. A record whose delete failed carries Left, the dir still on disk. A leftover
-// whose delete fails is not listed. A leftover whose task.yaml is gone has no count, and its name
-// says so.
+// delete by hand. A record or leftover whose delete failed carries Left, the dir still on disk. A
+// leftover whose task.yaml is gone has no count, and its name says so.
 func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
 	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
@@ -84,9 +83,10 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		} else {
 			note[d.Name()] = unreadableNote
 		}
-		if dry || remove(p) {
-			names = append(names, d.Name())
+		if !dry && !remove(p) {
+			left[d.Name()] = p
 		}
+		names = append(names, d.Name())
 	}
 	for _, d := range ents {
 		id, sec, ok := doneName(d.Name())
@@ -124,8 +124,8 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 }
 
 // Removed is a task gc removed, or with --dry-run would remove, and the lead mail it held unacked,
-// nil where that count cannot be read. Left is the dir of a record whose delete failed, which
-// is still on disk.
+// nil where that count cannot be read. Left is the dir of a record or leftover whose delete
+// failed, which is still on disk.
 type Removed struct {
 	Task    string `json:"task"`
 	Unacked *int   `json:"unacked"`
