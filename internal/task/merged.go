@@ -105,6 +105,13 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
 			tips, own[s.Branch] = append(tips, b), b
 		}
+		// A clone's seat branch is in the primary only once a stop fetches it, and the teardown
+		// then deletes it there: its tip in the clone is the work.
+		if _, lerr := os.Lstat(tree.Path); p.fetches(e, name) && tree.Path != "" && lerr == nil {
+			if b, berr := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
+				tips, own[s.Branch] = append(tips, b), b
+			}
+		}
 		if len(tips) > 0 {
 			check(s.Branch, tips)
 		}

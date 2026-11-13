@@ -62,6 +62,7 @@ type Sys struct {
 	procs     func() (map[int]proc.Proc, error)
 	execve    func(bin string, argv, env []string) error
 	killGroup func(pid int) error
+	pgid      func(pid int) (int, error)
 	loadAvg   func() (float64, error)
 	// ancestry lists the caller's ancestor commands, nearest first.
 	ancestry func() ([]string, error)
@@ -98,7 +99,7 @@ const (
 )
 
 func OS() *Sys {
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		hook: func(point) {}}
 }

@@ -352,7 +352,7 @@ func TestStopRefusals(t *testing.T) {
 			o := mine(false)(f, w)
 			os.WriteFile(filepath.Join(f.primary, ".git", "HEAD"), []byte("garbage\n"), 0o644)
 			return o
-		}, "munsu/t1-mine not merged into main; no round passed munsu/t1-mine…\ngit cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again"},
+		}, "munsu/t1-mine, munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-mine and munsu/t1-soldier-1…\ngit cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again"},
 		{"work merged into the base branch", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -518,6 +518,18 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
 			return StopOpts{}
 		}, ""},
+		{"clone seat branch unmerged, tree detached at merged work", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main"},
+		{"clone seat branch merged, tree detached at merged work", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
+			return StopOpts{}
+		}, ""},
 		{"branch tip unmerged, tree detached at merged work", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
@@ -548,6 +560,13 @@ func TestStopRefusals(t *testing.T) {
 			lockBranch(f, w)
 			return StopOpts{Discard: true}
 		}, ""},
+		{"clone writer with merged work whose branch cannot be fetched", onClone | onNoFetch | onLate, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			lockBranch(f, w)
+			return StopOpts{}
+		}, "the seats of t1 are stopped and every tree is kept: seat t1/soldier-1: git cannot fetch the branch munsu/t1-soldier-1 of its clone <trees>/soldier-1 into the primary <primary> (…); the clone is kept; resolve the fetch, such as a ref in the primary whose name clashes with the branch, then run munsu stop t1 again, or run munsu stop t1 --discard to drop the clone"},
 		{"squash merge by hand", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--squash", w.Branch)
@@ -2104,6 +2123,43 @@ roles:
 			}
 			if tc.after != nil {
 				tc.after(t, f)
+			}
+		})
+	}
+}
+
+// TestEndGroupGuard: a seat writes its ident, so ending its group signals nothing for pid 1 or 0,
+// whose group is every process or munsu's own, nor for a running pid that does not lead its group,
+// nor for a seat whose pane ran another process. A group whose leader is gone is proven by its
+// members and is signalled.
+func TestEndGroupGuard(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		g               ending
+		pgid            int
+		pgidErr         error
+		signalled, warn bool
+	}{
+		{"pid 1", ending{id: proc.Ident{PID: 1}, ok: true}, 1, nil, false, true},
+		{"pid 0", ending{id: proc.Ident{PID: 0}, ok: true}, 0, nil, false, true},
+		{"pid 1 held by a member", ending{id: proc.Ident{PID: 1}, held: true}, 0, syscall.ESRCH, false, true},
+		{"a pid that does not lead its group", ending{id: proc.Ident{PID: 4242}, ok: true}, 99, nil, false, true},
+		{"a pid whose group cannot be read", ending{id: proc.Ident{PID: 4242}, ok: true}, 0, syscall.EPERM, false, true},
+		{"a seat whose pane ran another process", ending{id: proc.Ident{PID: 4242}, ok: true, foreign: true}, 4242, nil, false, false},
+		{"a group leader", ending{id: proc.Ident{PID: 4242}, ok: true}, 4242, nil, true, false},
+		{"a group whose leader is gone", ending{id: proc.Ident{PID: 4242}, held: true}, 0, syscall.ESRCH, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.e.Sys.pgid = func(int) (int, error) { return tc.pgid, tc.pgidErr }
+			if err := tc.g.end(f.e, "t1/soldier-1"); err != nil {
+				t.Fatal(err)
+			}
+			if signalled := len(f.endedGroups) == 1; signalled != tc.signalled || tc.signalled && f.endedGroups[0] != 4242 {
+				t.Fatalf("signalled groups %v, want signalled %v", f.endedGroups, tc.signalled)
+			}
+			if warned := len(f.warns) == 1 && strings.Contains(f.warns[0], "t1/soldier-1") && strings.Contains(f.warns[0], fmt.Sprintf("pid %d", tc.g.id.PID)); warned != tc.warn || !tc.warn && len(f.warns) != 0 {
+				t.Fatalf("warns %q, want warned %v", f.warns, tc.warn)
 			}
 		})
 	}

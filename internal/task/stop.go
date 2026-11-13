@@ -971,40 +971,41 @@ func (p *stopping) cloneBranches(ctx context.Context, e Env, g worktree.Git, nam
 
 // rescue fetches into the primary g what only seat name's clone holds, before its release removes
 // it: the seat's branch, so the stop deletes it there and names a restore, its cloneBranches, which
-// it returns as kept, and, with head, the tree's HEAD. A fetch that fails warns and leaves the stop
-// as it was; head, or that branch, is then not kept.
-func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name string, head bool) (bool, []Kept) {
+// it returns as kept, and, with head, the tree's HEAD. A fetch that fails is returned in fails,
+// naming the clone and the ref; head, or that branch, is then not kept.
+func (p *stopping) rescue(ctx context.Context, e Env, g worktree.Git, name string, head bool) (bool, []Kept, []error) {
 	t, s := p.t, p.ss[name]
 	tree, err := p.owned(ctx, e, name)
 	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil {
-		return false, nil
+		return false, nil, nil
 	}
-	warn := func(what string, err error) {
-		e.warn(fmt.Sprintf("seat %s: git cannot fetch its %s into the primary %s (%v), so its commits there are lost with the clone", t.tag(name), what, g.Dir, err))
+	var fails []error
+	fail := func(what string, err error) {
+		fails = append(fails, fmt.Errorf("seat %s: git cannot fetch the %s of its clone %s into the primary %s (%v)", t.tag(name), what, tree.Path, g.Dir, err))
 	}
 	ref := "refs/heads/" + s.Branch
 	if _, err := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", ref); s.Branch != "" && err == nil {
 		if _, err := g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref); err != nil {
-			warn("branch "+s.Branch, err)
+			fail("branch "+s.Branch, err)
 		}
 	}
 	var kept []Kept
 	for _, k := range p.cloneBranches(ctx, e, g, name) {
 		// No +: a branch of other work in the primary is never moved.
 		if _, err := g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "refs/heads/"+k.From+":refs/heads/"+k.Branch); err != nil {
-			warn("branch "+k.From, err)
+			fail("branch "+k.From, err)
 			continue
 		}
 		kept = append(kept, k)
 	}
 	if !head {
-		return false, kept
+		return false, kept, fails
 	}
 	if _, err := g.Run(ctx, "fetch", "--no-tags", "--no-write-fetch-head", "--", tree.Path, "HEAD"); err != nil {
-		warn("HEAD", err)
-		return false, kept
+		fail("HEAD", err)
+		return false, kept, fails
 	}
-	return true, kept
+	return true, kept, fails
 }
 
 // doomedTip is doomed's tip, but for a clone's seat, whose branch only the clone holds until a
@@ -1157,16 +1158,32 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
 	}
+	// Every rescue runs before any release, so a fetch that fails keeps every clone: a refusal
+	// without --discard, which warns and goes on with it.
+	rescued := map[string]bool{}
+	var fails []error
+	for _, name := range names {
+		if _, strays := p.strayOf(gctx, e, name); p.fetches(e, name) {
+			ok, ks, fl := p.rescue(gctx, e, g, name, strays)
+			rescued[name], fetched, fails = ok, append(fetched, ks...), append(fails, fl...)
+		}
+	}
+	if !o.Discard && len(fails) > 0 {
+		return nil, nil, t.after(o, ss, 0, false, &refusal.Refusal{
+			Why:  errors.Join(fails...).Error() + "; the clone is kept",
+			Step: fmt.Sprintf("resolve the fetch, such as a ref in the primary whose name clashes with the branch, then run %s again, or run %s --discard to drop the clone", again, again),
+		})
+	}
+	for _, f := range fails {
+		e.warn(f.Error() + ", so its commits there are lost with the clone")
+	}
 	for i, name := range names {
 		s := ss[name]
 		tree, _ := p.owned(gctx, e, name)
 		// Read before release removes the tree, recorded once it has.
 		d, drops := p.dropOf(gctx, e, name)
 		sd, strays := p.strayOf(gctx, e, name)
-		if p.fetches(e, name) {
-			ok, ks := p.rescue(gctx, e, g, name, strays)
-			strays, fetched = strays && ok, append(fetched, ks...)
-		}
+		strays = strays && (!p.fetches(e, name) || rescued[name])
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
 		}
