@@ -38,9 +38,9 @@ import (
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ts := w.tasks()
+	ts, ps := w.tasks(), &pass{}
 	for _, t := range ts {
-		w.route(t)
+		w.route(t, ps)
 	}
 	for _, t := range ts {
 		w.try(t, func(t *task.Task) {
@@ -48,21 +48,61 @@ func (w *watcher) files() {
 				w.recovered[t.ID] = t.UUID
 				w.leftovers(t)
 			}
-			for _, s := range w.taskDir(t.ID).SeatNames() {
+			for _, s := range w.seatNames(ps, t.ID) {
 				w.heldNotice(t, s)
-				w.requests(t, s)
+				w.requests(t, s, ps)
 				w.handins(t, s)
-				w.young(t, s)
+				w.young(t, s, ps)
 			}
 			if rd, open := t.CurrentRound(); open {
 				w.tally(t, rd)
 			}
 		})
-		w.doorbells(t)
+		w.doorbells(t, ps)
 		w.retire(t)
 	}
 	w.leadPanes(ts)
-	w.sidebar(ts)
+	w.sidebar(ts, ps)
+	w.memo.prune()
+}
+
+// pass holds what one pass reads of a task or a seat more than once: each task's seat names,
+// and each seat's seat.yaml and ident by seat tag. The first caller reads, a later one reuses
+// the read; a seat that appears while the pass runs is served by the next.
+type pass struct {
+	names map[string][]string
+	seats map[string]seatRead
+}
+
+type seatRead struct {
+	st  *taskdir.Seat
+	id  proc.Ident
+	err error
+}
+
+func (w *watcher) seatNames(ps *pass, id string) []string {
+	if ps.names == nil {
+		ps.names = map[string][]string{}
+	}
+	n, ok := ps.names[id]
+	if !ok {
+		n = w.taskDir(id).SeatNames()
+		ps.names[id] = n
+	}
+	return n
+}
+
+func (w *watcher) readSeat(ps *pass, t *task.Task, s string) seatRead {
+	if ps.seats == nil {
+		ps.seats = map[string]seatRead{}
+	}
+	tag := seatTag(t, s)
+	r, ok := ps.seats[tag]
+	if !ok {
+		r.st, r.id, r.err = w.memo.readSeat(w.seatDir(t, s))
+		ps.seats[tag] = r
+	}
+	return r
 }
 
 // sidebar shows each seat's status beside its pane, and per host with a sidebar how many seats
@@ -72,7 +112,7 @@ func (w *watcher) files() {
 // logs nothing and its value counts as unsent. watch.needs names the hosts that may show a count,
 // kept until a clear succeeds, so a restarted watcher clears the count on one that has no task
 // left.
-func (w *watcher) sidebar(ts []*task.Task) {
+func (w *watcher) sidebar(ts []*task.Task, ps *pass) {
 	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 && len(w.needs) == 0 {
@@ -95,9 +135,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		}
 		c := host.Can()
 		hosts[t.Host] = c
-		for _, s := range w.taskDir(t.ID).SeatNames() {
-			st, id, err := w.seatDir(t, s).ReadSeat()
-			if err != nil || st.Retired {
+		for _, s := range w.seatNames(ps, t.ID) {
+			r := w.readSeat(ps, t, s)
+			st, id := r.st, r.id
+			if r.err != nil || st.Retired {
 				continue
 			}
 			status, tag, progress := w.seatDir(t, s).ReadStatus(), seatTag(t, s), ""
@@ -200,9 +241,9 @@ func (w *watcher) note(names []string) {
 }
 
 // The outbox's location names the sender, which deliver stamps as its from line.
-func (w *watcher) route(t *task.Task) {
-	for _, o := range t.Outboxes() {
-		ents, _ := taskdir.SendOrder(o.Dir)
+func (w *watcher) route(t *task.Task, ps *pass) {
+	for _, o := range t.Outboxes(w.seatNames(ps, t.ID)) {
+		ents, _ := w.memo.list(o.Dir, taskdir.SendOrder)
 		for _, d := range ents {
 			if !taskdir.IsTemp(d.Name()) {
 				w.deliver(t, o, filepath.Join(o.Dir, d.Name()))
@@ -325,7 +366,7 @@ func (w *watcher) hold(t *task.Task, s, own, p string) {
 // the move still sends it. The caller holds the flock, which release takes.
 func (w *watcher) heldNotice(t *task.Task, s string) {
 	dir := w.seatDir(t, s).Held()
-	ents, _ := os.ReadDir(dir)
+	ents, _ := w.memo.list(dir, os.ReadDir)
 	if len(ents) == 0 {
 		return
 	}
@@ -388,10 +429,12 @@ type backoff struct {
 // hand-in, each one not yet answered, in arrival order: by mtime, rw/done's write time, which
 // the rename keeps, then by name. The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
-	if err := store.Rename(string(w.seatDir(t, s)), w.seatDir(t, s).Done(), filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		w.once(t.ID, key{"consume", seatTag(t, s)}, err.Error())
+	if exists(w.seatDir(t, s).Done()) {
+		if err := store.Rename(string(w.seatDir(t, s)), w.seatDir(t, s).Done(), filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once(t.ID, key{"consume", seatTag(t, s)}, err.Error())
+		}
 	}
-	ents, _ := os.ReadDir(w.seatDir(t, s).Handin())
+	ents, _ := w.memo.list(w.seatDir(t, s).Handin(), os.ReadDir)
 	mtime := func(d fs.DirEntry) time.Time {
 		if fi, err := d.Info(); err == nil {
 			return fi.ModTime()
@@ -945,12 +988,12 @@ func request(p string) string {
 // valid one as a job. Requests are taken in the order the seat wrote them,
 // and every answer to the seat is posted by its task's jobs, after the flock, in that order.
 // Once Run's ctx ended none is consumed, so the shutdown starts no act: the next watcher does.
-func (w *watcher) requests(t *task.Task, s string) {
+func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 	if w.ctx.Err() != nil {
 		return
 	}
-	st, _ := w.seatDir(t, s).Seat()
-	ents, _ := taskdir.SendOrder(w.seatDir(t, s).ReqIn())
+	st := w.readSeat(ps, t, s).st
+	ents, _ := w.memo.list(w.seatDir(t, s).ReqIn(), taskdir.SendOrder)
 	for _, d := range ents {
 		name := d.Name()
 		if taskdir.IsTemp(name) {

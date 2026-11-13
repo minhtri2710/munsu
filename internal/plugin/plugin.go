@@ -69,19 +69,19 @@ type Host struct {
 
 	self  func() (string, error)
 	mu    sync.Mutex
-	cache map[[5]int64]string
+	cache map[store.Stamp]string
 
 	r *Runner
 }
 
 func Open(h store.Home, c *config.Config, environ []string, r *Runner) *Host {
 	path, _ := store.LookupEnv(environ, "PATH")
-	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[[5]int64]string{}, r: r}
+	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[store.Stamp]string{}, r: r}
 }
 
 // List is for a caller that runs no hook.
 func List(h store.Home, c *config.Config) []Status {
-	return (&Host{h: h, c: c, self: os.Executable, cache: map[[5]int64]string{}}).List()
+	return (&Host{h: h, c: c, self: os.Executable, cache: map[store.Stamp]string{}}).List()
 }
 
 func Unreadable(h store.Home, name string) error {
@@ -174,8 +174,7 @@ func (p *Host) execSum(path string) (string, error) {
 	if !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("exec %s is not a regular file", path)
 	}
-	st := fi.Sys().(*syscall.Stat_t)
-	key := [5]int64{int64(st.Dev), int64(st.Ino), st.Size, fi.ModTime().UnixNano(), ctime(st)}
+	key := store.StampOf(fi)
 	p.mu.Lock()
 	s, ok := p.cache[key]
 	p.mu.Unlock()

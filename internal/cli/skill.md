@@ -18,7 +18,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
    manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
    foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
-   under `munsu watch`, its times in UTC. `munsu service status` shows `registered` (the
+   under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
    registration file exists), `loaded` (the user manager has it), `current` (the file is what
    `install` would write now) and `restart_needed`: after you install a new munsu binary, it
    stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,

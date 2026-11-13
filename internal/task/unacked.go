@@ -29,8 +29,13 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 // uuid, counts: the answers and notices munsu wrote while its round was open, and could not read,
 // are not waiting for it.
 func (t *Task) UnackedMail(seat string) []string {
-	_, ended := t.EndedRound(seat)
 	ents, _ := taskdir.SendOrder(t.SeatDir(seat).Inbox())
+	return t.UnackedIn(seat, ents)
+}
+
+// UnackedIn is UnackedMail for ents, the seat's inbox as SendOrder lists it.
+func (t *Task) UnackedIn(seat string, ents []os.DirEntry) []string {
+	_, ended := t.EndedRound(seat)
 	var names []string
 	for _, d := range ents {
 		if !t.acked(seat, d.Name()) && (!ended || taskdir.IsMail(d.Name())) {
@@ -87,12 +92,12 @@ type Outbox struct {
 	Capped                 bool
 }
 
-// Outboxes are t's mail dirs the watcher routes: the lead's outbox, and each seat's rw/outbox,
-// which is capped, and released/, the messages the Human released, which is not.
-func (t *Task) Outboxes() []Outbox {
+// Outboxes are t's mail dirs the watcher routes: the lead's outbox, and for each of seats its
+// rw/outbox, which is capped, and released/, the messages the Human released, which is not.
+func (t *Task) Outboxes(seats []string) []Outbox {
 	lead := t.SeatDir("lead")
 	obs := []Outbox{{lead.Outbox(), "lead", "lead", string(lead), false}}
-	for _, s := range t.dir.SeatNames() {
+	for _, s := range seats {
 		sd := t.SeatDir(s)
 		obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})
 	}
@@ -111,10 +116,10 @@ type queuedMail struct{ dir, name, sender string }
 // queued is the mail to t's seats that still waits in a dir the watcher routes, by seat, in its
 // dirs' order and each dir's by name: t's Outboxes, and for a child the parent seat's.
 func (t *Task) queued(e Env) map[string][]queuedMail {
-	obs := t.Outboxes()
+	obs := t.Outboxes(t.dir.SeatNames())
 	if pid, ps, ok := t.parentSeat(); ok {
 		if p, err := Load(e, pid); err == nil {
-			obs = append(obs, slices.DeleteFunc(p.Outboxes(), func(o Outbox) bool { return o.From != ps })...)
+			obs = append(obs, slices.DeleteFunc(p.Outboxes(p.dir.SeatNames()), func(o Outbox) bool { return o.From != ps })...)
 		}
 	}
 	q := map[string][]queuedMail{}
