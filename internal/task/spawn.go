@@ -704,10 +704,11 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 			err = refusal.Lead("seat "+t.tag(name)+": ", gerr, "")
 			break
 		}
-		if err = t.closePane(e, host, name, id); err != nil {
+		foreign, cerr := t.closePane(e, host, name, id)
+		if err = cerr; err != nil {
 			break
 		}
-		gs = append(gs, &ending{name: name, program: id.Program, group: group})
+		gs = append(gs, &ending{name: name, program: id.Program, group: group, foreign: foreign})
 	}
 	unended, gerr := t.endGroups(e, gs)
 	return len(gs), unended, cmp.Or(gerr, err)
@@ -735,8 +736,9 @@ func (t *Task) proof(e Env, host pane.Host, name string) (proc.Ident, bool, erro
 // closePane saves the screen and closes the seat's pane when id, its proof, matches the pane's
 // process. A dead seat, or one that wrote no ident, only has a kept pane closed: an empty ident
 // matches no live process, and a pane running another process is left open with a warning, as
-// is any other pane under the seat's tag. An unknown one refuses.
-func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) error {
+// is any other pane under the seat's tag. An unknown one refuses. It reports whether the pane
+// ran another process, whose seat's recorded group then proves nothing.
+func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) (bool, error) {
 	state := proc.Dead
 	if id.PID != 0 {
 		state = host.Alive(t.addr(name), id)
@@ -755,21 +757,21 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) erro
 			}
 		}
 		if err := host.Kill(t.addr(name), id); !errors.Is(err, pane.ErrMismatch) {
-			return err
+			return false, err
 		}
 		cmd, err := host.AttachCmd(t.addr(name), id)
 		if err != nil {
 			cmd = err.Error()
 		}
 		e.warn(fmt.Sprintf("seat %s: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s", t.tag(name), cmd))
-		return nil
+		return true, nil
 	case proc.Unknown:
-		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
+		return false, &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
 	}
 	if s, err := host.Read(t.addr(name), id, ScreenLines); err == nil {
 		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
-	return host.Kill(t.addr(name), id)
+	return false, host.Kill(t.addr(name), id)
 }
 
 // killGroup ends every process of the process group led by pid.
@@ -809,12 +811,14 @@ func (e Env) group(id proc.Ident, ok bool) ([]proc.Ident, error) {
 
 // ending is a closed seat's group and the program its proof found, both read before the close,
 // and what the last read of it found: whether its identity still proves its pid, whether a
-// member is still in its group, and the members left, by pid.
+// member is still in its group, and the members left, by pid. foreign: its pane ran another
+// process, so nothing of the seat is signalled.
 type ending struct {
 	name, program  string
 	group          []proc.Ident
 	id             proc.Ident
 	ok, held, done bool
+	foreign        bool
 	left           []proc.Ident
 }
 
@@ -878,7 +882,7 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	var unended []string
 	var first error
 	for _, g := range gs[:n] {
-		if kerr := g.end(e); kerr != nil {
+		if kerr := g.end(e, t.tag(g.name)); kerr != nil {
 			unended, first = append(unended, g.name), cmp.Or[error](first, refusal.Lead("seat "+t.tag(g.name)+": ", kerr, ""))
 		}
 	}
@@ -889,7 +893,24 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	return unended, first
 }
 
-func (g *ending) end(e Env) error {
+// end signals g's group and members, but never for pid 1 or 0, whose group is every process or
+// munsu's own, nor for a pid that runs without leading its own group: the seat writes the ident.
+// A group whose leader is gone is proven by its members, so only a running pid must lead.
+func (g *ending) end(e Env, tag string) error {
+	if g.foreign {
+		return nil
+	}
+	if pid := g.id.PID; g.ok || g.held || len(g.left) > 0 {
+		leader := pid > 1
+		if leader && g.ok {
+			pgid, err := e.Sys.pgid(pid)
+			leader = err == nil && pgid == pid
+		}
+		if !leader {
+			e.warn(fmt.Sprintf("seat %s: pid %d does not lead its own process group, so munsu signalled nothing of it", tag, pid))
+			return nil
+		}
+	}
 	if g.ok || g.held {
 		if err := e.Sys.killGroup(g.id.PID); err != nil {
 			return err
