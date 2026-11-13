@@ -208,7 +208,7 @@ func TestVerify(t *testing.T) {
 		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
 		{"--layout reruns with it", "other", "mixed", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, "reviewer-1.r1 git-worktree: spawn idle !ring plant", "not within",
-			"then run munsu harness verify fake --layout mixed --project p"},
+			"fixed in layout mixed when the args it gives reviewer (--model m1) cause it…then run munsu harness verify fake --layout mixed --project p"},
 		{"a planted file ran", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true}, false,
 			duo("spawn idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
 		{"standing layout", "stand", "", "", nil, "", 0, allSteps, false, "captain-1 git-worktree: " + pass, "", ""},
