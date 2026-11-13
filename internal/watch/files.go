@@ -1364,7 +1364,10 @@ func (w *watcher) recover() {
 	ents, _ := os.ReadDir(w.e.Home.Done())
 	ts := w.tasks()
 	for _, d := range ents {
-		if ms, _ := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks()); !d.IsDir() || len(ms) == 0 {
+		if _, _, ok := taskdir.ParseRecord(d.Name()); !ok || !d.IsDir() {
+			continue
+		}
+		if ms, _ := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks()); len(ms) == 0 {
 			continue
 		}
 		if t, err := task.LoadRecord(w.e, d.Name()); err != nil {

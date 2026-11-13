@@ -63,13 +63,13 @@ munsu gc --older 168h`,
 			if err != nil {
 				return err
 			}
-			gone, skipped, warns, err := task.GC(a.e, older, dry)
+			gone, skipped, err := task.GC(a.e, older, dry)
 			if err != nil && len(gone) == 0 {
 				return err
 			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			key := map[bool]string{true: "would_remove", false: "removed"}[dry]
-			a.emit(map[string]any{key: append([]task.Gone{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "warnings": append([]string{}, warns...), "dry_run": dry}, func(w io.Writer) {
+			a.emit(map[string]any{key: append([]task.Gone{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "dry_run": dry}, func(w io.Writer) {
 				r := a.r()
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), ""}
@@ -98,8 +98,8 @@ munsu gc --older 168h`,
 					}
 					steps = append([]string{run}, steps...)
 				}
-				if len(warns)+len(steps) > 0 {
-					out = append(out, r.Footer(clean(warns), steps))
+				if len(steps) > 0 {
+					out = append(out, r.Footer(nil, steps))
 				}
 				fmt.Fprintln(w, strings.Join(out, "\n"))
 			})
