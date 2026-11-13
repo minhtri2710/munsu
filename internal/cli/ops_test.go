@@ -433,7 +433,7 @@ func TestFailedExitStdout(t *testing.T) {
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
 		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
 		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
-		{"gc that cannot delete what it moved out says so in text", []string{"gc", "--older", "1s"}, 1, "still on disk", false, ""},
+		{"gc that cannot delete what it moved out says so in text", []string{"gc", "--older", "1s"}, 1, "still on disk", false, "removed too"},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -530,7 +530,7 @@ func TestFailedExitStdout(t *testing.T) {
 				}
 			}
 			if strings.HasPrefix(tc.name, "gc that finishes") {
-				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "cannot be read") || !strings.Contains(r.out.String(), `"unacked": null`) {
+				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "task.yaml is gone") || !strings.Contains(r.out.String(), `"unacked": null`) {
 					t.Errorf("stdout does not list both leftovers with their counts: %q", r.out.String())
 				}
 				if ents, _ := filepath.Glob(r.h.Done("*.gc")); len(ents) != 0 {

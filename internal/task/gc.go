@@ -30,11 +30,11 @@ func trashed(d fs.DirEntry) (id string, ok bool) {
 	return id, ok && ok2 && d.IsDir()
 }
 
-// What ends the name of a Gone for a trash dir an earlier gc left, which this gc finishes, with
+// What ends the name of a Removed for a trash dir an earlier gc left, which this gc finishes, with
 // its count of unacked lead mails read or not.
 const (
 	leftoverNote   = " (left by an earlier gc)"
-	unreadableNote = " (left by an earlier gc; its task.yaml is gone, so its unacked lead mail count cannot be read)"
+	unreadableNote = " (left by an earlier gc; its task.yaml is gone)"
 )
 
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It first finishes each
@@ -138,14 +138,18 @@ type Gone struct {
 	Unacked int    `json:"unacked"`
 }
 
-// refused is the first entry left under p after a failed delete, which is the one it was refused:
-// an entry that cannot be read, a file, or an empty dir. It is "" when nothing is left.
+// refused is the first entry left under p in walk order after a failed delete, one that could not be
+// deleted: an entry that cannot be read, a file or link, or an empty dir. It is "" when nothing is left.
 func refused(p string) (at string) {
 	filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
 		if q == p {
 			return nil
 		}
-		if es, _ := os.ReadDir(q); err != nil || !d.IsDir() || len(es) == 0 {
+		if err != nil || !d.IsDir() {
+			at = q
+			return fs.SkipAll
+		}
+		if es, _ := os.ReadDir(q); len(es) == 0 {
 			at = q
 			return fs.SkipAll
 		}

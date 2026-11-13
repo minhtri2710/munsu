@@ -55,7 +55,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with a \"left\" field naming it, and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with the dir it left (\"left\" in --json), and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -79,7 +79,11 @@ munsu gc --older 168h`,
 				} else {
 					kv := make([][2]string, len(gone))
 					for i, g := range gone {
-						kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked, dry) + leftOn(g.Left)}
+						mark, v, tail := map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb, verb
+						if g.Left != "" {
+							mark, v, tail = ui.Warning, "not deleted", ""
+						}
+						kv[i] = [2]string{ui.Mark(mark, v), esc.Strip(g.Task) + mail(g.Unacked, tail) + leftOn(g.Left)}
 					}
 					out = append(out, r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0))
 				}
@@ -110,15 +114,18 @@ munsu gc --older 168h`,
 	return c
 }
 
-// mail says how many unacked lead mails a task's removal takes with it, under gc's own verb.
-func mail(n *int, dry bool) string {
+// mail says how many unacked lead mails a task held and, unless verb is "", that they went with it.
+func mail(n *int, verb string) string {
 	if n == nil {
 		return " · unacked lead mail unknown"
 	}
 	if *n == 0 {
 		return ""
 	}
-	return fmt.Sprintf(" · %s never acked, %s too", task.Count(*n, "lead mail"), map[bool]string{true: "would be removed", false: "removed"}[dry])
+	if verb == "" {
+		return fmt.Sprintf(" · %s never acked", task.Count(*n, "lead mail"))
+	}
+	return fmt.Sprintf(" · %s never acked, %s too", task.Count(*n, "lead mail"), map[string]string{"would remove": "would be removed", "removed": "removed"}[verb])
 }
 
 // leftOn says a record's delete failed and its dir is still on disk.

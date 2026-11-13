@@ -253,7 +253,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than {{.GCOlder}} ago, the default `--older`;
    `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. It removes the
-   lead mail never acked too; each task is listed with that count. Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names the path it was refused, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. A leftover whose `task.yaml` is gone has `unacked: null`.
+   lead mail never acked too; each task is listed with that count. Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names a path it could not delete, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. A leftover whose `task.yaml` is gone has `unacked: null`.
 
 ## Rules
 
