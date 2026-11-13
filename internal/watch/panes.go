@@ -93,10 +93,10 @@ func (w *watcher) panes() {
 // young queues, on every 1s pass, a poll of a seat spawned less than 30s ago, so the lead gets
 // an exit within 30s at once, and a full one of a seat whose needs_input flag its screen may
 // clear, so the flag clears ScreenClear after its dialog leaves the screen.
-func (w *watcher) young(t *task.Task, s string) {
-	st, id, err := w.seatDir(t, s).ReadSeat()
-	full := harness.ClearsWithScreen(st.Attention) && st.AttentionHash != ""
-	if err == nil && (full || w.sys.now().Sub(id.Start) < quick) {
+func (w *watcher) young(t *task.Task, s string, ps *pass) {
+	r := w.readSeat(ps, t, s)
+	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != ""
+	if r.err == nil && (full || w.sys.now().Sub(r.id.Start) < quick) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
 	}
 }
@@ -557,23 +557,32 @@ const (
 	dead
 )
 
-func (w *watcher) doorbells(t *task.Task) {
+func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	var boxes []box
 	if t.Parent == "" {
 		boxes = append(boxes, box{t, "lead"})
 	}
-	for _, s := range w.taskDir(t.ID).SeatNames() {
+	for _, s := range w.seatNames(ps, t.ID) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
 		switch {
 		case w.busy[key{"ring", b.addr()}]:
-		case len(b.t.UnackedMail(b.seat)) == 0:
+		case len(w.unacked(b)) == 0:
 			delete(w.bells, b.addr())
 		default:
 			w.job(hostJob(t.Host), key{"ring", b.addr()}, func() { w.doorbell(b) })
 		}
 	}
+}
+
+// unacked is b.t.UnackedMail of b's seat, none without a read while its inbox stays empty.
+func (w *watcher) unacked(b box) []string {
+	ents, _ := w.memo.list(w.seatDir(b.t, b.seat).Inbox(), taskdir.SendOrder)
+	if len(ents) == 0 {
+		return nil
+	}
+	return b.t.UnackedIn(b.seat, ents)
 }
 
 // doorbell walks the doorbell ladder of inbox b, its host calls off mu; a step whose task

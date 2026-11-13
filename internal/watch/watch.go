@@ -75,6 +75,7 @@ type watcher struct {
 	// until the first pass reads them.
 	view   []byte
 	viewed bool
+	memo   *memo
 	jobs   *pool
 	busy   map[key]bool // what each queued or running job acts on
 	paned  time.Time    // when the running pane pass started
@@ -92,7 +93,7 @@ func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
-		refused: map[string]string{}}
+		refused: map[string]string{}, memo: newMemo()}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
 	return w
 }

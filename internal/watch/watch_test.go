@@ -2470,7 +2470,8 @@ func TestRoute(t *testing.T) {
 		f.files()
 	}
 	tk := f.load("t1")
-	f.w.deliver(tk, tk.Outboxes()[slices.IndexFunc(tk.Outboxes(), func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
+	obs := tk.Outboxes(f.w.taskDir("t1").SeatNames())
+	f.w.deliver(tk, obs[slices.IndexFunc(obs, func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
 	mail := func(s string) []string {
 		return slices.DeleteFunc(f.inbox("t1", s), func(n string) bool { return strings.HasPrefix(n, "refused_") })
 	}
@@ -4247,7 +4248,7 @@ func TestRetiredQueue(t *testing.T) {
 			case "during", "fails":
 				// Holding mu keeps the queued action from running until the retire is done.
 				f.w.mu.Lock()
-				f.w.locked(f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2") })
+				f.w.locked(f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2", &pass{}) })
 				if tc.retire == "fails" {
 					if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{}); err != nil {
 						t.Fatal(err)

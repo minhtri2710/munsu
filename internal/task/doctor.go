@@ -215,7 +215,7 @@ func countFiles(dir string) int {
 // OutboxWaiting counts the messages in t's outboxes, which only a watcher routes into inboxes.
 func (t *Task) OutboxWaiting() int {
 	n := 0
-	for _, o := range t.Outboxes() {
+	for _, o := range t.Outboxes(t.dir.SeatNames()) {
 		n += countFiles(o.Dir)
 	}
 	return n
