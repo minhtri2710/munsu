@@ -1025,17 +1025,17 @@ func refClash(ctx context.Context, g worktree.Git, branch string) string {
 }
 
 // clashes are the fetches of rescue that name a ref in the primary g already holds a part of, as
-// rescue would return them, but without any write.
-func (p *stopping) clashes(ctx context.Context, e Env, g worktree.Git, name string) []error {
+// rescue would return them, but without any write, and the branches they would create.
+func (p *stopping) clashes(ctx context.Context, e Env, g worktree.Git, name string) (fails []error, branches []string) {
 	t, s := p.t, p.ss[name]
 	tree, err := p.owned(ctx, e, name)
 	if _, serr := os.Lstat(tree.Path); err != nil || tree.Path == "" || serr != nil || !p.fetches(e, name) {
-		return nil
+		return nil, nil
 	}
-	var fails []error
 	check := func(what, branch string) {
 		if c := refClash(ctx, g, branch); c != "" {
 			fails = append(fails, t.fetchFail(name, what, tree.Path, g, fmt.Errorf("the primary holds %s, which clashes with %s", c, branch)))
+			branches = append(branches, branch)
 		}
 	}
 	if _, err := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && err == nil {
@@ -1044,8 +1044,11 @@ func (p *stopping) clashes(ctx context.Context, e Env, g worktree.Git, name stri
 	for _, k := range p.cloneBranches(ctx, e, g, name) {
 		check("branch "+k.From, k.Branch)
 	}
-	return fails
+	return fails, branches
 }
+
+// lostWithClone ends the warning of a fetch that fails in a --discard stop.
+const lostWithClone = ", so its commits there are lost with the clone"
 
 // rescueRefusal is the refusal of fails, the fetches that rescue or clashes found failing.
 func (p *stopping) rescueRefusal(fails []error) *refusal.Refusal {
@@ -1172,27 +1175,33 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return kept
 	}
 	// A fetch that a clashing ref would fail is refused here, before any kill, by the stop and its
-	// dry run alike.
-	if !o.Discard {
-		var fails []error
+	// dry run alike. With --discard the stop goes on and warns, and its dry run warns the same and
+	// leaves out the branches that fetch would have made.
+	var clashFails []error
+	var clashing []string
+	if !o.Discard || o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
-			fails = append(fails, p.clashes(gctx, e, g, name)...)
+			fl, bs := p.clashes(gctx, e, g, name)
+			clashFails, clashing = append(clashFails, fl...), append(clashing, bs...)
 		}
-		if len(fails) > 0 {
-			return nil, nil, p.rescueRefusal(fails)
-		}
+	}
+	if !o.Discard && len(clashFails) > 0 {
+		return nil, nil, p.rescueRefusal(clashFails)
 	}
 	var fetched []Kept
 	if o.DryRun {
+		for _, f := range clashFails {
+			e.warn(f.Error() + lostWithClone)
+		}
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
-			fetched = append(fetched, p.cloneBranches(gctx, e, g, name)...)
+			fetched = append(fetched, slices.DeleteFunc(p.cloneBranches(gctx, e, g, name), func(k Kept) bool { return slices.Contains(clashing, k.Branch) })...)
 			if d, ok := p.dropOf(gctx, e, name); ok {
 				p.dropped = append(p.dropped, d)
 			}
 			if d, ok := p.strayOf(gctx, e, name); ok {
 				p.detached = append(p.detached, d)
 			}
-			if tip, ok := p.doomedTip(gctx, e, g, name); ok {
+			if tip, ok := p.doomedTip(gctx, e, g, name); ok && !slices.Contains(clashing, ss[name].Branch) {
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
 		}
@@ -1231,7 +1240,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return nil, nil, t.after(o, ss, 0, false, p.rescueRefusal(fails))
 	}
 	for _, f := range fails {
-		e.warn(f.Error() + ", so its commits there are lost with the clone")
+		e.warn(f.Error() + lostWithClone)
 	}
 	for i, name := range names {
 		s := ss[name]

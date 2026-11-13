@@ -83,6 +83,9 @@ func rexCall(block, method string, args ...string) []string {
 	return rexArgs(append([]string{"block", "call", "-s", "s9", "-b", block, method}, args...)...)
 }
 
+// tmuxBin is a tmux path that is not the bare name, so a call that hardcodes "tmux" is seen.
+const tmuxBin = "/opt/tmux bin/tmux"
+
 // fakeHost answers the read-only calls of each host: the seat pane has pid panePID, or on tmux
 // and rex is a dead kept pane when panePID is negative, and listErr fails the pane listing as a
 // host error would. Each host also lists an untagged pane.
@@ -107,7 +110,7 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			}
 			return "", nil
 		}
-		return &tmux{d, "tmux", seatSock}, f
+		return &tmux{d, tmuxBin, seatSock}, f
 	}
 	if kind == "rex" {
 		f.reply = func(a []string) (string, error) {
@@ -258,7 +261,7 @@ func TestAliveAndKill(t *testing.T) {
 		{"empty lead tag matches no untagged pane", LeadAddr(""), 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude"}, nil), proc.Unknown, errBadTag.Error(), "", false},
 	}
 	for _, kind := range []string{"tmux", "herdr", "rex"} {
-		closeCmd := map[string][]string{"tmux": {"tmux", "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"},
+		closeCmd := map[string][]string{"tmux": {tmuxBin, "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"},
 			"rex": rexArgs("block", "close", "-s", "s9", "b2")}[kind]
 		for _, r := range rows {
 			if r.panePID < 0 && kind == "herdr" {
@@ -434,7 +437,7 @@ func TestHostStates(t *testing.T) {
 
 func TestCommands(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
-	resolveT := []string{"tmux", "-S", seatSock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
+	resolveT := []string{tmuxBin, "-S", seatSock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
 	// The husk w9:p5 is listed first under the seat's tag; only w9:p2's process is the seat's.
 	resolveH := [][]string{{"herdr", "workspace", "list"}, {"herdr", "pane", "list", "--workspace", "w9"},
 		{"herdr", "pane", "process-info", "--pane", "w9:p5"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}}
@@ -461,7 +464,7 @@ func TestCommands(t *testing.T) {
 		return rexCall("b2", "blob_read", fmt.Sprintf(`{"id":%d,"max_bytes":983040,"offset":%d}`, id, off))
 	}
 	seat := proc.Ident{PID: 4242}
-	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	tm := func(a ...string) []string { return append([]string{tmuxBin, "-S", seatSock}, a...) }
 	clients := []string{"list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}"}
 	// ring is one of Ring's two tmux calls into %7: the paste, or in a dead pane only the buffer's
 	// delete and the token.
@@ -640,7 +643,7 @@ func TestCommands(t *testing.T) {
 		{"rex", func(h Host) error { return h.Attach(seatAt, seat) }, append(resolveR,
 			rexArgs("focus", "-s", "s9", "b2"), rexArgs("do", "session.select", "session_id=s9", "window_id=w2"))},
 		{"rex", attachCmd("rex -S unix:///h/rex.sock --autostart=false focus -s s9 b2 && rex -S unix:///h/rex.sock --autostart=false do session.select session_id=s9 window_id=w2"), resolveR},
-		{"tmux", attachCmd("tmux -S '/h/my home,1/.munsu/tmux.sock' select-window -t %7 && tmux -S '/h/my home,1/.munsu/tmux.sock' attach-session -t %7"), [][]string{resolveT}},
+		{"tmux", attachCmd("'" + tmuxBin + "' -S '/h/my home,1/.munsu/tmux.sock' select-window -t %7 && '" + tmuxBin + "' -S '/h/my home,1/.munsu/tmux.sock' attach-session -t %7"), [][]string{resolveT}},
 		{"herdr", attachCmd("herdr tab focus w9:t3"), resolveH},
 		{"herdr", func(h Host) error {
 			if got, err := h.Can().Husks(seatAt, seat); err != nil || !slices.Equal(got, []string{"herdr tab focus w9:t5"}) {
@@ -652,8 +655,8 @@ func TestCommands(t *testing.T) {
 		{"herdr", func(h Host) error { _, err := h.PanePID(seatAt, seat); return err }, resolveH},
 		{"rex", func(h Host) error { _, err := h.PanePID(seatAt, seat); return err }, resolveR},
 		{"tmux", func(h Host) error { return h.Ring(LeadAddr("ab12:"+sock), proc.Ident{}) }, [][]string{
-			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
-			append([]string{"tmux", "-S", sock}, clients...), append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
+			{tmuxBin, "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
+			append([]string{tmuxBin, "-S", sock}, clients...), append([]string{tmuxBin, "-S", sock}, ring(Doorbell)...), append([]string{tmuxBin, "-S", sock}, ring("\n")...)}},
 		{"herdr", func(h Host) error { return h.Ring(LeadAddr("w9:p2"), proc.Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
@@ -1066,7 +1069,7 @@ func TestAdopt(t *testing.T) {
 			}
 			return "", nil
 		}}
-		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, "tmux", ""}).Adopt()
+		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, tmuxBin, ""}).Adopt()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1074,8 +1077,11 @@ func TestAdopt(t *testing.T) {
 		if !tag.lead || gotSock != sock || (existing != "" && v != existing) || (existing == "" && len(v) != 8) {
 			t.Errorf("existing %q: tag %q", existing, tag)
 		}
+		if f.calls[0][0] != tmuxBin {
+			t.Errorf("existing %q: first call %q", existing, f.calls[0])
+		}
 		if set := f.last(); (existing == "") != (set[3] == "set-option") || (existing == "" && !reflect.DeepEqual(set,
-			[]string{"tmux", "-S", sock, "set-option", "-p", "-t", "%3", "@munsu_lead", v})) {
+			[]string{tmuxBin, "-S", sock, "set-option", "-p", "-t", "%3", "@munsu_lead", v})) {
 			t.Errorf("existing %q: last call %q", existing, set)
 		}
 	}

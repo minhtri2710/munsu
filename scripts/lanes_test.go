@@ -526,7 +526,7 @@ esac
 				t.Fatalf("the mutex is left held; log %q", last)
 			}
 			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
-			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ENV ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test ", "-run '/^tmux$' -skip '^(TestHerdrLive|", "; go test -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
+			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ACTION ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test ", "-run '/^tmux$' -skip '^(TestHerdrLive|", "; go test -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
 				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {
 				t.Fatalf("the container's lane script %q lacks the unset list or the tmux and gate lines", lane)
 			}

@@ -239,7 +239,7 @@ func TestStopRefusals(t *testing.T) {
 		git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
 		git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
 	}
-	type rowOn uint8
+	type rowOn uint16
 	const (
 		onClone    rowOn = 1 << iota // the project's trees are clones
 		onCrew                       // the task runs layout crew, whose workers --seat stops
@@ -248,6 +248,7 @@ func TestStopRefusals(t *testing.T) {
 		onTreeless                   // the refusal leaves no writer tree: gone before, or released
 		onRetired                    // the --seat stop finds its seat already retired
 		onNoFetch                    // git cannot fetch the clone's branch into the primary, so the stop keeps today's result and warns
+		onClash                      // a primary ref clashes with that branch, which the dry run warns of too
 		onSpace                      // the project's path holds a space, so a restore line must quote it
 	)
 	for _, tc := range []struct {
@@ -561,6 +562,16 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
 		}, ""},
+		{"clone writer with unmerged work, discarded, whose branch name a primary ref clashes with", onClone | onNoFetch | onClash, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "branch", w.Branch+"/x")
+			return StopOpts{Discard: true}
+		}, ""},
+		{"clone writer with unmerged work, discarded, beside a primary ref that clashes with no branch", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "branch", "munsu-t1-soldier-1/x")
+			return StopOpts{Discard: true}
+		}, ""},
 		{"clone writer with unmerged work, discarded, whose branch cannot be fetched", onClone | onNoFetch, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			lockBranch(f, w)
@@ -828,7 +839,9 @@ func TestStopRefusals(t *testing.T) {
 			before, recs := f.heads(), f.stopped("t1")
 			dry, killed, state, snap := o, len(f.host.killed), maps.Clone(f.host.state), f.snapshot()
 			dry.DryRun = true
+			f.warns = nil
 			d, derr := Stop(context.Background(), f.e, "t1", dry)
+			dryWarns := f.warns
 			if len(f.host.killed) != killed || !maps.Equal(f.host.state, state) || !maps.Equal(f.snapshot(), snap) {
 				t.Fatalf("dry run changed something: killed %v, panes %v, files changed %v", f.host.killed, f.host.state, !maps.Equal(f.snapshot(), snap))
 			}
@@ -853,7 +866,7 @@ func TestStopRefusals(t *testing.T) {
 			if tc.err == "" && (!reflect.DeepEqual(d.Dropped, r.Dropped) || !reflect.DeepEqual(d.Detached, r.Detached)) {
 				t.Fatalf("dry run drops %+v and %+v, stop drops %+v and %+v", d.Dropped, d.Detached, r.Dropped, r.Detached)
 			}
-			if tc.err == "" && tc.on&onNoFetch == 0 && (d.Already != already || !slices.Equal(d.Deleted, gone) || !slices.Equal(d.Kept, r.Kept)) {
+			if tc.err == "" && (tc.on&onNoFetch == 0 || tc.on&onClash != 0) && (d.Already != already || !slices.Equal(d.Deleted, gone) || !slices.Equal(d.Kept, r.Kept)) {
 				t.Fatalf("dry run says already %v, deleted %+v, kept %+v; stop says already %v, deleted %+v, kept %+v", d.Already, d.Deleted, d.Kept, already, gone, r.Kept)
 			}
 			if len(recs) != 0 {
@@ -891,6 +904,8 @@ func TestStopRefusals(t *testing.T) {
 				f.wantGone(before, gone)
 			} else if len(gone) != 0 || len(f.warns) != 1 || !strings.Contains(f.warns[0], "cannot fetch") || !strings.Contains(f.warns[0], "t1/soldier-1") {
 				t.Fatalf("a failed fetch deleted %+v with warns %q, want none deleted and one warn", gone, f.warns)
+			} else if tc.on&onClash != 0 && (len(dryWarns) != 1 || !strings.Contains(dryWarns[0], "cannot fetch the branch "+w.Branch) || !strings.Contains(dryWarns[0], "lost with the clone")) {
+				t.Fatalf("dry run warns %q, stop warns %q", dryWarns, f.warns)
 			}
 			// What a stop names to restore is in the primary's objects, as a clone's was fetched there.
 			for _, d := range gone {
@@ -957,7 +972,8 @@ func TestStopRefusals(t *testing.T) {
 			for _, k := range r.Kept {
 				kept = append(kept, k.Deleted)
 			}
-			left := f.heads()
+			// The ref of the clash is the setup's, not the stop's.
+			left := slices.DeleteFunc(f.heads(), func(d Deleted) bool { return tc.on&onClash != 0 && d.Branch == w.Branch+"/x" })
 			for i := range left {
 				left[i].Restore = ""
 			}

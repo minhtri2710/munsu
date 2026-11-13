@@ -208,9 +208,19 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		}) {
 			return passes, fmt.Errorf("%s; fix the failed check above, then run %s", msg, again)
 		}
-		return passes, fmt.Errorf("%s; a failed idle or ring check shows the seat's screen. "+
-			"A failure %s prints there, such as a login, API key, model or quota error, is fixed in %s's own config, which munsu never changes; fix it there, then run %s",
-			msg, h, h, again)
+		var withArgs []string
+		for _, p := range passes {
+			if role, _, _ := t.role(p.Seat); !p.OK() && len(t.Layout.Roles[role].Args) > 0 {
+				withArgs = append(withArgs, fmt.Sprintf("%s (%s)", role, strings.Join(t.Layout.Roles[role].Args, " ")))
+			}
+		}
+		cause := fmt.Sprintf("A failure %s prints there, such as a login, API key, model or quota error, is fixed in %s's own config, which munsu never changes; fix it there", h, h)
+		if len(withArgs) > 0 {
+			slices.Sort(withArgs)
+			cause = fmt.Sprintf("A failure %s prints there is fixed in layout %s when the args it gives %s cause it, and otherwise, such as a login, API key, model or quota error, in %s's own config, which munsu never changes",
+				h, t.Layout.Name, strings.Join(slices.Compact(withArgs), ", "), h)
+		}
+		return passes, fmt.Errorf("%s; a failed idle or ring check shows the seat's screen. %s, then run %s", msg, cause, again)
 	}
 	return passes, nil
 }
