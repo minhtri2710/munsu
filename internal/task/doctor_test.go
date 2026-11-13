@@ -310,6 +310,12 @@ func TestDiagnose(t *testing.T) {
 		{"a done hook's wait after its hand-in was answered", beat.WatcherReady, false, held(false), nil, nil},
 		{"pending apply", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
+		{"leftover of a gc", beat.WatcherReady, false, func(f *fixture) {
+			f.stoppedDir("t0.1700000000.gc", "t0")
+			f.stoppedDir("t0.1700000001.gc.gc", "t0")
+			f.stoppedDir("notes.gc", "t0")
+		}, nil,
+			[]string{"gc_leftover: %h/tasks/.done/t0.1700000000.gc is left by a gc that could not delete it -> munsu gc"}},
 		{"stopped without pending apply", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
 		{"stopped, its apply running", beat.WatcherReady, false, func(f *fixture) {
 			lf, _ := lockFile(taskdir.Dir(f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml")).PendingApply())

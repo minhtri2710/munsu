@@ -726,6 +726,8 @@ func (a *app) pluginCmd() *cobra.Command {
 		c.Flags().StringVar(&project, "project", "", "one project only")
 		return c
 	}
+	disable := toggle("disable", "Disable a plugin", `munsu plugin disable notify --project app`, (*plugin.Host).Disable)
+	disable.Long = "Disable a plugin. A pending apply of a disabled plugin still runs its hook: fix what it names and run munsu stop again."
 	return group("plugin", "Plugins", pluginExample,
 		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), Example: `munsu plugin list`, RunE: func(*cobra.Command, []string) error {
 			l := a.e.Plugins.List()
@@ -734,7 +736,7 @@ func (a *app) pluginCmd() *cobra.Command {
 		}},
 		toggle("enable", "Enable a plugin and pin it", `munsu plugin enable notify
 munsu plugin enable notify --project app`, func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) }),
-		toggle("disable", "Disable a plugin", `munsu plugin disable notify --project app`, (*plugin.Host).Disable),
+		disable,
 		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), Example: `munsu plugin doctor
 munsu plugin doctor notify`, RunE: func(cmd *cobra.Command, as []string) error {
 			return a.doctor(cmd.Context(), true, strings.Join(as, ""))

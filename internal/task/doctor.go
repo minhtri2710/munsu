@@ -184,6 +184,9 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
 		dir, t := taskdir.Dir(e.Home.Done(d.Name())), Task{}
+		if _, ok := trashed(d); ok {
+			add("gc_leftover", "munsu gc", "%s is left by a gc that could not delete it", dir)
+		}
 		if !ok || !d.IsDir() {
 			continue
 		}

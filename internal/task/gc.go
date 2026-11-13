@@ -23,6 +23,13 @@ func doneName(name string) (id string, sec int64, ok bool) {
 // in it, so nothing reads the dir as a record.
 const trashSuffix = ".gc"
 
+// trashed is the task id of d when d is a <record>.gc dir an earlier gc moved aside.
+func trashed(d fs.DirEntry) (id string, ok bool) {
+	rec, ok := strings.CutSuffix(d.Name(), trashSuffix)
+	id, _, ok2 := doneName(rec)
+	return id, ok && ok2 && d.IsDir()
+}
+
 // What ends the name of a Gone for a trash dir an earlier gc left, which this gc finishes, with
 // its count of unacked lead mails read or not.
 const (
@@ -38,34 +45,42 @@ const (
 // pending apply is returned as skipped. A record is moved to <record>.gc before it is deleted, so
 // a failed move touches nothing. A failed delete leaves the record listed as removed, with the
 // count read before the move, and gc goes on; the error it returns at the end names each dir to
-// delete by hand. A leftover whose delete fails is not listed. A leftover whose task.yaml is
-// gone has its count unreadable, and its name says so.
-func GC(e Env, older time.Duration, dry bool) (gone []Gone, skipped []Skipped, err error) {
+// delete by hand. A record whose delete failed carries Left, the dir still on disk. A leftover
+// whose delete fails is not listed. A leftover whose task.yaml is gone has no count, and its name
+// says so.
+func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
 	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
 	var names, held, stuck []string
-	unacked, why, note := map[string]int{}, map[string]string{}, map[string]string{}
+	unacked, why, note, left := map[string]*int{}, map[string]string{}, map[string]string{}, map[string]string{}
+	count := func(t Task) *int { n := len(t.UnackedMail("lead")); return &n }
 	// remove deletes p, naming it in stuck when it cannot, and reports whether it did.
 	remove := func(p string) bool {
 		if err := store.RemoveAll(e.Home.Tasks(), p); err != nil {
-			stuck = append(stuck, fmt.Sprintf("%s could not be deleted: %v", p, err))
+			at, cause := p, err.Error()
+			if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+				cause = pe.Err.Error()
+			}
+			if q := refused(p); q != "" {
+				at += ", at " + q
+			}
+			stuck = append(stuck, fmt.Sprintf("%s could not be deleted: %s", at, cause))
 			return false
 		}
 		return true
 	}
 	for _, d := range ents {
-		rec, ok := strings.CutSuffix(d.Name(), trashSuffix)
-		id, _, ok2 := doneName(rec)
-		if !ok || !ok2 || !d.IsDir() {
+		id, ok := trashed(d)
+		if !ok {
 			continue
 		}
 		p, t := filepath.Join(dir, d.Name()), Task{}
 		if store.ReadYAML(taskdir.Dir(p).TaskYAML(), 1<<20, &t) == nil && t.ID == id {
 			t.place = recordPlace(e, id, p)
-			unacked[d.Name()], note[d.Name()] = len(t.UnackedMail("lead")), leftoverNote
+			unacked[d.Name()], note[d.Name()] = count(t), leftoverNote
 		} else {
 			note[d.Name()] = unreadableNote
 		}
@@ -89,27 +104,54 @@ func GC(e Env, older time.Duration, dry bool) (gone []Gone, skipped []Skipped, e
 			continue
 		}
 		t.place = recordPlace(e, id, p)
-		unacked[d.Name()] = len(t.UnackedMail("lead"))
+		unacked[d.Name()] = count(t)
 		if !dry {
 			trash := p + trashSuffix
 			if err := store.Rename(e.Home.Tasks(), p, trash); err != nil {
 				stuck = append(stuck, err.Error())
 				break
 			}
-			remove(trash)
+			if !remove(trash) {
+				left[d.Name()] = trash
+			}
 		}
 		names = append(names, d.Name())
 	}
 	if len(stuck) > 0 {
 		err = &refusal.Refusal{Why: "gc did not finish: " + strings.Join(stuck, "; "), Step: "fix what it names, then run munsu gc again"}
 	}
-	return records(names, unacked, note), skip(held, why), err
+	return records(names, unacked, note, left), skip(held, why), err
 }
 
-// Gone is a task gc removed, or with --dry-run would remove, and the lead mail it held unacked.
+// Removed is a task gc removed, or with --dry-run would remove, and the lead mail it held unacked,
+// nil where that count cannot be read. Left is the dir of a record whose delete failed, which
+// is still on disk.
+type Removed struct {
+	Task    string `json:"task"`
+	Unacked *int   `json:"unacked"`
+	Left    string `json:"left,omitempty"`
+}
+
+// Gone is a stopped task and the lead mail it holds unacked.
 type Gone struct {
 	Task    string `json:"task"`
 	Unacked int    `json:"unacked"`
+}
+
+// refused is the first entry left under p after a failed delete, which is the one it was refused:
+// an entry that cannot be read, a file, or an empty dir. It is "" when nothing is left.
+func refused(p string) (at string) {
+	filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+		if q == p {
+			return nil
+		}
+		if es, _ := os.ReadDir(q); err != nil || !d.IsDir() || len(es) == 0 {
+			at = q
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return at
 }
 
 // Skipped is a task gc left alone, why, and the step that lets a later gc remove it.
@@ -148,10 +190,10 @@ func StoppedMail(e Env) (out []Gone) {
 	return out
 }
 
-func records(names []string, unacked map[string]int, note map[string]string) []Gone {
-	var out []Gone
+func records(names []string, unacked map[string]*int, note, left map[string]string) []Removed {
+	var out []Removed
 	for i, label := range labels(names) {
-		out = append(out, Gone{label + note[names[i]], unacked[names[i]]})
+		out = append(out, Removed{label + note[names[i]], unacked[names[i]], left[names[i]]})
 	}
 	return out
 }
