@@ -107,7 +107,7 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			}
 			return "", nil
 		}
-		return &tmux{d, "", seatSock}, f
+		return &tmux{d, "tmux", seatSock}, f
 	}
 	if kind == "rex" {
 		f.reply = func(a []string) (string, error) {
@@ -416,7 +416,7 @@ func TestHostStates(t *testing.T) {
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
 		}
-		h := map[string]Host{"tmux": &tmux{d, "", seatSock}, "herdr": &herdr{d, herdrRec, ""}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
+		h := map[string]Host{"tmux": &tmux{d, "tmux", seatSock}, "herdr": &herdr{d, herdrRec, ""}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
@@ -835,10 +835,11 @@ func TestRead(t *testing.T) {
 
 // TestSpawn: the seat server reads the Human's own tmux config (no -f).
 func TestSpawn(t *testing.T) {
+	const bin = "/opt/tmux bin/tmux"
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
 	kept := append([]string{"/bin/sh", "-c", `"$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" -S "$1" pipe-pane -t "$TMUX_PANE" "$2" && shift 2 && exec "$@"`,
-		"/opt/tmux bin/tmux", seatSock, `exec /usr/bin/head -c 67108864 >> '/h/it'\''s ##1/transcript'`}, argv...)
-	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+		bin, seatSock, `exec /usr/bin/head -c 67108864 >> '/h/it'\''s ##1/transcript'`}, argv...)
+	tm := func(a ...string) []string { return append([]string{bin, "-S", seatSock}, a...) }
 	resolveT := tm("list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}")
 	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", "/w", "--"}, kept...)...)
 	newSession := tm(append([]string{"new-session", "-s", "munsu", "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", "/w", "--"}, kept...)...)
@@ -870,7 +871,7 @@ func TestSpawn(t *testing.T) {
 			}
 			return "%5 88\n", nil
 		}
-		pid, err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux", seatSock}).Spawn(seatAt, "/w", "/h/it's #1/transcript", argv)
+		pid, err := (&tmux{deps{run: f.run}, bin, seatSock}).Spawn(seatAt, "/w", "/h/it's #1/transcript", argv)
 		if r.err == "" && (err != nil || pid != 88) || r.err != "" && (err == nil || !strings.Contains(err.Error(), r.err)) {
 			t.Fatalf("tmux %s: pid %d, %v", r.name, pid, err)
 		}
@@ -1065,7 +1066,7 @@ func TestAdopt(t *testing.T) {
 			}
 			return "", nil
 		}}
-		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, "", ""}).Adopt()
+		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, "tmux", ""}).Adopt()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1117,7 +1118,7 @@ func TestAdopt(t *testing.T) {
 	}
 	for _, env := range []map[string]string{{}, {"TMUX_PANE": "%3"}, {"TMUX": sock + ",123,0"}} {
 		d := deps{env: func(k string) string { return env[k] }}
-		for _, h := range []Host{&tmux{d, "", ""}, &herdr{deps: d}, &rex{deps: d}} {
+		for _, h := range []Host{&tmux{d, "tmux", ""}, &herdr{deps: d}, &rex{deps: d}} {
 			if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
 				t.Errorf("%T Adopt with env %v = %v, want ErrNoPane", h, env, err)
 			}
