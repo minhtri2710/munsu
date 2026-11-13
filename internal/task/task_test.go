@@ -767,6 +767,12 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a direct task", 0, func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
 			"task t2 already has a direct writer in the primary…; stop it with munsu stop t2, or give this task's writers their own trees with worktree: git-worktree"},
 		{"direct beside a git-worktree task", 0, func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
+		{"direct beside a task record that does not parse", 0, func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			if err := errors.Join(os.MkdirAll(f.e.Home.Tasks("t2"), 0o700), os.WriteFile(f.e.Home.Tasks("t2", "task.yaml"), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "t1", "t2 cannot be loaded…t2/task.yaml does not parse…fix or restore"},
 		{"direct beside a half-made task dir", 0, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			if err := os.MkdirAll(f.e.Home.Tasks("t2"), 0o700); err != nil {
@@ -1348,7 +1354,7 @@ func TestResumeRefusals(t *testing.T) {
 func TestSeatInboxTaskID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, id, err string }{
-		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
+		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; if a seat asked, it outlived its task, so end it; otherwise only if its seats no longer run, move HOME/verify/task out of HOME/verify"},
 		{"task.yaml holds the id", "verify-00000001", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

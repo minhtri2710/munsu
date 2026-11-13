@@ -857,19 +857,29 @@ func write(t *testing.T, path, s string) {
 }
 
 func TestWatcherNote(t *testing.T) {
-	for _, tc := range []struct{ name, note, step string }{
-		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu service install, or munsu watch in the foreground where no user manager should run it"},
-		{"none", "", ""},
+	for _, tc := range []struct {
+		name, note, step string
+		skip             bool
+	}{
+		{"a skipped record", "", "", true},
+		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu service install, or munsu watch in the foreground where no user manager should run it", false},
+		{"none", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snapshot.Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []snapshot.Task{{ID: "t1", State: "live"}}}
+			if tc.skip {
+				s.Skipped = []snapshot.Skipped{{Dir: "/h/tasks/crash", Why: "task.yaml does not parse", Next: "fix or restore it"}}
+			}
 			for _, w := range []int{120, 40} {
 				head := strings.Join(strings.Fields(plain(newRig(t, s).m.header(ui.R{W: w}))), " ")
-				if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") || strings.Contains(head, "…") {
+				if tc.step != "" && !strings.Contains(head, tc.note+": "+tc.step) || strings.Contains(head, "…") {
 					t.Fatalf("width %d: header %q", w, head)
 				}
 			}
 			head := newRig(t, s).m.header(ui.R{W: 120})
+			if has := strings.Contains(plain(head), "/h/tasks/crash: task.yaml does not parse"); has != tc.skip {
+				t.Errorf("header %q, skipped %v", head, tc.skip)
+			}
 			if !strings.Contains(head, "1 task") || strings.Contains(head, "1 tasks") {
 				t.Errorf("header %q, want 1 task", head)
 			}

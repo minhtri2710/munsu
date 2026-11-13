@@ -549,10 +549,21 @@ func ReadYAML(path string, max int64, v any) error {
 		return err
 	}
 	if err := DecodeYAML(data, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
+		return &ParseError{path, err}
 	}
 	return nil
 }
+
+// ParseError is a file that was read and does not decode, which ReadYAML tells from a read that
+// failed.
+type ParseError struct {
+	Path string
+	Err  error
+}
+
+func (e *ParseError) Error() string { return e.Path + ": " + e.Err.Error() }
+
+func (e *ParseError) Unwrap() error { return e.Err }
 
 func WriteYAML(path string, v any) error {
 	data, err := yaml.Marshal(v)

@@ -445,7 +445,7 @@ type inboxDir struct {
 	dir                       taskdir.Dir
 }
 
-func inboxDirs(e Env, id string) ([]inboxDir, error) {
+func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
 	if e.Seat != "" {
 		t, err := Load(e, e.Task)
 		if err != nil {
@@ -456,7 +456,13 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	var ts []*Task
 	var err error
 	if id == "" {
-		ts, err = List(e)
+		var bad []Bad
+		ts, bad, err = Scan(e)
+		for _, b := range bad {
+			if say {
+				e.warn(fmt.Sprintf("munsu skips %s, so its lead mail is not read: %s; %s", b.Dir, b.Why(), b.Step()))
+			}
+		}
 	} else {
 		var t *Task
 		t, err = Load(e, id)
@@ -480,7 +486,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 // Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
 // and acks each unacked message. all includes acked messages.
 func Inbox(e Env, id string, all bool) ([]Message, error) {
-	boxes, err := inboxDirs(e, id)
+	boxes, err := inboxDirs(e, id, true)
 	if err != nil {
 		return nil, err
 	}
@@ -490,15 +496,15 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 // CheckInbox returns the error WaitInbox would give for id and uuid before it reads a box: a
 // task that is not there or is stopped, or no live task.
 func CheckInbox(e Env, id, uuid string) error {
-	_, err := waitDirs(e, id, uuid)
+	_, err := waitDirs(e, id, uuid, false)
 	return err
 }
 
 // waitDirs are the boxes WaitInbox polls; no box is an error, since nothing could arrive. A lead's
 // box of id whose task is not uuid's is the stopped task's error, which names the later task that
 // holds the id.
-func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
-	boxes, err := inboxDirs(e, id)
+func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
+	boxes, err := inboxDirs(e, id, say)
 	if err == nil && len(boxes) == 0 {
 		err = ErrNoLive
 	}
@@ -537,8 +543,8 @@ func waitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, sk
 	deadline := time.Now().Add(timeout)
 	held := map[string]bool{}
 	var kept []Message
-	for {
-		boxes, err := waitDirs(e, id, uuid)
+	for first := true; ; first = false {
+		boxes, err := waitDirs(e, id, uuid, first)
 		if err != nil {
 			return kept, fmt.Errorf("stopped waiting: %w", err)
 		}
@@ -687,23 +693,60 @@ func (m *Message) read(id string, dir taskdir.Dir, parent string) error {
 	return nil
 }
 
+// List is the tasks that load; a record that does not is left to Scan, so one bad record
+// does not take a command on another task down.
 func List(e Env) ([]*Task, error) {
+	ts, _, err := Scan(e)
+	return ts, err
+}
+
+// Guarded is List for a command that counts or consults every task before it goes on: a record
+// that does not load keeps it from going on, as it did before Scan skipped it, with that
+// record's message.
+func Guarded(e Env) ([]*Task, error) {
+	ts, bad, err := Scan(e)
+	for _, b := range bad {
+		err = errors.Join(err, &refusal.Refusal{Why: b.Dir + " cannot be loaded, so the tasks it may hold cannot be counted: " + b.Why(), Step: b.Step(), Cause: b.Err})
+	}
+	return ts, err
+}
+
+// Bad is a tasks/ dir whose task does not load, and why: its task.yaml or layout.yaml does not
+// parse, task.yaml names another id, or a file cannot be read.
+type Bad struct {
+	Dir string
+	Err error
+}
+
+// Why is what is wrong with the record, as a command naming it says first.
+func (b Bad) Why() string {
+	if r := (*refusal.Refusal)(nil); errors.As(b.Err, &r) {
+		return r.Why
+	}
+	return b.Err.Error()
+}
+
+// Step is what to do about it.
+func (b Bad) Step() string { return recordStep(b.Err, b.Dir) }
+
+// Scan is List with the dirs it skipped, which doctor and ls name. Nothing in them is touched.
+func Scan(e Env) (ts []*Task, bad []Bad, err error) {
 	ents, err := os.ReadDir(e.Home.Tasks())
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, nil, nil
 	}
-	var ts []*Task
 	for _, d := range ents {
 		if !IsTask(e.Home, d.Name()) {
 			continue
 		}
-		t, err := Load(e, d.Name())
-		if err != nil {
-			return nil, err
+		t, lerr := Load(e, d.Name())
+		if lerr != nil {
+			bad = append(bad, Bad{e.Home.Tasks(d.Name()), lerr})
+			continue
 		}
 		ts = append(ts, t)
 	}
-	return ts, err
+	return ts, bad, err
 }
 
 // AmbiguousError is a bare seat name that more than one live task has; Hits are their addresses.

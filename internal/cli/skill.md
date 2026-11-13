@@ -28,8 +28,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it
    fails on a layout `config.yaml` names that does not exist, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
-   Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
-   and deletes nothing, so move it out. Its one `no_watcher` finding means the home's watcher is
+   Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task, or a task whose task.yaml or layout.yaml does not load: munsu skips it
+   and deletes nothing, so move a stray out; fix a task's file, and move its dir out only once its seats no longer run. Its one `no_watcher` finding means the home's watcher is
    not ready while a task is live; `munsu service status` says why. A watcher is stale once its
    last beat is over {{.StaleSecs}}s old. Every command names the same step: `munsu service restart` for a
    watcher beside the home's registration file, since restart keeps that registration as it is,

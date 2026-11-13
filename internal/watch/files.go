@@ -525,8 +525,9 @@ func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
 // own rw/done, so only a full sha is quoted; any other names the tip instead. The seat usually
 // committed after it handed in, so the step is to hand in again at the tip, unless the sha is
-// not on the branch at all, where the seat must first get its commit onto it. err is why the tip
-// is unreadable, behind whether the sha is an ancestor of the tip.
+// not on the branch, which the seat amended or rewrote (hand in the tip) or committed elsewhere
+// (bring it onto the branch). err is why the tip is unreadable, behind whether the sha is an
+// ancestor of the tip.
 func notTip(sha, branch, tip string, err error, behind bool) string {
 	if !worktree.ShaRE.MatchString(sha) {
 		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; run munsu done again at the tip", branch, cmp.Or(tip, "unreadable"))
@@ -542,7 +543,7 @@ func notTip(sha, branch, tip string, err error, behind bool) string {
 	case behind:
 		return fmt.Sprintf("hand-in %s is not the tip of %s: the branch moved on to %s; run munsu done again at the tip", sha, branch, tip)
 	}
-	return fmt.Sprintf("hand-in %s is not on %s, whose tip is %s; check out %s (or bring the commit onto it), then run munsu done", sha, branch, tip, branch)
+	return fmt.Sprintf("hand-in %s is not on %s, whose tip is %s; if the commit was amended or rewritten, run munsu done again at the tip; if it is committed elsewhere, bring it onto %s (or check out %s), then run munsu done", sha, branch, tip, branch, branch)
 }
 
 // reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has

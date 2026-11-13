@@ -390,6 +390,9 @@ func Steps(s Snapshot) []string {
 			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
 		}
 	}
+	for _, k := range s.Skipped {
+		out = append(out, k.Line())
+	}
 	if len(s.StoppedMail) > 0 {
 		held := make([]string, len(s.StoppedMail))
 		for i, g := range s.StoppedMail {
