@@ -18,8 +18,11 @@ const racy = 2 * time.Second
 // guarded by w.mu.
 //
 // It holds on a local POSIX home, where an entry added to a dir moves its mtime and ctime, and a
-// file is replaced by a rename. A filesystem with an attribute cache (NFS, SMB, sshfs, a VM bind
-// mount) can show a stale Stamp, and then mail, requests, hand-ins and seat changes are seen late.
+// file is replaced by a rename. Two changes in one timestamp tick can share a Stamp, inode
+// included, as ext4 reuses inodes; the guard makes every change after a remembered read land in a
+// later tick. A filesystem with an attribute cache (NFS, SMB, sshfs, a VM bind mount), or ctimes
+// from another kernel's clock, can show a stale Stamp, and then mail, requests, hand-ins and seat
+// changes are seen late.
 type memo struct {
 	clock func() time.Time // the kernel's clock, not the watcher's
 	empty map[string]store.Stamp
@@ -36,12 +39,14 @@ func newMemo() *memo {
 	return &memo{clock: time.Now, empty: map[string]store.Stamp{}, files: map[string]memoFile{}, used: map[string]bool{}}
 }
 
-// settled reports whether a read made under at can be remembered.
-func (m *memo) settled(at store.Stamp) bool { return m.clock().Sub(at.Ctime()) >= racy }
+// settled reports whether a read made under at, with the clock read as now before the stat, can
+// be remembered: any change after now gets a later ctime than at's.
+func settled(at store.Stamp, now time.Time) bool { return now.Sub(at.Ctime()) >= racy }
 
 // list is read(dir), or nil when dir is a real dir that was empty and has not changed since. A
 // dir that cannot be stat'ed or is a link is read as it always was, and never remembered.
 func (m *memo) list(dir string, read func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
+	now := m.clock()
 	fi, err := os.Lstat(dir)
 	if err != nil || !fi.IsDir() {
 		delete(m.empty, dir)
@@ -53,7 +58,7 @@ func (m *memo) list(dir string, read func(string) ([]os.DirEntry, error)) ([]os.
 		return nil, nil
 	}
 	ents, err := read(dir)
-	if err == nil && len(ents) == 0 && m.settled(at) {
+	if err == nil && len(ents) == 0 && settled(at, now) {
 		m.empty[dir] = at
 	} else {
 		delete(m.empty, dir)
@@ -78,6 +83,7 @@ func (m *memo) readSeat(d taskdir.SeatDir) (*taskdir.Seat, proc.Ident, error) {
 // path has now. A file that cannot be stat'ed or is not regular is read as it always was, and a
 // read that failed is not remembered.
 func readFile[T any](m *memo, path string, read func() (T, error)) (T, error) {
+	now := m.clock()
 	fi, err := os.Lstat(path)
 	if err != nil || !fi.Mode().IsRegular() {
 		delete(m.files, path)
@@ -89,7 +95,7 @@ func readFile[T any](m *memo, path string, read func() (T, error)) (T, error) {
 		return old.v.(T), nil
 	}
 	v, err := read()
-	if err == nil && m.settled(at) {
+	if err == nil && settled(at, now) {
 		m.files[path] = memoFile{at, v}
 	} else {
 		delete(m.files, path)

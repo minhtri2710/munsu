@@ -8,7 +8,8 @@ import (
 
 // Stamp is the state of a file or dir as stat shows it: device, inode, size, mtime and ctime in
 // nanoseconds. A write, a rename over it or a change of its entries moves it, and ctime moves
-// even when a caller set mtime back.
+// even when a caller set mtime back, except within one tick of the filesystem's clock: two changes
+// in the same tick, on Linux a few ms, can leave it equal.
 type Stamp [5]int64
 
 // StampOf is the Stamp of fi, which must come from os.Stat or os.Lstat.

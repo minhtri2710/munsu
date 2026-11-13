@@ -70,7 +70,9 @@ func TestDirMemo(t *testing.T) {
 			if _, _ = m.list(dir, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged empty dir must be skipped, a fresh one read", reads)
 			}
-			nextTick(t, dir)
+			if tc.kept {
+				nextTick(t, dir)
+			}
 			tc.change(t, dir)
 			if ents, _ := m.list(dir, read); len(ents) != 1 {
 				t.Fatalf("listed %v after mail landed, want it", ents)
@@ -89,7 +91,7 @@ func TestDirMemo(t *testing.T) {
 }
 
 // nextTick waits until a file written beside p gets a later ctime than p has, so the change a
-// row makes next cannot share p's timestamp tick, as no change can after a real 2 s guard.
+// remembered row makes next cannot share p's timestamp tick, as no change can after the real guard.
 func nextTick(t *testing.T, p string) {
 	t.Helper()
 	fi, err := os.Lstat(p)
@@ -172,7 +174,9 @@ func TestFileMemo(t *testing.T) {
 			if _, _ = readFile(m, p, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged remembered file must not be read again, any other must", reads)
 			}
-			nextTick(t, p)
+			if tc.kept {
+				nextTick(t, p)
+			}
 			tc.change(t, p)
 			if v, _ := readFile(m, p, read); v != "b" {
 				t.Fatalf("read %q after the rewrite, want b", v)
