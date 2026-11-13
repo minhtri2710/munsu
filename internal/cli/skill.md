@@ -158,7 +158,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
    prints a seat's capture: up to {{.ScreenLines}} lines of scrollback with the visible screen at the bottom
-   (on herdr the screen alone), and with `--json` the task's record cut to that seat, without `older`, plus `capture` (`capture_note` when there is none; `transcript` with `--transcript`); run inside a seat, it reads the seat's state as `unknown` and shows the screen the watcher last saved. A hand-in or verdict notice ends with the seat's screen, cut to its last {{.TailKiB}} KiB when longer, and the cut's note names that `munsu ls`. `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
+   (on herdr the screen alone), and with `--json` the task's record cut to that seat, without `older`, plus `capture` (`transcript` with `--transcript`); run inside a seat, it reads the seat's state as `unknown` and shows the screen the watcher last saved. A hand-in or verdict notice ends with the seat's screen, cut to its last {{.TailKiB}} KiB when longer, and the cut's note names that `munsu ls`. `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
    resuming a dead seat, drops the seat's saved capture, so read the seat first if you need what
    it showed; on tmux its `--transcript` keeps that run's output. On
    tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
