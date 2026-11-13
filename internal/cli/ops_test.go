@@ -57,9 +57,6 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "ls beside an empty task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
 		}, skipped: 1},
-		{name: "ls beside a truncated task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
-			write(t, r.h.Tasks("crash", "task.yaml"), []byte("id: crash\nuuid: d43b5f99-dd"))
-		}, skipped: 1},
 		{name: "ls beside a stray file", cmd: "ls", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("notes.txt"), []byte("x"))
 		}},

@@ -2237,7 +2237,7 @@ func TestEndGroupGuard(t *testing.T) {
 		{"pid 0", ending{id: proc.Ident{PID: 0}, ok: true}, 0, nil, false, true},
 		{"pid 1 held by a member", ending{id: proc.Ident{PID: 1}, held: true}, 0, syscall.ESRCH, false, true},
 		{"a pid that does not lead its group", ending{id: proc.Ident{PID: 4242}, ok: true}, 99, nil, false, true},
-		{"a pid whose group cannot be read", ending{id: proc.Ident{PID: 4242}, ok: true}, 0, syscall.EPERM, false, true},
+		{"a pid whose group cannot be read", ending{id: proc.Ident{PID: 4242}, ok: true}, 4242, syscall.EPERM, false, true},
 		{"a seat whose pane ran another process", ending{id: proc.Ident{PID: 4242}, ok: true, foreign: true}, 4242, nil, false, false},
 		{"a group leader", ending{id: proc.Ident{PID: 4242}, ok: true}, 4242, nil, true, false},
 		{"a group whose leader is gone", ending{id: proc.Ident{PID: 4242}, held: true}, 0, syscall.ESRCH, true, false},
