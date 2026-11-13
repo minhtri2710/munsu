@@ -220,6 +220,12 @@ func TestStopChildren(t *testing.T) {
 		{"live child without --children", 0, func(f *fixture) (string, StopOpts) { return "boss", StopOpts{} },
 			"boss has live children kid; stop them too with munsu stop boss --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop boss --children reparent", []string{"boss", "kid"}, nil},
 		{"no live child", 0, func(f *fixture) (string, StopOpts) { return "kid", StopOpts{} }, "", []string{"boss"}, nil},
+		{"no live child, beside a record that does not parse", 0, func(f *fixture) (string, StopOpts) {
+			if err := errors.Join(os.MkdirAll(f.e.Home.Tasks("crash"), 0o700), os.WriteFile(f.e.Home.Tasks("crash", "task.yaml"), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+			return "kid", StopOpts{}
+		}, "", []string{"boss"}, nil},
 		{"unknown --children", 0, func(f *fixture) (string, StopOpts) { return "boss", StopOpts{Children: "keep"} },
 			`--children takes stop or reparent, not "keep"`, []string{"boss", "kid"}, nil},
 		{"a child's unmerged work refuses the whole stop", 0, func(f *fixture) (string, StopOpts) {
