@@ -1355,12 +1355,12 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 }
 
 // markStop leaves o for the Human to run again, which ls, doctor and the watcher's notices name
-// in place of a restart for a seat the stop already killed.
+// in place of a restart for a seat the stop already killed: after a failed release or a refused rescue.
 func (t *Task) markStop(o StopOpts) {
 	store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
 }
 
-// pendingStop is the stop whose release of a tree failed: Cmd runs it again, for Seat, or for
+// pendingStop is the stop that failed or refused once its seats were killed: Cmd runs it again, for Seat, or for
 // every seat when Seat is empty.
 type pendingStop struct{ Cmd, Seat string }
 
@@ -1369,8 +1369,8 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 	return p, store.ReadYAML(t.dir.StopPending(), 1<<10, &p) == nil && p.Cmd != ""
 }
 
-// StopAgain is the command that finishes the stop of seat, "" unless a stop's failed release left
-// it for that stop to finish.
+// StopAgain is the command that finishes the stop of seat, "" unless a stop that failed or refused
+// after its kills left it for that stop to finish.
 func (t *Task) StopAgain(seat string) string {
 	if p, ok := t.pendingStop(); ok && (p.Seat == "" || p.Seat == seat) {
 		return p.Cmd
@@ -1467,7 +1467,7 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; make it a real dir again")
 	}
 	if errors.Is(err, worktree.ErrNoDir) && t.vdir != "" {
-		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; end its seats if they still run, then rm -r "+t.vdir)
+		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, "nothing deleted; end its seats if they still run, then rm -r "+ShellArg(t.vdir))
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
 		return worktree.Tree{}, refusal.Lead("seat "+t.tag(name)+": ", err, fmt.Sprintf("nothing deleted; fix the path of project %s with %s", t.Project, EditConfig))

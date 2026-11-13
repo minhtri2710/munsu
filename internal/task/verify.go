@@ -302,9 +302,9 @@ func stuck(e Env, pl place, again string, err error) error {
 	}
 	// Installing the host lets the next verify end the seats through it and remove vdir.
 	if errors.Is(err, pane.ErrNotInstalled) {
-		return fmt.Errorf("%w, then run %s, or %srm -r %s, then run %s", err, again, end, vdir, again)
+		return fmt.Errorf("%w, then run %s, or %srm -r %s, then run %s", err, again, end, ShellArg(vdir), again)
 	}
-	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, vdir, again)
+	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, ShellArg(vdir), again)
 }
 
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or

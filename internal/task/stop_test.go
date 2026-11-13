@@ -248,7 +248,7 @@ func TestStopRefusals(t *testing.T) {
 		onTreeless                   // the refusal leaves no writer tree: gone before, or released
 		onRetired                    // the --seat stop finds its seat already retired
 		onNoFetch                    // git cannot fetch the clone's branch into the primary, so the stop keeps today's result and warns
-		onSpace                      // the project's path holds a space
+		onSpace                      // the project's path holds a space, so a restore line must quote it
 	)
 	for _, tc := range []struct {
 		name  string
@@ -364,12 +364,7 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 			return StopOpts{}
 		}, ""},
-		{"unmerged work discarded, in a project path with a space", onSpace, func(f *fixture, w *taskdir.Seat) StopOpts {
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{Discard: true}
-		}, ""},
-		{"tree detached with a commit no branch holds past the branch, discarded, in a project path with a space", onSpace, detach(true), ""},
-		{"unmerged work discarded", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+		{"unmerged work discarded", onSpace, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			return StopOpts{Discard: true}
 		}, ""},
@@ -554,7 +549,7 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"tree detached with a commit no branch holds past the branch", 0, detach(false),
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits no branch holds (<h> \"d.txt\"); no round passed munsu/t1-soldier-1 (<br> \"b.txt\"): drop it with munsu stop t1 --discard"},
-		{"tree detached with a commit no branch holds past the branch, discarded", 0, detach(true), ""},
+		{"tree detached with a commit no branch holds past the branch, discarded", onSpace, detach(true), ""},
 		{"clone tree detached with a commit no branch holds past the branch, discarded", onClone, detach(true), ""},
 		{"clone tree on main with a commit past the branch", onClone, onMain(false),
 			"munsu/t1-soldier-1 not merged into main; t1/soldier-1's HEAD holds commits only this clone holds (<h> \"b.txt\")"},
@@ -581,6 +576,11 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "branch", w.Branch+"/x")
 			return StopOpts{}
 		}, "seat t1/soldier-1: git cannot fetch the branch munsu/t1-soldier-1 of its clone <trees>/soldier-1 into the primary <primary> (the primary holds munsu/t1-soldier-1/x, which clashes with munsu/t1-soldier-1); the clone is kept; resolve the fetch…run munsu stop t1 again"},
+		{"clone writer with merged work whose branch name a primary branch is a leading part of", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
+			merged(f, w)
+			git(f.t, f.primary, "branch", "munsu")
+			return StopOpts{}
+		}, "(the primary holds munsu, which clashes with munsu/t1-soldier-1); the clone is kept"},
 		{"clone writer with merged work, beside a primary ref that clashes with no branch", onClone, func(f *fixture, w *taskdir.Seat) StopOpts {
 			merged(f, w)
 			git(f.t, f.primary, "branch", "munsu-t1-soldier-1/x")

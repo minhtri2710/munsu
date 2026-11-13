@@ -434,7 +434,8 @@ munsu send lead "which config file wins?"`,
 				if note != "" {
 					fmt.Fprintln(w, ui.Dim(note))
 				}
-				if hold != "" {
+				// A dead seat's note leads: its bell waits for the restart first.
+				if hold != "" && note == "" {
 					fmt.Fprintln(w, ui.Dim(hold))
 				}
 				if held != "" {

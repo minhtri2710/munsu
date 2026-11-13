@@ -26,7 +26,7 @@ func (l lostReader) Unwrap() error { return l.error }
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
 // revives is true only when the step restarts this seat.
 func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
-	// A seat whose release failed in a stop is finished by that stop again, which a restart is not.
+	// A seat whose stop failed or refused after its kills is finished by that stop again, which a restart is not.
 	if cmd := t.StopAgain(seat); cmd != "" {
 		return fmt.Sprintf("its stop did not finish: run %s again", cmd), false
 	}
