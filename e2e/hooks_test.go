@@ -76,25 +76,28 @@ func TestHookErrors(t *testing.T) {
 			}
 		}
 		for _, tc := range []struct {
-			name, marker, id, refused string
+			name, marker, id string
+			want             []string
 		}{
-			{"start refused", "fail.start", "errstart", "plugin fake refused start"},
-			{"start passes", "", "okstart", ""},
+			{"start hook fails", "fail.start", "errstart", []string{"plugin fake start: exit status 1", "munsu plugin doctor fake"}},
+			{"start passes", "", "okstart", nil},
 		} {
 			clear()
 			if tc.marker != "" {
 				marker(tc.marker)
 			}
 			_, err := r.munsu("start", tc.id, "-m", "soldier: true")
-			if tc.refused == "" {
+			if tc.want == nil {
 				if err != nil {
 					t.Fatalf("%s: %v", tc.name, err)
 				}
 				r.waitFor(tc.name+": the soldier's log", 30*time.Second, func() bool { return read(r.fake(tc.id, "soldier-1", "log")) != "" })
 				continue
 			}
-			if err == nil || !strings.Contains(err.Error(), tc.refused) {
-				t.Fatalf("%s: %v", tc.name, err)
+			for _, w := range tc.want {
+				if err == nil || !strings.Contains(err.Error(), w) {
+					t.Fatalf("%s: %v, want %q", tc.name, err, w)
+				}
 			}
 			if _, err := os.Lstat(r.fake(tc.id, "soldier-1", "log")); err == nil {
 				t.Fatalf("%s: the soldier ran", tc.name)
