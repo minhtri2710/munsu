@@ -473,6 +473,13 @@ func (p *Host) Active(project string) []string {
 	return out
 }
 
+// Disabled reports whether name is inactive for project because the Human disabled it, there or
+// for all projects, not because it was never enabled.
+func (p *Host) Disabled(name, project string) bool {
+	return !slices.Contains(p.Active(project), name) &&
+		(slices.Contains(p.c.Plugins.Disabled, name) || slices.Contains(p.c.Projects[project].DisabledPlugins, name))
+}
+
 type Call struct {
 	Hook           hook.Hook
 	Event, Project string

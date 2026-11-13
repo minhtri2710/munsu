@@ -431,6 +431,7 @@ func TestFailedExitStdout(t *testing.T) {
 		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
 		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, "fix.login"},
+		{"gc that cannot delete what it moved out reports the mail and the leftover", []string{"gc", "--older", "1s"}, 0, `"unacked": 1`, false, ""},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -439,8 +440,10 @@ func TestFailedExitStdout(t *testing.T) {
 			if strings.HasPrefix(tc.name, "check") {
 				write(t, r.h.Config(), []byte("max_lode: 1\n"))
 			}
-			if strings.HasPrefix(tc.name, "gc that fails") {
-				// gc visits fix.docs before fix.login; a read-only dir in fix.login makes its removal fail.
+			if strings.HasPrefix(tc.name, "gc that") {
+				// gc visits fix.docs before fix.login. fix.login holds one unacked lead mail. Its trash
+				// name taken makes the move out of .done fail, touching nothing; a read-only dir in it
+				// makes the delete after the move fail.
 				if os.Geteuid() == 0 {
 					t.Skip("root removes a read-only dir")
 				}
@@ -448,10 +451,17 @@ func TestFailedExitStdout(t *testing.T) {
 					id, _, _ := strings.Cut(name, ".1")
 					write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
 				}
+				write(t, filepath.Join(r.h.Done("fix.login.1700000000"), "seats", "lead", "inbox", "m1"), []byte("x"))
 				locked := filepath.Join(r.h.Done("fix.login.1700000000"), "locked")
 				write(t, filepath.Join(locked, "f"), []byte("x"))
 				os.Chmod(locked, 0o500)
-				t.Cleanup(func() { os.Chmod(locked, 0o700) })
+				t.Cleanup(func() {
+					os.Chmod(locked, 0o700)
+					os.Chmod(filepath.Join(r.h.Done("fix.login.1700000000.gc"), "locked"), 0o700)
+				})
+				if strings.HasPrefix(tc.name, "gc that fails") {
+					write(t, filepath.Join(r.h.Done("fix.login.1700000000.gc"), "f"), []byte("x"))
+				}
 			}
 			code := r.run(tc.args...)
 			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
@@ -460,11 +470,15 @@ func TestFailedExitStdout(t *testing.T) {
 			if tc.code != 0 {
 				assertFailedStreams(t, r, tc.empty)
 			}
-			if strings.HasPrefix(tc.name, "gc that fails") {
+			if strings.HasPrefix(tc.name, "gc that") {
+				failed := strings.HasPrefix(tc.name, "gc that fails")
 				_, gone := os.Stat(r.h.Done("fix.docs.1700000100"))
-				_, kept := os.Stat(r.h.Done("fix.login.1700000000"))
-				if gone == nil || kept != nil {
-					t.Errorf("fix.docs left: %v, fix.login left: %v", gone == nil, kept == nil)
+				_, kept := os.Stat(r.h.Done("fix.login.1700000000/seats/lead/inbox/m1"))
+				if gone == nil || (kept == nil) != failed {
+					t.Errorf("fix.docs left: %v, fix.login mail left: %v, want %v", gone == nil, kept == nil, failed)
+				}
+				if !failed && !strings.Contains(r.out.String(), "fix.login.1700000000.gc") {
+					t.Errorf("stdout does not name the leftover dir: %q", r.out.String())
 				}
 			}
 		})

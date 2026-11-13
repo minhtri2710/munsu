@@ -90,8 +90,11 @@ func TestGC(t *testing.T) {
 				os.Rename(f.e.Home.Done(), moved)
 				os.Symlink(moved, f.e.Home.Done())
 			}
-			gone, err := GC(f.e, tc.older, tc.dry)
+			gone, skipped, _, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
+			if tc.err == "" && (len(skipped) != 1 || skipped[0].Task != "pend" || skipped[0].Next != "munsu stop pend") {
+				t.Errorf("skipped %v, want pend with the step munsu stop pend", skipped)
+			}
 			var got []string
 			for _, g := range gone {
 				got = append(got, g.Task)

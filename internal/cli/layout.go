@@ -123,7 +123,7 @@ munsu layout edit mine --file new-mine.yaml`,
 			if !whole {
 				return a.layoutForm(name, disk, data)
 			}
-			changed, err := a.editFile(file, argv, a.layoutPath(name), disk, data, a.checkLayout(name), cmd)
+			changed, _, err := a.editFile(file, argv, a.layoutPath(name), disk, data, a.checkLayout(name), cmd)
 			if err != nil {
 				return err
 			}
@@ -291,7 +291,8 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 func (a *app) writeLayout(name string, disk, data []byte, again string) error {
 	path := a.layoutPath(name)
 	same, refused, err := writeIfSame(a.e.Home, path, disk, data, func() error {
-		return a.passesCheck(path, a.checkLayout(name), data, "fix them, then run "+again+" again")
+		_, err := a.passesCheck(path, a.checkLayout(name), data, "fix them, then run "+again+" again")
+		return err
 	})
 	if refused != nil {
 		return refused

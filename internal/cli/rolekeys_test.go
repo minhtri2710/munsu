@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,10 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	if got, _ := os.ReadFile(r.h.Config()); !strings.Contains(string(got), "effort: high") {
 		t.Errorf("config.yaml not written:\n%s", got)
 	}
+	if !strings.Contains(r.out.String(), "has no effort key") {
+		t.Errorf("the edit hid check's warning: %s", r.out.String())
+	}
+	r.out.Reset()
 	if code := r.run("check", "--json"); code != 0 {
 		t.Fatalf("check exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -29,5 +34,11 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	}
 	if len(c.Errors) != 0 || !strings.Contains(strings.Join(c.Warnings, "\n"), `role captain: harness bare has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml`) {
 		t.Errorf("errors %q, warnings %q", c.Errors, c.Warnings)
+	}
+	r.out.Reset()
+	neg := filepath.Join(t.TempDir(), "neg.yaml")
+	write(t, neg, []byte("max_tasks: -1\n"))
+	if code := r.run("config", "edit", "--file", neg, "--json"); code != 0 || !strings.Contains(r.out.String(), `"changed": true`) || !strings.Contains(r.out.String(), "max_tasks -1") {
+		t.Fatalf("config edit --file exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }

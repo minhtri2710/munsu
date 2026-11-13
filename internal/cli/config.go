@@ -347,7 +347,7 @@ func (a *app) configForm(project string) error {
 		return err
 	}
 	if v == was && len(plugins) == 0 && role == "" {
-		a.edited(false)
+		a.edited(false, nil)
 		return nil
 	}
 	// The watcher may have written config.yaml during the form, such as a quarantine.
@@ -389,7 +389,8 @@ func (a *app) configForm(project string) error {
 		if err != nil {
 			return err
 		}
-		return a.passesCheck(a.e.Home.Config(), a.checkConfig, after, "fix them, then run munsu config edit again")
+		_, err = a.passesCheck(a.e.Home.Config(), a.checkConfig, after, "fix them, then run munsu config edit again")
+		return err
 	})
 	if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
 		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
@@ -404,7 +405,7 @@ func (a *app) configForm(project string) error {
 			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
 		}
 	}
-	a.edited(changed || len(plugins) > 0)
+	a.edited(changed || len(plugins) > 0, nil)
 	return nil
 }
 
@@ -426,11 +427,11 @@ func (a *app) configFile(project, file string) error {
 			return err
 		}
 	}
-	changed, err := a.editFile(file, argv, path, before, before, a.checkConfig, "munsu config edit")
+	changed, warns, err := a.editFile(file, argv, path, before, before, a.checkConfig, "munsu config edit")
 	if err != nil {
 		return err
 	}
-	a.edited(changed)
+	a.edited(changed, warns)
 	return nil
 }
 
@@ -464,7 +465,7 @@ func editAgain(cmd, file string) string {
 // on a copy of start, and writes it only if check passes on it and path still holds disk. The
 // candidate is kept in ~/.munsu/edits/ until it is written, so a refused one stays there; file
 // itself is never changed. cmd is the edit command without --file or --editor.
-func (a *app) editFile(file string, argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (bool, error) {
+func (a *app) editFile(file string, argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (changed bool, warns []string, err error) {
 	name, again, after := filepath.Base(path), editAgain(cmd, file), start
 	if file != "" {
 		var err error
@@ -474,12 +475,12 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 			after, err = os.ReadFile(file)
 		}
 		if err != nil {
-			return false, fmt.Errorf("%w; %s is unchanged; fix that, then run %s", err, name, again)
+			return false, nil, fmt.Errorf("%w; %s is unchanged; fix that, then run %s", err, name, again)
 		}
 	}
 	kept, err := a.keepEdit(name, after)
 	if err != nil {
-		return false, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Edits(), err, name, again)
+		return false, nil, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Edits(), err, name, again)
 	}
 	drop := func() { store.RemoveAll(a.e.Home.Edits(), kept) }
 	if file == "" {
@@ -491,31 +492,33 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 		if err := c.Run(); err != nil {
 			drop()
 			if errors.Is(err, exec.ErrNotFound) {
-				return false, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
+				return false, nil, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
 			}
-			return false, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, name, again)
+			return false, nil, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, name, again)
 		}
 		if after, err = os.ReadFile(kept); err != nil {
-			return false, fmt.Errorf("read the edit back: %w; %s is unchanged, run %s again", err, name, again)
+			return false, nil, fmt.Errorf("read the edit back: %w; %s is unchanged, run %s again", err, name, again)
 		}
 	}
 	if bytes.Equal(start, after) {
 		drop()
-		return false, nil
+		return false, nil, nil
 	}
 	retry := "then run " + cmd + " --file " + kept
 	same, refused, err := writeIfSame(a.e.Home, path, disk, after, func() error {
-		return a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry)
+		var err error
+		warns, err = a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry)
+		return err
 	})
 	if refused != nil {
-		return false, refused
+		return false, nil, refused
 	} else if err != nil {
-		return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, %s", err, name, kept, retry)
+		return false, nil, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, %s", err, name, kept, retry)
 	} else if !same {
-		return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; carry the new %s's changes into it, %s", name, kept, name, retry)
+		return false, nil, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; carry the new %s's changes into it, %s", name, kept, name, retry)
 	}
 	drop()
-	return true, nil
+	return true, warns, nil
 }
 
 // keepEdit writes data to a new 0600 file with a random name in ~/.munsu/edits/, a 0700 dir,
@@ -604,23 +607,26 @@ func readFile(path string) ([]byte, error) {
 	return data, err
 }
 
-func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string), data []byte, next string) error {
+func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string), data []byte, next string) ([]string, error) {
 	old, _ := task.CheckFiles(a.e)
-	errs, _ := check(data)
+	errs, warns := check(data)
 	errs = slices.DeleteFunc(errs, func(e string) bool { return slices.Contains(old, e) })
 	if len(errs) == 0 {
-		return nil
+		return warns, nil
 	}
-	return fmt.Errorf("%s not written; munsu check would report new errors:\n%s\n%s", filepath.Base(path), strings.Join(errs, "\n"), next)
+	return nil, fmt.Errorf("%s not written; munsu check would report new errors:\n%s\n%s", filepath.Base(path), strings.Join(errs, "\n"), next)
 }
 
-func (a *app) edited(changed bool) {
+func (a *app) edited(changed bool, warns []string) {
 	path := a.e.Home.Config()
-	a.emit(map[string]any{"config": path, "changed": changed}, func(w io.Writer) {
+	a.emit(map[string]any{"config": path, "changed": changed, "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 		if changed {
 			fmt.Fprintf(w, "%s %s\n", ui.Good("wrote"), path)
 		} else {
 			fmt.Fprintln(w, ui.Dim("nothing changed"))
+		}
+		for _, s := range clean(warns) {
+			fmt.Fprintln(w, ui.Mark(ui.Warning, s))
 		}
 	})
 }

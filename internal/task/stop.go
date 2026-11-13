@@ -1606,7 +1606,7 @@ func cwdFree(e Env, trees []string, again string) error {
 // pending-apply record. Its failure leads with the stopped task and that record, which a seat's
 // request result keeps; each failed hook's error, as plugin text, follows its step.
 func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
-	var ran, failed, why, enable []string
+	var ran, failed, why, enable, off []string
 	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: hook.Stop, Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
@@ -1621,6 +1621,12 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 		default:
 			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, hook.Stop, "refused: "+r.Refuse))
 		}
+		if !r.OK && e.Plugins.Disabled(r.Plugin, t.Project) {
+			off = append(off, r.Plugin)
+			if !slices.Contains(enable, "munsu plugin enable "+r.Plugin) {
+				enable = append(enable, "munsu plugin enable "+r.Plugin+map[bool]string{true: " --project " + t.Project}[t.Project != ""])
+			}
+		}
 	}
 	rec := taskdir.Dir(done).PendingApply()
 	var err error
@@ -1633,7 +1639,11 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 			if len(enable) > 0 {
 				retry = "fix the plugin, run " + strings.Join(enable, " and ") + ", then " + retry
 			}
-			err = &refusal.Refusal{Why: "stop apply failed for " + strings.Join(failed, ", "), Step: retry + "; " + strings.Join(why, " ")}
+			failure := "stop apply failed for " + strings.Join(failed, ", ")
+			if len(off) > 0 {
+				failure += "; " + strings.Join(off, ", ") + " " + Plural(len(off), "is", "are") + " disabled, but its pending apply still runs"
+			}
+			err = &refusal.Refusal{Why: failure, Step: retry + "; " + strings.Join(why, " ")}
 		}
 	}
 	if err != nil {

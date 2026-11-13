@@ -1599,6 +1599,12 @@ func TestStopApplyRetry(t *testing.T) {
 	f.mustStart("t2")
 	_, err = Stop(context.Background(), f.e, "t2", StopOpts{})
 	want(t, err, "run munsu plugin enable forge, then retry it with munsu stop t2")
+	// A plugin disabled since the stop keeps its pending apply, and the failure says so.
+	if err := f.e.Plugins.Disable("forge", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Stop(context.Background(), f.e, "t2", StopOpts{})
+	want(t, err, "forge is disabled, but its pending apply still runs")
 	_, err = Stop(context.Background(), f.e, "t9", StopOpts{})
 	want(t, err, "no task t9, so there is nothing to stop; list the tasks with munsu ls")
 	_, err = Stop(context.Background(), f.e, "T1", StopOpts{})

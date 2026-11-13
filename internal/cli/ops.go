@@ -55,7 +55,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first.", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -63,31 +63,43 @@ munsu gc --older 168h`,
 			if err != nil {
 				return err
 			}
-			gone, err := task.GC(a.e, older, dry)
+			gone, skipped, warns, err := task.GC(a.e, older, dry)
 			if err != nil && len(gone) == 0 {
 				return err
 			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			key := map[bool]string{true: "would_remove", false: "removed"}[dry]
-			a.emit(map[string]any{key: append([]task.Gone{}, gone...), "dry_run": dry}, func(w io.Writer) {
+			a.emit(map[string]any{key: append([]task.Gone{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "warnings": append([]string{}, warns...), "dry_run": dry}, func(w io.Writer) {
 				r := a.r()
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
+				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), ""}
+				var steps []string
 				if len(gone) == 0 {
-					fmt.Fprintln(w, r.Header(title, ui.Tilde(a.e.Home.Done()))+"\n\n "+ui.Mark(ui.Unset, "no stopped task is old enough"))
-					return
+					out = append(out, " "+ui.Mark(ui.Unset, "no stopped task is old enough"))
+				} else {
+					kv := make([][2]string, len(gone))
+					for i, g := range gone {
+						kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked, dry)}
+					}
+					out = append(out, r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0))
 				}
-				kv := make([][2]string, len(gone))
-				for i, g := range gone {
-					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), esc.Strip(g.Task) + mail(g.Unacked, dry)}
+				if len(skipped) > 0 {
+					kv := make([][2]string, len(skipped))
+					for i, s := range skipped {
+						kv[i] = [2]string{ui.Mark(ui.Warning, "skipped"), esc.Strip(s.Task) + " · " + esc.Strip(s.Why)}
+						steps = append(steps, s.Next+" to run it, then munsu gc")
+					}
+					out = append(out, r.Panel("Skipped", ui.KV(r.W-4, kv), r.W, 0, ui.Warning))
 				}
-				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), "",
-					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
-				if dry {
+				if dry && len(gone) > 0 {
 					run := "munsu gc"
 					if cmd.Flags().Changed("older") {
 						run += " --older " + typed
 					}
-					out = append(out, r.Footer(nil, []string{run}))
+					steps = append([]string{run}, steps...)
+				}
+				if len(warns)+len(steps) > 0 {
+					out = append(out, r.Footer(clean(warns), steps))
 				}
 				fmt.Fprintln(w, strings.Join(out, "\n"))
 			})
