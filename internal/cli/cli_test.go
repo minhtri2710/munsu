@@ -452,6 +452,7 @@ func TestRefusals(t *testing.T) {
 	warns := map[string][]string{
 		"send with no ready watcher":                           {"the home's watcher is stopped, so the message waits for it; install its service with munsu service install"},
 		"a seat's send beside held mail with no ready watcher": {"so the message waits for it; it moves once a watcher runs", `"held": 1`},
+		"send to a held seat on a TTY":                         {"is on hold", "once munsu hold fix.login/soldier-2 --off runs"},
 		"a seat's hand-in with no ready watcher":               {"so the hand-in waits for it; it moves once a watcher runs"},
 		"release with no ready watcher":                        {"so the released messages wait for it; install its service with munsu service install"},
 		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
@@ -564,6 +565,7 @@ func TestRefusals(t *testing.T) {
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},
+		{"send to a held seat on a TTY", "tmux", "", []string{"send", "fix.login/soldier-2", "hi"}, "", nil},
 		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			// soldier-1 hands in from a repo of its own, never the test's cwd.

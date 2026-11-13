@@ -227,6 +227,23 @@ func (e Env) DeadNote(to string) string {
 	return fmt.Sprintf("seat %s is dead and does not come back, so you are told once it ends if the message was never read: %s", t.tag(seat), step)
 }
 
+// HoldNote is what becomes of a message just sent to to while that seat is on hold: its bell
+// waits for munsu hold --off. It is "" for a seat that is not held.
+func (e Env) HoldNote(to string) string {
+	id, seat, err := ResolveSend(e, to)
+	if err != nil {
+		return ""
+	}
+	t, err := Load(e, id)
+	if err != nil {
+		return ""
+	}
+	if _, err := os.Lstat(t.SeatDir(seat).Hold()); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("seat %s is on hold, so the message waits and its bell rings once munsu hold %[1]s --off runs", t.tag(seat))
+}
+
 // notSeat is send's refusal of a name that is no seat of the layout. A role's name is shown one
 // of its seats that takes mail and that route lets the sender reach, when the task has one.
 func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) error {
