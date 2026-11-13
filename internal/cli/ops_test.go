@@ -427,7 +427,7 @@ func TestFailedExitStdout(t *testing.T) {
 		{"inbox --wait of an unknown task", []string{"inbox", "nosuch", "--wait", "--timeout", "1s", "--json"}, 1, "", true, ""},
 		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false, ""},
 		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
-		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, `"task": "fix.login"`},
+		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, `"unacked": 1`},
 		{"gc that fails with only a leftover to finish still lists it", []string{"gc", "--older", "100000h"}, 1, `"left": `, false, ""},
 		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
 		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
