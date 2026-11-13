@@ -79,7 +79,7 @@ munsu gc --older 168h`,
 				} else {
 					kv := make([][2]string, len(gone))
 					for i, g := range gone {
-						mark, v, tail := map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb, verb
+						mark, v, tail := map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb, map[bool]string{true: "would be removed", false: "removed"}[dry]
 						if g.Left != "" {
 							mark, v, tail = ui.Warning, "not deleted", ""
 						}
@@ -114,18 +114,18 @@ munsu gc --older 168h`,
 	return c
 }
 
-// mail says how many unacked lead mails a task held and, unless verb is "", that they went with it.
-func mail(n *int, verb string) string {
+// mail says how many unacked lead mails a task held and, unless gone is "", what happened to them.
+func mail(n *int, gone string) string {
 	if n == nil {
 		return " · unacked lead mail unknown"
 	}
 	if *n == 0 {
 		return ""
 	}
-	if verb == "" {
+	if gone == "" {
 		return fmt.Sprintf(" · %s never acked", task.Count(*n, "lead mail"))
 	}
-	return fmt.Sprintf(" · %s never acked, %s too", task.Count(*n, "lead mail"), map[string]string{"would remove": "would be removed", "removed": "removed"}[verb])
+	return fmt.Sprintf(" · %s never acked, %s too", task.Count(*n, "lead mail"), gone)
 }
 
 // leftOn says a record's delete failed and its dir is still on disk.
