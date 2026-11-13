@@ -343,6 +343,9 @@ func TestListSource(t *testing.T) {
 			have := map[string]string{}
 			for _, e := range got {
 				have[e["name"]] = e["source"]
+				if bad := e["invalid"] != ""; bad != (e["name"] == "gone") {
+					t.Errorf("%s: invalid %q; only the dangling link gone is invalid", e["name"], e["invalid"])
+				}
 			}
 			for n, src := range c.want {
 				if have[n] != src {

@@ -18,7 +18,7 @@ func (a *app) lsCmd() *cobra.Command {
 	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu ls
 munsu ls fix.login
-# a seat's capture: up to ` + strconv.Itoa(task.ScreenLines) + ` lines of scrollback with the visible screen at the bottom; or its transcript
+# a seat's capture: up to ` + strconv.Itoa(task.ScreenLines) + ` lines of scrollback with the visible screen at the bottom; or its transcript. --json is the task's record cut to that seat, plus capture (transcript with --transcript)
 munsu ls fix.login/soldier-1
 munsu ls fix.login/soldier-1 --transcript
 munsu ls --json`,
