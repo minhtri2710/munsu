@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 func TestDirMemo(t *testing.T) {
@@ -68,6 +70,7 @@ func TestDirMemo(t *testing.T) {
 			if _, _ = m.list(dir, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged empty dir must be skipped, a fresh one read", reads)
 			}
+			nextTick(t, dir)
 			tc.change(t, dir)
 			if ents, _ := m.list(dir, read); len(ents) != 1 {
 				t.Fatalf("listed %v after mail landed, want it", ents)
@@ -82,6 +85,27 @@ func TestDirMemo(t *testing.T) {
 				t.Fatalf("a dir that no pass touched is still remembered: %v", m.empty)
 			}
 		})
+	}
+}
+
+// nextTick waits until a file written beside p gets a later ctime than p has, so the change a
+// row makes next cannot share p's timestamp tick, as no change can after a real 2 s guard.
+func nextTick(t *testing.T, p string) {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, probe := store.StampOf(fi).Ctime(), filepath.Join(filepath.Dir(p), "tick")
+	defer os.Remove(probe)
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
+		writeAs(t, probe, time.Now().String())
+		if fi, err := os.Lstat(probe); err == nil && store.StampOf(fi).Ctime().After(at) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the filesystem's clock did not tick in 3s")
+		}
 	}
 }
 
@@ -148,6 +172,7 @@ func TestFileMemo(t *testing.T) {
 			if _, _ = readFile(m, p, read); reads != map[bool]int{true: 1, false: 2}[tc.kept] {
 				t.Fatalf("%d reads: an unchanged remembered file must not be read again, any other must", reads)
 			}
+			nextTick(t, p)
 			tc.change(t, p)
 			if v, _ := readFile(m, p, read); v != "b" {
 				t.Fatalf("read %q after the rewrite, want b", v)
