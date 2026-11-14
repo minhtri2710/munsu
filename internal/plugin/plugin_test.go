@@ -472,12 +472,14 @@ func TestDecodeContract(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	for _, tc := range []struct{ kind, out, cause string }{
 		{"start", `{`, "malformed output"},
+		{"start", "this is not json\x1b[31m\n", `start hook must print one JSON object, got "this is not json"`},
+		{"land", "no", "the land command must print one JSON object"},
 		{"start", `{"ok":true} x`, "malformed output"},
 		{"start", `{"ok":true}`, ""},
 		{"start", `{}`, "exactly one of ok, refuse or retry"},
 		{"start", `{"ok":true,"refuse":"no"}`, "exactly one of ok, refuse or retry"},
 		{"start", `{"refuse":"no"}`, ""},
-		{"start", `{"ok":"yes"}`, "malformed output"},
+		{"start", `{"ok":"yes"}`, `field "ok" of the start hook has string where boolean is wanted`},
 		{"tick", `{"retry":true}`, `output field "retry" is not allowed for tick`},
 		{"done", `{"retry":true}`, ""},
 		{"tick", `{"ok":true,"status":"` + long + `x"}`, "at most 200 bytes"},

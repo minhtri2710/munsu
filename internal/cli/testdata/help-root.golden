@@ -21,7 +21,7 @@
     stop <id> [--flags]                 Retire a seat or a task
 
   SEATS
-    attach <id>/<seat> [--flags]        Take over a seat
+    attach <id>/<seat> [--flags]        Open a seat's pane
     hold <id>/<seat> [--flags]          Stop ringing a seat's pane while you
                                         type in it
     inbox [<id>] [--flags]              Print and ack messages

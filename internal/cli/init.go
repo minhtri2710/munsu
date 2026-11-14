@@ -334,10 +334,13 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: string(plugin.Quarantined)})
 		}
 	}
-	failed := 0
+	failed, quarantined := 0, []string{}
 	for i, ch := range cs {
 		if !ch.OK {
 			failed++
+			if ch.group == "Plugins" && ch.meta == string(plugin.Quarantined) {
+				quarantined = append(quarantined, "munsu plugin enable "+ch.label)
+			}
 		} else {
 			cs[i].Fix = ""
 		}
@@ -347,7 +350,15 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		if pluginsOnly {
 			name, run = "plugin doctor", strings.TrimSpace("plugin doctor "+esc.Strip(only))
 		}
-		refusal = cmp.Or(refusal, fmt.Errorf("%s found %s; fix %s, then run munsu %s", name, task.Count(failed, "failed check"), task.Plural(failed, "it", "them"), run))
+		// Running doctor again never lifts a quarantine, only plugin enable does.
+		rerun := "munsu " + run
+		switch {
+		case len(quarantined) == failed:
+			rerun = strings.Join(quarantined, " and ")
+		case len(quarantined) > 0:
+			rerun = "each failed check's step"
+		}
+		refusal = cmp.Or(refusal, fmt.Errorf("%s found %s; fix %s, then run %s", name, task.Count(failed, "failed check"), task.Plural(failed, "it", "them"), rerun))
 	}
 	fs := []task.Finding{}
 	inSeat := !pluginsOnly && a.e.Seat != ""
