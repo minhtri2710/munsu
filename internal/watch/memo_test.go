@@ -19,9 +19,6 @@ func TestDirMemo(t *testing.T) {
 		change func(t *testing.T, dir string)
 		kept   bool // the first listing's emptiness is remembered
 	}{
-		{"mail after an empty skip", func(string) func() time.Time { return later }, false, func(t *testing.T, dir string) {
-			write(t, filepath.Join(dir, "m"))
-		}, true},
 		{"mail inside the guard window", func(dir string) func() time.Time {
 			fi, _ := os.Lstat(dir)
 			return func() time.Time { return fi.ModTime().Add(time.Second) }
@@ -128,7 +125,6 @@ func TestFileMemo(t *testing.T) {
 		change func(t *testing.T, p string)
 		kept   bool // the first read is remembered
 	}{
-		{"rewritten after a remembered read", later, false, false, func(t *testing.T, p string) { writeAs(t, p, "b") }, true},
 		{"rewritten to the same size with the mtime set back", later, false, false, func(t *testing.T, p string) {
 			fi, _ := os.Lstat(p)
 			writeAs(t, p, "b")

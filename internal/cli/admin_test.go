@@ -360,27 +360,23 @@ func TestListSource(t *testing.T) {
 					t.Errorf("%s: source %q, want %q in %v", n, have[n], src, have)
 				}
 			}
-			if c.broken != "" {
+			onTTY := func(file string, body []byte) string {
 				tty := newRig(t, true)
 				tty.a.width = 120
 				write(t, tty.h.Config(), config.Config{})
-				write(t, c.user(tty.h, "broken.yaml"), brokenYAML)
+				write(t, c.user(tty.h, file), body)
 				if code := tty.run(c.args...); code != 0 {
 					t.Fatalf("exit %d: %s", code, tty.err.String())
 				}
-				if out := tty.out.String(); !strings.Contains(out, "invalid") || !strings.Contains(out, "count") {
+				return tty.out.String()
+			}
+			if c.broken != "" {
+				if out := onTTY("broken.yaml", brokenYAML); !strings.Contains(out, "invalid") || !strings.Contains(out, "count") {
 					t.Errorf("layout list marks:\n%s", out)
 				}
 			}
 			if c.args[0] == "harness" {
-				tty := newRig(t, true)
-				tty.a.width = 120
-				write(t, tty.h.Config(), config.Config{})
-				write(t, c.user(tty.h, c.file), builtin)
-				if code := tty.run(c.args...); code != 0 {
-					t.Fatalf("exit %d: %s", code, tty.err.String())
-				}
-				if out := tty.out.String(); !strings.Contains(out, "pi (user, shadows built-in)") || strings.Contains(out, "claude (") {
+				if out := onTTY(c.file, builtin); !strings.Contains(out, "pi (user, shadows built-in)") || strings.Contains(out, "claude (") {
 					t.Errorf("harness list marks:\n%s", out)
 				}
 			}
