@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -197,6 +198,12 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	for _, p := range passes {
 		if !p.OK() {
 			failed = append(failed, p.Provider)
+			c := p.Checks[slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK })]
+			why, _, _ := strings.Cut(c.Why, "\n") // the rest is the seat's screen, which stays in the verify output
+			cause := esc.Ends(esc.OneLine(strings.TrimSuffix(c.Name+": "+why, ": ")), 120, 60)
+			if err := v.RecordFail(e.Home, harness.FailedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, At: time.Now().UTC().Format(time.RFC3339), Cause: cause}); err != nil {
+				return passes, err
+			}
 		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless}); err != nil {
 			return passes, err
 		}

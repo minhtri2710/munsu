@@ -488,8 +488,13 @@ func TestVersion(t *testing.T) {
 
 func TestCheckRefusals(t *testing.T) {
 	a := load(t, "claude")
+	xy := a.ArgsKey("", "", []string{"--x", "y"})
 	v := &Verified{Rows: []VerifiedRow{
-		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: a.ArgsKey("", "", []string{"--x", "y"}), Date: "2026-10-19"},
+		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, Date: "2026-10-19"},
+	}, Failed: []FailedRow{
+		{Harness: "claude", Version: "2.1.300", Provider: "clone", Args: xy, At: "2026-11-14T06:40:01Z", Cause: "idle: no prompt"},
+		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, At: "2026-11-14T07:00:00Z", Cause: "ring: held"},
+		{Harness: "claude", Version: "2.1.303", Provider: "git-worktree", Args: xy, At: "2026-11-14T06:41:00Z", Cause: "spawn: died"},
 	}}
 	tests := []struct {
 		name, version, provider string
@@ -499,9 +504,9 @@ func TestCheckRefusals(t *testing.T) {
 		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", ""},
 		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
 		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
-		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone", ""},
+		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone…the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt…munsu harness verify", ""},
 		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", ""},
-		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version"},
+		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version; the last verify failed at 2026-11-14T06:41:00Z: spawn: died"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -538,6 +543,26 @@ func TestVerifiedRecord(t *testing.T) {
 	}
 	if ok, _ := got.Pass("pi", "1.3.0", Key{"clone", ""}); !ok {
 		t.Fatal("recorded pass not found")
+	}
+	x := FailedRow{Harness: "pi", Version: "1.3.0", Provider: "clone", At: "2026-10-20T01:02:03Z", Cause: "idle: x"}
+	y := FailedRow{Harness: "pi", Version: "1.3.0", Provider: "git-worktree", At: "2026-10-20T01:02:04Z", Cause: "ring: y"}
+	x2 := FailedRow{Harness: "pi", Version: "1.3.0", Provider: "clone", At: "2026-10-20T02:00:00Z", Cause: "idle: x2"}
+	for _, step := range []struct {
+		do   func() error
+		want []FailedRow
+	}{
+		{func() error { return got.RecordFail(h, x) }, []FailedRow{x}},
+		{func() error { return got.RecordFail(h, y) }, []FailedRow{y, x}},
+		{func() error { return got.RecordFail(h, x2) }, []FailedRow{x2, y}},
+		{func() error { return got.Record(h, other) }, []FailedRow{x2}},
+		{func() error { return got.Record(h, row) }, nil},
+	} {
+		if err := step.do(); err != nil {
+			t.Fatal(err)
+		}
+		if re, err := LoadVerified(h); err != nil || len(re.Rows) != 2 || !slices.Equal(re.Failed, step.want) {
+			t.Fatalf("after a step: rows %+v failed %+v, want failed %+v: %v", re.Rows, re.Failed, step.want, err)
+		}
 	}
 	os.WriteFile(h.Verified(), []byte("rows: []\nextra: 1\n"), 0o600)
 	if _, err := LoadVerified(h); err == nil || !strings.Contains(err.Error(), "field extra not found") {

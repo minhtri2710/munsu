@@ -78,7 +78,7 @@ munsu plugin enable notify
 ` + noticeDoc() + `
 #   stop        ok or refuse; the stop's apply step, run once per task after the cleanup
 #               of your stop or of a managed stop, a seat's stop request under can_manage
-#   doctor      checks, a list of lines
+#   doctor      ok: true (or refuse) and checks, a list of lines
 #   worktree    is chosen at acquire, for a seat whose role, project or defaults set
 #               worktree: <plugin>, and the seat keeps it for inspect and release;
 #               context.op acquire, with context.spec {primary, dest, branch, base, sha,

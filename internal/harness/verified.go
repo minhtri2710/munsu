@@ -18,6 +18,14 @@ type VerifiedRow struct {
 	Hookless                               bool `yaml:",omitempty"`
 }
 
+// FailedRow is the last failed verify of one harness, provider and spawn fingerprint: At is
+// RFC3339 UTC and Cause one line. A pass of the same key removes it; it never counts as a pass.
+type FailedRow struct{ Harness, Version, Provider, Args, At, Cause string }
+
+func (f FailedRow) key() Key { return Key{f.Provider, f.Args} }
+
+func (f FailedRow) Line() string { return "the last verify failed at " + f.At + ": " + f.Cause }
+
 type Key struct{ Provider, Args string }
 
 func (k Key) Describe() string {
@@ -34,7 +42,10 @@ func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 
 func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args} }
 
-type Verified struct{ Rows []VerifiedRow }
+type Verified struct {
+	Rows   []VerifiedRow
+	Failed []FailedRow `yaml:",omitempty"`
+}
 
 func LoadVerified(h store.Home) (*Verified, error) {
 	v := &Verified{}
@@ -64,6 +75,16 @@ func (v *Verified) Covers(name string, k Key) bool {
 	return slices.ContainsFunc(v.Rows, func(r VerifiedRow) bool { return r.Harness == name && r.key() == k })
 }
 
+// Failure is the failed verify of name at version for k, if any.
+func (v *Verified) Failure(name, version string, k Key) (FailedRow, bool) {
+	i := slices.IndexFunc(v.Failed, func(f FailedRow) bool { return f.Harness == name && f.Version == version && f.key() == k })
+	if i < 0 {
+		return FailedRow{}, false
+	}
+	return v.Failed[i], true
+}
+
+// Record writes a pass, and removes the failure of its key: the file keeps every other row and failure.
 func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 	rows := []VerifiedRow{row}
 	for _, r := range v.Rows {
@@ -71,12 +92,23 @@ func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 			rows = append(rows, r)
 		}
 	}
+	failed := slices.DeleteFunc(slices.Clone(v.Failed), func(f FailedRow) bool { return f.Harness == row.Harness && f.key() == row.key() })
+	return v.save(h, rows, failed)
+}
+
+// RecordFail writes the failed verify of its key in place of the one before; the passes stay.
+func (v *Verified) RecordFail(h store.Home, f FailedRow) error {
+	failed := append([]FailedRow{f}, slices.DeleteFunc(slices.Clone(v.Failed), func(o FailedRow) bool { return o.Harness == f.Harness && o.key() == f.key() })...)
+	return v.save(h, v.Rows, failed)
+}
+
+func (v *Verified) save(h store.Home, rows []VerifiedRow, failed []FailedRow) error {
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return err
 	}
-	if err := store.WriteYAML(h.Verified(), &Verified{Rows: rows}); err != nil {
+	if err := store.WriteYAML(h.Verified(), &Verified{Rows: rows, Failed: failed}); err != nil {
 		return err
 	}
-	v.Rows = rows
+	v.Rows, v.Failed = rows, failed
 	return nil
 }

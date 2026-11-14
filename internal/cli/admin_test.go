@@ -205,6 +205,55 @@ func TestHarnessShowStale(t *testing.T) {
 	}
 }
 
+// TestHarnessFailedVerify: the last failed verify shows in harness show and list, with a pass of
+// its key or without one.
+func TestHarnessFailedVerify(t *testing.T) {
+	key := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey("", "", nil)
+	pass := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + key + "}\n"
+	failed := "failed:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + key + ", at: \"2026-11-14T06:40:01Z\", cause: \"idle: no prompt\"}\n"
+	const line = "the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt"
+	for _, c := range []struct {
+		name, file string
+		live       bool
+	}{
+		{"no pass", failed, false},
+		{"a pass and a newer failure", pass + failed, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var outs []string
+			for _, tty := range []bool{false, true} {
+				r := newRig(t, tty)
+				r.a.width = 400
+				write(t, r.h.Config(), config.Config{})
+				write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\n"))
+				write(t, r.h.Verified(), []byte(c.file))
+				for _, args := range [][]string{{"harness", "show", "fake"}, {"harness", "list"}} {
+					if code := r.run(args...); code != 0 {
+						t.Fatalf("%v: exit %d: %s", args, code, r.err.String())
+					}
+					outs = append(outs, r.out.String())
+				}
+			}
+			var got struct{ Verified, Failed []map[string]any }
+			if err := json.Unmarshal([]byte(outs[0]), &got); err != nil || len(got.Failed) != 1 || got.Failed[0]["cause"] != "idle: no prompt" || (len(got.Verified) == 1) != c.live {
+				t.Errorf("show JSON %s: %v", outs[0], err)
+			}
+			if !strings.Contains(outs[2], line) {
+				t.Errorf("show text lacks the failure:\n%s", outs[2])
+			}
+			var row string
+			for _, l := range strings.Split(outs[3], "\n") {
+				if f := strings.Fields(strings.Trim(l, "│ ")); len(f) > 0 && f[0] == "fake" && row == "" {
+					row = l
+				}
+			}
+			if !strings.Contains(outs[3], line) || strings.Contains(row, "failed") == c.live || strings.Contains(row, "pass") != c.live {
+				t.Errorf("list row %q, want a pass %v:\n%s", row, c.live, outs[3])
+			}
+		})
+	}
+}
+
 func TestShowJSONOmitsUnset(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Config(), config.Config{})

@@ -332,6 +332,10 @@ func TestVerify(t *testing.T) {
 				} else if ok {
 					rows++
 				}
+				fr, failed := v.Failure("fake", "1.0", harness.Key{Provider: p.Provider, Args: p.Args})
+				if i := slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK }); failed == p.OK() || failed && (!strings.HasPrefix(fr.Cause, p.Checks[i].Name) || strings.Contains(fr.Cause, "\n") || fr.At == "") {
+					t.Fatalf("failure for %s recorded %v %+v, checks ok %v", p.Provider, failed, fr, p.OK())
+				}
 			}
 			if len(v.Rows) != rows {
 				t.Fatalf("verified rows %+v", v.Rows)
