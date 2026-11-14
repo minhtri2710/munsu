@@ -30,10 +30,10 @@ func starting(h store.Home, name string) bool {
 	return store.Held(h.Tasks(name), syscall.O_DIRECTORY)
 }
 
-// Spawning probes, without blocking, for tasks/<name>/start.lock, which a start of task name
-// holds while it spawns its seats; other holders of the task's flock never take it.
-func Spawning(h store.Home, name string) bool {
-	return store.Held(placeOf(h, name).dir.StartLock(), 0)
+// Claimed probes, without blocking, for seat's marker in task name, which a spawn holds from before
+// the seat's state exists until it returns, as a crash drops it too.
+func Claimed(h store.Home, name, seat string) bool {
+	return store.Held(placeOf(h, name).dir.Spawning(seat), 0)
 }
 
 // strays lists, sorted, the names without a leading dot in tasks/ that are neither tasks nor

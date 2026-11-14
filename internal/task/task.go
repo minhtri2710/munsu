@@ -82,8 +82,8 @@ const (
 	beforeLock point = iota
 	// beforeStart is between Child's existence check and Start's.
 	beforeStart
-	// beforeStartLock is after a create's task flock and before its start.lock.
-	beforeStartLock
+	// beforeSeatClaim is after a create's task flock and before it claims its seats.
+	beforeSeatClaim
 	// beforeStopLock is between a stop's first load and its flocks.
 	beforeStopLock
 	// beforeClaim is between an inbox read and its claim.
@@ -220,6 +220,8 @@ type Task struct {
 
 	Layout *layout.Layout `yaml:"-"`
 	place  `yaml:"-"`
+	// claims holds the marker of each seat a claim of this Task has not released.
+	claims map[string]*os.File
 }
 
 var (

@@ -64,6 +64,11 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err != nil {
 		return err
 	}
+	release, err := t.markSpawning(name)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := t.Kill(e, host, name); err != nil {
 		return err
 	}

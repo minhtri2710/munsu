@@ -94,8 +94,8 @@ func TestAttach(t *testing.T) {
 			write(t, taskdir.Dir(dir).Seat("soldier-2").Last(), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			holdStart(t, h, "fix.login")
-		}, "seat fix.login/soldier-2 is starting: munsu start has not spawned it yet; attach once munsu ls fix.login/soldier-2 reads it alive"},
+			holdStart(t, h, "fix.login", "soldier-2")
+		}, "seat fix.login/soldier-2 is starting: munsu is spawning it; attach once munsu ls fix.login/soldier-2 reads it alive"},
 		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			lk, err := store.LockTasks(h, []string{"fix.login"})
 			if err != nil {

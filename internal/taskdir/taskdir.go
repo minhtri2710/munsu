@@ -26,7 +26,6 @@ func (d Dir) TaskYAML() string     { return d.at("task.yaml") }
 func (d Dir) LayoutYAML() string   { return d.at("layout.yaml") }
 func (d Dir) Brief() string        { return d.at("brief.md") }
 func (d Dir) Roles() string        { return d.at("roles") }
-func (d Dir) StartLock() string    { return d.at("start.lock") }
 func (d Dir) Round() string        { return d.at("round") }
 func (d Dir) PendingApply() string { return d.at("pending-apply.yaml") }
 func (d Dir) StopReason() string   { return d.at("stop-reason") }
@@ -35,6 +34,10 @@ func (d Dir) StopReason() string   { return d.at("stop-reason") }
 // fetch does, its command to run again and the seat it was for, written then and removed once a stop of that seat gets past its teardown.
 func (d Dir) StopPending() string { return d.at("stop-pending") }
 func (d Dir) Seats() string       { return d.at("seats") }
+
+// Spawning is spawning/<seat>, the marker a spawn flocks while the seat is not yet running: a seat
+// whose marker is held reads starting. The seat dir may not exist yet, so the marker is not in it.
+func (d Dir) Spawning(seat string) string { return d.at("spawning", seat) }
 
 // Role is roles/<role>.md, the role's prompt.
 func (d Dir) Role(role string) string { return d.at("roles", role+".md") }

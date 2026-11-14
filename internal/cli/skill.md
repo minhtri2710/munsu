@@ -112,12 +112,12 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
 {{ex "munsu start"}}
    ```
    Apart from that wait, `munsu start` returns once it has spawned each seat, without waiting
-   for a harness to be ready; while a start is still spawning, `munsu ls` reads each seat it
-   has not spawned yet as `starting`. When a seat fails to spawn, start still prints the task
-   as started, then the error, and exits 1, and the task stays live: fix the cause, then
-   respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
+   for a harness to be ready; while munsu is spawning a seat, in a start, a restart, a spawn or a
+   new round, `munsu ls` reads the seat as `starting`, until it writes its ident. When a seat fails to
+   spawn, start still prints the task as started, then the error, and exits 1, and the task
+   stays live: fix the cause, then respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
    `munsu start <id>`. With no capture to show, `munsu ls <id>/<seat>` says why in a note: a
-   `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
+   `starting` seat is still being spawned, and a dead, retired, ended or stopped seat has no saved
    capture because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
    A start killed before it wrote the task leaves a dir `munsu doctor` names as `stray_entry`. A

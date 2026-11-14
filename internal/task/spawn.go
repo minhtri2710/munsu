@@ -103,6 +103,11 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 		return "", err
 	}
 	seat := taskdir.Name{Role: role, Index: next + 1}.String()
+	release, err := t.markSpawning(seat)
+	if err != nil {
+		return "", err
+	}
+	defer release()
 	if err := os.MkdirAll(string(t.SeatDir(seat)), 0o700); err != nil {
 		return "", err
 	}
@@ -188,9 +193,48 @@ func (t *Task) layoutEdit() string {
 	return fmt.Sprintf("munsu layout edit %s --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", t.Layout.Name)
 }
 
+// markSpawning holds each seat's marker, so it reads starting until release, which a crash does too.
+// The caller holds the task flock and defers release. A seat this Task already holds is
+// skipped, and release drops only the markers this call took, so a mark under another is
+// a no-op.
+func (t *Task) markSpawning(seats ...string) (release func(), err error) {
+	var took []string
+	release = func() {
+		for _, s := range took {
+			store.Unflock(t.claims[s])
+			delete(t.claims, s)
+		}
+	}
+	if len(seats) > 0 {
+		if err := t.dir.Mkdir(filepath.Dir(t.dir.Spawning(seats[0]))); err != nil {
+			return nil, err
+		}
+	}
+	for _, s := range seats {
+		if t.claims[s] != nil {
+			continue
+		}
+		f, err := lockFile(t.dir.Spawning(s))
+		if err != nil {
+			release()
+			return nil, err
+		}
+		if t.claims == nil {
+			t.claims = map[string]*os.File{}
+		}
+		t.claims[s], took = f, append(took, s)
+	}
+	return release, nil
+}
+
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
 // never respawned.
 func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, resume bool) error {
+	release, err := t.markSpawning(name)
+	if err != nil {
+		return err
+	}
+	defer release()
 	roleName, r, err := t.role(name)
 	if err != nil {
 		return err

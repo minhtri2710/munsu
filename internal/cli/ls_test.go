@@ -160,9 +160,9 @@ func TestLsDone(t *testing.T) {
 	}
 }
 
-// holder holds t1's flock: "start" a start spawning t1, "other" another command, "killed" another
-// command beside the start.lock a killed start left; "probe" holds only another reader's probe of
-// start.lock.
+// holder holds t1's flock: "start" a spawn of the seat, "sibling" a spawn of another seat,
+// "other" another command, "killed" another command beside the marker a killed spawn left; "probe"
+// holds only another reader's probe of the seat's marker.
 func TestLsDeadStep(t *testing.T) {
 	passed := round(1, sha, taskdir.RoundPass)
 	for _, tc := range []struct {
@@ -179,9 +179,11 @@ func TestLsDeadStep(t *testing.T) {
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
 		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false, "", "t1/soldier-1 is starting: "},
+		{"a reader of the open round whose old process is dead, while a round opens", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "start", "starting", "", "", false, "", "t1/reviewer-1.r1 is starting: "},
+		{"a writer whose spawn failed, while another seat spawns", "soldier-1", "soldier", passed, false, false, "sibling", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
-		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
+		{"a writer whose spawn failed, while another reader probes its marker", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
@@ -201,9 +203,12 @@ func TestLsDeadStep(t *testing.T) {
 			}
 			switch tc.holder {
 			case "start":
-				holdStart(t, r.h, "t1")
+				holdStart(t, r.h, "t1", tc.seat)
+			case "sibling":
+				holdStart(t, r.h, "t1", "soldier-2")
 			case "probe":
-				f, err := os.OpenFile(taskdir.Dir(r.h.Tasks("t1")).StartLock(), os.O_CREATE|os.O_RDWR, 0o600)
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), []byte{})
+				f, err := os.OpenFile(taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), os.O_RDWR, 0o600)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -212,7 +217,7 @@ func TestLsDeadStep(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "killed":
-				write(t, taskdir.Dir(r.h.Tasks("t1")).StartLock(), []byte{})
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), []byte{})
 				fallthrough
 			case "other":
 				lk, err := store.LockTasks(r.h, []string{"t1"})
@@ -241,14 +246,17 @@ func TestLsDeadStep(t *testing.T) {
 	}
 }
 
-func holdStart(t *testing.T, h store.Home, id string) {
+func holdStart(t *testing.T, h store.Home, id, seat string) {
 	t.Helper()
 	lk, err := store.LockTasks(h, []string{id})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(lk.Unlock)
-	f, err := os.OpenFile(taskdir.Dir(h.Tasks(id)).StartLock(), os.O_CREATE|os.O_RDWR, 0o600)
+	if err := os.MkdirAll(filepath.Dir(taskdir.Dir(h.Tasks(id)).Spawning(seat)), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(taskdir.Dir(h.Tasks(id)).Spawning(seat), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

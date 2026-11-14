@@ -105,6 +105,11 @@ func TestReviewSupersedes(t *testing.T) {
 				slices.ContainsFunc(f.host.spawned, func(s string) bool { return strings.HasSuffix(s, ".r2") })) {
 				t.Fatalf("%v, killed %v, spawned %v", err, f.host.killed, f.host.spawned)
 			}
+			for _, r := range tk.Readers(2) {
+				if Claimed(f.e.Home, "t1", r) {
+					t.Fatalf("%s is still claimed after the review returned", r)
+				}
+			}
 			if _, err := os.Stat(kept); tc.killFails != "" && (kept == "" || err != nil) {
 				t.Fatalf("tree %q of the reader whose kill failed is gone: %v", kept, err)
 			}

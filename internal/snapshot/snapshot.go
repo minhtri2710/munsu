@@ -263,7 +263,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		switch {
 		case state == SeatAlive || state == SeatUnknown || len(s.Capture) > 0:
 		case state == SeatStarting:
-			s.CaptureNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no capture", tag)
+			s.CaptureNote = fmt.Sprintf("%s is starting: munsu is spawning it, so it has no capture", tag)
 		case v.Seats[0].Exit != "":
 			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, v.Seats[0].Exit)
 		case kept:
@@ -422,14 +422,15 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case st.Retired:
 			sv.State = SeatRetired
 		case ss.IdentErr != nil:
-			if task.Spawning(e.Home, t.ID) {
-				sv.State = SeatStarting
-			}
 		case herr != nil:
 			sv.State = SeatUnknown
 		default:
 			read[sv.Name] = host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)
 			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[read[sv.Name]]
+		}
+		if sv.State == SeatDead && task.Claimed(e.Home, t.ID, sv.Name) {
+			sv.State = SeatStarting
+			delete(read, sv.Name)
 		}
 		sv.Busy = sv.State == SeatAlive && harness.ParseBusy(ss.Busy, st.Gen) == harness.Working
 		if ss.LastErr == nil && sv.State == SeatAlive && t.CanGoSilent(sv.Name, &st, ss.Busy) {
