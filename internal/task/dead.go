@@ -67,13 +67,12 @@ func Shown(lines []string) bool {
 }
 
 // DeadSeat is why seat of t, at at on host h and read as ss, cannot be attached once its
-// process is gone: it is starting when munsu start has not spawned it yet, else dead, with why
-// and its step. With no ident to prove one, each pane under the seat's label is named, never
+// process is gone: it is starting while a spawn holds the seat, else dead, with why and its step. With no ident to prove one, each pane under the seat's label is named, never
 // acted on. ready is the caller's check that a watcher runs, which a revive needs.
 func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdir.SeatState, ready func() error) error {
 	tag, noIdent := t.ID+"/"+seat, ss.IdentErr != nil
-	if noIdent && Spawning(e.Home, t.ID) {
-		return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
+	if Claimed(e.Home, t.ID, seat) {
+		return fmt.Errorf("seat %s is starting: munsu is spawning it; attach once munsu ls %[1]s reads it alive", tag)
 	}
 	if list := h.Can().Husks; list != nil && noIdent {
 		husks, _ := list(at, ss.Ident)

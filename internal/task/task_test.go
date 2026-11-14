@@ -61,6 +61,8 @@ type fakeHost struct {
 	// spawning runs as each seat's spawn begins, while start still holds the task flock.
 	spawning func(tag string)
 	adopting func()
+	// killing runs as a Kill begins.
+	killing func(tag string)
 	// husk is the tag of a pane left open whose process is not the seat's.
 	husk string
 	// attachPID makes AttachCmd find only the pane whose process has that pid, as herdr does.
@@ -173,6 +175,9 @@ func (f *fakeHost) Husks(a pane.Addr, _ proc.Ident) ([]string, error) {
 func (f *fakeHost) Can() pane.Caps { return pane.Caps{ReadJoined: f.ReadJoined, Husks: f.Husks} }
 func (f *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
 	tag := a.String()
+	if f.killing != nil {
+		f.killing(tag)
+	}
 	if f.killErr != nil && (f.killAt == "" || f.killAt == tag) {
 		return f.killErr
 	}
@@ -620,6 +625,11 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
 			f.e.Plugins.Enable("gate", "", nil)
 		}, "t1", "plugin gate start: exit status 3: boom; check the plugin with munsu plugin doctor gate, or disable it with munsu plugin disable gate"},
+		{"start hook breaks the contract", onHook | onExact, func(f *fixture) {
+			dir := f.fakePlugin("gate", "hooks: [start, doctor]", nil)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho '{}'\n"), 0o700)
+			f.e.Plugins.Enable("gate", "", nil)
+		}, "t1", "plugin gate is quarantined: output needs exactly one of ok, refuse or retry; fix it, then run munsu plugin enable gate"},
 		{"start hook ok", 0, func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) }, "t1", ""},
 		{"provider plugin without a worktree hook", 0, func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", nil)
@@ -909,28 +919,48 @@ func TestStartWaitsForCreate(t *testing.T) {
 	}
 }
 
-// TestSpawningOnlyWhileStartSpawns: a create and a resume read Spawning through each seat spawn
-// and drop it on return; a resume reads it from its lead's adoption, before it saves the task,
-// and a create adopts before its task exists. A restart's spawn, under the same task flock, never
-// reads it.
-func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
+// TestSeatsReadStartingWhileSpawned: each path that spawns claims its seats, a round's readers
+// all at once, from before the seat's state exists until it returns, and a spawn claims no seat it
+// does not name. A resume claims from its lead's adoption, and a create adopts before its task
+// exists; a resume and a restart claim through their kill.
+func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
+	os.WriteFile(f.e.Home.Layouts("tri.yaml"), []byte("name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 2, access: read, prompt: reviewer.md}\n"), 0o600)
 	var got []string
-	f.host.spawning = func(tag string) { got = append(got, fmt.Sprint(tag, " ", Spawning(f.e.Home, "t1"))) }
-	f.host.adopting = func() { got = append(got, fmt.Sprint("adopt ", Spawning(f.e.Home, "t1"))) }
-	f.mustStart("t1")
-	after := []bool{Spawning(f.e.Home, "t1")}
+	claimed := func(what string) {
+		var held []string
+		for _, s := range []string{"soldier-1", "reviewer-1.r1", "reviewer-2.r1"} {
+			if Claimed(f.e.Home, "t1", s) {
+				held = append(held, s)
+			}
+		}
+		got = append(got, what+": "+strings.Join(held, " "))
+	}
+	f.host.spawning = func(tag string) { claimed("spawn " + tag) }
+	f.host.adopting = func() { claimed("adopt") }
+	f.host.killing = func(tag string) { claimed("kill " + tag) }
+	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.host.state["t1/soldier-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
-	after = append(after, Spawning(f.e.Home, "t1"))
+	f.work(tk)
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+		t.Fatal(err)
+	}
 	if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"adopt false", "t1/soldier-1 true", "adopt true", "t1/soldier-1 true", "t1/soldier-1 false"}; !slices.Equal(got, want) || slices.Contains(after, true) {
-		t.Fatalf("spawns %q, after create and resume %v; want %q, none after", got, after, want)
+	claimed("after")
+	const readers = "reviewer-1.r1 reviewer-2.r1"
+	if want := []string{"adopt: ", "spawn t1/soldier-1: soldier-1", "adopt: soldier-1", "kill t1/soldier-1: soldier-1", "spawn t1/soldier-1: soldier-1",
+		"spawn t1/reviewer-1.r1: " + readers, "spawn t1/reviewer-2.r1: " + readers,
+		"kill t1/soldier-1: soldier-1", "spawn t1/soldier-1: soldier-1", "after: "}; !slices.Equal(got, want) {
+		t.Fatalf("claimed %q, want %q", got, want)
 	}
 }
 
@@ -2140,12 +2170,12 @@ func TestStartDirRace(t *testing.T) {
 	}
 }
 
-func TestStartLockFails(t *testing.T) {
+func TestSeatClaimFails(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	at(f.e.Sys, beforeStartLock, func() { os.Mkdir(f.e.Home.Tasks("t1", "start.lock"), 0o700) })
+	at(f.e.Sys, beforeSeatClaim, func() { os.WriteFile(f.e.Home.Tasks("t1", "spawning"), nil, 0o600) })
 	_, err := f.start("t1")
-	want(t, err, "start.lock")
+	want(t, err, "spawning")
 	if _, err := os.Lstat(f.e.Home.Tasks("t1")); !os.IsNotExist(err) {
 		t.Fatalf("tasks/t1: %v, want none", err)
 	}

@@ -90,7 +90,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 	case err != nil && r.Plugin == "":
 		return fmt.Errorf("%s; see the plugins' commands with munsu plugin list", esc.Strip(err.Error()))
 	case err != nil && a.e.Plugins.Quarantine(r.Plugin) != "":
-		return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, r.Plugin)
+		return fmt.Errorf("%w; %s", err, plugin.EnableStep(r.Plugin))
 	case err != nil:
 		return fmt.Errorf("%w; run %s again", err, again)
 	}

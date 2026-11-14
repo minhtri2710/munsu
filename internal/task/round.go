@@ -237,6 +237,11 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 	if err := t.dir.AppendRounds(lines...); err != nil {
 		return 0, taskdir.Round{}, err
 	}
+	release, err := t.markSpawning(t.Readers(n)...)
+	if err != nil {
+		return n, superseded, err
+	}
+	defer release()
 	if err := t.record(t.Readers(n)...); err != nil {
 		return n, superseded, err
 	}

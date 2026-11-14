@@ -233,7 +233,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	ps := plugin.List(h, c)
 	for _, s := range ps {
 		if s.State == plugin.Quarantined {
-			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))
+			bad("plugin "+s.Name, fmt.Errorf("%s; %s", s.Cause, plugin.EnableStep(s.Name)))
 		}
 	}
 	dirs, _ := os.ReadDir(h.Plugins())

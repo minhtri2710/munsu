@@ -27,6 +27,6 @@
 │                                                                      ││                                              │
 ╰──────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
 j/k       move              ⏎   attach       r review          / filter
-pgup/pgdn scroll capture    s   send         R restart         e events pane
+pgup/pgdn scroll capture    s   send         R restart         e events pane (the service's watch.log)
 q         quit              1-9 send next    x stop spawned    n notices pane
 ?         less

@@ -356,13 +356,13 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	e.Sys.hook(beforeStartLock)
-	sl, err := lockFile(t.dir.StartLock())
+	e.Sys.hook(beforeSeatClaim)
+	release, err := t.markSpawning(t.Layout.Seats()...)
 	if err != nil {
 		os.RemoveAll(string(t.dir))
 		return nil, err
 	}
-	defer store.Unflock(sl)
+	defer release()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
@@ -455,7 +455,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		return nil, err
 	}
-	sl, err := lockFile(t.dir.StartLock())
+	release, err := t.markSpawning(t.seats()...)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 			err = t.save()
 		}
 		if err != nil {
-			store.Unflock(sl)
+			release()
 			return nil, err
 		}
 	}
@@ -473,7 +473,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true)))
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
-	store.Unflock(sl)
+	release()
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {

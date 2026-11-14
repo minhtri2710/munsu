@@ -48,7 +48,7 @@ func (k keyMap) ShortHelp() []key.Binding {
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	events, notices, less := k.Events, k.Notices, k.Help
-	events.SetHelp("e", "events pane")
+	events.SetHelp("e", "events pane (the service's watch.log)")
 	notices.SetHelp("n", "notices pane")
 	less.SetHelp("?", "less")
 	return [][]key.Binding{{k.Down, k.PageUp, k.Quit, less}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}

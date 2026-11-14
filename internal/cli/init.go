@@ -341,7 +341,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		if s.State == plugin.Quarantined && (only == "" || s.Name == only) {
 			// The doctor hook of a quarantined plugin only repeats its quarantine.
 			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
-			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: string(plugin.Quarantined)})
+			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: plugin.EnableStep(s.Name), group: "Plugins", label: s.Name, meta: string(plugin.Quarantined)})
 		}
 	}
 	failed, quarantined := 0, []string{}

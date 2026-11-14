@@ -518,6 +518,9 @@ type Result struct {
 	Failed error
 }
 
+// EnableStep is the step out of a quarantine: doctor only repeats it, and only enable lifts it.
+func EnableStep(name string) string { return "fix it, then run munsu plugin enable " + name }
+
 // Crash is r.Failed as a refusal: the plugin did not answer, which is not the plugin refusing. op names
 // the worktree op that failed, "" for a hook of a call that can still drop the plugin. A live task keeps
 // its plugins, so a failed op's step is to fix the plugin, never to disable it.
@@ -527,6 +530,9 @@ func (p *Host) Crash(r Result, op string) *refusal.Refusal {
 		fix = "fix the plugin, which declares no doctor hook"
 	}
 	step := fix + ", or disable it with munsu plugin disable " + r.Plugin
+	if op == "" && p.Quarantine(r.Plugin) != "" {
+		step = EnableStep(r.Plugin)
+	}
 	if op != "" {
 		step = "its worktree " + op + " failed; " + fix + ", then run the command again"
 	}
