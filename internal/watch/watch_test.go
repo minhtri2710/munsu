@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
@@ -5707,20 +5708,32 @@ func TestRunBeatsFirst(t *testing.T) {
 	}
 	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
 	t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}) })
+	// Both ends are open before run starts, so the watcher's open of config.yaml never waits for a
+	// writer: darwin drops the wake-up of a reader blocked in open(2) when the writer opens, writes
+	// and closes before the reader runs again. r only counts the bytes the watcher has not read.
+	r, err := os.OpenFile(f.e.Home.Config(), os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := os.OpenFile(f.e.Home.Config(), os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { r.Close(); w.Close() })
+	if _, err := w.Write(cfg); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
 	b, err := beat.ReadBeat(f.e.Home)
 	for end := time.Now().Add(time.Minute); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	// Opening the fifo for writing lets the watcher's read of config.yaml go on. A watcher that
-	// returned without reading it leaves the writer blocked, so the cleanup opens a reader.
-	t.Cleanup(func() {
-		if r, err := os.OpenFile(f.e.Home.Config(), os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
-			r.Close()
-		}
-	})
-	go os.WriteFile(f.e.Home.Config(), cfg, 0o600)
+	// The watcher's read of config.yaml ends when w closes, so w stays open until it has read cfg.
+	for end := time.Now().Add(time.Minute); unread(t, r) > 0 && len(done) == 0 && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+	}
+	w.Close()
 	select {
 	case rerr := <-done:
 		after, aerr := beat.ReadBeat(f.e.Home)
@@ -5730,6 +5743,24 @@ func TestRunBeatsFirst(t *testing.T) {
 	case <-time.After(time.Minute):
 		t.Fatal("the watcher did not return after config.yaml was written")
 	}
+}
+
+// unread is the number of bytes queued in the fifo that f reads. Package syscall has no FIONREAD.
+func unread(t *testing.T, f *os.File) int {
+	t.Helper()
+	req := map[string]uintptr{"darwin": 0x4004667f, "linux": 0x541b}[runtime.GOOS]
+	var n int32
+	var errno syscall.Errno
+	rc, err := f.SyscallConn()
+	if err == nil {
+		err = rc.Control(func(fd uintptr) {
+			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(unsafe.Pointer(&n)))
+		})
+	}
+	if err != nil || errno != 0 {
+		t.Fatal(err, errno)
+	}
+	return int(n)
 }
 
 // It is not parallel: Run logs through the default logger.
