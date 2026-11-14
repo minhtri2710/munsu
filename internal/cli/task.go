@@ -417,12 +417,12 @@ munsu send lead "which config file wins?"`,
 					res["on_hold"] = true
 				}
 				a.queued("the message waits")
-				// The cap counts in the watcher, so a seat's send knows only what was held before this
-				// message; ls counts this one too once the watcher has seen it.
+				// The cap counts in the watcher, so a seat's send knows only what is held when it reads,
+				// which a watcher pass may or may not have made include this message.
 				if a.e.Seat != "" {
 					if n := taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Read().Held; n > 0 {
 						res["held"] = n
-						held = fmt.Sprintf("the mail cap (%d messages a minute) already holds %d of your earlier messages until the lead releases them, and holds this one too if it is over the cap; munsu ls counts it once the watcher has seen it", watch.MailCap, n)
+						held = fmt.Sprintf("the mail cap (%d messages a minute) holds %d of your messages until the lead releases them; that count may not include this one, which the cap holds too if it is over the cap; munsu ls counts it once the watcher has seen it", watch.MailCap, n)
 					}
 				}
 			}
