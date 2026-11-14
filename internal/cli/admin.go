@@ -366,10 +366,10 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Harnesses() }
 	var raw bool
-	passes := func(ad *harness.Adapter) ([]shownPass, error) {
+	passes := func(ad *harness.Adapter) ([]shownPass, []harness.FailedRow, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		stale, rows := task.PassStale(a.e, ad), []shownPass{}
 		for _, r := range v.Rows {
@@ -377,7 +377,7 @@ func (a *app) harnessCmd() *cobra.Command {
 				rows = append(rows, shownPass{VerifiedRow: r, Stale: stale(r.Args)})
 			}
 		}
-		return rows, nil
+		return rows, slices.DeleteFunc(slices.Clone(v.Failed), func(f harness.FailedRow) bool { return f.Harness != ad.Name }), nil
 	}
 	c := group("harness", "Adapters and live passes", `munsu harness list
 munsu harness verify claude --project app`,
@@ -418,12 +418,16 @@ munsu harness verify claude --project app`,
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
-			rows, err := passes(ad)
+			rows, failed, err := passes(ad)
 			if err != nil {
 				return err
 			}
-			return a.show(map[string]any{"adapter": ad, "verified": rows}, raw, func(w io.Writer) {
-				fmt.Fprintln(w, a.harnessView(ad, source(harness.Adapters, as[0], dir()), rows))
+			out := map[string]any{"adapter": ad, "verified": rows}
+			if len(failed) > 0 {
+				out["failed"] = failed
+			}
+			return a.show(out, raw, func(w io.Writer) {
+				fmt.Fprintln(w, a.harnessView(ad, source(harness.Adapters, as[0], dir()), rows, failed))
 			})
 		}}, &raw),
 		a.verifyCmd())
@@ -441,14 +445,14 @@ type shownPass struct {
 type harnessRow struct {
 	name, source, version, min string
 	failed                     bool
-	current                    map[string]bool
+	current, failedAt          map[string]bool
 	none, stale                []string
 	older                      int
 	notes, steps               []string
 }
 
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
-	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}}
+	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}, failedAt: map[string]bool{}}
 	ad, err := harness.Load(n, dir)
 	if err != nil {
 		h.version, h.failed = "invalid", true
@@ -506,6 +510,17 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 			h.steps = append(h.steps, step)
 		}
 	}
+	for _, f := range v.Failed {
+		if f.Harness != n {
+			continue
+		}
+		h.failedAt[f.Provider] = true
+		// A failure with no live pass is already in the note of the project that needs it.
+		line, need := esc.Strip(f.Line()), " needs "+esc.Strip(f.Provider)+": "
+		if !slices.ContainsFunc(h.notes, func(s string) bool { return strings.Contains(s, need) && strings.Contains(s, line) }) {
+			h.notes = append(h.notes, esc.Strip(fmt.Sprintf("%s %s %s: %s", h.name, f.Version, f.Provider, line)))
+		}
+	}
 	return h
 }
 
@@ -516,6 +531,9 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	installed, missing := 0, 0
 	for _, h := range hs {
 		for p := range h.current {
+			extra = append(extra, p)
+		}
+		for p := range h.failedAt {
 			extra = append(extra, p)
 		}
 		extra = append(append(extra, h.none...), h.stale...)
@@ -551,6 +569,8 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 		}
 		for _, p := range providers {
 			switch {
+			case h.failedAt[p] && !h.current[p]:
+				row = append(row, ui.Mark(ui.Failed, "failed"))
 			case slices.Contains(h.none, p):
 				row = append(row, ui.Mark(ui.Failed, "no pass"))
 			case h.current[p]:
@@ -587,7 +607,7 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), strings.Join(legend, "\n"), r.Footer(notes, steps)}, "\n")
 }
 
-func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
+func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass, failed []harness.FailedRow) string {
 	r, short, name := a.r(), false, esc.Strip(ad.Name)
 	argv := func(s []string) string { return esc.Strip(strings.Join(s, " ")) }
 	// Each pattern copies back into the YAML as is: one with a backslash single-quoted, as regexes
@@ -642,6 +662,9 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	var notes, steps []string
 	if short {
 		steps = append(steps, "munsu harness show "+name+" --yaml")
+	}
+	for _, f := range failed {
+		notes = append(notes, esc.Strip(fmt.Sprintf("%s %s: %s", f.Version, f.Provider, f.Line())))
 	}
 	if len(passes) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "none"))

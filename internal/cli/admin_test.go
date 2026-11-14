@@ -205,6 +205,70 @@ func TestHarnessShowStale(t *testing.T) {
 	}
 }
 
+// TestHarnessFailedVerify: the last failed verify shows in harness show and list, with a pass of
+// its key or without one.
+func TestHarnessFailedVerify(t *testing.T) {
+	key := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey("", "", nil)
+	pass := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + key + "}\n"
+	// Two providers fail with the same line in the same second.
+	failed := "failed:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + key + ", at: \"2026-11-14T06:40:01Z\", cause: \"idle: no prompt\"}\n" +
+		"- {harness: fake, version: \"1.0\", provider: clone, args: " + key + ", at: \"2026-11-14T06:40:01Z\", cause: \"idle: no prompt\"}\n"
+	const line = "the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt"
+	for _, c := range []struct {
+		name, file string
+		live       bool
+	}{
+		{"no pass", failed, false},
+		{"a pass and a newer failure", pass + failed, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var outs []string // show as JSON, then show and list as text
+			for _, tty := range []bool{false, true} {
+				r := newRig(t, tty)
+				r.a.width = 400
+				write(t, r.h.Config(), config.Config{})
+				write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\n"))
+				write(t, r.h.Verified(), []byte(c.file))
+				runs := [][]string{{"harness", "show", "fake"}}
+				if tty {
+					runs = append(runs, []string{"harness", "list"})
+				}
+				for _, args := range runs {
+					if code := r.run(args...); code != 0 {
+						t.Fatalf("%v: exit %d: %s", args, code, r.err.String())
+					}
+					outs = append(outs, r.out.String())
+				}
+			}
+			var got struct{ Verified, Failed []map[string]any }
+			if err := json.Unmarshal([]byte(outs[0]), &got); err != nil || len(got.Failed) != 2 || got.Failed[0]["cause"] != "idle: no prompt" || (len(got.Verified) == 1) != c.live {
+				t.Errorf("show JSON %s: %v", outs[0], err)
+			}
+			var row string
+			for _, l := range strings.Split(outs[2], "\n") {
+				if f := strings.Fields(strings.Trim(l, "│ ")); len(f) > 0 && f[0] == "fake" && row == "" {
+					row = l
+				}
+			}
+			// The clone cell fails either way; the git-worktree cell fails only with no pass.
+			failedCells := 2
+			if c.live {
+				failedCells = 1
+			}
+			if strings.Count(row, "failed") != failedCells || strings.Contains(row, "pass") != c.live {
+				t.Errorf("list row %q, want a pass %v:\n%s", row, c.live, outs[2])
+			}
+			for _, view := range outs[1:] {
+				for _, p := range []string{"clone", "git-worktree"} {
+					if !strings.Contains(view, "1.0 "+p+": "+line) {
+						t.Errorf("no note for the failure of %s:\n%s", p, view)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestShowJSONOmitsUnset(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Config(), config.Config{})

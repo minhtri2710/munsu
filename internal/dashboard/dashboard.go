@@ -52,6 +52,7 @@ type model struct {
 	find            textinput.Model // the / filter over tasks and seats
 	form            *huh.Form       // the confirm of a stop, a restart or a review
 	yes             bool
+	what            string // the confirm's action, as "stop fix.login"
 	then            tea.Cmd
 	spin            spinner.Model
 	spinning        bool
@@ -262,11 +263,11 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *model) ask(title string, then tea.Cmd) tea.Cmd {
+func (m *model) ask(what string, then tea.Cmd) tea.Cmd {
 	km := huh.NewDefaultKeyMap()
 	km.Quit = key.NewBinding(key.WithKeys("esc", "ctrl+c"))
-	m.yes, m.then = false, then
-	m.form = huh.NewForm(huh.NewGroup(huh.NewConfirm().Title(title).Inline(true).Value(&m.yes))).WithKeyMap(km).WithShowHelp(false)
+	m.yes, m.what, m.then = false, what, then
+	m.form = huh.NewForm(huh.NewGroup(huh.NewConfirm().Title(what + "?").Inline(true).Value(&m.yes))).WithKeyMap(km).WithShowHelp(false)
 	return m.form.Init()
 }
 
@@ -276,11 +277,13 @@ func (m *model) confirm(msg tea.Msg) tea.Cmd {
 	switch m.form.State {
 	case huh.StateCompleted:
 		if m.form = nil; m.yes {
+			m.note = m.what + "..."
 			return m.then
 		}
+		m.note = m.what + " cancelled"
 		return nil
 	case huh.StateAborted:
-		m.form = nil
+		m.form, m.note = nil, m.what+" cancelled"
 		return nil
 	}
 	return c
@@ -348,7 +351,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if seat == "" {
 		switch {
 		case key.Matches(k, keys.Stop):
-			return m.ask("stop "+id+"?", m.do(id+" stopped", "", "stop", id))
+			return m.ask("stop "+id, m.do(id+" stopped", "", "stop", id))
 		case key.Matches(k, keys.Attach, keys.Send, keys.Next, keys.Review, keys.Restart):
 			m.note = id + " is done; x stops it"
 		}
@@ -379,15 +382,15 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.ta.SetValue(st.Next[i])
 		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
-		return m.ask("review "+id+"?", m.do(id+" review opened", "", "review", id))
+		return m.ask("review "+id, m.do(id+" review opened", "", "review", id))
 	case key.Matches(k, keys.Restart):
-		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "", "restart", m.sel))
+		return m.ask("restart "+m.sel, m.do(m.sel+" restarted", "", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
 		if !m.seat(m.sel).Dynamic {
 			m.note = "x stops only a seat added with munsu spawn, and " + m.sel + " was not; stop the whole task with munsu stop " + id
 			return nil
 		}
-		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "", "stop", id, "--seat", seat))
+		return m.ask("stop "+m.sel, m.do(m.sel+" stopped", "", "stop", id, "--seat", seat))
 	}
 	return nil
 }

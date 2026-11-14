@@ -670,6 +670,13 @@ func TestStartRefusals(t *testing.T) {
 			}
 		}, "t1", ""},
 		{"no live pass", 0, func(f *fixture) { os.WriteFile(f.e.Home.Verified(), nil, 0o600) }, "t1", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey + "; run munsu harness verify fake --layout duo --project p"},
+		{"no live pass after a failed verify", 0, func(f *fixture) {
+			os.WriteFile(f.e.Home.Verified(), []byte("failed:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fakeKey+", at: \"2026-11-14T06:40:01Z\", cause: \"idle: no prompt\"}\n"), 0o600)
+		}, "t1", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey + "; the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt; run munsu harness verify fake --layout duo --project p"},
+		{"a live pass and a newer failed verify", 0, func(f *fixture) {
+			v, _ := os.ReadFile(f.e.Home.Verified())
+			os.WriteFile(f.e.Home.Verified(), append(v, "failed:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fakeKey+", at: \"2026-11-14T06:40:01Z\", cause: \"idle: no prompt\"}\n"...), 0o600)
+		}, "t1", ""},
 		{"role args with no live pass", 0, func(f *fixture) {
 			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
 		}, "t1", "role reviewer: fake has no live pass for git-worktree with spawn fingerprint " + argsKey(fakeHarness, "", "", "--x") + "; run munsu harness verify fake --layout duo --project p"},

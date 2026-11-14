@@ -49,6 +49,7 @@ func fixture() snapshot.Snapshot {
 type rig struct {
 	m         *model
 	runs      [][]string // each run's args, then its stdin when it has one
+	during    []string   // the note shown as each run started
 	snap      snapshot.Snapshot
 	screenErr bool
 	notes     map[string]string // a seat's capture note, by "<task>/<seat>"
@@ -80,7 +81,7 @@ func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 			if in != "" {
 				args = append(args, "<"+in)
 			}
-			r.runs = append(r.runs, args)
+			r.runs, r.during = append(r.runs, args), append(r.during, r.m.note)
 			if args[0] == "restart" || slices.Equal(args, []string{"attach", "fix.login/reviewer-1.r1"}) {
 				return errors.New(args[0] + " refused")
 			}
@@ -236,22 +237,22 @@ func TestStaleScreen(t *testing.T) {
 func TestConfirm(t *testing.T) {
 	stop, restart, review := [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, [][]string{{"restart", "fix.login/soldier-1"}}, [][]string{{"review", "fix.login"}}
 	for _, tc := range []struct {
-		keys []string
-		runs [][]string
-		note string
+		keys         []string
+		runs         [][]string
+		note, during string // the note after the keys, and while the run started
 	}{
 		{keys: []string{"j", "j", "x", "y"}, note: "x stops only a seat added with munsu spawn, and fix.child/soldier-1 was not; stop the whole task with munsu stop fix.child"},
-		{keys: []string{"x", "y"}, runs: stop, note: "fix.login/soldier-1 stopped"},
+		{keys: []string{"x", "y"}, runs: stop, note: "fix.login/soldier-1 stopped", during: "stop fix.login/soldier-1..."},
 		{keys: []string{"y"}},
-		{keys: []string{"x", "n"}},
-		{keys: []string{"x", "esc", "y"}},
-		{keys: []string{"x", "enter"}},
-		{keys: []string{"x", "left", "enter"}, runs: stop},
+		{keys: []string{"x", "n"}, note: "stop fix.login/soldier-1 cancelled"},
+		{keys: []string{"x", "esc", "y"}, note: "stop fix.login/soldier-1 cancelled"},
+		{keys: []string{"x", "enter"}, note: "stop fix.login/soldier-1 cancelled"},
+		{keys: []string{"x", "left", "enter"}, runs: stop, during: "stop fix.login/soldier-1..."},
 		{keys: []string{"x", "q", "j"}},
-		{keys: []string{"R", "n"}},
-		{keys: []string{"R", "y"}, runs: restart, note: "restart refused"},
-		{keys: []string{"r", "esc", "y"}},
-		{keys: []string{"r", "y"}, runs: review, note: "fix.login review opened"},
+		{keys: []string{"R", "n"}, note: "restart fix.login/soldier-1 cancelled"},
+		{keys: []string{"R", "y"}, runs: restart, note: "restart refused", during: "restart fix.login/soldier-1..."},
+		{keys: []string{"r", "esc", "y"}, note: "review fix.login cancelled"},
+		{keys: []string{"r", "y"}, runs: review, note: "fix.login review opened", during: "review fix.login..."},
 	} {
 		r := newRig(t, fixture())
 		var notes []string
@@ -264,6 +265,9 @@ func TestConfirm(t *testing.T) {
 		}
 		if tc.note != "" && !slices.Contains(notes, tc.note) {
 			t.Errorf("%q noted %q", tc.keys, notes)
+		}
+		if tc.during != "" && !slices.Equal(r.during, []string{tc.during}) {
+			t.Errorf("%q showed %q while the run started, want %q", tc.keys, r.during, tc.during)
 		}
 	}
 }
@@ -289,7 +293,7 @@ func TestDone(t *testing.T) {
 	}{
 		{"x then yes on a council", "scout.q", []string{"x", "y"}, [][]string{{"stop", "scout.q"}}, "scout.q stopped"},
 		{"x then yes on a solo", "fix.done", []string{"x", "y"}, [][]string{{"stop", "fix.done"}}, "fix.done stopped"},
-		{"x then no", "fix.done", []string{"x", "n"}, nil, ""},
+		{"x then no", "fix.done", []string{"x", "n"}, nil, "stop fix.done cancelled"},
 		{"enter", "fix.done", []string{"enter"}, nil, doneNote},
 		{"send", "fix.done", []string{"s"}, nil, doneNote},
 		{"next", "fix.done", []string{"1"}, nil, doneNote},

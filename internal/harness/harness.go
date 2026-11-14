@@ -452,13 +452,17 @@ func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn
 		return nil, &Problem{Note: fmt.Sprintf("%s %s is below min_version %s", a.Name, version, a.MinVersion), Step: "upgrade " + a.Name}
 	}
 	ok, other := v.Pass(a.Name, version, k)
-	switch {
-	case ok:
+	if ok {
 		return nil, nil
-	case other:
-		return &Problem{Note: fmt.Sprintf("%s %s has no live pass; it passed at another version", a.Name, version), Step: verify, Run: true}, nil
 	}
-	return nil, &Problem{Note: fmt.Sprintf("%s has no live pass for %s", a.Name, k.Describe()), Step: verify, Run: true}
+	last := ""
+	if f, failed := v.Failure(a.Name, version, k); failed {
+		last = "; " + f.Line()
+	}
+	if other {
+		return &Problem{Note: fmt.Sprintf("%s %s has no live pass; it passed at another version%s", a.Name, version, last), Step: verify, Run: true}, nil
+	}
+	return nil, &Problem{Note: fmt.Sprintf("%s has no live pass for %s%s", a.Name, k.Describe(), last), Step: verify, Run: true}
 }
 
 // Models runs models_cmd, bounded at 5s, and returns the models it lists: the selectors of a
