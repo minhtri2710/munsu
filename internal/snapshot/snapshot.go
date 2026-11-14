@@ -63,9 +63,11 @@ type Task struct {
 	Layout  string `json:"layout"`
 	Lead    string `json:"lead"`
 	Parent  string `json:"parent,omitempty"`
-	State   string `json:"state"` // live, or stopped for a tasks/.done record
-	Done    bool   `json:"done"`
-	Unacked int    `json:"unacked"`
+	// Children is the ids of the live tasks whose parent is a seat of this one.
+	Children []string `json:"children,omitempty"`
+	State    string   `json:"state"` // live, or stopped for a tasks/.done record
+	Done     bool     `json:"done"`
+	Unacked  int      `json:"unacked"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
 	// for: munsu inbox <id>, or a stopped task's record lead inbox.
 	UnackedNext string `json:"unacked_next,omitempty"`
@@ -279,10 +281,10 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	} else {
 		statuses = e.Plugins.List()
 	}
-	parents := map[string]bool{}
+	children := map[string][]string{}
 	for _, t := range ts {
 		if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
-			parents[pid] = true
+			children[pid] = append(children[pid], t.ID)
 		}
 	}
 	for _, t := range ts {
@@ -290,7 +292,8 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 			continue
 		}
 		v, host := taskView(e, in, t, statuses)
-		v.Done = v.Done && !parents[t.ID]
+		v.Children = children[t.ID]
+		v.Done = v.Done && len(v.Children) == 0
 		if id != "" && seat == "" {
 			old, _ := task.Records(e, id)
 			v.Older = olderList(old)

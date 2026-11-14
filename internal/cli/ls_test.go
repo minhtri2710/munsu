@@ -123,6 +123,9 @@ func TestLsDone(t *testing.T) {
 				if got.Done != tc.done || got.State != state {
 					t.Errorf("done %v state %q, want done %v state %q", got.Done, got.State, tc.done, state)
 				}
+				if want := map[bool][]string{true: {"t2"}}[tc.child && state == "live"]; !slices.Equal(got.Children, want) {
+					t.Errorf("%s: children %q, want %q", state, got.Children, want)
+				}
 				for p := range tc.raw {
 					name, file, _ := strings.Cut(p, "/")
 					i := slices.IndexFunc(got.Seats, func(sv snapshot.Seat) bool { return sv.Name == name })
