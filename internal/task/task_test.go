@@ -940,10 +940,35 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	f.host.spawning = func(tag string) { claimed("spawn " + tag) }
 	f.host.adopting = func() { claimed("adopt") }
 	f.host.killing = func(tag string) { claimed("kill " + tag) }
-	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
+	// A direct writer makes the create take spawn.lock inside written; held here, the create waits
+	// there, after the seat records exist, and the seat must already read claimed.
+	f.e.Config.Defaults.Worktree = ""
+	sl, err := lockFile(f.e.Home.SpawnLock())
 	if err != nil {
 		t.Fatal(err)
 	}
+	type started struct {
+		tk  *Task
+		err error
+	}
+	created := make(chan started, 1)
+	go func() {
+		tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
+		created <- started{tk, err}
+	}()
+	waiting := false
+	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+		waiting = Claimed(f.e.Home, "t1", "soldier-1")
+	}
+	store.Unflock(sl)
+	c := <-created
+	if c.err != nil {
+		t.Fatal(c.err)
+	}
+	if !waiting {
+		t.Fatal("soldier-1 was not claimed while the create waited on spawn.lock")
+	}
+	tk := c.tk
 	f.host.state["t1/soldier-1"] = proc.Dead
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)

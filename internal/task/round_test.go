@@ -97,7 +97,20 @@ func TestReviewSupersedes(t *testing.T) {
 					trees = append(trees, s.Tree.Path)
 				}
 			}
+			// Each kill of a round 1 reader happens with every round 2 reader already claimed.
+			var kills, unclaimed []string
+			f.host.killing = func(tag string) {
+				kills = append(kills, tag)
+				for _, r := range tk.Readers(2) {
+					if !Claimed(f.e.Home, "t1", r) {
+						unclaimed = append(unclaimed, tag+": "+r)
+					}
+				}
+			}
 			n, sup, err := Review(context.Background(), f.e, "t1", "")
+			if len(kills) == 0 || len(unclaimed) > 0 {
+				t.Fatalf("killed %v, readers unclaimed at a kill: %q", kills, unclaimed)
+			}
 			if (err != nil) != (tc.killFails != "") || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
 			}
