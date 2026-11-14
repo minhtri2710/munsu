@@ -37,10 +37,12 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 
 // TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running
 // apply, another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a
-// link. It names each record by its task id, with its stop time where two records share one.
+// link. It names each record by its task id and its stop time.
 func TestGC(t *testing.T) {
 	t.Parallel()
-	now := strconv.FormatInt(time.Now().Unix(), 10)
+	sec := time.Now().Unix()
+	now := strconv.FormatInt(sec, 10)
+	newAt, old17 := time.Unix(sec, 0).UTC().Format(time.RFC3339), "2023-11-14T22:13:20Z"
 	for _, tc := range []struct {
 		name  string
 		older time.Duration
@@ -51,11 +53,11 @@ func TestGC(t *testing.T) {
 		// linked: tasks/.done is a link to a dir outside the home; dup adds old.1600000000.
 		linked, dup bool
 	}{
-		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, []string{"new", "old"}, false, false},
-		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, []string{"old"}, false, false},
-		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old"}, false, false},
+		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, []string{"new " + newAt, "old " + old17}, false, false},
+		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, []string{"old " + old17}, false, false},
+		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old " + old17}, false, false},
 		{"two records of one id", 720 * time.Hour, false, "", []string{"old.1600000000", "old.1700000000"},
-			[]string{"old stopped 2020-09-13T12:26:40Z", "old stopped 2023-11-14T22:13:20Z"}, false, true},
+			[]string{"old 2020-09-13T12:26:40Z", "old " + old17}, false, true},
 		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; fix what it names, then run munsu gc again", nil, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -93,19 +95,21 @@ func TestGC(t *testing.T) {
 			}
 			gone, skipped, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
-			if tc.err == "" && (len(skipped) != 1 || skipped[0].Task != "pend" || skipped[0].Next != "munsu stop pend") {
+			if tc.err == "" && (len(skipped) != 1 || skipped[0].Task != "pend" || skipped[0].At != old17 || skipped[0].Next != "munsu stop pend") {
 				t.Errorf("skipped %v, want pend with the step munsu stop pend", skipped)
 			}
 			// A leftover of an earlier gc is finished at any age, or named and kept by a dry run.
 			if _, err := os.Stat(f.e.Home.Done("lost.1700000000.gc")); tc.err == "" && (err == nil) != tc.dry {
 				t.Errorf("leftover kept %v, dry run %v", err == nil, tc.dry)
 			}
-			gone = slices.DeleteFunc(gone, func(g Removed) bool { return g.Task == "lost"+leftoverNote && (g.Left != "") == (tc.err != "") })
+			gone = slices.DeleteFunc(gone, func(g Removed) bool {
+				return g.Task == "lost" && g.Note == leftoverNote && (g.Left != "") == (tc.err != "")
+			})
 			var got []string
 			for _, g := range gone {
-				got = append(got, g.Task)
+				got = append(got, g.Task+" "+g.At)
 				// old.1700000000 holds one lead mail never acked; no other record holds any.
-				if want := strings.HasPrefix(g.Task, "old") && !strings.Contains(g.Task, "2020"); (*g.Unacked == 1) != want || *g.Unacked > 1 {
+				if want := strings.HasPrefix(g.Task, "old") && !strings.HasPrefix(g.At, "2020"); (*g.Unacked == 1) != want || *g.Unacked > 1 {
 					t.Errorf("%s: %d unacked lead mails, mail expected %v", g.Task, *g.Unacked, want)
 				}
 			}

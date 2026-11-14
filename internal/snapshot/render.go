@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -396,9 +397,9 @@ func Steps(s Snapshot) []string {
 	if len(s.StoppedMail) > 0 {
 		held := make([]string, len(s.StoppedMail))
 		for i, g := range s.StoppedMail {
-			held[i] = fmt.Sprintf("%s (%s)", g.Task, task.Count(g.Unacked, "message"))
+			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, task.Count(g.Unacked, "message"), ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
 		}
-		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read it with munsu ls <id>")
+		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each message in the inbox it names")
 	}
 	return out
 }

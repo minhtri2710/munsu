@@ -74,6 +74,7 @@ munsu gc --older 168h`,
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), ""}
 				var steps []string
+				ids, sids := taskIDs(gone, func(g task.Removed) string { return g.Task }), taskIDs(skipped, func(s task.Skipped) string { return s.Task })
 				if len(gone) == 0 {
 					out = append(out, " "+ui.Mark(ui.Unset, "no stopped task is old enough"))
 				} else {
@@ -83,14 +84,14 @@ munsu gc --older 168h`,
 						if g.Left != "" {
 							mark, v, tail = ui.Warning, "not deleted", ""
 						}
-						kv[i] = [2]string{ui.Mark(mark, v), esc.Strip(g.Task) + mail(g.Unacked, tail) + leftOn(g.Left)}
+						kv[i] = [2]string{ui.Mark(mark, v), esc.Strip(label(g.Task, g.At, g.Note, ids)) + mail(g.Unacked, tail) + leftOn(g.Left)}
 					}
 					out = append(out, r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0))
 				}
 				if len(skipped) > 0 {
 					kv := make([][2]string, len(skipped))
 					for i, s := range skipped {
-						kv[i] = [2]string{ui.Mark(ui.Warning, "skipped"), esc.Strip(s.Task) + " · " + esc.Strip(s.Why)}
+						kv[i] = [2]string{ui.Mark(ui.Warning, "skipped"), esc.Strip(label(s.Task, s.At, "", sids)) + " · " + esc.Strip(s.Why)}
 						steps = append(steps, s.Next+" to run it, then munsu gc")
 					}
 					out = append(out, r.Panel("Skipped", ui.KV(r.W-4, kv), r.W, 0, ui.Warning))
@@ -112,6 +113,32 @@ munsu gc --older 168h`,
 	c.Flags().StringVar(&typed, "older", gcOlder, "remove tasks stopped longer ago than this `duration`, a Go duration such as 720h or 90m; d and w are not units")
 	c.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed, remove nothing")
 	return c
+}
+
+func taskIDs[T any](rs []T, id func(T) string) []string {
+	out := make([]string, len(rs))
+	for i, r := range rs {
+		out[i] = id(r)
+	}
+	return out
+}
+
+// label is id for a text view, with its stop time where another of ids is the same task, and its
+// note in parentheses.
+func label(id, at, note string, ids []string) string {
+	n := 0
+	for _, o := range ids {
+		if o == id {
+			n++
+		}
+	}
+	if n > 1 {
+		id += " stopped " + at
+	}
+	if note != "" {
+		id += " (" + note + ")"
+	}
+	return id
 }
 
 // mail says how many unacked lead mails a task held and, unless gone is "", what happened to them.

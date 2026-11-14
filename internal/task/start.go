@@ -169,6 +169,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("the brief for task %s is empty", o.ID), Step: fmt.Sprintf("give it text with munsu start %s -m TEXT", o.ID)}
 	}
 	if o.Brief == "" {
+		if recs, _ := Records(e, o.ID); len(recs) > 0 {
+			return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s is stopped, so there is nothing to resume; its record is %s", o.ID, recs[0].Dir), Step: fmt.Sprintf("start it again with a brief: munsu start %s -m TEXT", o.ID)}
+		}
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s does not exist", o.ID), Step: fmt.Sprintf("give it a brief with munsu start %s -m TEXT", o.ID)}
 	}
 	if err := refusePending(e, o.ID); err != nil {

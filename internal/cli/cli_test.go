@@ -1220,17 +1220,23 @@ func TestStartEmptyBrief(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		args []string
+		done bool   // new1 has a tasks/.done record
 		want string // the refusal, or "" when the start validates
 	}{
-		{"empty -m", []string{"-m", ""}, empty},
-		{"empty brief file", []string{"--brief", "/dev/null"}, empty},
-		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
-		{"-m text", []string{"-m", "x", "--dry-run"}, ""},
+		{"empty -m", []string{"-m", ""}, false, empty},
+		{"empty brief file", []string{"--brief", "/dev/null"}, false, empty},
+		{"no brief", nil, false, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
+		{"no brief, task stopped", nil, true, "task new1 is stopped, so there is nothing to resume; its record is {done}; start it again with a brief: munsu start new1 -m TEXT"},
+		{"-m text", []string{"-m", "x", "--dry-run"}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			startable(t, r)
 			r.watcher(t)
+			if tc.done {
+				taskDir(t, r.h.Done("new1.100"), "new1", "solo", nil)
+			}
+			tc.want = strings.ReplaceAll(tc.want, "{done}", r.h.Done("new1.100"))
 			code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...)
 			got := r.out.String() + r.err.String()
 			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.want == "" && (code != 0 || !strings.Contains(got, `"state": "valid"`)) {

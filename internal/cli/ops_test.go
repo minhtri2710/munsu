@@ -433,7 +433,7 @@ func TestFailedExitStdout(t *testing.T) {
 		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false, ""},
 		{"gc that fails part way lists only what it removed", []string{"gc", "--older", "1s"}, 1, `"task": "fix.docs"`, false, `"unacked": 1`},
 		{"gc that fails with only a leftover to finish still lists it", []string{"gc", "--older", "100000h"}, 1, `"left": `, false, ""},
-		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"task": "killed (left by an earlier gc)"`, false, ""},
+		{"gc that finishes the leftovers of a killed run", []string{"gc", "--older", "1s"}, 0, `"note": "left by an earlier gc"`, false, ""},
 		{"gc that cannot delete what it moved out lists it, fails naming the leftover, and retries once its cause is fixed", []string{"gc", "--older", "1s"}, 1, `"unacked": 1`, false, ""},
 		{"gc that cannot delete what it moved out says so in text", []string{"gc", "--older", "1s"}, 1, "still on disk", false, "removed too"},
 		{"review whose project is no git repository", []string{"review", "fix.login", "--json"}, 1, "", true, ""},
@@ -481,6 +481,7 @@ func TestFailedExitStdout(t *testing.T) {
 						write(t, filepath.Join(r.h.Done("killed.1700000200.gc"), "seats", "lead", "inbox", m), []byte("x"))
 					}
 					write(t, filepath.Join(r.h.Done("nogo.1700000300.gc"), "f"), []byte("x"))
+					write(t, taskdir.Dir(r.h.Done("fix.docs.1700000500")).TaskYAML(), task.Task{ID: "fix.docs"})
 				}
 				defer func() {
 					failed := strings.HasPrefix(tc.name, "gc that fails")
@@ -519,6 +520,9 @@ func TestFailedExitStdout(t *testing.T) {
 				if r.run("gc", "--older", "1s", "--dry-run"); !strings.Contains(r.out.String(), "unacked lead mail unknown") {
 					t.Errorf("the text of a leftover with no readable count does not say unknown: %q", r.out.String())
 				}
+				if out := r.out.String(); !strings.Contains(out, "killed (left by an earlier gc)") || !strings.Contains(out, "fix.docs stopped 2023-11-14T22:15:00Z") || !strings.Contains(out, "fix.docs stopped 2023-11-14T22:21:40Z") {
+					t.Errorf("the text names neither a leftover's note nor the stop time of each record of one id: %q", out)
+				}
 				r.a.tty = false
 				r.out.Reset()
 				r.err.Reset()
@@ -533,7 +537,7 @@ func TestFailedExitStdout(t *testing.T) {
 				}
 			}
 			if strings.HasPrefix(tc.name, "gc that finishes") {
-				if k := `"task": "killed (left by an earlier gc)",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "task.yaml is gone") || !strings.Contains(r.out.String(), `"unacked": null`) {
+				if k := `"task": "killed",` + "\n      " + `"at": "2023-11-14T22:16:40Z",` + "\n      " + `"note": "left by an earlier gc",` + "\n      " + `"unacked": 2`; !strings.Contains(r.out.String(), k) || !strings.Contains(r.out.String(), "task.yaml is gone") || !strings.Contains(r.out.String(), `"unacked": null`) {
 					t.Errorf("stdout does not list both leftovers with their counts: %q", r.out.String())
 				}
 				if ents, _ := filepath.Glob(r.h.Done("*.gc")); len(ents) != 0 {

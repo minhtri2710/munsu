@@ -27,8 +27,8 @@ import (
 
 type Snapshot struct {
 	Tasks []Task `json:"tasks"`
-	// StoppedMail is the stopped tasks that hold unacked lead mail, which Tasks leaves out; only
-	// a snapshot of no id has it.
+	// StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether
+	// or not its id is live again; only a snapshot of no id has it.
 	StoppedMail []task.Gone `json:"stopped_mail,omitempty"`
 	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out; only a
 	// snapshot of no id has it.
