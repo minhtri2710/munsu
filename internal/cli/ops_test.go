@@ -188,6 +188,8 @@ func TestDoctorExit(t *testing.T) {
 			true, 0, "! pane checks skipped", 0, ""},
 		{"project layout names no layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: nosuch}")}, true, 1,
 			"→ pick one from munsu layout list and set it with munsu config edit --file", 1, "doctor found 1 failed check;"},
+		{"project layout names no layout and the doctor run quarantines a plugin", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: nosuch}"), enable("not json")}, true, 1,
+			"→ fix it, then run munsu plugin enable p1", 2, "doctor found 2 failed checks;"},
 		{"project layout a built-in", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: squad}")}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"project layout a user layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: mine}"), func(t *testing.T, r *rig) {
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
@@ -307,6 +309,10 @@ func TestCheck(t *testing.T) {
 		{"plugin manifest parses", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 0, `"errors": [],`},
 		{"plugin dir with a built-in name", map[string]string{"plugins/notify/plugin.yaml": "name: notify\nhook: [doctor]\n"}, 0,
 			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"$HOME/.munsu/plugins/notify is ignored: notify is a built-in plugin name"`},
+		{"installed plugin whose exec is missing", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nexec: run\nhooks: [doctor]\n"}, 0,
+			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"plugin p1: exec `},
+		{"disabled plugin whose exec is missing", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nexec: run\nhooks: [doctor]\n", "config.yaml": "plugins: {disabled: [p1]}\n"}, 0,
+			"run does not exist; fix it, then run munsu plugin enable p1"},
 		{"plugin dir with an ordinary name", map[string]string{"plugins/notifyx/plugin.yaml": "name: notifyx\nhooks: [doctor]\n"}, 0, `"errors": [],` + "\n  " + `"warnings": []`},
 		{"project layout names no layout", map[string]string{"config.yaml": "projects: {app: {path: /src/app, layout: nosuch}}\n"}, 1,
 			`"$HOME/.munsu/config.yaml: projects.app.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},

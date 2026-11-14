@@ -148,12 +148,14 @@ func TestInitProjectFlags(t *testing.T) {
 		name     string
 		git      bool
 		recorded string
-		args     []string
+		// layout is defaults.layout before the run.
+		layout string
+		args   []string
 		// note is the path note a run from this repository prints.
 		note  string
 		check func(t *testing.T, c *config.Config, repo string)
 	}{
-		{"project flags record a new project", true, "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"}, "",
+		{"project flags record a new project", true, "", "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"}, "",
 			func(t *testing.T, c *config.Config, repo string) {
 				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "fleet" {
 					t.Errorf("project web %+v", got)
@@ -162,7 +164,7 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("defaults %+v", d)
 				}
 			}},
-		{"project flags change a recorded project and keep its path", true, "", []string{"--project", "app", "--layout", "fleet"},
+		{"project flags change a recorded project and keep its path", true, "", "", []string{"--project", "app", "--layout", "fleet"},
 			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *config.Config, _ string) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
@@ -172,29 +174,36 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("defaults %+v", c.Defaults)
 				}
 			}},
-		{"a host that is not installed adds a note and still exits 0", true, "", []string{"--project", "web", "--host", "herdr"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
+		{"a host that is not installed adds a note and still exits 0", true, "", "", []string{"--project", "web", "--host", "herdr"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *config.Config, _ string) {
 				if c.Projects["web"].Host != "herdr" {
 					t.Errorf("project web %+v", c.Projects["web"])
 				}
 			}},
-		{"project flags in the project's own repository print no path note", true, "web", []string{"--project", "web", "--layout", "fleet"}, "",
+		{"project flags in the project's own repository print no path note", true, "web", "", []string{"--project", "web", "--layout", "fleet"}, "",
 			func(t *testing.T, c *config.Config, repo string) {
 				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
 					t.Errorf("project web %+v", got)
 				}
 			}},
-		{"flags without a project write the defaults", true, "web", []string{"--layout", "fleet"}, "",
+		{"flags without a project write the defaults", true, "web", "", []string{"--layout", "fleet"}, "",
 			func(t *testing.T, c *config.Config, _ string) {
 				if c.Defaults.Layout != "fleet" || c.Projects["web"].Layout != "" {
 					t.Errorf("defaults %+v projects %+v", c.Defaults, c.Projects)
+				}
+			}},
+		{"a new project over a defaults layout that names no layout adds a note and still exits 0", true, "", "nosuch", []string{"--project", "web"},
+			`defaults.layout "nosuch" names no built-in or user layout, which this init leaves as it is, so start refuses it; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu check`,
+			func(t *testing.T, c *config.Config, repo string) {
+				if got := c.Projects["web"]; got.Path != repo || got.Layout != "" || c.Defaults.Layout != "nosuch" {
+					t.Errorf("project web %+v defaults %+v", got, c.Defaults)
 				}
 			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := r.cwd(t, c.git)
-			cfg := config.Config{Defaults: config.Defaults{Host: pane.Tmux}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
+			cfg := config.Config{Defaults: config.Defaults{Host: pane.Tmux, Layout: c.layout}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}}
 			if c.recorded != "" {
 				cfg.Projects[c.recorded] = config.Project{Path: repo}
 			}
@@ -214,10 +223,13 @@ func TestInitProjectFlags(t *testing.T) {
 			}
 			note := strings.ReplaceAll(c.note, "$repo", repo)
 			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool {
-				return !strings.Contains(n, "recorded path") && !strings.Contains(n, "not installed")
+				return !strings.Contains(n, "recorded path") && !strings.Contains(n, "not installed") && !strings.Contains(n, "leaves as it is")
 			})
 			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
 				t.Errorf("notes %q, want %q", out.Notes, note)
+			}
+			if data, _ := os.ReadFile(r.h.Config()); strings.Contains(string(data), `""`) {
+				t.Errorf("config.yaml holds a key init was not given:\n%s", data)
 			}
 			got, err := config.Load(r.h)
 			if err != nil {

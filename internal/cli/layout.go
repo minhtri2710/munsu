@@ -128,6 +128,9 @@ munsu layout edit mine --file new-mine.yaml`,
 				return err
 			}
 			a.layoutWrote(name, changed)
+			if changed {
+				a.warnLayoutTasks(name, "edit")
+			}
 			return nil
 		}}
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
@@ -171,6 +174,7 @@ munsu layout edit mine --file new-mine.yaml`,
 			return err
 		}
 		a.emit(map[string]any{"layout": path, "removed": true}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Good("removed"), path) })
+		a.warnLayoutTasks(name, "removal")
 		return nil
 	}}
 	return []*cobra.Command{add, edit, rm}
@@ -285,7 +289,24 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 		return err
 	}
 	written = true
+	a.warnLayoutTasks(name, "edit")
 	return nil
+}
+
+// warnLayoutTasks warns of the running tasks that use layout name, which a change leaves as they
+// are: a task keeps the copy it started with. It never fails the command.
+func (a *app) warnLayoutTasks(name, change string) {
+	ts, _ := task.List(a.e)
+	var ids []string
+	for _, t := range ts {
+		if t.Layout != nil && t.Layout.Name == name {
+			ids = append(ids, t.ID)
+		}
+	}
+	if len(ids) > 0 {
+		a.warn(fmt.Sprintf("layout %s is in use by running %s %s; each keeps the copy it started with, so this %s does not reach it",
+			name, task.Plural(len(ids), "task", "tasks"), strings.Join(ids, ", "), change))
+	}
 }
 
 func (a *app) writeLayout(name string, disk, data []byte, again string) error {

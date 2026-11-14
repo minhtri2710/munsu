@@ -194,6 +194,16 @@ munsu init --plugin notify`,
 					notes = append(notes, "no watcher service runs this home, so no task can start; "+service.NextStep(w, b.Ident.PID, false).Clause())
 				}
 			}
+			// The layout printed below is the one key whose refusal init leaves in place.
+			lkey := "defaults.layout "
+			if pc.Layout != "" {
+				lkey = "projects." + name + ".layout "
+			}
+			for _, r := range task.DanglingLayouts(&now, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)) {
+				if strings.HasPrefix(r, lkey) {
+					notes = append(notes, fmt.Sprintf("%s, which this init leaves as it is, so start refuses it; %s, then run munsu check", r, task.DanglingLayoutStep))
+				}
+			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			if _, err := a.host(hv, a.e.Home); errors.Is(err, pane.ErrNotInstalled) {
 				notes = append(notes, fmt.Sprintf("%v, or set host with %s", err, task.EditConfig))

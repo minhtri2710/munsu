@@ -10,8 +10,8 @@
 │ notify  built-in  -             · installed    -         │
 ╰──────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! p1: no pin                                            │ │ → fix p1, then run munsu plugin enable p1                │
-│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not  │ │ → fix p3, then run munsu plugin enable p3                │
+│ ! p1: no pin                                            │ │ → fix it, then run munsu plugin enable p1                │
+│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not  │ │ → fix it, then run munsu plugin enable p3                │
 │   exist                                                 │ │ → munsu plugin enable p4                                 │
 │ ! p4: installed, not enabled                            │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

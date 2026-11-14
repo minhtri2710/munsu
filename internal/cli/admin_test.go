@@ -32,6 +32,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-layout-show-deep-80.tty.golden", []string{"layout", "show", "deep"}, 0, false, 80},
 		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80},
 		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80},
+		{"admin-layout-show-errors-80.tty.golden", []string{"layout", "show", "errors"}, 0, false, 80},
 		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80},
 		{"admin-layout-list-120.tty.golden", []string{"layout", "list"}, 0, false, 120},
 		{"admin-harness-list-80.tty.golden", []string{"harness", "list"}, 0, false, 80},
@@ -85,6 +86,9 @@ func TestAdminGolden(t *testing.T) {
 			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
 			if strings.Contains(c.name, "-deep-") {
 				write(t, r.h.Layouts("deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
+			}
+			if strings.Contains(c.name, "-errors-") {
+				write(t, r.h.Layouts("errors.yaml"), []byte("name: errors\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"))
 			}
 			if strings.Contains(c.name, "-user-") {
 				write(t, r.h.Harnesses("mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\nquiet_ignore: ['^it''s \\d+s$']\n"))
@@ -147,12 +151,14 @@ func TestPluginListInstalled(t *testing.T) {
 func TestShowJSON(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Config(), config.Config{})
+	write(t, r.h.Layouts("zero.yaml"), []byte("name: zero\nroles:\n  w: {count: 0, access: write, hand_in: true, prompt: soldier.md}\n"))
 	for _, c := range []struct {
 		args []string
 		path []string
 		want any
 	}{
 		{[]string{"layout", "show", "solo"}, []string{"roles", "soldier", "hand_in"}, true},
+		{[]string{"layout", "show", "zero"}, []string{"roles", "w", "count"}, float64(0)},
 		{[]string{"layout", "show", "solo"}, []string{"watch", "review_timeout"}, "45m0s"},
 		{[]string{"harness", "show", "pi"}, []string{"adapter", "version_cmd"}, []any{"pi", "--version"}},
 		{[]string{"harness", "show", "pi"}, []string{"verified"}, []any{}},

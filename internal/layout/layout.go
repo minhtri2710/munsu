@@ -37,7 +37,7 @@ type Layout struct {
 
 type Role struct {
 	Harness       config.Names `yaml:",omitempty"`
-	Count         int          `yaml:",omitempty"`
+	Count         int          `yaml:"count"`
 	Access        Access       `yaml:",omitempty"`
 	HandIn        bool         `yaml:"hand_in,omitempty"`
 	Prompt        string       `yaml:",omitempty"`

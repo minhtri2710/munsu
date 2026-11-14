@@ -68,12 +68,12 @@ type PluginConfig struct {
 type Pin struct{ Manifest, Exec, Quarantine string }
 
 type Project struct {
-	Path, Base, Host, Worktree, Layout string
-	CacheEnv                           []string `yaml:"cache_env"`
-	Plugins                            []string
-	DisabledPlugins                    []string                  `yaml:"disabled_plugins"`
-	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys"`
-	Roles                              map[string]Role
+	Path, Base, Host, Worktree, Layout string                    `yaml:",omitempty"`
+	CacheEnv                           []string                  `yaml:"cache_env,omitempty"`
+	Plugins                            []string                  `yaml:",omitempty"`
+	DisabledPlugins                    []string                  `yaml:"disabled_plugins,omitempty"`
+	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys,omitempty"`
+	Roles                              map[string]Role           `yaml:",omitempty"`
 }
 
 func Load(h store.Home) (*Config, error) {

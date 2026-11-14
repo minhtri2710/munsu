@@ -89,6 +89,16 @@ func Unreadable(h store.Home, name string) error {
 	return store.ReadYAML(h.Plugins(name, "plugin.yaml"), maxManifest, &Manifest{})
 }
 
+// ExecProblem is why name's exec cannot run, nil when it can or when the manifest itself is
+// unreadable, which Unreadable reports.
+func ExecProblem(h store.Home, name string) error {
+	m, err := (&Host{h: h, self: os.Executable}).load(name)
+	if m == nil {
+		return nil
+	}
+	return err
+}
+
 var ErrNotInstalled = errors.New("plugin not installed")
 
 type notInstalled struct{ name, dir string }
@@ -104,6 +114,9 @@ var ErrBroken = errors.New("plugin broken")
 type broken struct{ error }
 
 func (broken) Is(target error) bool { return target == ErrBroken }
+
+// quarantined is the failure of a call to a plugin that is quarantined, before it or by it.
+type quarantined struct{ error }
 
 type stepped struct{ error }
 
@@ -530,7 +543,7 @@ func (p *Host) Crash(r Result, op string) *refusal.Refusal {
 		fix = "fix the plugin, which declares no doctor hook"
 	}
 	step := fix + ", or disable it with munsu plugin disable " + r.Plugin
-	if op == "" && p.Quarantine(r.Plugin) != "" {
+	if q := (quarantined{}); op == "" && errors.As(r.Failed, &q) {
 		step = EnableStep(r.Plugin)
 	}
 	if op != "" {
@@ -638,7 +651,7 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	if cause != "" {
 		switch qerr := p.quarantine(name, cause, pin); {
 		case qerr == nil:
-			err = fmt.Errorf("plugin %s is quarantined: %s", name, cause)
+			err = quarantined{fmt.Errorf("plugin %s is quarantined: %s", name, cause)}
 		case errors.Is(qerr, errPinChanged) && command:
 			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call", name)
 		case errors.Is(qerr, errPinChanged):
