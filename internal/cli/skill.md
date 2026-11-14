@@ -134,11 +134,11 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    off the project's `base`, or with none the branch the primary has checked out, so a start
    refuses a primary on a detached HEAD. `direct` has its own `munsu harness verify` pass, and a
    start of a task with a `direct` writer refuses a dirty primary; a council has no writer, so it
-   starts on one. Task ids are global across projects: `munsu start <id>` resumes a task of any
+   starts on one. Task ids are global across projects: `munsu start <id>` resumes a live task of any
    project, and a brief for a taken id is refused. `prompts` entries in `config.yaml` apply to
    tasks started afterwards, since a task keeps its copy, and `munsu config edit` accepts one only
    when its file is already in `~/.munsu/prompts/`.
-3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped task that holds unacked lead mail (read it with `munsu ls <id>`).
+3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
    `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
    review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
    pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
@@ -250,10 +250,10 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
    that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
    that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
-   `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
+   `munsu start <id>` without a brief resumes a live task (a stopped id needs a brief), so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than {{.GCOlder}} ago, the default `--older`;
    `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. It removes the
-   lead mail never acked too; each task is listed with that count. Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names a path it could not delete, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. A leftover whose `task.yaml` is gone has `unacked: null`.
+   lead mail never acked too; each task is listed with that count, its `task` the id and its `at` the record's stop time in `--json` (a text view adds the stop time where records share an id). Preview with `munsu gc --dry-run --older D`. `gc` renames a record to `<record>.gc` before it deletes it. A delete that fails leaves that dir, lists the record with `left: <dir>` in `--json`, names a path it could not delete, and exits 1; the next `munsu gc` finishes it, and `munsu doctor` lists it as `gc_leftover`. A leftover has a `note` saying so; one whose `task.yaml` is gone has `unacked: null`.
 
 ## Rules
 

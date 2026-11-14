@@ -30,23 +30,23 @@ func trashed(d fs.DirEntry) (id string, ok bool) {
 	return id, ok && ok2 && d.IsDir()
 }
 
-// What ends the name of a Removed for a trash dir an earlier gc left, which this gc finishes, with
+// The Note of a Removed for a trash dir an earlier gc left, which this gc finishes, with
 // its count of unacked lead mails read or not.
 const (
-	leftoverNote   = " (left by an earlier gc)"
-	unreadableNote = " (left by an earlier gc; its task.yaml is gone)"
+	leftoverNote   = "left by an earlier gc"
+	unreadableNote = "left by an earlier gc; its task.yaml is gone"
 )
 
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It first finishes each
 // <record>.gc dir an earlier gc moved aside and could not delete, of any age. It skips a running
 // apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id, and
-// links, and returns the task id of each record it removed, with its stop time where two share
-// one, and how many of its lead mails were never acked; dry removes nothing. A record holding a
-// pending apply is returned as skipped. A record is moved to <record>.gc before it is deleted, so
+// links, and returns the task id and stop time of each record it removed, and how many of its
+// lead mails were never acked; dry removes nothing. A record holding a pending apply is returned
+// as skipped. A record is moved to <record>.gc before it is deleted, so
 // a failed move touches nothing. A failed delete leaves the record listed as removed, with the
 // count read before the move, and gc goes on; the error it returns at the end names each dir to
 // delete by hand. A record or leftover whose delete failed carries Left, the dir still on disk. A
-// leftover whose task.yaml is gone has no count, and its name says so.
+// leftover whose task.yaml is gone has no count, and its Note says so.
 func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
 	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
@@ -127,14 +127,20 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 // nil where that count cannot be read. Left is the dir of a record or leftover whose delete
 // failed, which is still on disk.
 type Removed struct {
-	Task    string `json:"task"`
+	Task string `json:"task"`
+	// At is the record's stop time, as ls prints it.
+	At      string `json:"at"`
+	Note    string `json:"note,omitempty"`
 	Unacked *int   `json:"unacked"`
 	Left    string `json:"left,omitempty"`
 }
 
-// Gone is a stopped task and the lead mail it holds unacked.
+// Gone is a tasks/.done record that holds unacked lead mail: its task id, stop time as ls prints
+// it, dir, and the count.
 type Gone struct {
 	Task    string `json:"task"`
+	At      string `json:"at"`
+	Path    string `json:"path"`
 	Unacked int    `json:"unacked"`
 }
 
@@ -161,33 +167,39 @@ func refused(p string) (at string) {
 // Skipped is a task gc left alone, why, and the step that lets a later gc remove it.
 type Skipped struct {
 	Task string `json:"task"`
+	At   string `json:"at"`
 	Why  string `json:"why"`
 	Next string `json:"next"`
 }
 
 func skip(names []string, why map[string]string) []Skipped {
 	var out []Skipped
-	for i, label := range labels(names) {
-		id, _, _ := doneName(names[i])
-		out = append(out, Skipped{label, why[names[i]], "munsu stop " + id})
+	for _, name := range names {
+		id, at := recordAt(name)
+		out = append(out, Skipped{id, at, why[name], "munsu stop " + id})
 	}
 	return out
 }
 
-// StoppedMail is each stopped task, newest record only, that holds unacked lead mail, by id. A
-// record that cannot be read is left out: munsu ls <id> names its error.
+// recordAt is the task id and stop time, as ls prints it, of a record name or its trash name.
+func recordAt(name string) (id, at string) {
+	id, sec, _ := doneName(strings.TrimSuffix(name, trashSuffix))
+	return id, time.Unix(sec, 0).UTC().Format(time.RFC3339)
+}
+
+// StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether or
+// not its id is live again. A record that cannot be read is left out: munsu ls <id> names its error.
 func StoppedMail(e Env) (out []Gone) {
 	ents, _ := os.ReadDir(e.Home.Done())
-	seen := map[string]bool{}
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
-		if !ok || seen[id] {
+		if !ok || !d.IsDir() {
 			continue
 		}
-		seen[id] = true
-		if r, err := Stopped(e, id); err == nil && r != nil {
-			if n := len(r.UnackedMail("lead")); n > 0 {
-				out = append(out, Gone{id, n})
+		if t, err := LoadRecord(e, d.Name()); err == nil {
+			if n := len(t.UnackedMail("lead")); n > 0 {
+				_, at := recordAt(d.Name())
+				out = append(out, Gone{id, at, e.Home.Done(d.Name()), n})
 			}
 		}
 	}
@@ -196,26 +208,9 @@ func StoppedMail(e Env) (out []Gone) {
 
 func records(names []string, unacked map[string]*int, note, left map[string]string) []Removed {
 	var out []Removed
-	for i, label := range labels(names) {
-		out = append(out, Removed{label + note[names[i]], unacked[names[i]], left[names[i]]})
-	}
-	return out
-}
-
-// labels is the task id of each record name, with its stop time where two names share one id.
-func labels(names []string) []string {
-	n := map[string]int{}
 	for _, name := range names {
-		id, _, _ := doneName(strings.TrimSuffix(name, trashSuffix))
-		n[id]++
-	}
-	var out []string
-	for _, name := range names {
-		id, sec, _ := doneName(strings.TrimSuffix(name, trashSuffix))
-		if n[id] > 1 {
-			id += " stopped " + time.Unix(sec, 0).UTC().Format(time.RFC3339)
-		}
-		out = append(out, id)
+		id, at := recordAt(name)
+		out = append(out, Removed{id, at, note[name], unacked[name], left[name]})
 	}
 	return out
 }

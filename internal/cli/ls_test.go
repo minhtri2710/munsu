@@ -551,6 +551,8 @@ func TestLsStopped(t *testing.T) {
 			err: "seat verify-0123abcd/soldier-1 has no transcript"},
 		{name: "a seat the record does not keep", records: []rec{ran}, args: []string{"ls", "gone/soldier-9"}, code: 1, err: "task gone has no seat soldier-9; list its seats with munsu ls gone"},
 		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
+		{name: "mail only in an older record", records: []rec{solo("gone.300"), ran}, args: []string{"ls", "gone"}, older: []int64{100}, at: time.Unix(300, 0), outcome: "PASS"},
+		{name: "a task that is live again, its older record holds mail", live: true, records: []rec{{name: "fix.login.100", lay: "solo", rounds: passed, seats: ran.seats}}, args: []string{"ls", "fix.login"}, older: []int64{100}},
 		{name: "a live task with no record", live: true, args: []string{"ls", "fix.login"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -629,12 +631,28 @@ func TestLsStopped(t *testing.T) {
 			if seat != "" {
 				older = nil
 			}
+			// A bare ls lists no stopped task, so it names every record that holds lead mail, of any age.
+			var bare snapshot.Snapshot
+			code = r.run("ls", "--json")
+			json.Unmarshal(r.out.Bytes(), &bare)
+			var held []task.Gone
+			for _, rc := range tc.records {
+				id, sec, _ := taskdir.ParseRecord(rc.name)
+				if rc.seats != nil && !rc.leadRead {
+					held = append(held, task.Gone{Task: id, At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.h.Done(rc.name), Unacked: 1})
+				}
+			}
+			line := "stopped tasks hold unacked lead mail: "
+			for i, g := range held {
+				line += fmt.Sprintf("%s%s stopped %s (1 message) in %s/", map[bool]string{true: ", "}[i > 0], g.Task, g.At, strings.Replace(taskdir.Dir(g.Path).Seat("lead").Inbox(), r.h.Root, "~/.munsu", 1))
+			}
+			if code != 0 || !slices.Equal(bare.StoppedMail, held) || strings.Contains(r.out.String(), `"older"`) || len(held) > 0 && !slices.ContainsFunc(snapshot.Steps(bare), func(st string) bool { return strings.HasPrefix(st, line) }) {
+				t.Errorf("bare ls: exit %d, stopped mail %+v, steps %q, want %+v", code, bare.StoppedMail, snapshot.Steps(bare), held)
+			}
+			r.run(tc.args...)
 			if tc.live {
 				if got.State != "live" || got.Stopped != nil || !reflect.DeepEqual(got.Older, older) {
 					t.Errorf("a live task reads as %q with a record %+v and older %+v, want %+v", got.State, got.Stopped, got.Older, older)
-				}
-				if code := r.run("ls", "--json"); code != 0 || strings.Contains(r.out.String(), `"older"`) {
-					t.Errorf("bare ls: exit %d, carries older: %s", code, r.out.String())
 				}
 				return
 			}
@@ -656,15 +674,6 @@ func TestLsStopped(t *testing.T) {
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
-			// A bare ls lists no stopped task, so it names the ones that hold lead mail.
-			var bare snapshot.Snapshot
-			code = r.run("ls", "--json")
-			json.Unmarshal(r.out.Bytes(), &bare)
-			line := "stopped tasks hold unacked lead mail: " + id + " (1 message); read it with munsu ls <id>"
-			if code != 0 || len(bare.StoppedMail) != min(tc.unacked, 1) || slices.Contains(snapshot.Steps(bare), line) != (tc.unacked > 0) {
-				t.Errorf("bare ls: exit %d, stopped mail %+v, steps %q, want %v", code, bare.StoppedMail, snapshot.Steps(bare), tc.unacked > 0)
-			}
-			r.run(tc.args...)
 			if strings.Contains(r.out.String(), `"capture_note"`) != (tc.note != "") || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note != "" && !strings.Contains(r.out.String(), `"capture": []`) {
 				t.Errorf("screen note %q, want %q: %s", s.CaptureNote, tc.note, r.out.String())
 			}
