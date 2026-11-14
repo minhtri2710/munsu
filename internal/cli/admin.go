@@ -147,7 +147,12 @@ munsu layout show squad
 munsu layout new mine --from squad`,
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), Example: `munsu layout list`, RunE: func(*cobra.Command, []string) error {
 			names := layout.Layouts.List(dir())
-			a.emit(listed(layout.Layouts, names, dir(), func(n, _ string) error { _, err := task.LoadChecked(a.e, n); return err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
+			checked := make(map[string]checkedLayout, len(names))
+			for _, n := range names {
+				l, err := task.LoadChecked(a.e, n)
+				checked[n] = checkedLayout{l, err}
+			}
+			a.emit(listed(layout.Layouts, names, dir(), func(n, _ string) error { return checked[n].err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir(), checked)) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
@@ -175,7 +180,8 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 	return c
 }
 
-// layoutErrors are the errors munsu check reports for layout name, none for a built-in.
+// layoutErrors are the errors munsu check reports for layout name, none for a built-in; check
+// validates one only when a file in the layouts dir, even a dangling link, shares its name.
 func (a *app) layoutErrors(name, dir string, l *layout.Layout) []string {
 	if source(layout.Layouts, name, dir) == asset.BuiltIn {
 		return []string{}
@@ -183,13 +189,19 @@ func (a *app) layoutErrors(name, dir string, l *layout.Layout) []string {
 	return task.LayoutErrors(a.e, l)
 }
 
-func (a *app) layoutTable(names []string, dir string) string {
+// checkedLayout is task.LoadChecked's result for one layout.
+type checkedLayout struct {
+	l   *layout.Layout
+	err error
+}
+
+func (a *app) layoutTable(names []string, dir string, checked map[string]checkedLayout) string {
 	r := a.r()
 	var rows [][]string
 	var notes []string
 	for _, n := range names {
 		src := source(layout.Layouts, n, dir)
-		l, err := task.LoadChecked(a.e, n)
+		l, err := checked[n].l, checked[n].err
 		if err != nil {
 			rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
 			notes = append(notes, ui.Tilde(esc.Strip(err.Error())))
@@ -773,7 +785,7 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			steps = append(steps, "munsu plugin enable "+n)
 		case k == ui.Failed:
 			notes = append(notes, n+": "+ui.Tilde(esc.Strip(s.Cause)))
-			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
+			steps = append(steps, plugin.EnableStep(n))
 		}
 		cmds := "-"
 		if len(s.Commands) > 0 {

@@ -245,6 +245,9 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		}) {
 			if err := plugin.Unreadable(h, d.Name()); err != nil {
 				bad("plugin "+d.Name(), err)
+			} else if err := plugin.ExecProblem(h, d.Name()); err != nil {
+				// A warning, since enable is what refuses it.
+				warns = append(warns, err.Error()+"; "+plugin.EnableStep(d.Name()))
 			}
 		}
 	}

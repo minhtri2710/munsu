@@ -299,6 +299,9 @@ roles:
 		{"plain model", "name: alias\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: opus}\n" +
 			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: opus}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
 			map[string]string{"a": "1 sonnet", "b": "1 opus"}},
+		{"role with no count", "name: alias\nroles:\n  a: {harness: claude, access: write, hand_in: true, prompt: soldier.md, model: opus}\n" +
+			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: opus}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
+			map[string]string{"a": "0 sonnet", "b": "1 opus"}},
 		{"aliased role", "name: alias\nroles:\n  a: &c {harness: claude, count: 1, access: read, prompt: reviewer.md}\n  b: *c\n" +
 			"  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n", keep + "0\n2\n\n\n\n\n\n\n" + keep,
 			map[string]string{"a": "1 ", "b": "2 ", "w": "1 "}},
@@ -318,8 +321,8 @@ roles:
 			for n, role := range l.Roles {
 				got[n] = fmt.Sprint(role.Count, " ", role.Model)
 			}
-			if !reflect.DeepEqual(got, c.want) {
-				t.Errorf("roles %v, want %v:\n%s", got, c.want, data)
+			if !reflect.DeepEqual(got, c.want) || strings.Contains(string(data), "count: 0") {
+				t.Errorf("roles %v, want %v, and no count written for an unset one:\n%s", got, c.want, data)
 			}
 		})
 	}
@@ -353,6 +356,16 @@ roles:
 	}
 	if _, err := os.Stat(filepath.Join(dir, "copy.yaml")); !os.IsNotExist(err) {
 		t.Errorf("copy.yaml still there: %v", err)
+	}
+
+	// A running task keeps its copy: edit and rm of its layout warn, name the task, and still succeed.
+	r.fixture(t)
+	fakeEditor(t, solo+"# again\n", "", "")
+	for _, args := range [][]string{{"edit", "solo", "--editor"}, {"rm", "solo"}, {"rm", "mine"}} {
+		code := r.run(append([]string{"layout"}, args...)...)
+		if warned := strings.Contains(r.err.String(), "layout solo is in use by running task fix.login; each keeps the copy it started with"); code != 0 || warned != (args[1] == "solo") {
+			t.Errorf("%v: exit %d, warned %v: %s%s", args, code, warned, r.out.String(), r.err.String())
+		}
 	}
 }
 

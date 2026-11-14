@@ -1,0 +1,26 @@
+ munsu  layout errors   [user]                                                  
+
+ Roles
+╭───────────────────────────────────────────────────────────╮
+│ ROLE  HARNESS  N  ACCESS  HAND-IN  PROMPT      REPORTS TO │
+├───────────────────────────────────────────────────────────┤
+│ w     claude   1  write   ✓ yes    soldier.md  x          │
+│ x     nosuch   1  write   · no     soldier.md  w          │
+╰───────────────────────────────────────────────────────────╯
+╭─ Limits ─────────────────────────────────────────────────────────────────────╮
+│ · none                                                                       │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Watch ──────────────────────────────────────────────────────────────────────╮
+│ silent after    20m  [default]                                               │
+│ review timeout  45m  [default]                                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Errors ─────────────────────────────────────────────────────────────────────╮
+│ ! role w: reports_to forms a cycle                                           │
+│ ! role x: reports_to forms a cycle                                           │
+│ ! a layout with a write role needs exactly one hand_in role and at least one │
+│   read role                                                                  │
+│ ! role x: unknown harness "nosuch"; list adapters with munsu harness list    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Next steps ─────────────────────────────────────────────────────────────────╮
+│ → fix them, then run munsu check                                             │
+╰──────────────────────────────────────────────────────────────────────────────╯
