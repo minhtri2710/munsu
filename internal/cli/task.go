@@ -798,7 +798,8 @@ munsu stop fix.login --discard --children stop`,
 }
 
 func (a *app) attachCmd() *cobra.Command {
-	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Take over a seat", Args: a.pickArgs(1, 1), GroupID: "seat",
+	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Open a seat's pane", Args: a.pickArgs(1, 1), GroupID: "seat",
+		Long:    "Open a seat's pane in your terminal: tmux attaches your terminal to it, herdr and rex focus it. It neither holds the seat nor tells anyone, so the watcher may still ring the pane while you type: run munsu hold <id>/<seat> first, and munsu hold --off <id>/<seat> after.",
 		Example: `munsu attach fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Attach to which seat?", true, "")

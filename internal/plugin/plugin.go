@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -847,18 +848,25 @@ func (e *ends) Bytes() []byte {
 	return fmt.Appendf(nil, "%s\n... omitting %d bytes ...\n%s", e.head, e.skipped, e.tail)
 }
 
+// jsonWord names a Go kind, or the JSON type an UnmarshalTypeError saw, in JSON's words; the rest
+// (string, number, object) are the same in both.
+func jsonWord(kind string) string {
+	return cmp.Or(map[string]string{"bool": "boolean", "slice": "list", "array": "list", "struct": "object"}[kind], kind)
+}
+
 func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	var raw map[string]json.RawMessage
 	var o Output
 	if len(data) > maxOutput {
 		return o, "output is over 1 MiB"
 	}
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return o, "malformed output: " + err.Error()
-	}
 	kind := h.String()
 	if h.IsCommand() {
 		kind = "command"
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		got := esc.Ends(esc.OneLine(string(data[:min(len(data), 256)])), 40, 20)
+		return o, fmt.Sprintf("malformed output: the %s hook must print one JSON object, got %q", kind, got)
 	}
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		if !h.Allows(k) {
@@ -866,6 +874,9 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 		}
 	}
 	if err := json.Unmarshal(data, &o); err != nil {
+		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) {
+			return o, fmt.Sprintf("malformed output: field %q of the %s hook has %s where %s is wanted", te.Field, kind, jsonWord(te.Value), jsonWord(te.Type.Kind().String()))
+		}
 		return o, "malformed output: " + err.Error()
 	}
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {

@@ -162,7 +162,8 @@ func TestHelpEveryCommand(t *testing.T) {
 		}
 	}
 	toks := map[string][]string{
-		"munsu inbox": {"wait for a message: " + ui.Dur(inboxWait) + " by default"},
+		"munsu attach": {"munsu hold <id>/<seat> first"},
+		"munsu inbox":  {"wait for a message: " + ui.Dur(inboxWait) + " by default"},
 		"munsu plugin": {ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
 			"hooks: [" + strings.Join(hook.Names(), ", ") + "]", "a plugin makes a writer's tree only",
 			"at most 1 MiB, or the plugin is quarantined",
