@@ -121,9 +121,7 @@ munsu init --plugin notify`,
 			if err := write(func(c *config.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is
 				// recorded.
-				e := a.e
-				e.Config = c
-				names, refused := layout.Layouts.List(e.Home.Layouts()), task.LayoutRefused(e)
+				names, refused := layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)
 				old := task.DanglingLayouts(c, names, refused)
 				d := &c.Defaults
 				for _, k := range []struct {
@@ -155,7 +153,14 @@ munsu init --plugin notify`,
 					}
 					c.Projects[name] = pc
 				}
-				refs := slices.DeleteFunc(task.DanglingLayouts(c, names, refused), func(r string) bool { return slices.Contains(old, r) })
+				// A key init was told to set is always checked; any other only for a new error.
+				target := "defaults.layout "
+				if project != "" {
+					target = "projects." + name + ".layout "
+				}
+				refs := slices.DeleteFunc(task.DanglingLayouts(c, names, refused), func(r string) bool {
+					return slices.Contains(old, r) && (ly == "" || !strings.HasPrefix(r, target))
+				})
 				if len(refs) > 0 {
 					return fmt.Errorf("%s; pick one from munsu layout list, then run munsu init again", strings.Join(refs, "; "))
 				}

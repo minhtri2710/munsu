@@ -74,6 +74,8 @@ func TestInitProjectRefusals(t *testing.T) {
 		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
 		{"defaults layout that fails validation", true, false, "", nil, []string{"--layout", "fails"}, `defaults.layout \"fails\" names a layout that does not load or fails validation`, ""},
 		{"project layout that does not parse", true, false, "", nil, []string{"--project", "web", "--layout", "broken"}, `projects.web.layout \"broken\" names a layout that does not load or fails validation`, ""},
+		{"project's own layout names no layout, set again", true, false, "", []string{"web=nosuch"}, []string{"--project", "web", "--layout", "nosuch"}, `projects.web.layout \"nosuch\"`, ""},
+		{"project's own layout fails validation, set again", true, false, "", []string{"web=fails"}, []string{"--project", "web", "--layout", "fails"}, `projects.web.layout \"fails\"`, ""},
 		{"other project's layout fails validation, none recorded", true, false, "", []string{"old=fails"}, []string{"--project", "web"}, "", ""},
 		{"project layout a built-in", true, false, "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
 		{"project layout a user layout", true, false, "", nil, []string{"--project", "web", "--layout", "mine"}, "", ""},

@@ -337,19 +337,15 @@ func TestLoadUserOverride(t *testing.T) {
 	for _, c := range []struct {
 		name, body, want string
 	}{
-		{"malformed", "nmae: x\n", "bad.yaml: yaml: line 1: "},
+		{"malformed", "nmae: x\n", "solo.yaml: yaml: line 1: "},
 		{"the file's name", "name: solo\nwatch: {silent_after: 7m}\n", ""},
 		{"no name", "watch: {silent_after: 7m}\n", ""},
 		{"another name", "name: mine\nwatch: {silent_after: 7m}\n", `solo.yaml names "mine"; set name: solo`},
 	} {
-		file := "solo"
-		if c.name == "malformed" {
-			file = "bad"
-		}
-		if err := os.WriteFile(filepath.Join(dir, file+".yaml"), []byte(c.body), 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte(c.body), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		l, err := Load(file, dir)
+		l, err := Load("solo", dir)
 		switch {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
 			t.Errorf("%s: err %v, want %q", c.name, err, c.want)
