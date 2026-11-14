@@ -9,7 +9,7 @@
 │ council-review  user, shadows     1          lead           reviewer,        │
 │                 built-in                                    soldier          │
 │ fleet           built-in          0          lead           captain          │
-│ mine            user              2          claude, omp,   r, w             │
+│ mine            user              1          claude, omp,   r, w             │
 │                                              pi                              │
 │ scout           built-in          0          lead           scout            │
 │ solo            built-in          1          lead           reviewer,        │

@@ -29,8 +29,8 @@ const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
 	rings  = 4 // the first ring and three re-rings
-	// mailCap is the messages a seat may send a minute; the rest are held until released.
-	mailCap = 10
+	// MailCap is the messages a seat may send a minute; the rest are held until released.
+	MailCap = 10
 	// gcWait bounds git gc --auto, which detaches and returns at once unless gc.autoDetach is
 	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
 	// unlogged.

@@ -1,24 +1,16 @@
  munsu  layout mine   [user]                                                                                            
 
  Roles
-╭───────────────────────────────────────────────────────────────╮
-│ ROLE  HARNESS      N  ACCESS  MODEL  ARGS                     │
-├───────────────────────────────────────────────────────────────┤
-│ r     pi           1  read                                    │
-│ w     omp, claude  2  write   opus   --settings /very/long/p… │
-╰───────────────────────────────────────────────────────────────╯
+╭─────────────────────────────────────────────────────────────────────────────────────╮
+│ ROLE  HARNESS      N  ACCESS  HAND-IN  PROMPT       MODEL  ARGS                     │
+├─────────────────────────────────────────────────────────────────────────────────────┤
+│ w     omp, claude  1  write   ✓ yes    soldier.md   opus   --settings /very/long/p… │
+│ r     pi           1  read    · no     reviewer.md                                  │
+╰─────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Limits ────────────────────────────────────────────────╮ ╭─ Watch ──────────────────────────────────────────────────╮
 │ max seats  4  [set]                                     │ │ silent after    5m   [set]                               │
 │ max depth  1  [default]                                 │ │ review timeout  45m  [default]                           │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
-╭─ Errors ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ! a layout with a write role needs exactly one hand_in role and at least one read role                               │
-│ ! role r prompt: no prompt "" in ~/.munsu/layouts/ or the built-in prompts; add it there, or set the role's prompt   │
-│   to one that exists                                                                                                 │
-│ ! role w prompt: no prompt "" in ~/.munsu/layouts/ or the built-in prompts; add it there, or set the role's prompt   │
-│   to one that exists                                                                                                 │
-╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ → fix them, then run munsu check                                                                                     │
 │ → munsu layout show mine --yaml                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
