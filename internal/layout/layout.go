@@ -158,12 +158,27 @@ func Parse(data []byte) (*Layout, error) {
 	return l, nil
 }
 
+// ParseNamed is Parse for the layout in file name: an absent name: takes the file name, and a
+// different one is refused.
+func ParseNamed(name string, data []byte) (*Layout, error) {
+	l, err := Parse(data)
+	if err != nil {
+		return nil, err
+	}
+	if l.Name == "" {
+		l.Name = name
+	} else if l.Name != name {
+		return nil, fmt.Errorf("file %s.yaml names %q; set name: %s in it", name, l.Name, name)
+	}
+	return l, nil
+}
+
 func Load(name, userDir string) (*Layout, error) {
 	data, isBuiltin, err := Source(name, userDir)
 	if err != nil {
 		return nil, err
 	}
-	l, err := Parse(data)
+	l, err := ParseNamed(name, data)
 	if err != nil && isBuiltin {
 		return nil, fmt.Errorf("built-in layout %s: %w", name, err)
 	}

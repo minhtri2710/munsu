@@ -331,20 +331,31 @@ func TestFleet(t *testing.T) {
 
 func TestLoadUserOverride(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte("name: mine\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if l, err := Load("solo", dir); err != nil || l.Name != "mine" {
-		t.Fatalf("override not used: %v %v", l, err)
-	}
 	if _, err := Load("nope", dir); err == nil {
 		t.Fatal("missing layout loaded")
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("nmae: x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load("bad", dir); err == nil || !strings.HasPrefix(err.Error(), filepath.Join(dir, "bad.yaml")+": yaml: line 1: ") {
-		t.Fatalf("malformed override: %v", err)
+	for _, c := range []struct {
+		name, body, want string
+	}{
+		{"malformed", "nmae: x\n", "bad.yaml: yaml: line 1: "},
+		{"the file's name", "name: solo\nwatch: {silent_after: 7m}\n", ""},
+		{"no name", "watch: {silent_after: 7m}\n", ""},
+		{"another name", "name: mine\nwatch: {silent_after: 7m}\n", `solo.yaml names "mine"; set name: solo`},
+	} {
+		file := "solo"
+		if c.name == "malformed" {
+			file = "bad"
+		}
+		if err := os.WriteFile(filepath.Join(dir, file+".yaml"), []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, err := Load(file, dir)
+		switch {
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: err %v, want %q", c.name, err, c.want)
+		case c.want == "" && (err != nil || l.Name != "solo" || l.Watch.SilentAfter != 7*time.Minute):
+			t.Errorf("%s: override not used: %+v %v", c.name, l, err)
+		}
 	}
 }
 

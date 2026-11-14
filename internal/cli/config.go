@@ -660,7 +660,8 @@ func (a *app) settingsForm(s settings) error {
 	}
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Defaults.Host, "unset")+")", slices.Clone(pane.Hosts)...)
 	sel("Worktree provider", s.worktree, "default ("+d.Worktree("")+")", slices.Clone(worktree.Names)...)
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", layout.Layouts.List(a.e.Home.Layouts())...)
+	offered := slices.DeleteFunc(layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e))
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", offered...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))

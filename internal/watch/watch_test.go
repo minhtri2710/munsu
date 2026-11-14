@@ -934,7 +934,7 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "duplicate"},
 		{"worker in the primary at the round's sha", func(f *fixture) string {
-			os.WriteFile(f.e.Home.Layouts("dtrio.yaml"), []byte(strings.Replace(trio, "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md", 1)), 0o600)
+			os.WriteFile(f.e.Home.Layouts("dtrio.yaml"), []byte(strings.NewReplacer("name: trio", "name: dtrio", "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md").Replace(trio)), 0o600)
 			f.e.Config.Defaults.Worktree = ""
 			f.start("tr", "dtrio")
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
@@ -6271,7 +6271,7 @@ func TestCouncilVote(t *testing.T) {
 func TestCouncilNoticeCap(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Layouts("crowd.yaml"), []byte(strings.Replace(poll, "count: 3", "count: 64", 1)), 0o600)
+	os.WriteFile(f.e.Home.Layouts("crowd.yaml"), []byte(strings.NewReplacer("name: poll", "name: crowd", "count: 3", "count: 64").Replace(poll)), 0o600)
 	tk := f.start("t1", "crowd")
 	body := []byte(strings.Repeat("r", 3<<10) + "\n## Remember\n" + strings.Repeat("m", 3<<10))
 	for _, s := range tk.Readers(1) {

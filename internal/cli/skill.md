@@ -23,10 +23,10 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `install` would write now) and `restart_needed`: after you install a new munsu binary, it
    stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,
    `--worktree` and `--layout` set that project's keys; without it they set the defaults.
-   `--layout` takes only a name `munsu layout list` shows; init refuses any other before it
-   writes. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
+   A layout key (`--layout` here, or in `munsu config edit`) must name a layout that loads and passes
+   `munsu check`; init and `munsu config edit` refuse any other before they write. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it
-   fails on a layout `config.yaml` names that does not exist, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
+   fails on a layout `config.yaml` names that does not exist, does not load or fails validation, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task, or a task whose task.yaml or layout.yaml does not load: munsu skips it
    and deletes nothing, so move a stray out; fix a task's file, and move its dir out only once its seats no longer run. Its one `no_watcher` finding means the home's watcher is
@@ -86,7 +86,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers,
    but it sets no `reports_to`, so the sergeant and each soldier reach only you. In a copy (`munsu layout new`) with
    `reports_to: sergeant` on `soldier`, soldier and sergeant message each other, but soldiers do not reach one another and a soldier no longer reaches you.
-   `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
+   `munsu layout new` copies one to change with `munsu layout edit`; a layout file's `name:` is its file name, or absent, and munsu refuses any other; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role's `prompt:` names a file beside the layout, in `~/.munsu/layouts/`, or a built-in prompt; its seat reads `$MUNSU_ROLE`, the task's copy of it with the `config.yaml` `prompts` for the role appended, taken at start, so a later edit does not reach it. It reads its brief in `$MUNSU_BRIEF`: the task's, plus the `-m` text of the `munsu spawn` that added it. A role's `count`, its seats, is at least 1.
    A role that sets no harness runs yours, the agent running munsu, or the one `--harness` names,
    and every built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To

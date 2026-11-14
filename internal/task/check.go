@@ -193,7 +193,11 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	for _, r := range PromptErrors(h, c) {
 		errs = append(errs, r.Error())
 	}
-	for _, l := range DanglingLayouts(c, names) {
+	okLayout := map[string]bool{}
+	for _, r := range rs {
+		okLayout[r.name] = r.ok()
+	}
+	for _, l := range DanglingLayouts(c, names, func(n string) bool { return !okLayout[n] }) {
 		bad(h.Config(), errors.New(l+"; "+DanglingLayoutStep))
 	}
 	for i, p := range c.Prompts {
@@ -291,18 +295,46 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 // DanglingLayoutStep ends check's error for a layout key that names no layout.
 const DanglingLayoutStep = "pick one from munsu layout list and set it with " + EditConfig
 
-func DanglingLayouts(c *config.Config, names []string) []string {
+// DanglingLayouts are the layout keys of c that start would refuse: one that names no layout in
+// names, or whose layout refused reports true for.
+func DanglingLayouts(c *config.Config, names []string, refused func(name string) bool) []string {
 	keys := map[string]string{"defaults.layout": c.Defaults.Layout}
 	for p, pc := range c.Projects {
 		keys["projects."+p+".layout"] = pc.Layout
 	}
 	var out []string
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
-		if v := keys[k]; v != "" && !slices.Contains(names, v) {
+		switch v := keys[k]; {
+		case v == "":
+		case !slices.Contains(names, v):
 			out = append(out, fmt.Sprintf("%s %q names no built-in or user layout", k, v))
+		case refused(v):
+			out = append(out, fmt.Sprintf("%s %q names a layout that does not load or fails validation; munsu layout show %s says why", k, v, v))
 		}
 	}
 	return out
+}
+
+// LayoutRefused is DanglingLayouts' refused for the layouts of e's home, read as LoadChecked does.
+func LayoutRefused(e Env) func(name string) bool {
+	return func(n string) bool { _, err := LoadChecked(e, n); return err != nil }
+}
+
+// LoadChecked loads layout name and fails when it does not load or, for a user layout, fails
+// validation.
+func LoadChecked(e Env, name string) (*layout.Layout, error) {
+	dir := e.Home.Layouts()
+	l, err := layout.Load(name, dir)
+	if err != nil {
+		return nil, err
+	}
+	if _, builtin, _ := layout.Source(name, dir); builtin {
+		return l, nil
+	}
+	if errs := LayoutErrors(e, l); len(errs) > 0 {
+		return nil, fmt.Errorf("%s: %s", filepath.Join(dir, name+".yaml"), strings.Join(errs, "; "))
+	}
+	return l, nil
 }
 
 // layoutRead is one layout as check reads it: from over when over holds it, else from the
@@ -337,7 +369,7 @@ func readLayouts(e Env, over map[string][]byte) []layoutRead {
 		r.l, r.load = layout.Load(n, ldir)
 		if data, ok := over[n]; ok {
 			uerr = nil
-			if r.l, r.load = layout.Parse(data); r.load != nil {
+			if r.l, r.load = layout.ParseNamed(n, data); r.load != nil {
 				r.l, r.load = nil, fmt.Errorf("%s: %w", r.path, r.load)
 			}
 		}

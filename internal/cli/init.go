@@ -121,9 +121,10 @@ munsu init --plugin notify`,
 			if err := write(func(c *config.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is
 				// recorded.
-				if ldir := a.e.Home.Layouts(); ly != "" && !slices.Contains(layout.Layouts.List(ldir), ly) {
-					return fmt.Errorf("--layout %q names no built-in or user layout in %s/; pick one from munsu layout list", ly, ldir)
-				}
+				e := a.e
+				e.Config = c
+				names, refused := layout.Layouts.List(e.Home.Layouts()), task.LayoutRefused(e)
+				old := task.DanglingLayouts(c, names, refused)
 				d := &c.Defaults
 				for _, k := range []struct {
 					key      *string
@@ -153,6 +154,10 @@ munsu init --plugin notify`,
 						c.Projects = map[string]config.Project{}
 					}
 					c.Projects[name] = pc
+				}
+				refs := slices.DeleteFunc(task.DanglingLayouts(c, names, refused), func(r string) bool { return slices.Contains(old, r) })
+				if len(refs) > 0 {
+					return fmt.Errorf("%s; pick one from munsu layout list, then run munsu init again", strings.Join(refs, "; "))
 				}
 				return nil
 			}); err != nil {
@@ -271,7 +276,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			for _, r := range task.GoneProjects(c) {
 				cs = append(cs, check{Name: "project path", Detail: esc.Strip(r.Why), Fix: a.leadStep(r.Step + ", then run munsu doctor"), group: "Config", label: "project path"})
 			}
-			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts())); len(refs) > 0 {
+			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)); len(refs) > 0 {
 				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
 				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
 			}
