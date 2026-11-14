@@ -421,7 +421,7 @@ munsu send lead "which config file wins?"`,
 				if a.e.Seat != "" {
 					if n := taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Read().Held; n > 0 {
 						res["held"] = n
-						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", n)
+						held = fmt.Sprintf("the mail cap (%d messages a minute) holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", watch.MailCap, n)
 					}
 				}
 			}

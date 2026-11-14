@@ -296,7 +296,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	if o.Capped {
 		k := o.Sender
 		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return w.sys.now().Sub(at) >= time.Minute })
-		if len(w.sent[k]) >= mailCap {
+		if len(w.sent[k]) >= MailCap {
 			w.hold(t, o.From, own, p)
 			return
 		}
@@ -381,7 +381,7 @@ func (w *watcher) heldNotice(t *task.Task, s string) {
 			return
 		}
 	}
-	w.notice(box{root, "lead"}, k, fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
+	w.notice(box{root, "lead"}, k, fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, MailCap, dir, t.ID, s))
 }
 
 // check is the watcher's route check: from is "lead" or a seat of t, to is <id>/<seat>.

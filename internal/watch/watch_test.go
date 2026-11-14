@@ -2685,23 +2685,23 @@ func TestMailCap(t *testing.T) {
 	out, at := f.sd("t1", "soldier-1").Outbox(), time.Now().Add(-time.Hour)
 	os.MkdirAll(out, 0o700)
 	var names, sent []string
-	for i := 1; i <= mailCap+2; i++ {
-		p := filepath.Join(out, fmt.Sprintf("%08x-0000-4000-8000-000000000000", mailCap+2-i))
+	for i := 1; i <= MailCap+2; i++ {
+		p := filepath.Join(out, fmt.Sprintf("%08x-0000-4000-8000-000000000000", MailCap+2-i))
 		if err := errors.Join(os.WriteFile(p, fmt.Appendf(nil, "to: t1/lead\n\ncap%d", i), 0o600), os.Chtimes(p, at, at.Add(time.Duration(i)*time.Second))); err != nil {
 			t.Fatal(err)
 		}
 		names, sent = append(names, filepath.Base(p)), append(sent, fmt.Sprintf("cap%d", i))
 	}
 	f.files()
-	if h, _ := os.ReadDir(f.sd("t1", "soldier-1").Held()); len(h) != 2 || h[0].Name() != names[mailCap+1] || h[1].Name() != names[mailCap] {
-		t.Fatalf("held %v, want the newest %v", h, names[mailCap:])
+	if h, _ := os.ReadDir(f.sd("t1", "soldier-1").Held()); len(h) != 2 || h[0].Name() != names[MailCap+1] || h[1].Name() != names[MailCap] {
+		t.Fatalf("held %v, want the newest %v", h, names[MailCap:])
 	}
-	if got := read(); !slices.Equal(got, append(sent[:mailCap:mailCap], "held")) {
+	if got := read(); !slices.Equal(got, append(sent[:MailCap:MailCap], "held")) {
 		t.Fatalf("lead read %v", got)
 	}
-	send(f.e, "t1/soldier-1", mailCap+2)
+	send(f.e, "t1/soldier-1", MailCap+2)
 	send(soldier, "lead", 1)
-	if n := notices(); len(f.inbox("t1", "lead")) != mailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != mailCap+2 {
+	if n := notices(); len(f.inbox("t1", "lead")) != MailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != MailCap+2 {
 		t.Fatalf("lead %v, held %d, soldier %v", f.inbox("t1", "lead"), held(), f.inbox("t1", "soldier-1"))
 	}
 	f.notice("t1", notices()[0], []string{"t1/soldier-1 sent over 10 messages in a minute", f.sd("t1", "soldier-1").Held(), "munsu release t1/soldier-1"}, nil)
@@ -2709,7 +2709,7 @@ func TestMailCap(t *testing.T) {
 		t.Fatalf("released %d: %v", n, err)
 	}
 	f.files()
-	if len(f.inbox("t1", "lead")) != mailCap+4 || held() != 0 {
+	if len(f.inbox("t1", "lead")) != MailCap+4 || held() != 0 {
 		t.Fatalf("after release: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
 	if got := read(); !slices.Equal(got, []string{"cap11", "cap12", "x"}) {
@@ -2717,7 +2717,7 @@ func TestMailCap(t *testing.T) {
 	}
 	f.clock = f.clock.Add(time.Minute)
 	send(soldier, "lead", 1)
-	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
+	if len(f.inbox("t1", "lead")) != MailCap+5 || held() != 0 {
 		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
 	f.clock = f.clock.Add(time.Minute)
@@ -2726,13 +2726,13 @@ func TestMailCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	send(soldier, "lead", 1)
-	for range mailCap {
+	for range MailCap {
 		f.files()
 	}
 	os.Remove(in)
 	os.Rename(in+".keep", in)
 	send(soldier, "lead", 1)
-	if len(f.inbox("t1", "lead")) != mailCap+7 || held() != 0 {
+	if len(f.inbox("t1", "lead")) != MailCap+7 || held() != 0 {
 		t.Fatalf("after failed links: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
 	crash := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
@@ -2749,7 +2749,7 @@ func TestChildHeld(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.child()
-	for range mailCap + 1 {
+	for range MailCap + 1 {
 		if _, err := task.Send(f.seatEnv("gk", "soldier-1"), "lead", []byte("x"), false, false); err != nil {
 			t.Fatal(err)
 		}

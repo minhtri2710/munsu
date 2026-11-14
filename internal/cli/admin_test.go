@@ -80,8 +80,8 @@ func TestAdminGolden(t *testing.T) {
 				cfg.Plugins.Pins = map[string]config.Pin{"p1": {Quarantine: cause}}
 			}
 			write(t, r.h.Config(), cfg)
-			write(t, r.h.Layouts("mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write, model: opus, "+
-				"args: [--settings, /very/long/path/to/settings/file.json]}\n  r: {harness: pi, count: 1, access: read}\nlimits: {max_seats: 4}\nwatch: {silent_after: 5m}\n"))
+			write(t, r.h.Layouts("mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 1, access: write, hand_in: true, prompt: soldier.md, model: opus, "+
+				"args: [--settings, /very/long/path/to/settings/file.json]}\n  r: {harness: pi, count: 1, access: read, prompt: reviewer.md}\nlimits: {max_seats: 4}\nwatch: {silent_after: 5m}\n"))
 			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
 			if strings.Contains(c.name, "-deep-") {
 				write(t, r.h.Layouts("deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
@@ -314,10 +314,11 @@ func TestListSource(t *testing.T) {
 		file    string
 		name    string
 		linked  string // a built-in the user dir holds a dangling link of, as does gone
+		broken  string // a replacement in the built-in that loads but fails validation, as file broken; "" for none
 		want    map[string]string
 	}{
-		{[]string{"layout", "list"}, layout.Layouts.Load, store.Home.Layouts, "solo.yaml", "solo", "scout", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user"}},
-		{[]string{"harness", "list"}, harness.Adapters.Load, store.Home.Harnesses, "pi.yaml", "pi", "claude", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
+		{[]string{"layout", "list"}, layout.Layouts.Load, store.Home.Layouts, "solo.yaml", "solo", "scout", "count: 1, access: write", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in", "gone": "user", "broken": "user"}},
+		{[]string{"harness", "list"}, harness.Adapters.Load, store.Home.Harnesses, "pi.yaml", "pi", "claude", "", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in", "gone": "user"}},
 	} {
 		t.Run(c.args[0], func(t *testing.T) {
 			r := newRig(t, false)
@@ -327,7 +328,11 @@ func TestListSource(t *testing.T) {
 				t.Fatalf("built-in %s: %v, built-in %v", c.name, err, isBuiltin)
 			}
 			write(t, c.user(r.h, c.file), builtin)
+			brokenYAML := []byte(strings.Replace(strings.Replace(string(builtin), "name: "+c.name, "name: broken", 1), c.broken, "count: 0, access: write", 1))
 			write(t, c.user(r.h, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))
+			if c.broken != "" {
+				write(t, c.user(r.h, "broken.yaml"), brokenYAML)
+			}
 			for _, n := range []string{c.linked, "gone"} {
 				if err := os.Symlink(filepath.Join(r.h.Root, "nowhere"), c.user(r.h, n+".yaml")); err != nil {
 					t.Fatal(err)
@@ -343,13 +348,28 @@ func TestListSource(t *testing.T) {
 			have := map[string]string{}
 			for _, e := range got {
 				have[e["name"]] = e["source"]
-				if bad := e["invalid"] != ""; bad != (e["name"] == "gone") {
-					t.Errorf("%s: invalid %q; only the dangling link gone is invalid", e["name"], e["invalid"])
+				if bad := e["invalid"] != ""; bad != (e["name"] == "gone" || e["name"] == "broken") {
+					t.Errorf("%s: invalid %q; only gone (dangling link) and broken (fails validation) are invalid", e["name"], e["invalid"])
+				}
+				if e["name"] == "broken" && !(strings.Contains(e["invalid"], "count") && strings.Contains(e["invalid"], "broken.yaml")) {
+					t.Errorf("broken: invalid %q lacks the count error or the file name", e["invalid"])
 				}
 			}
 			for n, src := range c.want {
 				if have[n] != src {
 					t.Errorf("%s: source %q, want %q in %v", n, have[n], src, have)
+				}
+			}
+			if c.broken != "" {
+				tty := newRig(t, true)
+				tty.a.width = 120
+				write(t, tty.h.Config(), config.Config{})
+				write(t, c.user(tty.h, "broken.yaml"), brokenYAML)
+				if code := tty.run(c.args...); code != 0 {
+					t.Fatalf("exit %d: %s", code, tty.err.String())
+				}
+				if out := tty.out.String(); !strings.Contains(out, "invalid") || !strings.Contains(out, "count") {
+					t.Errorf("layout list marks:\n%s", out)
 				}
 			}
 			if c.args[0] == "harness" {
