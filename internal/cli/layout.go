@@ -198,7 +198,7 @@ func layoutMapping(data []byte) (*yaml.Node, error) {
 // disk is the user file's bytes, nil when data is the built-in's.
 func (a *app) layoutForm(name string, disk, data []byte) error {
 	again := "munsu layout edit " + name
-	l, err := layout.Parse(data)
+	l, err := layout.ParseNamed(name, data)
 	if err == nil {
 		_, err = layoutMapping(data)
 	}

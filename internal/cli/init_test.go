@@ -70,8 +70,13 @@ func TestInitProjectRefusals(t *testing.T) {
 		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo"},
 		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh"},
 		{"project layout that names no layout", true, false, "", nil, []string{"--project", "web", "--layout", "nosuch"},
-			`--layout \"nosuch\" names no built-in or user layout in`, ""},
-		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `--layout \"nosuch\" names no built-in or user layout in`, ""},
+			`projects.web.layout \"nosuch\" names no built-in or user layout`, ""},
+		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
+		{"defaults layout that fails validation", true, false, "", nil, []string{"--layout", "fails"}, `defaults.layout \"fails\" names a layout that does not load or fails validation`, ""},
+		{"project layout that does not parse", true, false, "", nil, []string{"--project", "web", "--layout", "broken"}, `projects.web.layout \"broken\" names a layout that does not load or fails validation`, ""},
+		{"project's own layout names no layout, set again", true, false, "", []string{"web=nosuch"}, []string{"--project", "web", "--layout", "nosuch"}, `projects.web.layout \"nosuch\"`, ""},
+		{"project's own layout fails validation, set again", true, false, "", []string{"web=fails"}, []string{"--project", "web", "--layout", "fails"}, `projects.web.layout \"fails\"`, ""},
+		{"other project's layout fails validation, none recorded", true, false, "", []string{"old=fails"}, []string{"--project", "web"}, "", ""},
 		{"project layout a built-in", true, false, "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
 		{"project layout a user layout", true, false, "", nil, []string{"--project", "web", "--layout", "mine"}, "", ""},
 		{"defaults layout a user layout", true, false, "", nil, []string{"--layout", "mine"}, "", ""},
@@ -85,7 +90,8 @@ func TestInitProjectRefusals(t *testing.T) {
 				cfg.Projects[dir(c.recorded)] = config.Project{Path: repo}
 			}
 			for _, o := range c.others {
-				cfg.Projects[dir(o)] = config.Project{Path: "/src/" + dir(o)}
+				o, ly, _ := strings.Cut(o, "=")
+				cfg.Projects[dir(o)] = config.Project{Path: "/src/" + dir(o), Layout: ly}
 			}
 			if c.plugin {
 				r.installPlugin(t, "p", "")
@@ -93,9 +99,11 @@ func TestInitProjectRefusals(t *testing.T) {
 			path := r.h.Config()
 			write(t, path, cfg)
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
+			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
+			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
-				in := c.typed + "\n" + settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layout.Layouts.List(r.h.Layouts()), func(n string) bool { return n == "fails" || n == "broken" }), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			}
 			code := r.run(append([]string{"init"}, c.args...)...)

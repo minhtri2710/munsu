@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"maps"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,7 +147,7 @@ munsu layout show squad
 munsu layout new mine --from squad`,
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), Example: `munsu layout list`, RunE: func(*cobra.Command, []string) error {
 			names := layout.Layouts.List(dir())
-			a.emit(listed(layout.Layouts, names, dir(), func(n, d string) error { _, err := a.loadChecked(n, d); return err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
+			a.emit(listed(layout.Layouts, names, dir(), func(n, _ string) error { _, err := task.LoadChecked(a.e, n); return err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
@@ -184,25 +183,13 @@ func (a *app) layoutErrors(name, dir string, l *layout.Layout) []string {
 	return task.LayoutErrors(a.e, l)
 }
 
-// loadChecked loads layout name and fails when it does not load or fails validation.
-func (a *app) loadChecked(name, dir string) (*layout.Layout, error) {
-	l, err := layout.Load(name, dir)
-	if err != nil {
-		return nil, err
-	}
-	if errs := a.layoutErrors(name, dir, l); len(errs) > 0 {
-		return nil, fmt.Errorf("%s: %s", filepath.Join(dir, name+".yaml"), strings.Join(errs, "; "))
-	}
-	return l, nil
-}
-
 func (a *app) layoutTable(names []string, dir string) string {
 	r := a.r()
 	var rows [][]string
 	var notes []string
 	for _, n := range names {
 		src := source(layout.Layouts, n, dir)
-		l, err := a.loadChecked(n, dir)
+		l, err := task.LoadChecked(a.e, n)
 		if err != nil {
 			rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
 			notes = append(notes, ui.Tilde(esc.Strip(err.Error())))

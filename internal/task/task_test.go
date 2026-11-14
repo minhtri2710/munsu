@@ -1170,6 +1170,7 @@ func TestReviewRounds(t *testing.T) {
 
 func TestReviewRefusals(t *testing.T) {
 	t.Parallel()
+	duoBoard := strings.Replace(duo, "name: duo", "name: board", 1)
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name, layout string
@@ -1183,8 +1184,8 @@ func TestReviewRefusals(t *testing.T) {
 		}, "waits for advisor-2.r1; advisor-2.r1 is dead, and unless it is restarted the round counts it absent at %t: revive it with munsu restart t1/advisor-2.r1"},
 		{"a concluded council", board, func(f *fixture, tk *Task) { endRound(f, tk) }, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
-		{"hand-in head at the base sha", duo, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
-		{"hand-in head committed before done", duo, func(f *fixture, tk *Task) { f.work(tk) }, ""},
+		{"hand-in head at the base sha", duoBoard, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
+		{"hand-in head committed before done", duoBoard, func(f *fixture, tk *Task) { f.work(tk) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

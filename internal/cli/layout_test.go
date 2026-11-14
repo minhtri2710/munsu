@@ -26,6 +26,12 @@ roles:
   r: {count: 1, access: read, prompt: reviewer.md} # reads
 `
 
+// failsYAML parses and fails validation, since no harness nosuch exists; brokenYAML does not parse.
+const (
+	failsYAML  = "name: fails\nroles:\n  r: {harness: nosuch, count: 1, access: read, prompt: reviewer.md}\n"
+	brokenYAML = "name: broken\nroles: [\n"
+)
+
 // PATH holds no harness, so no models_cmd runs.
 func layoutHome(t *testing.T, r *rig, config string) string {
 	t.Helper()
@@ -126,6 +132,9 @@ func TestLayoutRefusals(t *testing.T) {
 		{"file with the editor", "", map[string]string{"$HOME/cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml", "--editor"}, two, "",
 			"--file and --editor each give the whole new file; run munsu layout edit mine --file $HOME/cand.yaml, or munsu layout edit mine --editor"},
 		{"file without a terminal", "", map[string]string{"$HOME/cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "", ""},
+		{"file names another layout", "", map[string]string{"$HOME/cand.yaml": strings.Replace(two, "name: mine", "name: other", 1)}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "",
+			"mine.yaml: file mine.yaml names \"other\"; set name: mine in it"},
+		{"file with no name", "", map[string]string{"$HOME/cand.yaml": strings.Replace(two, "name: mine\n", "", 1)}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "", ""},
 		{"file adds an error check reports", "", map[string]string{"$HOME/cand.yaml": zero}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "",
 			"mine.yaml not written; munsu check would report new errors:\n$HOME/.munsu/layouts/mine.yaml: role w: count must be at least 1\n$HOME/.munsu/layouts/mine.yaml: role w: the hand-in role needs count 1 and access write\nyour edit is kept in $HOME/.munsu/edits/mine-"},
 		{"rm of a built-in", "", nil, []string{"rm", "solo"}, "", "",
@@ -284,13 +293,13 @@ roles:
 		name, body, in string
 		want           map[string]string
 	}{
-		{"anchored model", "name: anc\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: &m opus}\n" +
+		{"anchored model", "name: alias\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: &m opus}\n" +
 			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: *m}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
 			map[string]string{"a": "1 sonnet", "b": "1 opus"}},
-		{"plain model", "name: anc\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: opus}\n" +
+		{"plain model", "name: alias\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: opus}\n" +
 			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: opus}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
 			map[string]string{"a": "1 sonnet", "b": "1 opus"}},
-		{"aliased role", "name: ali\nroles:\n  a: &c {harness: claude, count: 1, access: read, prompt: reviewer.md}\n  b: *c\n" +
+		{"aliased role", "name: alias\nroles:\n  a: &c {harness: claude, count: 1, access: read, prompt: reviewer.md}\n  b: *c\n" +
 			"  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n", keep + "0\n2\n\n\n\n\n\n\n" + keep,
 			map[string]string{"a": "1 ", "b": "2 ", "w": "1 "}},
 	} {
