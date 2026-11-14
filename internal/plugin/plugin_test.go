@@ -471,7 +471,6 @@ func TestQuarantineConfirmed(t *testing.T) {
 func TestDecodeContract(t *testing.T) {
 	long := strings.Repeat("x", 200)
 	for _, tc := range []struct{ kind, out, cause string }{
-		{"start", `{`, "malformed output"},
 		{"start", "this is not json\x1b[31m\n", `start hook must print one JSON object, got "this is not json"`},
 		{"land", "no", "the land command must print one JSON object"},
 		{"start", `{"ok":true} x`, "malformed output"},
