@@ -516,8 +516,8 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		}
 		h.failedAt[f.Provider] = true
 		// A failure with no live pass is already in the note of the project that needs it.
-		line := esc.Strip(f.Line())
-		if !slices.ContainsFunc(h.notes, func(s string) bool { return strings.Contains(s, line) }) {
+		line, need := esc.Strip(f.Line()), " needs "+esc.Strip(f.Provider)+": "
+		if !slices.ContainsFunc(h.notes, func(s string) bool { return strings.Contains(s, need) && strings.Contains(s, line) }) {
 			h.notes = append(h.notes, esc.Strip(fmt.Sprintf("%s %s %s: %s", h.name, f.Version, f.Provider, line)))
 		}
 	}

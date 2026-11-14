@@ -333,7 +333,7 @@ func TestVerify(t *testing.T) {
 					rows++
 				}
 				fr, failed := v.Failure("fake", "1.0", harness.Key{Provider: p.Provider, Args: p.Args})
-				if i := slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK }); failed == p.OK() || failed && (!strings.HasPrefix(fr.Cause, p.Checks[i].Name) || strings.Contains(fr.Cause, "\n") || fr.At == "") {
+				if i := slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK }); failed == p.OK() || failed && (!strings.HasPrefix(fr.Cause, p.Checks[i].Name) || strings.Contains(fr.Cause, "seat-authored") || slices.ContainsFunc(tc.screen, func(l string) bool { return strings.Contains(fr.Cause, l) }) || fr.At == "") {
 					t.Fatalf("failure for %s recorded %v %+v, checks ok %v", p.Provider, failed, fr, p.OK())
 				}
 			}
