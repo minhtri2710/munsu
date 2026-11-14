@@ -27,7 +27,8 @@
     --layout      Layout name
     -m --message  The task text
     --project     Project name from config.yaml
-    --timeout     With a wait, give up after this long and exit 3 (5m0s)
+    --timeout     With a wait, give up after this long, a duration with a unit
+                  such as 30s or 5m, and exit 3 (5m0s)
     --wait        Wait for the task's first message, then print and ack it;
                   default: on for a council layout, --wait=false opts out
 

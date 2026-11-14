@@ -24,7 +24,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,
    `--worktree` and `--layout` set that project's keys; without it they set the defaults.
    A layout key (`--layout` here, or in `munsu config edit`) must name a layout that loads and passes
-   `munsu check`; init and `munsu config edit` refuse any other before they write. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
+   `munsu check`; init refuses any other before it writes, and `munsu config edit` refuses a config that adds an error `munsu check` does not already report. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it
    fails on a layout `config.yaml` names that does not exist, does not load or fails validation, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
@@ -117,9 +117,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    spawn, start still prints the task as started, then the error, and exits 1, and the task
    stays live: fix the cause, then respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
    `munsu start <id>`. With no capture to show, `munsu ls <id>/<seat>` says why in a note: a
-   `starting` seat is still being spawned, and a dead, retired, ended or stopped seat has no saved
-   capture because its pane never opened or closed before munsu read it; why a seat did not
-   start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
+   `starting` seat is still being spawned, and a dead, retired, ended or stopped seat with no saved
+   capture lacks it because its pane never opened or closed before munsu read it; one that saved its screen at its stop, a retired seat included, still shows it, with no note. Why a seat did not start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
    A start killed before it wrote the task leaves a dir `munsu doctor` names as `stray_entry`. A
    `git-worktree` writer killed before its tree was added respawns on its branch; otherwise the
    error names the step. After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows
@@ -146,7 +145,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default {{.InboxWait}}) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too, `release` only when it releases some. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. While lead mail waits, the pane that ran `munsu start` is notified `munsu: unread messages for task <id>; run munsu inbox`: on herdr a herdr notification, on Rex a desktop notification, on tmux a `display-message` on the status line of the client tmux picks, not in the pane. A herdr lead also gets the doorbell line typed into its pane, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; munsu types nothing else into your pane. A lead with no pane gets neither. When you are not between steps, keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
+   limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too, `release` only when it releases some. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap already holds some of the seat's mail, its `send` says how many under `held`, not counting the message just sent, which `munsu ls` counts once the watcher has seen it. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. While lead mail waits, the pane that ran `munsu start` is notified `munsu: unread messages for task <id>; run munsu inbox`: on herdr a herdr notification, on Rex a desktop notification, on tmux a `display-message` on the status line of the client tmux picks, not in the pane. A herdr lead also gets the doorbell line typed into its pane, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; munsu types nothing else into your pane. A lead with no pane gets neither. When you are not between steps, keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
    In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
    live child task, and its latest round has an outcome; a stopped task's record reads the same and lists `older`, the `at` and `path` of earlier runs of its id.
    ```sh
@@ -353,8 +352,8 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 Start a standing `fleet` task instead of leading each task yourself. Its captain seat starts
 child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
 with `munsu send lead`. A child start names its layout with `--layout`, one of the parent
-layout's `children.layouts` (`munsu layout show fleet`); without it the start is refused.
-You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task with live children needs `--children stop` or `--children reparent`,
+layout's `children.layouts` (`munsu layout show fleet`), as in `munsu start <child> --layout solo --brief FILE` typed in the captain's seat; without it the start is refused.
+You talk to the captain, and `munsu ls` shows the whole tree (`--json`: a parent's live child ids under `children`, each child's parent seat under `parent`). Stopping a task with live children needs `--children stop` or `--children reparent`,
 and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`);
 reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is

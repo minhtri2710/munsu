@@ -261,7 +261,7 @@ munsu inbox --wait`,
 	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
 	c.Flags().BoolVar(&wait, "wait", false, "wait for the task's first message, then print and ack it; default: on for a council layout, --wait=false opts out")
-	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long and exit 3")
+	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
 }
@@ -417,11 +417,12 @@ munsu send lead "which config file wins?"`,
 					res["on_hold"] = true
 				}
 				a.queued("the message waits")
-				// The cap counts in the watcher, so a seat's send knows only what it holds now.
+				// The cap counts in the watcher, so a seat's send knows only what was held before this
+				// message; ls counts this one too once the watcher has seen it.
 				if a.e.Seat != "" {
 					if n := taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Read().Held; n > 0 {
 						res["held"] = n
-						held = fmt.Sprintf("the mail cap (%d messages a minute) holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", watch.MailCap, n)
+						held = fmt.Sprintf("the mail cap (%d messages a minute) already holds %d of your earlier messages until the lead releases them, and holds this one too if it is over the cap; munsu ls counts it once the watcher has seen it", watch.MailCap, n)
 					}
 				}
 			}
@@ -522,7 +523,7 @@ munsu inbox --wait --timeout 5m`,
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
 	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
-	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long and exit 3")
+	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	return c
 }
 

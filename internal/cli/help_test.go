@@ -44,6 +44,7 @@ func TestHelpGolden(t *testing.T) {
 	}{
 		{"help-root", false, []string{"--help"}},
 		{"help-start", false, []string{"start", "--help"}},
+		{"help-inbox", false, []string{"inbox", "--help"}},
 		{"help-dashboard", false, []string{"dashboard", "--help"}},
 		{"help-usage-error.tty", true, []string{"spawn"}},
 		{"help-flag-error.tty", true, []string{"spawn", "--bogus"}},
