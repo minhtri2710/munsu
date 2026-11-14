@@ -163,6 +163,9 @@ func TestSpawnedSeat(t *testing.T) {
 	if err := <-spawned; err != nil {
 		t.Fatal(err)
 	}
+	if fi, err := os.Lstat(tk.dir.Brief()); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatal("Spawn replaced the shared brief", err)
+	}
 	if err := os.Remove(tk.dir.Brief()); err != nil || os.WriteFile(tk.dir.Brief(), shared, 0o600) != nil {
 		t.Fatal("brief.md was not restored", err)
 	}
@@ -177,7 +180,7 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatal("worker-1 did not fork from the hand-in branch at start")
 	}
 	brief, _ := os.ReadFile(f.execs["worker-2"].env["MUNSU_BRIEF"])
-	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") || strings.Contains(string(shared), "parser") {
+	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
 	os.MkdirAll(tk.SeatDir("worker-3").SeatYAML(), 0o700)
