@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -131,8 +133,41 @@ func TestSpawnedSeat(t *testing.T) {
 	git(t, hand.Tree.Path, "add", "h.txt")
 	git(t, hand.Tree.Path, "commit", "-q", "-m", "h")
 	tip := git(t, hand.Tree.Path, "rev-parse", "HEAD")
-	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "take the parser", "lead", ""); err != nil {
+	// With text, Spawn reads the shared brief after it made the seat dir and before it records the
+	// seat. A fifo in its place holds Spawn there until this test opens it, and the seat must
+	// already read claimed.
+	shared, err := os.ReadFile(tk.dir.Brief())
+	if err != nil || os.Remove(tk.dir.Brief()) != nil || syscall.Mkfifo(tk.dir.Brief(), 0o600) != nil {
+		t.Fatal("brief.md was not made a fifo", err)
+	}
+	spawned := make(chan error, 1)
+	go func() {
+		_, err := Spawn(context.Background(), f.e, "t1", "worker", "take the parser", "lead", "")
+		spawned <- err
+	}()
+	var fifo *os.File
+	for deadline := time.Now().Add(10 * time.Second); fifo == nil; time.Sleep(5 * time.Millisecond) {
+		select {
+		case err := <-spawned:
+			t.Fatalf("Spawn returned before it read the brief: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Spawn never read the brief")
+		}
+		fifo, _ = os.OpenFile(tk.dir.Brief(), os.O_WRONLY|syscall.O_NONBLOCK, 0)
+	}
+	held := Claimed(f.e.Home, "t1", "worker-2")
+	fifo.Write(shared)
+	fifo.Close()
+	if err := <-spawned; err != nil {
 		t.Fatal(err)
+	}
+	if err := os.Remove(tk.dir.Brief()); err != nil || os.WriteFile(tk.dir.Brief(), shared, 0o600) != nil {
+		t.Fatal("brief.md was not restored", err)
+	}
+	if !held {
+		t.Fatal("worker-2 was not claimed while Spawn read the brief")
 	}
 	w, _ := tk.seat("worker-2")
 	if got := git(t, w.Tree.Path, "rev-parse", "HEAD"); got != tip || w.Branch != "munsu/t1-worker-2" {
@@ -142,7 +177,6 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatal("worker-1 did not fork from the hand-in branch at start")
 	}
 	brief, _ := os.ReadFile(f.execs["worker-2"].env["MUNSU_BRIEF"])
-	shared, _ := os.ReadFile(tk.dir.Brief())
 	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") || strings.Contains(string(shared), "parser") {
 		t.Fatalf("worker-2 brief %q", brief)
 	}

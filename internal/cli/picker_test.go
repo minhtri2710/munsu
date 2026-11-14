@@ -96,6 +96,9 @@ func TestAttach(t *testing.T) {
 		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			holdStart(t, h, "fix.login", "soldier-2")
 		}, "seat fix.login/soldier-2 is starting: munsu is spawning it; attach once munsu ls fix.login/soldier-2 reads it alive"},
+		{"a restarting seat whose ident is the dead one", "fix.login/soldier-1", false, nil, func(t *testing.T, h store.Home, dir string) {
+			holdStart(t, h, "fix.login", "soldier-1")
+		}, "seat fix.login/soldier-1 is starting: munsu is spawning it; attach once munsu ls fix.login/soldier-1 reads it alive"},
 		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			lk, err := store.LockTasks(h, []string{"fix.login"})
 			if err != nil {
