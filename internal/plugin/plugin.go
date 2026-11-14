@@ -860,13 +860,14 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if len(data) > maxOutput {
 		return o, "output is over 1 MiB"
 	}
-	kind := h.String()
+	kind, noun := h.String(), "hook"
 	if h.IsCommand() {
-		kind = "command"
+		kind, noun = "command", "command"
 	}
+	who := "the " + h.String() + " " + noun
 	if err := json.Unmarshal(data, &raw); err != nil {
 		got := esc.Ends(esc.OneLine(string(data[:min(len(data), 256)])), 40, 20)
-		return o, fmt.Sprintf("malformed output: the %s hook must print one JSON object, got %q", kind, got)
+		return o, fmt.Sprintf("malformed output: %s must print one JSON object, got %q", who, got)
 	}
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		if !h.Allows(k) {
@@ -875,7 +876,7 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	}
 	if err := json.Unmarshal(data, &o); err != nil {
 		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) {
-			return o, fmt.Sprintf("malformed output: field %q of the %s hook has %s where %s is wanted", te.Field, kind, jsonWord(te.Value), jsonWord(te.Type.Kind().String()))
+			return o, fmt.Sprintf("malformed output: field %q of %s has %s where %s is wanted", te.Field, who, jsonWord(te.Value), jsonWord(te.Type.Kind().String()))
 		}
 		return o, "malformed output: " + err.Error()
 	}
