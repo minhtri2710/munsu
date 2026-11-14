@@ -40,13 +40,13 @@ const (
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It first finishes each
 // <record>.gc dir an earlier gc moved aside and could not delete, of any age. It skips a running
 // apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id, and
-// links, and returns the task id of each record it removed, with its stop time where two share
-// one, and how many of its lead mails were never acked; dry removes nothing. A record holding a
-// pending apply is returned as skipped. A record is moved to <record>.gc before it is deleted, so
+// links, and returns the task id and stop time of each record it removed, and how many of its
+// lead mails were never acked; dry removes nothing. A record holding a pending apply is returned
+// as skipped. A record is moved to <record>.gc before it is deleted, so
 // a failed move touches nothing. A failed delete leaves the record listed as removed, with the
 // count read before the move, and gc goes on; the error it returns at the end names each dir to
 // delete by hand. A record or leftover whose delete failed carries Left, the dir still on disk. A
-// leftover whose task.yaml is gone has no count, and its name says so.
+// leftover whose task.yaml is gone has no count, and its Note says so.
 func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
 	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
