@@ -88,6 +88,10 @@ func TestGC(t *testing.T) {
 			if err := os.Chtimes(f.e.Home.Done("acc1"), old, old); err != nil {
 				t.Fatal(err)
 			}
+			// gc counts old.1700000000's lead mail from its task.yaml alone, and so does stopped mail.
+			if m := StoppedMail(f.e); len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 {
+				t.Errorf("stopped mail %+v, want old.1700000000 with 1 unacked", m)
+			}
 			if tc.linked {
 				moved := filepath.Join(t.TempDir(), "done")
 				os.Rename(f.e.Home.Done(), moved)

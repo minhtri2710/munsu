@@ -76,9 +76,8 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		if !ok {
 			continue
 		}
-		p, t := filepath.Join(dir, d.Name()), Task{}
-		if store.ReadYAML(taskdir.Dir(p).TaskYAML(), 1<<20, &t) == nil && t.ID == id {
-			t.place = recordPlace(e, id, p)
+		p := filepath.Join(dir, d.Name())
+		if t, ok := readRecord(e, id, p); ok {
 			unacked[d.Name()], note[d.Name()] = count(t), leftoverNote
 		} else {
 			note[d.Name()] = unreadableNote
@@ -90,9 +89,12 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	}
 	for _, d := range ents {
 		id, sec, ok := doneName(d.Name())
-		p, t := filepath.Join(dir, d.Name()), Task{}
-		if !ok || !d.IsDir() || !time.Unix(sec, 0).Before(time.Now().Add(-older)) ||
-			store.ReadYAML(taskdir.Dir(p).TaskYAML(), 1<<20, &t) != nil || t.ID != id {
+		if !ok || !d.IsDir() || !time.Unix(sec, 0).Before(time.Now().Add(-older)) {
+			continue
+		}
+		p := filepath.Join(dir, d.Name())
+		t, ok := readRecord(e, id, p)
+		if !ok {
 			continue
 		}
 		switch applyOf(p, nil) {
@@ -103,7 +105,6 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 			held, why[d.Name()] = append(held, d.Name()), "its stop apply of "+strings.Join(pa.Plugins, ", ")+" is pending"
 			continue
 		}
-		t.place = recordPlace(e, id, p)
 		unacked[d.Name()] = count(t)
 		if !dry {
 			trash := p + trashSuffix
@@ -187,8 +188,19 @@ func recordAt(name string) (id, at string) {
 	return id, time.Unix(sec, 0).UTC().Format(time.RFC3339)
 }
 
+// readRecord is the task of the tasks/.done dir p, read from its task.yaml alone, which must
+// name task id. gc and StoppedMail count mail with it, so each sees the records the other does.
+func readRecord(e Env, id, p string) (t Task, ok bool) {
+	if store.ReadYAML(taskdir.Dir(p).TaskYAML(), 1<<20, &t) != nil || t.ID != id {
+		return Task{}, false
+	}
+	t.place = recordPlace(e, id, p)
+	return t, true
+}
+
 // StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether or
-// not its id is live again. A record that cannot be read is left out: munsu ls <id> names its error.
+// not its id is live again. A record whose task.yaml cannot be read, as gc reads it, is left out:
+// munsu ls <id> names its error.
 func StoppedMail(e Env) (out []Gone) {
 	ents, _ := os.ReadDir(e.Home.Done())
 	for _, d := range ents {
@@ -196,7 +208,7 @@ func StoppedMail(e Env) (out []Gone) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if t, err := LoadRecord(e, d.Name()); err == nil {
+		if t, ok := readRecord(e, id, e.Home.Done(d.Name())); ok {
 			if n := len(t.UnackedMail("lead")); n > 0 {
 				_, at := recordAt(d.Name())
 				out = append(out, Gone{id, at, e.Home.Done(d.Name()), n})
