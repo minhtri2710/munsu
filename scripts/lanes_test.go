@@ -195,10 +195,11 @@ func TestDarwin(t *testing.T) {
 			home, bin := t.TempDir(), t.TempDir()
 			locks, calls := filepath.Join(home, ".paseo", "locks"), filepath.Join(home, "calls")
 			put(t, map[string]string{
-				filepath.Join(bin, "go"):    stubGo,
-				filepath.Join(bin, "tmux"):  "#!/bin/sh\necho \"tmux $*\" >> \"$STUB_LOG\"\n",
-				filepath.Join(bin, "herdr"): "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$STUB_LOG\"\n",
-				filepath.Join(bin, "rex"):   "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "go"):     stubGo,
+				filepath.Join(bin, "tmux"):   "#!/bin/sh\necho \"tmux $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "herdr"):  "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "rex"):    "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
 			})
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
 				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
@@ -336,6 +337,13 @@ func TestDarwin(t *testing.T) {
 			if h, _ := os.ReadFile(filepath.Join(locks, "munsu-darwin", "holder")); (len(h) != 0) != (r.kind == "livelock") {
 				t.Errorf("lock holder %q left, want it only for another run's live holder", h)
 			}
+			if r.name == "all lanes pass" {
+				lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+				i := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(l, " sha "+sha) })
+				if i < 0 || i+3 > len(lines) || !strings.HasSuffix(lines[i+1], " load: stub-uptime") || !strings.HasSuffix(lines[len(lines)-2], " load: stub-uptime") || !strings.Contains(lines[len(lines)-1], "DARWIN EXIT=0") {
+					t.Errorf("output %q: want a load line after the sha line and one before the EXIT line", data)
+				}
+			}
 			if r.name == "all lanes pass" && (!strings.Contains(string(log), "TMUX=unset HERDR_ENV=unset NO_COLOR=unset HERDR_CONFIG_PATH=unset") || !strings.Contains(string(log), "HOME=munsu-lanes/"+sha[:7])) {
 				t.Errorf("calls %q lack the unset env or the run dir HOME", log)
 			}
@@ -377,7 +385,7 @@ func TestLinux(t *testing.T) {
 		absent                                 string
 	}{
 		{"container of a held slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"colima stopped"}, "docker rm"},
-		{"container whose runner is gone", "", "", "", box, "", 0, []string{"orphan container " + box, "docker rm " + box}, ""},
+		{"container whose runner is gone", "", "", "", box, "", 0, []string{"load: stub-uptime", "orphan container " + box, "docker rm " + box, "load: stub-uptime", "SWEEP EXIT=0"}, ""},
 		{"container of a live shell in no slot", "", "", "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
@@ -387,7 +395,7 @@ func TestLinux(t *testing.T) {
 		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
 		{"run fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
-		{"run passes, a new profile is created", "", "", "", "", "0", 0, []string{create, "colima stopped", "LINUX EXIT=0"}, "LINUX EXIT=1"},
+		{"run passes, a new profile is created", "", "", "", "", "0", 0, []string{"load: stub-uptime", create, "colima stopped", "load: stub-uptime", "LINUX EXIT=0"}, "LINUX EXIT=1"},
 		{"run passes, a stopped profile is started plainly", "", "", "", "", "stopped", 0, []string{plain, "colima stopped", "LINUX EXIT=0"}, "--cpu"},
 		{"ci up with no lock holder", "", "", "", "", "orphanci", 3, []string{"ABORT: ci is 'Running'", "LINUX EXIT=3"}, "run (bound"},
 		{"e2e mode", "", "", "", "", "e2e", 0, []string{"=== linux.sh e2e run", "LINUX EXIT=0"}, "ABORT"},
@@ -409,7 +417,8 @@ func TestLinux(t *testing.T) {
 				filepath.Join(bin, "ps"): "#!/bin/sh\nv=$(awk -v f=\"$2\" -v p=\"$4\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\")\n" +
 					"[ \"$2\" != lstart= ] || [ \"$LC_ALL/$TZ\" = C/UTC0 ] || v=${v:+\"$v $LC_ALL $TZ\"}\n" +
 					"[ -n \"$v\" ] && { printf '%s\\n' \"$v\"; exit 0; }\nexec " + real["ps"] + " \"$@\"\n",
-				filepath.Join(bin, "sleep"): "#!/bin/sh\n[ -f \"$HOME/nap\" ] || exec " + real["sleep"] + " \"$@\"\n. \"$HOME/nap\"\n",
+				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
+				filepath.Join(bin, "sleep"):  "#!/bin/sh\n[ -f \"$HOME/nap\" ] || exec " + real["sleep"] + " \"$@\"\n. \"$HOME/nap\"\n",
 				filepath.Join(bin, "colima"): `#!/bin/sh
 case $1 in
 list) [ -f "$HOME/ci.state" ] && echo "ci $(cat "$HOME/ci.state") aarch64";;

@@ -653,7 +653,7 @@ func (w *watcher) doorbell(b box) {
 		again := "; "
 		switch {
 		case revives:
-			step = w.e.RestartStep(b.t, b.seat, "if it is stuck, restart it with munsu restart "+b.addr()) + ": a new generation, resuming its session unless --fresh, that keeps its unread mail and is rung for it once it runs"
+			step = w.e.RestartStep(b.t, b.seat, "if it is hung, restart it with munsu restart "+b.addr()) + ": a new generation, resuming its session unless --fresh, that keeps its unread mail and is rung for it once it runs"
 			again = ", so do not send them again; "
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "

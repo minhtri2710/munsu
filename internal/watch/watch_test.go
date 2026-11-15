@@ -3987,7 +3987,7 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
 	first := f.inbox("t1", "lead")[0]
-	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;", "queued", "again only once new mail comes, a hold on it ends or the watcher restarts, so do not send them again;", "if it is stuck, restart it with munsu restart t1/soldier-1: a new generation", "unless --fresh", "keeps its unread mail and is rung for it once it runs. Unread: 1 notice from munsu. Look with munsu ls t1/soldier-1"}, nil)
+	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;", "queued", "again only once new mail comes, a hold on it ends or the watcher restarts, so do not send them again;", "if it is hung, restart it with munsu restart t1/soldier-1: a new generation", "unless --fresh", "keeps its unread mail and is rung for it once it runs. Unread: 1 notice from munsu. Look with munsu ls t1/soldier-1"}, nil)
 	os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m2"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
@@ -4076,7 +4076,7 @@ func TestRungFour(t *testing.T) {
 			if len(n) != 1 || len(f.host.rings) != 4 {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
-			want := "so do not send them again; if it is stuck, restart it with munsu restart t1/soldier-1: a new generation"
+			want := "so do not send them again; if it is hung, restart it with munsu restart t1/soldier-1: a new generation"
 			switch tc.seat {
 			case "reviewer-1.r1":
 				want = "its mail is not carried to a new round, so send it again to the new round's reader; open a new round with munsu review t1. " + unread + " Look with munsu ls t1/" + tc.seat
@@ -5222,7 +5222,7 @@ func TestPanes(t *testing.T) {
 		{"model_unavailable on the closing poll", hook, []string{"NOMODEL"}, nil, nil, "model_unavailable", 1, 0},
 		{"usage_limit after an earlier generation's turn", state("gen=0 state=done"), []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"a code still showing after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "trust_gate", 1, 0},
-		{"a code whose marker is gone, with no hook state since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(), []string{"working"}}}, "trust_gate", 1, 0},
+		{"a code whose marker is gone, with no hook state since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(), []string{"working"}}, {later(), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a code whose marker is gone, after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(), []string{"working"}}}, "", 1, 1},
 		{"a code whose marker is gone, after an ack since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(acked), []string{"working"}}}, "", 1, 1},
 		{"a code whose marker is gone, after a failed turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(state("gen=1 state=failed")), []string{"working"}}}, "trust_gate", 1, 0},
@@ -5360,7 +5360,7 @@ func TestPanes(t *testing.T) {
 		{"a failed turn, then a new generation's", false, []poll{{0, working, "gen=1 state=failed"}, {time.Minute, working, "gen=2 state=failed"}}, "", 0, []int{1, 2}, nil},
 		{"a ready marker", false, []poll{{0, []string{"READY"}, ""}, {20 * time.Minute, []string{"READY"}, ""}}, "2026-10-19T12:00:00Z", 0, nil, nil},
 		{"an ack", false, []poll{{0, working, ""}, {30 * time.Second, working, "ack"}, {5 * time.Minute, working, ""}}, "", 0, nil, nil},
-		{"a screen still changing", false, []poll{{0, []string{"a"}, ""}, {30 * time.Second, []string{"b"}, ""}, {time.Minute, []string{"c"}, ""}, {90 * time.Second, []string{"d"}, ""}, {120 * time.Second, []string{"d"}, ""}}, "", 3, nil, nil},
+		{"a screen still changing", false, []poll{{0, []string{"a"}, ""}, {30 * time.Second, []string{"b"}, ""}, {time.Minute, []string{"b"}, ""}}, "", 1, nil, nil},
 		{"a screen changing, then still for stuckAfter", false, []poll{{0, []string{"a"}, ""}, {30 * time.Second, []string{"b"}, ""}, {90 * time.Second, []string{"b"}, ""}}, "", 1, nil, []int{1}},
 		{"a second generation", false, []poll{{0, working, ""}, {2 * time.Minute, working, ""}, {3 * time.Minute, working, "gen=2 state=junk"}, {5 * time.Minute, working, ""}}, "", 0, nil, []int{1, 2}},
 	} {

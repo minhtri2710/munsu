@@ -50,7 +50,7 @@ exec 3>&1
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG" >&3; }
 # quit frees the mutex if this run holds it, writes the run's EXIT line and exits rc $1: every exit
 # after the start line has that line, and only one, so a signal between the two is ignored.
-quit() { trap '' TERM INT HUP; [ -z "$HX" ] || unlock; say "$EX EXIT=$1"; exit "$1"; }
+quit() { trap '' TERM INT HUP; [ -z "$HX" ] || unlock; say "load: $(uptime)"; say "$EX EXIT=$1"; exit "$1"; }
 # R runs one sh command line, its stderr on its stdout.
 R() { /bin/sh -c "$1" 2>&1; }
 # ci prints the profile's state (Running, Stopped), or nothing when it does not exist; cstart
@@ -59,6 +59,7 @@ ci() { colima list -p ci 2>/dev/null | awk '$1=="ci"{print $2}'; }
 cstart() { if [ -z "$(ci)" ]; then colima start -p ci --cpu 2 --memory 4 --disk 30 --activate=false; else colima start -p ci --activate=false; fi 2>&1; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
+say "load: $(uptime)"
 trap 'quit 143' TERM INT HUP
 say "host local, colima profile ci"
 LK=$ST/locks/colima-ci
