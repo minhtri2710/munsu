@@ -168,9 +168,16 @@ func ParseNamed(name string, data []byte) (*Layout, error) {
 	if l.Name == "" {
 		l.Name = name
 	} else if l.Name != name {
-		return nil, fmt.Errorf("file %s.yaml names %q; set name: %s in it", name, l.Name, name)
+		return nil, NameMismatch{name, l.Name}
 	}
 	return l, nil
+}
+
+// NameMismatch is the file File.yaml whose name: is Name, not File. Its text already gives the step.
+type NameMismatch struct{ File, Name string }
+
+func (e NameMismatch) Error() string {
+	return fmt.Sprintf("file %s.yaml names %q; set name: %s in it", e.File, e.Name, e.File)
 }
 
 func Load(name, userDir string) (*Layout, error) {

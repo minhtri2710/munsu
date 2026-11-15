@@ -95,13 +95,22 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 		return nil, refusal.Lead(key+": ", err, "")
 	}
 	if err != nil {
-		return nil, refusal.Lead("", err, fixCheck)
+		return nil, refusal.Lead("", err, LayoutStep(err))
 	}
 	return l, nil
 }
 
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.
 const fixCheck = "fix it, then run munsu check"
+
+// LayoutStep is the step after err, a layout that did not load: a mismatched name: text gives its
+// own, so none; any other error is fixCheck.
+func LayoutStep(err error) string {
+	if errors.As(err, new(layout.NameMismatch)) {
+		return ""
+	}
+	return fixCheck
+}
 
 func loadHarness(e Env, h string) (*harness.Adapter, error) {
 	a, err := harness.Load(h, e.Home.Harnesses())

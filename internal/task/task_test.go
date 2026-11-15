@@ -561,6 +561,7 @@ func TestStartRefusals(t *testing.T) {
 		onHook                       // a start hook refuses, which a dry run never runs
 		onExact                      // the host's refusal reaches the Human whole
 		onDetached                   // the refusal names a detached HEAD
+		onEnds                       // the refusal ends with its text: no step follows
 	)
 	for _, tc := range []struct {
 		name  string
@@ -836,6 +837,9 @@ func TestStartRefusals(t *testing.T) {
 		{"adapter with an unknown key", 0, func(f *fixture) {
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"colour: red\n"), 0o600)
 		}, "t1", ".munsu/harnesses/fake.yaml: yaml: line 9:…munsu check"},
+		{"user layout whose name is not its file", onEnds, func(f *fixture) {
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "name: duo", "name: other", 1)), 0o600)
+		}, "t1", `names "other"; set name: duo in it`},
 		{"user layout that does not validate", 0, func(f *fixture) {
 			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "count: 2", "count: 0", 1)), 0o600)
 		}, "t1", "layout duo does not validate…count must be at least 1…; fix it, then run munsu check"},
@@ -877,6 +881,9 @@ func TestStartRefusals(t *testing.T) {
 					// step.
 					if tc.on&onExact != 0 && wantErr != "" && err.Error() != wantErr {
 						t.Fatalf("err %q, want exactly %q", err, wantErr)
+					}
+					if tc.on&onEnds != 0 && !strings.HasSuffix(err.Error(), wantErr) {
+						t.Fatalf("err %q, want it to end with %q", err, wantErr)
 					}
 					if tc.on&onHeld != 0 {
 						return

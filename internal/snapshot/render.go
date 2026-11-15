@@ -399,7 +399,7 @@ func Steps(s Snapshot) []string {
 		for i, g := range s.StoppedMail {
 			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, task.Count(g.Unacked, "message"), ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
 		}
-		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each message in the inbox it names")
+		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it")
 	}
 	return out
 }

@@ -43,8 +43,10 @@ var verifyLayouts = map[string]string{
 	// pw's reviewer asks a plugin for its tree, which start and check refuse for a read role.
 	"pw": "name: pw\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
 		"  reviewer: {harness: fake, count: 1, access: read, worktree: wt, prompt: reviewer.md}\n",
-	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
-	"open":   "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
+	// renamed's file name is not its name:.
+	"renamed": "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
+	"either":  "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
+	"open":    "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
 	// configured's reviewer takes its model and effort from config.yaml's project roles.
 	"configured": "name: configured\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
 		"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n",
@@ -219,6 +221,7 @@ func TestVerify(t *testing.T) {
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
 		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 		{"a read role on a plugin gets git-worktree and a warning", "pw", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"project layout whose name is not its file", "renamed", "", "", nil, "", 0, allSteps, false, "", "", "set name: renamed in it"},
 		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
@@ -268,6 +271,9 @@ func TestVerify(t *testing.T) {
 			ps, err := Verify(context.Background(), f.e, "p", tc.flag, "fake")
 			end()
 			want(t, err, tc.errWords)
+			if tc.layout == "renamed" && !strings.HasSuffix(err.Error(), tc.errWords) {
+				t.Fatalf("err %q, want it to end with %q: no step follows", err, tc.errWords)
+			}
 			if _, err := os.Lstat(ran); (tc.want == "") != os.IsNotExist(err) {
 				t.Fatalf("version_cmd ran: %v, want %v", err == nil, tc.want != "")
 			}
@@ -650,10 +656,12 @@ func TestNeedsLayoutMissing(t *testing.T) {
 	}{
 		{"project layout missing", "nope", `or the built-in layouts; list them with munsu layout list`},
 		{"project layout present", "duo", ""},
+		{"project layout whose name is not its file", "renamed", `set name: renamed in it`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			os.WriteFile(f.e.Home.Layouts("renamed.yaml"), []byte(verifyLayouts["renamed"]), 0o600)
 			p := f.e.Config.Projects["p"]
 			p.Layout = tc.layout
 			f.e.Config.Projects["p"] = p
