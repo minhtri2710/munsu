@@ -5273,6 +5273,9 @@ func TestPanes(t *testing.T) {
 			if slices.Contains(n, f.key("failed", "t1", "soldier-1", st.Gen)) {
 				t.Fatalf("a failed turn with a code told failed: lead %v", n)
 			}
+			if slices.Contains(n, f.key("stuck", "t1", "soldier-1", st.Gen)) {
+				t.Fatalf("a seat that showed or cleared a code told stuck: lead %v", n)
+			}
 			set, cleared, pre, ans := 0, 0, f.key("attention", "t1", "soldier-1", st.Gen)+"_", f.key("answered", "t1", "soldier-1", st.Gen)+"_"
 			for _, k := range n {
 				switch {
@@ -5307,7 +5310,7 @@ func TestPanes(t *testing.T) {
 			}
 		})
 	}
-	t.Run("access none is never silent, but told failed once", func(t *testing.T) {
+	t.Run("access none is never silent, but told stuck and failed once", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.start("boss", "stand")
@@ -5315,14 +5318,15 @@ func TestPanes(t *testing.T) {
 		f.panes()
 		f.clock = f.clock.Add(time.Hour)
 		f.panes()
-		if n := f.inbox("boss", "lead"); len(n) != 0 {
+		stuck := f.key("stuck", "boss", "captain-1", 1)
+		if n := f.inbox("boss", "lead"); !slices.Equal(n, []string{stuck}) {
 			t.Fatalf("lead %v", n)
 		}
 		os.WriteFile(f.sd("boss", "captain-1").Busy(), []byte("gen=1 state=failed\n"), 0o600)
 		f.panes()
 		f.clock = f.clock.Add(time.Hour)
 		f.panes()
-		if n := f.inbox("boss", "lead"); !slices.Equal(n, []string{f.key("failed", "boss", "captain-1", 1)}) {
+		if n := f.inbox("boss", "lead"); !slices.Equal(n, []string{f.key("failed", "boss", "captain-1", 1), stuck}) {
 			t.Fatalf("lead %v", n)
 		}
 	})
@@ -5344,15 +5348,21 @@ func TestPanes(t *testing.T) {
 		since  string // the silent notice's quiet since, "" for none
 		saved  int    // the poll whose screen last.txt keeps
 		failed []int  // the generations told failed
+		stuck  []int  // the generations told stuck, each once
 	}{
-		{"one screen", false, []poll{{0, working, ""}, {20 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil},
-		{"claude's tool call, only its timers changed", true, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "2026-10-19T12:00:00Z", 0, nil},
-		{"claude's tool call, no quiet_ignore", false, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "", 1, nil},
-		{"claude's tool call, a line outside its timers changed", true, []poll{{0, early, ""}, {10 * time.Minute, edited, ""}, {30 * time.Minute, editedLate, ""}}, "2026-10-19T12:10:00Z", 1, nil},
-		{"busy", false, []poll{{0, working, "gen=1 state=busy"}, {20 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil},
-		{"done", false, []poll{{0, working, "gen=1 state=done"}, {20 * time.Minute, working, ""}}, "", 0, nil},
-		{"a failed turn, told once and never silent", false, []poll{{0, working, "gen=1 state=failed"}, {20 * time.Minute, working, ""}}, "", 0, []int{1}},
-		{"a failed turn, then a new generation's", false, []poll{{0, working, "gen=1 state=failed"}, {time.Minute, working, "gen=2 state=failed"}}, "", 0, []int{1, 2}},
+		{"one screen, polled three times past stuck", false, []poll{{0, working, ""}, {20 * time.Minute, working, ""}, {21 * time.Minute, working, ""}, {22 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil, []int{1}},
+		{"claude's tool call, only its timers changed", true, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "2026-10-19T12:00:00Z", 0, nil, []int{1}},
+		{"claude's tool call, no quiet_ignore", false, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "", 1, nil, nil},
+		{"claude's tool call, a line outside its timers changed", true, []poll{{0, early, ""}, {10 * time.Minute, edited, ""}, {30 * time.Minute, editedLate, ""}}, "2026-10-19T12:10:00Z", 1, nil, []int{1}},
+		{"busy", false, []poll{{0, working, "gen=1 state=busy"}, {20 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil, nil},
+		{"done", false, []poll{{0, working, "gen=1 state=done"}, {20 * time.Minute, working, ""}}, "", 0, nil, nil},
+		{"a failed turn, told once and never silent", false, []poll{{0, working, "gen=1 state=failed"}, {20 * time.Minute, working, ""}}, "", 0, []int{1}, nil},
+		{"a failed turn, then a new generation's", false, []poll{{0, working, "gen=1 state=failed"}, {time.Minute, working, "gen=2 state=failed"}}, "", 0, []int{1, 2}, nil},
+		{"a ready marker", false, []poll{{0, []string{"READY"}, ""}, {20 * time.Minute, []string{"READY"}, ""}}, "2026-10-19T12:00:00Z", 0, nil, nil},
+		{"an ack", false, []poll{{0, working, ""}, {30 * time.Second, working, "ack"}, {5 * time.Minute, working, ""}}, "", 0, nil, nil},
+		{"a screen still changing", false, []poll{{0, []string{"a"}, ""}, {30 * time.Second, []string{"b"}, ""}, {time.Minute, []string{"c"}, ""}, {90 * time.Second, []string{"d"}, ""}, {120 * time.Second, []string{"d"}, ""}}, "", 3, nil, nil},
+		{"a screen changing, then still for stuckAfter", false, []poll{{0, []string{"a"}, ""}, {30 * time.Second, []string{"b"}, ""}, {90 * time.Second, []string{"b"}, ""}}, "", 1, nil, []int{1}},
+		{"a second generation", false, []poll{{0, working, ""}, {2 * time.Minute, working, ""}, {3 * time.Minute, working, "gen=2 state=junk"}, {5 * time.Minute, working, ""}}, "", 0, nil, []int{1, 2}},
 	} {
 		t.Run("silent, "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -5370,12 +5380,16 @@ func TestPanes(t *testing.T) {
 			f.start("t1", "")
 			for _, p := range tc.polls {
 				f.clock = start.Add(p.at)
-				if p.hook != "" && !strings.HasPrefix(p.hook, fmt.Sprintf("gen=%d ", f.seat("t1", "soldier-1").Gen)) {
-					if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
+				if p.hook == "ack" {
+					if err := os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1"), nil, 0o600); err != nil {
 						t.Fatal(err)
 					}
-				}
-				if p.hook != "" {
+				} else if p.hook != "" {
+					if !strings.HasPrefix(p.hook, fmt.Sprintf("gen=%d ", f.seat("t1", "soldier-1").Gen)) {
+						if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
+							t.Fatal(err)
+						}
+					}
 					hookAt(f, "soldier-1", p.hook)
 				}
 				f.host.screen["t1/soldier-1"] = p.screen
@@ -5389,6 +5403,14 @@ func TestPanes(t *testing.T) {
 					t.Fatalf("lead %v lacks %s", n, k)
 				}
 				f.notice("t1", k, []string{"t1/soldier-1", fmt.Sprintf("generation %d", g), "API error", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1", "working"}, nil)
+				n = slices.DeleteFunc(n, func(s string) bool { return s == k })
+			}
+			for _, g := range tc.stuck {
+				k := f.key("stuck", "t1", "soldier-1", g)
+				if !slices.Contains(n, k) {
+					t.Fatalf("lead %v lacks %s", n, k)
+				}
+				f.notice("t1", k, []string{"t1/soldier-1", fmt.Sprintf("generation %d", g), "munsu attach t1/soldier-1"}, []string{"working", "munsu restart"})
 				n = slices.DeleteFunc(n, func(s string) bool { return s == k })
 			}
 			if tc.since == "" && len(n) != 0 || tc.since != "" && (len(n) != 1 || !strings.HasPrefix(n[0], f.key("silent", "t1", "soldier-1", "1")+"_")) {
@@ -5405,7 +5427,7 @@ func TestPanes(t *testing.T) {
 			}
 			f.clock = f.clock.Add(time.Hour)
 			f.panes()
-			if len(f.inbox("t1", "lead")) != len(n)+len(tc.failed) {
+			if len(f.inbox("t1", "lead")) != len(n)+len(tc.failed)+len(tc.stuck) {
 				t.Fatal("an idle seat went silent")
 			}
 		})
