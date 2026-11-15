@@ -48,6 +48,7 @@ var (
 	NoticeAnswered            = declare(NoticeKind{word: "answered", hooks: true, seated: true})
 	NoticeSilent              = declare(NoticeKind{word: "silent", hooks: true, seated: true})
 	NoticeFailed              = declare(NoticeKind{word: "failed", hooks: true, seated: true})
+	NoticeStuck               = declare(NoticeKind{word: "stuck", seated: true})
 	NoticeDecide              = declare(NoticeKind{word: "decide", hooks: true})
 	NoticeStalled             = declare(NoticeKind{word: "stalled", hooks: true})
 	NoticeCouncil             = declare(NoticeKind{word: "council", hooks: true})

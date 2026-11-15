@@ -35,6 +35,8 @@ const (
 	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
 	// unlogged.
 	gcWait = 10 * time.Minute
+	// stuckAfter is three times the slowest start seen in live captures (claude, about 19 s).
+	stuckAfter = 60 * time.Second
 )
 
 type seen struct {
@@ -252,6 +254,10 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
 	case t.CanGoSilent(s, st, data) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
+	}
+	// The key tells it once per generation, for any access, apart from silent's case above.
+	if !ok && !sn.closed && w.sys.now().Sub(sn.since) >= stuckAfter {
+		w.toLead(t, t.NoticeKey(task.NoticeStuck, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its start screen has not changed for over a minute and no hook state, ready marker or ack came; it may be a dialog munsu has no marker for, or a slow start. munsu presses nothing: look with munsu attach %[1]s.", tag, st.Gen))
 	}
 	return false
 }
