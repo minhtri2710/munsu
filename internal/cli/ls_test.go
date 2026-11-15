@@ -649,7 +649,8 @@ func TestLsStopped(t *testing.T) {
 			for i, g := range held {
 				line += fmt.Sprintf("%s%s stopped %s (1 message) in %s/", map[bool]string{true: ", "}[i > 0], g.Task, g.At, strings.Replace(taskdir.Dir(g.Path).Seat("lead").Inbox(), r.h.Root, "~/.munsu", 1))
 			}
-			if code != 0 || !slices.Equal(bare.StoppedMail, held) || strings.Contains(r.out.String(), `"older"`) || len(held) > 0 && !slices.ContainsFunc(snapshot.Steps(bare), func(st string) bool { return strings.HasPrefix(st, line) }) {
+			line += "; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it"
+			if code != 0 || !slices.Equal(bare.StoppedMail, held) || strings.Contains(r.out.String(), `"older"`) || len(held) > 0 && !slices.ContainsFunc(snapshot.Steps(bare), func(st string) bool { return st == line }) {
 				t.Errorf("bare ls: exit %d, stopped mail %+v, steps %q, want %+v", code, bare.StoppedMail, snapshot.Steps(bare), held)
 			}
 			r.run(tc.args...)

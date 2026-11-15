@@ -512,6 +512,7 @@ func TestAdminErrors(t *testing.T) {
 	}{
 		{"layout show unknown", []string{"layout", "show", "nope"}, `no layout "nope" in $HOME/.munsu/layouts/ or the built-in layouts; list them with munsu layout list`},
 		{"layout show broken", []string{"layout", "show", "broken"}, "$HOME/.munsu/layouts/broken.yaml: yaml: line 1: did not find expected node content; fix it, then run munsu check"},
+		{"layout show renamed", []string{"layout", "show", "renamed"}, `$HOME/.munsu/layouts/renamed.yaml: file renamed.yaml names "other"; set name: renamed in it`},
 		{"layout show known", []string{"layout", "show", "solo"}, ""},
 		{"harness show unknown", []string{"harness", "show", "nope"}, `unknown harness "nope"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
 		{"harness show broken", []string{"harness", "show", "broken"}, "$HOME/.munsu/harnesses/broken.yaml: yaml: line 1: colour is not a key at the top level; fix it, then run munsu check"},
@@ -534,6 +535,7 @@ func TestAdminErrors(t *testing.T) {
 			r.plugin(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			write(t, r.h.Layouts("broken.yaml"), []byte("roles: [\n"))
+			write(t, r.h.Layouts("renamed.yaml"), []byte("name: other\n"))
 			write(t, r.h.Harnesses("broken.yaml"), []byte("colour: red\n"))
 			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
 				"b5": "exec: run\ncommands: [stop]\n", "b6": "exec: run\ncommands: [__complete]\n", "b7": "exec: run\ncommands: [stops]\n"} {

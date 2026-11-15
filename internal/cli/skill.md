@@ -137,7 +137,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    project, and a brief for a taken id is refused. `prompts` entries in `config.yaml` apply to
    tasks started afterwards, since a task keeps its copy, and `munsu config edit` accepts one only
    when its file is already in `~/.munsu/prompts/`.
-3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
+3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read, where a message with no file of its name in the `ack/` dir beside the inbox is unacked; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
    `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
    review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
    pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
