@@ -313,11 +313,14 @@ func bottom(lines []string) []string {
 	return lines[max(0, len(lines)-BottomLines):]
 }
 
+// quotes folds typographic apostrophes to ASCII: codex prints its usage banner with U+2019.
+var quotes = strings.NewReplacer("‘", "'", "’", "'")
+
 func ShowsAny(lines, markers []string) bool {
 	for _, m := range markers {
-		parts := strings.Split(m, "\n")
+		parts := strings.Split(quotes.Replace(m), "\n")
 		for _, l := range lines {
-			if parts[0] != "" && strings.Contains(l, parts[0]) {
+			if parts[0] != "" && strings.Contains(quotes.Replace(l), parts[0]) {
 				if parts = parts[1:]; len(parts) == 0 {
 					return true
 				}
