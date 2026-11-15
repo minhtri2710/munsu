@@ -162,7 +162,10 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 				return err
 			}
 			if err != nil {
-				return fmt.Errorf("%w; fix it, then run munsu check", err)
+				if s := task.LayoutStep(err); s != "" {
+					err = fmt.Errorf("%w; %s", err, s)
+				}
+				return err
 			}
 			from, errs := source(layout.Layouts, as[0], dir()), a.layoutErrors(as[0], dir(), l)
 			var v any = l

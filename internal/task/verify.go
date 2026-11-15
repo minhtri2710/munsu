@@ -90,7 +90,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 	}
 	l, err := layout.Load(cmp.Or(layoutName, e.Config.Layout(project)), e.Home.Layouts())
 	if err != nil && !errors.Is(err, layout.ErrNoLayout) {
-		if s := layoutStep(err); s != "" {
+		if s := LayoutStep(err); s != "" {
 			err = fmt.Errorf("%w; %s", err, s)
 		}
 		return nil, err
@@ -490,7 +490,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		if errors.Is(err, layout.ErrNoLayout) {
 			return nil, fmt.Errorf("project %s: %w", p, err)
 		} else if err != nil {
-			if s := layoutStep(err); s != "" {
+			if s := LayoutStep(err); s != "" {
 				err = fmt.Errorf("%w; %s", err, s)
 			}
 			return nil, fmt.Errorf("project %s: %w", p, err)

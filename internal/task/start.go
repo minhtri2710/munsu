@@ -95,7 +95,7 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 		return nil, refusal.Lead(key+": ", err, "")
 	}
 	if err != nil {
-		return nil, refusal.Lead("", err, layoutStep(err))
+		return nil, refusal.Lead("", err, LayoutStep(err))
 	}
 	return l, nil
 }
@@ -103,9 +103,9 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 // fixCheck is the step for a user file that does not load, whose errors munsu check names.
 const fixCheck = "fix it, then run munsu check"
 
-// layoutStep is the step after err, a layout that did not load: a mismatched name: text gives its
+// LayoutStep is the step after err, a layout that did not load: a mismatched name: text gives its
 // own, so none; any other error is fixCheck.
-func layoutStep(err error) string {
+func LayoutStep(err error) string {
 	if errors.As(err, new(layout.NameMismatch)) {
 		return ""
 	}

@@ -656,10 +656,12 @@ func TestNeedsLayoutMissing(t *testing.T) {
 	}{
 		{"project layout missing", "nope", `or the built-in layouts; list them with munsu layout list`},
 		{"project layout present", "duo", ""},
+		{"project layout whose name is not its file", "renamed", `set name: renamed in it`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			os.WriteFile(f.e.Home.Layouts("renamed.yaml"), []byte(verifyLayouts["renamed"]), 0o600)
 			p := f.e.Config.Projects["p"]
 			p.Layout = tc.layout
 			f.e.Config.Projects["p"] = p
