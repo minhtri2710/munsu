@@ -36,7 +36,7 @@ mkdir -p "$O" || exit 2
 # rerun of the same sha and tag leaves a running lane's logs alone.
 RL=/dev/null
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RL"; }
-quit() { say "DARWIN EXIT=$1"; exit "$1"; }
+quit() { say "load: $(uptime)"; say "DARWIN EXIT=$1"; exit "$1"; }
 LK=$HOME/.paseo/locks/munsu-darwin
 MX=$LK.mutex
 ME=$(rec)
@@ -128,6 +128,7 @@ done
 (cd "$O" && rm -f runner.log body.log mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log teardown.log)
 RL=$O/runner.log
 say "sha $SHA part $PART, run dir $R, TMPDIR $T"
+say "load: $(uptime)"
 GP=$(go env GOPATH)
 mkdir -p "$HOME/.cache/munsu-lanes"
 R0=$R T0=$T
