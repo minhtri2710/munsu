@@ -35,7 +35,7 @@ const (
 	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
 	// unlogged.
 	gcWait = 10 * time.Minute
-	// stuckAfter is three times the slowest start seen in live captures (claude, about 19 s).
+	// stuckAfter is three times the slowest start in the Human-run proof logs (claude, about 19 s).
 	stuckAfter = 60 * time.Second
 )
 
