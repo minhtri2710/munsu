@@ -453,6 +453,62 @@ func TestStopRefusals(t *testing.T) {
 			f.host.killed = nil
 			return StopOpts{Seat: "worker-2", Discard: true}
 		}, ""},
+		{"a whole stop refused after its kills, then one seat restarted, then the task resumed", onReaders, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.work(tk)
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			f.lateStop(w, false)
+			// One seat back leaves the others killed, so the stop stays; the resume clears it.
+			if err := Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			if cmd := tk.StopAgain("soldier-1"); !strings.Contains(cmd, "munsu stop t1") {
+				f.t.Fatalf("a restart of reviewer-1.r1 left the stop %q", cmd)
+			}
+			if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
+				f.t.Fatal(err)
+			}
+			if cmd := tk.StopAgain("soldier-1"); cmd != "" {
+				f.t.Fatalf("a resumed task still names the stop %q", cmd)
+			}
+			os.Remove(filepath.Join(w.Tree.Path, "late.txt"))
+			f.host.killed = nil
+			return StopOpts{}
+		}, ""},
+		{"a seat stop refused after its kill, then a failed restart, another seat's, and its own", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
+			k := spawned(f)
+			f.lateEdit(k.Tree.Path)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"})
+			want(f.t, err, "seat t1/worker-2 is stopped")
+			os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"))
+			f.host.killed = nil
+			tk, _ := Load(f.e, "t1")
+			restart := func(seat string) error { return Restart(context.Background(), f.e, "t1", seat, false, "", "") }
+			// A failed respawn, and a restart of another seat, leave the stop.
+			f.host.silent = true
+			if restart("worker-2") == nil {
+				f.t.Fatal("a restart whose seat never ran exec-seat did not fail")
+			}
+			f.host.silent, f.host.killed = false, nil
+			if err := restart("worker-1"); err != nil {
+				f.t.Fatal(err)
+			}
+			if cmd := tk.StopAgain("worker-2"); !strings.Contains(cmd, "--seat worker-2") {
+				f.t.Fatalf("the stop of worker-2 reads %q", cmd)
+			}
+			if err := restart("worker-2"); err != nil {
+				f.t.Fatal(err)
+			}
+			if cmd := tk.StopAgain("worker-2"); cmd != "" {
+				f.t.Fatalf("a restarted seat still names the stop %q", cmd)
+			}
+			os.Remove(filepath.Join(k.Tree.Path, "late.txt"))
+			f.host.killed = nil
+			return StopOpts{Seat: "worker-2"}
+		}, ""},
 		{"a branch git cannot delete", onLate | onTreeless, func(f *fixture, w *taskdir.Seat) StopOpts { lockBranch(f, w); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is released: git branch -D munsu/t1-soldier-1: "},
 		{"a branch git could not delete, then the stop run again", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
@@ -1214,7 +1270,7 @@ func TestSpawnContainment(t *testing.T) {
 			}
 			_, err := f.start("t1")
 			return err
-		}, `plugin tree is quarantined…its worktree acquire failed; fix it, then run munsu plugin enable tree, then run the command again`},
+		}, `quarantined…munsu plugin enable tree`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")

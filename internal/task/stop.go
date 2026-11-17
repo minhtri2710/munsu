@@ -1386,6 +1386,15 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 	return p, store.ReadYAML(t.dir.StopPending(), 1<<10, &p) == nil && p.Cmd != ""
 }
 
+// revived drops the pending stop that a respawn finished: seat "" is a resume of every seat, which
+// finishes any; a restart of seat finishes only the stop of that seat, and leaves a whole-task
+// stop, whose other seats are still killed.
+func (t *Task) revived(seat string) {
+	if p, ok := t.pendingStop(); ok && (seat == "" || p.Seat == seat) {
+		os.Remove(t.dir.StopPending())
+	}
+}
+
 // StopAgain is the command that finishes the stop of seat, "" unless a stop that failed or refused
 // after its kills left it for that stop to finish.
 func (t *Task) StopAgain(seat string) string {
