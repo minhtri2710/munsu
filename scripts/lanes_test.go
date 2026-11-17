@@ -534,6 +534,12 @@ esac
 			if _, err := os.Stat(filepath.Join(locks, "colima-ci.mutex")); err == nil {
 				t.Fatalf("the mutex is left held; log %q", last)
 			}
+			if r.name == "run passes, a new profile is created" {
+				lines := strings.Split(strings.TrimSpace(last), "\n")
+				if len(lines) < 4 || !strings.HasSuffix(lines[1], " load: stub-uptime") || !strings.HasSuffix(lines[len(lines)-2], " load: stub-uptime") || !strings.Contains(lines[len(lines)-1], "LINUX EXIT=0") {
+					t.Errorf("log %q: want a load line after the start line and one before the EXIT line", last)
+				}
+			}
 			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
 			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ACTION ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test ", "-run '/^tmux$' -skip '^(TestHerdrLive|", "; go test -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
 				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {
