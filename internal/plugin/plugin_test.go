@@ -493,6 +493,9 @@ func TestDecodeContract(t *testing.T) {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
+	if o, _ := decode("a", hookOf("start"), []byte(`{"refuse":"\u001b]52;c;eA==\u0007\u001b[2Jno"}`)); o.Refuse != "no" {
+		t.Errorf("refuse %q keeps control bytes", o.Refuse)
+	}
 	// The memory bound is not observable from outside: TestPinQuarantine's 4 MiB row passes
 	// uncapped too.
 	c := &capped{max: maxOutput}

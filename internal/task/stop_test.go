@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -854,6 +855,13 @@ func TestStopRefusals(t *testing.T) {
 			// The cwd check and the second dirty check follow the kills, which a dry run never
 			// reaches.
 			late := tc.on&onLate != 0
+			// A refusal once every kill is done leaves its stop as the seat's step, never a restart.
+			killedAll := err != nil && (strings.HasPrefix(err.Error(), "the seats of t1 are stopped") || strings.HasPrefix(err.Error(), "seat t1/"+o.Seat+" is stopped"))
+			if tk, lerr := Load(f.e, "t1"); killedAll && lerr == nil {
+				if step, revives := f.e.DeadStep(tk, cmp.Or(o.Seat, "soldier-1")); revives || !strings.Contains(step, o.Typed("t1")) {
+					t.Fatalf("after %v: dead step %q revives %v", err, step, revives)
+				}
+			}
 			if err != nil && !late && strings.Count(err.Error(), "\n") != strings.Count(tc.err, "\n") {
 				t.Fatalf("err %q names %d blockers, want %d", err, strings.Count(err.Error(), "\n")+1, strings.Count(tc.err, "\n")+1)
 			}
@@ -1198,6 +1206,15 @@ func TestSpawnContainment(t *testing.T) {
 			}
 			return err
 		}, `plugin tree worktree: exit status 1…its worktree acquire failed; fix the plugin, which declares no doctor hook, then run the command again`},
+		{"plugin acquire prints malformed output", func(f *fixture, out string) error {
+			f.treePlugin(f.e.Home.Trees("t1", "soldier-1"))
+			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\ncat >/dev/null\necho no\n"), 0o700)
+			if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
+				return err
+			}
+			_, err := f.start("t1")
+			return err
+		}, `plugin tree is quarantined…its worktree acquire failed; fix it, then run munsu plugin enable tree, then run the command again`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")

@@ -9,14 +9,14 @@ import (
 )
 
 func (a *app) dashboardCmd() *cobra.Command {
-	return &cobra.Command{Use: "dashboard", Short: "Live view of tasks and seats; keys run attach, send, review, restart and stop", Args: args(0, 0), GroupID: "task",
+	return &cobra.Command{Use: "dashboard", Short: "Live view of tasks and seats; keys run attach, send, review, restart and stop", Args: args(0, 0), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu dashboard`,
 		Long:    "Live view of tasks and seats on a terminal; without one it prints munsu ls. Keys: " + dashboard.KeyHelp() + ".",
 		RunE: func(c *cobra.Command, _ []string) error {
 			if !a.tty {
 				return a.lsCmd().RunE(c, nil)
 			}
-			return dashboard.Run(dashboard.Deps{Home: a.e.Home, Labels: a.e.Config.Labels, Snapshot: a.snapshot, Run: a.quiet, Runner: a.runner})
+			return dashboard.Run(dashboard.Deps{Home: a.e.Home, Labels: a.labels(), Snapshot: a.snapshot, Run: a.quiet, Runner: a.runner})
 		}}
 }
 

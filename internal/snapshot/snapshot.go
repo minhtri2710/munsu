@@ -368,7 +368,7 @@ func stoppedView(r *task.Record) Task {
 func seatsDone(v Task) bool {
 	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != taskdir.RoundOpen &&
 		!slices.ContainsFunc(v.Seats, func(sv Seat) bool {
-			return slices.Contains([]SeatState{SeatAlive, SeatUnknown, SeatUnreadable}, sv.State)
+			return slices.Contains([]SeatState{SeatAlive, SeatUnknown, SeatUnreadable, SeatStarting}, sv.State)
 		})
 }
 

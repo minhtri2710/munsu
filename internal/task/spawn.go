@@ -247,14 +247,14 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if resume && (s.Attention != "" || s.Retired || verr == nil) {
 		return nil
 	}
-	// ran: exec-seat wrote an ident, so the seat has a session to resume and needs the
-	// restart line.
+	// ran: exec-seat wrote an ident, now or before a spawn that failed, so the seat has a
+	// session to resume and needs the restart line.
 	id, err := t.ident(name)
-	ran := err == nil
+	ran := err == nil || s.Ran
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, "not respawned")
 	}
-	if ran {
+	if err == nil {
 		switch host.Alive(t.addr(name), id) {
 		case proc.Alive:
 			return nil
@@ -296,6 +296,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if s.Resume = ran && s.Session != ""; !s.Resume {
 		s.Session = NewUUID()
 	}
+	s.Ran = s.Resume
 	s.Prompt = firstLine
 	if ran {
 		s.Prompt = restartLine

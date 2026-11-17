@@ -239,6 +239,10 @@ func TestLsDeadStep(t *testing.T) {
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
+			done := tc.rounds[len(tc.rounds)-1].Outcome != taskdir.RoundOpen && (tc.state == "dead" || tc.state == "ended")
+			if s.Tasks[0].Done != done {
+				t.Errorf("done %v for state %q, want %v", s.Tasks[0].Done, tc.state, done)
+			}
 			if pills := strings.Join(snapshot.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}

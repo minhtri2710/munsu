@@ -323,24 +323,35 @@ func (s *Service) Install(h store.Home, environ []string) (Installed, error) {
 			return in, err
 		}
 	}
-	loaded, prev := s.m.loaded(u.Label), 0
-	if loaded && in.Changed {
-		if _, b := beat.Readiness(h, proc.Probe, s.now()); b.Service == u.Label {
+	err = s.swap(h, u.Label, p, in.Changed, &in)
+	if err != nil && in.Changed && exists {
+		// The old registration goes back, so a rerun swaps again instead of calling this one current.
+		err = errors.Join(err, store.WriteFile(p, old, 0o600))
+	}
+	return in, err
+}
+
+// swap loads the registration at p, unloading the loaded job first when it changed, and waits
+// for its watcher.
+func (s *Service) swap(h store.Home, label, p string, changed bool, in *Installed) error {
+	loaded, prev := s.m.loaded(label), 0
+	if loaded && changed {
+		if _, b := beat.Readiness(h, proc.Probe, s.now()); b.Service == label {
 			prev = b.Ident.PID
 		}
-		if err := s.unload(u.Label); err != nil {
-			return in, err
+		if err := s.unload(label); err != nil {
+			return err
 		}
 		loaded = false
 	}
 	if !loaded {
-		if err := s.m.load(u.Label, p); err != nil {
-			return in, err
+		if err := s.m.load(label, p); err != nil {
+			return err
 		}
 	}
-	b, err := s.ready(h, u.Label, prev)
+	b, err := s.ready(h, label, prev)
 	in.PID = b.Ident.PID
-	return in, err
+	return err
 }
 
 // Restarted is what restart did. Its fields are in key order, as the JSON output has them.

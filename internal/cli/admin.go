@@ -700,7 +700,10 @@ func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review", RunE: func(cmd *cobra.Command, as []string) error {
 		if project == "" {
-			project, _, _ = a.repoProject(cmd.Context())
+			var err error
+			if project, _, _, err = a.repoProject(cmd.Context()); err != nil {
+				return err
+			}
 		}
 		var ps []task.Pass
 		err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {

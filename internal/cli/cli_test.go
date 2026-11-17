@@ -316,6 +316,7 @@ func TestInitPrompting(t *testing.T) {
 		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n" + settingsIn(layout.Layouts.Builtins(), false, pane.Tmux, worktree.Direct, "solo"))), nil, "solo"},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review"},
 		{"--json never prompts", true, nil, []string{"--json"}, "solo"},
+		{"--json=1 never prompts", true, nil, []string{"--json=1"}, "solo"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
@@ -1137,24 +1138,35 @@ func (r *rig) plugin(t *testing.T) {
 }
 
 func TestStartDefaultProject(t *testing.T) {
+	const outside, twice = "is not inside any project; run munsu init there or pass --project", "is recorded by projects app, app2; pass --project"
 	for _, c := range []struct {
 		name    string
 		outside bool
-	}{{"cwd in a recorded project starts with it", false}, {"cwd outside every project refuses", true}} {
+		twice   bool
+		refusal string
+	}{
+		{"cwd in a recorded project starts with it", false, false, ""},
+		{"cwd outside every project refuses", true, false, outside},
+		{"cwd recorded by two projects refuses", false, true, twice},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"},
-				Projects: map[string]config.Project{"app": {Path: r.cwd(t, true)}}})
+			ps := map[string]config.Project{"app": {Path: r.cwd(t, true)}}
+			if c.twice {
+				ps["app2"] = ps["app"]
+			}
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: ps})
 			if c.outside {
 				r.a.cwd = t.TempDir()
 			}
 			for _, args := range [][]string{{"start", "t1", "-m", "hi", "--dry-run"}, {"harness", "verify", "nope"}} {
 				r.err.Reset()
-				r.run(args...)
-				refused := strings.Contains(r.err.String(), "is not inside any project; run munsu init there or pass --project")
-				if refused != c.outside {
-					t.Errorf("%v refused %v, want %v: %s", args, refused, c.outside, r.err.String())
+				code := r.run(args...)
+				for _, w := range []string{outside, twice} {
+					if strings.Contains(r.err.String(), w) != (w == c.refusal) || c.refusal != "" && code != 1 {
+						t.Errorf("%v exit %d, want refusal %q: %s", args, code, c.refusal, r.err.String())
+					}
 				}
 			}
 		})

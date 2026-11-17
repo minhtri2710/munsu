@@ -298,10 +298,16 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	if s.Reader {
 		args = []string{"checkout", "--detach", s.Sha}
 	}
-	if _, err := c.in(s.Dest).Run(ctx, args...); err != nil {
-		return Tree{}, err
+	_, err := c.in(s.Dest).Run(ctx, args...)
+	var t Tree
+	if err == nil {
+		t, err = c.Inspect(ctx, s.Dest)
 	}
-	return c.Inspect(ctx, s.Dest)
+	if err != nil {
+		// Nothing records a tree that failed here, so the clone goes now or blocks the next acquire.
+		return Tree{}, errors.Join(err, store.RemoveAll(filepath.Dir(s.Dest), s.Dest))
+	}
+	return t, nil
 }
 
 // Release removes the clone through os.Root at its parent, so it never follows a link there.

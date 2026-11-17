@@ -83,6 +83,9 @@ type watcher struct {
 	// found each task's flock held in its current streak.
 	recovered map[string]string
 	blocked   map[string]time.Time
+	// uuids is each live task id's uuid as a pass last loaded it: a new uuid at the id drops what
+	// the watcher kept of the task before it.
+	uuids map[string]string
 	// refused is each refused plugin notice logged, as logged is; rmu guards it, not mu, since
 	// task code hands refusals to Env.Refused both under mu and off it.
 	rmu     sync.Mutex
@@ -92,7 +95,7 @@ type watcher struct {
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
 		refused: map[string]string{}, memo: newMemo()}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
 	return w
@@ -469,6 +472,13 @@ func (w *watcher) tasks() []*task.Task {
 		}
 		ts = append(ts, t)
 	}
+	maps.DeleteFunc(w.uuids, func(id, _ string) bool { return !live[id] })
+	for _, t := range ts {
+		if u, ok := w.uuids[t.ID]; ok && u != t.UUID {
+			live[t.ID] = false
+		}
+		w.uuids[t.ID] = t.UUID
+	}
 	gone := func(k string) bool {
 		id, _, _ := strings.Cut(k, "/")
 		return !live[id]
@@ -636,7 +646,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 			if r.Failed != nil {
 				w.sys.log.Print(r.Failed)
 			} else if r.Refuse != "" {
-				w.sys.log.Printf("plugin %s notice %s: %s", r.Plugin, k, esc.Strip(r.Refuse))
+				w.sys.log.Printf("plugin %s notice %s: %s", r.Plugin, k, r.Refuse)
 			}
 		}
 		if !cut {

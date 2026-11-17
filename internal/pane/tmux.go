@@ -8,11 +8,12 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 )
 
 // tmux runs seats on a private server whose socket is in the munsu home, one window per seat
 // tagged @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
-// Kill closes it. The lead pane lives on the Human's server, tagged @munsu_lead; its address's id
+// Kill closes it, and Spawn refuses while a live one holds its tag. The lead pane lives on the Human's server, tagged @munsu_lead; its address's id
 // is "<value>:<socket>".
 type tmux struct {
 	deps
@@ -99,11 +100,15 @@ func pipeTo(p string) string {
 }
 
 func (t *tmux) Spawn(a Addr, cwd, transcript string, argv []string) (int, error) {
-	// A dead pane left under this tag would shadow the new one.
+	// A pane left under this tag would shadow the new one: a dead one is closed, a live one that
+	// no kill proved the seat's is left to the Human.
 	if p, err := t.resolve(a); err == nil && p.dead {
 		if _, err := t.tm(p.srv, "kill-pane", "-t", p.id); err != nil {
 			return 0, err
 		}
+	} else if err == nil {
+		return 0, &refusal.Refusal{Why: fmt.Sprintf("tmux pane %s, pid %d, still runs under seat %s", p.id, p.pid, a.id),
+			Step: fmt.Sprintf("close it with %s -S %s kill-pane -t %s, then run the command again", quote(t.bin), quote(t.sock), p.id)}
 	}
 	// The last new-window covers another process creating the session between our two tries.
 	var out []byte

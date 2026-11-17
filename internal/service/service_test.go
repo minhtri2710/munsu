@@ -759,6 +759,9 @@ func TestRefusals(t *testing.T) {
 				if bad {
 					t.Fatalf("err %v, want %q from %q", err, tc.want, tc.fail)
 				}
+				if data, _ := os.ReadFile(s.m.path(u.Label)); tc.old && !tc.restart && string(data) != "old" {
+					t.Errorf("a failed swap left the registration %q, want the old one back", data)
+				}
 				if tc.want == "" {
 					if w, b := beat.Readiness(h, proc.Probe, time.Now()); w != beat.WatcherReady || b.Service != u.Label {
 						t.Errorf("watcher %s for service %q", w, b.Service)
