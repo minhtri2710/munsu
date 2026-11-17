@@ -904,10 +904,13 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 		}
 		return o, "malformed output: " + err.Error()
 	}
-	// Stripped here, so no caller prints a plugin's control bytes.
-	o.Refuse = esc.Strip(o.Refuse)
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {
 		return o, "output needs exactly one of ok, refuse or retry"
+	}
+	// Stripped after the check above, so no caller prints a plugin's control bytes; a refuse of
+	// control bytes only keeps a text, as callers read an empty refuse as none.
+	if o.Refuse != "" {
+		o.Refuse = cmp.Or(esc.Strip(o.Refuse), "refused, with no printable reason")
 	}
 	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
 		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)

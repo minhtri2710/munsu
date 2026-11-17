@@ -478,6 +478,8 @@ func TestDecodeContract(t *testing.T) {
 		{"start", `{}`, "exactly one of ok, refuse or retry"},
 		{"start", `{"ok":true,"refuse":"no"}`, "exactly one of ok, refuse or retry"},
 		{"start", `{"refuse":"no"}`, ""},
+		{"start", `{"refuse":"\u001b[2J"}`, ""},
+		{"start", `{"ok":true,"refuse":"\u0007"}`, "exactly one of ok, refuse or retry"},
 		{"start", `{"ok":"yes"}`, `field "ok" of the start hook has string where boolean is wanted`},
 		{"tick", `{"retry":true}`, `output field "retry" is not allowed for tick`},
 		{"done", `{"retry":true}`, ""},
@@ -493,8 +495,10 @@ func TestDecodeContract(t *testing.T) {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
-	if o, _ := decode("a", hookOf("start"), []byte(`{"refuse":"\u001b]52;c;eA==\u0007\u001b[2Jno"}`)); o.Refuse != "no" {
-		t.Errorf("refuse %q keeps control bytes", o.Refuse)
+	for out, want := range map[string]string{`{"refuse":"\u001b]52;c;eA==\u0007\u001b[2Jno"}`: "no", `{"refuse":"\u001b[2J"}`: "no printable reason"} {
+		if o, _ := decode("a", hookOf("start"), []byte(out)); !strings.Contains(o.Refuse, want) || strings.ContainsAny(o.Refuse, "\x1b\x07") {
+			t.Errorf("%s: refuse %q, want %q without control bytes", out, o.Refuse, want)
+		}
 	}
 	// The memory bound is not observable from outside: TestPinQuarantine's 4 MiB row passes
 	// uncapped too.
