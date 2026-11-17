@@ -309,6 +309,7 @@ func TestMarkers(t *testing.T) {
 		{"omp", "usage_limit", "Claude usage limit reached — a short wrap-up allowance runs first, then extra usage.", false},
 		{"codex", "usage_limit", "■ You've hit your usage limit. Try again in 1 hour 35 minutes.", true},
 		{"codex", "usage_limit", "■ You’ve hit your usage limit. Try again in 1 hour 35 minutes.", true},
+		{"codex", "usage_limit", "■ You‘ve hit your usage limit. Try again in 1 hour 35 minutes.", true},
 		{"codex", "usage_limit", "The usage limit docs say the 5h window resets on its own.", false},
 		{"claude", "bypass_consent_gate", "  By proceeding, you accept all responsibility for actions taken while running in Bypass", true},
 		{"claude", "bypass_consent_gate", "Yes, I accept the finding and fixed it.", false},

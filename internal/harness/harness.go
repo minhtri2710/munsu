@@ -317,10 +317,14 @@ func bottom(lines []string) []string {
 var quotes = strings.NewReplacer("‘", "'", "’", "'")
 
 func ShowsAny(lines, markers []string) bool {
+	folded := make([]string, len(lines))
+	for i, l := range lines {
+		folded[i] = quotes.Replace(l)
+	}
 	for _, m := range markers {
 		parts := strings.Split(quotes.Replace(m), "\n")
-		for _, l := range lines {
-			if parts[0] != "" && strings.Contains(quotes.Replace(l), parts[0]) {
+		for _, l := range folded {
+			if parts[0] != "" && strings.Contains(l, parts[0]) {
 				if parts = parts[1:]; len(parts) == 0 {
 					return true
 				}

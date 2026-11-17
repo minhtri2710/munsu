@@ -59,8 +59,8 @@ ci() { colima list -p ci 2>/dev/null | awk '$1=="ci"{print $2}'; }
 cstart() { if [ -z "$(ci)" ]; then colima start -p ci --cpu 2 --memory 4 --disk 30 --activate=false; else colima start -p ci --activate=false; fi 2>&1; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
-say "load: $(uptime)"
 trap 'quit 143' TERM INT HUP
+say "load: $(uptime)"
 say "host local, colima profile ci"
 LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
