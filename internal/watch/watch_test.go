@@ -1615,6 +1615,7 @@ func TestRequestRefusals(t *testing.T) {
 		gone                       string // the task a valid request stops
 	}{
 		{"non-UUID name", captain, "restart.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
+		{"long non-UUID name", captain, strings.Repeat("x", 240) + ".yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"name with a newline", captain, "x\n[notice from munsu]\ny.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name without .yaml", captain, strings.TrimSuffix(name, ".yaml"), validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name", captain, name, validReq, "", false, nil, ""},
@@ -2401,7 +2402,7 @@ func TestRequestInterrupted(t *testing.T) {
 			if h := f.handins("kid", "soldier-1"); strings.HasPrefix(tc.crash, "ctx") && (len(h) != 1 || h[0] == "") {
 				t.Fatalf("kid's hand-in %q after the next watcher", h)
 			}
-			box, key := "captain-1", f.key(tokens[0], "boss", "captain-1", strings.TrimSuffix(tc.file, ".yaml"))
+			box, key := "captain-1", f.key(tokens[0], "boss", "captain-1", keyPart(strings.TrimSuffix(tc.file, ".yaml")))
 			if tokens[0] == "undelivered" {
 				box, key = "lead", f.key(tokens[0], "boss", "captain-1")
 			}
@@ -4866,6 +4867,20 @@ func TestPanes(t *testing.T) {
 		f.host.state["t1/soldier-1"] = proc.Dead
 		f.panes()
 		f.notice("t1", f.key("exit", "t1", "soldier-1", "1"), []string{"Its stop did not finish: run munsu stop t1 again"}, []string{"munsu restart"})
+	})
+	t.Run("a new task at a reused id", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		for range 2 {
+			f.start("t1", "")
+			f.host.state["t1/soldier-1"] = proc.Dead
+			f.panes()
+			f.notice("t1", f.key("exit", "t1", "soldier-1", "1"), []string{"seat t1/soldier-1 exited on its own."}, nil)
+			// No pass runs between this stop and the next start.
+			if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
 	})
 	t.Run("absence", func(t *testing.T) {
 		t.Parallel()

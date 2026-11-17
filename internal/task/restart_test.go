@@ -168,7 +168,9 @@ func TestRestartRefusals(t *testing.T) {
 
 func TestRestartSession(t *testing.T) {
 	t.Parallel()
-	for _, fresh := range []bool{false, true} {
+	// failed: a restart before this one failed once it deleted the ident.
+	for _, c := range []struct{ fresh, failed bool }{{false, false}, {true, false}, {false, true}} {
+		fresh := c.fresh
 		f := newFixture(t)
 		tk := f.mustStart("t1")
 		// A resume needs the session file; --fresh never looks for one.
@@ -182,6 +184,13 @@ func TestRestartSession(t *testing.T) {
 		if err := store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w); err != nil {
 			t.Fatal(err)
 		}
+		if c.failed {
+			f.host.silent = true
+			if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err == nil {
+				t.Fatal("a restart whose seat never ran exec-seat did not fail")
+			}
+			f.host.silent, f.host.killed = false, nil
+		}
 		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
 		}
@@ -191,8 +200,8 @@ func TestRestartSession(t *testing.T) {
 			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
 		}
 		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || !s.AttentionAt.IsZero() || s.AttentionHash != "" || fresh == (s.Session == w.Session) ||
-			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
-			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
+			!c.failed && !slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			t.Fatalf("%+v: argv %q seat %+v killed %v", c, x.argv, s, f.host.killed)
 		}
 	}
 }

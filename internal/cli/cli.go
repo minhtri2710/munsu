@@ -93,10 +93,22 @@ func (a *app) run(args []string) int {
 	// Checked before parsing, so flag and argument errors are JSON too; words after -- are text.
 	a.outErr = nil
 	a.caller.task, a.caller.seat = a.getenv(task.TaskEnv), a.getenv(task.SeatEnv)
-	if flags := flagWords(args); slices.Contains(flags, "--json") || slices.Contains(flags, "--json=true") {
+	tty, prompt := a.tty, a.prompt
+	if jsonOn(flagWords(args)) {
 		a.tty, a.prompt = false, false
 	}
 	root := a.root()
+	// The parsed flag decides once parsing succeeds: the scan above cannot tell a --json that
+	// is another flag's value.
+	open := root.PersistentPreRunE
+	root.PersistentPreRunE = func(c *cobra.Command, as []string) error {
+		if j, _ := c.Flags().GetBool("json"); j {
+			a.tty, a.prompt = false, false
+		} else {
+			a.tty, a.prompt = tty, prompt
+		}
+		return open(c, as)
+	}
 	// cobra adds its completion commands only at Execute.
 	a.core = []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd}
 	for _, c := range root.Commands() {

@@ -542,12 +542,17 @@ func (p *Host) Crash(r Result, op string) *refusal.Refusal {
 	if m, _ := p.load(r.Plugin); m != nil && !slices.Contains(m.Hooks, hook.Doctor.String()) {
 		fix = "fix the plugin, which declares no doctor hook"
 	}
-	step := fix + ", or disable it with munsu plugin disable " + r.Plugin
-	if q := (quarantined{}); op == "" && errors.As(r.Failed, &q) {
-		step = EnableStep(r.Plugin)
+	q := quarantined{}
+	held := errors.As(r.Failed, &q)
+	if held {
+		fix = EnableStep(r.Plugin)
 	}
-	if op != "" {
+	step := fix + ", or disable it with munsu plugin disable " + r.Plugin
+	switch {
+	case op != "":
 		step = "its worktree " + op + " failed; " + fix + ", then run the command again"
+	case held:
+		step = fix
 	}
 	return &refusal.Refusal{Why: r.Failed.Error(), Step: step, Cause: r.Failed}
 }
@@ -667,7 +672,7 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	switch fail := c.Hook.Fail(); {
 	case command:
 	case fail == hook.Closed, fail == hook.Retry && cause != "":
-		r.Refuse = err.Error()
+		r.Refuse = esc.Strip(err.Error())
 	case fail == hook.Retry:
 		r.Retry = true
 	}
@@ -901,6 +906,11 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	}
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {
 		return o, "output needs exactly one of ok, refuse or retry"
+	}
+	// Stripped after the check above, so no caller prints a plugin's control bytes; a refuse of
+	// control bytes only keeps a text, as callers read an empty refuse as none.
+	if o.Refuse != "" {
+		o.Refuse = cmp.Or(esc.Strip(o.Refuse), "refused, with no printable reason")
 	}
 	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
 		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)

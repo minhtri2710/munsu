@@ -409,13 +409,15 @@ func (t *Task) unstarted(err error) error {
 	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(errs, Unspawned(err)...)...), t.ID)
 }
 
-// written writes a new task and removes its dir on failure. A direct one writes, re-checks the
-// primary and is removed under spawn.lock, taken after the task flocks as spawn takes it, so
-// of two starts on one primary the second sees the first, and never a first that refused.
+// written writes a new task and removes its dir on failure. A direct one or a child writes,
+// re-checks the primary or its limits, and is removed under spawn.lock, taken after the task
+// flocks as spawn takes it, so of two such starts the second sees the first, and never a first
+// that refused.
 func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
 	var lf *os.File
 	var err error
-	if direct {
+	child := t.Parent != ""
+	if direct || child {
 		lf, err = lockSpawn(e)
 	}
 	if err == nil {
@@ -423,6 +425,9 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 	}
 	if err == nil && direct {
 		err = t.shared(e)
+	}
+	if err == nil && child {
+		err = t.fits(e)
 	}
 	if err != nil {
 		os.RemoveAll(string(t.dir))
@@ -545,12 +550,6 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	live := 0
-	for _, t := range ts {
-		if a, err := t.ancestors(e, ""); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
-			live++
-		}
-	}
 	depth := 0
 	for i, a := range chain {
 		if d := a.Layout.ChildDepth(); i == 0 || d < depth {
@@ -570,10 +569,11 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("layout %q is not in layout %s's children.layouts %v", o.Layout, p.Layout.Name, ch.Layouts), Step: "start one of those"}
 	case !slices.Contains(projects, o.Project):
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("project %s is not in children.projects %v", o.Project, projects), Step: "start the child in one of those"}
-	case live >= p.Layout.ChildMax():
-		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%s of task %s %s children.max %d", Count(live, "live descendant"), chain[len(chain)-1].ID, Plural(live, "fills", "fill"), p.Layout.ChildMax()))
-	case len(ts) >= e.Config.MaxTasks:
-		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%s %s max_tasks %d", Count(len(ts), "task"), Plural(len(ts), "fills", "fill"), e.Config.MaxTasks))
+	}
+	if err := fills(e, p, seat, chain[len(chain)-1].ID, ts); err != nil {
+		return nil, err
+	}
+	switch {
 	case len(chain) > depth:
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("a child of %s would be at depth %d, past children.depth %d", by, len(chain), depth), Step: "ask the lead to start it"}
 	}
@@ -584,6 +584,43 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	o.parent, o.seatHarness = by, s.Harness
 	e.Sys.hook(beforeStart)
 	return Start(ctx, e, o)
+}
+
+// fills refuses a child start by seat of task p while the live tasks ts fill children.max of
+// p's tree, rooted at root, or max_tasks.
+func fills(e Env, p *Task, seat, root string, ts []*Task) error {
+	live := 0
+	for _, t := range ts {
+		if a, err := t.ancestors(e, ""); err == nil && len(a) > 1 && a[len(a)-1].ID == root {
+			live++
+		}
+	}
+	switch {
+	case live >= p.Layout.ChildMax():
+		return stopOne(e, p, seat, ts, fmt.Sprintf("%s of task %s %s children.max %d", Count(live, "live descendant"), root, Plural(live, "fills", "fill"), p.Layout.ChildMax()))
+	case len(ts) >= e.Config.MaxTasks:
+		return stopOne(e, p, seat, ts, fmt.Sprintf("%s %s max_tasks %d", Count(len(ts), "task"), Plural(len(ts), "fills", "fill"), e.Config.MaxTasks))
+	}
+	return nil
+}
+
+// fits re-checks Child's limits once child t is written, with t left out, under spawn.lock: of
+// two child starts that both passed Child's check, the second sees the first.
+func (t *Task) fits(e Env) error {
+	pid, seat, _ := strings.Cut(t.Parent, "/")
+	p, err := Load(e, pid)
+	if err != nil {
+		return err
+	}
+	chain, err := p.ancestors(e, "")
+	if err != nil {
+		return err
+	}
+	ts, err := Guarded(e)
+	if err != nil {
+		return err
+	}
+	return fills(e, p, seat, chain[len(chain)-1].ID, slices.DeleteFunc(ts, func(o *Task) bool { return o.ID == t.ID }))
 }
 
 // stopOne is the refusal why of a child start by seat of task p that a stop would lift, out of

@@ -325,15 +325,23 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	store.RemoveAll(own, p)
 }
 
+// keyPart is name as part of a notice key: a name that is not a uuid is keyed by its sha256, so a
+// long or odd name still makes a short, plain key.
+func keyPart(name string) string {
+	if taskdir.IsMail(name) {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
 // refusedNotice tells from, "lead" or a seat of t, why munsu refused its message name to to,
-// "" when unread; a seat that never reads its mail again has its lead told instead. A name that
-// is not a uuid is keyed by its sha256, so a long or odd name still makes a short, plain key. to
-// comes from the seat's header and some whys repeat it, so the text cuts name, to and why.
+// "" when unread; a seat that never reads its mail again has its lead told instead. to comes
+// from the seat's header and some whys repeat it, so the text cuts name, to and why.
 func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
-	part := name
-	if !taskdir.IsMail(name) {
-		sum := sha256.Sum256([]byte(name))
-		part, name = hex.EncodeToString(sum[:])[:16], esc.Ends(name, 60, 20)
+	part := keyPart(name)
+	if part != name {
+		name = esc.Ends(name, 60, 20)
 	}
 	k, whose := t.NoticeKey(task.NoticeRefusedMail, from, part), "your"
 	if to != "" {
@@ -775,7 +783,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 					"primary": proj.Path, "seat_text": map[string]string{"summary": summary}}}) {
 				notices = append(notices, r.Notices...)
 				if r.Refuse != "" {
-					refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, esc.Strip(r.Refuse))
+					refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, r.Refuse)
 				}
 				retry = retry || r.Retry
 				if r.Retry {
@@ -1366,7 +1374,7 @@ func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, d
 	}
 	c := consumed{Request: request(p), Result: esc.Strip(strings.TrimSpace(text))}
 	w.record(t, p, c)
-	w.notice(box{t, s}, t.NoticeKey(result, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
+	w.notice(box{t, s}, t.NoticeKey(result, s, keyPart(strings.TrimSuffix(name, ".yaml"))), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
 // leftovers is the crash recovery for task t, which the first pass to take t's flock runs before

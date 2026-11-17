@@ -141,7 +141,10 @@ munsu inbox --wait`,
 			}
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
-				o.Project, _, _ = a.repoProject(c.Context())
+				var err error
+				if o.Project, _, _, err = a.repoProject(c.Context()); err != nil {
+					return err
+				}
 			}
 			if a.prompt {
 				o.Pick = a.pick
@@ -507,7 +510,7 @@ munsu inbox --wait --timeout 5m`,
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll)
 				if errors.Is(err, task.ErrNoMessage) {
-					return noMessage(timeout, again+" --wait again")
+					return noMessage(timeout, again+" --wait")
 				}
 			} else {
 				msgs, err = task.Inbox(a.e, id, all)

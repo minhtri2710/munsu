@@ -30,14 +30,27 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func (a *app) repoProject(ctx context.Context) (name, top string, err error) {
-	top, err = a.e.Git(a.e.Cwd, nil).Run(ctx, "rev-parse", "--show-toplevel")
+// repoProject is the project recorded at the cwd's git toplevel top. gerr is git's error outside
+// a repository; err refuses a toplevel that two projects record.
+func (a *app) repoProject(ctx context.Context) (name, top string, gerr, err error) {
+	top, gerr = a.e.Git(a.e.Cwd, nil).Run(ctx, "rev-parse", "--show-toplevel")
+	if gerr != nil {
+		return "", top, gerr, nil
+	}
+	var names []string
 	for n, p := range a.e.Config.Projects {
-		if err == nil && atTop(p.Path, top) {
-			name = n
+		if atTop(p.Path, top) {
+			names = append(names, n)
 		}
 	}
-	return name, top, err
+	if len(names) > 1 {
+		slices.Sort(names)
+		return "", top, nil, fmt.Errorf("this repository is recorded by projects %s; pass --project with one of them", strings.Join(names, ", "))
+	}
+	if len(names) == 1 {
+		name = names[0]
+	}
+	return name, top, nil, nil
 }
 
 // atTop reports whether path is the git toplevel top or resolves to it: git resolves symlinks
@@ -57,9 +70,12 @@ munsu init --project app --host tmux --worktree git-worktree --layout council-re
 munsu init --plugin notify`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			was := a.e.Config.Defaults
-			repo, top, gerr := a.repoProject(cmd.Context())
+			repo, top, gerr, err := a.repoProject(cmd.Context())
 			name, add := repo, false
 			_, recorded := a.e.Config.Projects[project]
+			if err != nil && !recorded {
+				return err
+			}
 			switch {
 			case project != "" && recorded:
 				name = project

@@ -135,8 +135,8 @@ func TestStyleGolden(t *testing.T) {
 				c.setup(t, r)
 			}
 			r.run(c.args...)
-			got := uuid.ReplaceAllString(r.out.String()+r.err.String(), "UUID")
-			golden(t, "style-"+c.name+".golden", strings.ReplaceAll(got, r.home, "$HOME"))
+			got := strings.ReplaceAll(r.out.String()+r.err.String(), r.home, "$HOME")
+			golden(t, "style-"+c.name+".golden", uuid.ReplaceAllString(got, "UUID"))
 		})
 	}
 }

@@ -225,7 +225,8 @@ func TestAcquireInspectRelease(t *testing.T) {
 		provider string
 		reader   bool
 		// branch: the writer's branch before Acquire: "", "base", "commit" past it, "held" by
-		// another worktree, or the "primary"'s
+		// another worktree, the "primary"'s, or "nobase", a first acquire from a base the
+		// checkout cannot find
 		branch string
 	}{
 		{"git-worktree", false, ""},
@@ -236,6 +237,7 @@ func TestAcquireInspectRelease(t *testing.T) {
 		{"git-worktree", false, "primary"},
 		{"clone", false, ""},
 		{"clone", true, ""},
+		{"clone", false, "nobase"},
 	} {
 		prim, first, second := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
@@ -254,7 +256,16 @@ func TestAcquireInspectRelease(t *testing.T) {
 			git(t, prim, "switch", "-q", "-c", "munsu/fix-soldier-1")
 			held = prim
 		}
-		tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: second, Sha: first, Reader: tc.reader})
+		spec := Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: second, Sha: first, Reader: tc.reader}
+		if tc.branch == "nobase" {
+			bad := spec
+			bad.Base = strings.Repeat("0", 40)
+			_, err := p.Acquire(ctx, bad)
+			if _, serr := os.Stat(dest); err == nil || !os.IsNotExist(serr) {
+				t.Errorf("%s failed checkout: err %v, dest left %v", tc.provider, err, serr)
+			}
+		}
+		tree, err := p.Acquire(ctx, spec)
 		if step := map[string]string{"held": "; switch that worktree to another branch, or remove it", "primary": "; switch it to another branch"}[tc.branch]; step != "" {
 			if err == nil || !strings.HasSuffix(err.Error(), "branch munsu/fix-soldier-1 is checked out in the worktree "+held+step) {
 				t.Errorf("%s branch: err %v, want it named with %s and %q", tc.branch, err, held, step)

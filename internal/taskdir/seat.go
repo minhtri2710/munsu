@@ -130,6 +130,9 @@ type Seat struct {
 	Retired       bool   `yaml:"retired,omitempty"`
 	// Request is the uuid of the seat request that spawned it.
 	Request string `yaml:"request,omitempty"`
+	// Ran is whether Session has run: a spawn saw its ident, which it then deletes, so a spawn
+	// that fails before the next ident still resumes it.
+	Ran bool `yaml:"ran,omitempty"`
 }
 
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }

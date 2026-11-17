@@ -718,7 +718,8 @@ func TestManageLock(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// race creates kid between Child's existence check and Start's, as the requester's
-		// child or as the lead's own task when "root"; "" creates it before the request.
+		// child or as the lead's own task when "root"; "" creates it before the request; "fill"
+		// starts another child there that fills max_tasks.
 		race   string
 		retire bool
 		err    string
@@ -728,6 +729,7 @@ func TestManageLock(t *testing.T) {
 		{"a start request with no text that loses the create race, its requester retired", "child", true, "the requesting seat is retired"},
 		{"a start request with no text that loses the create race, its requester live", "child", false, ""},
 		{"a start request with no text that loses the create race to the lead's task", "root", false, "task kid does not descend from boss/captain-2"},
+		{"a start request that loses the race to fill max_tasks", "fill", false, "2 tasks fill max_tasks 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -754,7 +756,13 @@ func TestManageLock(t *testing.T) {
 				}
 			}
 			brief := "child work"
-			if tc.race == "" {
+			if tc.race == "fill" {
+				f.e.Config.MaxTasks = 2
+				once(f.e.Sys, beforeStart, func() {
+					f.kid("boss/captain-2", "k1", "duo")
+					n = len(f.host.spawned)
+				})
+			} else if tc.race == "" {
 				create()
 				if tc.retire {
 					once(f.e.Sys, beforeLock, retire)
@@ -772,6 +780,9 @@ func TestManageLock(t *testing.T) {
 			want(t, err, tc.err)
 			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
 				t.Fatalf("respawned %v", f.host.spawned[n:])
+			}
+			if _, err := os.Lstat(f.e.Home.Tasks("kid")); tc.race == "fill" && err == nil {
+				t.Fatal("a refused child left its dir")
 			}
 		})
 	}

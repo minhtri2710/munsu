@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -25,6 +26,19 @@ func (a *app) pluginRunCmd() *cobra.Command {
 var errPluginUsage = errors.New("usage")
 
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
+
+// jsonOn is whether words set --json, read the way pflag reads a bool: the last one wins.
+func jsonOn(words []string) bool {
+	on := false
+	for _, w := range words {
+		if v, ok := strings.CutPrefix(w, "--json="); ok {
+			on, _ = strconv.ParseBool(v)
+		} else if w == "--json" {
+			on = true
+		}
+	}
+	return on
+}
 
 func flagWords(args []string) []string {
 	if i := slices.Index(args, "--"); i >= 0 {
@@ -112,7 +126,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 	if r.OK {
 		res["ok"] = true
 	} else {
-		res["refuse"] = esc.Strip(r.Refuse)
+		res["refuse"] = r.Refuse
 	}
 	seats := append(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))...)
 	a.emit(res, func(w io.Writer) {
@@ -137,7 +151,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 		}
 	})
 	if !r.OK {
-		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, esc.Strip(r.Refuse), again)
+		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, r.Refuse, again)
 	}
 	return stopErr
 }

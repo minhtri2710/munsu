@@ -860,7 +860,7 @@ func TestSpawn(t *testing.T) {
 		{"another process created the session first", "", map[int]string{1: "can't find session: munsu", 2: "duplicate session: munsu"},
 			[][]string{resolveT, newWindow, newSession, newWindow, tagIt}, ""},
 		{"a dead pane under the tag is closed first", "%3 1  " + seatTag + "\n", nil, [][]string{resolveT, tm("kill-pane", "-t", "%3"), newWindow, tagIt}, ""},
-		{"a live pane under the tag is left alone", "%3 0 77 " + seatTag + "\n", nil, [][]string{resolveT, newWindow, tagIt}, ""},
+		{"a live pane under the tag is left alone and refused", "%3 0 77 " + seatTag + "\n", nil, [][]string{resolveT}, "tmux pane %3, pid 77, still runs under seat"},
 		// The new pane already runs the seat; untagged, nothing could find it.
 		{"a tag that fails closes the new pane", "", map[int]string{2: "set-option refused"}, [][]string{resolveT, newWindow, tagIt, tm("kill-pane", "-t", "%5")}, "set-option refused"},
 	} {

@@ -39,6 +39,7 @@ func TestBrokenConfig(t *testing.T) {
 		config string // the broken config.yaml; default brokenConfig
 	}{
 		{"ls", "", true, []string{"ls", "--json"}, 0, "", `"config_error"`, ""},
+		{"dashboard", "", true, []string{"dashboard", "--json"}, 0, "", `"config_error"`, ""},
 		{"ls on a bad value", "", true, []string{"ls", "--json"}, 0, "", `"config_error"`, "max_load: -1\n"},
 		{"ls loads", "", false, []string{"ls", "--json"}, 0, "", `"id": "fix.login"`, ""},
 		{"doctor", "", true, []string{"doctor", "--json"}, 1, "", "host, provider and plugin checks skipped: " + doesNotLoad, ""},
@@ -222,7 +223,7 @@ func TestOpenModes(t *testing.T) {
 		}
 	}
 	walk(newRig(t, false).a.root())
-	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu doctor": openReport, "munsu done": openWarn,
+	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu dashboard": openReport, "munsu doctor": openReport, "munsu done": openWarn,
 		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu send": openWarn, "munsu skill": openNone,
 		"munsu status": openWarn, "munsu watch": openReport}
 	if !maps.Equal(got, want) {

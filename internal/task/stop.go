@@ -708,9 +708,9 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		return err
 	}
 	p.noteDirect(e)
-	if pr, ok := t.pendingStop(); ok && (o.Seat == "" || pr.Seat == o.Seat) {
-		os.Remove(t.dir.StopPending())
-	}
+	// A stop that finished clears the one it ran again; until then a failure keeps it.
+	pr, pending := t.pendingStop()
+	pending = pending && (o.Seat == "" || pr.Seat == o.Seat)
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -719,7 +719,13 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		r.Unread = append(r.Unread, t.neverRead(e, ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
-		return t.after(o, ss, n, false, store.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s))
+		if err := store.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s); err != nil {
+			return t.after(o, ss, n, false, err)
+		}
+		if pending {
+			os.Remove(t.dir.StopPending())
+		}
+		return nil
 	}
 	// Read after the kills, so no seat commits past the list.
 	u := len(r.Unpassed)
@@ -748,6 +754,9 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	}
 	rec := *t
 	rec.dir = taskdir.Dir(done)
+	if pending {
+		os.Remove(rec.dir.StopPending())
+	}
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
@@ -1236,7 +1245,6 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		}
 	}
 	if !o.Discard && len(fails) > 0 {
-		t.markStop(o)
 		return nil, nil, t.after(o, ss, 0, false, p.rescueRefusal(fails))
 	}
 	for _, f := range fails {
@@ -1323,6 +1331,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	if err == nil {
 		return nil
 	}
+	t.markStop(o)
 	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
 	if o.Seat != "" {
 		tree = "its tree"
@@ -1346,7 +1355,6 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 		did = append(did, "the release of "+t.tag(names[released])+" failed")
 		tree = "every other tree"
 		step = "run " + o.Typed(t.ID) + " again to finish it"
-		t.markStop(o)
 	}
 	of := "the " + Plural(len(freed), "tree", "trees") + " of "
 	switch {
@@ -1364,7 +1372,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 }
 
 // markStop leaves o for the Human to run again, which ls, doctor and the watcher's notices name
-// in place of a restart for a seat the stop already killed: after a failed release or a refused rescue.
+// in place of a restart for a seat the stop already killed: after any failure or refusal past the kills.
 func (t *Task) markStop(o StopOpts) {
 	store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
 }
