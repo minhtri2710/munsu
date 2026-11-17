@@ -478,13 +478,51 @@ func TestStopRefusals(t *testing.T) {
 			f.host.killed = nil
 			return StopOpts{}
 		}, ""},
+		{"a whole stop refused after its kills, then every seat restarted, then one more with a seat a resume skips", onReaders, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.work(tk)
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			f.lateStop(w, false)
+			restart := func(seat string) {
+				if err := Restart(context.Background(), f.e, "t1", seat, false, "", ""); err != nil {
+					f.t.Fatal(err)
+				}
+			}
+			for _, seat := range []string{"reviewer-1.r1", "reviewer-2.r1"} {
+				restart(seat)
+				if cmd := tk.StopAgain("soldier-1"); !strings.Contains(cmd, "munsu stop t1") {
+					f.t.Fatalf("a restart of %s left the stop %q while soldier-1 is dead", seat, cmd)
+				}
+			}
+			restart("soldier-1")
+			if cmd := tk.StopAgain("soldier-1"); cmd != "" {
+				f.t.Fatalf("every seat restarted, and the stop still reads %q", cmd)
+			}
+			// reviewer-2.r1 dies with an attention code, which a resume skips, so it keeps nothing.
+			tk.markStop(StopOpts{})
+			k, _ := tk.seat("reviewer-2.r1")
+			k.SetAttention("trust_gate", time.Now(), "")
+			if err := store.WriteYAML(tk.SeatDir("reviewer-2.r1").SeatYAML(), k); err != nil {
+				f.t.Fatal(err)
+			}
+			f.host.state["t1/reviewer-2.r1"] = proc.Dead
+			restart("reviewer-1.r1")
+			if cmd := tk.StopAgain("soldier-1"); cmd != "" {
+				f.t.Fatalf("a seat a resume skips keeps the stop %q", cmd)
+			}
+			os.Remove(filepath.Join(w.Tree.Path, "late.txt"))
+			f.host.killed = nil
+			return StopOpts{}
+		}, ""},
 		{"a seat stop refused after its kill, then a failed restart, another seat's, and its own", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
 			k := spawned(f)
 			f.lateEdit(k.Tree.Path)
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"})
 			want(f.t, err, "seat t1/worker-2 is stopped")
 			os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"))
-			f.host.killed = nil
 			tk, _ := Load(f.e, "t1")
 			restart := func(seat string) error { return Restart(context.Background(), f.e, "t1", seat, false, "", "") }
 			// A failed respawn, and a restart of another seat, leave the stop.
@@ -492,7 +530,7 @@ func TestStopRefusals(t *testing.T) {
 			if restart("worker-2") == nil {
 				f.t.Fatal("a restart whose seat never ran exec-seat did not fail")
 			}
-			f.host.silent, f.host.killed = false, nil
+			f.host.silent = false
 			if err := restart("worker-1"); err != nil {
 				f.t.Fatal(err)
 			}

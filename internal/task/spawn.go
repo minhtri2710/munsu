@@ -227,6 +227,13 @@ func (t *Task) markSpawning(seats ...string) (release func(), err error) {
 	return release, nil
 }
 
+// resumeSkips reports whether a resume leaves seat name, whose seat.yaml is s, as it is: it has an
+// attention code, is retired, or has a verdict.
+func (t *Task) resumeSkips(name string, s *taskdir.Seat) bool {
+	_, verr := os.Lstat(t.SeatDir(name).Verdict())
+	return s.Attention != "" || s.Retired || verr == nil
+}
+
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
 // never respawned.
 func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, resume bool) error {
@@ -243,8 +250,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	_, verr := os.Lstat(t.SeatDir(name).Verdict())
-	if resume && (s.Attention != "" || s.Retired || verr == nil) {
+	if resume && t.resumeSkips(name, s) {
 		return nil
 	}
 	// ran: exec-seat wrote an ident, now or before a spawn that failed, so the seat has a

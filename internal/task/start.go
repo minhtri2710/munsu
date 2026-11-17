@@ -497,7 +497,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
-		t.revived("")
+		t.revived(host, "")
 		errs = nil
 	}
 	if t.Layout.Standing {

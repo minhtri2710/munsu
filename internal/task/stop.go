@@ -1387,12 +1387,30 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 }
 
 // revived drops the pending stop that a respawn finished: seat "" is a resume of every seat, which
-// finishes any; a restart of seat finishes only the stop of that seat, and leaves a whole-task
-// stop, whose other seats are still killed.
-func (t *Task) revived(seat string) {
-	if p, ok := t.pendingStop(); ok && (seat == "" || p.Seat == seat) {
+// finishes any; a restart of seat finishes the stop of that seat, and a whole-task stop only once
+// every other seat a resume would respawn is alive too (backUp).
+func (t *Task) revived(host pane.Host, seat string) {
+	if p, ok := t.pendingStop(); ok && (seat == "" || p.Seat == seat || p.Seat == "" && t.backUp(host, seat)) {
 		os.Remove(t.dir.StopPending())
 	}
+}
+
+// backUp reports whether every seat but except, other than those a resume skips, reads alive. A seat
+// whose files or state cannot be read is not.
+func (t *Task) backUp(host pane.Host, except string) bool {
+	for _, name := range t.seats() {
+		s, err := t.seat(name)
+		if err != nil {
+			return false
+		}
+		if name == except || t.resumeSkips(name, s) {
+			continue
+		}
+		if id, err := t.ident(name); err != nil || host.Alive(t.addr(name), id) != proc.Alive {
+			return false
+		}
+	}
+	return true
 }
 
 // StopAgain is the command that finishes the stop of seat, "" unless a stop that failed or refused

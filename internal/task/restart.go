@@ -83,6 +83,6 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err := t.spawn(ctx, e, host, name, false); err != nil {
 		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
 	}
-	t.revived(name)
+	t.revived(host, name)
 	return nil
 }
