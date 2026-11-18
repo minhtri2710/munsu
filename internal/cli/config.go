@@ -418,7 +418,8 @@ func (a *app) configFile(project, file string) error {
 		}
 	}
 	path := a.e.Home.Config()
-	before, err := readFile(a.e.Home, path)
+	read := func() ([]byte, error) { return config.ReadFile(a.e.Home) }
+	before, err := readOrNone(read)
 	if err != nil {
 		return fmt.Errorf("%w; make it a readable file, then run %s", err, editAgain("munsu config edit", file))
 	}
@@ -427,7 +428,7 @@ func (a *app) configFile(project, file string) error {
 			return err
 		}
 	}
-	changed, warns, err := a.editFile(file, argv, path, before, before, a.checkConfig, "munsu config edit")
+	changed, warns, err := a.editFile(file, argv, path, read, before, before, a.checkConfig, "munsu config edit")
 	if err != nil {
 		return err
 	}
@@ -465,7 +466,7 @@ func editAgain(cmd, file string) string {
 // on a copy of start, and writes it only if check passes on it and path still holds disk. The
 // candidate is kept in ~/.munsu/edits/ until it is written, so a refused one stays there; file
 // itself is never changed. cmd is the edit command without --file or --editor.
-func (a *app) editFile(file string, argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (changed bool, warns []string, err error) {
+func (a *app) editFile(file string, argv []string, path string, read func() ([]byte, error), disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (changed bool, warns []string, err error) {
 	name, again, after := filepath.Base(path), editAgain(cmd, file), start
 	if file != "" {
 		var err error
@@ -505,7 +506,7 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 		return false, nil, nil
 	}
 	retry := "then run " + cmd + " --file " + kept
-	same, refused, err := writeIfSame(a.e.Home, path, disk, after, func() error {
+	same, refused, err := writeIfSame(a.e.Home, path, read, disk, after, func() error {
 		var err error
 		warns, err = a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry)
 		return err
@@ -580,7 +581,7 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 // writeIfSame writes after to path under config.Lock only if check passes and path still
 // holds before, nil for no file, and reports whether path held before. check runs under the
 // lock, so no other writer changes what it read before the write; its error is refused.
-func writeIfSame(h store.Home, path string, before, after []byte, check func() error) (same bool, refused, err error) {
+func writeIfSame(h store.Home, path string, read func() ([]byte, error), before, after []byte, check func() error) (same bool, refused, err error) {
 	l, err := config.Lock(h)
 	if err != nil {
 		return false, nil, err
@@ -589,7 +590,7 @@ func writeIfSame(h store.Home, path string, before, after []byte, check func() e
 	if err := check(); err != nil {
 		return false, err, nil
 	}
-	now, err := readFile(h, path)
+	now, err := readOrNone(read)
 	if err != nil || !bytes.Equal(now, before) {
 		return false, nil, err
 	}
@@ -599,13 +600,10 @@ func writeIfSame(h store.Home, path string, before, after []byte, check func() e
 	return true, nil, store.WriteFile(path, after, 0o600)
 }
 
-// readFile is the content of path, nil for no file. config.yaml is read as every reader reads it.
-func readFile(h store.Home, path string) ([]byte, error) {
-	read := os.ReadFile
-	if path == h.Config() {
-		read = func(string) ([]byte, error) { return config.ReadFile(h) }
-	}
-	data, err := read(path)
+// readOrNone is what read returns, nil for no file. The caller gives the reader of its file:
+// config.ReadFile for config.yaml, which every reader of it uses.
+func readOrNone(read func() ([]byte, error)) ([]byte, error) {
+	data, err := read()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

@@ -403,7 +403,7 @@ func TestOneYAMLDocument(t *testing.T) {
 		{"one document", "a: 1\n", false},
 		{"a leading marker", "---\na: 1\n", false},
 		{"a second document", "a: 1\n---\na: 2\n", true},
-		{"a bare trailing marker", "a: 1\n---\n# kept?\n", true},
+		{"a bare trailing marker", "a: 1\n---\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v struct{ A int }

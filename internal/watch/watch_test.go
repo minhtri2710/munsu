@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -5734,7 +5735,7 @@ func TestRunLogsWarnings(t *testing.T) {
 	}
 }
 
-// holdOn is a log writer that holds the watcher in hold at the first line holding line.
+// holdOn is a log writer that calls hold at each line holding line.
 type holdOn struct {
 	line string
 	hold func()
@@ -5747,9 +5748,14 @@ func (h holdOn) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// The first beat is on disk, not ready, while the watcher is held after its first config.yaml
-// load: at the log of a config that does not load, or at the clock read of a pass over one that
-// loads.
+// The first beat is on disk, and not ready, when the watcher reaches the point each row holds it
+// at, and the test sees that happen:
+//   - a config that does not load: the log line of the failed load, which reload writes. A beat
+//     written after reload does not exist yet there, so this row fails when the first beat moves
+//     to after the config and plugin load.
+//   - a config that loads: the first clock read of the pass after it. The beat must be there with
+//     Ready zero, and then Ready is set to the clock, so this row fails when the beat moves to
+//     after the pass or is not rewritten ready.
 func TestRunBeatsFirst(t *testing.T) {
 	for _, tc := range []struct {
 		name, config string
@@ -5764,11 +5770,18 @@ func TestRunBeatsFirst(t *testing.T) {
 			if tc.config != "" {
 				os.WriteFile(f.e.Home.Config(), []byte(tc.config), 0o600)
 			}
-			f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
+			// A service makes run send its log to the watch log file, which the log hold needs to see.
+			service := ""
+			if tc.ready {
+				service = "munsu.watch.0123456789abcdef"
+				f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE="+service)
+			}
 			t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}) })
 			gate := make(chan struct{})
+			var held atomic.Bool
 			hold := func() {
 				if _, err := beat.ReadBeat(f.e.Home); err == nil {
+					held.Store(true)
 					<-gate
 				}
 			}
@@ -5788,8 +5801,8 @@ func TestRunBeatsFirst(t *testing.T) {
 			select {
 			case rerr := <-done:
 				after, aerr := beat.ReadBeat(f.e.Home)
-				if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || after.Ready.IsZero() == tc.ready || tc.ready && !after.Ready.Equal(f.clock) || after.Service != "munsu.watch.0123456789abcdef" {
-					t.Fatalf("beat %+v, %v while held; beat %+v, %v after the pass; run %v", b, err, after, aerr, rerr)
+				if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || after.Ready.IsZero() == tc.ready || tc.ready && !after.Ready.Equal(f.clock) || after.Service != service || !held.Load() {
+					t.Fatalf("beat %+v, %v while held; beat %+v, %v after the pass; run %v; held at the point with the beat on disk: %v", b, err, after, aerr, rerr, held.Load())
 				}
 			case <-time.After(time.Minute):
 				t.Fatal("the watcher did not return after the gate opened")

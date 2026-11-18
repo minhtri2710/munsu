@@ -62,9 +62,6 @@ func TestConfig(t *testing.T) {
 		{"NaN max_load refused", "max_load: .nan\n", "max_load NaN is not a number >= 0"},
 		{"infinite max_load refused", "max_load: .inf\n", "max_load +Inf is not a number >= 0"},
 		{"zero max_load loads", "max_load: 0\n", ""},
-		{"a second document refused", "max_tasks: 3\n---\nmax_tasks: 4\n", "second document"},
-		{"a bare trailing document marker refused", "max_tasks: 3\n---\n", "second document"},
-		{"a leading document marker loads", "---\nmax_tasks: 3\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			os.WriteFile(h.Config(), []byte(tc.yaml), 0o600)
@@ -85,6 +82,9 @@ func TestUpdate(t *testing.T) {
 		return func(c *Config) error { delete(c.Projects[project].PluginKeys["f"], "scout"); return nil }
 	}
 	merged := "projects:\n  web: {path: /src/web, plugin_keys: {f: &base {max_load: 1}}}\n# mine\n<<: *base\nmax_tasks: 2 # own\n"
+	// The mode config.yaml starts with, 0600 for a row not here and 0 for no file; Update ends
+	// every file it finds at 0600, changed or not, and makes none.
+	start := map[string]os.FileMode{"no change tightens a group-readable file": 0o640, "a change tightens a world-readable file": 0o644, "no change makes no file": 0}
 	for _, tc := range []struct {
 		name, yaml string
 		change     func(*Config) error
@@ -96,6 +96,9 @@ func TestUpdate(t *testing.T) {
 		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
 		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
 		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+		{"no change tightens a group-readable file", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+		{"a change tightens a world-readable file", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
+		{"no change makes no file", "", func(*Config) error { return nil }, nil, ""},
 		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {scout: off}}}\n",
 			func(c *Config) error {
 				p := c.Projects["app"]
@@ -138,7 +141,15 @@ func TestUpdate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			os.WriteFile(h.Config(), []byte(tc.yaml), 0o600)
+			mode, ok := start[tc.name]
+			if !ok {
+				mode = 0o600
+			}
+			if mode != 0 {
+				if err := errors.Join(os.WriteFile(h.Config(), []byte(tc.yaml), 0o600), os.Chmod(h.Config(), mode)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var want []byte
 			changed, err := Update(h, func(c *Config) error {
 				err := tc.change(c)
@@ -148,6 +159,9 @@ func TestUpdate(t *testing.T) {
 			got, _ := os.ReadFile(h.Config())
 			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdate) != (tc.err == ErrBad) || string(got) != tc.want || changed != (string(got) != tc.yaml) {
 				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
+			}
+			if fi, serr := os.Stat(h.Config()); (mode != 0) != (serr == nil) || serr == nil && fi.Mode().Perm() != 0o600 {
+				t.Fatalf("config.yaml was mode %04o; now %v, %v; want 0600, and no file only if there was none", mode, fi, serr)
 			}
 			if err == nil {
 				c, err := Parse(h, got)
@@ -173,7 +187,7 @@ func TestNonRegularConfig(t *testing.T) {
 		{"fifo", func(path string) error { return syscall.Mkfifo(path, 0o600) }, true},
 		{"link to a regular file", func(path string) error {
 			target := path + ".real"
-			return errors.Join(os.WriteFile(target, []byte("max_tasks: 3\n"), 0o600), os.Symlink(target, path))
+			return errors.Join(os.WriteFile(target, []byte("max_tasks: 3\n"), 0o600), os.Chmod(target, 0o644), os.Symlink(target, path))
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -181,13 +195,14 @@ func TestNonRegularConfig(t *testing.T) {
 			if err := tc.make(h.Config()); err != nil {
 				t.Fatal(err)
 			}
-			var errs [3]error
-			var cs [2]*Config
+			var errs [2]error
+			var c *Config
+			var loose bool
 			done := make(chan struct{})
 			go func() {
-				cs[0], errs[0] = Read(h)
-				cs[1], errs[1] = Load(h)
-				_, errs[2] = Update(h, func(c *Config) error { return nil })
+				c, errs[0] = Read(h)
+				_, loose = LooseMode(h)
+				_, errs[1] = Update(h, func(c *Config) error { return nil })
 				close(done)
 			}()
 			select {
@@ -200,41 +215,9 @@ func TestNonRegularConfig(t *testing.T) {
 					t.Errorf("reader %d: %v", i, err)
 				}
 			}
-			if !tc.refuse && (cs[0].MaxTasks != 3 || cs[1].MaxTasks != 3) {
-				t.Errorf("a link to a regular file read %+v and %+v", cs[0], cs[1])
-			}
-		})
-	}
-}
-
-// TestUpdateMode: Update leaves an existing config.yaml at 0600 whether or not it changed it, and
-// makes none when there is nothing to change.
-func TestUpdateMode(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		mode   os.FileMode
-		set    bool
-		change func(*Config) error
-	}{
-		{"unchanged and group-readable", 0o640, true, func(*Config) error { return nil }},
-		{"changed and world-readable", 0o644, true, func(c *Config) error { c.MaxTasks = 3; return nil }},
-		{"unchanged and already 0600", 0o600, true, func(*Config) error { return nil }},
-		{"no file and no change", 0, false, func(*Config) error { return nil }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := store.Home{Root: t.TempDir()}
-			if tc.set {
-				path := h.Config()
-				if err := os.WriteFile(path, []byte("max_tasks: 2\n"), tc.mode); err != nil || os.Chmod(path, tc.mode) != nil {
-					t.Fatal(err)
-				}
-			}
-			if _, err := Update(h, tc.change); err != nil {
-				t.Fatal(err)
-			}
-			fi, err := os.Stat(h.Config())
-			if tc.set != (err == nil) || err == nil && fi.Mode().Perm() != 0o600 {
-				t.Fatalf("stat %v, %v; want 0600 when the file exists", fi, err)
+			// A link's target is the file read, so it is the file whose mode is checked and tightened.
+			if fi, err := os.Stat(h.Config()); !tc.refuse && (c.MaxTasks != 3 || !loose || err != nil || fi.Mode().Perm() != 0o600) {
+				t.Errorf("a link to a 0644 regular file read %+v, loose %v, then %v, %v", c, loose, fi, err)
 			}
 		})
 	}

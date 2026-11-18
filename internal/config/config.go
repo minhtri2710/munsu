@@ -13,6 +13,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -92,10 +93,20 @@ func Read(h store.Home) (*Config, error) {
 	return Parse(h, data)
 }
 
-// ReadFile is the bytes of config.yaml, which every reader of it takes this way: a regular file,
-// or a link to one, so a fifo or a device is refused, never waited on.
-func ReadFile(h store.Home) ([]byte, error) {
+// open opens config.yaml as every reader of it does: a regular file, or a link to one, so a fifo
+// or a device is refused, never waited on. The refusal loses its own step, since each caller ends
+// the error in the step that names its command.
+func open(h store.Home) (*os.File, error) {
 	f, err := store.OpenRegular(h.Config())
+	if r := (*refusal.Refusal)(nil); errors.As(err, &r) {
+		err = &refusal.Refusal{Why: r.Why, Cause: r.Cause}
+	}
+	return f, err
+}
+
+// ReadFile is the bytes of config.yaml.
+func ReadFile(h store.Home) ([]byte, error) {
+	f, err := open(h)
 	if err != nil {
 		return nil, err
 	}
@@ -103,10 +114,19 @@ func ReadFile(h store.Home) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// LooseMode is the mode of config.yaml when group or others can read it, which can hold plugin
-// settings such as an ntfy topic.
+// LooseMode is the mode of the config.yaml that ReadFile reads when group or others can read it,
+// which can hold plugin settings such as an ntfy topic.
 func LooseMode(h store.Home) (fs.FileMode, bool) {
-	fi, err := os.Stat(h.Config())
+	f, err := open(h)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	return looseMode(f)
+}
+
+func looseMode(f *os.File) (fs.FileMode, bool) {
+	fi, err := f.Stat()
 	if err != nil {
 		return 0, false
 	}
@@ -190,8 +210,12 @@ func Update(h store.Home, change func(*Config) error) (changed bool, err error) 
 	}
 	defer l.Unlock()
 	path := h.Config()
-	data, err := ReadFile(h)
-	exists := err == nil
+	var data []byte
+	f, err := open(h)
+	if err == nil {
+		defer f.Close()
+		data, err = io.ReadAll(f)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
@@ -209,10 +233,15 @@ func Update(h store.Home, change func(*Config) error) (changed bool, err error) 
 		return false, err
 	}
 	out, err := store.EditYAML(data, before, c)
-	if err == nil && !bytes.Equal(out, data) {
+	switch {
+	case err != nil:
+	case !bytes.Equal(out, data):
 		changed, err = true, store.WriteFile(path, out, 0o600)
-	} else if _, loose := LooseMode(h); err == nil && exists && loose {
-		err = os.Chmod(path, 0o600)
+	case f != nil:
+		// The file read, not the path again, so a link's target is the file checked and tightened.
+		if _, loose := looseMode(f); loose {
+			err = f.Chmod(0o600)
+		}
 	}
 	if err != nil {
 		return false, updateConfig{err}

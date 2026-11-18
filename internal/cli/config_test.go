@@ -69,9 +69,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"form with a negative max_load", "max_load: -1\n", "", "", nil, nil,
 			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it\"", "", ""},
 		{"form with config.yaml a directory", "", "", "", map[string]string{"config.yaml/x": ""}, nil,
-			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; make it a readable file, then run munsu check\"", "", ""},
+			"$HOME/.munsu/config.yaml is not a regular file; make it a readable file, then run munsu check\"", "", ""},
 		{"editor with config.yaml a directory", "", "", "max_tasks: 3\n", map[string]string{"config.yaml/x": ""}, []string{"--editor"},
-			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; make it a readable file, then run munsu config edit --editor\"", "", ""},
+			"$HOME/.munsu/config.yaml is not a regular file; make it a readable file, then run munsu config edit --editor\"", "", ""},
 		{"editor fixes a negative max_load", "max_load: -1\n", "", "max_load: 2\n", nil, []string{"--editor"}, "", "max_load: 2", ""},
 		{"editor unset", "", "", "", nil, []string{"--editor"},
 			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit --file PATH with the whole new file, or munsu config edit on a terminal", "", ""},
@@ -305,7 +305,7 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	}{
 		{"editor, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--editor"}},
 		{"editor, config.yaml becomes a directory", "max_tasks: 3", "rm \"$HOME/.munsu/config.yaml\"; mkdir \"$HOME/.munsu/config.yaml\"\n",
-			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; config.yaml is unchanged and your edit is kept in ", []string{"--editor"}},
+			"$HOME/.munsu/config.yaml is not a regular file; config.yaml is unchanged and your edit is kept in ", []string{"--editor"}},
 		{"file, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--file", "$IN"}},
 		{"stdin, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--file", "-"}},
 	} {
