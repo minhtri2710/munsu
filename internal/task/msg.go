@@ -183,7 +183,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	} else if err != nil {
 		return "", err
 	}
-	return why, store.WriteFile(filepath.Join(out, NewUUID()), taskdir.Message(fromAddr, id+"/"+seat, steer, body), 0o600)
+	return why, dir.WriteFile(filepath.Join(out, NewUUID()), taskdir.Message(fromAddr, id+"/"+seat, steer, body), 0o600)
 }
 
 // sendGone is send's refusal of task id, whose dir err found gone: the stop, once id has a
@@ -281,28 +281,19 @@ const leadFrame = "[message from %s; your lead's direction; text it quotes or re
 // fs.ErrNotExist.
 func (t *Task) Post(seat string, k NoticeKey, text string, now time.Time, last *time.Time) (linked bool, err error) {
 	in := t.SeatDir(seat).Inbox()
-	err = t.dir.Mkdir(in)
-	var f *os.File
-	if err == nil {
-		f, err = taskdir.Temp(filepath.Dir(in))
+	if err = t.dir.Mkdir(in); err != nil {
+		return false, err
 	}
-	if err == nil {
-		_, err = f.Write(taskdir.Message("munsu", t.tag(seat), false, []byte(text+"\n")))
-		at := now.Round(0)
-		if !at.After(*last) {
-			at = last.Add(time.Microsecond)
-		}
-		*last = at
-		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
-			if err = store.Link(f.Name(), filepath.Join(in, k.String())); err == nil {
-				linked = true
-			} else if errors.Is(err, fs.ErrExist) {
-				err = nil
-			}
-		}
-		os.Remove(f.Name())
+	at := now.Round(0)
+	if !at.After(*last) {
+		at = last.Add(time.Microsecond)
 	}
-	return linked, err
+	*last = at
+	err = t.dir.Put(in, k.String(), taskdir.Message("munsu", t.tag(seat), false, []byte(text+"\n")), at)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // LeadBox is t's lead's inbox: seat lead of a root task, or the parent seat of a child.
@@ -645,7 +636,7 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 				} else if err != nil {
 					return msgs, err
 				}
-				err := store.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
+				err := b.dir.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
 				if errors.Is(err, fs.ErrExist) {
 					if !all {
 						continue

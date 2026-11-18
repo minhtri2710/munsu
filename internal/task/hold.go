@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -21,9 +20,9 @@ func Hold(e Env, addr string, on bool) error {
 	defer lk.Unlock()
 	p := t.SeatDir(seat).Hold()
 	if on {
-		return store.WriteFile(p, nil, 0o600)
+		return t.dir.WriteFile(p, nil, 0o600)
 	}
-	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := t.dir.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil
@@ -43,14 +42,14 @@ func Release(e Env, addr string) (int, error) {
 		return 0, nil
 	}
 	if err == nil {
-		err = os.MkdirAll(sd.Released(), 0o700)
+		err = t.dir.Mkdir(sd.Released())
 	}
 	n := 0
 	for _, d := range ents {
 		if err != nil {
 			break
 		}
-		if err = store.Rename(string(sd), filepath.Join(sd.Held(), d.Name()), filepath.Join(sd.Released(), d.Name())); err == nil {
+		if err = t.dir.Rename(filepath.Join(sd.Held(), d.Name()), filepath.Join(sd.Released(), d.Name())); err == nil {
 			n++
 		}
 	}

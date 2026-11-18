@@ -63,6 +63,8 @@ func TestParseProcessTable(t *testing.T) {
 		{"another start", "1000", "b1", "S", 251, "pi\x00", "pi", "we(ird) x", false, Dead},
 		{"another boot", "1000", "b2", "S", 250, "pi\x00", "pi", "we(ird) x", false, Dead},
 		{"a zombie, as ps names it", "1000", "b1", "Z", 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
+		{"an interpreter runs the program's script", "1000", "b1", "S", 250, "node\x00/x/bin/pi\x00", "node /x/bin/pi", "we(ird) x", true, Alive},
+		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead},
 	} {
 		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
 		got, err := fake.probe(7)

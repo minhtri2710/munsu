@@ -572,6 +572,57 @@ func TestVerifiedRecord(t *testing.T) {
 	}
 }
 
+// prepare runs Prepare with a root at the parent of s.CfgDir, as spawn runs it with one at the task
+// dir.
+func prepare(a *Adapter, s Spawn) error {
+	rt, err := os.OpenRoot(filepath.Dir(s.CfgDir))
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return a.Prepare(s, rt)
+}
+
+// TestPrepareStaysInRoot: Prepare writes only through the root. A cfg dir that is a link out is
+// made a real dir; a seat dir above it swapped for a link out is an error, and nothing lands in
+// the dir it points at, which holds a real cfg/.
+func TestPrepareStaysInRoot(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plant func(task, outside string) error
+		want  string // "": prepared; else a token of the error
+		bare  bool   // outside is the target of the cfg link, and must stay empty
+	}{
+		{"cfg a real dir", func(task, _ string) error { return os.MkdirAll(filepath.Join(task, "seats/s/cfg"), 0o700) }, "", false},
+		{"cfg a link out", func(task, o string) error {
+			return errors.Join(os.MkdirAll(filepath.Join(task, "seats/s"), 0o700), os.Symlink(o, filepath.Join(task, "seats/s/cfg")))
+		}, "", true},
+		{"seat dir swapped for a link out", func(task, o string) error {
+			return errors.Join(os.Mkdir(filepath.Join(task, "seats"), 0o700), os.MkdirAll(filepath.Join(o, "cfg"), 0o700), os.Symlink(o, filepath.Join(task, "seats/s")))
+		}, "escapes", false},
+	} {
+		task, outside := t.TempDir(), t.TempDir()
+		if err := tc.plant(task, outside); err != nil {
+			t.Fatal(err)
+		}
+		rt, err := os.OpenRoot(task)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = load(t, "claude").Prepare(Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: filepath.Join(task, "seats/s/cfg"), Isolate: true}, rt)
+		rt.Close()
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if ents, _ := os.ReadDir(filepath.Join(outside, "cfg")); len(ents) != 0 {
+			t.Errorf("%s: %d files landed in the dir the link points at", tc.name, len(ents))
+		}
+		if ents, _ := os.ReadDir(outside); tc.bare && len(ents) != 0 {
+			t.Errorf("%s: %d entries landed in the link's target", tc.name, len(ents))
+		}
+	}
+}
+
 // TestPrepare: cfg/ gets only the assets the argv and env name, and nothing is written
 // outside it: the harness reads the Human's own config. A planted link
 // in cfg/ is never followed.
@@ -597,7 +648,7 @@ func TestPrepare(t *testing.T) {
 			}
 			a := load(t, tc.harness)
 			s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Isolate: true}
-			if err := a.Prepare(s); err != nil {
+			if err := prepare(a, s); err != nil {
 				t.Fatal(err)
 			}
 			if got, _ := os.ReadFile(filepath.Join(outside, "victim")); string(got) != "keep" {
@@ -657,11 +708,16 @@ func TestPlant(t *testing.T) {
 			".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
 	} {
 		dst := t.TempDir()
-		if err := load(t, name).Plant(dst); err != nil {
+		rt, err := os.OpenRoot(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close()
+		if err := load(t, name).Plant(rt); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+		err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				rel, _ := filepath.Rel(dst, p)
 				got = append(got, rel)
@@ -725,7 +781,7 @@ func TestResumeRefusal(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := t.TempDir()
 			tc.setup(t, cfg)
-			err := load(t, tc.harness).Prepare(Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Resume: tc.resume})
+			err := prepare(load(t, tc.harness), Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Resume: tc.resume})
 			if errors.Is(err, ErrNoSession) != tc.refused || !tc.refused && err != nil {
 				t.Fatalf("err = %v, refused %v", err, tc.refused)
 			}

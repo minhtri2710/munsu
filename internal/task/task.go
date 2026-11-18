@@ -363,7 +363,7 @@ func recordStep(err error, dir string) string {
 	return fmt.Sprintf("fix what keeps munsu from reading %s, then run the command again", dir)
 }
 
-func (t *Task) save() error { return store.WriteYAML(t.dir.TaskYAML(), t) }
+func (t *Task) save() error { return t.dir.WriteYAML(t.dir.TaskYAML(), t) }
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
 

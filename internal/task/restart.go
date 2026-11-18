@@ -9,7 +9,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/refusal"
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // Restart kills and respawns one seat. --fresh starts a new harness session,
@@ -77,7 +76,7 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if fresh {
 		s.Session = ""
 	}
-	if err := store.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
+	if err := t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
 	if err := t.spawn(ctx, e, host, name, false); err != nil {

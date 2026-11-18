@@ -157,7 +157,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
-	err = os.MkdirAll(string(t.dir), 0o700)
+	err = cmp.Or(os.MkdirAll(t.vdir, 0o700), taskdir.MkdirIn(t.vdir, string(t.dir)))
 	if err == nil {
 		t.BaseSha, err = scratchRepo(ctx, e, a, repo)
 	}
@@ -327,17 +327,39 @@ func stuck(e Env, pl place, again string, err error) error {
 	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, ShellArg(vdir), again)
 }
 
+// newRepo makes repo, a new dir in the verify dir vdir, and writes the README and a's plant into
+// it, through a root at vdir and one at repo. Mkdir fails on anything already at repo, a link
+// included.
+func newRepo(vdir, repo string, a *harness.Adapter) error {
+	rel, err := filepath.Rel(vdir, repo)
+	if err != nil {
+		return err
+	}
+	vr, err := os.OpenRoot(vdir)
+	if err != nil {
+		return err
+	}
+	defer vr.Close()
+	if err := vr.Mkdir(rel, 0o700); err != nil {
+		return err
+	}
+	rt, err := vr.OpenRoot(rel)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	err = store.WriteFileAt(rt, "README", []byte("munsu harness verify\n"), 0o644)
+	if err == nil && a.Isolate.Plant != "" {
+		err = a.Plant(rt)
+	}
+	return err
+}
+
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
 // signing the Human's git config sets, and returns its sha.
 func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (sha string, err error) {
-	if err := os.Mkdir(repo, 0o700); err != nil {
-		return "", err
-	}
 	g := e.Git(repo, nil)
-	err = os.WriteFile(filepath.Join(repo, "README"), []byte("munsu harness verify\n"), 0o644)
-	if err == nil && a.Isolate.Plant != "" {
-		err = a.Plant(repo)
-	}
+	err = newRepo(e.Home.Verify(), repo, a)
 	for _, args := range [][]string{{"init", "-q", "-b", scratchBranch}, {"add", "-f", "-A"},
 		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "verify"},
 		{"rev-parse", "HEAD"}} {
@@ -405,7 +427,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
-		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
+		err := t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
 		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)

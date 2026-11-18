@@ -94,10 +94,15 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
 		t.Error(err)
 	}
-	if err := Link(filepath.Join(to, "moved"), filepath.Join(ld, "linked")); err != nil {
+	rt, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	if err := LinkAt(rt, "to/moved", "l/linked"); err != nil {
 		t.Error(err)
 	}
-	if err := Link(filepath.Join(to, "moved"), filepath.Join(xd, "dup")); !errors.Is(err, fs.ErrExist) {
+	if err := LinkAt(rt, "to/moved", "x/dup"); !errors.Is(err, fs.ErrExist) {
 		t.Errorf("link onto an existing name: %v, want fs.ErrExist", err)
 	}
 	// A dir at newpath, even an empty one rename(2) would replace, is fs.ErrExist: a stop takes

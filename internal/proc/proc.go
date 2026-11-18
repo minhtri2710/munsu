@@ -185,12 +185,14 @@ func parsePS(pid int, out []byte) (Ident, error) {
 }
 
 // SameProgram matches the recorded program against the first command token, or the second
-// when an interpreter runs a script (node <script>).
+// when an interpreter runs a script (node /x/bin/pi): the second counts only as a script path.
 func SameProgram(command, recorded string) bool {
 	name := filepath.Base(recorded)
 	tok := strings.Fields(command)
-	return len(tok) > 0 && (filepath.Base(tok[0]) == name || (len(tok) > 1 && filepath.Base(tok[1]) == name))
+	return len(tok) > 0 && (filepath.Base(tok[0]) == name || len(tok) > 1 && scriptPath(tok[1]) && filepath.Base(tok[1]) == name)
 }
+
+func scriptPath(tok string) bool { return strings.Contains(tok, "/") && !strings.HasPrefix(tok, "-") }
 
 func Running(id Ident, probe func(int) (Ident, error)) State {
 	now, s := Now(id, probe)
@@ -217,7 +219,7 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	case SameProgram(got.Program, id.Program):
 		return id, Alive
 	}
-	if len(tok) > 1 && strings.Contains(tok[1], "/") && !strings.HasPrefix(tok[1], "-") {
+	if len(tok) > 1 && scriptPath(tok[1]) {
 		tok = tok[1:]
 	}
 	id.Program = filepath.Base(tok[0])

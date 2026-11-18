@@ -28,19 +28,25 @@ func (a *Adapter) Resumable(s Spawn) error {
 }
 
 // cfg/ is seat-writable: dirs are re-made when they are not real dirs, and files are replaced
-// by CreateTemp plus rename, so a planted link is never followed.
-func (a *Adapter) Prepare(s Spawn) error {
+// by a temp file plus rename. Every step goes through rt, a root that holds s.CfgDir and that no
+// seat can replace (the task dir), so a link a seat plants or swaps in, in cfg/ or above it,
+// cannot carry a write out of rt.
+func (a *Adapter) Prepare(s Spawn, rt *os.Root) error {
 	x := &expander{a: a, s: s}
 	x.argv()
 	x.env(nil) // an env_pass value names no asset
 	if err := cmp.Or(x.err, a.Resumable(s)); err != nil {
 		return err
 	}
-	if err := mkdirOwn(s.CfgDir); err != nil {
+	cfg, err := filepath.Rel(rt.Name(), s.CfgDir)
+	if err != nil || !filepath.IsLocal(cfg) {
+		return fmt.Errorf("harness %s: cfg dir %s is not inside %s", a.Name, s.CfgDir, rt.Name())
+	}
+	if err := mkdirOwn(rt, cfg); err != nil {
 		return err
 	}
 	for _, name := range x.assets {
-		if err := writeTree(a.assets, name, s.CfgDir); err != nil {
+		if err := writeTree(rt, a.assets, name, cfg); err != nil {
 			return err
 		}
 	}
@@ -68,7 +74,8 @@ func hasSession(cfg, dir string) bool {
 
 var plantRe = regexp.MustCompile(`^\{asset:([^{}]+)/\}$`)
 
-func (a *Adapter) Plant(dst string) error {
+// Plant writes the plant asset into the root rt.
+func (a *Adapter) Plant(rt *os.Root) error {
 	m := plantRe.FindStringSubmatch(a.Isolate.Plant)
 	if m == nil {
 		return fmt.Errorf("harness %s: plant %q is not a dir asset", a.Name, a.Isolate.Plant)
@@ -77,10 +84,11 @@ func (a *Adapter) Plant(dst string) error {
 	if err != nil {
 		return err
 	}
-	return writeTree(sub, ".", dst)
+	return writeTree(rt, sub, ".", ".")
 }
 
-func writeTree(fsys fs.FS, root, dst string) error {
+// writeTree writes the files of fsys below root into dst, relative to rt.
+func writeTree(rt *os.Root, fsys fs.FS, root, dst string) error {
 	return fs.WalkDir(fsys, root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -93,27 +101,29 @@ func writeTree(fsys fs.FS, root, dst string) error {
 		}
 		out := filepath.Join(dst, filepath.Join(parts...))
 		if d.IsDir() {
-			return mkdirOwn(out)
+			return mkdirOwn(rt, out)
 		}
 		data, err := fs.ReadFile(fsys, p)
 		if err != nil {
 			return err
 		}
-		return store.WriteFile(out, data, 0o644)
+		return store.WriteFileAt(rt, out, data, 0o644)
 	})
 }
 
-func mkdirOwn(dir string) error {
-	fi, err := os.Lstat(dir)
+// mkdirOwn makes dir, relative to rt, a real dir: whatever else is there, a link included, is
+// removed first.
+func mkdirOwn(rt *os.Root, dir string) error {
+	fi, err := rt.Lstat(dir)
 	switch {
 	case err == nil && fi.IsDir():
 		return nil
 	case err == nil:
-		if err := os.Remove(dir); err != nil {
+		if err := rt.Remove(dir); err != nil {
 			return err
 		}
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	return os.Mkdir(dir, 0o700)
+	return rt.Mkdir(dir, 0o700)
 }

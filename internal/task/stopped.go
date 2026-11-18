@@ -49,7 +49,7 @@ var whys = map[StopReason]string{
 }
 
 func (r StopReason) write(dir taskdir.Dir) error {
-	return store.WriteFile(dir.StopReason(), []byte(r+"\n"), 0o600)
+	return dir.WriteFile(dir.StopReason(), []byte(r+"\n"), 0o600)
 }
 
 func readReason(dir taskdir.Dir) StopReason {
