@@ -108,17 +108,17 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 		return "", err
 	}
 	defer release()
-	if err := os.MkdirAll(string(t.SeatDir(seat)), 0o700); err != nil {
+	if err := t.dir.Mkdir(string(t.SeatDir(seat))); err != nil {
 		return "", err
 	}
 	// A spawn that wrote the brief and was never recorded leaves it for this seat name.
-	if err := os.Remove(t.SeatDir(seat).Brief()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := t.dir.Remove(t.SeatDir(seat).Brief()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
 	if text != "" {
 		brief, err := os.ReadFile(t.dir.Brief())
 		if err == nil {
-			err = store.WriteFile(t.SeatDir(seat).Brief(), append(brief, "\n"+text+"\n"...), 0o600)
+			err = t.dir.WriteFile(t.SeatDir(seat).Brief(), append(brief, "\n"+text+"\n"...), 0o600)
 		}
 		if err != nil {
 			return "", err
@@ -129,7 +129,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	}
 	t.Dynamic[seat] = depth
 	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
-	if err := cmp.Or(store.WriteYAML(t.SeatDir(seat).SeatYAML(), &taskdir.Seat{Role: role, Request: req}), t.save()); err != nil {
+	if err := cmp.Or(t.dir.WriteYAML(t.SeatDir(seat).SeatYAML(), &taskdir.Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
 	if err := t.spawn(ctx, e, host, seat, false); err != nil {
@@ -144,10 +144,10 @@ func (t *Task) record(seats ...string) error {
 	for _, s := range seats {
 		role, _, err := t.role(s)
 		if err == nil {
-			err = os.MkdirAll(string(t.SeatDir(s)), 0o700)
+			err = t.dir.Mkdir(string(t.SeatDir(s)))
 		}
 		if err == nil {
-			err = store.WriteYAML(t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role})
+			err = t.dir.WriteYAML(t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role})
 		}
 		if err != nil {
 			return err
@@ -214,7 +214,7 @@ func (t *Task) markSpawning(seats ...string) (release func(), err error) {
 		if t.claims[s] != nil {
 			continue
 		}
-		f, err := lockFile(t.dir.Spawning(s))
+		f, err := flocked(t.dir.OpenFile(t.dir.Spawning(s), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600))
 		if err != nil {
 			release()
 			return nil, err
@@ -287,7 +287,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	}
 	sd := t.SeatDir(name)
 	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := t.dir.Mkdir(d); err != nil {
 			return err
 		}
 	}
@@ -296,7 +296,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	}
 	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves
 	// none.
-	if err := os.MkdirAll(s.Tmp, 0o700); err != nil {
+	if err := cmp.Or(os.MkdirAll(e.Home.Tmp(), 0o700), taskdir.MkdirIn(e.Home.Tmp(), s.Tmp)); err != nil {
 		return err
 	}
 	if s.Resume = ran && s.Session != ""; !s.Resume {
@@ -316,7 +316,12 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return err
 	}
 	sp := t.harnessSpawn(name, s)
-	if err := a.Prepare(sp); err != nil {
+	rt, err := t.dir.Root()
+	if err == nil {
+		err = a.Prepare(sp, rt)
+		rt.Close()
+	}
+	if err != nil {
 		return t.resumeErr(name, err)
 	}
 	if _, err := t.seatEnv(e, name, s, a, sp); err != nil {
@@ -325,12 +330,12 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := t.gitconfig(ctx, e, name); err != nil {
 		return err
 	}
-	if err := store.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
+	if err := t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
 	// The saved screen belongs to the run that wrote it.
 	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen()} {
-		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := t.dir.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}
@@ -354,7 +359,11 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.SpawnLock()) }
 
 func lockFile(path string) (*os.File, error) {
-	lf, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	return flocked(os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600))
+}
+
+// flocked takes the exclusive flock on lf, the result of an open that gave err.
+func flocked(lf *os.File, err error) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +399,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.trees, name)
 	if r.Access == layout.AccessNone {
-		return os.MkdirAll(t.SeatDir(name).Work(), 0o700)
+		return t.dir.Mkdir(t.SeatDir(name).Work())
 	}
 	prov, p, err := t.provider(e, s.Provider, name, t.deliver(e))
 	if err != nil {
@@ -453,7 +462,8 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			}
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+	// trees/ is munsu's own; the dirs below it are in a seat-writable root.
+	if err := cmp.Or(os.MkdirAll(filepath.Dir(t.trees), 0o700), taskdir.MkdirIn(filepath.Dir(t.trees), filepath.Dir(dest))); err != nil {
 		return err
 	}
 	if s.Tree, err = p.Acquire(ctx, spec); err != nil {
@@ -464,7 +474,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			return refusal.Lead(fmt.Sprintf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: ", t.ID, name, prov), err, fmt.Sprintf("nothing recorded; remove that tree by hand, and have %s place it at %s", prov, dest))
 		}
 	}
-	return store.WriteYAML(t.SeatDir(name).SeatYAML(), s)
+	return t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s)
 }
 
 // clearLocks removes the tree's git lock files older than boot.
@@ -512,7 +522,7 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 	proj := e.Config.Projects[t.Project]
 	for _, k := range proj.CacheEnv {
 		env[k] = e.Home.Cache(t.ID, name, k)
-		if err := os.MkdirAll(env[k], 0o700); err != nil {
+		if err := cmp.Or(os.MkdirAll(e.Home.Cache(), 0o700), taskdir.MkdirIn(e.Home.Cache(), env[k])); err != nil {
 			return nil, err
 		}
 	}
@@ -548,24 +558,42 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 // credential.helper reset and gc.auto=0. Its git calls run to completion past ctx's end.
 func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
 	ctx = context.WithoutCancel(ctx)
-	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+	// With -z each entry is key, newline, value, then NUL, so a value may hold a newline.
+	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "-z", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
 	var kv [][2]string
-	for _, line := range strings.Split(out, "\n") {
-		if k, v, ok := strings.Cut(line, " "); ok {
+	for _, ent := range strings.Split(out, "\x00") {
+		if k, v, ok := strings.Cut(ent, "\n"); ok {
 			kv = append(kv, [2]string{k, v})
 		}
 	}
 	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
-	path := t.SeatDir(name).GitConfig()
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	text, err := gitconfigText(kv)
+	if err != nil {
 		return err
 	}
+	return t.dir.WriteFile(t.SeatDir(name).GitConfig(), []byte(text), 0o600)
+}
+
+// gitconfigText is kv as a config file: one section header and one quoted value per entry.
+func gitconfigText(kv [][2]string) (string, error) {
+	var b strings.Builder
 	for _, c := range kv {
-		if _, err := e.Git("", nil).Run(ctx, "config", "--file", path, "--add", c[0], c[1]); err != nil {
-			return err
+		first, last := strings.IndexByte(c[0], '.'), strings.LastIndexByte(c[0], '.')
+		if first < 1 || last == len(c[0])-1 {
+			return "", fmt.Errorf("git config key %q has no section and name", c[0])
 		}
+		section := c[0][:first]
+		if last > first {
+			section += ` "` + gitQuote(c[0][first+1:last]) + `"`
+		}
+		fmt.Fprintf(&b, "[%s]\n\t%s = \"%s\"\n", section, c[0][last+1:], gitQuote(c[1]))
 	}
-	return nil
+	return b.String(), nil
+}
+
+// gitQuote escapes s for the inside of a double-quoted git config value.
+func gitQuote(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(s)
 }
 
 type SpawnError struct {
@@ -674,7 +702,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
-			store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
+			t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 			ev := Evidence(screen)
 			if ev == "" {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
@@ -724,7 +752,7 @@ func ExecSeat(e Env, id, name string) error {
 		return err
 	}
 	me.Program = a.Command[0]
-	if err := store.WriteYAML(t.SeatDir(name).Ident(), me); err != nil {
+	if err := t.dir.WriteYAML(t.SeatDir(name).Ident(), me); err != nil {
 		return err
 	}
 	var list []string
@@ -820,7 +848,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) (boo
 		return false, &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: identity unknown", t.ID, name), Step: "nothing signalled or deleted"}
 	}
 	if s, err := host.Read(t.addr(name), id, ScreenLines); err == nil {
-		store.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
+		t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
 	return false, host.Kill(t.addr(name), id)
 }

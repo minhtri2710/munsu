@@ -351,8 +351,8 @@ func (w *watcher) kept(t *task.Task, s string, a *harness.Adapter, sn *seen, rd 
 // save keeps a read of seat s's pane: its lines in last.txt, and its screen, which the exit of
 // a pane that is gone matches, in screen.txt.
 func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
-	store.WriteFile(w.seatDir(t, s).Last(), []byte(strings.Join(rd.Lines, "\n")+"\n"), 0o600)
-	store.WriteFile(w.seatDir(t, s).Screen(), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
+	w.taskDir(t.ID).WriteFile(w.seatDir(t, s).Last(), []byte(strings.Join(rd.Lines, "\n")+"\n"), 0o600)
+	w.taskDir(t.ID).WriteFile(w.seatDir(t, s).Screen(), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
 }
 
 // attention is the attention-code path: the seat's attention is set and the lead gets the
@@ -475,7 +475,7 @@ func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
 }
 
 func (w *watcher) saveSeat(t *task.Task, s string, st *taskdir.Seat) bool {
-	if err := store.WriteYAML(w.seatDir(t, s).SeatYAML(), st); err != nil {
+	if err := w.taskDir(t.ID).WriteYAML(w.seatDir(t, s).SeatYAML(), st); err != nil {
 		w.log(err.Error())
 		return false
 	}
@@ -504,8 +504,8 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 		}
 		if r.Status != "" {
 			p := w.taskDir(t.ID).Status(r.Plugin)
-			os.MkdirAll(filepath.Dir(p), 0o700)
-			store.WriteFile(p, []byte(r.Status+"\n"), 0o600)
+			w.taskDir(t.ID).Mkdir(filepath.Dir(p))
+			w.taskDir(t.ID).WriteFile(p, []byte(r.Status+"\n"), 0o600)
 		}
 		w.pluginNotices(t, r.Notices)
 	}

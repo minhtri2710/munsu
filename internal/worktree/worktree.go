@@ -244,11 +244,50 @@ func (d direct) Acquire(ctx context.Context, s Spec) (Tree, error) { return d.In
 
 func (direct) Release(context.Context, Tree) error { return nil }
 
+// vacate removes what a cut-off acquire left at dest, which nothing recorded and so no seat ever
+// ran in, through os.Root at its parent, and reports whether anything was there.
+func vacate(dest string) (bool, error) {
+	if _, err := os.Lstat(dest); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return true, store.RemoveAll(filepath.Dir(dest), dest)
+}
+
 type gitWorktree struct{ core }
 
+// unregister drops dest's registration in the primary, dest's dir being gone, and no other
+// worktree's: git worktree remove names the one path. A dest that is not registered is left alone.
+func unregister(ctx context.Context, g Git, dest string) error {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dest))
+	if err != nil {
+		return err
+	}
+	out, err := g.Run(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(strings.Split(out, "\n"), "worktree "+filepath.Join(parent, filepath.Base(dest))) {
+		return nil
+	}
+	_, err = g.Run(ctx, "worktree", "remove", "--force", "--", dest)
+	return err
+}
+
+// Acquire takes dest back from an acquire that was cut off before anything recorded its tree: the
+// tree goes through os.Root, then its registration, and the writer's branch, which lives in the
+// primary with its commits, is taken again below.
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
 	g := w.in(s.Primary)
+	if left, err := vacate(s.Dest); err != nil {
+		return Tree{}, err
+	} else if left {
+		if err := unregister(ctx, g, s.Dest); err != nil {
+			return Tree{}, err
+		}
+	}
 	args := []string{"worktree", "add", "-b", s.Branch, "--", s.Dest, s.Base}
 	if s.Reader {
 		// --force takes back a reader's path whose tree is gone but still registered; git still
@@ -291,6 +330,14 @@ type clone struct{ core }
 // and writes only its own store, then checks out before the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
+	if !s.Reader {
+		if err := c.keepsWork(ctx, s); err != nil {
+			return Tree{}, err
+		}
+	}
+	if _, err := vacate(s.Dest); err != nil {
+		return Tree{}, err
+	}
 	if _, err := c.in(s.Primary).Run(ctx, "clone", "--shared", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
 		return Tree{}, err
 	}
@@ -308,6 +355,23 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 		return Tree{}, errors.Join(err, store.RemoveAll(filepath.Dir(s.Dest), s.Dest))
 	}
 	return t, nil
+}
+
+// keepsWork refuses while a writer's clone at dest holds a commit of the branch that the primary
+// lacks or that s.Base does not contain: the branch lives only in the clone, so vacating dest
+// would lose it.
+func (c clone) keepsWork(ctx context.Context, s Spec) error {
+	if _, err := os.Lstat(s.Dest); err != nil {
+		return nil
+	}
+	tip, err := c.in(s.Primary).Run(ctx, "--git-dir", filepath.Join(s.Dest, ".git"), "rev-parse", "--verify", "-q", "refs/heads/"+s.Branch)
+	if err != nil {
+		return nil
+	}
+	if _, err := c.in(s.Primary).Run(ctx, "merge-base", "--is-ancestor", tip, s.Base); err != nil {
+		return fmt.Errorf("the clone at %s holds commits of branch %s that %s does not have; nothing removed", s.Dest, s.Branch, s.Base)
+	}
+	return nil
 }
 
 // Release removes the clone through os.Root at its parent, so it never follows a link there.

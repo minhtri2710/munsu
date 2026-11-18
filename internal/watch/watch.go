@@ -2,6 +2,7 @@ package watch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -613,7 +614,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	ctx, plugins := w.ctx, w.e.Plugins
 	active := plugins.Active(t.Project)
 	if len(active) == 0 || !k.Kind.Hooks() {
-		os.Remove(mark)
+		t.Dir().Remove(mark)
 		return
 	}
 	about, err := t, error(nil)
@@ -627,15 +628,13 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	}
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: no hook runs: %v", k, err))
-		os.Remove(mark)
+		t.Dir().Remove(mark)
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
 		Context: map[string]any{"task": k.ID, "project": about.Project, "seat": seat, "kind": k.Kind.String(), "key": k.String(), "needs_human": k.Kind.NeedsHuman(),
 			"seat_text": esc.Strip(text)}}
-	if err = os.Mkdir(t.Dir().Hooks(), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
-		err = store.WriteFile(mark, []byte(text), 0o600)
-	}
+	err = cmp.Or(t.Dir().Mkdir(t.Dir().Hooks()), t.Dir().WriteFile(mark, []byte(text), 0o600))
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: a restart does not run its hooks again: %v", k, err))
 	}
@@ -650,7 +649,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 			}
 		}
 		if !cut {
-			os.Remove(mark)
+			t.Dir().Remove(mark)
 		}
 	})
 }

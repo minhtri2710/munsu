@@ -677,6 +677,36 @@ func TestNeedsLayoutMissing(t *testing.T) {
 	}
 }
 
+// TestNewRepo: the scratch repo is a new dir; anything at verify/repo, a link included, is an error and
+// leaves the link's target alone.
+func TestNewRepo(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plant func(repo, outside string) error
+		want  string // "": made; else a token of the error
+	}{
+		{"nothing at repo", func(string, string) error { return nil }, ""},
+		{"a dir at repo", func(repo, _ string) error { return os.Mkdir(repo, 0o700) }, "exists"},
+		{"a link at repo", func(repo, o string) error { return os.Symlink(o, repo) }, "exists"},
+	} {
+		vdir, outside := t.TempDir(), t.TempDir()
+		repo := filepath.Join(vdir, "repo")
+		if err := tc.plant(repo, outside); err != nil {
+			t.Fatal(err)
+		}
+		err := newRepo(vdir, repo, &harness.Adapter{})
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+			t.Errorf("%s: %d entries landed in the link's target", tc.name, len(ents))
+		}
+		if _, err := os.Stat(filepath.Join(repo, "README")); (err == nil) != (tc.want == "") {
+			t.Errorf("%s: README stat %v", tc.name, err)
+		}
+	}
+}
+
 func TestNeeds(t *testing.T) {
 	t.Parallel()
 	need := func(provider string, args ...string) Need {

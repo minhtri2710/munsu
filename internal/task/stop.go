@@ -713,17 +713,17 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	pending = pending && (o.Seat == "" || pr.Seat == o.Seat)
 	n := len(ss)
 	if o.Seat != "" {
-		if err := os.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := t.dir.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return t.after(o, ss, n, false, err)
 		}
 		r.Unread = append(r.Unread, t.neverRead(e, ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
-		if err := store.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s); err != nil {
+		if err := t.dir.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s); err != nil {
 			return t.after(o, ss, n, false, err)
 		}
 		if pending {
-			os.Remove(t.dir.StopPending())
+			t.dir.Remove(t.dir.StopPending())
 		}
 		return nil
 	}
@@ -731,7 +731,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	u := len(r.Unpassed)
 	p.warnUnpassed(ctx, e, r)
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: hook.Stop.Event(t.UUID, "apply")}
-	if err := store.WriteYAML(t.dir.PendingApply(), pa); err != nil {
+	if err := t.dir.WriteYAML(t.dir.PendingApply(), pa); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
 	// No one reaches the record before the move, so its flock is free; under the task flocks it is
@@ -755,7 +755,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	rec := *t
 	rec.dir = taskdir.Dir(done)
 	if pending {
-		os.Remove(rec.dir.StopPending())
+		rec.dir.Remove(rec.dir.StopPending())
 	}
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
@@ -1374,7 +1374,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 // markStop leaves o for the Human to run again, which ls, doctor and the watcher's notices name
 // in place of a restart for a seat the stop already killed: after any failure or refusal past the kills.
 func (t *Task) markStop(o StopOpts) {
-	store.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
+	t.dir.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
 }
 
 // pendingStop is the stop that failed or refused once its seats were killed: Cmd runs it again, for Seat, or for
@@ -1391,7 +1391,7 @@ func (t *Task) pendingStop() (pendingStop, bool) {
 // every other seat a resume would respawn is alive too (backUp).
 func (t *Task) revived(host pane.Host, seat string) {
 	if p, ok := t.pendingStop(); ok && (seat == "" || p.Seat == seat || p.Seat == "" && t.backUp(host, seat)) {
-		os.Remove(t.dir.StopPending())
+		t.dir.Remove(t.dir.StopPending())
 	}
 }
 
@@ -1595,7 +1595,7 @@ func (t *Task) release(ctx context.Context, e Env, name string, s *taskdir.Seat,
 	}
 	c := *s
 	c.Tree = worktree.Tree{}
-	return store.WriteYAML(t.SeatDir(name).SeatYAML(), &c)
+	return t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), &c)
 }
 
 // stepped is a refusal that already names the Human's next command.
@@ -1663,10 +1663,10 @@ func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr 
 	rec := taskdir.Dir(done).PendingApply()
 	var err error
 	if len(failed) == 0 {
-		err = os.Remove(rec)
+		err = taskdir.Dir(done).Remove(rec)
 	} else {
 		p.Plugins = failed
-		if err = store.WriteYAML(rec, p); err == nil {
+		if err = taskdir.Dir(done).WriteYAML(rec, p); err == nil {
 			retry := "retry it with munsu stop " + t.ID
 			if len(enable) > 0 {
 				retry = "fix the plugin, run " + strings.Join(enable, " and ") + ", then " + retry

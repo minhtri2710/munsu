@@ -44,7 +44,7 @@ func (w HandinWait) Line(tag string) string {
 }
 
 func (task Dir) KeepWait(d SeatDir, req string, w HandinWait) error {
-	return cmp.Or(task.Mkdir(d.Retry()), store.WriteYAML(filepath.Join(d.Retry(), req), w))
+	return cmp.Or(task.Mkdir(d.Retry()), task.WriteYAML(filepath.Join(d.Retry(), req), w))
 }
 
 func (d SeatDir) Waits() []HandinWait {

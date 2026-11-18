@@ -2563,11 +2563,11 @@ func TestRoute(t *testing.T) {
 	// makes no dir at tasks/t1; a live task still gets it. A message outside the task dir stands
 	// in for one opened before the stop. A row with no made runs only stopped. A stopped row logs
 	// log, or nothing when log is empty; a live row logs nothing.
-	const gone = "tasks/t1/seats: no such file or directory"
+	const gone = "tasks/t1: no such file or directory"
 	nk := (&task.Task{ID: "t1"}).NoticeKey(task.NoticeHandin, "soldier-1", m2)
 	mailed := func(from, to string) func(*fixture, *task.Task) {
 		return func(f *fixture, tk *task.Task) {
-			own, sender := filepath.Join(filepath.Dir(f.e.Home.Root), "opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
+			own, sender := f.e.Home.Tasks("opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
 			os.MkdirAll(filepath.Join(own, "out"), 0o700)
 			os.WriteFile(filepath.Join(own, "out", m1), []byte("to: "+to+"\n\nx"), 0o600)
 			f.w.deliver(tk, task.Outbox{Dir: filepath.Join(own, "out"), From: from, Sender: sender, Own: own}, filepath.Join(own, "out", m1))
@@ -2582,7 +2582,7 @@ func TestRoute(t *testing.T) {
 		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}, gone},
 		{"hold", func(f *fixture, tk *task.Task) {
 			sd := f.w.seatDir(tk, "soldier-1")
-			f.w.hold(tk, "soldier-1", string(sd), filepath.Join(sd.Outbox(), m1))
+			f.w.hold(tk, "soldier-1", filepath.Join(sd.Outbox(), m1))
 		}, []string{"seats", "soldier-1", "held", m1}, gone},
 		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), nil, "t1/soldier-1 is not a spawned seat"},
 		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, nk, "x") }, []string{"seats", "soldier-1", "inbox", nk.String()}, gone},
@@ -2617,7 +2617,7 @@ func TestSeatDirContainment(t *testing.T) {
 	}{
 		{"outbox is a link out", "outbox", true, "rw/outbox is a link"},
 		{"outbox is a real dir", "outbox", false, "keep refused: its name is not a uuid"},
-		{"req is a link out", "req", true, "rw/req/keep is not inside"},
+		{"req is a link out", "req", true, "seats/soldier-1/req/keep: path escapes from parent"},
 		{"req is a real dir", "req", false, "the file name is not <uuid>.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

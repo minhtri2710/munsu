@@ -66,7 +66,7 @@ func (d Dir) AppendRounds(rs ...Round) error {
 	for _, r := range rs {
 		data = append(data, r.line()...)
 	}
-	return store.WriteFile(d.Round(), data, 0o600)
+	return d.WriteFile(d.Round(), data, 0o600)
 }
 
 // RoundOpened is when the latest round opened: the round file's mtime.
@@ -125,5 +125,5 @@ func (d SeatDir) ReadMark() (Mark, error) {
 }
 
 func (d SeatDir) WriteMark(m Mark) error {
-	return store.WriteFile(d.Verdict(), []byte(m.String()+"\n"), 0o600)
+	return d.task().WriteFile(d.Verdict(), []byte(m.String()+"\n"), 0o600)
 }

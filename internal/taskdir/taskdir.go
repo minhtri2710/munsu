@@ -3,6 +3,7 @@
 package taskdir
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -10,8 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // Dir is a task dir: tasks/<id>, a tasks/.done record or a verify task's. Each method is the path
@@ -69,25 +72,172 @@ func (d Dir) SeatNames() []string {
 // AllSeatNames is SeatNames, then Lead.
 func (d Dir) AllSeatNames() []string { return append(d.SeatNames(), Lead) }
 
-// Mkdir makes p, a dir inside d, one dir below d at a time, but never d, so a call on a task a
-// stop moved away fails with fs.ErrNotExist and makes no ghost dir at its old place.
-func (d Dir) Mkdir(p string) error {
-	rel, err := filepath.Rel(string(d), p)
-	if err != nil || rel == "." || !filepath.IsLocal(rel) {
-		return fmt.Errorf("%s is not inside task dir %s", p, d)
+// A seat writes anywhere in tasks/, so it can swap a dir or file below a task dir for a link
+// while munsu works there. Every write and remove munsu makes below a task dir therefore goes
+// through an os.Root, which refuses a path that leaves its root by a link, at every step and not
+// only when the path was checked.
+//
+// The root is d, opened in two steps. The first opens the seat root that holds d: tasks/ for a
+// task dir or a record (tasks/.done/<rec>), verify/ for a verify task. That dir is in the home,
+// which no seat writes, so the path to it is not a seat's to swap. The second is OpenRoot of the
+// rest of d's path below it (<id>, or .done/<rec>), which follows only links that stay inside
+// the seat root. So a task dir, or the .done/ above a record, swapped for a link out of the
+// seat root fails, and a task dir a stop moved away fails with fs.ErrNotExist, making no ghost
+// dir at its old place. A link that stays inside the root is followed, and a link at the last
+// element of a Link, WriteFileExcl or temp name is fs.ErrExist; a Rename or WriteFile replaces
+// it.
+//
+// Reads, and git's own writes below a task dir, are not covered.
+func (d Dir) open() (*os.Root, error) {
+	seatRoot, rest := filepath.Dir(string(d)), filepath.Base(string(d))
+	if filepath.Base(seatRoot) == ".done" {
+		seatRoot, rest = filepath.Dir(seatRoot), filepath.Join(".done", rest)
 	}
-	root := string(d)
-	for _, e := range strings.Split(rel, string(filepath.Separator)) {
-		root = filepath.Join(root, e)
-		if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-			return err
-		}
+	parent, err := os.OpenRoot(seatRoot)
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	defer parent.Close()
+	rt, err := parent.OpenRoot(rest)
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		// The error names d, not the path below the seat root.
+		return nil, &fs.PathError{Op: pe.Op, Path: string(d), Err: pe.Err}
+	}
+	return rt, err
 }
 
-// Temp creates a file in dir that readers of dir skip until it is renamed or linked.
-func Temp(dir string) (*os.File, error) { return os.CreateTemp(dir, store.TempPrefix+"*") }
+// named re-wraps a root's error so that it names the full path, not the one relative to the
+// task dir; errors.Is on fs.ErrNotExist and fs.ErrExist still matches.
+func (d Dir) named(err error) error {
+	abs := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(string(d), p)
+	}
+	switch e := err.(type) {
+	case *fs.PathError:
+		return &fs.PathError{Op: e.Op, Path: abs(e.Path), Err: e.Err}
+	case *os.LinkError:
+		return &os.LinkError{Op: e.Op, Old: abs(e.Old), New: abs(e.New), Err: e.Err}
+	}
+	return err
+}
+
+// Root opens d as a root, as every write on d does, for a caller that makes many; the caller closes
+// it.
+func (d Dir) Root() (*os.Root, error) { return d.open() }
+
+// do opens d as a root and runs f on the form relative to d of each path in ps, which must be
+// inside d and not d.
+func (d Dir) do(f func(rt *os.Root, rels []string) error, ps ...string) error {
+	rels := make([]string, len(ps))
+	for i, p := range ps {
+		rel, err := filepath.Rel(string(d), p)
+		if err != nil || rel == "." || !filepath.IsLocal(rel) {
+			return fmt.Errorf("%s is not inside task dir %s", p, d)
+		}
+		rels[i] = rel
+	}
+	rt, err := d.open()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return d.named(f(rt, rels))
+}
+
+// Mkdir makes p, a dir inside d, and the dirs above it, but never d.
+func (d Dir) Mkdir(p string) error {
+	return d.do(func(rt *os.Root, r []string) error { return rt.MkdirAll(r[0], 0o700) }, p)
+}
+
+// MkdirIn makes p, a dir inside root, and the dirs above it, but never root, through an os.Root
+// at root, which must be a dir no seat can replace: a seat-writable root such as trees/ or cache/.
+func MkdirIn(root, p string) error {
+	rel, err := filepath.Rel(root, p)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return fmt.Errorf("%s is not inside %s", p, root)
+	}
+	rt, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return Dir(root).named(rt.MkdirAll(rel, 0o700))
+}
+
+// WriteFile is store.WriteFile for p, a file inside d.
+func (d Dir) WriteFile(p string, data []byte, perm fs.FileMode) error {
+	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileAt(rt, r[0], data, perm) }, p)
+}
+
+// WriteFileExcl is store.WriteFileExcl for p, a file inside d.
+func (d Dir) WriteFileExcl(p string, data []byte, perm fs.FileMode) error {
+	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileExclAt(rt, r[0], data, perm) }, p)
+}
+
+// WriteYAML is store.WriteYAML for p, a file inside d.
+func (d Dir) WriteYAML(p string, v any) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return d.WriteFile(p, data, 0o600)
+}
+
+// OpenFile opens p, a file inside d, through the root as os.OpenFile does.
+func (d Dir) OpenFile(p string, flag int, perm fs.FileMode) (f *os.File, err error) {
+	err = d.do(func(rt *os.Root, r []string) error {
+		f, err = rt.OpenFile(r[0], flag, perm)
+		return err
+	}, p)
+	return f, err
+}
+
+// RemoveAll removes p, a file or dir inside d, and what is below it; a missing p, or a missing d,
+// is no error.
+func (d Dir) RemoveAll(p string) error {
+	err := d.do(func(rt *os.Root, r []string) error { return rt.RemoveAll(r[0]) }, p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+// Remove removes p, a file or empty dir inside d. A link at p is removed, never followed.
+func (d Dir) Remove(p string) error {
+	return d.do(func(rt *os.Root, r []string) error { return rt.Remove(r[0]) }, p)
+}
+
+// Link is store.LinkAt for oldname and newname, both inside d.
+func (d Dir) Link(oldname, newname string) error {
+	return d.do(func(rt *os.Root, r []string) error { return store.LinkAt(rt, r[0], r[1]) }, oldname, newname)
+}
+
+// Rename is store.RenameAt for oldpath and newpath, both inside d.
+func (d Dir) Rename(oldpath, newpath string) error {
+	return d.do(func(rt *os.Root, r []string) error { return store.RenameAt(rt, r[0], r[1]) }, oldpath, newpath)
+}
+
+// Put makes mail dir/name whole with mtime at: written to a temp file readers of dir skip, then
+// linked under its name, so a reader never sees it partial and a second Put of name is
+// fs.ErrExist.
+func (d Dir) Put(dir, name string, data []byte, at time.Time) error {
+	return d.do(func(rt *os.Root, r []string) error {
+		f, tmp, err := store.CreateTempAt(rt, r[0])
+		if err != nil {
+			return err
+		}
+		defer rt.Remove(tmp)
+		_, err = f.Write(data)
+		if err = cmp.Or(err, f.Sync(), f.Close(), rt.Chtimes(tmp, at, at)); err != nil {
+			return err
+		}
+		return store.LinkAt(rt, tmp, filepath.Join(r[0], name))
+	}, dir)
+}
 
 func IsTemp(name string) bool { return strings.HasPrefix(name, store.TempPrefix) }
 
