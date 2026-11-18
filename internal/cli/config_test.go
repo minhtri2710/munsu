@@ -69,9 +69,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"form with a negative max_load", "max_load: -1\n", "", "", nil, nil,
 			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it\"", "", ""},
 		{"form with config.yaml a directory", "", "", "", map[string]string{"config.yaml/x": ""}, nil,
-			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu check\"", "", ""},
+			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; make it a readable file, then run munsu check\"", "", ""},
 		{"editor with config.yaml a directory", "", "", "max_tasks: 3\n", map[string]string{"config.yaml/x": ""}, []string{"--editor"},
-			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu config edit --editor\"", "", ""},
+			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; make it a readable file, then run munsu config edit --editor\"", "", ""},
 		{"editor fixes a negative max_load", "max_load: -1\n", "", "max_load: 2\n", nil, []string{"--editor"}, "", "max_load: 2", ""},
 		{"editor unset", "", "", "", nil, []string{"--editor"},
 			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit --file PATH with the whole new file, or munsu config edit on a terminal", "", ""},
@@ -86,6 +86,7 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor writes a known key", "", "", "max_load: 3\n", nil, []string{"--editor"}, "", "max_load: 3", ""},
 		{"file with the editor", "", "", "max_tasks: 3\n", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml", "--editor"},
 			"--file and --editor each give the whole new file; run munsu config edit --file $HOME/cand.yaml, or munsu config edit --editor", "", ""},
+		{"file with a second document", "", "", "", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n---\nmax_tasks: 4\n"}, []string{"--file", "$HOME/cand.yaml"}, "a second document follows the first", "", ""},
 		{"file without a terminal", "", "", "", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
 		{"file from stdin", "", "max_tasks: 3\n", "", nil, []string{"--file", "-"}, "", "max_tasks: 3", ""},
 		{"file fixes a config that does not parse", "projects: [\n", "", "", map[string]string{"$HOME/cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
@@ -147,6 +148,32 @@ func TestConfigRefusals(t *testing.T) {
 				t.Errorf("project form defaults, want host and layout unset and worktree direct:\n%s", out)
 			}
 		})
+	}
+}
+
+// TestFifoConfig: a config.yaml that is a fifo is refused where each reader of it opens it, not
+// waited on.
+func TestFifoConfig(t *testing.T) {
+	for _, args := range [][]string{{"config", "edit", "--file", "cand.yaml"}, {"config", "show", "--json"}} {
+		r := newRig(t, false)
+		if err := os.MkdirAll(r.h.Root, 0o700); err != nil || syscall.Mkfifo(r.h.Config(), 0o600) != nil {
+			t.Fatal("cannot make the fifo", err)
+		}
+		write(t, filepath.Join(r.home, "cand.yaml"), []byte("max_tasks: 3\n"))
+		args = slices.Clone(args)
+		if args[len(args)-1] == "cand.yaml" {
+			args[len(args)-1] = filepath.Join(r.home, "cand.yaml")
+		}
+		code := make(chan int, 1)
+		go func() { code <- r.run(args...) }()
+		select {
+		case c := <-code:
+			if c != 1 || !strings.Contains(r.err.String(), "not a regular file") {
+				t.Errorf("%v: exit %d, stderr %s", args, c, r.err.String())
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%v waited on the fifo", args)
+		}
 	}
 }
 
@@ -278,7 +305,7 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	}{
 		{"editor, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--editor"}},
 		{"editor, config.yaml becomes a directory", "max_tasks: 3", "rm \"$HOME/.munsu/config.yaml\"; mkdir \"$HOME/.munsu/config.yaml\"\n",
-			"read $HOME/.munsu/config.yaml: is a directory; config.yaml is unchanged and your edit is kept in ", []string{"--editor"}},
+			"$HOME/.munsu/config.yaml is not a regular file; replace it with a regular file; config.yaml is unchanged and your edit is kept in ", []string{"--editor"}},
 		{"file, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--file", "$IN"}},
 		{"stdin, check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors", []string{"--file", "-"}},
 	} {

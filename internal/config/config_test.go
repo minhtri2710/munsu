@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -60,6 +62,9 @@ func TestConfig(t *testing.T) {
 		{"NaN max_load refused", "max_load: .nan\n", "max_load NaN is not a number >= 0"},
 		{"infinite max_load refused", "max_load: .inf\n", "max_load +Inf is not a number >= 0"},
 		{"zero max_load loads", "max_load: 0\n", ""},
+		{"a second document refused", "max_tasks: 3\n---\nmax_tasks: 4\n", "second document"},
+		{"a bare trailing document marker refused", "max_tasks: 3\n---\n", "second document"},
+		{"a leading document marker loads", "---\nmax_tasks: 3\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			os.WriteFile(h.Config(), []byte(tc.yaml), 0o600)
@@ -87,6 +92,7 @@ func TestUpdate(t *testing.T) {
 		want       string
 	}{
 		{"config that does not decode is kept", "projects: [\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBad, "projects: [\n"},
+		{"a second document is kept", "max_tasks: 2\n---\nmax_tasks: 9\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBad, "max_tasks: 2\n---\nmax_tasks: 9\n"},
 		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
 		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
 		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
@@ -151,6 +157,84 @@ func TestUpdate(t *testing.T) {
 				if read, _ := yaml.Marshal(c); !bytes.Equal(read, want) {
 					t.Errorf("config.yaml decodes to\n%s\nwant\n%s", read, want)
 				}
+			}
+		})
+	}
+}
+
+// TestNonRegularConfig: every reader of config.yaml refuses what is not a regular file, without
+// waiting on it, and follows a link to a regular file.
+func TestNonRegularConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		make   func(path string) error
+		refuse bool
+	}{
+		{"fifo", func(path string) error { return syscall.Mkfifo(path, 0o600) }, true},
+		{"link to a regular file", func(path string) error {
+			target := path + ".real"
+			return errors.Join(os.WriteFile(target, []byte("max_tasks: 3\n"), 0o600), os.Symlink(target, path))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			if err := tc.make(h.Config()); err != nil {
+				t.Fatal(err)
+			}
+			var errs [3]error
+			var cs [2]*Config
+			done := make(chan struct{})
+			go func() {
+				cs[0], errs[0] = Read(h)
+				cs[1], errs[1] = Load(h)
+				_, errs[2] = Update(h, func(c *Config) error { return nil })
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("a reader of config.yaml blocked")
+			}
+			for i, err := range errs {
+				if tc.refuse != errors.Is(err, store.ErrNotRegular) || (!tc.refuse && err != nil) {
+					t.Errorf("reader %d: %v", i, err)
+				}
+			}
+			if !tc.refuse && (cs[0].MaxTasks != 3 || cs[1].MaxTasks != 3) {
+				t.Errorf("a link to a regular file read %+v and %+v", cs[0], cs[1])
+			}
+		})
+	}
+}
+
+// TestUpdateMode: Update leaves an existing config.yaml at 0600 whether or not it changed it, and
+// makes none when there is nothing to change.
+func TestUpdateMode(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   os.FileMode
+		set    bool
+		change func(*Config) error
+	}{
+		{"unchanged and group-readable", 0o640, true, func(*Config) error { return nil }},
+		{"changed and world-readable", 0o644, true, func(c *Config) error { c.MaxTasks = 3; return nil }},
+		{"unchanged and already 0600", 0o600, true, func(*Config) error { return nil }},
+		{"no file and no change", 0, false, func(*Config) error { return nil }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			if tc.set {
+				path := h.Config()
+				if err := os.WriteFile(path, []byte("max_tasks: 2\n"), tc.mode); err != nil || os.Chmod(path, tc.mode) != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := Update(h, tc.change); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Stat(h.Config())
+			if tc.set != (err == nil) || err == nil && fi.Mode().Perm() != 0o600 {
+				t.Fatalf("stat %v, %v; want 0600 when the file exists", fi, err)
 			}
 		})
 	}

@@ -184,6 +184,17 @@ func OpenNoFollow(path string) (*os.File, error) {
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, notRegular(path, true)
 	}
+	return regular(f, path, err)
+}
+
+// OpenRegular opens the regular file at path, or the one a link at path leads to, without
+// blocking on a fifo. The kind is read from the open file, so the file checked is the file read.
+func OpenRegular(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	return regular(f, path, err)
+}
+
+func regular(f *os.File, path string, err error) (*os.File, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -349,7 +360,7 @@ func LockDir(dir string) (*Lock, error) {
 // written out in full. data is returned as is when before and after encode the same.
 func EditYAML(data []byte, before, after any) ([]byte, error) {
 	var doc, was, now yaml.Node
-	if err := cmp.Or(yaml.Unmarshal(data, &doc), was.Encode(before), now.Encode(after)); err != nil {
+	if err := cmp.Or(oneDocument(data, &doc), was.Encode(before), now.Encode(after)); err != nil {
 		return nil, err
 	}
 	if sameNode(&was, &now) {
@@ -370,6 +381,22 @@ func EditYAML(data []byte, before, after any) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// oneDocument decodes data's only document into n, which stays empty for empty data, so EditYAML
+// never drops a second one.
+func oneDocument(data []byte, n *yaml.Node) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	if err := dec.Decode(n); err != nil {
+		if err == io.EOF {
+			return nil
+		}
+		return err
+	}
+	if dec.Decode(&yaml.Node{}) != io.EOF {
+		return ErrSecondDocument
+	}
+	return nil
 }
 
 // expand makes each alias under n a copy of its anchor's node with no anchor, so an edit reaches
@@ -520,13 +547,21 @@ func indentOf(root *yaml.Node) int {
 	return 4
 }
 
-// DecodeYAML decodes data into v, refusing unknown fields. Empty data returns io.EOF.
+// ErrSecondDocument is data with a second YAML document, even a bare "---" with nothing after it,
+// which yaml reads as a document and EditYAML would drop with its comments.
+var ErrSecondDocument = errors.New("yaml: a second document follows the first; keep one document and delete everything after its end")
+
+// DecodeYAML decodes data into v, refusing unknown fields and a second document. Empty data
+// returns io.EOF.
 func DecodeYAML(data []byte, v any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	err := dec.Decode(v)
 	if te := (*yaml.TypeError)(nil); errors.As(err, &te) {
 		return typeErrors(te.Errors)
+	}
+	if err == nil && dec.Decode(&yaml.Node{}) != io.EOF {
+		return ErrSecondDocument
 	}
 	return err
 }

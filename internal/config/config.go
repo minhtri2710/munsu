@@ -85,11 +85,32 @@ func Load(h store.Home) (*Config, error) {
 }
 
 func Read(h store.Home) (*Config, error) {
-	data, err := os.ReadFile(h.Config())
+	data, err := ReadFile(h)
 	if err != nil {
 		return nil, err
 	}
 	return Parse(h, data)
+}
+
+// ReadFile is the bytes of config.yaml, which every reader of it takes this way: a regular file,
+// or a link to one, so a fifo or a device is refused, never waited on.
+func ReadFile(h store.Home) ([]byte, error) {
+	f, err := store.OpenRegular(h.Config())
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// LooseMode is the mode of config.yaml when group or others can read it, which can hold plugin
+// settings such as an ntfy topic.
+func LooseMode(h store.Home) (fs.FileMode, bool) {
+	fi, err := os.Stat(h.Config())
+	if err != nil {
+		return 0, false
+	}
+	return fi.Mode().Perm(), fi.Mode().Perm()&0o077 != 0
 }
 
 var ErrBad = errors.New("config.yaml does not decode or holds a bad value")
@@ -169,7 +190,8 @@ func Update(h store.Home, change func(*Config) error) (changed bool, err error) 
 	}
 	defer l.Unlock()
 	path := h.Config()
-	data, err := os.ReadFile(path)
+	data, err := ReadFile(h)
+	exists := err == nil
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
@@ -189,6 +211,8 @@ func Update(h store.Home, change func(*Config) error) (changed bool, err error) 
 	out, err := store.EditYAML(data, before, c)
 	if err == nil && !bytes.Equal(out, data) {
 		changed, err = true, store.WriteFile(path, out, 0o600)
+	} else if _, loose := LooseMode(h); err == nil && exists && loose {
+		err = os.Chmod(path, 0o600)
 	}
 	if err != nil {
 		return false, updateConfig{err}

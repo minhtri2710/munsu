@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -389,6 +390,32 @@ func TestInside(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestOneYAMLDocument: DecodeYAML and EditYAML, which would drop a second document with its
+// comments, refuse it, a bare trailing "---" too; a leading "---" is no second document.
+func TestOneYAMLDocument(t *testing.T) {
+	for _, tc := range []struct {
+		name, yaml string
+		second     bool
+	}{
+		{"one document", "a: 1\n", false},
+		{"a leading marker", "---\na: 1\n", false},
+		{"a second document", "a: 1\n---\na: 2\n", true},
+		{"a bare trailing marker", "a: 1\n---\n# kept?\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var v struct{ A int }
+			derr := DecodeYAML([]byte(tc.yaml), &v)
+			_, eerr := EditYAML([]byte(tc.yaml), map[string]int{"a": 1}, map[string]int{"a": 3})
+			if tc.second != errors.Is(derr, ErrSecondDocument) || tc.second != errors.Is(eerr, ErrSecondDocument) || !tc.second && (derr != nil || eerr != nil) {
+				t.Errorf("DecodeYAML: %v, EditYAML: %v; want a second document refused: %v", derr, eerr, tc.second)
+			}
+		})
+	}
+	if err := DecodeYAML(nil, &struct{}{}); err != io.EOF {
+		t.Errorf("empty data: %v, want io.EOF", err)
 	}
 }
 

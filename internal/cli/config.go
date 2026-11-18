@@ -418,7 +418,7 @@ func (a *app) configFile(project, file string) error {
 		}
 	}
 	path := a.e.Home.Config()
-	before, err := readFile(path)
+	before, err := readFile(a.e.Home, path)
 	if err != nil {
 		return fmt.Errorf("%w; make it a readable file, then run %s", err, editAgain("munsu config edit", file))
 	}
@@ -589,7 +589,7 @@ func writeIfSame(h store.Home, path string, before, after []byte, check func() e
 	if err := check(); err != nil {
 		return false, err, nil
 	}
-	now, err := readFile(path)
+	now, err := readFile(h, path)
 	if err != nil || !bytes.Equal(now, before) {
 		return false, nil, err
 	}
@@ -599,8 +599,13 @@ func writeIfSame(h store.Home, path string, before, after []byte, check func() e
 	return true, nil, store.WriteFile(path, after, 0o600)
 }
 
-func readFile(path string) ([]byte, error) {
-	data, err := os.ReadFile(path)
+// readFile is the content of path, nil for no file. config.yaml is read as every reader reads it.
+func readFile(h store.Home, path string) ([]byte, error) {
+	read := os.ReadFile
+	if path == h.Config() {
+		read = func(string) ([]byte, error) { return config.ReadFile(h) }
+	}
+	data, err := read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

@@ -334,6 +334,12 @@ func (l *Layout) Validate(f Facts) error {
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")
 	}
+	if l.Watch.SilentAfter < 0 || l.Watch.ReviewTimeout < 0 {
+		bad("watch silent_after and review_timeout must not be negative; 0 or leaving one out takes the default")
+	}
+	if l.Children != nil && (l.Children.Max < 0 || l.Children.Depth < 0) {
+		bad("children max and depth must not be negative; 0 or leaving one out takes the default")
+	}
 	if l.Limits.MaxSeats > 0 && l.Slots() > l.Limits.MaxSeats {
 		bad("%d seats do not fit in max_seats %d", l.Slots(), l.Limits.MaxSeats)
 	}
