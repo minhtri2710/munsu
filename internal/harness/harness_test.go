@@ -591,14 +591,15 @@ func TestPrepareStaysInRoot(t *testing.T) {
 		name  string
 		plant func(task, outside string) error
 		want  string // "": prepared; else a token of the error
+		bare  bool   // outside is the target of the cfg link, and must stay empty
 	}{
-		{"cfg a real dir", func(task, _ string) error { return os.MkdirAll(filepath.Join(task, "seats/s/cfg"), 0o700) }, ""},
+		{"cfg a real dir", func(task, _ string) error { return os.MkdirAll(filepath.Join(task, "seats/s/cfg"), 0o700) }, "", false},
 		{"cfg a link out", func(task, o string) error {
 			return errors.Join(os.MkdirAll(filepath.Join(task, "seats/s"), 0o700), os.Symlink(o, filepath.Join(task, "seats/s/cfg")))
-		}, ""},
+		}, "", true},
 		{"seat dir swapped for a link out", func(task, o string) error {
 			return errors.Join(os.Mkdir(filepath.Join(task, "seats"), 0o700), os.MkdirAll(filepath.Join(o, "cfg"), 0o700), os.Symlink(o, filepath.Join(task, "seats/s")))
-		}, "escapes"},
+		}, "escapes", false},
 	} {
 		task, outside := t.TempDir(), t.TempDir()
 		if err := tc.plant(task, outside); err != nil {
@@ -616,7 +617,7 @@ func TestPrepareStaysInRoot(t *testing.T) {
 		if ents, _ := os.ReadDir(filepath.Join(outside, "cfg")); len(ents) != 0 {
 			t.Errorf("%s: %d files landed in the dir the link points at", tc.name, len(ents))
 		}
-		if ents, _ := os.ReadDir(outside); tc.name == "cfg a link out" && len(ents) != 0 {
+		if ents, _ := os.ReadDir(outside); tc.bare && len(ents) != 0 {
 			t.Errorf("%s: %d entries landed in the link's target", tc.name, len(ents))
 		}
 	}
@@ -707,11 +708,16 @@ func TestPlant(t *testing.T) {
 			".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
 	} {
 		dst := t.TempDir()
-		if err := load(t, name).Plant(dst); err != nil {
+		rt, err := os.OpenRoot(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rt.Close()
+		if err := load(t, name).Plant(rt); err != nil {
 			t.Fatal(err)
 		}
 		var got []string
-		err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+		err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
 				rel, _ := filepath.Rel(dst, p)
 				got = append(got, rel)

@@ -272,9 +272,15 @@ func TestAcquireInspectRelease(t *testing.T) {
 				t.Errorf("%s failed checkout: err %v, dest left %v", tc.provider, err, serr)
 			}
 		}
+		// A worktree of the primary that is registered and gone is not the retry's to drop.
+		bystander := filepath.Join(tempDir(t), "bystander")
 		if strings.HasPrefix(tc.branch, "leftover") {
 			if _, err := p.Acquire(ctx, spec); err != nil {
 				t.Fatalf("%s first acquire: %v", tc.provider, err)
+			}
+			if tc.provider == "git-worktree" {
+				git(t, prim, "worktree", "add", "-q", "--detach", bystander, second)
+				os.RemoveAll(bystander)
 			}
 			if tc.branch == "leftover-commit" {
 				git(t, dest, "commit", "--allow-empty", "-q", "-m", "work")
@@ -296,6 +302,10 @@ func TestAcquireInspectRelease(t *testing.T) {
 		}
 		if err != nil {
 			t.Fatalf("%s reader=%v branch=%q: %v", tc.provider, tc.reader, tc.branch, err)
+		}
+
+		if list := git(t, prim, "worktree", "list", "--porcelain"); strings.HasPrefix(tc.branch, "leftover") && tc.provider == "git-worktree" && !strings.Contains(list, "bystander") {
+			t.Errorf("the retry dropped another worktree's registration:\n%s", list)
 		}
 
 		head, branch := git(t, dest, "rev-parse", "HEAD"), git(t, dest, "branch", "--show-current")

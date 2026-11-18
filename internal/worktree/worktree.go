@@ -257,16 +257,34 @@ func vacate(dest string) (bool, error) {
 
 type gitWorktree struct{ core }
 
+// unregister drops dest's registration in the primary, dest's dir being gone, and no other
+// worktree's: git worktree remove names the one path. A dest that is not registered is left alone.
+func unregister(ctx context.Context, g Git, dest string) error {
+	parent, err := filepath.EvalSymlinks(filepath.Dir(dest))
+	if err != nil {
+		return err
+	}
+	out, err := g.Run(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(strings.Split(out, "\n"), "worktree "+filepath.Join(parent, filepath.Base(dest))) {
+		return nil
+	}
+	_, err = g.Run(ctx, "worktree", "remove", "--force", "--", dest)
+	return err
+}
+
 // Acquire takes dest back from an acquire that was cut off before anything recorded its tree: the
-// tree and its registration go, and the writer's branch, which lives in the primary with its
-// commits, is taken again below.
+// tree goes through os.Root, then its registration, and the writer's branch, which lives in the
+// primary with its commits, is taken again below.
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
 	g := w.in(s.Primary)
 	if left, err := vacate(s.Dest); err != nil {
 		return Tree{}, err
 	} else if left {
-		if _, err := g.Run(ctx, "worktree", "prune"); err != nil {
+		if err := unregister(ctx, g, s.Dest); err != nil {
 			return Tree{}, err
 		}
 	}

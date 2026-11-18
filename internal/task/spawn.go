@@ -566,16 +566,21 @@ func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
 		}
 	}
 	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
-	path := t.SeatDir(name).GitConfig()
-	if err := t.dir.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
+	var b strings.Builder
 	for _, c := range kv {
-		if _, err := e.Git("", nil).Run(ctx, "config", "--file", path, "--add", c[0], c[1]); err != nil {
-			return err
+		first, last := strings.IndexByte(c[0], '.'), strings.LastIndexByte(c[0], '.')
+		section := c[0][:first]
+		if last > first {
+			section += ` "` + gitQuote(c[0][first+1:last]) + `"`
 		}
+		fmt.Fprintf(&b, "[%s]\n\t%s = \"%s\"\n", section, c[0][last+1:], gitQuote(c[1]))
 	}
-	return nil
+	return t.dir.WriteFile(t.SeatDir(name).GitConfig(), []byte(b.String()), 0o600)
+}
+
+// gitQuote escapes s for the inside of a double-quoted git config value.
+func gitQuote(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`).Replace(s)
 }
 
 type SpawnError struct {

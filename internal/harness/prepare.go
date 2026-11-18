@@ -74,7 +74,8 @@ func hasSession(cfg, dir string) bool {
 
 var plantRe = regexp.MustCompile(`^\{asset:([^{}]+)/\}$`)
 
-func (a *Adapter) Plant(dst string) error {
+// Plant writes the plant asset into the root rt.
+func (a *Adapter) Plant(rt *os.Root) error {
 	m := plantRe.FindStringSubmatch(a.Isolate.Plant)
 	if m == nil {
 		return fmt.Errorf("harness %s: plant %q is not a dir asset", a.Name, a.Isolate.Plant)
@@ -83,11 +84,6 @@ func (a *Adapter) Plant(dst string) error {
 	if err != nil {
 		return err
 	}
-	rt, err := os.OpenRoot(dst)
-	if err != nil {
-		return err
-	}
-	defer rt.Close()
 	return writeTree(rt, sub, ".", ".")
 }
 

@@ -2617,7 +2617,7 @@ func TestSeatDirContainment(t *testing.T) {
 	}{
 		{"outbox is a link out", "outbox", true, "rw/outbox is a link"},
 		{"outbox is a real dir", "outbox", false, "keep refused: its name is not a uuid"},
-		{"req is a link out", "req", true, "rw/req/keep seats/soldier-1/req/keep: path escapes from parent"},
+		{"req is a link out", "req", true, "seats/soldier-1/req/keep: path escapes from parent"},
 		{"req is a real dir", "req", false, "the file name is not <uuid>.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

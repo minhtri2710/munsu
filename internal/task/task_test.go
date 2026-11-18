@@ -266,7 +266,7 @@ roles:
   reviewer: {harness: fake, count: 2, access: read, prompt: reviewer.md}
 `
 
-const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco = checkout\n[core]\n\teditor = vi\n"
+const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco = checkout\n\tq = \"!echo \\\"x\\\" \\\\ y\"\n[core]\n\teditor = vi\n"
 
 var repoTemplate string
 
@@ -1113,7 +1113,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
 		}
 	}
-	for k, v := range map[string]string{"user.name": "Human", "alias.co": "checkout", "credential.helper": "", "gc.auto": "0"} {
+	for k, v := range map[string]string{"user.name": "Human", "alias.co": "checkout", "alias.q": `!echo "x" \ y`, "credential.helper": "", "gc.auto": "0"} {
 		if got := git(t, f.primary, "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", k); got != v {
 			t.Errorf("gitconfig %s = %q, want %q", k, got, v)
 		}

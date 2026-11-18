@@ -73,28 +73,56 @@ func (d Dir) SeatNames() []string {
 func (d Dir) AllSeatNames() []string { return append(d.SeatNames(), Lead) }
 
 // A seat writes anywhere in tasks/, so it can swap a dir or file below a task dir for a link
-// while munsu works there. Every write munsu makes below a task dir therefore goes through an
-// os.Root, which refuses a path that leaves its root by a link, at every step and not only when
-// the path was checked. The root is d itself, opened through d's parent, which is tasks/ (or
-// verify/), a dir no seat can replace; so a task dir swapped for a link out of tasks/ fails too,
-// and one a stop moved away fails with fs.ErrNotExist, making no ghost dir at its old place.
-// A link that stays inside the root is followed, and a link at the last element of a Link,
-// WriteFileExcl or temp name is fs.ErrExist; a Rename or WriteFile replaces it.
+// while munsu works there. Every write and remove munsu makes below a task dir therefore goes
+// through an os.Root, which refuses a path that leaves its root by a link, at every step and not
+// only when the path was checked.
 //
-// Reads, removes and git's own writes below a task dir are not covered.
+// The root is d, opened in two steps. The first opens the seat root that holds d: tasks/ for a
+// task dir or a record (tasks/.done/<rec>), verify/ for a verify task. That dir is in the home,
+// which no seat writes, so the path to it is not a seat's to swap. The second is OpenRoot of the
+// rest of d's path below it (<id>, or .done/<rec>), which follows only links that stay inside
+// the seat root. So a task dir, or the .done/ above a record, swapped for a link out of the
+// seat root fails, and a task dir a stop moved away fails with fs.ErrNotExist, making no ghost
+// dir at its old place. A link that stays inside the root is followed, and a link at the last
+// element of a Link, WriteFileExcl or temp name is fs.ErrExist; a Rename or WriteFile replaces
+// it.
+//
+// Reads, and git's own writes below a task dir, are not covered.
 func (d Dir) open() (*os.Root, error) {
-	parent, err := os.OpenRoot(filepath.Dir(string(d)))
+	seatRoot, rest := filepath.Dir(string(d)), filepath.Base(string(d))
+	if filepath.Base(seatRoot) == ".done" {
+		seatRoot, rest = filepath.Dir(seatRoot), filepath.Join(".done", rest)
+	}
+	parent, err := os.OpenRoot(seatRoot)
 	if err != nil {
 		return nil, err
 	}
 	defer parent.Close()
-	rt, err := parent.OpenRoot(filepath.Base(string(d)))
+	rt, err := parent.OpenRoot(rest)
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		// The error names d, not its base alone.
-		err = &fs.PathError{Op: pe.Op, Path: string(d), Err: pe.Err}
+		// The error names d, not the path below the seat root.
+		return nil, &fs.PathError{Op: pe.Op, Path: string(d), Err: pe.Err}
 	}
 	return rt, err
+}
+
+// named re-wraps a root's error so that it names the full path, not the one relative to the
+// task dir; errors.Is on fs.ErrNotExist and fs.ErrExist still matches.
+func (d Dir) named(err error) error {
+	abs := func(p string) string {
+		if filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(string(d), p)
+	}
+	switch e := err.(type) {
+	case *fs.PathError:
+		return &fs.PathError{Op: e.Op, Path: abs(e.Path), Err: e.Err}
+	case *os.LinkError:
+		return &os.LinkError{Op: e.Op, Old: abs(e.Old), New: abs(e.New), Err: e.Err}
+	}
+	return err
 }
 
 // Root opens d as a root, as every write on d does, for a caller that makes many; the caller closes
@@ -117,7 +145,7 @@ func (d Dir) do(f func(rt *os.Root, rels []string) error, ps ...string) error {
 		return err
 	}
 	defer rt.Close()
-	return f(rt, rels)
+	return d.named(f(rt, rels))
 }
 
 // Mkdir makes p, a dir inside d, and the dirs above it, but never d.
@@ -137,7 +165,7 @@ func MkdirIn(root, p string) error {
 		return err
 	}
 	defer rt.Close()
-	return rt.MkdirAll(rel, 0o700)
+	return Dir(root).named(rt.MkdirAll(rel, 0o700))
 }
 
 // WriteFile is store.WriteFile for p, a file inside d.

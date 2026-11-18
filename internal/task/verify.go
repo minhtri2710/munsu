@@ -327,17 +327,38 @@ func stuck(e Env, pl place, again string, err error) error {
 	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, ShellArg(vdir), again)
 }
 
+// seedRepo writes the README and a's plant into repo, a dir in the verify dir vdir, through one
+// root at repo opened from vdir.
+func seedRepo(vdir, repo string, a *harness.Adapter) error {
+	rel, err := filepath.Rel(vdir, repo)
+	if err != nil {
+		return err
+	}
+	vr, err := os.OpenRoot(vdir)
+	if err != nil {
+		return err
+	}
+	defer vr.Close()
+	rt, err := vr.OpenRoot(rel)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	err = store.WriteFileAt(rt, "README", []byte("munsu harness verify\n"), 0o644)
+	if err == nil && a.Isolate.Plant != "" {
+		err = a.Plant(rt)
+	}
+	return err
+}
+
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
 // signing the Human's git config sets, and returns its sha.
 func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (sha string, err error) {
-	if err := os.Mkdir(repo, 0o700); err != nil {
+	if err := taskdir.MkdirIn(e.Home.Verify(), repo); err != nil {
 		return "", err
 	}
 	g := e.Git(repo, nil)
-	err = os.WriteFile(filepath.Join(repo, "README"), []byte("munsu harness verify\n"), 0o644)
-	if err == nil && a.Isolate.Plant != "" {
-		err = a.Plant(repo)
-	}
+	err = seedRepo(e.Home.Verify(), repo, a)
 	for _, args := range [][]string{{"init", "-q", "-b", scratchBranch}, {"add", "-f", "-A"},
 		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "verify"},
 		{"rev-parse", "HEAD"}} {

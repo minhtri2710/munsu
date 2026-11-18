@@ -2,6 +2,7 @@ package taskdir
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,11 +23,15 @@ func read(t *testing.T, p string) string {
 // TestWritesStayInTaskDir pins that no write below a task dir leaves it by a link a seat planted,
 // whether the seat planted it before the call or swapped a dir for it after the dir was made. The
 // task dir holds seats/a/outbox/m, a message to move, and seats/b/inbox made by Mkdir, and each
-// row then plants its link and runs one write into the inbox. outside must stay empty.
+// row then plants its link and runs one write into the inbox. outside, which a row may fill with
+// dirs to tempt the write, must stay free of files.
 func TestWritesStayInTaskDir(t *testing.T) {
 	swap := func(d, outside string) error {
 		in := filepath.Join(d, "seats/b/inbox")
 		return errors.Join(os.Rename(in, in+".real"), os.Symlink(outside, in))
+	}
+	write := func(d string) error {
+		return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600)
 	}
 	link := func(d string) error {
 		return Dir(d).Link(filepath.Join(d, "seats/a/outbox/m"), filepath.Join(d, "seats/b/inbox/m"))
@@ -58,12 +63,19 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		{"put into an inbox swapped for a link", swap, func(d string) error {
 			return Dir(d).Put(filepath.Join(d, "seats/b/inbox"), "k", []byte("x"), time.Now())
 		}, "escapes"},
-		{"write in a task dir swapped for a link", func(d, o string) error { return errors.Join(os.Rename(d, d+".real"), os.Symlink(o, d)) }, func(d string) error {
-			return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600)
-		}, "escapes"},
+		{"write in a task dir swapped for a link", func(d, o string) error {
+			return errors.Join(os.Rename(d, d+".real"), os.Symlink(o, d), os.MkdirAll(filepath.Join(o, "seats/b/inbox"), 0o700))
+		}, write, "escapes"},
+		// The record is .done/rec beside d. outside holds a rec/seats/b/inbox too, so a write that
+		// followed the link to it would land there.
+		{"write in a record whose .done is swapped for a link", func(d, o string) error {
+			done := filepath.Join(filepath.Dir(d), ".done")
+			return errors.Join(os.MkdirAll(filepath.Join(done, "rec/seats/b/inbox"), 0o700), os.Rename(done, done+".real"),
+				os.Symlink(o, done), os.MkdirAll(filepath.Join(o, "rec/seats/b/inbox"), 0o700))
+		}, func(d string) error { return write(filepath.Join(filepath.Dir(d), ".done", "rec")) }, "escapes"},
 	} {
 		d, outside := filepath.Join(t.TempDir(), "task"), t.TempDir()
-		if err := errors.Join(os.Mkdir(d, 0o700), Dir(d).Mkdir(filepath.Join(d, "seats/a/outbox")), Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox"))); err != nil {
+		if err := errors.Join(os.MkdirAll(d, 0o700), Dir(d).Mkdir(filepath.Join(d, "seats/a/outbox")), Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox"))); err != nil {
 			t.Fatal(err)
 		}
 		if err := errors.Join(os.WriteFile(filepath.Join(d, "seats/a/outbox/m"), []byte("m"), 0o600), tc.plant(d, outside)); err != nil {
@@ -73,12 +85,15 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
 		}
-		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
-			t.Errorf("%s: %d entries landed outside the task dir", tc.name, len(ents))
-		}
+		filepath.WalkDir(outside, func(p string, e fs.DirEntry, _ error) error {
+			if !e.IsDir() {
+				t.Errorf("%s: %s landed outside the task dir", tc.name, p)
+			}
+			return nil
+		})
 	}
 	if err := Dir("/a").Mkdir("/b/c"); err == nil || !strings.Contains(err.Error(), "not inside") {
-		t.Errorf("Mkdir outside the task dir = %v, want a refusal", err)
+		t.Errorf("Mkdir outside the task dir = %v, want an error naming the dir", err)
 	}
 }
 

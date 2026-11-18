@@ -185,7 +185,7 @@ const TempPrefix = ".tmp-"
 // CreateTempAt creates a file in dir, relative to rt, that readers of dir skip until it is renamed
 // or linked, and returns it with its name relative to rt.
 func CreateTempAt(rt *os.Root, dir string) (*os.File, string, error) {
-	for {
+	for range 10000 {
 		var b [8]byte
 		rand.Read(b[:])
 		name := filepath.Join(dir, TempPrefix+hex.EncodeToString(b[:]))
@@ -194,6 +194,7 @@ func CreateTempAt(rt *os.Root, dir string) (*os.File, string, error) {
 			return f, name, err
 		}
 	}
+	return nil, "", &fs.PathError{Op: "createtemp", Path: filepath.Join(rt.Name(), dir, TempPrefix+"*"), Err: fs.ErrExist}
 }
 
 // writeTemp writes data to a fsynced temp file beside name, relative to rt, and returns its name.
