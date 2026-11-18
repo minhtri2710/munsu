@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // UnclaimedLead is the lead box's unacked mail no ring has claimed.
@@ -38,7 +36,7 @@ func (t *Task) claim(name string) (bool, error) {
 	if err := t.dir.Mkdir(rung); err != nil {
 		return false, err
 	}
-	err := store.WriteFileExcl(filepath.Join(rung, name), nil, 0o600)
+	err := t.dir.WriteFileExcl(filepath.Join(rung, name), nil, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}

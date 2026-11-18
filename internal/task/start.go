@@ -439,19 +439,19 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 }
 
 func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
-	if err := os.MkdirAll(t.dir.Roles(), 0o700); err != nil {
+	if err := t.dir.Mkdir(t.dir.Roles()); err != nil {
 		return err
 	}
 	for name, p := range prompts {
-		if err := store.WriteFile(t.dir.Role(name), p, 0o600); err != nil {
+		if err := t.dir.WriteFile(t.dir.Role(name), p, 0o600); err != nil {
 			return err
 		}
 	}
 	if err := t.record(t.Layout.Seats()...); err != nil {
 		return err
 	}
-	return errors.Join(store.WriteFile(t.dir.LayoutYAML(), ly, 0o600),
-		store.WriteFile(t.dir.Brief(), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
+	return errors.Join(t.dir.WriteFile(t.dir.LayoutYAML(), ly, 0o600),
+		t.dir.WriteFile(t.dir.Brief(), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
 // resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if

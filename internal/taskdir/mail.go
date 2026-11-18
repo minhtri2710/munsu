@@ -111,46 +111,48 @@ func (h Head) StampedBy(sender string) bool {
 }
 
 // Stamp replaces outbox message p, read through f, with a copy whose header's one from line
-// names sender, keeping p's mtime at, which SendOrder reads as its send time. own is the seat
-// dir that holds p. The header has no cap, so it is streamed: ReadSlice splits a line longer than
-// r's buffer, and a line's first chunk says whether it is a from line.
-func Stamp(own, p string, f *os.File, at time.Time, sender string) error {
-	tmp, err := Temp(filepath.Dir(p))
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	r, wr := bufio.NewReader(f), bufio.NewWriter(tmp)
-	_, err = wr.WriteString(fromLine + sender + "\n")
-	if err == nil {
-		_, err = f.Seek(0, io.SeekStart)
-	}
-	for start, drop := true, false; err == nil; {
-		l, rerr := r.ReadSlice('\n')
-		if start && string(l) == "\n" {
-			if _, err = wr.Write(l); err == nil {
-				_, err = io.Copy(wr, r)
+// names sender, keeping p's mtime at, which SendOrder reads as its send time. p is inside d. The
+// header has no cap, so it is streamed: ReadSlice splits a line longer than r's buffer, and a
+// line's first chunk says whether it is a from line.
+func (d Dir) Stamp(p string, f *os.File, at time.Time, sender string) error {
+	return d.do(func(rt *os.Root, rels []string) error {
+		tmp, name, err := store.CreateTempAt(rt, filepath.Dir(rels[0]))
+		if err != nil {
+			return err
+		}
+		defer rt.Remove(name)
+		r, wr := bufio.NewReader(f), bufio.NewWriter(tmp)
+		_, err = wr.WriteString(fromLine + sender + "\n")
+		if err == nil {
+			_, err = f.Seek(0, io.SeekStart)
+		}
+		for start, drop := true, false; err == nil; {
+			l, rerr := r.ReadSlice('\n')
+			if start && string(l) == "\n" {
+				if _, err = wr.Write(l); err == nil {
+					_, err = io.Copy(wr, r)
+				}
+				break
 			}
-			break
+			if start {
+				drop = bytes.HasPrefix(l, []byte(fromLine))
+			}
+			if !drop {
+				_, err = wr.Write(l)
+			}
+			if rerr == io.EOF {
+				break
+			}
+			start = rerr != bufio.ErrBufferFull
+			if start {
+				err = cmp.Or(err, rerr)
+			}
 		}
-		if start {
-			drop = bytes.HasPrefix(l, []byte(fromLine))
+		if err = cmp.Or(err, wr.Flush(), tmp.Sync(), tmp.Close(), rt.Chtimes(name, at, at)); err != nil {
+			return err
 		}
-		if !drop {
-			_, err = wr.Write(l)
-		}
-		if rerr == io.EOF {
-			break
-		}
-		start = rerr != bufio.ErrBufferFull
-		if start {
-			err = cmp.Or(err, rerr)
-		}
-	}
-	if err = cmp.Or(err, wr.Flush(), tmp.Sync(), tmp.Close(), os.Chtimes(tmp.Name(), at, at)); err != nil {
-		return err
-	}
-	return store.Rename(own, tmp.Name(), p)
+		return store.RenameAt(rt, name, rels[0])
+	}, p)
 }
 
 // SendOrder lists a mail dir oldest first: a message's mtime is its send time, which the link

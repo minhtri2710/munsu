@@ -57,6 +57,9 @@ func (d SeatDir) at(elem ...string) string {
 	return filepath.Join(append([]string{string(d)}, elem...)...)
 }
 
+// task is the task dir that holds d, which is two dirs below it.
+func (d SeatDir) task() Dir { return Dir(filepath.Dir(filepath.Dir(string(d)))) }
+
 // lead is whether d is the lead's, which keeps its ack and outbox outside rw/.
 func (d SeatDir) lead() bool { return filepath.Base(string(d)) == Lead }
 
@@ -248,5 +251,5 @@ func (d SeatDir) ExitWhy(gen int) string {
 }
 
 func (d SeatDir) KeepExit(gen int, why string) error {
-	return store.WriteFile(d.Exit(), fmt.Appendf(nil, "%d %s\n", gen, why), 0o600)
+	return d.task().WriteFile(d.Exit(), fmt.Appendf(nil, "%d %s\n", gen, why), 0o600)
 }

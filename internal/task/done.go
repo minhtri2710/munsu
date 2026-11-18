@@ -74,7 +74,7 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 		left, _ = g.Files(ctx, false)
 	}
 	if r.Access != layout.AccessRead {
-		err := store.WriteYAML(t.SeatDir(e.Seat).Done(), h)
+		err := t.dir.WriteYAML(t.SeatDir(e.Seat).Done(), h)
 		if err == nil && len(left) > 0 {
 			e.warn(fmt.Sprintf("handed in %s, the commit alone; %s left out, uncommitted or untracked in your tree: %s",
 				h.Sha, Count(len(left), "file"), fileList(left[:min(len(left), fileCap)], len(left))))
@@ -92,7 +92,7 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	err = store.WriteFileExcl(t.SeatDir(e.Seat).Done(), data, 0o600)
+	err = t.dir.WriteFileExcl(t.SeatDir(e.Seat).Done(), data, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		var pending taskdir.Handin
 		store.ReadYAML(t.SeatDir(e.Seat).Done(), 1<<20, &pending)

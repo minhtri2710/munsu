@@ -3,6 +3,8 @@ package store
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -82,27 +84,51 @@ func (h Home) SeatRoots() []string {
 // crashPoint lets tests stop WriteFile between fsync and rename.
 var crashPoint = func() {}
 
+// WriteFile writes path whole, through its own dir as the root: for a path no seat can reach. A
+// path below a seat-writable root goes through WriteFileAt on a root a seat cannot replace.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
-	name, err := writeTemp(path, data, perm)
+	rt, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return writeErr(path, err)
+	}
+	defer rt.Close()
+	return WriteFileAt(rt, filepath.Base(path), data, perm)
+}
+
+// writeErr names path as the file a failed write was for.
+func writeErr(path string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: "write", Path: path, Err: pe.Err}
+	}
+	return err
+}
+
+// WriteFileAt writes name, relative to rt, whole: a fsynced temp file in its dir, renamed onto it,
+// then the dir fsynced, so a reader sees the old file or the new one. rt keeps every step inside
+// its root, so a link a seat plants in name's dirs after the call began cannot carry the temp
+// file or the rename out; a link at name itself is replaced, never written through.
+func WriteFileAt(rt *os.Root, name string, data []byte, perm fs.FileMode) error {
+	tmp, err := writeTemp(rt, name, data, perm)
 	if err != nil {
 		return err
 	}
 	crashPoint()
-	if err = os.Rename(name, path); err != nil {
-		os.Remove(name)
-		return err
+	if err = rt.Rename(tmp, name); err != nil {
+		rt.Remove(tmp)
+		return writeErr(filepath.Join(rt.Name(), name), err)
 	}
-	syncDir(nil, filepath.Dir(path))
+	syncDir(rt, filepath.Dir(name))
 	return nil
 }
 
-// Link links newname to oldname, then fsyncs newname's dir, so the new entry survives a crash.
-// An existing newname is fs.ErrExist, and its dir is fsynced too: the link that made it may have
-// died before its fsync.
-func Link(oldname, newname string) error {
-	err := os.Link(oldname, newname)
+// LinkAt links newname to oldname, both relative to rt, then fsyncs newname's dir, so the new entry
+// survives a crash. An existing newname, a link included, is fs.ErrExist, and its dir is fsynced
+// too: the link that made it may have died before its fsync.
+func LinkAt(rt *os.Root, oldname, newname string) error {
+	err := rt.Link(oldname, newname)
 	if err == nil || errors.Is(err, fs.ErrExist) {
-		syncDir(nil, filepath.Dir(newname))
+		syncDir(rt, filepath.Dir(newname))
 	}
 	return err
 }
@@ -126,38 +152,60 @@ var syncDir = func(rt *os.Root, dir string) error {
 // WriteFile, linked onto path, then the dir fsynced, so a reader never sees a partial file and a
 // second writer gets fs.ErrExist.
 func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
-	name, err := writeTemp(path, data, perm)
+	rt, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return writeErr(path, err)
+	}
+	defer rt.Close()
+	return WriteFileExclAt(rt, filepath.Base(path), data, perm)
+}
+
+// WriteFileExclAt is WriteFileExcl for name relative to rt, which keeps it inside its root as
+// WriteFileAt does. A link at name is fs.ErrExist too.
+func WriteFileExclAt(rt *os.Root, name string, data []byte, perm fs.FileMode) error {
+	tmp, err := writeTemp(rt, name, data, perm)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(name)
-	if err = os.Link(name, path); err != nil {
+	defer rt.Remove(tmp)
+	if err = rt.Link(tmp, name); err != nil {
 		var le *os.LinkError
 		if errors.As(err, &le) {
-			err = &fs.PathError{Op: "write", Path: path, Err: le.Err}
+			err = &fs.PathError{Op: "write", Path: filepath.Join(rt.Name(), name), Err: le.Err}
 		}
 		return err
 	}
-	syncDir(nil, filepath.Dir(path))
+	syncDir(rt, filepath.Dir(name))
 	return nil
 }
 
 // TempPrefix starts the name of a file being written, which no reader of its dir takes.
 const TempPrefix = ".tmp-"
 
-func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err error) {
-	f, err := os.CreateTemp(filepath.Dir(path), TempPrefix+"*")
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		return "", &fs.PathError{Op: "write", Path: path, Err: pe.Err}
+// CreateTempAt creates a file in dir, relative to rt, that readers of dir skip until it is renamed
+// or linked, and returns it with its name relative to rt.
+func CreateTempAt(rt *os.Root, dir string) (*os.File, string, error) {
+	for {
+		var b [8]byte
+		rand.Read(b[:])
+		name := filepath.Join(dir, TempPrefix+hex.EncodeToString(b[:]))
+		f, err := rt.OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if !errors.Is(err, fs.ErrExist) {
+			return f, name, err
+		}
 	}
+}
+
+// writeTemp writes data to a fsynced temp file beside name, relative to rt, and returns its name.
+func writeTemp(rt *os.Root, name string, data []byte, perm fs.FileMode) (tmp string, err error) {
+	f, tmp, err := CreateTempAt(rt, filepath.Dir(name))
 	if err != nil {
-		return "", err
+		return "", writeErr(filepath.Join(rt.Name(), name), err)
 	}
 	defer func() {
 		if err != nil {
 			f.Close()
-			os.Remove(f.Name())
+			rt.Remove(tmp)
 		}
 	}()
 	// Every step runs; on any error the deferred cleanup removes the temp file.
@@ -165,7 +213,7 @@ func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err err
 	if err = cmp.Or(err, f.Chmod(perm), f.Sync(), f.Close()); err != nil {
 		return "", err
 	}
-	return f.Name(), nil
+	return tmp, nil
 }
 
 var ErrNotRegular = errors.New("not a regular file")
@@ -666,11 +714,20 @@ func Rename(root, oldpath, newpath string) error {
 		return err
 	}
 	defer rt.Close()
-	if err := rt.Rename(from, to); err != nil {
+	if err := RenameAt(rt, from, to); err != nil {
 		var le *os.LinkError
 		if errors.As(err, &le) {
 			err = &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: le.Err}
 		}
+		return err
+	}
+	return nil
+}
+
+// RenameAt moves from to to, both relative to rt, then fsyncs to's dir and, on a move between
+// dirs, from's. A link at to is replaced, never followed.
+func RenameAt(rt *os.Root, from, to string) error {
+	if err := rt.Rename(from, to); err != nil {
 		return err
 	}
 	syncDir(rt, filepath.Dir(to))

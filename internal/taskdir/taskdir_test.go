@@ -1,9 +1,13 @@
 package taskdir
 
 import (
+	"errors"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func read(t *testing.T, p string) string {
@@ -13,6 +17,69 @@ func read(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// TestWritesStayInTaskDir pins that no write below a task dir leaves it by a link a seat planted,
+// whether the seat planted it before the call or swapped a dir for it after the dir was made. The
+// task dir holds seats/a/outbox/m, a message to move, and seats/b/inbox made by Mkdir, and each
+// row then plants its link and runs one write into the inbox. outside must stay empty.
+func TestWritesStayInTaskDir(t *testing.T) {
+	swap := func(d, outside string) error {
+		in := filepath.Join(d, "seats/b/inbox")
+		return errors.Join(os.Rename(in, in+".real"), os.Symlink(outside, in))
+	}
+	link := func(d string) error {
+		return Dir(d).Link(filepath.Join(d, "seats/a/outbox/m"), filepath.Join(d, "seats/b/inbox/m"))
+	}
+	for _, tc := range []struct {
+		name  string
+		plant func(d, outside string) error
+		op    func(d string) error
+		want  string // "": done; else a token of the error
+	}{
+		{"mkdir of dirs that exist", func(string, string) error { return nil }, func(d string) error { return Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox")) }, ""},
+		{"mkdir below a link", swap, func(d string) error { return Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox/x")) }, "escapes"},
+		{"mkdir onto a file", func(d, _ string) error { return os.WriteFile(filepath.Join(d, "seats/b/f"), nil, 0o600) }, func(d string) error { return Dir(d).Mkdir(filepath.Join(d, "seats/b/f")) }, "exists"},
+		{"mkdir of a task dir that is gone", func(d, _ string) error { return os.RemoveAll(d) }, func(d string) error { return Dir(d).Mkdir(filepath.Join(d, "seats/b/x")) }, "no such file"},
+		{"link into the inbox", func(string, string) error { return nil }, link, ""},
+		{"link into an inbox swapped for a link", swap, link, "escapes"},
+		{"link onto a link at the new name", func(d, o string) error { return os.Symlink(o, filepath.Join(d, "seats/b/inbox/m")) }, link, "exist"},
+		{"rename into the inbox", func(string, string) error { return nil }, func(d string) error {
+			return Dir(d).Rename(filepath.Join(d, "seats/a/outbox/m"), filepath.Join(d, "seats/b/inbox/m"))
+		}, ""},
+		{"rename into an inbox swapped for a link", swap, func(d string) error {
+			return Dir(d).Rename(filepath.Join(d, "seats/a/outbox/m"), filepath.Join(d, "seats/b/inbox/m"))
+		}, "escapes"},
+		{"write into the inbox", func(string, string) error { return nil }, func(d string) error { return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600) }, ""},
+		{"write into an inbox swapped for a link", swap, func(d string) error { return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600) }, "escapes"},
+		{"put into the inbox", func(string, string) error { return nil }, func(d string) error {
+			return Dir(d).Put(filepath.Join(d, "seats/b/inbox"), "k", []byte("x"), time.Now())
+		}, ""},
+		{"put into an inbox swapped for a link", swap, func(d string) error {
+			return Dir(d).Put(filepath.Join(d, "seats/b/inbox"), "k", []byte("x"), time.Now())
+		}, "escapes"},
+		{"write in a task dir swapped for a link", func(d, o string) error { return errors.Join(os.Rename(d, d+".real"), os.Symlink(o, d)) }, func(d string) error {
+			return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600)
+		}, "escapes"},
+	} {
+		d, outside := filepath.Join(t.TempDir(), "task"), t.TempDir()
+		if err := errors.Join(os.Mkdir(d, 0o700), Dir(d).Mkdir(filepath.Join(d, "seats/a/outbox")), Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox"))); err != nil {
+			t.Fatal(err)
+		}
+		if err := errors.Join(os.WriteFile(filepath.Join(d, "seats/a/outbox/m"), []byte("m"), 0o600), tc.plant(d, outside)); err != nil {
+			t.Fatal(err)
+		}
+		err := tc.op(d)
+		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if ents, _ := os.ReadDir(outside); len(ents) != 0 {
+			t.Errorf("%s: %d entries landed outside the task dir", tc.name, len(ents))
+		}
+	}
+	if err := Dir("/a").Mkdir("/b/c"); err == nil || !strings.Contains(err.Error(), "not inside") {
+		t.Errorf("Mkdir outside the task dir = %v, want a refusal", err)
+	}
 }
 
 // TestFormats pins the bytes of each file taskdir writes, and each reader on them.

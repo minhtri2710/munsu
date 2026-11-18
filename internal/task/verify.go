@@ -157,7 +157,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
-	err = os.MkdirAll(string(t.dir), 0o700)
+	err = cmp.Or(os.MkdirAll(t.vdir, 0o700), taskdir.MkdirIn(t.vdir, string(t.dir)))
 	if err == nil {
 		t.BaseSha, err = scratchRepo(ctx, e, a, repo)
 	}
@@ -405,7 +405,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
-		err := store.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
+		err := t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
 		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)

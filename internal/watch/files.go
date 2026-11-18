@@ -256,7 +256,10 @@ func (w *watcher) route(t *task.Task, ps *pass) {
 // and never touched. Any other refused message is deleted, and its sender told why. One gone
 // before its open, as when munsu stop moved its task, is not refused: route runs without the flock.
 func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
-	own, name, to := o.Own, filepath.Base(p), ""
+	name, to := filepath.Base(p), ""
+	// A child's message to its parent's lead links across two task dirs, so tasks/ is the root of
+	// every write on the message.
+	tasks := taskdir.Dir(w.e.Home.Tasks())
 	if err := o.Contained(); err != nil {
 		w.once(t.ID, key{"message", p}, fmt.Sprintf("message %s refused: %v", p, err))
 		return
@@ -264,7 +267,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	refuse := func(why string) {
 		w.once(t.ID, key{"message", p}, fmt.Sprintf("message %s refused: %s", p, why))
 		w.refusedNotice(t, o.From, name, to, why)
-		if store.RemoveAll(own, p) == nil {
+		if tasks.RemoveAll(p) == nil {
 			delete(w.logged, key{"message", p})
 		}
 	}
@@ -297,7 +300,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		k := o.Sender
 		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return w.sys.now().Sub(at) >= time.Minute })
 		if len(w.sent[k]) >= MailCap {
-			w.hold(t, o.From, own, p)
+			w.hold(t, o.From, p)
 			return
 		}
 	}
@@ -309,20 +312,20 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	}
 	// A header that runs past what HeadOf read may hold a from: line it did not see.
 	if !h.StampedBy(o.Sender) || !whole {
-		if err := taskdir.Stamp(own, p, f, fi.ModTime(), o.Sender); err != nil {
+		if err := tasks.Stamp(p, f, fi.ModTime(), o.Sender); err != nil {
 			w.once(t.ID, key{"deliver", p}, err.Error())
 			return
 		}
 	}
 	// EEXIST is a pass that linked p and died before it removed p.
-	if err := store.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := tasks.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
 		w.once(t.ID, key{"deliver", p}, err.Error())
 		return
 	}
 	if o.Capped {
 		w.sent[o.Sender] = append(w.sent[o.Sender], w.sys.now())
 	}
-	store.RemoveAll(own, p)
+	tasks.RemoveAll(p)
 }
 
 // keyPart is name as part of a notice key: a name that is not a uuid is keyed by its sha256, so a
@@ -362,9 +365,9 @@ func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 
 // hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
 // for munsu release; heldNotice tells the root lead.
-func (w *watcher) hold(t *task.Task, s, own, p string) {
+func (w *watcher) hold(t *task.Task, s, p string) {
 	dir := w.seatDir(t, s).Held()
-	if err := cmp.Or(w.taskDir(t.ID).Mkdir(dir), store.Rename(own, p, filepath.Join(dir, filepath.Base(p)))); err != nil {
+	if err := cmp.Or(w.taskDir(t.ID).Mkdir(dir), w.taskDir(t.ID).Rename(p, filepath.Join(dir, filepath.Base(p)))); err != nil {
 		w.once(t.ID, key{"hold", p}, err.Error())
 	}
 }
@@ -438,7 +441,7 @@ type backoff struct {
 // the rename keeps, then by name. The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
 	if exists(w.seatDir(t, s).Done()) {
-		if err := store.Rename(string(w.seatDir(t, s)), w.seatDir(t, s).Done(), filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := w.taskDir(t.ID).Rename(w.seatDir(t, s).Done(), filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			w.once(t.ID, key{"consume", seatTag(t, s)}, err.Error())
 		}
 	}
@@ -453,7 +456,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 	for _, d := range ents {
 		req, p := d.Name(), filepath.Join(w.seatDir(t, s).Handin(), d.Name())
 		if exists(taskdir.Answered(p)) {
-			store.RemoveAll(string(w.seatDir(t, s)), p)
+			w.taskDir(t.ID).RemoveAll(p)
 			continue
 		}
 		var h handin
@@ -468,7 +471,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 			err = r.Access.CheckHandin(s, h.Handin)
 		}
 		if err == nil {
-			err = store.WriteFile(w.seatDir(t, s).Body(req), []byte(h.Body), 0o600)
+			err = w.taskDir(t.ID).WriteFile(w.seatDir(t, s).Body(req), []byte(h.Body), 0o600)
 		}
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
@@ -516,11 +519,11 @@ func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 // is still pending.
 func (w *watcher) record(t *task.Task, p string, v any) {
 	a := taskdir.Answered(p)
-	if err := cmp.Or(os.MkdirAll(filepath.Dir(a), 0o700), store.WriteYAML(a, v)); err != nil {
+	if err := cmp.Or(w.taskDir(t.ID).Mkdir(filepath.Dir(a)), w.taskDir(t.ID).WriteYAML(a, v)); err != nil {
 		w.once(t.ID, key{"record", p}, fmt.Sprintf("record %s: %v", a, err))
 		return
 	}
-	store.RemoveAll(filepath.Dir(filepath.Dir(p)), p)
+	w.taskDir(t.ID).RemoveAll(p)
 }
 
 // worker checks a worker's hand-in of task k outside the flock: its branch is fetched into the
@@ -949,7 +952,7 @@ func (w *watcher) failed(by *task.Task, req, id string, n int, err error, seats,
 // holds the flock.
 func (w *watcher) unhold(t *task.Task, s, req string) {
 	delete(w.backs, req)
-	os.Remove(filepath.Join(w.seatDir(t, s).Retry(), req))
+	w.taskDir(t.ID).Remove(filepath.Join(w.seatDir(t, s).Retry(), req))
 }
 
 // back is the backoff of seat s's hand-in req, kept in w.backs while the watcher runs; one it
@@ -1009,7 +1012,7 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 		}
 		src, p := filepath.Join(w.seatDir(t, s).ReqIn(), name), filepath.Join(w.seatDir(t, s).Req(), name)
 		act, q, data, why := w.validate(t, s, name, src)
-		if err := cmp.Or(os.MkdirAll(filepath.Dir(p), 0o700), store.Rename(string(w.seatDir(t, s)), src, p)); err != nil {
+		if err := cmp.Or(w.taskDir(t.ID).Mkdir(filepath.Dir(p)), w.taskDir(t.ID).Rename(src, p)); err != nil {
 			w.once(t.ID, key{"request", src}, err.Error())
 			continue
 		}
@@ -1051,7 +1054,7 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(c
 	acting := false
 	w.locked(t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Req(), name)
-		if err := store.WriteYAML(p, consumed{Request: string(data), Acting: true}); err != nil {
+		if err := w.taskDir(t.ID).WriteYAML(p, consumed{Request: string(data), Acting: true}); err != nil {
 			w.once(t.ID, key{"record", p}, fmt.Sprintf("record %s: %v", p, err))
 		}
 		acting = true
@@ -1391,7 +1394,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			var c consumed
 			switch err := store.ReadYAML(p, 1<<20, &c); {
 			case exists(taskdir.Answered(p)):
-				store.RemoveAll(string(w.seatDir(t, s)), p)
+				w.taskDir(t.ID).RemoveAll(p)
 			case err == nil && c.Acting:
 				w.replay(t, s, d.Name(), []byte(c.Request))
 			default:
@@ -1432,7 +1435,7 @@ func (w *watcher) recover() {
 		for _, d := range ents {
 			// A marker write a crash cut short left its temp file.
 			if taskdir.IsTemp(d.Name()) {
-				os.Remove(t.Dir().Hook(d.Name()))
+				t.Dir().Remove(t.Dir().Hook(d.Name()))
 				continue
 			}
 			text, err := store.ReadNoFollow(t.Dir().Hook(d.Name()), 1<<20)
@@ -1442,7 +1445,7 @@ func (w *watcher) recover() {
 			}
 			if err != nil {
 				w.log(fmt.Sprintf("notice %s: no hook runs: %v", d.Name(), err))
-				os.Remove(t.Dir().Hook(d.Name()))
+				t.Dir().Remove(t.Dir().Hook(d.Name()))
 				continue
 			}
 			w.remote(t, k, string(text))
