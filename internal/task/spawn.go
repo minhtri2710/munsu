@@ -558,24 +558,37 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 // credential.helper reset and gc.auto=0. Its git calls run to completion past ctx's end.
 func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
 	ctx = context.WithoutCancel(ctx)
-	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+	// With -z each entry is key, newline, value, then NUL, so a value may hold a newline.
+	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "-z", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
 	var kv [][2]string
-	for _, line := range strings.Split(out, "\n") {
-		if k, v, ok := strings.Cut(line, " "); ok {
+	for _, ent := range strings.Split(out, "\x00") {
+		if k, v, ok := strings.Cut(ent, "\n"); ok {
 			kv = append(kv, [2]string{k, v})
 		}
 	}
 	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
+	text, err := gitconfigText(kv)
+	if err != nil {
+		return err
+	}
+	return t.dir.WriteFile(t.SeatDir(name).GitConfig(), []byte(text), 0o600)
+}
+
+// gitconfigText is kv as a config file: one section header and one quoted value per entry.
+func gitconfigText(kv [][2]string) (string, error) {
 	var b strings.Builder
 	for _, c := range kv {
 		first, last := strings.IndexByte(c[0], '.'), strings.LastIndexByte(c[0], '.')
+		if first < 1 || last == len(c[0])-1 {
+			return "", fmt.Errorf("git config key %q has no section and name", c[0])
+		}
 		section := c[0][:first]
 		if last > first {
 			section += ` "` + gitQuote(c[0][first+1:last]) + `"`
 		}
 		fmt.Fprintf(&b, "[%s]\n\t%s = \"%s\"\n", section, c[0][last+1:], gitQuote(c[1]))
 	}
-	return t.dir.WriteFile(t.SeatDir(name).GitConfig(), []byte(b.String()), 0o600)
+	return b.String(), nil
 }
 
 // gitQuote escapes s for the inside of a double-quoted git config value.

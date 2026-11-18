@@ -327,9 +327,10 @@ func stuck(e Env, pl place, again string, err error) error {
 	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, ShellArg(vdir), again)
 }
 
-// seedRepo writes the README and a's plant into repo, a dir in the verify dir vdir, through one
-// root at repo opened from vdir.
-func seedRepo(vdir, repo string, a *harness.Adapter) error {
+// newRepo makes repo, a new dir in the verify dir vdir, and writes the README and a's plant into
+// it, through a root at vdir and one at repo. Mkdir fails on anything already at repo, a link
+// included.
+func newRepo(vdir, repo string, a *harness.Adapter) error {
 	rel, err := filepath.Rel(vdir, repo)
 	if err != nil {
 		return err
@@ -339,6 +340,9 @@ func seedRepo(vdir, repo string, a *harness.Adapter) error {
 		return err
 	}
 	defer vr.Close()
+	if err := vr.Mkdir(rel, 0o700); err != nil {
+		return err
+	}
 	rt, err := vr.OpenRoot(rel)
 	if err != nil {
 		return err
@@ -354,11 +358,8 @@ func seedRepo(vdir, repo string, a *harness.Adapter) error {
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
 // signing the Human's git config sets, and returns its sha.
 func scratchRepo(ctx context.Context, e Env, a *harness.Adapter, repo string) (sha string, err error) {
-	if err := taskdir.MkdirIn(e.Home.Verify(), repo); err != nil {
-		return "", err
-	}
 	g := e.Git(repo, nil)
-	err = seedRepo(e.Home.Verify(), repo, a)
+	err = newRepo(e.Home.Verify(), repo, a)
 	for _, args := range [][]string{{"init", "-q", "-b", scratchBranch}, {"add", "-f", "-A"},
 		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "verify"},
 		{"rev-parse", "HEAD"}} {

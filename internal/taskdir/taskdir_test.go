@@ -68,6 +68,9 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		}, write, "escapes"},
 		// The record is .done/rec beside d. outside holds a rec/seats/b/inbox too, so a write that
 		// followed the link to it would land there.
+		{"write in a record", func(d, _ string) error {
+			return os.MkdirAll(filepath.Join(filepath.Dir(d), ".done/rec/seats/b/inbox"), 0o700)
+		}, func(d string) error { return write(filepath.Join(filepath.Dir(d), ".done", "rec")) }, ""},
 		{"write in a record whose .done is swapped for a link", func(d, o string) error {
 			done := filepath.Join(filepath.Dir(d), ".done")
 			return errors.Join(os.MkdirAll(filepath.Join(done, "rec/seats/b/inbox"), 0o700), os.Rename(done, done+".real"),

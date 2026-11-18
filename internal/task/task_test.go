@@ -266,7 +266,7 @@ roles:
   reviewer: {harness: fake, count: 2, access: read, prompt: reviewer.md}
 `
 
-const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco = checkout\n\tq = \"!echo \\\"x\\\" \\\\ y\"\n[core]\n\teditor = vi\n"
+const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n[alias]\n\tco = checkout\n\tq = \"!echo \\\"x\\\" \\\\ y\"\n\tml = \"!f() {\\n echo a b\\n}; f\"\n[core]\n\teditor = vi\n"
 
 var repoTemplate string
 
@@ -1113,13 +1113,23 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
 		}
 	}
-	for k, v := range map[string]string{"user.name": "Human", "alias.co": "checkout", "alias.q": `!echo "x" \ y`, "credential.helper": "", "gc.auto": "0"} {
+	for k, v := range map[string]string{"user.name": "Human", "alias.co": "checkout", "alias.q": `!echo "x" \ y`, "alias.ml": "!f() {\n echo a b\n}; f", "credential.helper": "", "gc.auto": "0"} {
 		if got := git(t, f.primary, "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", k); got != v {
 			t.Errorf("gitconfig %s = %q, want %q", k, got, v)
 		}
 	}
 	if out, _ := exec.Command("git", "config", "-f", tk.SeatDir("soldier-1").GitConfig(), "--get", "core.editor").Output(); len(out) != 0 {
 		t.Errorf("gitconfig carries core.editor %q", out)
+	}
+}
+
+// TestGitconfigText: an entry whose key has no section and name is an error naming the key, not a
+// panic; the valid rows are the entries of TestStartWritesTaskAndSpawnsWriter.
+func TestGitconfigText(t *testing.T) {
+	for _, key := range []string{"noseparator", ".name", "user."} {
+		if _, err := gitconfigText([][2]string{{key, "v"}}); err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("key %q: err %v, want one naming it", key, err)
+		}
 	}
 }
 
