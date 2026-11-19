@@ -87,10 +87,15 @@ func TestRefusalHelpHint(t *testing.T) {
 }
 
 func TestTTYErrorIndent(t *testing.T) {
-	r := newRig(t, true)
-	r.a.fail(nil, errors.New("first blocker; its step\nsecond blocker; its step"))
-	if got := r.err.String(); !strings.Contains(got, "\n  first blocker; its step\n  second blocker; its step\n") {
-		t.Errorf("TTY error %q", got)
+	for _, c := range []struct{ name, err, want string }{
+		{"two lines", "first blocker; its step\nsecond blocker; its step", "\n  first blocker; its step\n  second blocker; its step\n"},
+		{"control bytes in the text", "bad path /tmp/\x1b[2Jx\x1b]0;title\x07y\rz\nsecond; step", "\n  bad path /tmp/xyz\n  second; step\n"},
+	} {
+		r := newRig(t, true)
+		r.a.fail(nil, errors.New(c.err))
+		if got := r.err.String(); !strings.Contains(got, c.want) {
+			t.Errorf("%s: TTY error %q", c.name, got)
+		}
 	}
 }
 

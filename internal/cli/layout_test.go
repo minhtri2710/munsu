@@ -107,6 +107,7 @@ func TestLayoutRefusals(t *testing.T) {
 		{"new from a source with a top-level merge key", "", map[string]string{"src.yaml": "<<: {limits: {max_seats: 4}}\n" + two}, []string{"new", "team", "--from", "src"}, "", "", ""},
 		{"new from a source with an unknown key", "", map[string]string{"src.yaml": two + "bogus: 1\n"}, []string{"new", "team", "--from", "src"}, "", "",
 			"munsu check would report new errors"},
+		{"new from a source with a second document", "", map[string]string{"src.yaml": two + "---\n" + two}, []string{"new", "team", "--from", "src"}, "", "", "a second document follows the first"},
 		{"new on a 41-character name", "", nil, []string{"new", strings.Repeat("a", 41)}, "", "",
 			`layout name "` + strings.Repeat("a", 41) + `" must match ^[a-z0-9][a-z0-9-]{0,39}$; pick one of lowercase letters, digits and dashes`},
 		{"new on a 40-character name", "", nil, []string{"new", strings.Repeat("a", 40)}, "", "", ""},

@@ -105,6 +105,31 @@ func TestDoctorStuckState(t *testing.T) {
 	}
 }
 
+// TestDoctorConfigMode: doctor notes a config.yaml that group or others can read, with the chmod
+// that fixes it, and says nothing of one only its owner reads.
+func TestDoctorConfigMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode os.FileMode
+		note bool
+	}{{"group-readable", 0o640, true}, {"owner only", 0o600, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if err := os.Chmod(r.h.Config(), tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			var out struct{ Notes []string }
+			if code := r.run("doctor", "--json"); code != 0 || json.Unmarshal(r.out.Bytes(), &out) != nil {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			if got := strings.Contains(strings.Join(out.Notes, "\n"), "chmod 600 "+r.h.Config()); got != tc.note {
+				t.Errorf("notes %q, want a chmod step: %v", out.Notes, tc.note)
+			}
+		})
+	}
+}
+
 func TestDoctorExit(t *testing.T) {
 	const one = "plugin doctor found 1 failed check; fix it, then run munsu plugin doctor"
 	some, all := t.TempDir(), t.TempDir()

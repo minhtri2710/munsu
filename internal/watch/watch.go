@@ -379,7 +379,7 @@ func (w *watcher) reload() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	h := w.e.Home
-	data, err := os.ReadFile(h.Config())
+	data, err := config.ReadFile(h)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return w.unloaded(err)
 	}

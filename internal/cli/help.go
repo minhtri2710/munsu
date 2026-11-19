@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
@@ -225,12 +226,13 @@ func (a *app) fail(c *cobra.Command, err error) {
 	if usage {
 		c = u.c
 	}
+	msg := esc.Strip(err.Error())
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", "\n  "), "\n  \n", "\n\n"))
+	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), strings.ReplaceAll(strings.ReplaceAll(msg, "\n", "\n  "), "\n  \n", "\n\n"))
 	if usage {
 		b.WriteString(examples(c))
 	}
-	if r := (*refusal.Refusal)(nil); c != nil && !c.Hidden && !strings.Contains(err.Error(), "--help") && !(errors.As(err, &r) && r.Step != "") {
+	if r := (*refusal.Refusal)(nil); c != nil && !c.Hidden && !strings.Contains(msg, "--help") && !(errors.As(err, &r) && r.Step != "") {
 		fmt.Fprintf(&b, "\n  %s%s%s\n", ui.Dim("run "), ui.Good(c.CommandPath()+" --help"), ui.Dim(" for usage and examples"))
 	}
 	lipgloss.Fprintln(a.err, b.String())

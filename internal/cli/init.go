@@ -295,6 +295,9 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			notes = append(notes, skipped)
 			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
+		if mode, loose := config.LooseMode(a.e.Home); loose {
+			notes = append(notes, fmt.Sprintf("%s is mode %#o, so group or others can read it, and it can hold plugin settings such as a notify topic; run chmod 600 %s", a.e.Home.Config(), mode, a.e.Home.Config()))
+		}
 		if c != nil {
 			if rs := task.PromptErrors(a.e.Home, c); len(rs) > 0 {
 				causes := make([]string, len(rs))

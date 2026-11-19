@@ -21,11 +21,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
-	"unsafe"
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
@@ -5735,69 +5735,80 @@ func TestRunLogsWarnings(t *testing.T) {
 	}
 }
 
-func TestRunBeatsFirst(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	cfg, _ := os.ReadFile(f.e.Home.Config())
-	os.Remove(f.e.Home.Config())
-	if err := syscall.Mkfifo(f.e.Home.Config(), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
-	t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}) })
-	// Both ends are open before run starts, so the watcher's open of config.yaml never waits for a
-	// writer: darwin drops the wake-up of a reader blocked in open(2) when the writer opens, writes
-	// and closes before the reader runs again. r only counts the bytes the watcher has not read.
-	r, err := os.OpenFile(f.e.Home.Config(), os.O_RDONLY|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w, err := os.OpenFile(f.e.Home.Config(), os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { r.Close(); w.Close() })
-	if _, err := w.Write(cfg); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
-	b, err := beat.ReadBeat(f.e.Home)
-	for end := time.Now().Add(time.Minute); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	// The watcher's read of config.yaml ends when w closes, so w stays open until it has read cfg.
-	for end := time.Now().Add(time.Minute); unread(t, r) > 0 && len(done) == 0 && time.Now().Before(end); {
-		time.Sleep(10 * time.Millisecond)
-	}
-	w.Close()
-	select {
-	case rerr := <-done:
-		after, aerr := beat.ReadBeat(f.e.Home)
-		if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || !after.Ready.Equal(f.clock) || after.Service != "munsu.watch.0123456789abcdef" {
-			t.Fatalf("beat %+v, %v while reading config.yaml; beat %+v, %v after the pass; run %v", b, err, after, aerr, rerr)
-		}
-	case <-time.After(time.Minute):
-		t.Fatal("the watcher did not return after config.yaml was written")
-	}
+// holdOn is a log writer that calls hold at each line holding line.
+type holdOn struct {
+	line string
+	hold func()
 }
 
-// unread is the number of bytes queued in the fifo that f reads. Package syscall has no FIONREAD.
-func unread(t *testing.T, f *os.File) int {
-	t.Helper()
-	req := map[string]uintptr{"darwin": 0x4004667f, "linux": 0x541b}[runtime.GOOS]
-	var n int32
-	var errno syscall.Errno
-	rc, err := f.SyscallConn()
-	if err == nil {
-		err = rc.Control(func(fd uintptr) {
-			_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, fd, req, uintptr(unsafe.Pointer(&n)))
+func (h holdOn) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(h.line)) {
+		h.hold()
+	}
+	return len(p), nil
+}
+
+// The first beat is on disk, and not ready, when the watcher reaches the point each row holds it
+// at, and the test sees that happen:
+//   - a config that does not load: the log line of the failed load, which reload writes. A beat
+//     written after reload does not exist yet there, so this row fails when the first beat moves
+//     to after the config and plugin load.
+//   - a config that loads: the first clock read of the pass after it. The beat must be there with
+//     Ready zero, and then Ready is set to the clock, so this row fails when the beat moves to
+//     after the pass or is not rewritten ready.
+func TestRunBeatsFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		ready        bool
+	}{
+		{"a config that does not load", "bogus: [\n", false},
+		{"a config that loads", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			if tc.config != "" {
+				os.WriteFile(f.e.Home.Config(), []byte(tc.config), 0o600)
+			}
+			// A service makes run send its log to the watch log file, which the log hold needs to see.
+			service := ""
+			if tc.ready {
+				service = "munsu.watch.0123456789abcdef"
+				f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE="+service)
+			}
+			t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}) })
+			gate := make(chan struct{})
+			var held atomic.Bool
+			hold := func() {
+				if _, err := beat.ReadBeat(f.e.Home); err == nil {
+					held.Store(true)
+					<-gate
+				}
+			}
+			if tc.ready {
+				now := f.sys.now
+				f.sys.now = func() time.Time { hold(); return now() }
+			} else {
+				f.sys.log = log.New(holdOn{"does not load", hold}, "", 0)
+			}
+			done := make(chan error, 1)
+			go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
+			b, err := beat.ReadBeat(f.e.Home)
+			for end := time.Now().Add(time.Minute); err != nil && len(done) == 0 && time.Now().Before(end); b, err = beat.ReadBeat(f.e.Home) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			close(gate)
+			select {
+			case rerr := <-done:
+				after, aerr := beat.ReadBeat(f.e.Home)
+				if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || after.Ready.IsZero() == tc.ready || tc.ready && !after.Ready.Equal(f.clock) || after.Service != service || !held.Load() {
+					t.Fatalf("beat %+v, %v while held; beat %+v, %v after the pass; run %v; held at the point with the beat on disk: %v", b, err, after, aerr, rerr, held.Load())
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("the watcher did not return after the gate opened")
+			}
 		})
 	}
-	if err != nil || errno != 0 {
-		t.Fatal(err, errno)
-	}
-	return int(n)
 }
 
 // It is not parallel: Run logs through the default logger.
@@ -6940,18 +6951,54 @@ func TestConfigReload(t *testing.T) {
 }
 
 func TestRunBadConfig(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	f.start("t1", "")
-	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600)
-	if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
-		t.Fatal(end, err)
-	}
-	if _, err := os.Stat(f.e.Home.WatchBeat()); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
-		t.Fatalf("beat %v, inbox %v", err, f.inbox("t1", "soldier-1"))
+	for _, tc := range []struct {
+		name   string
+		make   func(t *testing.T, path string, good []byte)
+		loads  bool
+		logged string
+	}{
+		{"yaml that does not decode", func(t *testing.T, path string, _ []byte) { os.WriteFile(path, []byte("bogus: [\n"), 0o600) }, false, "config.yaml does not load"},
+		{"a fifo", func(t *testing.T, path string, _ []byte) {
+			if err := errors.Join(os.Remove(path), syscall.Mkfifo(path, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}, false, "not a regular file"},
+		{"a link to a regular file", func(t *testing.T, path string, good []byte) {
+			real := path + ".real"
+			if err := errors.Join(os.Remove(path), os.WriteFile(real, good, 0o600), os.Symlink(real, path)); err != nil {
+				t.Fatal(err)
+			}
+		}, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
+				t.Fatal(err)
+			}
+			good, _ := os.ReadFile(f.e.Home.Config())
+			tc.make(t, f.e.Home.Config(), good)
+			var logs strings.Builder
+			f.sys.log = log.New(&logs, "", 0)
+			type result struct {
+				end End
+				err error
+			}
+			done := make(chan result, 1)
+			go func() { end, err := run(context.Background(), f.e, f.sys, true); done <- result{end, err} }()
+			select {
+			case r := <-done:
+				if r.end != Ran || r.err != nil {
+					t.Fatal(r.end, r.err)
+				}
+			case <-time.After(time.Minute):
+				t.Fatal("the watcher waited on config.yaml")
+			}
+			if _, err := os.Stat(f.e.Home.WatchBeat()); err != nil || (len(f.inbox("t1", "soldier-1")) == 1) != tc.loads || !strings.Contains(logs.String(), tc.logged) {
+				t.Fatalf("beat %v, inbox %v, logs %q", err, f.inbox("t1", "soldier-1"), logs.String())
+			}
+		})
 	}
 }
 

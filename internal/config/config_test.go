@@ -7,7 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -80,6 +82,9 @@ func TestUpdate(t *testing.T) {
 		return func(c *Config) error { delete(c.Projects[project].PluginKeys["f"], "scout"); return nil }
 	}
 	merged := "projects:\n  web: {path: /src/web, plugin_keys: {f: &base {max_load: 1}}}\n# mine\n<<: *base\nmax_tasks: 2 # own\n"
+	// The mode config.yaml starts with, 0600 for a row not here and 0 for no file; Update ends
+	// every file it finds at 0600, changed or not, and makes none.
+	start := map[string]os.FileMode{"no change tightens a group-readable file": 0o640, "a change tightens a world-readable file": 0o644, "no change makes no file": 0}
 	for _, tc := range []struct {
 		name, yaml string
 		change     func(*Config) error
@@ -87,9 +92,13 @@ func TestUpdate(t *testing.T) {
 		want       string
 	}{
 		{"config that does not decode is kept", "projects: [\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBad, "projects: [\n"},
+		{"a second document is kept", "max_tasks: 2\n---\nmax_tasks: 9\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBad, "max_tasks: 2\n---\nmax_tasks: 9\n"},
 		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
 		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
 		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+		{"no change tightens a group-readable file", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+		{"a change tightens a world-readable file", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
+		{"no change makes no file", "", func(*Config) error { return nil }, nil, ""},
 		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {scout: off}}}\n",
 			func(c *Config) error {
 				p := c.Projects["app"]
@@ -132,7 +141,15 @@ func TestUpdate(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			os.WriteFile(h.Config(), []byte(tc.yaml), 0o600)
+			mode, ok := start[tc.name]
+			if !ok {
+				mode = 0o600
+			}
+			if mode != 0 {
+				if err := errors.Join(os.WriteFile(h.Config(), []byte(tc.yaml), 0o600), os.Chmod(h.Config(), mode)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var want []byte
 			changed, err := Update(h, func(c *Config) error {
 				err := tc.change(c)
@@ -143,6 +160,9 @@ func TestUpdate(t *testing.T) {
 			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdate) != (tc.err == ErrBad) || string(got) != tc.want || changed != (string(got) != tc.yaml) {
 				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
 			}
+			if fi, serr := os.Stat(h.Config()); (mode != 0) != (serr == nil) || serr == nil && fi.Mode().Perm() != 0o600 {
+				t.Fatalf("config.yaml was mode %04o; now %v, %v; want 0600, and no file only if there was none", mode, fi, serr)
+			}
 			if err == nil {
 				c, err := Parse(h, got)
 				if err != nil {
@@ -151,6 +171,53 @@ func TestUpdate(t *testing.T) {
 				if read, _ := yaml.Marshal(c); !bytes.Equal(read, want) {
 					t.Errorf("config.yaml decodes to\n%s\nwant\n%s", read, want)
 				}
+			}
+		})
+	}
+}
+
+// TestNonRegularConfig: every reader of config.yaml refuses what is not a regular file, without
+// waiting on it, and follows a link to a regular file.
+func TestNonRegularConfig(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		make   func(path string) error
+		refuse bool
+	}{
+		{"fifo", func(path string) error { return syscall.Mkfifo(path, 0o600) }, true},
+		{"link to a regular file", func(path string) error {
+			target := path + ".real"
+			return errors.Join(os.WriteFile(target, []byte("max_tasks: 3\n"), 0o600), os.Chmod(target, 0o644), os.Symlink(target, path))
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			if err := tc.make(h.Config()); err != nil {
+				t.Fatal(err)
+			}
+			var errs [2]error
+			var c *Config
+			var loose bool
+			done := make(chan struct{})
+			go func() {
+				c, errs[0] = Read(h)
+				_, loose = LooseMode(h)
+				_, errs[1] = Update(h, func(c *Config) error { return nil })
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("a reader of config.yaml blocked")
+			}
+			for i, err := range errs {
+				if tc.refuse != errors.Is(err, store.ErrNotRegular) || (!tc.refuse && err != nil) {
+					t.Errorf("reader %d: %v", i, err)
+				}
+			}
+			// A link's target is the file read, so it is the file whose mode is checked and tightened.
+			if fi, err := os.Stat(h.Config()); !tc.refuse && (c.MaxTasks != 3 || !loose || err != nil || fi.Mode().Perm() != 0o600) {
+				t.Errorf("a link to a 0644 regular file read %+v, loose %v, then %v, %v", c, loose, fi, err)
 			}
 		})
 	}
