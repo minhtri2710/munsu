@@ -173,7 +173,7 @@ func (d Dir) WriteFile(p string, data []byte, perm fs.FileMode) error {
 	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileAt(rt, r[0], data, perm) }, p)
 }
 
-// WriteFileExcl is store.WriteFileExcl for p, a file inside d.
+// WriteFileExcl is store.WriteFileExclAt for p, a file inside d.
 func (d Dir) WriteFileExcl(p string, data []byte, perm fs.FileMode) error {
 	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileExclAt(rt, r[0], data, perm) }, p)
 }
