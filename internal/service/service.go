@@ -119,9 +119,9 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 	}
 	u := unit{Label: Label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, "watch"}}
 	for _, kv := range environ {
-		k, v, _ := strings.Cut(kv, "=")
+		k, _, _ := strings.Cut(kv, "=")
 		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || slices.Contains(serverKeys, k) {
-			v, _ = store.LookupEnv(environ, k)
+			v, _ := store.LookupEnv(environ, k)
 			u.Env = append(u.Env, [2]string{k, v})
 		}
 	}
