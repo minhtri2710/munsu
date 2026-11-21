@@ -1,0 +1,42 @@
+# Architecture
+
+munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages and handles asynchronous requests, reviews, pane polling, and recovery.
+
+```mermaid
+flowchart LR
+    Lead["Lead or Human"] --> CLI["munsu CLI"]
+    CLI --> Task["Task operations"]
+    CLI --> View["ls / dashboard"]
+    Task <-->|"Metadata, queues and locks"| Home["Local state: ~/.munsu"]
+    View -->|"Read snapshot"| Home
+    Watch["munsu watch"] <-->|"Poll and process queues"| Home
+    Task -->|"Open and manage panes"| Host["Pane host: tmux, herdr or Rex"]
+    Watch -->|"Poll screens, ring and manage panes"| Host
+    Host -->|"Runs one seat per pane"| Seat["Coding-agent harness"]
+    Seat -->|"Runs munsu commands"| CLI
+    Task --> Git["Git checkout, worktree or clone"]
+    Seat -->|"Works in assigned location"| Git
+```
+
+Run one watcher per home: use `munsu service install` for the OS user service (systemd on Linux, launchd on macOS), or `munsu watch` in the foreground in a sandbox. `watch.lock` prevents concurrent watchers for that home. A foreground watcher logs to stderr; the service logs to `~/.munsu/watch.log`.
+
+## Names used in code
+
+- A **task** is a globally named unit of work within a munsu home. It records a UUID, project, brief, layout, seats, and Git base.
+- A **seat** is an agent instance with a role and an address such as `fix-config/soldier-1`. Round readers add a suffix such as `reviewer-1.r2`. The **lead** coordinates the task; `lead` is a special mailbox address, not a regular layout role. A child task reports to its parent seat.
+- A **host** manages panes; a **harness** is the coding-agent program and its adapter; a **worktree provider** manages the checkout or tree. A **layout** describes roles, counts, access, and permissions.
+- A **hand-in** submits a commit and summary. A **round** records which SHA was reviewed and its outcome. A **doorbell** tells a recipient to read their inbox; it is not the message itself.
+
+## Code map
+
+| Entry point or package | Responsibility |
+| --- | --- |
+| [`main.go`](../main.go), [`internal/cli`](../internal/cli) | Entry point, Cobra commands, input and output. |
+| [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree) | Task lifecycle, Git operations, seats, worktree providers, and review rules. |
+| [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
+| [`internal/watch`](../internal/watch), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, watcher readiness, and OS service management. |
+| [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
+| [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
+| [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |
+| [`internal/plugin`](../internal/plugin), [`plugins/notify`](../plugins/notify) | Executable plugin protocol and first-party notification plugin. |
+| [`internal/desktop`](../internal/desktop), [`internal/ui`](../internal/ui), [`internal/esc`](../internal/esc), [`internal/refusal`](../internal/refusal) | Desktop notifications, terminal formatting and escape handling, and errors with suggested next steps. |

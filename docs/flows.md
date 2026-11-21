@@ -1,0 +1,106 @@
+# Runtime flows
+
+## Start or resume a task
+
+Run a lead start with a brief, for example `munsu start issue-42 --project app --layout solo -m "Fix the config loader"`. A new task resolves its project, layout, harnesses and providers, runs applicable start hooks, writes its records and spawns seats. A bare `munsu start issue-42` resumes a live task using its saved layout and project. A partially failed spawn can leave a live task that can be resumed or have its seat restarted.
+
+An allowed child start from a seat instead queues a request; the watcher validates the request, runs the start, and returns the result through the seat's inbox.
+
+```mermaid
+sequenceDiagram
+    participant L as Lead CLI
+    participant T as Task operations
+    participant D as Home files
+    participant W as Watcher
+    participant H as Pane host
+    L->>D: Check watcher readiness
+    L->>T: Start task
+    alt New task with brief
+        T->>T: Resolve settings and run start hooks
+        T->>D: Save task, layout, brief and seats
+    else Resume live task
+        T->>D: Read saved task and seats
+    end
+    T->>H: Launch seats that need to start
+    W->>D: Poll files and reconcile later work
+```
+
+Code: [`cli/task.go`](../internal/cli/task.go), [`task/start.go`](../internal/task/start.go), [`task/spawn.go`](../internal/task/spawn.go).
+
+## Route mail and ring a doorbell
+
+```mermaid
+sequenceDiagram
+    participant S as Sender CLI
+    participant D as Mailbox files
+    participant W as Watcher
+    participant P as Recipient pane
+    participant I as Recipient CLI
+    S->>D: Write message to outbox
+    W->>D: Read and validate the queued message
+    alt Rate cap holds the message
+        W->>D: Keep it as held mail for release
+    else Deliverable message
+        W->>D: Link message into inbox and remove outbox entry
+        opt Recipient can be notified
+            W-->>P: Notify or ring the doorbell
+        end
+        I->>D: Read inbox and write acknowledgment
+    end
+```
+
+The inbox, not the pane, contains the message. A seat's busy/hold state and the host's capabilities affect when and how it is nudged. A lead without a pane can use `munsu inbox --wait`. If the watcher stops, `send` can still queue mail, but it will not be routed until the watcher is running again.
+
+Code: [`task/msg.go`](../internal/task/msg.go), [`watch/files.go`](../internal/watch/files.go), [`watch/panes.go`](../internal/watch/panes.go).
+
+## Hand in and review a commit
+
+The designated writer runs `munsu done -m "summary"` after committing. The watcher checks the hand-in against the branch tip and applicable plugin gates. A gate can delay the hand-in for retry. A lead can also open a round on the current hand-in branch tip with `munsu review` in a task with a hand-in seat.
+
+```mermaid
+sequenceDiagram
+    participant S as Hand-in seat
+    participant D as Task files
+    participant W as Watcher
+    participant R as Round readers
+    participant L as Lead
+    S->>D: Queue commit SHA and summary
+    W->>D: Read and validate hand-in
+    W->>D: Record open round on the SHA
+    W->>R: Start fresh reader seats for the round
+    R->>D: Queue verdict and reasons
+    W->>D: Record verdicts and round outcome
+    W-->>L: Post outcome notice
+```
+
+Readers submit PASS, FAIL or BLOCKED; the watcher can also record ABSENT. A round is PASS with a strict majority for the SHA, FAIL once enough FAIL votes rule out a pass, or STALLED if all readers are accounted for with neither threshold met. A **council** has no hand-in seat: start opens its round on the base SHA, and it waits for all advisors to be accounted for (including timeouts), even if a majority arrives early. `munsu review` does not open another council round.
+
+A PASS names one reviewed SHA, not all future commits on the branch. The lead integrates that SHA outside the core review flow.
+
+Code: [`task/done.go`](../internal/task/done.go), [`task/round.go`](../internal/task/round.go), [`watch/round.go`](../internal/watch/round.go).
+
+## Read status with ls or dashboard
+
+```mermaid
+sequenceDiagram
+    participant U as Operator
+    participant C as Cobra command
+    participant B as Snapshot builder
+    participant D as Home files
+    U->>C: Run ls or dashboard
+    alt Dashboard with a terminal
+        loop About once a second
+            C->>B: Fetch live status
+            B->>D: Read current records
+            B-->>C: Snapshot for the dashboard
+        end
+    else ls or dashboard without a terminal
+        C->>B: Build ls snapshot
+        B->>D: Read records
+        B-->>C: Snapshot for ls output
+    end
+```
+
+The TUI shows live tasks and reuses CLI command handlers for actions such as attach, send, review, restart and stop. Off-terminal `dashboard` runs `ls` instead.
+
+Code: [`cli/ls.go`](../internal/cli/ls.go), [`cli/dashboard.go`](../internal/cli/dashboard.go), [`snapshot/snapshot.go`](../internal/snapshot/snapshot.go), [`dashboard/dashboard.go`](../internal/dashboard/dashboard.go).

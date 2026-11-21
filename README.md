@@ -4,8 +4,8 @@ munsu is a CLI that drives coding-agent harnesses in tmux, herdr or Rex panes. I
 seats from adapter files, runs writers in the project's checkout or, when configured, in their
 own trees, relays messages, runs review rounds, and recovers after a crash. Without plugins it
 is purely local: writers commit, a round of readers decides on the sha, and the Human, or the
-lead, integrates the branch with git, gh or gh-axi. Outside integrations, such as a forge or a
-worktree provider, are plugins.
+lead, integrates the branch with git, gh or gh-axi. Outside integrations, such as a forge or an
+external worktree provider, are plugins.
 
 Pre-release. `munsu --help` lists the commands: `init`, `start`, `spawn`, `ls`, `dashboard`,
 `attach`, `send`, `inbox`, `done`, `review`, `stop`, `doctor`, `plugin` and more. `munsu skill`
@@ -15,7 +15,11 @@ prints the guide for the agent that leads tasks. No task starts until the home's
 munsu's home (`~/.munsu`) must be on a local POSIX filesystem, for its locks, hard links and change
 detection. On one with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late.
 
+See the [documentation](docs/README.md) for the architecture, runtime flows, configuration, and local development.
+
 ## Install
+
+Requires Go 1.27.2 or newer.
 
 ```sh
 go install github.com/minhtri2710/munsu@latest

@@ -1,0 +1,60 @@
+# State on disk
+
+munsu derives its home from `$HOME` and uses `$HOME/.munsu` even when commands run inside a project checkout. Use a local POSIX filesystem: locking, hard links, atomic replacement, and file change detection matter. Attribute caching on NFS, SMB, sshfs, or VM mounts can delay the watcher.
+
+## Directory layout
+
+Representative paths are shown below; not every host, seat or task creates every file. See [`store.Home`](../internal/store/store.go), [`taskdir.Dir`](../internal/taskdir/taskdir.go) and [`taskdir.SeatDir`](../internal/taskdir/seat.go) for path definitions.
+
+```text
+~/.munsu/
+  config.yaml
+  harnesses/<name>.yaml
+  layouts/<name>.yaml
+  prompts/
+  plugins/<name>/plugin.yaml
+  watch.lock
+  watch.pid
+  watch.beat
+  watch.log                      # service log
+  tmux.sock                      # tmux host
+  verified.yaml                  # harness verification results
+  verify/                        # harness verification tasks
+  trees/                         # managed work trees
+  t/                             # temporary paths
+  tasks/
+    .done/<id>.<UTC seconds>/     # stopped record
+    <id>/
+      task.yaml
+      layout.yaml                # resolved task layout
+      brief.md
+      roles/<role>.md
+      round
+      seats/
+        lead/
+          inbox/
+          outbox/
+          ack/
+        <seat>/
+          seat.yaml
+          ident
+          screen.txt
+          transcript
+          inbox/
+          verdict
+          rw/
+            outbox/
+            ack/
+            req/
+            done
+            status
+            busy
+```
+
+## Writers, readers, and formats
+
+- **Task and seat records.** Lifecycle operations write YAML metadata and freeze the task layout and Markdown prompts. The watcher reads these records alongside pane state. A task's id can be reused after stop; stopped records get separate timestamped paths and can retain unread lead mail or pending cleanup.
+- **Mail.** `send` writes a UUID-named file with `from:`, `to:`, optional `steer: yes`, a blank line, and the body. The watcher links delivered mail into the inbox and removes it from the sender's outbox. System notices use keyed names. `inbox` records acknowledgments as separate files; opening a mailbox file yourself does not acknowledge it.
+- **Requests and hand-ins.** A delegated command writes a YAML request in `rw/req/`; `done` writes YAML at `rw/done`. The watcher processes these and can post a result notice. See [`task/request.go`](../internal/task/request.go) and [`taskdir/handin.go`](../internal/taskdir/handin.go).
+- **Review records.** The plain-text `round` file records `N SHA open` and then `N SHA OUTCOME` as each round concludes. The reader's `verdict` file records the vote or absence. See [`taskdir/round.go`](../internal/taskdir/round.go).
+- **Watcher health.** `watch.pid` identifies the watcher; YAML `watch.beat` records process identity, time, and readiness. The watcher checks files on a one-second loop and polls panes and refreshes its periodic heartbeat on a 30-second cadence.
