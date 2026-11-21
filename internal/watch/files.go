@@ -554,7 +554,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 		w.tipCut(t, s, req, cut)
 		return
 	}
-	w.locked(t, func(t *task.Task) {
+	w.locked(ctx, t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
 		if err != nil || tip != h.Sha {
 			why := notTip(h.Sha, t.Branch(s), tip, err, behind)
@@ -752,7 +752,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		return
 	}
 	dup := false
-	w.locked(t, func(t *task.Task) {
+	w.locked(ctx, t, func(t *task.Task) {
 		if dup, _ = duplicate(t, h.Sha); dup {
 			w.unhold(t, s, req)
 			w.record(t, filepath.Join(w.seatDir(t, s).Handin(), req), handin{h, "duplicate"})
@@ -800,7 +800,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		return
 	}
 	if refusal == "" && retry {
-		w.locked(t, func(t *task.Task) {
+		w.locked(ctx, t, func(t *task.Task) {
 			w.pluginNotices(t, notices)
 			b := w.retry(t, s, req)
 			next := b.next.UTC().Truncate(time.Second)
@@ -818,7 +818,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		return
 	}
 	delete(w.backs, req)
-	w.locked(t, func(t *task.Task) {
+	w.locked(ctx, t, func(t *task.Task) {
 		w.unhold(t, s, req)
 		w.pluginNotices(t, notices)
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
@@ -927,7 +927,7 @@ func (w *watcher) failed(by *task.Task, req, id string, n int, err error, seats,
 	}
 	ls := "check it with munsu ls " + id
 	if k, lerr := task.Load(w.e, id); lerr == nil {
-		w.locked(k, func(t *task.Task) {
+		w.locked(context.WithoutCancel(w.ctx), k, func(t *task.Task) {
 			for _, f := range fails {
 				w.spawnFailed(by, t, f.Seat, f)
 			}
@@ -1029,7 +1029,7 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 		}
 		if why != nil {
 			w.must(t.UUID, func() {
-				w.locked(t, func(t *task.Task) {
+				w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
 					st, _ := w.seatDir(t, s).Seat()
 					if _, ok := reqUUID(name); ok && st.Retired {
 						w.unacted(t, s, name, "", nil)
@@ -1052,7 +1052,7 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 // acted on, and an action that ran is not answered; the watcher log names either.
 func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(ctx context.Context) (result task.NoticeKind, detail string, err error)) {
 	acting := false
-	w.locked(t, func(t *task.Task) {
+	w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
 		p := filepath.Join(w.seatDir(t, s).Req(), name)
 		if err := w.taskDir(t.ID).WriteYAML(p, consumed{Request: string(data), Acting: true}); err != nil {
 			w.once(t.ID, key{"record", p}, fmt.Sprintf("record %s: %v", p, err))
@@ -1065,7 +1065,7 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(c
 	}
 	result, detail, err := act(context.WithoutCancel(w.ctx))
 	answered := false
-	w.locked(t, func(t *task.Task) {
+	w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
 		answered = true
 		st, _ := w.seatDir(t, s).Seat()
 		switch {
@@ -1157,7 +1157,7 @@ func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bo
 			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
-				w.locked(t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
+				w.locked(ctx, t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
 				return task.NoticeSpawned, q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
 			return task.NoticeSpawned, q.ID + "/" + seat, err
@@ -1201,7 +1201,7 @@ func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bo
 
 func (w *watcher) rounds(id string) (n int) {
 	if k, err := task.Load(w.e, id); err == nil {
-		w.locked(k, func(t *task.Task) {
+		w.locked(context.WithoutCancel(w.ctx), k, func(t *task.Task) {
 			rs, _ := t.Dir().Rounds()
 			n = len(rs)
 		})

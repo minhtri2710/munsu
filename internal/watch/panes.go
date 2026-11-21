@@ -492,7 +492,7 @@ func (w *watcher) tick(t *task.Task) {
 	w.job(t.UUID, key{"tick", t.UUID}, func() {
 		var rs []plugin.Result
 		w.off(func() { rs = plugins.Run(ctx, t.Plugins, c) })
-		w.locked(t, func(t *task.Task) { w.ticked(t, rs) })
+		w.locked(ctx, t, func(t *task.Task) { w.ticked(t, rs) })
 	})
 }
 
