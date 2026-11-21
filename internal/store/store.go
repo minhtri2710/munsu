@@ -148,20 +148,9 @@ var syncDir = func(rt *os.Root, dir string) error {
 	return cmp.Or(d.Sync(), d.Close())
 }
 
-// WriteFileExcl creates path whole, only while nothing is there: the same fsynced temp file as
-// WriteFile, linked onto path, then the dir fsynced, so a reader never sees a partial file and a
-// second writer gets fs.ErrExist.
-func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
-	rt, err := os.OpenRoot(filepath.Dir(path))
-	if err != nil {
-		return writeErr(path, err)
-	}
-	defer rt.Close()
-	return WriteFileExclAt(rt, filepath.Base(path), data, perm)
-}
-
-// WriteFileExclAt is WriteFileExcl for name relative to rt, which keeps it inside its root as
-// WriteFileAt does. A link at name is fs.ErrExist too.
+// WriteFileExclAt creates name relative to rt whole, only while nothing is there: a fsynced
+// temp file linked onto name, then the dir fsynced. rt keeps every step inside its root as
+// WriteFileAt does. An existing name, a link included, is fs.ErrExist.
 func WriteFileExclAt(rt *os.Root, name string, data []byte, perm fs.FileMode) error {
 	tmp, err := writeTemp(rt, name, data, perm)
 	if err != nil {

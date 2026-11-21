@@ -88,9 +88,6 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := WriteFile(filepath.Join(wd, "f"), []byte("x\n"), 0o600); err != nil {
 		t.Error(err)
 	}
-	if err := WriteFileExcl(filepath.Join(ed, "excl"), nil, 0o600); err != nil {
-		t.Error(err)
-	}
 	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
 		t.Error(err)
 	}
@@ -99,6 +96,9 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer rt.Close()
+	if err := WriteFileExclAt(rt, "e/excl", nil, 0o600); err != nil {
+		t.Error(err)
+	}
 	if err := LinkAt(rt, "to/moved", "l/linked"); err != nil {
 		t.Error(err)
 	}
@@ -119,13 +119,18 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	}
 }
 
-func TestWriteFileExcl(t *testing.T) {
+func TestWriteFileExclAt(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "done")
-	if err := WriteFileExcl(path, []byte("first\n"), 0o640); err != nil {
+	rt, err := os.OpenRoot(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFileExcl(path, []byte("second\n"), 0o640); !errors.Is(err, fs.ErrExist) {
+	defer rt.Close()
+	path := filepath.Join(dir, "done")
+	if err := WriteFileExclAt(rt, "done", []byte("first\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileExclAt(rt, "done", []byte("second\n"), 0o640); !errors.Is(err, fs.ErrExist) {
 		t.Fatalf("second write: %v, want fs.ErrExist", err)
 	}
 	got, _ := os.ReadFile(path)
@@ -136,7 +141,7 @@ func TestWriteFileExcl(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
 		t.Fatalf("want done only: %v", ents)
 	}
-	if err := WriteFileExcl(filepath.Join(dir, "gone", "f"), nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
+	if err := WriteFileExclAt(rt, "gone/f", nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("write into a missing dir: %v", err)
 	}
 }
