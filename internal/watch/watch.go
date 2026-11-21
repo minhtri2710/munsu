@@ -502,13 +502,31 @@ func (w *watcher) tasks() []*task.Task {
 // holds k, the task the caller loaded, so a racing stop wins and a later task at the id is left
 // alone. It takes a free flock under mu, so a pass's try never finds it held by a job waiting
 // for mu, and waits for a held one off mu.
-func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
+func (w *watcher) locked(ctx context.Context, k *task.Task, fn func(t *task.Task)) {
 	h := w.e.Home
+	if ctx.Err() != nil {
+		return
+	}
 	lk, err := store.TryLockTasks(h, []string{k.ID})
 	if errors.Is(err, syscall.EWOULDBLOCK) {
-		w.off(func() { lk, err = store.LockTasks(h, []string{k.ID}) })
+		w.off(func() {
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+			for errors.Is(err, syscall.EWOULDBLOCK) {
+				select {
+				case <-ctx.Done():
+					err = ctx.Err()
+				case <-tick.C:
+					lk, err = store.TryLockTasks(h, []string{k.ID})
+				}
+			}
+		})
 	}
 	if err == nil {
+		if ctx.Err() != nil {
+			lk.Unlock()
+			return
+		}
 		w.under(lk, k, fn)
 	}
 }

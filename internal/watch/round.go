@@ -125,7 +125,7 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 		w.once(t.ID, key{"rev-parse", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, proj.Path, cut, rd.Sha))
 	}
 	written := false
-	w.locked(t, func(t *task.Task) {
+	w.locked(ctx, t, func(t *task.Task) {
 		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
 			written = w.ended(t, rd, out, reads, tip)
 		} else if rs, _ := t.Dir().Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == out {

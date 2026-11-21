@@ -3575,6 +3575,13 @@ func TestRoundEnds(t *testing.T) {
 				}
 			}
 			f.files()
+			if tc.move == "shutdown" {
+				if r := f.read(f.dir("t1").Round()); r != "1 "+sha+" open\n" || len(f.inbox("t1", "lead")) != 0 {
+					t.Fatalf("a cancelled tally: round %q lead %v", r, f.inbox("t1", "lead"))
+				}
+				f.w = newWatcher(context.Background(), f.e, f.sys)
+				f.files()
+			}
 			n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "rev-parse") }))
 			if hung := tc.move == "hang"; hung && (time.Since(start) > gitWait+5*time.Second || n != 1) || !hung && n != 0 {
 				t.Fatalf("%s: tally took %s; logs %q", tc.move, time.Since(start), f.logs)
@@ -4257,7 +4264,7 @@ func TestRetiredQueue(t *testing.T) {
 			case "during", "fails":
 				// Holding mu keeps the queued action from running until the retire is done.
 				f.w.mu.Lock()
-				f.w.locked(f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2", &pass{}) })
+				f.w.locked(f.w.ctx, f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2", &pass{}) })
 				if tc.retire == "fails" {
 					if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{}); err != nil {
 						t.Fatal(err)
@@ -5825,6 +5832,93 @@ func TestRunServiceNoHome(t *testing.T) {
 	logs, _ := os.ReadFile(f.e.Home.WatchLog())
 	if end != Ran || err != nil || !bytes.Contains(logs, []byte("for service munsu.watch.0123456789abcdef")) {
 		t.Fatalf("Run %v, %v; watch.log %q", end, err, logs)
+	}
+}
+
+func TestJobLock(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name                        string
+		held, cancel, must, missing bool
+		calls                       int
+	}{
+		{"free", false, false, false, false, 1},
+		{"released", true, false, false, false, 1},
+		{"cancelled while held", true, true, false, false, 0},
+		{"cancelled before entry", false, true, false, false, 0},
+		{"consumed request", true, true, true, false, 1},
+		{"missing task", false, false, false, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tk := f.start("t1", "")
+			lk := &store.Lock{}
+			if tc.held {
+				var err error
+				lk, err = store.LockTasks(f.e.Home, []string{"t1"})
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			defer lk.Unlock()
+			if tc.missing {
+				f.stopped("t1")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.w.ctx = ctx
+			if tc.cancel && !tc.held {
+				cancel()
+			}
+			entered, done := make(chan struct{}), make(chan struct{})
+			calls := 0
+			job := func() {
+				close(entered)
+				wait := ctx
+				if tc.must {
+					wait = context.WithoutCancel(ctx)
+				}
+				f.w.locked(wait, tk, func(*task.Task) { calls++ })
+			}
+			f.w.mu.Lock()
+			if tc.must {
+				f.w.must("lock", job)
+			} else {
+				f.w.job("lock", key{}, job)
+			}
+			f.w.mu.Unlock()
+			go func() { f.w.jobs.Wait(); close(done) }()
+			if tc.held {
+				<-entered
+				f.w.mu.Lock()
+				if tc.cancel {
+					cancel()
+				}
+				f.w.mu.Unlock()
+				if !tc.cancel {
+					lk.Unlock()
+				}
+				if tc.must {
+					select {
+					case <-done:
+						t.Fatal("consumed request abandoned its flock")
+					case <-time.After(30 * time.Millisecond):
+					}
+					lk.Unlock()
+				}
+			}
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				lk.Unlock()
+				<-done
+				t.Fatal("job did not finish")
+			}
+			if calls != tc.calls {
+				t.Fatalf("locked action ran %d times, want %d", calls, tc.calls)
+			}
+		})
 	}
 }
 
