@@ -1294,6 +1294,9 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 // closed, and were stopped but for those unended, whose groups were not ended; the next one's
 // stop failed before its close. A seat retired before this stop is never named as not stopped.
 func (t *Task) unkilled(o StopOpts, ss map[string]*taskdir.Seat, closed int, unended []string, err error) error {
+	if closed > 0 {
+		err = errors.Join(err, t.markStop(o))
+	}
 	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
 	if o.Seat != "" {
 		tree = "its tree"
@@ -1331,7 +1334,7 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 	if err == nil {
 		return nil
 	}
-	t.markStop(o)
+	err = errors.Join(err, t.markStop(o))
 	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
 	if o.Seat != "" {
 		tree = "its tree"
@@ -1373,8 +1376,11 @@ func (t *Task) after(o StopOpts, ss map[string]*taskdir.Seat, released int, fail
 
 // markStop leaves o for the Human to run again, which ls, doctor and the watcher's notices name
 // in place of a restart for a seat the stop already killed: after any failure or refusal past the kills.
-func (t *Task) markStop(o StopOpts) {
-	t.dir.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat})
+func (t *Task) markStop(o StopOpts) error {
+	if err := t.dir.WriteYAML(t.dir.StopPending(), pendingStop{Cmd: o.Typed(t.ID), Seat: o.Seat}); err != nil {
+		return fmt.Errorf("record pending stop for %s: %w", o.Typed(t.ID), err)
+	}
+	return nil
 }
 
 // pendingStop is the stop that failed or refused once its seats were killed: Cmd runs it again, for Seat, or for
