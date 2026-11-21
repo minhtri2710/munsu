@@ -828,7 +828,6 @@ func (a *app) attachCmd() *cobra.Command {
 				if at = t.Lead; at.IsZero() {
 					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
 				}
-				tag = at.String()
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}

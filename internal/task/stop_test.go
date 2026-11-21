@@ -1,7 +1,6 @@
 package task
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -389,6 +388,26 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"a reader's kill fails after another reader's", onReaders | onLate, func(f *fixture, w *taskdir.Seat) StopOpts { reviewed(f, w); return StopOpts{} },
 			"t1/reviewer-1.r1 is stopped, the stop of t1/reviewer-2.r1 failed, t1/soldier-1 is not stopped and every tree is kept: close failed"},
+		{"a partial kill whose pending stop cannot be written", onReaders | onLate, func(f *fixture, w *taskdir.Seat) StopOpts {
+			reviewed(f, w)
+			tk, _ := Load(f.e, "t1")
+			if err := os.Mkdir(tk.dir.StopPending(), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{}
+		}, "close failed…record pending stop…stop-pending"},
+		{"the first kill fails, then the stop run again", onReaders, func(f *fixture, w *taskdir.Seat) StopOpts {
+			reviewed(f, w)
+			f.host.killAt = "t1/reviewer-1.r1"
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
+			want(f.t, err, "close failed")
+			tk, _ := Load(f.e, "t1")
+			if len(f.host.killed) != 0 || tk.StopAgain("reviewer-1.r1") != "" {
+				f.t.Fatalf("first kill changed state: killed %v, stop %q", f.host.killed, tk.StopAgain("reviewer-1.r1"))
+			}
+			f.host.killErr = nil
+			return StopOpts{}
+		}, ""},
 		{"a reader's kill failed after another reader's, then the stop run again", onReaders, func(f *fixture, w *taskdir.Seat) StopOpts {
 			reviewed(f, w)
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
@@ -559,6 +578,14 @@ func TestStopRefusals(t *testing.T) {
 		}, ""},
 		{"uncommitted changes made after the plan", onLate, func(f *fixture, w *taskdir.Seat) StopOpts { f.lateEdit(w.Tree.Path); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard"},
+		{"a late refusal whose pending stop cannot be written", onLate, func(f *fixture, w *taskdir.Seat) StopOpts {
+			f.lateEdit(w.Tree.Path)
+			tk, _ := Load(f.e, "t1")
+			if err := os.Mkdir(tk.dir.StopPending(), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{}
+		}, "uncommitted changes…record pending stop…stop-pending"},
 		{"uncommitted changes made after the plan, committed, then the stop run again", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.lateStop(w, false)
 			f.commit(w.Tree.Path, "late.txt")
@@ -949,10 +976,9 @@ func TestStopRefusals(t *testing.T) {
 			// The cwd check and the second dirty check follow the kills, which a dry run never
 			// reaches.
 			late := tc.on&onLate != 0
-			// A refusal once every kill is done leaves its stop as the seat's step, never a restart.
-			killedAll := err != nil && (strings.HasPrefix(err.Error(), "the seats of t1 are stopped") || strings.HasPrefix(err.Error(), "seat t1/"+o.Seat+" is stopped"))
-			if tk, lerr := Load(f.e, "t1"); killedAll && lerr == nil {
-				if step, revives := f.e.DeadStep(tk, cmp.Or(o.Seat, "soldier-1")); revives || !strings.Contains(step, o.Typed("t1")) {
+			if tk, lerr := Load(f.e, "t1"); err != nil && len(f.host.killed) > killed && !strings.Contains(err.Error(), "record pending stop") && lerr == nil {
+				seat := strings.TrimPrefix(f.host.killed[killed], "t1/")
+				if step, revives := f.e.DeadStep(tk, seat); revives || !strings.Contains(step, o.Typed("t1")) {
 					t.Fatalf("after %v: dead step %q revives %v", err, step, revives)
 				}
 			}
