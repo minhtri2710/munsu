@@ -518,7 +518,7 @@ func waitDirs(e Env, id, uuid string, say bool) ([]inboxDir, error) {
 	}
 	if err == nil && uuid != "" && id != "" && e.Seat == "" && boxes[0].uuid != uuid {
 		err = store.Missing(id)
-		if r, _ := stoppedAs(e, id, uuid); r != nil {
+		if r, _ := StoppedAs(e, id, uuid); r != nil {
 			err = fmt.Errorf("%w; a later task %s, uuid %s, now holds the id: read its lead mail with munsu inbox %[2]s", r.mailNotice(), id, boxes[0].uuid)
 		}
 	}

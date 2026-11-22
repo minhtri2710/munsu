@@ -285,6 +285,8 @@ func TestCheck(t *testing.T) {
 		report string
 	}{
 		{"empty home", nil, 0, `"errors": [],`},
+		{"valid formula", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, brief: work}]\n"}, 0, `"errors": [],`},
+		{"cyclic formula", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, needs: [a], brief: work}]\n"}, 1, "dependency cycle"},
 		{"invalid schedule", map[string]string{"schedules/daily.yaml": "name: daily\ncron: wrong\nproject: app\nbrief: review\n"}, 1, "cron"},
 		{"valid schedule", map[string]string{"schedules/daily.yaml": "name: daily\ncron: '@daily'\nproject: app\nbrief: review\n", "config.yaml": "projects: {app: {path: /src/app}}\n"}, 0, `"errors": [],`},
 		{"schedule project missing", map[string]string{"schedules/daily.yaml": "name: daily\ncron: '@daily'\nproject: missing\nbrief: review\n", "config.yaml": "projects: {app: {path: /src/app}}\n"}, 1, "missing"},
