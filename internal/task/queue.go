@@ -381,7 +381,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 			return slices.Delete(q, i, i+1), nil
 		}
 		q[i].Starting = false
-		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && ctx.Err() == nil {
+		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && !errors.Is(launchErr, errHostBusy) && ctx.Err() == nil {
 			q[i].Failure = strings.TrimSpace(launchErr.Error())
 		}
 		return q, nil

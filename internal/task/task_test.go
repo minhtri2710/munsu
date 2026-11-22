@@ -2279,6 +2279,35 @@ func TestQueueDispatchReplay(t *testing.T) {
 			}
 		})
 	}
+	t.Run("load rises after dispatch claims the entry", func(t *testing.T) {
+		f := newFixture(t)
+		ctx := context.Background()
+		f.mustStart("t1")
+		k, err := Start(ctx, f.e, StartOpts{ID: "next", Project: "p", Brief: "x", After: []string{"t1"}})
+		if err != nil || k.Queued == nil {
+			t.Fatalf("start did not queue: %v, %v", k, err)
+		}
+		if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		f.e.Config.MaxLoad = 1
+		probes := 0
+		f.e.Sys.loadAvg = func() (float64, error) {
+			probes++
+			if probes == 2 {
+				return 2 * float64(runtime.NumCPU()), nil
+			}
+			return 0, nil
+		}
+		want(t, DispatchQueue(ctx, f.e), "host_busy")
+		if q, err := Queue(f.e); err != nil || len(q) != 1 || q[0].State != "ready" {
+			t.Fatalf("dispatch did not leave the task retryable: %v, %v", q, err)
+		}
+		want(t, DispatchQueue(ctx, f.e), "")
+		if _, err := LoadAs(f.e, k.ID, k.UUID); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // TestStartDirRace: a task dir that appears while start runs its checks is refused as an
