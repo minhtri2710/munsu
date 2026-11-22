@@ -1,0 +1,84 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/schedule"
+)
+
+func TestSchedule(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	brief := r.h.Tmp("schedule-brief.md")
+	write(t, brief, []byte("review"))
+	calls := 0
+	r.a.startSchedule = func(_ context.Context, s schedule.Spec, id string) error {
+		calls++
+		if s.Brief != "review" || !strings.HasPrefix(id, "daily.") {
+			t.Fatalf("start %v %s", s, id)
+		}
+		return nil
+	}
+	for _, tt := range []struct {
+		args  []string
+		code  int
+		token string
+	}{
+		{[]string{"ls"}, 0, "[]"},
+		{[]string{"add", strings.Repeat("a", 27), "--cron", "@daily", "--project", "app", "-m", "review"}, 1, "26"},
+		{[]string{"add", strings.Repeat("a", 26), "--cron", "@daily", "--project", "app", "-m", "review"}, 0, "name"},
+		{[]string{"rm", strings.Repeat("a", 26)}, 0, "rm"},
+		{[]string{"add", "daily.state", "--cron", "@daily", "--project", "app", "-m", "review"}, 1, ".state"},
+		{[]string{"add", "daily.stat", "--cron", "@daily", "--project", "app", "--brief", brief}, 0, "name"},
+		{[]string{"rm", "daily.stat"}, 0, "rm"},
+		{[]string{"add", "../bad", "--cron", "@daily", "--project", "app", "-m", "review"}, 1, "task id"},
+		{[]string{"add", "daily", "--cron", "bad", "--project", "app", "-m", "review"}, 1, "cron"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "missing", "-m", "review"}, 1, "missing"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app"}, 1, "exactly one"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review", "--brief", brief}, 1, "exactly one"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", ""}, 1, "brief"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app", "--brief", "/nonexistent/brief"}, 1, "no such file"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review", "--paused"}, 0, "daily"},
+		{[]string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review"}, 1, "exist"},
+		{[]string{"ls"}, 0, `"paused": true`},
+		{[]string{"resume", "daily"}, 0, "resume"},
+		{[]string{"ls"}, 0, `"paused": false`},
+		{[]string{"pause", "daily"}, 0, "pause"},
+		{[]string{"run", "daily"}, 0, "daily."},
+		{[]string{"ls"}, 0, "daily."},
+		{[]string{"rm", "daily"}, 0, "rm"},
+		{[]string{"ls"}, 0, "[]"},
+		{[]string{"run", "daily"}, 1, "no such file"},
+		{[]string{"pause", "daily"}, 1, "no such file"},
+		{[]string{"resume", "daily"}, 1, "no such file"},
+		{[]string{"rm", "daily"}, 1, "no such file"},
+	} {
+		code := r.run(append([]string{"schedule"}, tt.args...)...)
+		out := r.out.String() + r.err.String()
+		if code != tt.code || !strings.Contains(out, tt.token) {
+			t.Fatalf("%v: exit=%d want=%d output=%s want=%s", tt.args, code, tt.code, out, tt.token)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("start calls=%d", calls)
+	}
+	if code := r.run("schedule", "add", "retry", "--cron", "@daily", "--project", "app", "-m", "review"); code != 0 {
+		t.Fatal(r.err.String())
+	}
+	r.a.startSchedule = func(context.Context, schedule.Spec, string) error { return errors.New("starter failed") }
+	if code := r.run("schedule", "run", "retry"); code != 1 || !strings.Contains(r.err.String(), "starter failed") {
+		t.Fatalf("exit=%d %s", code, r.err.String())
+	}
+	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "starter failed") {
+		t.Fatalf("exit=%d %s", code, r.out.String())
+	}
+	if code := r.run("schedule", "pause", "retry"); code != 0 {
+		t.Fatal(r.err.String())
+	}
+	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "starter failed") {
+		t.Fatalf("state lost after edit: exit=%d %s", code, r.out.String())
+	}
+}

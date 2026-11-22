@@ -6,6 +6,44 @@ The main file is `~/.munsu/config.yaml`. A project records a Git checkout and ca
 
 For layout selection at start, `--layout` wins over the project's layout, which wins over the home default. The task saves its resolved layout, so editing a definition does not change a running task's saved copy. See [`config.Config`](../internal/config/config.go) and [`StartOpts.newLayout`](../internal/task/start.go).
 
+## Schedules
+
+Schedules live in `~/.munsu/schedules/<name>.yaml`:
+
+```yaml
+name: daily-review
+cron: '0 9 * * mon-fri'
+project: app
+layout: solo
+harness: claude
+brief: Review recent changes and report findings.
+paused: false
+```
+
+`layout` and `harness` are optional overrides, resolved as for `munsu start`.
+Names use 1–26 lowercase letters, digits, dots, or hyphens, start with a letter
+or digit, and have no doubled or trailing separators, `.lock`, or `.state` suffix.
+The length leaves room for the generated task id `<name>.<YYYYMMDD-HHMM>`.
+
+The five cron fields are minute, hour, day of month, month, and day of week.
+Use `*`, comma-separated lists, inclusive ranges, `*/n`, or `a-b/n` steps.
+Month/day names are `jan`–`dec` and `sun`–`sat` (case insensitive); both 0 and 7
+mean Sunday. When day of month and day of week are both restricted, either
+matches (Vixie semantics). `@hourly`, `@daily`, `@weekly`, `@monthly`, and
+`@yearly` are supported. Times use the watcher's local timezone; nonexistent
+daylight-saving minutes are skipped, and repeated minutes can run twice.
+An expression with no matching calendar date has no next fire.
+
+The watcher checks schedules on its pane-poll cadence. New schedules start at
+creation by `schedule add`, or at first observation for files created manually.
+After an attempt (including errors or a live-task skip), last fire advances to
+now: downtime does not create a catch-up storm. A task remains live until stopped
+and removed from the active tasks directory. Paused schedules retain their state;
+resuming can fire one overdue interval. `schedule run` ignores pause and due time,
+but not the live-task check. Run state is separate in `<name>.state.yaml` and
+survives spec edits. `schedule rm` removes both files, not any tasks already started.
+`munsu check` validates schedule specs and project references offline.
+
 ## Harness adapters
 
 | Location | Source |

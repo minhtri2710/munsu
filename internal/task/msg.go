@@ -784,7 +784,7 @@ func ResolveSend(e Env, addr string) (id, seat string, err error) {
 
 func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string, err error) {
 	if id, seat, ok := strings.Cut(addr, "/"); ok {
-		return id, seat, checkID(id)
+		return id, seat, ValidateID(id)
 	}
 	if e.Seat != "" {
 		return e.Task, addr, nil
