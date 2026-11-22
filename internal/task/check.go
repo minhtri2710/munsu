@@ -298,13 +298,11 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 // DanglingLayoutStep ends check's error for a layout key that names no layout.
 const DanglingLayoutStep = "pick one from munsu layout list and set it with " + EditConfig
 
-// LayoutKey is the config key of project's layout, defaults.layout when project is "".
-func LayoutKey(project string) string {
-	if project == "" {
-		return "defaults.layout"
-	}
-	return "projects." + project + ".layout"
-}
+// DefaultLayoutKey is the config key of the default layout.
+const DefaultLayoutKey = "defaults.layout"
+
+// LayoutKey is the config key of project's layout.
+func LayoutKey(project string) string { return "projects." + project + ".layout" }
 
 // DanglingLayout is a layout key of a config that start would refuse: Value names no layout in
 // names, or, with Refused, one that does not load or fails validation.
@@ -331,7 +329,7 @@ func JoinDangling(ds []DanglingLayout) string {
 
 // DanglingLayouts are the layout keys of c that start would refuse, sorted by key.
 func DanglingLayouts(c *config.Config, names []string, refused func(name string) bool) []DanglingLayout {
-	keys := map[string]string{LayoutKey(""): c.Defaults.Layout}
+	keys := map[string]string{DefaultLayoutKey: c.Defaults.Layout}
 	for p, pc := range c.Projects {
 		keys[LayoutKey(p)] = pc.Layout
 	}

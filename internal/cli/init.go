@@ -170,7 +170,7 @@ munsu init --plugin notify`,
 					c.Projects[name] = pc
 				}
 				// A key init was told to set is always checked; any other only for a new error.
-				target := task.LayoutKey("")
+				target := task.DefaultLayoutKey
 				if project != "" {
 					target = task.LayoutKey(name)
 				}
@@ -211,7 +211,7 @@ munsu init --plugin notify`,
 				}
 			}
 			// The layout printed below is the one key whose refusal init leaves in place.
-			lkey := task.LayoutKey("")
+			lkey := task.DefaultLayoutKey
 			if pc.Layout != "" {
 				lkey = task.LayoutKey(name)
 			}
