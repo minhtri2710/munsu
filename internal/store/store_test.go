@@ -172,14 +172,26 @@ func TestReadNoFollow(t *testing.T) {
 		{"at cap read", file, 4, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var data []byte
-			var err error
+			var data, prefix []byte
+			var err, prefixErr error
+			var opened bool
 			read := make(chan struct{})
-			go func() { data, err = ReadNoFollow(tc.path, tc.max); close(read) }()
+			go func() {
+				data, err = ReadNoFollow(tc.path, tc.max)
+				prefix, opened, prefixErr = ReadPrefixNoFollow(tc.path, tc.max)
+				close(read)
+			}()
 			select {
 			case <-read:
 			case <-time.After(2 * time.Second):
 				t.Fatal("ReadNoFollow blocked")
+			}
+			if tc.path == link || tc.path == fifo {
+				if opened || prefix != nil || !errors.Is(prefixErr, ErrNotRegular) {
+					t.Errorf("prefix got %q, opened %t, err %v", prefix, opened, prefixErr)
+				}
+			} else if !opened || prefixErr != nil || string(prefix) != "PASS"[:min(tc.max, 4)] {
+				t.Errorf("prefix got %q, opened %t, err %v", prefix, opened, prefixErr)
 			}
 			if tc.refuse == "" {
 				if err != nil || string(data) != "PASS" {
@@ -195,6 +207,14 @@ func TestReadNoFollow(t *testing.T) {
 			}
 		})
 	}
+}
+
+func heldDir(t *testing.T, h Home, id string) bool {
+	held, err := Held(h.Tasks(id), syscall.O_DIRECTORY)
+	if err != nil {
+		t.Error(err)
+	}
+	return held
 }
 
 func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
@@ -217,7 +237,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	}()
 
 	deadline := time.Now().Add(5 * time.Second)
-	for !Held(h.Tasks("root"), syscall.O_DIRECTORY) {
+	for !heldDir(t, h, "root") {
 		if time.Now().After(deadline) {
 			t.Fatal("root never locked while leaf was held")
 		}
@@ -250,7 +270,7 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	l.Unlock()
 	(<-second).Unlock()
 	for _, id := range []string{"root", "leaf"} {
-		if Held(h.Tasks(id), syscall.O_DIRECTORY) {
+		if heldDir(t, h, id) {
 			t.Fatalf("%s still locked after Unlock", id)
 		}
 	}
@@ -288,8 +308,11 @@ func TestLockTasksRefusesNonDirectory(t *testing.T) {
 			if !slices.ContainsFunc(tc.refuse, func(e error) bool { return errors.Is(err, e) }) {
 				t.Fatalf("err %v, want one of %v", err, tc.refuse)
 			}
-			if Held(h.Tasks("root"), syscall.O_DIRECTORY) {
+			if heldDir(t, h, "root") {
 				t.Fatal("root still locked after refusal")
+			}
+			if held, err := Held(h.Tasks(tc.id), syscall.O_DIRECTORY); held || (err == nil) != (tc.refuse == nil) {
+				t.Fatalf("Held(%s) = %v, %v", tc.id, held, err)
 			}
 		})
 	}

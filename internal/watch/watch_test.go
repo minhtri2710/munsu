@@ -362,8 +362,9 @@ func TestMain(m *testing.M) {
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.MkdirAll(repoTemplate, 0o700)
 	os.WriteFile(filepath.Join(repoTemplate, "a.txt"), []byte("a\n"), 0o644)
+	// Don't let background maintenance modify the template while tests copy it.
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "a.txt"}, {"commit", "-q", "-m", "init"}} {
-		cmd := exec.Command("git", args...)
+		cmd := exec.Command("git", append([]string{"-c", "maintenance.auto=false"}, args...)...)
 		cmd.Dir = repoTemplate
 		if out, err := cmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "git %v: %v: %s", args, err, out)
@@ -2374,16 +2375,20 @@ func TestRequestInterrupted(t *testing.T) {
 				os.WriteFile(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), []byte("result: managed\n"), 0o600)); err != nil {
 				t.Fatal(err)
 			}
-			for range workers {
-				f.w.jobs.slots <- struct{}{}
-			}
-			f.w.files()
-			if tc.between != nil {
-				tc.between(f)
-			}
-			for range workers {
-				<-f.w.jobs.slots
-			}
+			func() {
+				for range workers {
+					f.w.jobs.slots <- struct{}{}
+				}
+				defer func() {
+					for range workers {
+						<-f.w.jobs.slots
+					}
+				}()
+				f.w.files()
+				if tc.between != nil {
+					tc.between(f)
+				}
+			}()
 			f.w.jobs.Wait()
 			var c, done, in consumed
 			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file)), 1<<20, &c)
@@ -4263,17 +4268,19 @@ func TestRetiredQueue(t *testing.T) {
 				retire()
 			case "during", "fails":
 				// Holding mu keeps the queued action from running until the retire is done.
-				f.w.mu.Lock()
-				f.w.locked(f.w.ctx, f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2", &pass{}) })
-				if tc.retire == "fails" {
-					if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{}); err != nil {
-						t.Fatal(err)
+				killed, spawned := func() (int, int) {
+					f.w.mu.Lock()
+					defer f.w.mu.Unlock()
+					f.w.locked(f.w.ctx, f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2", &pass{}) })
+					if tc.retire == "fails" {
+						if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{}); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						retire()
 					}
-				} else {
-					retire()
-				}
-				killed, spawned := len(f.host.killed), len(f.host.spawned)
-				f.w.mu.Unlock()
+					return len(f.host.killed), len(f.host.spawned)
+				}()
 				f.w.jobs.Wait()
 				if tc.retire == "during" && (len(f.host.killed) != killed || len(f.host.spawned) != spawned) {
 					t.Fatalf("the action ran after the retire: killed %v spawned %v", f.host.killed[killed:], f.host.spawned[spawned:])
@@ -4946,8 +4953,9 @@ func TestPanes(t *testing.T) {
 				os.Chtimes(f.dir("t1").Round(), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
 				if tc.young {
+					tk := f.load("t1")
 					f.w.mu.Lock()
-					f.w.poll(f.load("t1"), "reviewer-1.r1", false)
+					f.w.poll(tk, "reviewer-1.r1", false)
 					f.w.mu.Unlock()
 				} else {
 					f.panes()
@@ -5014,8 +5022,9 @@ func TestPanes(t *testing.T) {
 			}
 			f.clock = f.clock.Add(2 * time.Hour)
 			// The other readers stay alive and would stall the round, so only this seat is polled.
+			tk := f.load("t1")
 			f.w.mu.Lock()
-			f.w.poll(f.load("t1"), tc.seat, true)
+			f.w.poll(tk, tc.seat, true)
 			f.w.mu.Unlock()
 			if v, r := f.read(f.sd("t1", tc.seat).Verdict()), f.read(f.dir("t1").Round()); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
 				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
@@ -7057,6 +7066,10 @@ func TestRunBadConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false, "not a regular file"},
+		{"a file over config.MaxSize", func(t *testing.T, path string, good []byte) {
+			os.WriteFile(path, padded(good, config.MaxSize+1), 0o600)
+		}, false, "over 1048576 bytes"},
+		{"a file of config.MaxSize", func(t *testing.T, path string, good []byte) { os.WriteFile(path, padded(good, config.MaxSize), 0o600) }, true, ""},
 		{"a link to a regular file", func(t *testing.T, path string, good []byte) {
 			real := path + ".real"
 			if err := errors.Join(os.Remove(path), os.WriteFile(real, good, 0o600), os.Symlink(real, path)); err != nil {
@@ -7094,6 +7107,11 @@ func TestRunBadConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// padded is good with a trailing comment that makes it n bytes.
+func padded(good []byte, n int) []byte {
+	return append(append(append(slices.Clip(good), '#'), bytes.Repeat([]byte("x"), n-len(good)-2)...), '\n')
 }
 
 func TestRunRecoversFirst(t *testing.T) {

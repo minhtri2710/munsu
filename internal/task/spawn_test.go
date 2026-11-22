@@ -157,7 +157,7 @@ func TestSpawnedSeat(t *testing.T) {
 		}
 		fifo, _ = os.OpenFile(tk.dir.Brief(), os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	}
-	held := Claimed(f.e.Home, "t1", "worker-2")
+	held := isClaimed(t, f.e.Home, "t1", "worker-2")
 	fifo.Write(shared)
 	fifo.Close()
 	if err := <-spawned; err != nil {

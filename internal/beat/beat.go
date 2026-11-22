@@ -85,8 +85,15 @@ func Readiness(h store.Home, probe func(pid int) (proc.Ident, error), now time.T
 		return WatcherStopped, b
 	case err != nil:
 		return WatcherUnknown, b
-	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program || !store.Held(h.WatchLock(), 0):
+	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program:
 		return WatcherStopped, b
+	}
+	if held, err := store.Held(h.WatchLock(), 0); err != nil {
+		return WatcherUnknown, b
+	} else if !held {
+		return WatcherStopped, b
+	}
+	switch {
 	case b.Ready.IsZero():
 		return WatcherStarting, b
 	case now.Sub(b.Time) > StaleAfter:

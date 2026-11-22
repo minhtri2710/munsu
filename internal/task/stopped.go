@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -53,12 +52,7 @@ func (r StopReason) write(dir taskdir.Dir) error {
 }
 
 func readReason(dir taskdir.Dir) StopReason {
-	f, err := store.OpenNoFollow(dir.StopReason())
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	why, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+	why, _, _ := store.ReadPrefixNoFollow(dir.StopReason(), 4<<10)
 	return StopReason(strings.TrimSpace(string(why)))
 }
 

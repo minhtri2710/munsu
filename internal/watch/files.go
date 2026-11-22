@@ -297,7 +297,11 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		refuse("not a regular file")
 		return
 	}
-	h, whole := taskdir.HeadOf(f)
+	h, whole, err := taskdir.HeadOf(f)
+	if err != nil {
+		w.once(t.ID, key{"deliver", p}, err.Error())
+		return
+	}
 	to = h.To()
 	b, why := w.check(t, o.From, to)
 	if why != "" {
