@@ -209,6 +209,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		Project string `json:"project"`
 		Brief   string `json:"brief"`
 		Layout  string `json:"layout"`
+		Harness string `json:"harness"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -229,7 +230,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "watcher is "+state+"; run munsu watch or install the watcher service", nil)
 		return
 	}
-	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, Project: in.Project, Brief: in.Brief, Layout: in.Layout, BriefGiven: true})
+	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, Project: in.Project, Brief: in.Brief, Layout: in.Layout, Harness: in.Harness, BriefGiven: true})
 	switch {
 	case err == nil:
 		w.Header().Set("Location", "/v1/tasks/"+t.ID)

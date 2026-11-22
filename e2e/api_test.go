@@ -25,6 +25,9 @@ func TestHTTPAPI(t *testing.T) {
 	const token = "test-api-token-00000000000000000000"
 	const secret = "test-webhook-secret-0000000000000000"
 	h := munsuOf(r.home)
+	if err := os.Remove(h.Layouts("solo.yaml")); err != nil {
+		t.Fatal(err)
+	}
 	r.write(h.Secrets("api-token"), token+"\n")
 	r.write(h.Secrets("webhook-secret"), secret+"\n")
 	type delivery struct {
@@ -143,7 +146,8 @@ func TestHTTPAPI(t *testing.T) {
 	}
 
 	call("GET", "/v1/health", "", 200, `"watcher":"ready"`)
-	call("POST", "/v1/tasks", `{"id":"from-api","project":"app","brief":"private brief"}`, 201, `"state":"live"`)
+	call("POST", "/v1/tasks", `{"id":"from-api","project":"app","brief":"private brief"}`, 409, "--harness")
+	call("POST", "/v1/tasks", `{"id":"from-api","project":"app","brief":"private brief","harness":"fake"}`, 201, `"state":"live"`)
 	uuid := r.uuid("from-api")
 	call("GET", "/v1/tasks", "", 200, uuid)
 	call("GET", "/v1/tasks/from-api", "", 200, uuid)
@@ -156,7 +160,7 @@ func TestHTTPAPI(t *testing.T) {
 	call("GET", "/v1/tasks/from-api", "", 200, `"state":"stopped"`, uuid)
 	receive(uuid, "task.stopped", "stopped")
 
-	r.must("start", "from-cli", "-m", "no steps")
+	r.must("start", "from-cli", "--harness", "fake", "-m", "no steps")
 	uuid = r.uuid("from-cli")
 	r.must("stop", "from-cli")
 	receive(uuid, "task.started", "live")

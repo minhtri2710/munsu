@@ -25,13 +25,14 @@ characters (a trailing newline is fine).
 | `GET /v1/health` | `200` with `status: "ok"` and the current `watcher` state. |
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
-| `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout`); `201` with the task and its `Location`. |
+| `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the task and its `Location`. |
 | `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
 
 A task has `id`, `uuid`, `project`, `layout`, `host`, optional `parent`, and `state` (`live` or
 `stopped`). Use the UUID to distinguish different runs that reuse the same human-readable ID.
-Starts use normal project, layout, and harness checks and do not wait for an agent result. Stops
-use the CLI's safeguards for worktrees, unmerged work, and children.
+Starts use normal project, layout, and harness checks and do not wait for an agent result.
+Supply `harness` (for example, `"harness":"pi"`) if the layout or config leaves roles without a
+harness and serve runs outside an agent. Stops preserve the CLI's worktree and child safeguards.
 
 Requests with bodies use `Content-Type: application/json` and are limited to 64 KiB. Error
 responses contain `error`: `400` for an invalid body or missing input, `401` for authentication,
