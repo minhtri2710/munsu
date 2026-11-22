@@ -353,7 +353,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: hook.Start, Event: hook.Start.Event(t.UUID, "create"), Project: t.Project,
-		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
+		Context: t.startContext(proj.Path)}) {
 		ns = append(ns, r.Notices...)
 		switch {
 		case r.OK || refused != nil:

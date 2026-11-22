@@ -196,7 +196,7 @@ func TestPluginCommandCall(t *testing.T) {
 		V       int
 		Command string
 		Event   string
-		Context map[string]any
+		Context json.RawMessage
 	}
 	data, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
 	if err := json.Unmarshal(data, &in); err != nil {
@@ -205,7 +205,7 @@ func TestPluginCommandCall(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	want := map[string]any{"task": "fix.login", "project": "app", "primary": r.home, "base_branch": "main", "branch": "munsu/fix.login-soldier-1",
 		"rounds": []any{map[string]any{"n": 1.0, "sha": sha, "outcome": "PASS"}}}
-	if b, w := mustJSON(t, in.Context), mustJSON(t, want); in.V != 1 || in.Command != "land" || b != w {
+	if b, w := string(in.Context), mustJSON(t, want); in.V != 1 || in.Command != "land" || b != w {
 		t.Errorf("stdin v %d command %q context %s, want %s", in.V, in.Command, b, w)
 	}
 	ev, ok := strings.CutPrefix(in.Event, "u1/land/")
@@ -222,6 +222,16 @@ func TestPluginCommandCall(t *testing.T) {
 	}
 	if ents, _ := os.ReadDir(taskdir.Dir(r.h.Tasks("fix.login")).Seat("lead").Inbox()); len(ents) != 1 {
 		t.Errorf("a notice reached the lead's inbox: %d messages", len(ents))
+	}
+	writeRounds(t, r.h.Tasks("fix.login"), nil)
+	if code := r.run("land", "fix.login", "--json"); code != 0 {
+		t.Fatalf("without rounds: exit %d: %s", code, r.err.String())
+	}
+	data, _ = os.ReadFile(filepath.Join(r.home, "stdin.json"))
+	want["rounds"] = []any{}
+	in.Context = nil
+	if err := json.Unmarshal(data, &in); err != nil || string(in.Context) != mustJSON(t, want) {
+		t.Errorf("without rounds: context %s, want %s: %v", in.Context, mustJSON(t, want), err)
 	}
 }
 
