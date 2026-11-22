@@ -5,17 +5,11 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 
 # Leading munsu tasks
 
-munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane.
-Writers change the code and hand in; readers review the hand-in and vote. You are the lead:
-the agent in the pane that ran `munsu start`. You start the task, answer the seats, and
-integrate the work that passed review. munsu never pushes, so nothing reaches the remote unless you act.
+munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. munsu never pushes, so nothing reaches the remote unless you act.
 
 ## Workflow
 
-1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
-   Then `munsu service install` registers the home's watcher with the real user's launchd or
-   systemd `--user`, whatever `HOME` is, and waits until it is ready; no other command starts a
-   watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
+1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project. Then `munsu service install` registers the home's watcher with the real user's launchd or systemd `--user`, whatever `HOME` is, and waits until it is ready; no other command starts a watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
    manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
    foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
    under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
@@ -422,8 +416,8 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 
 ## Commands
 
-Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report
-state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
+Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
+Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `munsu schedule run` fires now, even when paused, with the same overlap check.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 
 {{commands}}

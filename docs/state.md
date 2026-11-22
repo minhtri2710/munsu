@@ -11,6 +11,8 @@ Representative paths are shown below; not every host, seat or task creates every
   config.yaml
   harnesses/<name>.yaml
   layouts/<name>.yaml
+  schedules/<name>.yaml          # editable cron specification
+  schedules/<name>.state.yaml    # first seen, last fire/task/error, skipped
   prompts/
   plugins/<name>/plugin.yaml
   watch.lock

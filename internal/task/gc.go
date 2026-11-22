@@ -16,7 +16,7 @@ import (
 
 func doneName(name string) (id string, sec int64, ok bool) {
 	id, sec, ok = taskdir.ParseRecord(name)
-	return id, sec, ok && checkID(id) == nil
+	return id, sec, ok && ValidateID(id) == nil
 }
 
 // trashSuffix names a record gc moved out of its listing before deleting it; no record name ends

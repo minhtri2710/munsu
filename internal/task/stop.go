@@ -250,7 +250,7 @@ func (r StopResult) Branches() []string {
 // child is then stopped under its own flock, and its stop apply run, before the parent takes its
 // flock. The cwd refusal follows the kills, per task.
 func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error) {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return StopResult{}, err
 	}
 	if o.Children != "" && o.Children != ChildrenStop && o.Children != ChildrenReparent {
