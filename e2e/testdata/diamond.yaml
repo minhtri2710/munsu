@@ -1,0 +1,9 @@
+name: diamond
+vars:
+  topic: {}
+  layout: {default: solo}
+steps:
+  - {id: prepare, layout: '${layout}', brief: 'soldier: echo prepare ${topic}'}
+  - {id: implement, needs: [prepare], brief: 'soldier: echo implement ${topic}'}
+  - {id: document, needs: [prepare], brief: 'soldier: echo document ${topic}'}
+  - {id: summarize, needs: [implement, document], layout: '${layout}', brief: 'soldier: echo summarize ${topic}'}

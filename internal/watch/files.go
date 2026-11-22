@@ -64,6 +64,7 @@ func (w *watcher) files() {
 	w.leadPanes(ts)
 	w.sidebar(ts, ps)
 	w.memo.prune()
+	w.formulas()
 }
 
 // pass holds what one pass reads of a task or a seat more than once: each task's seat names,
