@@ -156,7 +156,11 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 	if err != nil {
 		return st, err
 	}
-	defer lock.Unlock()
+	defer func() {
+		if lock != nil {
+			lock.Unlock()
+		}
+	}()
 	s, err := Load(e.Home, name)
 	if err != nil {
 		return st, err
@@ -185,12 +189,33 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		if err := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); err != nil {
 			return st, err
 		}
+		lock.Unlock()
+		lock = nil
 		err = e.Start(ctx, s, st.LastTask)
 		if err != nil {
 			st.LastError = err.Error()
 		}
+		if e.Log != nil {
+			e.Log(fmt.Sprintf("schedule %s: task=%s skipped=%t error=%s", name, st.LastTask, st.Skipped, st.LastError))
+		}
+		var lockErr error
+		lock, lockErr = store.LockDir(e.Home.Schedules())
+		if lockErr != nil {
+			return st, lockErr
+		}
+		var current State
+		if readErr := store.ReadYAML(e.Home.Schedules(name+".state.yaml"), 1<<20, &current); readErr != nil {
+			if errors.Is(readErr, fs.ErrNotExist) {
+				return st, err
+			}
+			return st, readErr
+		}
+		// A newer claim or removal wins over this start's late outcome.
+		if !current.FirstSeen.Equal(st.FirstSeen) || !current.LastFire.Equal(st.LastFire) || current.LastTask != st.LastTask || current.Skipped {
+			return st, err
+		}
 	}
-	if e.Log != nil {
+	if st.Skipped && e.Log != nil {
 		e.Log(fmt.Sprintf("schedule %s: task=%s skipped=%t error=%s", name, st.LastTask, st.Skipped, st.LastError))
 	}
 	if writeErr := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); writeErr != nil {
