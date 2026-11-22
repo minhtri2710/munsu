@@ -78,6 +78,44 @@ func TestWatchInSeat(t *testing.T) {
 	}
 }
 
+func TestServeSetup(t *testing.T) {
+	const secret = "test-secret-0000000000000000000000"
+	for _, c := range []struct {
+		name, seat, token, webhookSecret string
+		mode                             os.FileMode
+		args                             []string
+		want                             string
+	}{
+		{"seat", "soldier-1", secret, "", 0o600, nil, "outside a seat"},
+		{"non-loopback", "", secret, "", 0o600, []string{"--listen", "0.0.0.0:7373"}, "literal loopback"},
+		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
+		{"missing token", "", "", "", 0, nil, "api-token"},
+		{"weak token", "", "weak", "", 0o600, nil, "32-128 URL-safe"},
+		{"public token", "", secret, "", 0o644, nil, "chmod 600"},
+		{"missing webhook secret", "", secret, "", 0o600, []string{"--webhook", "https://example.com"}, "webhook-secret"},
+		{"same secret", "", secret, secret, 0o600, []string{"--webhook", "https://example.com"}, "must be different"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			t.Setenv("MUNSU_SEAT", c.seat)
+			if c.token != "" {
+				p := r.h.Secrets("api-token")
+				write(t, p, []byte(c.token+"\n"))
+				if err := os.Chmod(p, c.mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.webhookSecret != "" {
+				write(t, r.h.Secrets("webhook-secret"), []byte(c.webhookSecret))
+			}
+			code := r.run(append([]string{"serve"}, c.args...)...)
+			if code != 1 || !strings.Contains(r.err.String(), c.want) {
+				t.Fatalf("exit %d, want %q in %s", code, c.want, r.err.String())
+			}
+		})
+	}
+}
+
 func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct{ name, pid string }{
 		{"no watch.pid", ""},
