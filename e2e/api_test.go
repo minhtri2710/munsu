@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -70,7 +72,7 @@ func TestHTTPAPI(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
-	t.Cleanup(func() {
+	stop := sync.OnceFunc(func() {
 		_ = cmd.Process.Signal(syscall.SIGTERM)
 		select {
 		case err := <-done:
@@ -83,6 +85,7 @@ func TestHTTPAPI(t *testing.T) {
 			t.Error("serve did not stop after SIGTERM")
 		}
 	})
+	t.Cleanup(stop)
 	var base string
 	r.waitFor("HTTP listener", 5*time.Second, func() bool {
 		_, log, found := strings.Cut(read(logPath), "listening on ")
@@ -93,29 +96,32 @@ func TestHTTPAPI(t *testing.T) {
 	})
 
 	client := &http.Client{Timeout: 20 * time.Second}
-	call := func(method, path, body string, code int, tokens ...string) []byte {
-		t.Helper()
+	request := func(method, path, body string) (int, []byte, error) {
 		req, err := http.NewRequest(method, base+path, strings.NewReader(body))
 		if err != nil {
-			t.Fatal(err)
+			return 0, nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			return 0, nil, err
 		}
 		defer resp.Body.Close()
-		got, err := io.ReadAll(resp.Body)
-		if err != nil || resp.StatusCode != code {
-			t.Fatalf("%s %s: %d: %s: %v", method, path, resp.StatusCode, got, err)
+		data, err := io.ReadAll(resp.Body)
+		return resp.StatusCode, data, err
+	}
+	call := func(method, path, body string, code int, tokens ...string) {
+		t.Helper()
+		status, got, err := request(method, path, body)
+		if err != nil || status != code {
+			t.Fatalf("%s %s: %d: %s: %v", method, path, status, got, err)
 		}
 		for _, tok := range tokens {
 			if !strings.Contains(string(got), tok) {
 				t.Fatalf("%s %s: expected %q in %s", method, path, tok, got)
 			}
 		}
-		return got
 	}
 	receive := func(uuid, kind, state string) string {
 		t.Helper()
@@ -165,4 +171,23 @@ func TestHTTPAPI(t *testing.T) {
 	r.must("stop", "from-cli")
 	receive(uuid, "task.started", "live")
 	receive(uuid, "task.stopped", "stopped")
+
+	r.plugin()
+	r.write(h.Plugins("fake", "hang.start"), "")
+	active := make(chan error, 1)
+	go func() {
+		code, body, err := request("POST", "/v1/tasks", `{"id":"interrupted","project":"app","brief":"no steps","harness":"fake"}`)
+		if err == nil && (code != 409 || !strings.Contains(string(body), "interrupted")) {
+			err = fmt.Errorf("interrupted start: %d %s", code, body)
+		}
+		active <- err
+	}()
+	r.waitFor("start hook running", 5*time.Second, func() bool { return read(h.Plugins("fake", "pid")) != "" })
+	stop()
+	if err := <-active; err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(h.Tasks("interrupted")); !os.IsNotExist(err) {
+		t.Errorf("interrupted start should not leave a task: %v", err)
+	}
 }

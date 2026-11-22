@@ -9,15 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"os/signal"
 	"regexp"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
@@ -65,16 +64,18 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 					return err
 				}
 			}
+			runner := plugin.CallerRunner()
 			handler := api.Handler(h, token, func() (task.Env, error) {
 				cfg, err := config.Load(h)
 				if err != nil {
 					return task.Env{}, err
 				}
 				b := *a
+				b.runner = runner
 				b.env(h, cfg)
 				return b.e, nil
 			}, logger)
-			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+			ctx, stop := signal.NotifyContext(c.Context(), runner.Signals()...)
 			defer stop()
 			return serveHTTP(ctx, addr, handler, hooks, logger)
 		},
@@ -115,8 +116,6 @@ func serveHTTP(ctx context.Context, addr netip.AddrPort, handler http.Handler, h
 	if err != nil {
 		return err
 	}
-	server := &http.Server{Handler: handler, ErrorLog: logger, ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10}
 	if hooks != nil {
 		ctx, cancel := context.WithCancel(ctx)
 		done := make(chan struct{})
@@ -129,6 +128,9 @@ func serveHTTP(ctx context.Context, addr netip.AddrPort, handler http.Handler, h
 			<-done
 		}()
 	}
+	server := &http.Server{Handler: handler, ErrorLog: logger, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
+		BaseContext: func(net.Listener) context.Context { return ctx }}
 	logger.Printf("listening on http://%s", ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
