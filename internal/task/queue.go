@@ -42,6 +42,25 @@ type QueueItem struct {
 	Blocked []string `json:"blocked,omitempty"`
 }
 
+type QueueRecord struct {
+	ID, UUID, Project, Layout, Host string
+	Failed                          bool
+}
+
+func QueueRecords(home store.Home) ([]QueueRecord, error) {
+	q, err := readQueue(home)
+	if err != nil {
+		return nil, err
+	}
+	records := make([]QueueRecord, 0, len(q))
+	for _, k := range q {
+		records = append(records, QueueRecord{
+			ID: k.ID, UUID: k.UUID, Project: k.Project, Layout: k.Layout, Host: k.Host, Failed: k.Failure != "",
+		})
+	}
+	return records, nil
+}
+
 var errQueueCapacity = errors.New("max_tasks is full")
 
 const maxQueueBytes = 32 << 20
