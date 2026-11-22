@@ -7065,6 +7065,10 @@ func TestRunBadConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, false, "not a regular file"},
+		{"a file over config.MaxSize", func(t *testing.T, path string, good []byte) {
+			os.WriteFile(path, padded(good, config.MaxSize+1), 0o600)
+		}, false, "over 1048576 bytes"},
+		{"a file of config.MaxSize", func(t *testing.T, path string, good []byte) { os.WriteFile(path, padded(good, config.MaxSize), 0o600) }, true, ""},
 		{"a link to a regular file", func(t *testing.T, path string, good []byte) {
 			real := path + ".real"
 			if err := errors.Join(os.Remove(path), os.WriteFile(real, good, 0o600), os.Symlink(real, path)); err != nil {
@@ -7102,6 +7106,11 @@ func TestRunBadConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// padded is good with a trailing comment that makes it n bytes.
+func padded(good []byte, n int) []byte {
+	return append(append(append(slices.Clip(good), '#'), bytes.Repeat([]byte("x"), n-len(good)-2)...), '\n')
 }
 
 func TestRunRecoversFirst(t *testing.T) {
