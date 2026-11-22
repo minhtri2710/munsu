@@ -1,0 +1,68 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"os/exec"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/spf13/cobra"
+)
+
+var machineAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+var machineCommands = []string{"start", "ls", "queue", "inbox", "send", "stop"}
+
+type forwardedExit struct{ *exec.ExitError }
+
+func (a *app) machineCmd() *cobra.Command {
+	return &cobra.Command{
+		Use: "machine <name> -- <cmd>", GroupID: "task",
+		Short: "Run a task command on a configured SSH machine",
+		Long:  "Run a task command on a machine named in config.yaml: " + strings.Join(machineCommands, ", ") + ".",
+		Example: `munsu machine builder -- start fix.login --project app -m "fix the login redirect"
+munsu machine builder -- queue
+munsu machine builder -- ls fix.login --json`,
+		Args: func(c *cobra.Command, as []string) error {
+			if len(as) < 2 || c.ArgsLenAtDash() != 1 {
+				return usageError{c}
+			}
+			return nil
+		},
+		RunE: func(c *cobra.Command, as []string) error {
+			if a.caller.seat != "" {
+				return errors.New("only the lead can run commands on another machine")
+			}
+			name, verb := as[0], as[1]
+			host, ok := a.e.Config.Machines[name]
+			if !ok {
+				return fmt.Errorf("no machine %q in config.yaml; list configured machines with munsu config show --yaml", name)
+			}
+			if !machineAlias.MatchString(host) {
+				return fmt.Errorf("machine %q must name an SSH host or alias; put the user and port in ~/.ssh/config", name)
+			}
+			if !slices.Contains(machineCommands, verb) {
+				return fmt.Errorf("machine commands are %s; see munsu machine --help", strings.Join(machineCommands, ", "))
+			}
+			words := []string{"munsu"}
+			for _, arg := range as[1:] {
+				words = append(words, task.ShellArg(arg))
+			}
+			cmd := exec.CommandContext(c.Context(), "ssh", "-nT",
+				"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
+				"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
+				"--", host, strings.Join(words, " "))
+			cmd.Env, cmd.Stdout, cmd.Stderr = a.environ, a.out, a.err
+			var exit *exec.ExitError
+			if err := cmd.Run(); errors.As(err, &exit) && exit.ExitCode() > 0 {
+				return forwardedExit{exit}
+			} else if err != nil {
+				return fmt.Errorf("run SSH for machine %q: %w", name, err)
+			}
+			return nil
+		},
+	}
+}
