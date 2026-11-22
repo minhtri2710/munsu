@@ -2,9 +2,11 @@
 
 ╭─ Defaults ──────────────────────────────────────────────╮ ╭─ Top level ──────────────────────────────────────────────╮
 │ host           tmux                      [set]          │ │ lead label       general          [set]                  │
-│ worktree       direct                    [default]      │ │ max tasks        16 (live tasks)  [default]              │
-│ layout         solo                      [set]          │ │ max load         2 per CPU        [set]                  │
-│ role reviewer  pi, claude · effort high  [set]          │ │ prompt rules.md  soldier          [set]                  │
+│ worktree       direct                    [default]      │ │ machine builder  app-builder      [set]                  │
+│ layout         solo                      [set]          │ │ machine runner   app-runner       [set]                  │
+│ role reviewer  pi, claude · effort high  [set]          │ │ max tasks        16 (live tasks)  [default]              │
+│                                                         │ │ max load         2 per CPU        [set]                  │
+│                                                         │ │ prompt rules.md  soldier          [set]                  │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ project app  ~/src/app ────────────────────────────────╮ ╭─ project scratch  …zw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd ───╮
 │ host      tmux    [default]                             │ │ host          tmux            [default]                  │

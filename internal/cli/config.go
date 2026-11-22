@@ -139,6 +139,7 @@ type configDoc struct {
 	DisabledPlugins setting[[]string]        `json:"disabled_plugins"`
 	Prompts         []configPrompt           `json:"prompts"`
 	Projects        map[string]configProject `json:"projects"`
+	Machines        map[string]string        `json:"machines"`
 }
 
 func names(s []string) []string { return append([]string{}, s...) }
@@ -181,6 +182,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 			Roles:    configRoles(c.Defaults.Roles),
 		},
 		Labels:          copyMap(c.Labels),
+		Machines:        copyMap(c.Machines),
 		MaxTasks:        setting[int]{c.MaxTasks, sourceOf(c.MaxTasks != config.DefaultMaxTasks)},
 		MaxLoad:         setting[float64]{c.MaxLoad, sourceOf(c.MaxLoad != 0)},
 		Plugins:         listSetting(c.Plugins.Enabled),
@@ -238,6 +240,9 @@ func (a *app) configView(d configDoc) string {
 	var top [][3]string
 	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {
 		top = append(top, set(esc.Strip(k)+" label", esc.Strip(d.Labels[k])))
+	}
+	for _, name := range slices.Sorted(maps.Keys(d.Machines)) {
+		top = append(top, set("machine "+esc.Strip(name), esc.Strip(d.Machines[name])))
 	}
 	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (live tasks)", src(d.MaxTasks.Source == sourceSet)})
 	if d.MaxLoad.Value == 0 {
