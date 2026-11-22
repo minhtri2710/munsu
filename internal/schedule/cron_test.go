@@ -6,6 +6,9 @@ import (
 )
 
 func TestCron(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
 	for _, tt := range []struct{ spec, after, want string }{
 		{"* * * * *", "2026-12-31T23:59:30Z", "2027-01-01T00:00:00Z"},
 		{"@hourly", "2026-01-31T23:01:00Z", "2026-02-01T00:00:00Z"},
@@ -38,12 +41,30 @@ func TestCron(t *testing.T) {
 			}
 		})
 	}
-	loc, err := time.LoadLocation("America/New_York")
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, _ := Parse("30 2 * * *")
-	if got := c.Next(time.Date(2026, 3, 8, 1, 59, 0, 0, loc)); got.Day() != 9 || got.Hour() != 2 || got.Location() != loc {
-		t.Fatalf("DST next=%s", got)
+	for _, tt := range []struct{ zone, spec, after, want string }{
+		{"America/New_York", "30 2 * * *", "2026-03-08T01:59:00-05:00", "2026-03-09T02:30:00-04:00"},
+		{"Europe/London", "0 9 * * *", "2026-03-28T09:00:00Z", "2026-03-29T09:00:00+01:00"},
+		{"Europe/London", "0 9 * * *", "2026-10-24T09:00:00+01:00", "2026-10-25T09:00:00Z"},
+	} {
+		t.Run(tt.zone+tt.after, func(t *testing.T) {
+			loc, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := time.Local
+			time.Local = loc
+			t.Cleanup(func() { time.Local = local })
+			c, err := Parse(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := time.Parse(time.RFC3339, tt.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Next(after); got.Format(time.RFC3339) != tt.want || got.Location() != loc {
+				t.Fatalf("DST next=%s want=%s", got, tt.want)
+			}
+		})
 	}
 }

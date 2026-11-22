@@ -96,7 +96,7 @@ func Parse(spec string) (*Cron, error) {
 }
 
 func (c *Cron) Next(after time.Time) time.Time {
-	t := after.Truncate(time.Minute).Add(time.Minute)
+	t := after.In(time.Local).Truncate(time.Minute).Add(time.Minute)
 	limit := t.AddDate(8, 0, 0)
 	for t.Before(limit) {
 		if !c.fields[3][int(t.Month())] {
