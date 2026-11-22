@@ -29,6 +29,7 @@ type State struct {
 	LastTask  string    `yaml:"last_task" json:"last_task"`
 	LastError string    `yaml:"last_error" json:"last_error"`
 	Skipped   bool      `yaml:"skipped" json:"skipped"`
+	Starting  time.Time `yaml:"starting,omitempty" json:"starting,omitempty"`
 }
 
 type Entry struct {
@@ -150,6 +151,8 @@ type Engine struct {
 	Log   func(string)
 }
 
+const startLease = 15 * time.Minute
+
 func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error) {
 	var st State
 	lock, err := store.LockDir(e.Home.Schedules())
@@ -180,18 +183,25 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		return st, store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st)
 	}
 	st.LastFire, st.LastError, st.Skipped = now, "", false
-	if st.LastTask != "" && e.Live(st.LastTask) {
+	starting := !st.Starting.IsZero() && now.Sub(st.Starting) < startLease
+	if !starting {
+		st.Starting = time.Time{}
+	}
+	if starting || st.LastTask != "" && e.Live(st.LastTask) {
 		st.Skipped = true
 		st.LastError = "skipped: previous task is still live"
 	} else {
 		st.LastTask = name + "." + now.Format("20060102-1504")
+		st.Starting = now
 		// Persist the claim before starting: a crash must not replay a due window.
 		if err := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); err != nil {
 			return st, err
 		}
 		lock.Unlock()
 		lock = nil
+		claim := st.Starting
 		err = e.Start(ctx, s, st.LastTask)
+		st.Starting = time.Time{}
 		if err != nil {
 			st.LastError = err.Error()
 		}
@@ -211,8 +221,12 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 			return st, readErr
 		}
 		// A newer claim or removal wins over this start's late outcome.
-		if !current.FirstSeen.Equal(st.FirstSeen) || !current.LastFire.Equal(st.LastFire) || current.LastTask != st.LastTask || current.Skipped {
+		if !current.FirstSeen.Equal(st.FirstSeen) || current.LastTask != st.LastTask || !current.Starting.Equal(claim) {
 			return st, err
+		}
+		if !current.LastFire.Equal(st.LastFire) || current.Skipped {
+			current.Starting = time.Time{}
+			st = current
 		}
 	}
 	if st.Skipped && e.Log != nil {

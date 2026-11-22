@@ -19,12 +19,17 @@ func TestSchedules(t *testing.T) {
 		w.busy = map[key]bool{}
 	}
 	for _, tt := range []struct {
-		name                                                  string
-		paused, live, fail, first, blocked, concurrent, newer bool
-		calls                                                 int
+		name                                                               string
+		paused, live, fail, first, blocked, concurrent, newer, force, next bool
+		startingAge                                                        time.Duration
+		calls                                                              int
 	}{
 		{name: "due", calls: 1}, {name: "paused", paused: true}, {name: "live", live: true}, {name: "failure", fail: true, calls: 1}, {name: "first seen", first: true},
 		{name: "blocked start", blocked: true, calls: 1},
+		{name: "forced run during start", blocked: true, concurrent: true, force: true, calls: 1},
+		{name: "next window during start", blocked: true, concurrent: true, next: true, calls: 1},
+		{name: "fresh marker", startingAge: 14 * time.Minute},
+		{name: "stale marker", startingAge: 15 * time.Minute, calls: 1},
 		{name: "pass during start", blocked: true, concurrent: true, calls: 1},
 		{name: "newer outcome during start", blocked: true, concurrent: true, newer: true, calls: 1},
 	} {
@@ -35,11 +40,18 @@ func TestSchedules(t *testing.T) {
 			}
 			now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local)
 			spec := schedule.Spec{Name: "daily", Cron: "@daily", Project: "app", Brief: "review", Paused: tt.paused}
+			if tt.next {
+				spec.Cron = "* * * * *"
+			}
 			if err := store.WriteYAML(h.Schedules("daily.yaml"), spec); err != nil {
 				t.Fatal(err)
 			}
 			if !tt.first {
-				if err := store.WriteYAML(h.Schedules("daily.state.yaml"), schedule.State{FirstSeen: now.AddDate(0, 0, -10), LastTask: "previous"}); err != nil {
+				initial := schedule.State{FirstSeen: now.AddDate(0, 0, -10), LastTask: "previous"}
+				if tt.startingAge > 0 {
+					initial.Starting = now.Add(-tt.startingAge)
+				}
+				if err := store.WriteYAML(h.Schedules("daily.state.yaml"), initial); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -86,11 +98,22 @@ func TestSchedules(t *testing.T) {
 				if tt.concurrent {
 					passed := make(chan struct{})
 					replayed := false
+					secondNow := now
+					if tt.next {
+						secondNow = now.Add(time.Minute)
+					}
+					var second schedule.State
+					var secondErr error
 					go func() {
-						schedule.Engine{Home: h, Now: func() time.Time { return now }, Live: func(string) bool { return false }, Start: func(context.Context, schedule.Spec, string) error {
+						engine := schedule.Engine{Home: h, Now: func() time.Time { return secondNow }, Live: func(string) bool { return false }, Start: func(context.Context, schedule.Spec, string) error {
 							replayed = true
 							return errors.New("unexpected replay")
-						}}.Pass(context.Background())
+						}}
+						if tt.force || tt.next {
+							second, secondErr = engine.Fire(context.Background(), "daily", tt.force)
+						} else {
+							engine.Pass(context.Background())
+						}
 						close(passed)
 					}()
 					select {
@@ -104,8 +127,11 @@ func TestSchedules(t *testing.T) {
 					if replayed {
 						t.Error("pass replayed the claimed window")
 					}
+					if (tt.force || tt.next) && (secondErr != nil || !second.Skipped || !strings.Contains(second.LastError, "live")) {
+						t.Errorf("in-flight Fire did not skip: %+v %v", second, secondErr)
+					}
 					claimed, err := schedule.ReadState(h, "daily", now)
-					if err != nil || !claimed.LastFire.Equal(now) || claimed.LastTask != "daily.20260102-0900" {
+					if err != nil || !claimed.LastFire.Equal(secondNow) || claimed.LastTask != "daily.20260102-0900" || !claimed.Starting.Equal(now) {
 						t.Errorf("claim not persisted before start: %+v %v", claimed, err)
 					}
 					if tt.newer {
@@ -114,6 +140,7 @@ func TestSchedules(t *testing.T) {
 							t.Fatal(err)
 						}
 						claimed.LastFire, claimed.LastError = now.Add(time.Minute), "newer outcome"
+						claimed.Starting = now.Add(time.Minute)
 						err = store.WriteYAML(h.Schedules("daily.state.yaml"), claimed)
 						lock.Unlock()
 						if err != nil {
@@ -140,6 +167,9 @@ func TestSchedules(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantLast := now
+			if tt.next {
+				wantLast = now.Add(time.Minute)
+			}
 			if tt.newer {
 				wantLast = now.Add(time.Minute)
 				if st.LastError != "newer outcome" {
@@ -149,8 +179,19 @@ func TestSchedules(t *testing.T) {
 			if !tt.paused && !tt.first && !st.LastFire.Equal(wantLast) {
 				t.Fatalf("last fire=%s", st.LastFire)
 			}
-			if st.Skipped != tt.live {
+			fresh := tt.startingAge > 0 && tt.startingAge < 15*time.Minute
+			if st.Skipped != (tt.live || fresh || tt.force || tt.next) {
 				t.Fatalf("skipped=%t", st.Skipped)
+			}
+			wantStarting := time.Time{}
+			if fresh {
+				wantStarting = now.Add(-tt.startingAge)
+			}
+			if tt.newer {
+				wantStarting = now.Add(time.Minute)
+			}
+			if !st.Starting.Equal(wantStarting) {
+				t.Fatalf("starting=%s want=%s", st.Starting, wantStarting)
 			}
 			if tt.fail && !strings.Contains(st.LastError, "start failed") {
 				t.Fatalf("error=%s", st.LastError)
