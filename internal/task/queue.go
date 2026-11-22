@@ -46,9 +46,9 @@ var errQueueCapacity = errors.New("max_tasks is full")
 
 const maxQueueBytes = 32 << 20
 
-func readQueue(e Env) ([]queuedStart, error) {
+func readQueue(home store.Home) ([]queuedStart, error) {
 	var q []queuedStart
-	err := store.ReadYAML(e.Home.Queue(), maxQueueBytes, &q)
+	err := store.ReadYAML(home.Queue(), maxQueueBytes, &q)
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
@@ -76,7 +76,7 @@ func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 		return err
 	}
 	defer store.Unflock(lk)
-	q, err := readQueue(e)
+	q, err := readQueue(e.Home)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func rootCapacity(e Env) error {
 }
 
 func Queue(e Env) ([]QueueItem, error) {
-	q, err := readQueue(e)
+	q, err := readQueue(e.Home)
 	if err != nil {
 		return nil, err
 	}
@@ -326,7 +326,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 		return append(q, k), nil
 	}
 	if o.DryRun {
-		q, err := readQueue(e)
+		q, err := readQueue(e.Home)
 		if err != nil {
 			return err
 		}
@@ -351,7 +351,7 @@ func makeStartDir(e Env, t *Task, o StartOpts) error {
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
 // cancellation and lets the next watcher reconcile an interrupted launch by UUID.
 func DispatchQueue(ctx context.Context, e Env) error {
-	q, err := readQueue(e)
+	q, err := readQueue(e.Home)
 	if err != nil || len(q) == 0 {
 		return err
 	}

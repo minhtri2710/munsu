@@ -146,7 +146,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if len(o.After) != 0 && o.Brief == "" {
 		return nil, &refusal.Refusal{Why: "--after is for a new task", Step: "give it a brief with -m or --brief, or drop --after to resume"}
 	}
-	q, err := readQueue(e)
+	q, err := readQueue(e.Home)
 	if err != nil {
 		return nil, err
 	}
