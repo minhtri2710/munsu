@@ -112,12 +112,12 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 		return "multiple or invalid GitHub PRs for this task branch", false
 	}
 	url := fmt.Sprintf("%s/pull/%d", remote, p.Number)
-	if p.HeadRefOid != c.SHA {
-		return "PR head changed: " + url, false
-	}
 	state := strings.ToLower(p.State)
 	if state == "closed" || state == "merged" {
 		return state + " " + url, true
+	}
+	if p.HeadRefOid != c.SHA {
+		return "PR head changed: " + url, false
 	}
 	return "CI " + checks(p.StatusCheckRollup) + " " + url, false
 }

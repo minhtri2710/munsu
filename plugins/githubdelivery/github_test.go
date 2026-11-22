@@ -53,6 +53,7 @@ esac
 	req.Context.UUID = "12345678-1234-4234-8123-123456789abc"
 	req.Context.SHA = strings.Repeat("a", 40)
 	branch := "munsu/pr-" + req.Context.UUID
+	changedHead := strings.Repeat("b", 40)
 	for _, tc := range []struct {
 		name, repo, state, sha, want string
 		cs                           []check
@@ -61,10 +62,12 @@ esac
 		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false},
 		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "stored gh credentials", nil, false, true},
 		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false},
-		{"head changed", "owner/repo", "OPEN", strings.Repeat("b", 40), "head changed", nil, false, false},
+		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false},
 		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false},
 		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false, false},
 		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true, false},
+		{"closed after head change", "owner/repo", "CLOSED", changedHead, "closed", nil, true, false},
+		{"merged after head change", "owner/repo", "MERGED", changedHead, "merged", nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.noAuth {
