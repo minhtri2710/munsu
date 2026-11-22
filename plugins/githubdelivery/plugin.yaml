@@ -1,0 +1,6 @@
+name: github-delivery
+version: 1
+hooks: [delivery]
+config: {repository: string}
+platforms: [darwin, linux]
+timeouts: {delivery: 30s}

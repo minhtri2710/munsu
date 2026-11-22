@@ -72,3 +72,36 @@ A missing user asset falls back to its embedded counterpart, but an invalid user
 - `clone`: seats get separate Git clones where configured.
 
 These are core providers, not plugins. Additional providers and external integrations can use plugins, installed under `~/.munsu/plugins/<name>/` with a `plugin.yaml` manifest and an executable. See [`worktree.Core`](../internal/worktree/worktree.go) and [`plugin.Manifest`](../internal/plugin/plugin.go).
+
+### GitHub delivery
+
+For a project that should publish reviewed task commits, set the GitHub repository in
+`~/.munsu/config.yaml` alongside its existing project settings:
+
+```yaml
+projects:
+  app:
+    plugin_keys:
+      github-delivery:
+        repository: OWNER/REPO
+```
+
+Run `munsu plugin enable github-delivery --project app` before starting the task. The watcher
+needs `gh` on its PATH with stored GitHub.com credentials for an account that can push
+branches and open PRs in that repository. Run `gh auth login --hostname github.com` as the
+OS user and with the HOME used by the watcher. Plugin hooks do not inherit `GH_TOKEN` or
+`GITHUB_TOKEN`, so setting either variable on the watcher alone will not authenticate delivery.
+Use a full local Git checkout. The plugin uses the task's configured base
+branch as the PR target and pushes the reviewed SHA to a unique branch in the same repository.
+It does not support forks or GitHub Enterprise.
+
+After a live root task has a PASS on a commit other than its starting SHA, the watcher pins that
+SHA and opens one PR for the task. It never pushes later commits or merges, closes, or otherwise
+changes an existing PR. Read the link and CI status with `munsu ls <id>` or `munsu ls <id> --json`
+(`delivery.github-delivery`). Checks are polled about every 30 seconds until the PR closes or
+merges. An already-open PR can be tracked after the task stops, until the stopped record is
+garbage-collected. Disable the plugin for the project to pause delivery and tracking.
+
+Queue and formula prerequisites keep the existing clean-stop rules: they do not wait for this
+plugin or separately gate on GitHub CI. Review and merge the PR yourself, then follow the usual
+task stop steps.

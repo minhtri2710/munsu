@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -239,7 +240,12 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		msg += " " + passed + "\n"
 		st, _, _ := w.seatDir(t, hs).ReadSeat()
 		integrate, stop := passSteps(t, rd, b, primary, st.Caps().InPrimary, pinned)
-		msg += integrate
+		if t.Parent == "" && rd.Sha != t.BaseSha && slices.Contains(t.Plugins, "github-delivery") &&
+			slices.Contains(w.e.Plugins.ActiveForHook(t.Project, hook.Delivery), "github-delivery") {
+			msg += fmt.Sprintf("The GitHub delivery plugin opens a PR for the reviewed commit. See its PR and CI status with munsu ls %s; review and merge it yourself.", t.ID)
+		} else {
+			msg += integrate
+		}
 		if moved {
 			msg += fmt.Sprintf(" To have a round pass the new head instead, run munsu review %s.", t.ID)
 		}

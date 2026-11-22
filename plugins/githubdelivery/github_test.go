@@ -1,0 +1,106 @@
+package githubdelivery
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestDelivery(t *testing.T) {
+	root := t.TempDir()
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(root, name), []byte(text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(git, "init", "-q", root).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %s: %v", out, err)
+	}
+	t.Setenv("REAL_GIT", git)
+	t.Setenv("FAKE_DIR", root)
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	write("git", `#!/bin/sh
+case "$1" in
+  rev-parse|init) exec "$REAL_GIT" "$@" ;;
+esac
+test "$GIT_CONFIG_GLOBAL" = /dev/null || exit 9
+test -s objects/info/alternates || exit 9
+printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
+`)
+	write("gh", `#!/bin/sh
+case "$1:$2" in
+  pr:list)
+    if test "$FAKE_GH_NO_AUTH" = 1; then exit 1; fi
+    if test -f "$FAKE_DIR/created"; then cat "$FAKE_DIR/pr"; else echo '[]'; fi ;;
+  pr:create)
+    printf 'gh %s\n' "$*" >> "$FAKE_DIR/actions"
+    touch "$FAKE_DIR/created" ;;
+  *) exit 9 ;;
+esac
+`)
+	var req call
+	req.Context.Task, req.Context.Base, req.Context.Primary = "fix", "main", root
+	req.Context.Live = true
+	req.Context.UUID = "12345678-1234-4234-8123-123456789abc"
+	req.Context.SHA = strings.Repeat("a", 40)
+	branch := "munsu/pr-" + req.Context.UUID
+	changedHead := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		name, repo, state, sha, want string
+		cs                           []check
+		complete, noAuth             bool
+	}{
+		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false},
+		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "stored gh credentials", nil, false, true},
+		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false},
+		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false},
+		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false},
+		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false, false},
+		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true, false},
+		{"closed after head change", "owner/repo", "CLOSED", changedHead, "closed", nil, true, false},
+		{"merged after head change", "owner/repo", "MERGED", changedHead, "merged", nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.noAuth {
+				t.Setenv("FAKE_GH_NO_AUTH", "1")
+			} else {
+				t.Setenv("FAKE_GH_NO_AUTH", "")
+			}
+			req.Config.Repository = tc.repo
+			data, err := json.Marshal([]pullRequest{{Number: 2, State: tc.state, HeadRefOid: tc.sha, StatusCheckRollup: tc.cs}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			write("pr", string(data))
+			status, complete := req.deliver(context.Background())
+			if !strings.Contains(status, tc.want) || complete != tc.complete {
+				t.Fatalf("status %q complete %t; want %q %t", status, complete, tc.want, tc.complete)
+			}
+			if tc.noAuth || tc.repo != "owner/repo" {
+				if _, err := os.Stat(filepath.Join(root, "actions")); !os.IsNotExist(err) {
+					t.Fatalf("invalid delivery attempted a write: %v", err)
+				}
+			} else if !strings.Contains(status, "https://github.com/owner/repo/pull/2") {
+				t.Fatalf("no PR link: %s", status)
+			}
+		})
+	}
+	actions, err := os.ReadFile(filepath.Join(root, "actions"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(actions)), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "push -- https://github.com/owner/repo.git "+req.Context.SHA+":refs/heads/"+branch) ||
+		!strings.Contains(lines[1], "pr create --head "+branch+" --base main") || !strings.Contains(lines[1], "--repo github.com/owner/repo") {
+		t.Fatalf("want exactly one scoped push and one PR creation, got %s", actions)
+	}
+}

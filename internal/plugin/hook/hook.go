@@ -16,6 +16,7 @@ var (
 	Stop     = Hook{name: "stop"}
 	Done     = Hook{name: "done"}
 	Tick     = Hook{name: "tick"}
+	Delivery = Hook{name: "delivery"}
 	Notice   = Hook{name: "notice"}
 	Doctor   = Hook{name: "doctor"}
 	Worktree = Hook{name: "worktree"}
@@ -53,6 +54,7 @@ var rules = []entry{
 	{Start, rule{fail: Closed}},
 	{Done, rule{fail: Retry, fields: []string{"retry"}}},
 	{Tick, rule{fields: []string{"status"}, repeats: true}},
+	{Delivery, rule{fields: []string{"status", "complete"}, quiet: true, repeats: true}},
 	{Notice, rule{quiet: true}},
 	{Stop, rule{}},
 	{Doctor, rule{fields: []string{"checks"}}},

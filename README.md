@@ -7,8 +7,9 @@ commits writers hand in, and recovers after a crash. You, or an agent you run, a
 you start tasks, answer seats, and integrate the work that passed review.
 
 munsu is local by default: writers commit, a round of readers votes on one sha, and the lead
-integrates the branch with git, gh or gh-axi. munsu never pushes. Forge and worktree integrations
-are plugins. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
+integrates the branch with git, gh or gh-axi. Core munsu never pushes. The opt-in
+[GitHub delivery plugin](docs/configuration.md#github-delivery) opens PRs for reviewed tasks and
+tracks CI without merging. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
 
 munsu is pre-release: its commands and files can change without compatibility shims.
 

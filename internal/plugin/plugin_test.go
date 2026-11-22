@@ -534,7 +534,7 @@ func TestBuiltin(t *testing.T) {
 	}
 	os.WriteFile(bin+".out", []byte("{"), 0o600)
 	e.p.Run(context.Background(), []string{"notify"}, call)
-	if st := e.p.List(); len(st) != 1 || st[0].State != "quarantined" {
+	if st := e.p.List(); len(st) != 2 || st[0].State != "quarantined" || st[1].Name != "github-delivery" {
 		t.Fatalf("list %+v", st)
 	}
 	e.enable("notify", "")
@@ -544,6 +544,10 @@ func TestBuiltin(t *testing.T) {
 	contains(t, RunBuiltin("nosuch", nil, nil, nil), `no built-in plugin "nosuch"`)
 	for _, args := range [][]string{{"hook", "tick"}, {"hook"}, {"command", "notice"}, {"hook", "notice", "x"}} {
 		contains(t, RunBuiltin("notify", args, nil, nil), "usage: munsu plugin-run notify hook notice|doctor")
+	}
+	e.enable("github-delivery", "")
+	if got := e.p.ActiveForHook("", hook.Delivery); !slices.Equal(got, []string{"github-delivery"}) {
+		t.Fatalf("delivery hooks %v", got)
 	}
 }
 
@@ -739,7 +743,7 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	}
 	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
 	want := []Status{{"b", "user", "", "enabled", "", nil}, {"a", "user", "", "disabled", "", nil}, {"c", "user", "p", "enabled", "", nil}, {"a", "user", "p", "enabled", "", nil},
-		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
+		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"github-delivery", "built-in", "", "installed", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
 	if got := e.p.List(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list %+v", got)
 	}
@@ -757,15 +761,17 @@ func TestListInstalled(t *testing.T) {
 	os.MkdirAll(e.h.Plugins("empty"), 0o700)
 	os.WriteFile(e.h.Plugins("afile"), nil, 0o600)
 	got := e.p.List()
-	if len(got) != 5 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
+	if len(got) != 6 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
 		!reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", State: "installed", Commands: []string{"merge"}}) ||
 		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
-		!reflect.DeepEqual(got[3], Status{Name: "sub", Source: "user", State: "installed"}) || !reflect.DeepEqual(got[4], Status{Name: "notify", Source: "built-in", State: "installed"}) {
+		!reflect.DeepEqual(got[3], Status{Name: "sub", Source: "user", State: "installed"}) ||
+		!reflect.DeepEqual(got[4], Status{Name: "github-delivery", Source: "built-in", State: "installed"}) ||
+		!reflect.DeepEqual(got[5], Status{Name: "notify", Source: "built-in", State: "installed"}) {
 		t.Fatalf("list %+v", got)
 	}
 	e.enable("idle", "p")
 	e.enable("notify", "p")
-	if got := e.p.List(); len(got) != 5 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
+	if got := e.p.List(); len(got) != 6 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
 		!reflect.DeepEqual(got[2], Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
 		t.Fatalf("list after enable %+v", got)
 	}
@@ -775,7 +781,7 @@ func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	e := newEnv(t)
 	seatBin := e.h.Tasks("x", "seats", "s", "rw")
 	e.p = Open(e.h, e.c, slices.Concat(os.Environ(), []string{"PATH=rel/bin:" + seatBin + ":" + os.Getenv("PATH"), "GIT_DIR=/evil", "FOO=bar",
-		"MUNSU_SEAT=soldier-1", "TZ=UTC"}), NewRunner())
+		"MUNSU_SEAT=soldier-1", "TZ=UTC", "GH_TOKEN=test-fixture", "GITHUB_TOKEN=test-fixture"}), NewRunner())
 	e.c.Projects["p"] = config.Project{PluginKeys: map[string]map[string]any{"a": {"repo": "o/r"}}}
 	e.install("a", "hooks: [start]")
 	e.enable("a", "")

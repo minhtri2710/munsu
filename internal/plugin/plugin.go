@@ -31,6 +31,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/minhtri2710/munsu/plugins/githubdelivery"
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
 
@@ -42,7 +43,7 @@ func IsBuiltin(name string) bool {
 var builtins = map[string]struct {
 	manifest []byte
 	main     func(h hook.Hook, in io.Reader, out io.Writer) error
-}{"notify": {notify.Manifest, notify.Main}}
+}{"github-delivery": {githubdelivery.Manifest, githubdelivery.Main}, "notify": {notify.Manifest, notify.Main}}
 
 const maxManifest = 64 << 10
 
@@ -512,14 +513,22 @@ type Notice struct {
 }
 
 type Output struct {
-	OK      bool     `json:"ok"`
-	Refuse  string   `json:"refuse"`
-	Retry   bool     `json:"retry"`
-	Notices []Notice `json:"notices"`
-	Status  string   `json:"status"`
-	Then    string   `json:"then"`
-	Checks  []string `json:"checks"`
+	OK       bool     `json:"ok"`
+	Refuse   string   `json:"refuse"`
+	Retry    bool     `json:"retry"`
+	Notices  []Notice `json:"notices"`
+	Status   string   `json:"status"`
+	Complete bool     `json:"complete"`
+	Then     string   `json:"then"`
+	Checks   []string `json:"checks"`
 	worktree.Tree
+}
+
+func (p *Host) ActiveForHook(project string, h hook.Hook) []string {
+	return slices.DeleteFunc(p.Active(project), func(name string) bool {
+		m, cause, _ := p.check(name)
+		return cause != "" || m == nil || !slices.Contains(m.Hooks, h.String())
+	})
 }
 
 // ThenStop is the only then a command may print: stop the task once it is ok.

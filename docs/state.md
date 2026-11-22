@@ -36,6 +36,7 @@ Representative paths are shown below; not every host, seat or task creates every
       brief.md
       roles/<role>.md
       round
+      delivery/<plugin>.yaml     # pinned SHA, last check and status; moves into the stopped record
       seats/
         lead/
           inbox/

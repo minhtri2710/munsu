@@ -48,6 +48,8 @@ func (d Dir) Role(role string) string { return d.at("roles", role+".md") }
 // Status is status/<plugin>, the status line of plugin's last tick.
 func (d Dir) Status(plugin string) string { return d.at("status", plugin) }
 
+func (d Dir) Delivery(plugin string) string { return d.at("delivery", plugin+".yaml") }
+
 // Hooks holds the markers of notices whose notice hooks have yet to end, each hooks/<key>
 // holding its notice's text; it moves with the task dir into its record.
 func (d Dir) Hooks() string { return d.at("hooks") }
