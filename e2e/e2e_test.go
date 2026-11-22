@@ -189,6 +189,17 @@ func state(id proc.Ident) proc.State {
 	return st
 }
 
+// notAlive waits up to d while id reads as Alive and says whether it stopped reading as Alive;
+// Unknown, an unproven state, ends the wait like Dead does.
+func notAlive(id proc.Ident, d time.Duration) bool {
+	for end := time.Now().Add(d); state(id) == proc.Alive; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			return false
+		}
+	}
+	return true
+}
+
 func proof(id proc.Ident) (proc.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
 		return proc.Unknown, nil

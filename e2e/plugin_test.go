@@ -181,8 +181,8 @@ func killWatcher(home string) error {
 	if err == nil {
 		err = syscall.Kill(id.PID, syscall.SIGKILL)
 	}
-	for err == nil && state(id) == proc.Alive {
-		time.Sleep(20 * time.Millisecond)
+	if err == nil && !notAlive(id, 10*time.Second) {
+		err = fmt.Errorf("watcher %d still runs 10s after SIGKILL", id.PID)
 	}
 	return err
 }
