@@ -243,6 +243,18 @@ func regular(f *os.File, path string, err error) (*os.File, error) {
 	return f, nil
 }
 
+// ReadPrefixNoFollow returns up to n bytes, including any bytes read before an error.
+// opened reports whether OpenNoFollow succeeded.
+func ReadPrefixNoFollow(path string, n int64) (data []byte, opened bool, err error) {
+	f, err := OpenNoFollow(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	data, err = io.ReadAll(io.LimitReader(f, n))
+	return data, true, err
+}
+
 func ReadNoFollow(path string, max int64) ([]byte, error) {
 	f, err := OpenNoFollow(path)
 	if err != nil {
