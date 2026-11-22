@@ -2266,7 +2266,7 @@ func TestQueueCycle(t *testing.T) {
 						t.Fatalf("queue after rejected batch: %q (%v), want %q", got, err, original)
 					}
 				} else {
-					got, err := readQueue(f.e)
+					got, err := readQueue(f.e.Home)
 					if err != nil || len(got) != len(tc.batch)+1 {
 						t.Fatalf("queue after accepted batch: %v (%v), want existing task and %d new tasks", got, err, len(tc.batch))
 					}

@@ -41,10 +41,11 @@ type observer struct {
 	env      task.Env
 	live     map[string]bool // by UUID, since an id can be reused
 	archived map[string]bool // by record name
+	queued   map[string]bool // by UUID; value is whether dispatch failed
 }
 
 func baseline(home store.Home) (*observer, error) {
-	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}}
+	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}}
 	ts, _, err := task.Scan(o.env)
 	if err != nil {
 		return nil, err
@@ -58,7 +59,10 @@ func baseline(home store.Home) (*observer, error) {
 	for _, rec := range records {
 		o.archived[rec] = true
 	}
-	return o, err
+	if err != nil {
+		return nil, err
+	}
+	return o, o.pollQueue(time.Time{}, nil)
 }
 
 func archived(home store.Home) ([]string, error) {
@@ -76,6 +80,38 @@ func archived(home store.Home) ([]string, error) {
 }
 
 func (o *observer) poll(now time.Time, emit func(event)) error {
+	return errors.Join(o.pollQueue(now, emit), o.pollTasks(now, emit))
+}
+
+func (o *observer) pollQueue(now time.Time, emit func(event)) error {
+	records, err := task.QueueRecords(o.env.Home)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(records))
+	for _, k := range records {
+		if k.UUID == "" {
+			continue
+		}
+		present[k.UUID] = k.Failed
+		if emit == nil {
+			continue
+		}
+		failed, seen := o.queued[k.UUID]
+		v := taskView{ID: k.ID, UUID: k.UUID, Project: k.Project, Layout: k.Layout, Host: k.Host, State: "queued"}
+		if !seen {
+			emit(taskEvent("task.queued", v, now))
+		}
+		if k.Failed && !failed {
+			v.State = "failed"
+			emit(taskEvent("task.queue_failed", v, now))
+		}
+	}
+	o.queued = present
+	return nil
+}
+
+func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 	ts, _, err := task.Scan(o.env)
 	if err != nil {
 		return err

@@ -53,6 +53,17 @@ func TestObserver(t *testing.T) {
 	}
 	write(h.Done("old.1"), "old", "archived-before-serve")
 	write(h.Tasks("a"), "a", "live-before-serve")
+	queued := func(id, uuid, failure string) map[string]string {
+		return map[string]string{"id": id, "uuid": uuid, "project": "app", "layout": "solo", "host": "tmux",
+			"brief": "private brief", "failure": failure}
+	}
+	writeQueue := func(entries ...map[string]string) {
+		t.Helper()
+		if err := store.WriteYAML(h.Queue(), entries); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeQueue(queued("old-failed", "failed-before-serve", "private error"))
 	ob, err := baseline(h)
 	if err != nil {
 		t.Fatal(err)
@@ -67,11 +78,29 @@ func TestObserver(t *testing.T) {
 			if e.Version != 1 || !e.Time.Equal(now) || e.Subject != "task/"+d.UUID || e.ID != d.UUID+":"+e.Type || d.Project != "app" {
 				t.Errorf("invalid envelope: %+v", e)
 			}
+			if state, ok := map[string]string{"task.queued": "queued", "task.queue_failed": "failed"}[e.Type]; ok {
+				if want := (taskView{ID: "follow", UUID: d.UUID, Project: "app", Layout: "solo", Host: "tmux", State: state}); d != want {
+					t.Errorf("invalid queue payload: %+v, want %+v", d, want)
+				}
+			}
 		})
 		if err != nil || !slices.Equal(got, ids) {
 			t.Fatalf("events %v, want %v: %v", got, ids, err)
 		}
 	}
+	check()
+	writeQueue(queued("follow", "failed-in-queue", "private error"))
+	check("failed-in-queue:task.queued", "failed-in-queue:task.queue_failed")
+	check()
+	writeQueue(queued("follow", "started-from-queue", ""))
+	check("started-from-queue:task.queued")
+	writeQueue()
+	write(h.Tasks("follow"), "follow", "started-from-queue")
+	check("started-from-queue:task.started")
+	writeQueue(queued("follow", "failed-later", ""))
+	check("failed-later:task.queued")
+	writeQueue(queued("follow", "failed-later", "another private error"))
+	check("failed-later:task.queue_failed")
 	check()
 	if err := os.Rename(h.Tasks("a"), h.Done("a.2")); err != nil {
 		t.Fatal(err)

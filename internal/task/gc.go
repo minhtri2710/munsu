@@ -63,7 +63,7 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		}
 		defer store.Unflock(lk)
 	}
-	q, err := readQueue(e)
+	q, err := readQueue(e.Home)
 	if err != nil {
 		return nil, nil, err
 	}

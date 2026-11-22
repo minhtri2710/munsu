@@ -2,6 +2,7 @@ package formula
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/config"
@@ -77,6 +78,34 @@ func TestArchivedStep(t *testing.T) {
 			q, err := task.Queue(e)
 			if err != nil || len(q) != 1 || q[0].State != tc.queue {
 				t.Fatalf("queue %+v (%v), want one %s task", q, err, tc.queue)
+			}
+		})
+	}
+	for _, tc := range []struct{ name, uuid, failure, state, detail string }{
+		{"queued", "expected", "", pending, ""},
+		{"queued launch failed", "expected", "start hook refused", failed, "start hook refused"},
+		{"different queued instance", "other", "", failed, "not queued, live, or archived"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			s := RunStep{Task: "unit.1", UUID: "expected"}
+			r := Run{ID: task.NewUUID(), Steps: []RunStep{s}}
+			if err := os.MkdirAll(h.FormulaRuns(r.ID), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.WriteYAML(h.Queue(), []map[string]string{{"id": s.Task, "uuid": tc.uuid, "failure": tc.failure}}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := ReadRun(task.Env{Home: h}, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s = got.Steps[0]
+			if s.State != tc.state || !strings.Contains(s.Error, tc.detail) || tc.detail == "" && s.Error != "" {
+				t.Fatalf("state %s, error %q; want %s, %q", s.State, s.Error, tc.state, tc.detail)
 			}
 		})
 	}
