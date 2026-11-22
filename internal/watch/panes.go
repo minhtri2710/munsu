@@ -25,6 +25,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
+// ringCount is rings in words; a rings past five fails to compile here.
+var ringCount = [...]string{1: "once", 2: "twice", 3: "three times", 4: "four times", 5: "five times"}[rings]
+
 const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
@@ -658,7 +661,7 @@ func (w *watcher) doorbell(b box) {
 		case b.t.NewRound(b.seat):
 			again = "; its mail is not carried to a new round, so send it again to the new round's reader; "
 		}
-		w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered)
+		w.undelivered(b, "rung "+ringCount+" without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == proc.Alive, task.NoticeUndelivered)
 		bl.rings++
 		return
 	}
@@ -685,7 +688,7 @@ func (w *watcher) doorbell(b box) {
 		bl.rings = rings + 1
 	case busy, typed:
 		// A ring ends the busy spell, and so does an ack of every mail that came before the rest if
-		// the rest came after the last ring; the spell is next read when the re-ring is due, 90s
+		// the rest came after the last ring; the spell is next read when the re-ring is due, reRing
 		// after a ring.
 		if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= t.Layout.Watch.SilentAfter {
 			why := "it stayed busy"

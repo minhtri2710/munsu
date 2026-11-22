@@ -193,6 +193,29 @@ func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, rea
 	return true
 }
 
+// passSteps is a PASS notice's integrate step and the tail of its stop step for branch b at rd:
+// direct when the hand-in seat works in the primary, else pinned when the notice pushes the
+// passed sha.
+func passSteps(t *task.Task, rd taskdir.Round, b, primary string, direct, pinned bool) (integrate, stop string) {
+	pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
+	switch {
+	case direct:
+		// The seat keeps working on the branch after the notice, so even an unmoved branch may
+		// carry commits no round passed by the time the lead pushes.
+		if !pinned {
+			integrate = fmt.Sprintf("It is already on %s in the primary. ", b)
+		}
+		integrate += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
+	case pinned:
+		integrate = fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
+		stop = fmt.Sprintf("; while %s holds commits no round passed, stop names them and needs --discard to drop them, or a round that passes the new head; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
+	default:
+		integrate = fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
+		stop = fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)
+	}
+	return integrate, stop
+}
+
 // tell posts the notices of round rd's outcome out: the lead gets decide or stalled, the hand-in
 // seat too on FAIL, and on a child's PASS the root task's lead too; a council's lead gets council
 // instead. Their keys hold the round, so a second tell posts nothing. reads are the readers'
@@ -214,33 +237,13 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 			passed = fmt.Sprintf("Branch %s passed at %s but is now at %s, not the passed sha.", b, rd.Sha, tip)
 		}
 		msg += " " + passed + "\n"
-		pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
 		st, _, _ := w.seatDir(t, hs).ReadSeat()
-		direct := st.Caps().InPrimary
-		switch {
-		case direct:
-			// The seat keeps working on the branch after the notice, so even an unmoved branch may
-			// carry commits no round passed by the time the lead pushes.
-			if !pinned {
-				msg += fmt.Sprintf("It is already on %s in the primary. ", b)
-			}
-			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
-		case pinned:
-			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
-		default:
-			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
-		}
+		integrate, stop := passSteps(t, rd, b, primary, st.Caps().InPrimary, pinned)
+		msg += integrate
 		if moved {
 			msg += fmt.Sprintf(" To have a round pass the new head instead, run munsu review %s.", t.ID)
 		}
-		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s", t.ID)
-		switch {
-		case direct:
-		case pinned:
-			msg += fmt.Sprintf("; while %s holds commits no round passed, stop names them and needs --discard to drop them, or a round that passes the new head; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
-		default:
-			msg += fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)
-		}
+		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s", t.ID) + stop
 		msg += "."
 	}
 	if out == taskdir.RoundStalled && t.Layout.Council {
