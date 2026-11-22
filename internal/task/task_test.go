@@ -2235,15 +2235,15 @@ func TestDirectStartRace(t *testing.T) {
 func TestQueueCycle(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		back []dependency
+		back []TaskRef
 		want string
 	}{
-		{"cycle", []dependency{{"a", "ua"}}, "dependency cycle through task a"},
+		{"cycle", []TaskRef{{"a", "ua"}}, "dependency cycle through task a"},
 		{"chain", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			q := []queuedStart{{ID: "a", UUID: "ua", After: []dependency{{"b", "ub"}}}, {ID: "b", UUID: "ub", After: tc.back}}
+			q := []queuedStart{{ID: "a", UUID: "ua", After: []TaskRef{{"b", "ub"}}}, {ID: "b", UUID: "ub", After: tc.back}}
 			if err := store.WriteYAML(f.e.Home.Queue(), q); err != nil {
 				t.Fatal(err)
 			}

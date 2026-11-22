@@ -1,18 +1,32 @@
 package formula
 
 import (
-	"context"
 	"os"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
+type noPane struct{ pane.Host }
+
+func (noPane) Adopt() (pane.Addr, error) { return pane.Addr{}, pane.ErrNoPane }
+
 func TestArchivedStep(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
-	s := RunStep{Task: "unit.1", UUID: "expected", State: running}
+	e := task.Env{Home: h, Config: &config.Config{}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	s := RunStep{Task: "unit.1", UUID: "expected"}
+	next := RunStep{Task: "unit.2", UUID: "next"}
+	r := Run{ID: task.NewUUID(), Steps: []RunStep{s, next}}
+	if err := os.MkdirAll(h.FormulaRuns(r.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r); err != nil {
+		t.Fatal(err)
+	}
 	d := taskdir.Dir(h.Done("unit.1.123"))
 	if err := os.MkdirAll(string(d), 0o700); err != nil {
 		t.Fatal(err)
@@ -23,20 +37,47 @@ func TestArchivedStep(t *testing.T) {
 	if err := os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(d.StopReason(), []byte("stop\n"), 0o600); err != nil {
+	if err := task.EnqueueBatch(e, "app", []task.QueueTask{
+		{TaskRef: task.TaskRef{ID: s.Task, UUID: s.UUID}, Brief: "first"},
+		{TaskRef: task.TaskRef{ID: next.Task, UUID: next.UUID}, Brief: "second", After: []string{s.Task}},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{running, done} {
-		if want == running {
-			if err := os.WriteFile(d.PendingApply(), []byte("plugins: [test]\n"), 0o600); err != nil {
+	if err := task.CancelQueued(e, s.Task); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                 string
+		reason               task.StopReason
+		apply                bool
+		first, second, queue string
+	}{
+		{"non-command stop", task.StopCouncil, false, failed, blocked, "blocked"},
+		{"normal stop with pending apply", task.StopCommand, true, running, pending, "blocked"},
+		{"normal stop after apply", task.StopCommand, false, done, pending, "ready"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(d.StopReason(), []byte(tc.reason+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-		} else if err := os.Remove(d.PendingApply()); err != nil {
-			t.Fatal(err)
-		}
-		s.sync(context.Background(), task.Env{Home: h}, "app")
-		if s.State != want {
-			t.Fatalf("state %s, want %s: %s", s.State, want, s.Error)
-		}
+			if tc.apply {
+				if err := os.WriteFile(d.PendingApply(), []byte("plugins: [test]\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Remove(d.PendingApply()); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			got, err := ReadRun(e, r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Steps[0].State != tc.first || got.Steps[1].State != tc.second {
+				t.Fatalf("steps %+v, want %s, %s", got.Steps, tc.first, tc.second)
+			}
+			q, err := task.Queue(e)
+			if err != nil || len(q) != 1 || q[0].State != tc.queue {
+				t.Fatalf("queue %+v (%v), want one %s task", q, err, tc.queue)
+			}
+		})
 	}
 }

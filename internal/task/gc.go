@@ -67,9 +67,9 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	if err != nil {
 		return nil, nil, err
 	}
-	referenced := map[dependency]bool{}
+	referenced := map[TaskRef]bool{}
 	for _, k := range q {
-		referenced[dependency{k.ID, k.UUID}] = true
+		referenced[TaskRef{k.ID, k.UUID}] = true
 		for _, d := range k.After {
 			referenced[d] = true
 		}
@@ -118,7 +118,7 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		if !ok {
 			continue
 		}
-		if referenced[dependency{id, t.UUID}] {
+		if referenced[TaskRef{id, t.UUID}] {
 			held, why[d.Name()] = append(held, d.Name()), "referenced by the task queue"
 			continue
 		}

@@ -72,7 +72,7 @@ munsu formula run release --project app --var version=1.2.0`, run,
 		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Args: args(1, 1), Annotations: opens(openHome),
 			Example: `munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1`,
 			RunE: func(_ *cobra.Command, as []string) error {
-				r, err := formula.ReadRun(a.e.Home, as[0])
+				r, err := formula.ReadRun(a.e, as[0])
 				if err != nil {
 					return err
 				}
