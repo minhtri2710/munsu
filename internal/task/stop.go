@@ -1069,11 +1069,13 @@ func (p *stopping) rescueRefusal(fails []error) *refusal.Refusal {
 
 // doomedTip is doomed's tip, but for a clone's seat, whose branch only the clone holds until a
 // stop fetches it, the clone's tip.
-func (p *stopping) doomedTip(ctx context.Context, e Env, g worktree.Git, name string) (string, bool) {
+func (p *stopping) doomedTip(ctx context.Context, e Env, g worktree.Git, name string, fetched bool) (string, bool) {
 	s := p.ss[name]
-	if tree, err := p.owned(ctx, e, name); s.Branch != "" && err == nil && tree.Path != "" && p.fetches(e, name) {
-		if tip, err := e.Git(tree.Path, e.Config.Projects[p.t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err == nil {
-			return tip, true
+	if !fetched {
+		if tree, err := p.owned(ctx, e, name); s.Branch != "" && err == nil && tree.Path != "" && p.fetches(e, name) {
+			if tip, err := e.Git(tree.Path, e.Config.Projects[p.t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err == nil {
+				return tip, true
+			}
 		}
 	}
 	return doomed(ctx, g, s)
@@ -1141,6 +1143,70 @@ func (p *stopping) unpassed(ctx context.Context, e Env) string {
 		b, last.Sha, last.N, t.ID, cs, last.Sha, last.Sha, b)
 }
 
+func (p *stopping) madeBranches(ctx context.Context, e Env) (map[string]string, error) {
+	t, ss := p.t, p.ss
+	// made are the branches seats' trees are on that munsu did not make, read before release
+	// removes the trees; each the primary still holds once every branch is deleted is kept.
+	made := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		tree, err := p.owned(ctx, e, name)
+		if err != nil {
+			return nil, stepped{fmt.Errorf("%w, then run %s again", err, p.again)}
+		}
+		if ss[name].Caps().InPrimary {
+			continue
+		}
+		// A clone's branches are Kept by cloneBranches.
+		if b := t.seatBranch(ctx, e, tree.Path, ss[name]); b != "" && !p.fetches(e, name) {
+			made[name] = b
+		}
+	}
+	return made, nil
+}
+
+func (p *stopping) keptBranches(ctx context.Context, made map[string]string, gone []Deleted, g worktree.Git, primary string) (kept []Kept) {
+	for _, name := range slices.Sorted(maps.Keys(made)) {
+		tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+made[name])
+		if err == nil && !slices.ContainsFunc(gone, func(d Deleted) bool { return d.Branch == made[name] }) {
+			kept = append(kept, Kept{Deleted{Branch: made[name], Sha: tip, Repo: primary}, p.t.tag(name), ""})
+		}
+	}
+	return kept
+}
+
+func (p *stopping) checkClashes(ctx context.Context, e Env, g worktree.Git) (fails []error, branches []string) {
+	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
+		fl, bs := p.clashes(ctx, e, g, name)
+		fails, branches = append(fails, fl...), append(branches, bs...)
+	}
+	return fails, branches
+}
+
+func (p *stopping) losses(ctx context.Context, e Env, name string, rescued bool) (Dropped, bool, Detached, bool) {
+	d, drops := p.dropOf(ctx, e, name)
+	sd, strays := p.strayOf(ctx, e, name)
+	return d, drops, sd, strays && (!p.fetches(e, name) || rescued)
+}
+
+func (p *stopping) predict(ctx context.Context, e Env, g worktree.Git, primary string, clashing []string) (gone []Deleted, fetched []Kept) {
+	for _, name := range slices.Sorted(maps.Keys(p.ss)) {
+		fetched = append(fetched, slices.DeleteFunc(p.cloneBranches(ctx, e, g, name), func(k Kept) bool { return slices.Contains(clashing, k.Branch) })...)
+		// A dry run fetches nothing and cannot know whether rescue's HEAD fetch fails,
+		// so it predicts success; known clashes are handled separately.
+		d, drops, sd, strays := p.losses(ctx, e, name, true)
+		if drops {
+			p.dropped = append(p.dropped, d)
+		}
+		if strays {
+			p.detached = append(p.detached, sd)
+		}
+		if tip, ok := p.doomedTip(ctx, e, g, name, false); ok && !slices.Contains(clashing, p.ss[name].Branch) {
+			gone = append(gone, deleted(p.ss[name].Branch, tip, primary))
+		}
+	}
+	return gone, fetched
+}
+
 // teardown runs the stop steps and returns the branches it deleted, also when a later step
 // fails, and once it is done those it kept. The caller holds the task flock; again is its
 // command, which a refusal tells the Human to run again. Every path it deletes or runs git on is
@@ -1158,30 +1224,9 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	gctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
 	var gone []Deleted
-	// made are the branches seats' trees are on that munsu did not make, read before release
-	// removes the trees; each the primary still holds once every branch is deleted is kept.
-	made := map[string]string{}
-	for _, name := range slices.Sorted(maps.Keys(ss)) {
-		tree, err := p.owned(gctx, e, name)
-		if err != nil {
-			return nil, nil, stepped{fmt.Errorf("%w, then run %s again", err, again)}
-		}
-		if ss[name].Caps().InPrimary {
-			continue
-		}
-		// A clone's branches are Kept by cloneBranches.
-		if b := t.seatBranch(gctx, e, tree.Path, ss[name]); b != "" && !p.fetches(e, name) {
-			made[name] = b
-		}
-	}
-	keep := func() (kept []Kept) {
-		for _, name := range slices.Sorted(maps.Keys(made)) {
-			tip, err := g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+made[name])
-			if err == nil && !slices.ContainsFunc(gone, func(d Deleted) bool { return d.Branch == made[name] }) {
-				kept = append(kept, Kept{Deleted{Branch: made[name], Sha: tip, Repo: primary}, t.tag(name), ""})
-			}
-		}
-		return kept
+	made, err := p.madeBranches(gctx, e)
+	if err != nil {
+		return nil, nil, err
 	}
 	// A fetch that a clashing ref would fail is refused here, before any kill, by the stop and its
 	// dry run alike. With --discard the stop goes on and warns, and its dry run warns the same and
@@ -1189,10 +1234,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	var clashFails []error
 	var clashing []string
 	if !o.Discard || o.DryRun {
-		for _, name := range slices.Sorted(maps.Keys(ss)) {
-			fl, bs := p.clashes(gctx, e, g, name)
-			clashFails, clashing = append(clashFails, fl...), append(clashing, bs...)
-		}
+		clashFails, clashing = p.checkClashes(gctx, e, g)
 	}
 	if !o.Discard && len(clashFails) > 0 {
 		return nil, nil, p.rescueRefusal(clashFails)
@@ -1202,19 +1244,8 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		for _, f := range clashFails {
 			e.warn(f.Error() + lostWithClone)
 		}
-		for _, name := range slices.Sorted(maps.Keys(ss)) {
-			fetched = append(fetched, slices.DeleteFunc(p.cloneBranches(gctx, e, g, name), func(k Kept) bool { return slices.Contains(clashing, k.Branch) })...)
-			if d, ok := p.dropOf(gctx, e, name); ok {
-				p.dropped = append(p.dropped, d)
-			}
-			if d, ok := p.strayOf(gctx, e, name); ok {
-				p.detached = append(p.detached, d)
-			}
-			if tip, ok := p.doomedTip(gctx, e, g, name); ok && !slices.Contains(clashing, ss[name].Branch) {
-				gone = append(gone, deleted(ss[name].Branch, tip, primary))
-			}
-		}
-		return gone, append(keep(), fetched...), nil
+		gone, fetched = p.predict(gctx, e, g, primary, clashing)
+		return gone, append(p.keptBranches(gctx, made, gone, g, primary), fetched...), nil
 	}
 	names, trees := slices.Sorted(maps.Keys(ss)), []string(nil)
 	if closed, unended, err := t.kill(e, p.host, names...); err != nil {
@@ -1254,9 +1285,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		s := ss[name]
 		tree, _ := p.owned(gctx, e, name)
 		// Read before release removes the tree, recorded once it has.
-		d, drops := p.dropOf(gctx, e, name)
-		sd, strays := p.strayOf(gctx, e, name)
-		strays = strays && (!p.fetches(e, name) || rescued[name])
+		d, drops, sd, strays := p.losses(gctx, e, name, rescued[name])
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
 		}
@@ -1266,7 +1295,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		if strays {
 			p.detached = append(p.detached, sd)
 		}
-		if tip, ok := doomed(gctx, g, s); ok {
+		if tip, ok := p.doomedTip(gctx, e, g, name, true); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(gctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
@@ -1286,7 +1315,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 	}
 	os.Remove(e.Home.Cache(t.ID))
 	os.Remove(t.trees)
-	return gone, append(keep(), fetched...), nil
+	return gone, append(p.keptBranches(gctx, made, gone, g, primary), fetched...), nil
 }
 
 // unkilled leads err, a failure of the kills, with what they did, which a seat's request result
