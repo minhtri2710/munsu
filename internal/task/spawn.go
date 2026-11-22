@@ -40,7 +40,7 @@ const panePoll = 500 * time.Millisecond
 // seat's request: a request a seat of role was already spawned for gets that seat again. The
 // seat is recorded before it spawns, so a failed spawn is retried by resuming.
 func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, error) {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return "", err
 	}
 	lk, err := store.LockTasks(e.Home, []string{id})

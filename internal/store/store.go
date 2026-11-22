@@ -61,6 +61,10 @@ func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
 
 func (h Home) Tasks(elem ...string) string { return h.join(append([]string{"tasks"}, elem...)...) }
 
+func (h Home) Schedules(elem ...string) string {
+	return h.join(append([]string{"schedules"}, elem...)...)
+}
+
 func (h Home) Done(elem ...string) string { return h.Tasks(append([]string{".done"}, elem...)...) }
 
 func (h Home) Trees(elem ...string) string { return h.join(append([]string{"trees"}, elem...)...) }

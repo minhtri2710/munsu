@@ -126,7 +126,7 @@ func loadHarness(e Env, h string) (*harness.Adapter, error) {
 // re-check, which removes what it wrote, follow; a seat that fails to spawn after that is
 // retried by resuming.
 func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
-	if err := checkID(o.ID); err != nil {
+	if err := ValidateID(o.ID); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(o.Brief) == "" {
@@ -522,7 +522,7 @@ var ErrRetired = errors.New("the requesting seat is retired")
 // starts nothing, only while id is a live task descending from by, checked under the flocks
 // the resume holds; otherwise it fails with ErrNotDescendant.
 func ResumeChild(ctx context.Context, e Env, by, id string) (*Task, error) {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return nil, err
 	}
 	return resume(ctx, e, id, by, nil)
@@ -531,7 +531,7 @@ func ResumeChild(ctx context.Context, e Env, by, id string) (*Task, error) {
 // Child serves a kind: start request from seat by, "<task>/<seat>". The
 // caller has stopped a council at the id whose notice was read (Retire).
 func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
-	if err := checkID(o.ID); err != nil {
+	if err := ValidateID(o.ID); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil {

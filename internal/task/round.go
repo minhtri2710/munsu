@@ -53,7 +53,7 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark
 // managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL. A
 // round still open ends first, and is returned as the superseded round (OpenRound).
 func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdir.Round, err error) {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return 0, taskdir.Round{}, err
 	}
 	lk, err := lockFor(e, id, by, "")
