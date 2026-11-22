@@ -164,9 +164,7 @@ func TestEndProvesOwnership(t *testing.T) {
 			wait = 5 * time.Second
 		}
 		for _, id := range tmuxSrvs {
-			for end := time.Now().Add(wait); state(id) == proc.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-			}
-			if live := state(id) == proc.Alive; live != tc.kept {
+			if live := !notAlive(id, wait); live != tc.kept {
 				t.Errorf("%s: tmux server %d live %v; want %v", tc.name, id.PID, live, tc.kept)
 			}
 		}
@@ -241,8 +239,7 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		if tc.stale {
 			for _, id := range []proc.Ident{lead, seats} {
 				syscall.Kill(id.PID, syscall.SIGKILL)
-				for end := time.Now().Add(5 * time.Second); state(id) == proc.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-				}
+				notAlive(id, 5*time.Second)
 			}
 		}
 		srv := exec.Command("sleep", "60")

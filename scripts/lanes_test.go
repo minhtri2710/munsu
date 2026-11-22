@@ -2,6 +2,7 @@ package scripts
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,35 @@ import (
 	"testing"
 	"time"
 )
+
+const pollEvery, laneTimeout = 50 * time.Millisecond, 20 * time.Second
+
+// waitTerm polls a lane script every pollEvery until done yields its exit, calling term once the
+// first time read reports its marker; after laneTimeout it kills the script and fails with read's
+// evidence.
+func waitTerm(t *testing.T, done <-chan error, read func() (evidence string, hit bool), term func() error, kill func()) error {
+	t.Helper()
+	for i, termed := 0, false; ; i++ {
+		select {
+		case err := <-done:
+			return err
+		default:
+		}
+		evidence, hit := read()
+		if i == int(laneTimeout/pollEvery) {
+			kill()
+			<-done
+			t.Fatalf("no exit in %s; %s", laneTimeout, evidence)
+		}
+		if !termed && hit {
+			termed = true
+			if err := term(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(pollEvery)
+	}
+}
 
 func exitCode(t *testing.T, err error) int {
 	t.Helper()
@@ -269,28 +299,11 @@ func TestDarwin(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
 			at := map[string]string{"livelock": "; waiting", "hold": "held "}[r.kind]
-			for i, termed := 0, false; ; i++ {
-				select {
-				case err = <-done:
-				default:
-					data, _ := os.ReadFile(f.Name())
-					log, _ := os.ReadFile(calls)
-					if i == 400 {
-						c.Process.Kill()
-						<-done
-						t.Fatalf("no exit in 20s; output %q, calls %q", data, log)
-					}
-					if !termed && at != "" && strings.Contains(string(data)+string(log), at) {
-						termed = true
-						if err := c.Process.Signal(syscall.SIGTERM); err != nil {
-							t.Fatal(err)
-						}
-					}
-					time.Sleep(50 * time.Millisecond)
-					continue
-				}
-				break
-			}
+			err = waitTerm(t, done, func() (string, bool) {
+				data, _ := os.ReadFile(f.Name())
+				log, _ := os.ReadFile(calls)
+				return fmt.Sprintf("output %q, calls %q", data, log), at != "" && strings.Contains(string(data)+string(log), at)
+			}, func() error { return c.Process.Signal(syscall.SIGTERM) }, func() { c.Process.Kill() })
 			data, _ := os.ReadFile(f.Name())
 			log, _ := os.ReadFile(calls)
 			got := string(data) + string(log)
@@ -492,28 +505,16 @@ esac
 				}
 				done := make(chan error, 1)
 				go func() { done <- c.Wait() }()
-				for i, termed := 0, false; ; i++ {
-					select {
-					case err = <-done:
-					default:
-						data, _ := os.ReadFile(log)
-						if i == 400 {
-							syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
-							<-done
-							t.Fatalf("no exit in 20s; log %q", data)
-						}
-						if !termed && strings.Contains(string(data), kind.at) {
-							termed = true
-							if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); err != nil {
-								t.Fatal(err)
-							}
-							os.Remove(filepath.Join(home, "hold."+kind.hold))
-						}
-						time.Sleep(50 * time.Millisecond)
-						continue
+				err = waitTerm(t, done, func() (string, bool) {
+					data, _ := os.ReadFile(log)
+					return fmt.Sprintf("log %q", data), strings.Contains(string(data), kind.at)
+				}, func() error {
+					err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM)
+					if err == nil {
+						os.Remove(filepath.Join(home, "hold."+kind.hold))
 					}
-					break
-				}
+					return err
+				}, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
 			} else {
 				out, err = c.CombinedOutput()
 			}
