@@ -13,15 +13,14 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
    manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
    foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
    under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
-   registration file exists), `loaded` (the user manager has it), `current` (the file is what
-   `install` would write now) and `restart_needed`: after you install a new munsu binary, it
+   registration file exists), `loaded` (the user manager has it), `current` (the file matches
+   `install`) and `restart_needed`: after you install a new munsu binary, it
    stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,
    `--worktree` and `--layout` set that project's keys; without it they set the defaults.
    A layout key (`--layout` here, or in `munsu config edit`) must name a layout that loads and passes
    `munsu check`; init refuses any other before it writes, and `munsu config edit` refuses a config that adds an error `munsu check` does not already report. Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
-   `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it
-   fails on a layout `config.yaml` names that does not exist, does not load or fails validation, or a project whose path does not exist (`munsu check` only warns of that). Its `dead_seat` names a dead seat
-   only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
+   `munsu doctor` names what is missing, each with its fix; it reports no error in a harness or layout file (`munsu check` does), but it fails on a layout `config.yaml` names that does not exist, does not load or fails validation, or a project whose path does not exist (`munsu check` only warns of that).
+   Its `dead_seat` names a dead seat until you hear of its exit; `munsu ls <id>` still shows it dead.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task, or a task whose task.yaml or layout.yaml does not load: munsu skips it
    and deletes nothing, so move a stray out; fix a task's file, and move its dir out only once its seats no longer run. Its one `no_watcher` finding means the home's watcher is
    not ready while a task is live; `munsu service status` says why. A watcher is stale once its

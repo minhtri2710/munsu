@@ -254,7 +254,7 @@ func (t *Task) badParent() *refusal.Refusal {
 	return &refusal.Refusal{Why: fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), Step: "fix that line, or end the task with munsu stop " + t.ID}
 }
 
-// suggest turns id into one checkID accepts.
+// suggest turns id into one ValidateID accepts.
 func suggest(id string) string {
 	var b strings.Builder
 	sep := rune(0)
@@ -298,8 +298,15 @@ func load(e Env, id string, locked bool) (*Task, error) {
 		return nil, err
 	}
 	t, err := loadAt(p, id)
-	if err != nil && p.vdir == "" && !IsTask(e.Home, id) && (locked || !starting(e.Home, id)) {
-		if _, lerr := os.Lstat(string(p.dir)); lerr == nil {
+	if err != nil && p.vdir == "" && !IsTask(e.Home, id) {
+		var held bool
+		if !locked {
+			var serr error
+			if held, serr = starting(e.Home, id); serr != nil {
+				return nil, serr
+			}
+		}
+		if _, lerr := os.Lstat(string(p.dir)); lerr == nil && !held {
 			return nil, &refusal.Refusal{Why: string(p.dir) + " is not a task", Step: "munsu doctor names the step"}
 		}
 	}

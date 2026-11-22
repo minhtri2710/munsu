@@ -1,0 +1,254 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+type event struct {
+	Version int       `json:"version"`
+	ID      string    `json:"id"`
+	Type    string    `json:"type"`
+	Time    time.Time `json:"time"`
+	Subject string    `json:"subject"`
+	Data    any       `json:"data"`
+}
+
+func taskEvent(kind string, t taskView, now time.Time) event {
+	return event{Version: 1, ID: t.UUID + ":" + kind, Type: kind, Time: now.UTC(), Subject: "task/" + t.UUID, Data: t}
+}
+
+type observer struct {
+	env      task.Env
+	live     map[string]bool // by UUID, since an id can be reused
+	archived map[string]bool // by record name
+}
+
+func baseline(home store.Home) (*observer, error) {
+	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}}
+	ts, _, err := task.Scan(o.env)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		if t.UUID != "" {
+			o.live[t.UUID] = true
+		}
+	}
+	records, err := archived(home)
+	for _, rec := range records {
+		o.archived[rec] = true
+	}
+	return o, err
+}
+
+func archived(home store.Home) ([]string, error) {
+	ents, err := os.ReadDir(home.Done())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var names []string
+	for _, ent := range ents {
+		if _, _, ok := taskdir.ParseRecord(ent.Name()); ok && ent.IsDir() {
+			names = append(names, ent.Name())
+		}
+	}
+	return names, err
+}
+
+func (o *observer) poll(now time.Time, emit func(event)) error {
+	ts, _, err := task.Scan(o.env)
+	if err != nil {
+		return err
+	}
+	// Scan archives after live tasks so a start and stop between polls also yields both events.
+	records, err := archived(o.env.Home)
+	if err != nil {
+		return err
+	}
+	present := make(map[string]bool, len(records))
+	stopped := make(map[string]bool)
+	for _, name := range records {
+		if o.archived[name] {
+			present[name] = true
+			continue
+		}
+		t, err := task.LoadRecord(o.env, name)
+		if err != nil || t.UUID == "" {
+			continue
+		}
+		present[name], stopped[t.UUID] = true, true
+		if !o.live[t.UUID] {
+			emit(taskEvent("task.started", view(t, "live"), now))
+		}
+		emit(taskEvent("task.stopped", view(t, "stopped"), now))
+		delete(o.live, t.UUID)
+	}
+	o.archived = present
+	for _, t := range ts {
+		if t.UUID == "" || o.live[t.UUID] || stopped[t.UUID] {
+			continue
+		}
+		// A start can write task.yaml and roll it back while holding the task lock.
+		lk, err := store.TryLockTasks(o.env.Home, []string{t.ID})
+		if err != nil {
+			continue
+		}
+		current, err := task.Load(o.env, t.ID)
+		lk.Unlock()
+		if err == nil && t.UUID == current.UUID {
+			o.live[t.UUID] = true
+			emit(taskEvent("task.started", view(current, "live"), now))
+		}
+	}
+	return nil
+}
+
+type Webhooks struct {
+	ob     *observer
+	urls   []string
+	secret []byte
+	client *http.Client
+	log    *log.Logger
+}
+
+func ValidateWebhook(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+		return errors.New("use an absolute webhook URL without userinfo or a fragment")
+	}
+	ip, _ := netip.ParseAddr(u.Hostname())
+	if u.Scheme != "https" && !(u.Scheme == "http" && ip.IsLoopback()) {
+		return errors.New("use HTTPS, or HTTP on a literal loopback address")
+	}
+	return nil
+}
+
+func NewWebhooks(home store.Home, urls []string, secret string, log *log.Logger) (*Webhooks, error) {
+	ob, err := baseline(home)
+	if err != nil {
+		return nil, err
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return &Webhooks{ob: ob, urls: urls, secret: []byte(secret), log: log, client: &http.Client{
+		Transport: transport, Timeout: 5 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}, nil
+}
+
+func (h *Webhooks) Run(ctx context.Context) {
+	var workers sync.WaitGroup
+	defer h.client.CloseIdleConnections()
+	defer workers.Wait()
+
+	queues := make([]chan delivery, len(h.urls))
+	for i, endpoint := range h.urls {
+		q := make(chan delivery, 64)
+		queues[i] = q
+		workers.Go(func() {
+			for ctx.Err() == nil {
+				select {
+				case <-ctx.Done():
+					return
+				case d := <-q:
+					if err := h.deliver(ctx, endpoint, d.body); err != nil && ctx.Err() == nil {
+						h.log.Printf("webhook %d: event %s: %v", i+1, d.id, err)
+					}
+				}
+			}
+		})
+	}
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			if err := h.ob.poll(now, func(e event) {
+				body, err := json.Marshal(e)
+				if err != nil {
+					h.log.Printf("encode event %s: %v", e.ID, err)
+					return
+				}
+				for i, q := range queues {
+					select {
+					case q <- delivery{e.ID, body}:
+					default:
+						h.log.Printf("webhook %d: dropped event %s: delivery queue is full", i+1, e.ID)
+					}
+				}
+			}); err != nil {
+				h.log.Printf("observe task lifecycle: %v", err)
+			}
+		}
+	}
+}
+
+type delivery struct {
+	id   string
+	body []byte
+}
+
+func (h *Webhooks) deliver(ctx context.Context, url string, body []byte) error {
+	var err error
+	for _, delay := range []time.Duration{0, time.Second, 2 * time.Second} {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		var retry bool
+		retry, err = h.post(ctx, url, body)
+		if !retry {
+			break
+		}
+	}
+	return err
+}
+
+func (h *Webhooks) post(ctx context.Context, url string, body []byte) (retry bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	if err != nil {
+		return false, errors.New("cannot build HTTP request")
+	}
+	stamp := strconv.FormatInt(time.Now().Unix(), 10)
+	mac := hmac.New(sha256.New, h.secret)
+	mac.Write([]byte(stamp + "."))
+	mac.Write(body)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Munsu-Timestamp", stamp)
+	req.Header.Set("X-Munsu-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	res, err := h.client.Do(req)
+	if err != nil {
+		// A url.Error can include receiver credentials in its URL.
+		return true, errors.New("HTTP request failed")
+	}
+	res.Body.Close()
+	if code := res.StatusCode; code < 200 || code >= 300 {
+		return code == 429 || code >= 500, fmt.Errorf("HTTP %d", code)
+	}
+	return false, nil
+}

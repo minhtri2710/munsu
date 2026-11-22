@@ -247,6 +247,18 @@ func regular(f *os.File, path string, err error) (*os.File, error) {
 	return f, nil
 }
 
+// ReadPrefixNoFollow returns up to n bytes, including any bytes read before an error.
+// opened reports whether OpenNoFollow succeeded.
+func ReadPrefixNoFollow(path string, n int64) (data []byte, opened bool, err error) {
+	f, err := OpenNoFollow(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	data, err = io.ReadAll(io.LimitReader(f, n))
+	return data, true, err
+}
+
 func ReadNoFollow(path string, max int64) ([]byte, error) {
 	f, err := OpenNoFollow(path)
 	if err != nil {
@@ -329,13 +341,23 @@ func (l *Lock) Unlock() {
 	l.fds = nil
 }
 
-func Held(path string, flag int) bool {
+// Held probes, without blocking, whether another holds path's flock. A missing path is free; a
+// path that cannot be opened or flocked otherwise is an error, never free.
+func Held(path string, flag int) (bool, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|flag, 0)
-	if err != nil {
-		return false
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	defer Unflock(f)
-	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+	switch err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return true, nil
+	case err != nil:
+		return false, &fs.PathError{Op: "flock", Path: path, Err: err}
+	}
+	return false, nil
 }
 
 // Unflock drops f's flock, then closes f. A close alone leaves the flock held while a child

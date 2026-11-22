@@ -71,7 +71,9 @@ func Shown(lines []string) bool {
 // acted on. ready is the caller's check that a watcher runs, which a revive needs.
 func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdir.SeatState, ready func() error) error {
 	tag, noIdent := t.ID+"/"+seat, ss.IdentErr != nil
-	if Claimed(e.Home, t.ID, seat) {
+	if held, err := Claimed(e.Home, t.ID, seat); err != nil {
+		return fmt.Errorf("seat %s: %w", tag, err)
+	} else if held {
 		return fmt.Errorf("seat %s is starting: munsu is spawning it; attach once munsu ls %[1]s reads it alive", tag)
 	}
 	if list := h.Can().Husks; list != nil && noIdent {

@@ -111,8 +111,15 @@ func ReadFile(h store.Home) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(f)
+	return readAll(f)
 }
+
+// MaxSize is the most bytes of config.yaml that load; a file over it does not, so the watcher's
+// read on every pass stays bounded.
+const MaxSize = 1 << 20
+
+// readAll reads one byte past MaxSize, enough for Parse to refuse a file over it.
+func readAll(f *os.File) ([]byte, error) { return io.ReadAll(io.LimitReader(f, MaxSize+1)) }
 
 // LooseMode is the mode of the config.yaml that ReadFile reads when group or others can read it,
 // which can hold plugin settings such as an ntfy topic.
@@ -152,6 +159,9 @@ var places = []store.Place{
 }
 
 func Parse(h store.Home, data []byte) (*Config, error) {
+	if len(data) > MaxSize {
+		return nil, badConfig{fmt.Errorf("%s is over %d bytes", h.Config(), MaxSize), false}
+	}
 	c := &Config{}
 	if err := store.DecodeYAML(data, c); err != nil && err != io.EOF {
 		return nil, badConfig{fmt.Errorf("%s: %w", h.Config(), store.PlaceKeys(err, places)), false}
@@ -214,7 +224,7 @@ func Update(h store.Home, change func(*Config) error) (changed bool, err error) 
 	f, err := open(h)
 	if err == nil {
 		defer f.Close()
-		data, err = io.ReadAll(f)
+		data, err = readAll(f)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil

@@ -52,6 +52,8 @@
     layout [command] [--flags]          Layouts
     plugin [command] [--flags]          Plugins
     schedule [command] [--flags]        Cron scheduled automations
+    serve [--flags]                     Serve the local HTTP API and outbound
+                                        webhooks
     service [command] [--flags]         The home's watcher service
     skill [--flags]                     Print a SKILL.md that teaches an agent
                                         to lead munsu tasks
