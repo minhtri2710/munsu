@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,6 +84,21 @@ func TestFormulaDiamond(t *testing.T) {
 				}
 			}
 			wait("running", "running", "pending", "pending", "pending")
+			type queueItem struct {
+				ID    string
+				After []string
+			}
+			var queued []queueItem
+			out := r.must("queue")
+			if err := json.Unmarshal([]byte(out), &queued); err != nil {
+				t.Fatalf("queue printed %s (%v)", out, err)
+			}
+			for id, after := range map[string][]string{b: {a}, c: {a}, d: {b, c}} {
+				i := slices.IndexFunc(queued, func(k queueItem) bool { return k.ID == id })
+				if i < 0 || !slices.Equal(queued[i].After, after) {
+					t.Fatalf("queue %s: want %s after %v", out, id, after)
+				}
+			}
 			noTask(b)
 			noTask(c)
 			noTask(d)

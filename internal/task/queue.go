@@ -15,31 +15,43 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-type dependency struct {
+type TaskRef struct {
 	ID   string `yaml:"id"`
 	UUID string `yaml:"uuid"`
 }
 
+type QueueTask struct {
+	TaskRef
+	Brief, Layout, Harness string
+	After                  []string
+}
+
 type queuedStart struct {
-	ID       string       `yaml:"id"`
-	UUID     string       `yaml:"uuid"`
-	Brief    string       `yaml:"brief"`
-	Layout   string       `yaml:"layout"`
-	Project  string       `yaml:"project"`
-	Harness  string       `yaml:"harness,omitempty"`
-	Host     string       `yaml:"host"`
-	Lead     pane.Addr    `yaml:"lead,omitempty"`
-	After    []dependency `yaml:"after,omitempty"`
-	Starting bool         `yaml:"starting,omitempty"`
-	Failure  string       `yaml:"failure,omitempty"`
+	ID         string    `yaml:"id"`
+	UUID       string    `yaml:"uuid"`
+	Brief      string    `yaml:"brief"`
+	Layout     string    `yaml:"layout"`
+	Project    string    `yaml:"project"`
+	Harness    string    `yaml:"harness,omitempty"`
+	Host       string    `yaml:"host"`
+	Lead       pane.Addr `yaml:"lead,omitempty"`
+	After      []TaskRef `yaml:"after,omitempty"`
+	NormalStop bool      `yaml:"normal_stop,omitempty"`
+	Starting   bool      `yaml:"starting,omitempty"`
+	Failure    string    `yaml:"failure,omitempty"`
 }
 
 type QueueItem struct {
-	ID      string   `json:"id"`
-	Project string   `json:"project"`
-	State   string   `json:"state"`
-	After   []string `json:"after,omitempty"`
-	Blocked []string `json:"blocked,omitempty"`
+	ID       string   `json:"id"`
+	Project  string   `json:"project"`
+	State    string   `json:"state"`
+	After    []string `json:"after,omitempty"`
+	Blocked  []string `json:"blocked,omitempty"`
+	terminal bool
+}
+
+type QueueProgress struct {
+	State, Error string
 }
 
 type QueueRecord struct {
@@ -78,17 +90,6 @@ func queueIndex(q []queuedStart, id string) int {
 	return slices.IndexFunc(q, func(k queuedStart) bool { return k.ID == id })
 }
 
-func QueuedAs(home store.Home, id, uuid string) (failure string, found bool, err error) {
-	q, err := readQueue(home)
-	if err != nil {
-		return "", false, err
-	}
-	if i := queueIndex(q, id); i >= 0 && q[i].UUID == uuid {
-		return q[i].Failure, true, nil
-	}
-	return "", false, nil
-}
-
 func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 	lk, err := lockFile(e.Home.QueueLock())
 	if err != nil {
@@ -113,8 +114,8 @@ func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 	return store.WriteFile(e.Home.Queue(), data, 0o600)
 }
 
-func queueDeps(e Env, q []queuedStart, o StartOpts) ([]dependency, error) {
-	var deps []dependency
+func queueDeps(e Env, q []queuedStart, o StartOpts) ([]TaskRef, error) {
+	var deps []TaskRef
 	for _, id := range o.After {
 		if err := ValidateID(id); err != nil {
 			return nil, err
@@ -122,11 +123,11 @@ func queueDeps(e Env, q []queuedStart, o StartOpts) ([]dependency, error) {
 		if id == o.ID {
 			return nil, &refusal.Refusal{Why: "task " + id + " cannot depend on itself", Step: "drop --after " + id}
 		}
-		var d dependency
+		var d TaskRef
 		i := queueIndex(q, id)
 		switch {
 		case i >= 0:
-			d = dependency{id, q[i].UUID}
+			d = TaskRef{id, q[i].UUID}
 		default:
 			t, err := Load(e, id)
 			if errors.As(err, new(*store.NoTask)) {
@@ -143,7 +144,7 @@ func queueDeps(e Env, q []queuedStart, o StartOpts) ([]dependency, error) {
 			if t == nil {
 				return nil, &refusal.Refusal{Why: "unknown prerequisite " + id, Step: "start " + id + " first or drop --after " + id}
 			}
-			d = dependency{id, t.UUID}
+			d = TaskRef{id, t.UUID}
 		}
 		if !slices.Contains(deps, d) {
 			deps = append(deps, d)
@@ -153,13 +154,13 @@ func queueDeps(e Env, q []queuedStart, o StartOpts) ([]dependency, error) {
 }
 
 func queueCycle(q []queuedStart) string {
-	by := make(map[dependency]queuedStart, len(q))
+	by := make(map[TaskRef]queuedStart, len(q))
 	for _, k := range q {
-		by[dependency{k.ID, k.UUID}] = k
+		by[TaskRef{k.ID, k.UUID}] = k
 	}
-	visiting, visited := map[dependency]bool{}, map[dependency]bool{}
-	var visit func(dependency) string
-	visit = func(d dependency) string {
+	visiting, visited := map[TaskRef]bool{}, map[TaskRef]bool{}
+	var visit func(TaskRef) string
+	visit = func(d TaskRef) string {
 		if visiting[d] {
 			return d.ID
 		}
@@ -177,26 +178,52 @@ func queueCycle(q []queuedStart) string {
 		return ""
 	}
 	for _, k := range q {
-		if id := visit(dependency{k.ID, k.UUID}); id != "" {
+		if id := visit(TaskRef{k.ID, k.UUID}); id != "" {
 			return id
 		}
 	}
 	return ""
 }
 
-func queueStatus(e Env, q []queuedStart, k queuedStart) QueueItem {
+type queueView struct {
+	env    Env
+	items  map[TaskRef]queuedStart
+	strict map[TaskRef]QueueProgress
+}
+
+func viewQueue(e Env, q []queuedStart) *queueView {
+	v := &queueView{env: e, items: make(map[TaskRef]queuedStart, len(q)), strict: make(map[TaskRef]QueueProgress)}
+	for _, k := range q {
+		v.items[TaskRef{k.ID, k.UUID}] = k
+	}
+	return v
+}
+
+func (view *queueView) status(k queuedStart) QueueItem {
 	v := QueueItem{ID: k.ID, Project: k.Project, State: "ready"}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
-		if i := queueIndex(q, d.ID); i >= 0 && q[i].UUID == d.UUID {
+		if k.NormalStop {
+			p := view.progress(d)
+			switch p.State {
+			case "failed", "blocked":
+				v.terminal = true
+				v.Blocked = append(v.Blocked, d.ID+" did not complete")
+			case "done":
+			default:
+				v.Blocked = append(v.Blocked, d.ID+" has not completed")
+			}
+			continue
+		}
+		if _, ok := view.items[d]; ok {
 			v.Blocked = append(v.Blocked, d.ID+" is queued")
 			continue
 		}
-		t, err := LoadAs(e, d.ID, d.UUID)
+		t, err := LoadAs(view.env, d.ID, d.UUID)
 		switch {
 		case err != nil:
 			v.Blocked = append(v.Blocked, d.ID+" is unavailable")
-		case t.dir == placeOf(e.Home, d.ID).dir:
+		case t.dir == placeOf(view.env.Home, d.ID).dir:
 			v.Blocked = append(v.Blocked, d.ID+" is still active")
 		default:
 			switch reason := readReason(t.dir); {
@@ -219,6 +246,56 @@ func queueStatus(e Env, q []queuedStart, k queuedStart) QueueItem {
 		v.State = "blocked"
 	}
 	return v
+}
+
+// progress reports the lifecycle of a task that must complete with munsu stop.
+func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
+	if prior, ok := v.strict[ref]; ok {
+		return prior
+	}
+	v.strict[ref] = QueueProgress{State: "blocked", Error: "dependency cycle"}
+	defer func() { v.strict[ref] = p }()
+	if t, err := Load(v.env, ref.ID); err == nil && t.UUID == ref.UUID {
+		return QueueProgress{State: "running"}
+	}
+	r, err := StoppedAs(v.env, ref.ID, ref.UUID)
+	switch {
+	case err != nil:
+		return QueueProgress{"failed", err.Error()}
+	case r != nil && r.Reason != StopCommand:
+		return QueueProgress{"failed", "task ended without a normal munsu stop: " + r.Why}
+	case r != nil && r.StopApplied():
+		return QueueProgress{State: "done"}
+	case r != nil:
+		return QueueProgress{State: "running"}
+	}
+	if k, ok := v.items[ref]; ok {
+		switch {
+		case k.Failure != "":
+			return QueueProgress{"failed", k.Failure}
+		case k.Starting:
+			return QueueProgress{State: "pending"}
+		default:
+			if s := v.status(k); s.terminal {
+				return QueueProgress{"blocked", strings.Join(s.Blocked, "; ")}
+			}
+			return QueueProgress{State: "pending"}
+		}
+	}
+	return QueueProgress{"failed", "task is not queued, live, or archived"}
+}
+
+func QueueProgressOf(e Env, tasks []TaskRef) ([]QueueProgress, error) {
+	q, err := readQueue(e.Home)
+	if err != nil {
+		return nil, err
+	}
+	view := viewQueue(e, q)
+	out := make([]QueueProgress, len(tasks))
+	for i, ref := range tasks {
+		out[i] = view.progress(ref)
+	}
+	return out, nil
 }
 
 func rootCapacity(e Env) error {
@@ -248,8 +325,9 @@ func Queue(e Env) ([]QueueItem, error) {
 	if wait == nil {
 		wait = e.headroom("munsu queue")
 	}
+	view := viewQueue(e, q)
 	for _, k := range q {
-		v := queueStatus(e, q, k)
+		v := view.status(k)
 		if v.State == "ready" && wait != nil {
 			v.State = "blocked"
 			v.Blocked = append(v.Blocked, wait.Error())
@@ -285,6 +363,58 @@ func reserved(q []queuedStart, id, uuid string) error {
 	return nil
 }
 
+func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
+	hostName := e.Config.Host(project)
+	host, err := e.Host(hostName)
+	if err != nil {
+		return configHost(err)
+	}
+	lead, err := adopt(host)
+	if err != nil {
+		return err
+	}
+	batch := make([]queuedStart, 0, len(tasks))
+	refs := make(map[string]TaskRef, len(tasks))
+	for _, t := range tasks {
+		if err := ValidateID(t.ID); err != nil {
+			return err
+		}
+		if _, exists := refs[t.ID]; exists {
+			return fmt.Errorf("task %s appears twice in the batch", t.ID)
+		}
+		refs[t.ID] = t.TaskRef
+	}
+	for _, t := range tasks {
+		k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout,
+			Project: project, Harness: t.Harness, Host: hostName, Lead: lead, NormalStop: true}
+		for _, id := range t.After {
+			ref, ok := refs[id]
+			if !ok {
+				return fmt.Errorf("task %s has an unknown batch prerequisite %s", t.ID, id)
+			}
+			k.After = append(k.After, ref)
+		}
+		batch = append(batch, k)
+	}
+	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+		for _, k := range batch {
+			if err := reserved(q, k.ID, ""); err != nil {
+				return nil, err
+			}
+			if _, err := os.Lstat(e.Home.Tasks(k.ID)); err == nil {
+				return nil, taskExists(e, k.ID)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+		q = append(q, batch...)
+		if id := queueCycle(q); id != "" {
+			return nil, fmt.Errorf("dependency cycle through task %s", id)
+		}
+		return q, nil
+	})
+}
+
 func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool) error {
 	k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: o.Brief, Layout: t.Layout.Name,
 		Project: t.Project, Harness: resolvedHarness, Host: t.Host}
@@ -300,7 +430,8 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 		if id := queueCycle(append(q, k)); id != "" {
 			return nil, &refusal.Refusal{Why: "dependency cycle through task " + id, Step: "remove the cycle before queueing another task"}
 		}
-		v := queueStatus(e, q, k)
+		view := viewQueue(e, q)
+		v := view.status(k)
 		if force {
 			v.Blocked = append(v.Blocked, errQueueCapacity.Error())
 		} else if v.State == "ready" {
@@ -311,7 +442,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			}
 			if len(v.Blocked) == 0 {
 				for _, older := range q {
-					state := queueStatus(e, q, older).State
+					state := view.status(older).State
 					if state == "ready" || state == "starting" {
 						v.Blocked = append(v.Blocked, "waiting behind "+older.ID)
 						break
@@ -376,12 +507,13 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	}
 	var k queuedStart
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+		view := viewQueue(e, q)
 		for i := range q {
 			if q[i].Starting {
 				k = q[i]
 				return nil, nil
 			}
-			if queueStatus(e, q, q[i]).State != "ready" {
+			if view.status(q[i]).State != "ready" {
 				continue
 			}
 			if rootCapacity(e) != nil || e.headroom("") != nil {
