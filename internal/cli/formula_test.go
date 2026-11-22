@@ -1,12 +1,21 @@
 package cli
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
 func TestFormulaInputs(t *testing.T) {
 	const valid = "name: flow\nvars: {topic: {}, layout: {default: solo}}\nsteps:\n- {id: run, brief: 'do ${topic}', layout: '${layout}'}\n"
+	graph := func(n int) string {
+		var b strings.Builder
+		b.WriteString("name: flow\nsteps:\n")
+		for i := range n {
+			fmt.Fprintf(&b, "- {id: step-%d, brief: run}\n", i)
+		}
+		return b.String()
+	}
 	cases := []struct {
 		name, raw, command, value, project, seat, want string
 	}{
@@ -14,6 +23,8 @@ func TestFormulaInputs(t *testing.T) {
 		{"missing formula", valid, "show", "other", "", "", "no formula"},
 		{"mismatched name", strings.Replace(valid, "name: flow", "name: other", 1), "show", "flow", "", "", "does not match"},
 		{"empty graph", "name: flow\nsteps: []\n", "show", "flow", "", "", "define 1 to"},
+		{"1000 steps", graph(1000), "show", "flow", "", "", "999 steps"},
+		{"999 steps", graph(999), "show", "flow", "", "", ""},
 		{"invalid variable name", strings.Replace(valid, "topic: {}", "bad-name: {}", 1), "show", "flow", "", "", "invalid variable name"},
 		{"invalid step id", strings.Replace(valid, "id: run", "id: ../run", 1), "show", "flow", "", "", "invalid step id"},
 		{"duplicate step", valid + "- {id: run, brief: again}\n", "show", "flow", "", "", "duplicate step"},
