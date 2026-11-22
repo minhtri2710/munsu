@@ -82,6 +82,11 @@ Each POST contains a v1 JSON event:
 - `task.started` observes a new task record, not that all its seats are ready. Resuming the same
   run does not emit it again.
 - `task.stopped` observes the move to the stopped archive, even if a later stop hook fails.
+- `task.queued` observes a new queue entry (`data.state: "queued"`), whether it is waiting for
+  prerequisites or capacity. A queued task that launches emits the usual `task.started` with the same UUID.
+- `task.queue_failed` observes a queued launch failure that leaves the entry in the queue
+  (`data.state: "failed"`). Inspect it with `munsu queue`; the webhook does not send error text.
+  Cancellation is not emitted: a missing queue entry alone does not prove it was cancelled.
 - `time` records when serve observed the event in UTC. Events are independent of how the task
   changed (HTTP, CLI, or watcher). Briefs, mail, and repository contents are not sent.
 
@@ -93,6 +98,7 @@ unknown event types and fields.
 
 Any 2xx acknowledges delivery. Network errors, 429 and 5xx get up to two retries after 1 and 2
 seconds; each attempt has a 5-second timeout. Each receiver has its own ordered, bounded in-memory
-queue. Drops and final failures are logged. Delivery is best effort: serve polls local task records
-once per second, starts from existing records without replaying them, and does not persist pending
-deliveries across restarts.
+queue. Drops and final failures are logged. Delivery is best effort: serve polls local task and
+queue records once per second, starts from existing records without replaying them, and does not
+persist pending deliveries across restarts. Queue entries added and removed between polls may not
+produce a `task.queued` event.

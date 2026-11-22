@@ -112,7 +112,7 @@ func TestHTTPAPI(t *testing.T) {
 		data, err := io.ReadAll(resp.Body)
 		return resp.StatusCode, data, err
 	}
-	call := func(method, path, body string, code int, tokens ...string) {
+	call := func(method, path, body string, code int, tokens ...string) []byte {
 		t.Helper()
 		status, got, err := request(method, path, body)
 		if err != nil || status != code {
@@ -123,6 +123,7 @@ func TestHTTPAPI(t *testing.T) {
 				t.Fatalf("%s %s: expected %q in %s", method, path, tok, got)
 			}
 		}
+		return got
 	}
 	receive := func(uuid, kind, state string) string {
 		t.Helper()
@@ -162,7 +163,12 @@ func TestHTTPAPI(t *testing.T) {
 	if second := receive(uuid, "task.started", "live"); first != second {
 		t.Fatal("webhook payload changed on retry")
 	}
-	call("POST", "/v1/tasks", `{"id":"queued-api","project":"app","brief":"private brief","harness":"fake"}`, 202, `"state":"queued"`)
+	queued := call("POST", "/v1/tasks", `{"id":"queued-api","project":"app","brief":"private brief","harness":"fake"}`, 202, `"state":"queued"`)
+	var accepted struct{ UUID string }
+	if err := json.Unmarshal(queued, &accepted); err != nil || accepted.UUID == "" {
+		t.Fatalf("queued response has no UUID: %s: %v", queued, err)
+	}
+	receive(accepted.UUID, "task.queued", "queued")
 	call("GET", "/v1/tasks/queued-api", "", 404, "task not found")
 	r.must("queue", "cancel", "queued-api")
 	call("POST", "/v1/tasks/from-api/stop", `{"uuid":"wrong-uuid"}`, 409, "UUID")
