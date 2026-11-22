@@ -11,6 +11,8 @@ Representative paths are shown below; not every host, seat or task creates every
   config.yaml
   harnesses/<name>.yaml
   layouts/<name>.yaml
+  formulas/<name>.yaml
+  formula-runs/<run-id>/run.yaml # rendered steps, task identities and states
   prompts/
   plugins/<name>/plugin.yaml
   watch.lock

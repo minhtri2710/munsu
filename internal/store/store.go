@@ -69,6 +69,12 @@ func (h Home) Tmp(elem ...string) string     { return h.join(append([]string{"t"
 func (h Home) Cache(elem ...string) string   { return h.join(append([]string{"cache"}, elem...)...) }
 func (h Home) Verify(elem ...string) string  { return h.join(append([]string{"verify"}, elem...)...) }
 func (h Home) Layouts(elem ...string) string { return h.join(append([]string{"layouts"}, elem...)...) }
+func (h Home) Formulas(elem ...string) string {
+	return h.join(append([]string{"formulas"}, elem...)...)
+}
+func (h Home) FormulaRuns(elem ...string) string {
+	return h.join(append([]string{"formula-runs"}, elem...)...)
+}
 func (h Home) Harnesses(elem ...string) string {
 	return h.join(append([]string{"harnesses"}, elem...)...)
 }

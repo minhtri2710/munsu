@@ -29,6 +29,8 @@ import (
 
 type StartOpts struct {
 	ID, Brief, Layout, Project string
+	// UUID is the preassigned identity of a formula step's new task.
+	UUID string
 	// BriefGiven is set when the caller passed a brief, even an empty one.
 	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none.
@@ -144,6 +146,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	// check it can make before writing.
 	var council *Task
 	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
+		if o.UUID != "" {
+			return nil, taskExists(e, o.ID)
+		}
 		if o.Brief == "" {
 			if err := retire(ctx, e, k, o.DryRun); err != nil {
 				return nil, err
@@ -198,7 +203,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, noProject(e, o.Project)
 	}
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
-	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
+	if o.UUID == "" {
+		o.UUID = NewUUID()
+	}
+	t := &Task{ID: o.ID, UUID: o.UUID, Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	host, err := e.Host(t.Host)
 	if err != nil {

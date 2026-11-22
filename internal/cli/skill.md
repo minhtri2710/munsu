@@ -40,7 +40,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    munsu signals no watcher; then, or for any other with none, `munsu service install`. A home
    with no registration file is also named `munsu watch`, which you run in place of that install
    where no user manager should run the watcher.
-   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
+   `munsu check` validates the files in `~/.munsu` (config, formulas, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
    run. It and `munsu doctor` also warn, without failing, when a role that sets no harness would
@@ -350,17 +350,13 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 
 ## Many tasks at once
 
-Start a standing `fleet` task instead of leading each task yourself. Its captain seat starts
-child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
-with `munsu send lead`. A child start names its layout with `--layout`, one of the parent
-layout's `children.layouts` (`munsu layout show fleet`), as in `munsu start <child> --layout solo --brief FILE` typed in the captain's seat; without it the start is refused.
+For a dependency graph of root tasks, use `munsu formula run` and `munsu formula status <run-id>`; an ordinary completed stop unlocks dependent steps.
+To delegate instead, start a standing `fleet` task: its captain starts and leads children on `solo`, `council-review`, `squad` or `scout` and reports with `munsu send lead`.
+A child start must name one of the parent's `children.layouts` (`munsu layout show fleet`) with `--layout`, as in `munsu start <child> --layout solo --brief FILE` in the captain's seat.
 You talk to the captain, and `munsu ls` shows the whole tree (`--json`: a parent's live child ids under `children`, each child's parent seat under `parent`). Stopping a task with live children needs `--children stop` or `--children reparent`,
-and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`);
-reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with
-`can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
-refused. A child runs in the parent's project unless its `--project` names another, and that
-project must be in the parent layout's `children.projects`, which defaults to the parent's own;
-to let a captain start children in other projects, list them there in a copy of the layout.
+and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`).
+Reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with `can_start` (the `fleet` captain) can start children from a seat.
+A child defaults to its parent's project. A different `--project` must be in the parent's `children.projects`; list other projects there in a copy of the layout.
 When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
 and the primary to push it from. `max_tasks` (default 16) caps only those child starts, never
 your own `munsu start`, and counts every task in `~/.munsu/tasks`, finished ones not yet
@@ -368,13 +364,9 @@ stopped included; a captain it refuses asks the seat it reports to. `max_load`, 
 default, is a 1-minute load average per CPU over which every `start` of a new task and every
 `spawn`, yours included, refuses as `host_busy`, naming the start to run again with every flag
 you gave. No limit queues: a start any of them refuses, `--wait` included, waits for no room. Both are top-level keys of `config.yaml`, beside
-`defaults`, not under it, and `munsu config show` lists them there. A seat's `start`, `spawn`,
-`review`, `restart` and `stop` are requests: the answer or
-the refusal arrives later in that seat's inbox, and you get no notice of a spawn, start or
-managed stop one asked for, only of one that failed to start; read them in `munsu ls`. The `fleet` captain sets no harness, so it runs
-yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
-`captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
-with `--layout mine`.
+`defaults`, not under it, and `munsu config show` lists them there. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
+You get no notice of a spawn, start or managed stop it asked for, only of one that failed to start; read them in `munsu ls`.
+The `fleet` captain runs your harness. To pin one, use `munsu layout new mine --from fleet`, set `harness:` on `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start with `--layout mine`.
 
 ## Plugin commands
 

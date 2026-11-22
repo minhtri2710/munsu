@@ -9,6 +9,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -22,6 +23,15 @@ munsu check --json`,
 		Annotations: opens(openHome),
 		RunE: func(*cobra.Command, []string) error {
 			errs, warns := task.CheckFiles(a.e)
+			names, err := formula.List(a.e.Home)
+			if err != nil {
+				errs = append(errs, err.Error())
+			}
+			for _, name := range names {
+				if _, err := formula.Load(a.e.Home, name); err != nil {
+					errs = append(errs, err.Error())
+				}
+			}
 			if c, err := config.Load(a.e.Home); err == nil {
 				warns = append(warns, task.NoLeadHarness(a.e, c)...)
 				for _, r := range task.GoneProjects(c) {

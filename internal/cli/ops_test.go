@@ -285,6 +285,8 @@ func TestCheck(t *testing.T) {
 		report string
 	}{
 		{"empty home", nil, 0, `"errors": [],`},
+		{"valid formula", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, brief: work}]\n"}, 0, `"errors": [],`},
+		{"cyclic formula", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, needs: [a], brief: work}]\n"}, 1, "dependency cycle"},
 		{"valid layout and harness", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"warnings": []`},
 		{"a needs_input adapter whose latest pass saw no hook state", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake + needs,
 			"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: clone, hookless: true}\n"}, 0, `$MUNSU_BUSY once a dialog closes, then run munsu harness verify fake"`},
