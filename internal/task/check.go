@@ -198,7 +198,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 		okLayout[r.name] = r.ok()
 	}
 	for _, l := range DanglingLayouts(c, names, func(n string) bool { return !okLayout[n] }) {
-		bad(h.Config(), errors.New(l+"; "+DanglingLayoutStep))
+		bad(h.Config(), errors.New(l.String()+"; "+DanglingLayoutStep))
 	}
 	for i, p := range c.Prompts {
 		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Config(), i, p.File)
@@ -298,21 +298,51 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 // DanglingLayoutStep ends check's error for a layout key that names no layout.
 const DanglingLayoutStep = "pick one from munsu layout list and set it with " + EditConfig
 
-// DanglingLayouts are the layout keys of c that start would refuse: one that names no layout in
-// names, or whose layout refused reports true for.
-func DanglingLayouts(c *config.Config, names []string, refused func(name string) bool) []string {
-	keys := map[string]string{"defaults.layout": c.Defaults.Layout}
-	for p, pc := range c.Projects {
-		keys["projects."+p+".layout"] = pc.Layout
+// LayoutKey is the config key of project's layout, defaults.layout when project is "".
+func LayoutKey(project string) string {
+	if project == "" {
+		return "defaults.layout"
 	}
-	var out []string
+	return "projects." + project + ".layout"
+}
+
+// DanglingLayout is a layout key of a config that start would refuse: Value names no layout in
+// names, or, with Refused, one that does not load or fails validation.
+type DanglingLayout struct {
+	Key, Value string
+	Refused    bool
+}
+
+func (d DanglingLayout) String() string {
+	if d.Refused {
+		return fmt.Sprintf("%s %q names a layout that does not load or fails validation; munsu layout show %s says why", d.Key, d.Value, d.Value)
+	}
+	return fmt.Sprintf("%s %q names no built-in or user layout", d.Key, d.Value)
+}
+
+// JoinDangling joins ds' texts with "; ".
+func JoinDangling(ds []DanglingLayout) string {
+	s := make([]string, len(ds))
+	for i, d := range ds {
+		s[i] = d.String()
+	}
+	return strings.Join(s, "; ")
+}
+
+// DanglingLayouts are the layout keys of c that start would refuse, sorted by key.
+func DanglingLayouts(c *config.Config, names []string, refused func(name string) bool) []DanglingLayout {
+	keys := map[string]string{LayoutKey(""): c.Defaults.Layout}
+	for p, pc := range c.Projects {
+		keys[LayoutKey(p)] = pc.Layout
+	}
+	var out []DanglingLayout
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		switch v := keys[k]; {
 		case v == "":
 		case !slices.Contains(names, v):
-			out = append(out, fmt.Sprintf("%s %q names no built-in or user layout", k, v))
+			out = append(out, DanglingLayout{Key: k, Value: v})
 		case refused(v):
-			out = append(out, fmt.Sprintf("%s %q names a layout that does not load or fails validation; munsu layout show %s says why", k, v, v))
+			out = append(out, DanglingLayout{Key: k, Value: v, Refused: true})
 		}
 	}
 	return out

@@ -170,15 +170,15 @@ munsu init --plugin notify`,
 					c.Projects[name] = pc
 				}
 				// A key init was told to set is always checked; any other only for a new error.
-				target := "defaults.layout "
+				target := task.LayoutKey("")
 				if project != "" {
-					target = "projects." + name + ".layout "
+					target = task.LayoutKey(name)
 				}
-				refs := slices.DeleteFunc(task.DanglingLayouts(c, names, refused), func(r string) bool {
-					return slices.Contains(old, r) && (ly == "" || !strings.HasPrefix(r, target))
+				refs := slices.DeleteFunc(task.DanglingLayouts(c, names, refused), func(r task.DanglingLayout) bool {
+					return slices.Contains(old, r) && (ly == "" || r.Key != target)
 				})
 				if len(refs) > 0 {
-					return fmt.Errorf("%s; pick one from munsu layout list, then run munsu init again", strings.Join(refs, "; "))
+					return fmt.Errorf("%s; pick one from munsu layout list, then run munsu init again", task.JoinDangling(refs))
 				}
 				return nil
 			}); err != nil {
@@ -211,12 +211,12 @@ munsu init --plugin notify`,
 				}
 			}
 			// The layout printed below is the one key whose refusal init leaves in place.
-			lkey := "defaults.layout "
+			lkey := task.LayoutKey("")
 			if pc.Layout != "" {
-				lkey = "projects." + name + ".layout "
+				lkey = task.LayoutKey(name)
 			}
 			for _, r := range task.DanglingLayouts(&now, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)) {
-				if strings.HasPrefix(r, lkey) {
+				if r.Key == lkey {
 					notes = append(notes, fmt.Sprintf("%s, which this init leaves as it is, so start refuses it; %s, then run munsu check", r, task.DanglingLayoutStep))
 				}
 			}
@@ -312,7 +312,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			}
 			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)); len(refs) > 0 {
 				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
-				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
+				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(task.JoinDangling(refs)), Fix: fix, group: "Config", label: "layouts"})
 			}
 			notes = append(notes, task.NoLeadHarness(a.e, c)...)
 		}

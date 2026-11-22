@@ -94,12 +94,12 @@ func retire(ctx context.Context, e Env, k *Task, dryRun bool) error {
 }
 
 func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
-	proj, key := e.Config.Projects[o.Project], "defaults.layout in config.yaml"
+	proj, key := e.Config.Projects[o.Project], LayoutKey("")+" in config.yaml"
 	switch {
 	case o.Layout != "":
 		key = "--layout"
 	case proj.Layout != "":
-		key = "projects." + o.Project + ".layout in config.yaml"
+		key = LayoutKey(o.Project) + " in config.yaml"
 	}
 	l, err := layout.Load(cmp.Or(o.Layout, e.Config.Layout(o.Project)), e.Home.Layouts())
 	if errors.Is(err, layout.ErrNoLayout) {

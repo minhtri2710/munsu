@@ -160,11 +160,11 @@ munsu layout edit mine --file new-mine.yaml`,
 		}
 		var users []string
 		if c.Defaults.Layout == name {
-			users = append(users, "defaults.layout")
+			users = append(users, task.LayoutKey(""))
 		}
 		for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 			if c.Projects[p].Layout == name {
-				users = append(users, "projects."+p+".layout")
+				users = append(users, task.LayoutKey(p))
 			}
 		}
 		if len(users) > 0 && !slices.Contains(layout.Layouts.Builtins(), name) {
