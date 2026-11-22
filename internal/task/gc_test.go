@@ -1,11 +1,13 @@
 package task
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -40,6 +42,21 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 // link. It names each record by its task id and its stop time.
 func TestGC(t *testing.T) {
 	t.Parallel()
+	t.Run(".done is a file", func(t *testing.T) {
+		f := newFixture(t)
+		if err := os.MkdirAll(f.e.Home.Tasks(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f.e.Home.Done(), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		for _, dry := range []bool{false, true} {
+			gone, skipped, err := GC(f.e, 0, dry)
+			if !errors.Is(err, syscall.ENOTDIR) || len(gone) != 0 || len(skipped) != 0 {
+				t.Fatalf("dry=%v: GC = %v, %v, %v; want ENOTDIR and no records", dry, gone, skipped, err)
+			}
+		}
+	})
 	sec := time.Now().Unix()
 	now := strconv.FormatInt(sec, 10)
 	newAt, old17 := time.Unix(sec, 0).UTC().Format(time.RFC3339), "2023-11-14T22:13:20Z"

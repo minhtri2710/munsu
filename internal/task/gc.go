@@ -53,6 +53,9 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
+	if err != nil {
+		return nil, nil, err
+	}
 	if !dry {
 		lk, err := lockFile(e.Home.QueueLock())
 		if err != nil {
