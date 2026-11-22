@@ -3,7 +3,9 @@ package e2e
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -17,6 +19,11 @@ func TestFormulaDiamond(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.write(munsuOf(r.home).Formulas("diamond.yaml"), string(data))
+	solo := read(munsuOf(r.home).Layouts("solo.yaml"))
+	bare := strings.NewReplacer("name: solo", "name: bare", "harness: fake, ", "").Replace(solo)
+	r.write(munsuOf(r.home).Layouts("bare.yaml"), bare)
+	caller := r.path("caller", "fake")
+	r.write(caller, "\"$@\"\n")
 	type step struct{ ID, Task, State, Error string }
 	type run struct {
 		ID, State string
@@ -40,12 +47,27 @@ func TestFormulaDiamond(t *testing.T) {
 			sub := *r
 			sub.t = t
 			r := &sub
-			f := decode(r.must("formula", "run", "diamond", "--project", "app", "--var", "topic=checkout"))
+			args := []string{"formula", "run", "diamond", "--project", "app", "--var", "topic=checkout", "--var", "layout=bare"}
+			var f run
+			if tc.state == "done" {
+				cmd := exec.Command("/bin/sh", append([]string{caller, r.path("bin", "munsu")}, append(args, "--json")...)...)
+				cmd.Env, cmd.Dir = r.env, r.repo
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("formula run from fake: %v\n%s", err, out)
+				}
+				f = decode(string(out))
+			} else {
+				f = decode(r.must(append(args, "--harness", "fake")...))
+			}
 			a, b, c, d := f.Steps[0].Task, f.Steps[1].Task, f.Steps[2].Task, f.Steps[3].Task
 			wait := func(state string, want ...string) run {
 				var status run
 				r.waitFor("formula "+f.ID+" "+state, 20*time.Second, func() bool {
 					status = decode(r.must("formula", "status", f.ID))
+					if status.State == "failed" && state != "failed" {
+						t.Fatalf("formula failed: %+v", status.Steps)
+					}
 					for i, s := range status.Steps {
 						if s.State != want[i] {
 							return false

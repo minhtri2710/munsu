@@ -51,6 +51,8 @@ munsu formula run diamond --project app --var topic=checkout
 
 `formula list` finds definitions, `formula show diamond` validates and displays one, and `formula status <run-id>` shows the instantiated steps, dependencies, task IDs, and states. A variable without a default is required; repeat `--var name=value` to set more than one. Substitution is literal in `brief` and `layout` and does not run a shell. Omitting `layout` uses the project's configured default. `munsu check` also validates the graph and template references offline.
 
+For roles with no harness set in the layout or config, `formula run` records the caller's harness for the watcher. From outside a harness, pass `--harness <name>` or choose a verified harness at the terminal prompt.
+
 The watcher starts each step as an ordinary munsu task once all its dependencies are done. Review and integrate its work as usual, then run `munsu stop <task-id>` to complete the step. A hand-in alone does not complete it. If a stop plugin leaves work pending, the step waits until you retry the stop successfully. A discarded step or a start that creates no task fails; dependent steps are blocked, but independent branches continue. If a task was created and only a seat failed to start, fix the cause and resume it with `munsu start <task-id>`. Normal task and worktree limits still apply. Dependencies control ordering, not artifact transfer or branch merging. The watcher resumes from the saved run if restarted; editing the formula does not change an instantiated run.
 
 ## Route mail and ring a doorbell

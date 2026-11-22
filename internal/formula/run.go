@@ -32,17 +32,18 @@ type Run struct {
 }
 
 type RunStep struct {
-	ID     string   `yaml:"id" json:"id"`
-	Needs  []string `yaml:"needs,omitempty" json:"needs,omitempty"`
-	Layout string   `yaml:"layout,omitempty" json:"layout,omitempty"`
-	Brief  string   `yaml:"brief" json:"-"`
-	Task   string   `yaml:"task" json:"task"`
-	UUID   string   `yaml:"uuid" json:"-"`
-	State  string   `yaml:"state" json:"state"`
-	Error  string   `yaml:"error,omitempty" json:"error,omitempty"`
+	ID      string   `yaml:"id" json:"id"`
+	Needs   []string `yaml:"needs,omitempty" json:"needs,omitempty"`
+	Layout  string   `yaml:"layout,omitempty" json:"layout,omitempty"`
+	Harness string   `yaml:"harness,omitempty" json:"-"`
+	Brief   string   `yaml:"brief" json:"-"`
+	Task    string   `yaml:"task" json:"task"`
+	UUID    string   `yaml:"uuid" json:"-"`
+	State   string   `yaml:"state" json:"state"`
+	Error   string   `yaml:"error,omitempty" json:"error,omitempty"`
 }
 
-func Instantiate(e task.Env, name, project string, assignments []string) (*Run, error) {
+func Instantiate(e task.Env, name string, assignments []string, opts task.StartOpts) (*Run, error) {
 	d, err := Load(e.Home, name)
 	if err != nil {
 		return nil, err
@@ -51,14 +52,27 @@ func Instantiate(e task.Env, name, project string, assignments []string) (*Run, 
 	if err != nil {
 		return nil, err
 	}
-	if p, ok := e.Config.Projects[project]; !ok || p.Path == "" {
-		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", project)
+	if p, ok := e.Config.Projects[opts.Project]; !ok || p.Path == "" {
+		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
 	id := task.NewUUID()
-	r := &Run{ID: id, Formula: name, Project: project}
+	r := &Run{ID: id, Formula: name, Project: opts.Project}
 	prefix := strings.ReplaceAll(id, "-", "")
+	harnesses := make(map[string]string)
 	for i, s := range steps {
-		r.Steps = append(r.Steps, RunStep{ID: s.ID, Needs: s.Needs, Layout: s.Layout, Brief: s.Brief,
+		h, ok := harnesses[s.Layout]
+		if !ok {
+			opts.Layout = s.Layout
+			h, err = opts.ResolveLayoutHarness(e, "munsu formula run")
+			if err != nil {
+				return nil, fmt.Errorf("step %q: %w", s.ID, err)
+			}
+			harnesses[s.Layout] = h
+			if h != "" {
+				opts.Harness = h
+			}
+		}
+		r.Steps = append(r.Steps, RunStep{ID: s.ID, Needs: s.Needs, Layout: s.Layout, Harness: h, Brief: s.Brief,
 			Task: prefix + "." + strconv.Itoa(i+1), UUID: task.NewUUID(), State: pending})
 	}
 	if err := os.MkdirAll(e.Home.FormulaRuns(), 0o700); err != nil {
@@ -210,7 +224,7 @@ func (s *RunStep) sync(ctx context.Context, e task.Env, project string) {
 	case s.State == running:
 		s.State, s.Error = failed, "task disappeared without a stop record"
 	case ctx.Err() == nil:
-		t, err := task.Start(ctx, e, task.StartOpts{ID: s.Task, UUID: s.UUID, Project: project, Layout: s.Layout, Brief: s.Brief, BriefGiven: true})
+		t, err := task.Start(ctx, e, task.StartOpts{ID: s.Task, UUID: s.UUID, Project: project, Layout: s.Layout, Harness: s.Harness, Brief: s.Brief, BriefGiven: true})
 		switch {
 		case t != nil:
 			s.State = running

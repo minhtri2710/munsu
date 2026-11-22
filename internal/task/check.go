@@ -49,7 +49,7 @@ func NoLeadHarness(e Env, c *config.Config) []string {
 		if len(bare) == 0 {
 			continue
 		}
-		h, from, err := leadHarness(e, StartOpts{}, hdir)
+		h, from, err := leadHarness(e, StartOpts{}, "munsu start")
 		if err != nil {
 			continue
 		}

@@ -14,7 +14,7 @@ import (
 )
 
 func (a *app) formulaCmd() *cobra.Command {
-	var project string
+	var opts task.StartOpts
 	var vars []string
 	run := &cobra.Command{Use: "run <name>", Short: "Instantiate a formula for the watcher to run", Args: args(1, 1),
 		Example: `munsu formula run release --project app --var version=1.2.0`,
@@ -22,7 +22,10 @@ func (a *app) formulaCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return errors.New("munsu formula run runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			r, err := formula.Instantiate(a.e, as[0], project, vars)
+			if a.prompt {
+				opts.Pick = a.pick
+			}
+			r, err := formula.Instantiate(a.e, as[0], vars, opts)
 			if err != nil {
 				return err
 			}
@@ -30,7 +33,8 @@ func (a *app) formulaCmd() *cobra.Command {
 			a.emitFormula(r)
 			return nil
 		}}
-	run.Flags().StringVar(&project, "project", "", "project to run every step in")
+	run.Flags().StringVar(&opts.Project, "project", "", "project to run every step in")
+	run.Flags().StringVar(&opts.Harness, "harness", "", "harness for roles with no harness set")
 	run.Flags().StringArrayVar(&vars, "var", nil, "set a formula variable (name=value, repeatable)")
 	c := group("formula", "Define and run dependency workflows", `munsu formula list
 munsu formula run release --project app --var version=1.2.0`, run,
