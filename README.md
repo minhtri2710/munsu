@@ -6,16 +6,16 @@ starts the seats from a team **layout**, relays messages between them, runs revi
 commits writers hand in, and recovers after a crash. You, or an agent you run, are the **lead**:
 you start tasks, answer seats, and integrate the work that passed review.
 
-Without plugins munsu is purely local: writers commit, a round of readers votes on one sha, and the
-lead integrates the branch with git, gh or gh-axi. munsu never pushes. Outside integrations, such
-as a forge or an external worktree provider, are plugins.
+munsu is local by default: writers commit, a round of readers votes on one sha, and the lead
+integrates the branch with git, gh or gh-axi. munsu never pushes. Forge and worktree integrations
+are plugins. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
 
 munsu is pre-release: its commands and files can change without compatibility shims.
 
 ## Requirements
 
 - Linux or macOS, with Git.
-- Go 1.27.2 or newer to build it.
+- Go 1.27.4 or newer to build it.
 - A pane host: [tmux](https://github.com/tmux/tmux), herdr or Rex.
 - At least one harness program on `PATH`: `claude`, `codex`, `omp` or `pi`. munsu does not
   install them.
@@ -93,7 +93,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Tasks | `start`, `spawn` (add a seat), `ls`, `dashboard`, `stop` |
 | Seats | `attach`, `send`, `inbox`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review` |
-| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `service`, `watch`, `check`, `doctor`, `gc`, `skill`, `completion` |
+| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `service`, `watch`, `serve`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
 

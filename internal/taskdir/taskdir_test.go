@@ -2,12 +2,14 @@ package taskdir
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 )
 
@@ -123,6 +125,14 @@ func TestFormats(t *testing.T) {
 	h, body, found := ParseHead("from: lead\nfrom: munsu\nto: t1/a-1\nto: t1/b-1\nsteer: yes\n\nbody\n\nmore")
 	if h.From() != "lead" || h.To() != "t1/b-1" || !h.Steered() || body != "body\n\nmore" || !found {
 		t.Errorf("ParseHead = %q %q %v; From %q To %q", h, body, found, h.From(), h.To())
+	}
+	const header = "from: lead\nto: t1/lead\n\n"
+	if got, whole, err := HeadOf(strings.NewReader(header)); got.To() != "t1/lead" || !whole || err != nil {
+		t.Errorf("HeadOf = %q, %t, %v", got, whole, err)
+	}
+	r := io.MultiReader(strings.NewReader(header), iotest.ErrReader(io.ErrUnexpectedEOF))
+	if got, whole, err := HeadOf(r); got != nil || whole || !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("HeadOf after read error = %q, %t, %v", got, whole, err)
 	}
 	for _, tc := range []struct {
 		head   Head

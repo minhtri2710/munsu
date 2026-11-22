@@ -1836,6 +1836,9 @@ func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult
 	if err != nil {
 		return nil, err
 	}
+	if o.UUID != "" && t.UUID != o.UUID {
+		return nil, nil
+	}
 	r.Moved = t
 	return apply(ctx, e, t, dir, p, r)
 }

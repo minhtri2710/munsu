@@ -20,22 +20,23 @@ func TestWatcherState(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		beat  any
-		lock  bool
+		lock  string
 		got   proc.Ident
 		err   error
 		state string
 	}{
-		{"no beat", nil, true, id, nil, WatcherStopped},
-		{"ready watcher", ready, true, id, nil, WatcherReady},
-		{"watcher before its first loaded pass", Beat{Ident: id, Time: now, Exe: beatExe}, true, id, nil, WatcherStarting},
-		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second), Exe: beatExe}, true, id, nil, WatcherStale},
-		{"watch.lock free", ready, false, id, nil, WatcherStopped},
-		{"watcher process gone", ready, true, id, proc.ErrNoProcess, WatcherStopped},
-		{"pid reused by a later process", ready, true, proc.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
-		{"pid reused by another program", ready, true, proc.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
-		{"process table unreadable", ready, true, id, errors.New("ps failed"), WatcherUnknown},
-		{"beat unreadable", "ident: [\n", true, id, nil, WatcherUnknown},
-		{"beat that names no executable", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time}, true, id, nil, WatcherUnknown},
+		{"no beat", nil, "held", id, nil, WatcherStopped},
+		{"ready watcher", ready, "held", id, nil, WatcherReady},
+		{"watcher before its first loaded pass", Beat{Ident: id, Time: now, Exe: beatExe}, "held", id, nil, WatcherStarting},
+		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second), Exe: beatExe}, "held", id, nil, WatcherStale},
+		{"watch.lock free", ready, "", id, nil, WatcherStopped},
+		{"watch.lock unprobeable", ready, "link", id, nil, WatcherUnknown},
+		{"watcher process gone", ready, "held", id, proc.ErrNoProcess, WatcherStopped},
+		{"pid reused by a later process", ready, "held", proc.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
+		{"pid reused by another program", ready, "held", proc.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
+		{"process table unreadable", ready, "held", id, errors.New("ps failed"), WatcherUnknown},
+		{"beat unreadable", "ident: [\n", "held", id, nil, WatcherUnknown},
+		{"beat that names no executable", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time}, "held", id, nil, WatcherUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -50,7 +51,12 @@ func TestWatcherState(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.lock {
+			switch tc.lock {
+			case "link":
+				if err := os.Symlink(h.WatchBeat(), h.WatchLock()); err != nil {
+					t.Fatal(err)
+				}
+			case "held":
 				lk, err := os.OpenFile(h.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
 				if err == nil {
 					err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
@@ -64,7 +70,7 @@ func TestWatcherState(t *testing.T) {
 			if got, _ := Readiness(h, probe, now); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}
-			if _, err := os.Lstat(h.WatchLock()); !tc.lock && err == nil {
+			if _, err := os.Lstat(h.WatchLock()); tc.lock == "" && err == nil {
 				t.Fatal("reading the state created watch.lock")
 			}
 		})

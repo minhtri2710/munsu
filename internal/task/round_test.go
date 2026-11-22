@@ -102,7 +102,7 @@ func TestReviewSupersedes(t *testing.T) {
 			f.host.killing = func(tag string) {
 				kills = append(kills, tag)
 				for _, r := range tk.Readers(2) {
-					if !Claimed(f.e.Home, "t1", r) {
+					if !isClaimed(t, f.e.Home, "t1", r) {
 						unclaimed = append(unclaimed, tag+": "+r)
 					}
 				}
@@ -119,7 +119,7 @@ func TestReviewSupersedes(t *testing.T) {
 				t.Fatalf("%v, killed %v, spawned %v", err, f.host.killed, f.host.spawned)
 			}
 			for _, r := range tk.Readers(2) {
-				if Claimed(f.e.Home, "t1", r) {
+				if isClaimed(t, f.e.Home, "t1", r) {
 					t.Fatalf("%s is still claimed after the review returned", r)
 				}
 			}

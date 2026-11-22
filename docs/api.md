@@ -1,0 +1,97 @@
+# HTTP API and webhooks
+
+`munsu serve` is an opt-in foreground process for one munsu home. It does not replace
+`munsu watch` or the watcher service, which must be ready to start tasks. Outside a seat,
+create an operator token once, without overwriting it on subsequent starts:
+
+```sh
+mkdir -p -m 700 ~/.munsu/secrets
+(umask 077; set -C; openssl rand -hex 32 > ~/.munsu/secrets/api-token)
+munsu serve
+```
+
+The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accepts a literal
+loopback address and port (IPv6 example: `[::1]:7373`). All routes require
+`Authorization: Bearer <api-token>`. Treat the token as lead access to **every** project in this
+home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
+Do not pass the token to seats or a webhook receiver. Serve reads credentials at startup; restart
+it to rotate them. Secret files must be private regular files containing 32–128 URL-safe
+characters (a trailing newline is fine).
+
+## Routes
+
+| Method and path | Result |
+| --- | --- |
+| `GET /v1/health` | `200` with `status: "ok"` and the current `watcher` state. |
+| `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
+| `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
+| `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the task and its `Location`. |
+| `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
+
+A task has `id`, `uuid`, `project`, `layout`, `host`, optional `parent`, and `state` (`live` or
+`stopped`). Use the UUID to distinguish different runs that reuse the same human-readable ID.
+Starts use normal project, layout, and harness checks and do not wait for an agent result.
+Supply `harness` (for example, `"harness":"pi"`) if the layout or config leaves roles without a
+harness and serve runs outside an agent. Stops preserve the CLI's worktree and child safeguards.
+
+Requests with bodies use `Content-Type: application/json` and are limited to 64 KiB. Error
+responses contain `error`: `400` for an invalid body or missing input, `401` for authentication,
+`404` for an unknown task or route, `405` for an unsupported method, `409` for task refusals or a
+stale UUID, `413` for an oversized body, `415` for a wrong content type, and `503` if a mutation
+needs a ready watcher or readable config. On an internal failure after a state change, a `500`
+may also include `task` (for example, a live task whose seat failed to start). Inspect the task
+before retrying a mutation.
+
+```sh
+printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
+  curl -fsS -H @- http://127.0.0.1:7373/v1/tasks
+```
+
+## Webhooks
+
+Create a separate signing secret and pass one `--webhook URL` per receiver:
+
+```sh
+(umask 077; set -C; openssl rand -hex 32 > ~/.munsu/secrets/webhook-secret)
+munsu serve --webhook https://receiver.example/munsu
+```
+
+Use HTTPS for remote receivers; plain HTTP is supported only for a literal loopback address.
+Do not put credentials in receiver URLs. Deliveries use direct connections with no redirects.
+Each POST contains a v1 JSON event:
+
+```json
+{
+  "version": 1,
+  "id": "9acf2892-fb51-4d69-a478-9f30a77ecd91:task.started",
+  "type": "task.started",
+  "time": "2026-11-22T02:45:00Z",
+  "subject": "task/9acf2892-fb51-4d69-a478-9f30a77ecd91",
+  "data": {
+    "id": "fix.login",
+    "uuid": "9acf2892-fb51-4d69-a478-9f30a77ecd91",
+    "project": "app",
+    "layout": "solo",
+    "host": "tmux",
+    "state": "live"
+  }
+}
+```
+
+- `task.started` observes a new task record, not that all its seats are ready. Resuming the same
+  run does not emit it again.
+- `task.stopped` observes the move to the stopped archive, even if a later stop hook fails.
+- `time` records when serve observed the event in UTC. Events are independent of how the task
+  changed (HTTP, CLI, or watcher). Briefs, mail, and repository contents are not sent.
+
+Verify `X-Munsu-Signature` (`sha256=<lowercase hex>`) using HMAC-SHA256 with the raw signing secret
+and the exact bytes of `X-Munsu-Timestamp + "." + body`. The timestamp is Unix seconds and is set
+for each attempt. Reject stale timestamps, compare signatures in constant time, and deduplicate by
+`id`. The signed JSON body and event ID stay the same across retries. Receivers should ignore
+unknown event types and fields.
+
+Any 2xx acknowledges delivery. Network errors, 429 and 5xx get up to two retries after 1 and 2
+seconds; each attempt has a 5-second timeout. Each receiver has its own ordered, bounded in-memory
+queue. Drops and final failures are logged. Delivery is best effort: serve polls local task records
+once per second, starts from existing records without replaying them, and does not persist pending
+deliveries across restarts.

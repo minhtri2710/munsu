@@ -136,7 +136,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	}
 	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it
 	// out.
-	if starting(e.Home, o.ID) {
+	if held, err := starting(e.Home, o.ID); err != nil {
+		return nil, err
+	} else if held {
 		if lk, err := store.LockTasks(e.Home, []string{o.ID}); err == nil {
 			lk.Unlock()
 		}

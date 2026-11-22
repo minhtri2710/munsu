@@ -762,6 +762,12 @@ func TestNotices(t *testing.T) {
 			}
 		})
 	}
+	t.Run("read error after text", func(t *testing.T) {
+		data, err := []byte("from: munsu\n\npartial text\n"), errors.New("read failed\x1b[0m")
+		if got := formatNoticeLine("notice_key", data, err); !strings.Contains(got, "read failed") || strings.Contains(got, "\x1b") || strings.Contains(got, "partial text") {
+			t.Errorf("notice %q, want sanitized read error without partial text", got)
+		}
+	})
 }
 
 func TestNoticesSendOrder(t *testing.T) {
