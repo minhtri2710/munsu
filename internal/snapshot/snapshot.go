@@ -431,9 +431,13 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			read[sv.Name] = host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)
 			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[read[sv.Name]]
 		}
-		if sv.State == SeatDead && task.Claimed(e.Home, t.ID, sv.Name) {
-			sv.State = SeatStarting
-			delete(read, sv.Name)
+		if sv.State == SeatDead {
+			if held, err := task.Claimed(e.Home, t.ID, sv.Name); err != nil {
+				sv.State = SeatUnknown
+			} else if held {
+				sv.State = SeatStarting
+				delete(read, sv.Name)
+			}
 		}
 		sv.Busy = sv.State == SeatAlive && harness.ParseBusy(ss.Busy, st.Gen) == harness.Working
 		if ss.LastErr == nil && sv.State == SeatAlive && t.CanGoSilent(sv.Name, &st, ss.Busy) {

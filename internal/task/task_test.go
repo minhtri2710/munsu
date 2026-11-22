@@ -953,7 +953,7 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	claimed := func(what string) {
 		var held []string
 		for _, s := range []string{"soldier-1", "reviewer-1.r1", "reviewer-2.r1"} {
-			if Claimed(f.e.Home, "t1", s) {
+			if isClaimed(t, f.e.Home, "t1", s) {
 				held = append(held, s)
 			}
 		}
@@ -980,7 +980,7 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 	}()
 	waiting := false
 	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		waiting = Claimed(f.e.Home, "t1", "soldier-1")
+		waiting = isClaimed(t, f.e.Home, "t1", "soldier-1")
 	}
 	store.Unflock(sl)
 	c := <-created

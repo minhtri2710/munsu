@@ -12,6 +12,14 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
+func isClaimed(t *testing.T, h store.Home, name, seat string) bool {
+	held, err := Claimed(h, name, seat)
+	if err != nil {
+		t.Error(err)
+	}
+	return held
+}
+
 func TestStrays(t *testing.T) {
 	task := func(t *testing.T, h store.Home, n string) {
 		if err := os.MkdirAll(h.Tasks(n), 0o700); err != nil {

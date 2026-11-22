@@ -25,14 +25,18 @@ func IsTask(h store.Home, name string) bool {
 }
 
 // starting probes, without blocking, for the flock a start holds on tasks/<name> while it
-// writes its task.
-func starting(h store.Home, name string) bool {
-	return store.Held(h.Tasks(name), syscall.O_DIRECTORY)
+// writes its task. An entry that is not a real dir is no start's.
+func starting(h store.Home, name string) (bool, error) {
+	held, err := store.Held(h.Tasks(name), syscall.O_DIRECTORY)
+	if errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.ELOOP) {
+		return false, nil
+	}
+	return held, err
 }
 
 // Claimed probes, without blocking, for seat's marker in task name, which a spawn holds from before
 // the seat's state exists until it returns, as a crash drops it too.
-func Claimed(h store.Home, name, seat string) bool {
+func Claimed(h store.Home, name, seat string) (bool, error) {
 	return store.Held(placeOf(h, name).dir.Spawning(seat), 0)
 }
 
@@ -45,7 +49,12 @@ func strays(h store.Home) ([]string, error) {
 	}
 	var s []string
 	for _, d := range ents {
-		if !strings.HasPrefix(d.Name(), ".") && !IsTask(h, d.Name()) && !starting(h, d.Name()) {
+		if strings.HasPrefix(d.Name(), ".") || IsTask(h, d.Name()) {
+			continue
+		}
+		if held, serr := starting(h, d.Name()); serr != nil {
+			return nil, serr
+		} else if !held {
 			s = append(s, d.Name())
 		}
 	}
