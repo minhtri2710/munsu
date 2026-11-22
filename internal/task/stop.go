@@ -1615,17 +1615,18 @@ func cwdFree(e Env, trees []string, again string) error {
 	if len(trees) == 0 {
 		return nil
 	}
-	for end := time.Now().Add(e.Sys.cwdWait); ; time.Sleep(100 * time.Millisecond) {
+	var hits []string
+	err := waitFor(e.Sys.cwdWait, e.Sys.cwdTick, func() (bool, error) {
 		bin, err := store.LookPath("lsof", e.getenv("PATH"))
 		var out []byte
 		if err == nil {
 			out, err = exec.Command(bin, "-n", "-d", "cwd", "-Fpn").Output()
 		}
 		if err != nil && len(out) == 0 {
-			return stepped{&refusal.Refusal{Why: fmt.Sprintf("lsof could not list process cwds (%v), so no tree is proven free", err), Step: fmt.Sprintf("install or fix lsof, then run %s again", again)}}
+			return false, stepped{&refusal.Refusal{Why: fmt.Sprintf("lsof could not list process cwds (%v), so no tree is proven free", err), Step: fmt.Sprintf("install or fix lsof, then run %s again", again)}}
 		}
 		var pid string
-		var hits []string
+		hits = nil
 		for _, l := range strings.Split(string(out), "\n") {
 			if p, ok := strings.CutPrefix(l, "p"); ok {
 				pid = p
@@ -1633,13 +1634,12 @@ func cwdFree(e Env, trees []string, again string) error {
 				hits = append(hits, "pid "+pid+" in "+n)
 			}
 		}
-		if len(hits) == 0 {
-			return nil
-		}
-		if time.Now().After(end) {
-			return stepped{&refusal.Refusal{Why: fmt.Sprintf("a process has its cwd in a tree (%s)", strings.Join(hits, ", ")), Step: fmt.Sprintf("end it, then run %s again", again)}}
-		}
+		return len(hits) == 0, nil
+	})
+	if errors.Is(err, errNotWithin) {
+		return stepped{&refusal.Refusal{Why: fmt.Sprintf("a process has its cwd in a tree (%s)", strings.Join(hits, ", ")), Step: fmt.Sprintf("end it, then run %s again", again)}}
 	}
+	return err
 }
 
 // apply runs the stop apply hooks of p.Plugins, adding their notices to sr, returns the plugins

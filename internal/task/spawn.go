@@ -673,7 +673,7 @@ func Unspawned(err error) []error {
 func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident) error {
 	var died bool
 	var asked time.Time
-	for end := time.Now().Add(e.Sys.identWait); ; time.Sleep(50 * time.Millisecond) {
+	err := waitFor(e.Sys.identWait, e.Sys.identTick, func() (bool, error) {
 		if time.Since(asked) >= panePoll {
 			pid, err := host.PanePID(t.addr(name), spawned)
 			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
@@ -685,10 +685,10 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			}
 			if err != nil {
 				if _, perr := e.Sys.probe(id.PID); errors.Is(perr, proc.ErrNoProcess) {
-					return nil
+					return true, nil
 				}
 			}
-			return err
+			return true, err
 		}
 		if died {
 			read := func(a pane.Addr, id proc.Ident, n int) ([]string, error) {
@@ -700,23 +700,25 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			}
 			screen, err := read(t.addr(name), spawned, ScreenLines)
 			if err != nil || len(screen) == 0 {
-				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
+				return true, fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
 			t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 			ev := Evidence(screen)
 			if ev == "" {
-				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
+				return true, fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
 			}
-			return fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
+			return true, fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
 		}
-		if time.Now().After(end) {
-			look, err := host.AttachCmd(t.addr(name), spawned)
-			if err != nil {
-				look = "munsu attach " + t.tag(name)
-			}
-			return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s wrote no ident within %s", t.ID, name, e.Sys.identWait), Step: "look with " + look}
+		return false, nil
+	})
+	if errors.Is(err, errNotWithin) {
+		look, err := host.AttachCmd(t.addr(name), spawned)
+		if err != nil {
+			look = "munsu attach " + t.tag(name)
 		}
+		return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s wrote no ident within %s", t.ID, name, e.Sys.identWait), Step: "look with " + look}
 	}
+	return err
 }
 
 // ExecSeat is the hidden exec-seat: build the allowlisted env, write ident, then exec the
