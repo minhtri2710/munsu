@@ -2,7 +2,7 @@
 
 ## Local checks
 
-Use Go **1.27.2 or newer** (see [`go.mod`](../go.mod)), Git, tmux for the tmux tests, and `lsof` for teardown checks.
+Use Go **1.27.4 or newer** (see [`go.mod`](../go.mod)), Git, tmux for the tmux tests, and `lsof` for teardown checks.
 
 ```sh
 go build ./...
