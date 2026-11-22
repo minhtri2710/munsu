@@ -29,6 +29,8 @@ import (
 
 type StartOpts struct {
 	ID, Brief, Layout, Project string
+	// UUID is the preassigned identity of a formula step's new task.
+	UUID string
 	// BriefGiven is set when the caller passed a brief, even an empty one.
 	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none.
@@ -165,6 +167,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	// check it can make before writing.
 	var council *Task
 	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
+		if o.UUID != "" {
+			return nil, taskExists(e, o.ID)
+		}
 		if o.Brief == "" {
 			if err := retire(ctx, e, k, o.DryRun); err != nil {
 				return nil, err
@@ -216,7 +221,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, noProject(e, o.Project)
 	}
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
-	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
+	if o.UUID == "" {
+		o.UUID = NewUUID()
+	}
+	t := &Task{ID: o.ID, UUID: o.UUID, Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
 		t.UUID, t.Host, t.Lead = o.queued.UUID, o.queued.Host, o.queued.Lead
@@ -693,6 +701,21 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 	return &refusal.Refusal{Why: why, Step: step, Own: step}
 }
 
+func (o StartOpts) ResolveLayoutHarness(e Env, command string) (string, error) {
+	l, err := o.newLayout(e)
+	if err != nil {
+		// The step's start reports layout errors; they do not stop the other branches.
+		return "", nil
+	}
+	for _, r := range l.Apply(e.Config, o.Project).Roles {
+		if len(r.Harness) == 0 {
+			h, _, err := leadHarness(e, o, command)
+			return h, err
+		}
+	}
+	return "", nil
+}
+
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
 // the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
 // pick. It returns that harness and, for each role it filled, where it came from.
@@ -719,7 +742,7 @@ func lead(e Env, l *layout.Layout, o StartOpts) (string, map[string]string, erro
 		}
 		return "", nil, nil
 	}
-	h, from, err := leadHarness(e, o, e.Home.Harnesses())
+	h, from, err := leadHarness(e, o, "munsu start")
 	if err != nil {
 		return "", nil, err
 	}
@@ -733,13 +756,14 @@ func lead(e Env, l *layout.Layout, o StartOpts) (string, map[string]string, erro
 	return h, fell, nil
 }
 
-func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
+func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 	if o.Harness != "" {
 		return o.Harness, "--harness", nil
 	}
 	if o.seatHarness != "" {
 		return o.seatHarness, "the requesting seat's harness", nil
 	}
+	hdir := e.Home.Harnesses()
 	var adapters []*harness.Adapter
 	for _, n := range harness.Adapters.List(hdir) {
 		if a, err := harness.Load(n, hdir); err == nil {
@@ -758,7 +782,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if o.Pick == nil {
-		return "", "", &refusal.Refusal{Why: "munsu start runs outside any agent harness and has no terminal to ask on", Step: "pass --harness H (munsu harness list shows them)"}
+		return "", "", &refusal.Refusal{Why: command + " runs outside any agent harness and has no terminal to ask on", Step: "pass --harness H (munsu harness list shows them)"}
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
