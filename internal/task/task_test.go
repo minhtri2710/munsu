@@ -2247,6 +2247,38 @@ func TestQueueDispatchReplay(t *testing.T) {
 	if _, err := LoadAs(f.e, live.ID, live.UUID); err != nil {
 		t.Fatal(err)
 	}
+	for _, source := range []string{"ancestor", "pick"} {
+		t.Run(source, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			f.mustStart("t1")
+			b := strings.ReplaceAll(stand, "harness: fake, ", "")
+			if err := os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(b), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			o := StartOpts{ID: "next", Project: "p", Brief: "x", Layout: "stand", After: []string{"t1"}}
+			noAncestor := func() ([]string, error) { return nil, nil }
+			f.e.Sys.ancestry = noAncestor
+			if source == "ancestor" {
+				f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
+			} else {
+				o.Pick = func([]string) (string, error) { return "fake", nil }
+			}
+			next, err := Start(ctx, f.e, o)
+			if err != nil || next.Queued == nil {
+				t.Fatalf("start did not queue: %v, %v", next, err)
+			}
+			f.e.Sys.ancestry = noAncestor
+			if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			want(t, DispatchQueue(ctx, f.e), "")
+			k, err := LoadAs(f.e, next.ID, next.UUID)
+			if err != nil || !slices.Equal(k.Layout.Roles["captain"].Harness, config.Names{"fake"}) {
+				t.Fatalf("replayed layout did not use fake: %v, %v", k, err)
+			}
+		})
+	}
 }
 
 // TestStartDirRace: a task dir that appears while start runs its checks is refused as an

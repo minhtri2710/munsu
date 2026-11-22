@@ -245,7 +245,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			}
 		}
 	}
-	fell, err := lead(e, t.Layout, o)
+	resolvedHarness, fell, err := lead(e, t.Layout, o)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +284,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if t.Parent == "" && o.queued == nil {
-		if err := queueStart(e, t, o, false); err != nil {
+		if err := queueStart(e, t, o, resolvedHarness, false); err != nil {
 			return nil, err
 		}
 		if t.Queued != nil {
@@ -382,7 +382,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	defer release()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		if errors.Is(err, errQueueCapacity) && o.queued == nil {
-			if err := queueStart(e, t, o, true); err != nil {
+			if err := queueStart(e, t, o, resolvedHarness, true); err != nil {
 				return nil, err
 			}
 			return t, nil
@@ -693,8 +693,8 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
 // the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
-// pick. It returns, for each role it filled, where that harness came from.
-func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
+// pick. It returns that harness and, for each role it filled, where it came from.
+func lead(e Env, l *layout.Layout, o StartOpts) (string, map[string]string, error) {
 	var need []string
 	for name, r := range l.Roles {
 		if len(r.Harness) == 0 {
@@ -715,11 +715,11 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 			}
 			e.warn(fmt.Sprintf("every role of layout %s has its harness, from %s, so --harness %s changes nothing", l.Name, strings.Join(from, " and "), o.Harness))
 		}
-		return nil, nil
+		return "", nil, nil
 	}
 	h, from, err := leadHarness(e, o, e.Home.Harnesses())
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	fell := map[string]string{}
 	for _, name := range need {
@@ -728,7 +728,7 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 		l.Roles[name] = r
 		fell[name] = from
 	}
-	return fell, nil
+	return h, fell, nil
 }
 
 func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {

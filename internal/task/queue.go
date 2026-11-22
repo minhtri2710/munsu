@@ -255,9 +255,9 @@ func reserved(q []queuedStart, id, uuid string) error {
 	return nil
 }
 
-func queueStart(e Env, t *Task, o StartOpts, force bool) error {
+func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool) error {
 	k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: o.Brief, Layout: t.Layout.Name,
-		Project: t.Project, Harness: t.Harness, Host: t.Host}
+		Project: t.Project, Harness: resolvedHarness, Host: t.Host}
 	admit := func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, ""); err != nil {
 			return nil, err
