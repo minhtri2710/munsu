@@ -77,9 +77,10 @@ func (r StopReason) Text(parent string) string {
 // Dir.StopReason file.
 type Record struct {
 	*Task
-	At    time.Time
-	Older []DoneRecord
-	Why   string
+	At     time.Time
+	Older  []DoneRecord
+	Why    string
+	Reason StopReason
 }
 
 // DoneRecord is a tasks/.done record of an id: when it stopped and where its state is kept.
@@ -123,7 +124,8 @@ func Stopped(e Env, id string) (*Record, error) {
 	return record(e, id, recs, 0)
 }
 
-func stoppedAs(e Env, id, uuid string) (*Record, error) {
+// StoppedAs finds the archived task with this exact identity, even if its ID has been reused.
+func StoppedAs(e Env, id, uuid string) (*Record, error) {
 	recs, err := Records(e, id)
 	for i := range recs {
 		if r, err := record(e, id, recs, i); err == nil && r.UUID == uuid {
@@ -140,7 +142,7 @@ func LoadAs(e Env, id, uuid string) (*Task, error) {
 	if err == nil && t.UUID == uuid {
 		return t, nil
 	}
-	if r, _ := stoppedAs(e, id, uuid); r != nil {
+	if r, _ := StoppedAs(e, id, uuid); r != nil {
 		return r.Task, nil
 	}
 	if err == nil {
@@ -170,7 +172,8 @@ func record(e Env, id string, recs []DoneRecord, i int) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Task: t, At: recs[i].At, Older: recs[i+1:]}
-	r.Why = readReason(t.dir).Text(t.Parent)
+	r.Reason = readReason(t.dir)
+	r.Why = r.Reason.Text(t.Parent)
 	return r, nil
 }
 
@@ -182,6 +185,10 @@ func (r *Record) PendingApply() []string {
 	}
 	p, _ := readPending(string(r.dir))
 	return p.Plugins
+}
+
+func (r *Record) StopApplied() bool {
+	return applyOf(string(r.dir), nil) == noApply
 }
 
 // stoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:

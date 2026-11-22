@@ -59,6 +59,17 @@ func queueIndex(q []queuedStart, id string) int {
 	return slices.IndexFunc(q, func(k queuedStart) bool { return k.ID == id })
 }
 
+func QueuedAs(home store.Home, id, uuid string) (failure string, found bool, err error) {
+	q, err := readQueue(home)
+	if err != nil {
+		return "", false, err
+	}
+	if i := queueIndex(q, id); i >= 0 && q[i].UUID == uuid {
+		return q[i].Failure, true, nil
+	}
+	return "", false, nil
+}
+
 func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 	lk, err := lockFile(e.Home.QueueLock())
 	if err != nil {
