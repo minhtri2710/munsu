@@ -1685,6 +1685,9 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
+	if r, err := Stop(context.Background(), f.e, "t1", StopOpts{UUID: NewUUID()}); err != nil || !r.Already || r.Moved != nil {
+		t.Fatalf("a stale UUID changed the stopped task: %+v: %v", r, err)
+	}
 	// A dry run names no running apply pending, and waits on no flock.
 	lf, _ := lockRecord(taskdir.Dir(f.stopped("t1")[0]).PendingApply(), syscall.LOCK_EX)
 	dry := make(chan StopResult, 1)
@@ -1698,7 +1701,7 @@ func TestStopApplyRetry(t *testing.T) {
 		t.Fatalf("a dry run of a running apply names %v", r.Pending)
 	}
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)
-	_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "t1", StopOpts{UUID: tk.UUID})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: xxx")
 	if want(t, err, "xtail [end of plugin forge stop error]"); strings.Contains(err.Error(), strings.Repeat("x", 600)) || strings.Contains(err.Error(), "\x1b") {
 		t.Fatalf("an uncapped or unstripped error: %d bytes", len(err.Error()))
