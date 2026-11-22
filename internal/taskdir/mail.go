@@ -57,21 +57,20 @@ func ParseHead(data string) (h Head, body string, found bool) {
 // HeadOf is the header of the message r reads, from only its first 4 KiB; whole is false when
 // the header may run past them.
 func HeadOf(r io.Reader) (h Head, whole bool) {
-	const max = 4 << 10
-	data, _ := io.ReadAll(io.LimitReader(r, max))
+	data, _ := io.ReadAll(io.LimitReader(r, headBytes))
 	h, _, found := ParseHead(string(data))
-	return h, found || len(data) < max
+	return h, found || len(data) < headBytes
 }
 
-// ReadHead is the header of the message at path, read as the watcher's deliver reads it: never
-// through a link, and by HeadOf.
+const headBytes = 4 << 10
+
+// ReadHead is the header from the message's first 4 KiB at path, never through a link.
 func ReadHead(path string) Head {
-	f, err := store.OpenNoFollow(path)
-	if err != nil {
+	data, opened, _ := store.ReadPrefixNoFollow(path, headBytes)
+	if !opened {
 		return nil
 	}
-	defer f.Close()
-	h, _ := HeadOf(f)
+	h, _, _ := ParseHead(string(data))
 	return h
 }
 

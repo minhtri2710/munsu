@@ -2,7 +2,6 @@ package task
 
 import (
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -61,12 +60,10 @@ func (t *Task) LeadNotices(mail []string) []string {
 // noticeLine is a notice's first non-blank text line after its header, a plugin's after the
 // plugin's frame line and name, its key when it has no text, or why it is unreadable.
 func noticeLine(path string) string {
-	f, err := store.OpenNoFollow(path)
-	if err != nil {
+	b, opened, err := store.ReadPrefixNoFollow(path, 4<<10)
+	if !opened {
 		return esc.Strip(err.Error())
 	}
-	defer f.Close()
-	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
 	_, body, _ := taskdir.ParseHead(string(b))
 	by, text := "", esc.Strip(body)
 	if name, rest, ok := plugin.Unframe(text); ok {

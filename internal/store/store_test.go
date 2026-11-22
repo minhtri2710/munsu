@@ -172,14 +172,26 @@ func TestReadNoFollow(t *testing.T) {
 		{"at cap read", file, 4, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var data []byte
-			var err error
+			var data, prefix []byte
+			var err, prefixErr error
+			var opened bool
 			read := make(chan struct{})
-			go func() { data, err = ReadNoFollow(tc.path, tc.max); close(read) }()
+			go func() {
+				data, err = ReadNoFollow(tc.path, tc.max)
+				prefix, opened, prefixErr = ReadPrefixNoFollow(tc.path, tc.max)
+				close(read)
+			}()
 			select {
 			case <-read:
 			case <-time.After(2 * time.Second):
 				t.Fatal("ReadNoFollow blocked")
+			}
+			if tc.path == link || tc.path == fifo {
+				if opened || prefix != nil || !errors.Is(prefixErr, ErrNotRegular) {
+					t.Errorf("prefix got %q, opened %t, err %v", prefix, opened, prefixErr)
+				}
+			} else if !opened || prefixErr != nil || string(prefix) != "PASS"[:min(tc.max, 4)] {
+				t.Errorf("prefix got %q, opened %t, err %v", prefix, opened, prefixErr)
 			}
 			if tc.refuse == "" {
 				if err != nil || string(data) != "PASS" {
