@@ -39,6 +39,7 @@ printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 	write("gh", `#!/bin/sh
 case "$1:$2" in
   pr:list)
+    if test "$FAKE_GH_NO_AUTH" = 1; then exit 1; fi
     if test -f "$FAKE_DIR/created"; then cat "$FAKE_DIR/pr"; else echo '[]'; fi ;;
   pr:create)
     printf 'gh %s\n' "$*" >> "$FAKE_DIR/actions"
@@ -55,16 +56,22 @@ esac
 	for _, tc := range []struct {
 		name, repo, state, sha, want string
 		cs                           []check
-		complete                     bool
+		complete, noAuth             bool
 	}{
-		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false},
-		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false},
-		{"head changed", "owner/repo", "OPEN", strings.Repeat("b", 40), "head changed", nil, false},
-		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false},
-		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false},
-		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true},
+		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false},
+		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "stored gh credentials", nil, false, true},
+		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false},
+		{"head changed", "owner/repo", "OPEN", strings.Repeat("b", 40), "head changed", nil, false, false},
+		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false},
+		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false, false},
+		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.noAuth {
+				t.Setenv("FAKE_GH_NO_AUTH", "1")
+			} else {
+				t.Setenv("FAKE_GH_NO_AUTH", "")
+			}
 			req.Config.Repository = tc.repo
 			data, err := json.Marshal([]pullRequest{{Number: 2, State: tc.state, HeadRefOid: tc.sha, StatusCheckRollup: tc.cs}})
 			if err != nil {
@@ -75,7 +82,7 @@ esac
 			if !strings.Contains(status, tc.want) || complete != tc.complete {
 				t.Fatalf("status %q complete %t; want %q %t", status, complete, tc.want, tc.complete)
 			}
-			if tc.repo != "owner/repo" {
+			if tc.noAuth || tc.repo != "owner/repo" {
 				if _, err := os.Stat(filepath.Join(root, "actions")); !os.IsNotExist(err) {
 					t.Fatalf("invalid delivery attempted a write: %v", err)
 				}

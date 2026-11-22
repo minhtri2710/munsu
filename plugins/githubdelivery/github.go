@@ -89,7 +89,7 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 	}
 	prs, err := list()
 	if err != nil {
-		return "cannot read GitHub PRs; check gh auth and repository access", false
+		return "cannot read GitHub PRs; check stored gh credentials and repository access (plugins do not inherit GH_TOKEN or GITHUB_TOKEN)", false
 	}
 	if len(prs) == 0 {
 		if !c.Live {
@@ -97,7 +97,7 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 		}
 		// A UUID names the same head on retries, even if the watcher died after the push.
 		if err := push(ctx, c.Primary, remote+".git", c.SHA+":refs/heads/"+branch); err != nil {
-			return "cannot push the reviewed commit; check gh auth and repository write access", false
+			return "cannot push the reviewed commit; check stored gh credentials and repository write access", false
 		}
 		if _, err := gh("pr", "create", "--head", branch, "--base", c.Base, "--title", "munsu: "+c.Task, "--body", ""); err != nil {
 			return "cannot open GitHub PR; check that the reviewed commit differs from the PR base", false

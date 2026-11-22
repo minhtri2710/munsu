@@ -87,8 +87,11 @@ projects:
 ```
 
 Run `munsu plugin enable github-delivery --project app` before starting the task. The watcher
-needs `gh` on its PATH, authenticated to github.com as a user who can push branches and open PRs
-in that repository. Use a full local Git checkout. The plugin uses the task's configured base
+needs `gh` on its PATH with stored GitHub.com credentials for an account that can push
+branches and open PRs in that repository. Run `gh auth login --hostname github.com` as the
+OS user and with the HOME used by the watcher. Plugin hooks do not inherit `GH_TOKEN` or
+`GITHUB_TOKEN`, so setting either variable on the watcher alone will not authenticate delivery.
+Use a full local Git checkout. The plugin uses the task's configured base
 branch as the PR target and pushes the reviewed SHA to a unique branch in the same repository.
 It does not support forks or GitHub Enterprise.
 

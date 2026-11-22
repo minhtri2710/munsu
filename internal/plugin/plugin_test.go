@@ -781,7 +781,7 @@ func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	e := newEnv(t)
 	seatBin := e.h.Tasks("x", "seats", "s", "rw")
 	e.p = Open(e.h, e.c, slices.Concat(os.Environ(), []string{"PATH=rel/bin:" + seatBin + ":" + os.Getenv("PATH"), "GIT_DIR=/evil", "FOO=bar",
-		"MUNSU_SEAT=soldier-1", "TZ=UTC"}), NewRunner())
+		"MUNSU_SEAT=soldier-1", "TZ=UTC", "GH_TOKEN=test-fixture", "GITHUB_TOKEN=test-fixture"}), NewRunner())
 	e.c.Projects["p"] = config.Project{PluginKeys: map[string]map[string]any{"a": {"repo": "o/r"}}}
 	e.install("a", "hooks: [start]")
 	e.enable("a", "")
