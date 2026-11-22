@@ -2233,16 +2233,51 @@ func TestDirectStartRace(t *testing.T) {
 }
 
 func TestQueueCycle(t *testing.T) {
+	step := func(id, uuid string, after ...string) QueueTask {
+		return QueueTask{TaskRef: TaskRef{ID: id, UUID: uuid}, Brief: "x", After: after}
+	}
 	for _, tc := range []struct {
-		name string
-		back []TaskRef
-		want string
+		name  string
+		back  []TaskRef
+		want  string
+		batch []QueueTask
 	}{
-		{"cycle", []TaskRef{{"a", "ua"}}, "dependency cycle through task a"},
-		{"chain", nil, ""},
+		{"cycle", []TaskRef{{"a", "ua"}}, "dependency cycle through task a", nil},
+		{"chain", nil, "", nil},
+		{"batch duplicate ID", nil, "task a…appears twice", []QueueTask{step("a", "ua"), step("a", "ub")}},
+		{"batch distinct IDs", nil, "", []QueueTask{step("a", "ua"), step("b", "ub")}},
+		{"batch unknown prerequisite", nil, "unknown batch prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
+		{"batch known prerequisite", nil, "", []QueueTask{step("a", "ua"), step("b", "ub", "a")}},
+		{"batch cycle", nil, "dependency cycle through task", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
+		{"batch chain", nil, "", []QueueTask{step("a", "ua", "b"), step("b", "ub")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if tc.batch != nil {
+				path := f.e.Home.Queue()
+				original := []byte("- {id: existing, uuid: original, brief: already queued, project: p}\n")
+				if err := os.WriteFile(path, original, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				want(t, EnqueueBatch(f.e, "p", tc.batch), tc.want)
+				if tc.want != "" {
+					got, err := os.ReadFile(path)
+					if err != nil || string(got) != string(original) {
+						t.Fatalf("queue after rejected batch: %q (%v), want %q", got, err, original)
+					}
+				} else {
+					got, err := readQueue(f.e)
+					if err != nil || len(got) != len(tc.batch)+1 {
+						t.Fatalf("queue after accepted batch: %v (%v), want existing task and %d new tasks", got, err, len(tc.batch))
+					}
+					for i, step := range tc.batch {
+						if k := got[i+1]; k.ID != step.ID || k.UUID != step.UUID {
+							t.Fatalf("queued task %s/%s, want %s/%s", k.ID, k.UUID, step.ID, step.UUID)
+						}
+					}
+				}
+				return
+			}
 			q := []queuedStart{{ID: "a", UUID: "ua", After: []TaskRef{{"b", "ub"}}}, {ID: "b", UUID: "ub", After: tc.back}}
 			if err := store.WriteYAML(f.e.Home.Queue(), q); err != nil {
 				t.Fatal(err)
