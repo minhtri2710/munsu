@@ -5,7 +5,7 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 
 # Leading munsu tasks
 
-munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. munsu never pushes, so nothing reaches the remote unless you act.
+munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. Core munsu never pushes; the opt-in `github-delivery` plugin pushes the reviewed commit and opens a PR for you to review and merge.
 
 ## Workflow
 

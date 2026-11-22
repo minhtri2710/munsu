@@ -5495,6 +5495,61 @@ func TestTick(t *testing.T) {
 	if n := slices.DeleteFunc(f.inbox("t1", "soldier-1"), func(n string) bool { return !strings.HasPrefix(n, "ci_") }); len(n) != 3 {
 		t.Fatalf("one tick and two hand-ins delivered %v", n)
 	}
+	t.Run("delivery after queued task passes", func(t *testing.T) {
+		f := newFixture(t)
+		dir := f.plugin("deliverer", "delivery", map[string]string{"delivery": `{"ok":true,"status":"CI pending"}`})
+		prerequisite := f.start("prereq", "")
+		pending, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "deliver", Brief: "do it", Project: "p", After: []string{prerequisite.ID}})
+		if err != nil || pending == nil || pending.Queued == nil {
+			t.Fatalf("dependent did not queue: %v", err)
+		}
+		if _, err := task.Stop(context.Background(), f.e, prerequisite.ID, task.StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		f.files()
+		tk, err := task.LoadAs(f.e, pending.ID, pending.UUID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sha := strings.Repeat("a", 40)
+		round := func(n int, outcome taskdir.Outcome) {
+			t.Helper()
+			if err := tk.Dir().AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: outcome}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		calls := filepath.Join(dir, "delivery.all")
+		round(1, taskdir.RoundOpen)
+		round(1, taskdir.RoundFail)
+		f.panes()
+		if got := f.read(calls); got != "" {
+			t.Fatalf("failed review triggered delivery: %s", got)
+		}
+		round(2, taskdir.RoundOpen)
+		round(2, taskdir.RoundPass)
+		f.panes()
+		f.panes()
+		if got := f.read(calls); strings.Count(got, `"event"`) != 1 || !strings.Contains(got, `"live":true`) ||
+			!strings.Contains(got, sha) || !strings.Contains(got, pending.UUID) || tk.DeliveryStatus()["deliverer"] != "CI pending" {
+			t.Fatalf("wrong pinned delivery state: %s, %v", got, tk.DeliveryStatus())
+		}
+		f.stopped(tk.ID)
+		if err := os.WriteFile(filepath.Join(dir, "delivery.out"), []byte(`{"ok":true,"status":"merged","complete":true}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.w = newWatcher(context.Background(), f.e, f.sys)
+		for range 2 {
+			f.advance(time.Minute)
+			f.panes()
+		}
+		rec, err := task.StoppedAs(f.e, tk.ID, tk.UUID)
+		if err != nil || rec == nil || rec.DeliveryStatus()["deliverer"] != "merged" {
+			t.Fatalf("archived delivery: %v, %v", rec, err)
+		}
+		if got := f.read(calls); strings.Count(got, `"event"`) != 2 || !strings.Contains(got, `"live":false`) {
+			t.Fatalf("expected one read-only poll after restart, got %s", got)
+		}
+	})
 }
 
 func TestNoticeHook(t *testing.T) {

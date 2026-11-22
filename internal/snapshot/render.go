@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -230,6 +232,9 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 	var walk func(t Task, depth int) (*tree.Tree, bool)
 	walk = func(t Task, depth int) (*tree.Tree, bool) {
 		tn, warn := node(taskLine(labels, t), depth), false
+		for _, name := range slices.Sorted(maps.Keys(t.Delivery)) {
+			tn.Child(node(ui.Bold(name)+"  "+t.Delivery[name], depth+1))
+		}
 		if line := d.Done(t); line != "" {
 			start := n
 			tn.Child(node(line, depth+1))

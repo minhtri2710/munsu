@@ -66,7 +66,8 @@ func (w *watcher) panes() {
 			delete(w.logged, key{kind: "panes"})
 		}()
 		gc := map[string][]string{}
-		for _, t := range w.tasks() {
+		live := w.tasks()
+		for _, t := range live {
 			for _, s := range w.taskDir(t.ID).SeatNames() {
 				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })
 			}
@@ -74,6 +75,14 @@ func (w *watcher) panes() {
 			p := w.e.Config.Projects[t.Project]
 			gc[p.Path] = p.CacheEnv
 		}
+		w.job("delivery", key{kind: "delivery"}, func() {
+			ctx, e, now := w.ctx, w.e, w.sys.now()
+			var err error
+			w.off(func() { err = task.DispatchDelivery(ctx, e, live, now) })
+			if err != nil {
+				w.once("", key{"delivery error", err.Error()}, "delivery: "+err.Error())
+			}
+		})
 		for dir, strip := range gc {
 			g := w.e.Git(dir, strip)
 			w.job("gc "+dir, key{"gc", dir}, func() {

@@ -1,14 +1,15 @@
- munsu  plugin list   5 plugins                                                                                         
+ munsu  plugin list   6 plugins                                                                                         
 
-╭──────────────────────────────────────────────────────────╮
-│ PLUGIN  SOURCE    SCOPE         STATE          COMMANDS  │
-├──────────────────────────────────────────────────────────┤
-│ p1      user      all projects  ✕ quarantined  -         │
-│ p2      user      project app   · disabled     -         │
-│ p3      user      -             ✕ broken       -         │
-│ p4      user      -             · installed    land sync │
-│ notify  built-in  -             · installed    -         │
-╰──────────────────────────────────────────────────────────╯
+╭───────────────────────────────────────────────────────────────────╮
+│ PLUGIN           SOURCE    SCOPE         STATE          COMMANDS  │
+├───────────────────────────────────────────────────────────────────┤
+│ p1               user      all projects  ✕ quarantined  -         │
+│ p2               user      project app   · disabled     -         │
+│ p3               user      -             ✕ broken       -         │
+│ p4               user      -             · installed    land sync │
+│ github-delivery  built-in  -             · installed    -         │
+│ notify           built-in  -             · installed    -         │
+╰───────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! p1: no pin                                            │ │ → fix it, then run munsu plugin enable p1                │
 │ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not  │ │ → fix it, then run munsu plugin enable p3                │

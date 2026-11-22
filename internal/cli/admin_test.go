@@ -131,11 +131,12 @@ func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Config(), config.Config{})
 	notify := `{"name": "notify", "source": "built-in", "project": "", "state": "installed"}`
+	delivery := `{"name": "github-delivery", "source": "built-in", "project": "", "state": "installed"}`
 	for _, c := range []struct {
 		name, want string
 	}{
-		{"fresh home", "[" + notify + "]"},
-		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + notify + "]"},
+		{"fresh home", "[" + delivery + "," + notify + "]"},
+		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + delivery + "," + notify + "]"},
 	} {
 		if c.name == "plugin dir" {
 			r.plugin(t)

@@ -73,12 +73,13 @@ type Task struct {
 	UnackedNext string `json:"unacked_next,omitempty"`
 	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
 	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
-	Queued  int      `json:"queued,omitempty"`
-	Seats   []Seat   `json:"seats"`
-	Rounds  []Round  `json:"rounds"`
-	Plugins []Plugin `json:"plugins"`
-	Stopped *Stopped `json:"stopped,omitempty"`
-	Older   []Older  `json:"older,omitzero"`
+	Queued   int               `json:"queued,omitempty"`
+	Seats    []Seat            `json:"seats"`
+	Rounds   []Round           `json:"rounds"`
+	Plugins  []Plugin          `json:"plugins"`
+	Stopped  *Stopped          `json:"stopped,omitempty"`
+	Older    []Older           `json:"older,omitzero"`
+	Delivery map[string]string `json:"delivery,omitempty"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
@@ -350,8 +351,9 @@ func olderList(rs []task.DoneRecord) []Older {
 func stoppedView(r *task.Record) Task {
 	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
 		Unacked: len(r.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
-		Stopped: &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: string(r.Task.Dir()), PendingApply: r.PendingApply()},
-		Older:   olderList(r.Older)}
+		Stopped:  &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: string(r.Task.Dir()), PendingApply: r.PendingApply()},
+		Delivery: r.DeliveryStatus(),
+		Older:    olderList(r.Older)}
 	if v.Unacked > 0 {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
@@ -403,7 +405,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	dir := t.Dir()
 	mail := t.UnackedMail("lead")
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(mail), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}}
+		Unacked: len(mail), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
 	}
