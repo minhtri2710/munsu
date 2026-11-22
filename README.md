@@ -15,7 +15,7 @@ munsu is pre-release: its commands and files can change without compatibility sh
 ## Requirements
 
 - Linux or macOS, with Git.
-- Go 1.27.2 or newer to build it.
+- Go 1.27.4 or newer to build it.
 - A pane host: [tmux](https://github.com/tmux/tmux), herdr or Rex.
 - At least one harness program on `PATH`: `claude`, `codex`, `omp` or `pi`. munsu does not
   install them.
