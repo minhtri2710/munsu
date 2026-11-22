@@ -86,7 +86,7 @@ func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 func queueDeps(e Env, q []queuedStart, o StartOpts) ([]dependency, error) {
 	var deps []dependency
 	for _, id := range o.After {
-		if err := checkID(id); err != nil {
+		if err := ValidateID(id); err != nil {
 			return nil, err
 		}
 		if id == o.ID {
@@ -230,7 +230,7 @@ func Queue(e Env) ([]QueueItem, error) {
 }
 
 func CancelQueued(e Env, id string) error {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return err
 	}
 	if _, err := os.Stat(e.Home.Root); errors.Is(err, fs.ErrNotExist) {

@@ -15,7 +15,7 @@ import (
 // and --harness picks another harness from the role's list. by is the seat of a manage
 // request (lockFor), or "" for the lead's own restart.
 func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by string) error {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return err
 	}
 	lk, err := lockFor(e, id, by, "")

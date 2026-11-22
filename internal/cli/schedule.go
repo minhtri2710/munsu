@@ -1,0 +1,135 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/schedule"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
+)
+
+func (a *app) scheduleCmd() *cobra.Command {
+	var s schedule.Spec
+	var file string
+	add := &cobra.Command{Use: "add <name>", Short: "Add a cron automation", Example: "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+		s.Name = as[0]
+		if cmd.Flags().Changed("message") == cmd.Flags().Changed("brief") {
+			return fmt.Errorf("provide exactly one of -m or --brief")
+		}
+		if file != "" {
+			b, err := os.ReadFile(file)
+			if err != nil {
+				return err
+			}
+			s.Brief = string(b)
+		}
+		if err := s.Validate(); err != nil {
+			return err
+		}
+		if err := a.e.Config.HasProject(s.Project); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(a.e.Home.Schedules(), 0o700); err != nil {
+			return err
+		}
+		lock, err := store.LockDir(a.e.Home.Schedules())
+		if err != nil {
+			return err
+		}
+		defer lock.Unlock()
+		rt, err := os.OpenRoot(a.e.Home.Schedules())
+		if err != nil {
+			return err
+		}
+		defer rt.Close()
+		b, err := yaml.Marshal(s)
+		if err != nil {
+			return err
+		}
+		if err = store.WriteFileExclAt(rt, s.Name+".yaml", b, 0o600); err != nil {
+			return err
+		}
+		if err = store.WriteYAML(a.e.Home.Schedules(s.Name+".state.yaml"), schedule.State{FirstSeen: time.Now()}); err != nil {
+			return err
+		}
+		a.emit(s, func(w io.Writer) { fmt.Fprintf(w, "schedule %s added\n", esc.Strip(s.Name)) })
+		return nil
+	}}
+	add.Flags().StringVar(&s.Cron, "cron", "", "five-field cron expression or @daily, @hourly, @weekly, @monthly, @yearly")
+	add.Flags().StringVar(&s.Project, "project", "", "project name from config.yaml")
+	add.Flags().StringVar(&s.Layout, "layout", "", "layout override")
+	add.Flags().StringVar(&s.Harness, "harness", "", "harness override")
+	add.Flags().StringVarP(&s.Brief, "message", "m", "", "task brief")
+	add.Flags().StringVar(&file, "brief", "", "read task brief from file")
+	add.Flags().BoolVar(&s.Paused, "paused", false, "create paused")
+	ls := &cobra.Command{Use: "ls", Short: "List schedules and their run state", Example: "munsu schedule ls --json", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+		entries, err := schedule.List(a.e.Home, time.Now())
+		if err != nil {
+			return err
+		}
+		a.emit(entries, func(w io.Writer) {
+			fmt.Fprintln(w, "NAME\tCRON\tPROJECT\tPAUSED\tNEXT FIRE\tLAST FIRE\tLAST TASK\tLAST ERROR")
+			for _, e := range entries {
+				next := e.Next.Format(time.RFC3339)
+				if e.Paused {
+					next = "paused"
+				}
+				fmt.Fprintf(w, "%s\t%s\t%s\t%t\t%s\t%s\t%s\t%s\n", esc.Strip(e.Name), esc.Strip(e.Cron), esc.Strip(e.Project), e.Paused, next, e.LastFire.Format(time.RFC3339), esc.Strip(e.LastTask), esc.Strip(e.LastError))
+			}
+		})
+		return nil
+	}}
+	mutate := func(action, short string) *cobra.Command {
+		return &cobra.Command{Use: action + " <name>", Short: short, Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+			name := as[0]
+			if _, err := schedule.Load(a.e.Home, name); err != nil {
+				return err
+			}
+			if action == "run" {
+				if err := a.ready(); err != nil {
+					return err
+				}
+				start := a.startSchedule
+				if start == nil {
+					start = schedule.TaskStarter(a.e)
+				}
+				st, err := (schedule.Engine{Home: a.e.Home, Now: time.Now, Start: start, Live: func(id string) bool { return task.IsTask(a.e.Home, id) }}).Fire(cmd.Context(), name, true)
+				a.emit(st, func(w io.Writer) {
+					fmt.Fprintf(w, "schedule %s task=%s skipped=%t %s\n", esc.Strip(name), esc.Strip(st.LastTask), st.Skipped, esc.Strip(st.LastError))
+				})
+				return err
+			}
+			lock, err := store.LockDir(a.e.Home.Schedules())
+			if err != nil {
+				return err
+			}
+			defer lock.Unlock()
+			spec, err := schedule.Load(a.e.Home, name)
+			if err != nil {
+				return err
+			}
+			if action == "rm" {
+				if err = os.Remove(a.e.Home.Schedules(name + ".yaml")); err != nil {
+					return err
+				}
+				if err = os.Remove(a.e.Home.Schedules(name + ".state.yaml")); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+			} else {
+				spec.Paused = action == "pause"
+				if err = store.WriteYAML(a.e.Home.Schedules(name+".yaml"), spec); err != nil {
+					return err
+				}
+			}
+			a.emit(map[string]any{"name": name, "action": action}, func(w io.Writer) { fmt.Fprintf(w, "schedule %s %s\n", esc.Strip(name), action) })
+			return nil
+		}}
+	}
+	return group("schedule", "Cron scheduled automations", "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", add, ls, mutate("rm", "Remove a schedule"), mutate("pause", "Pause a schedule"), mutate("resume", "Resume a schedule"), mutate("run", "Fire a schedule now, even when paused"))
+}

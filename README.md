@@ -101,9 +101,29 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Tasks | `start`, `spawn` (add a seat), `ls`, `dashboard`, `stop` |
 | Seats | `attach`, `send`, `inbox`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review` |
-| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `service`, `watch`, `serve`, `check`, `doctor`, `gc`, `skill`, `completion` |
+| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
+
+### Scheduled automations
+
+Run recurring task briefs with the watcher running (`munsu watch` or the watcher service):
+
+```sh
+munsu schedule add daily-review --cron '0 9 * * mon-fri' --project app -m 'Review recent changes'
+munsu schedule ls
+munsu schedule pause daily-review
+munsu schedule resume daily-review
+munsu schedule run daily-review
+munsu schedule rm daily-review
+```
+
+`add` also accepts `--brief FILE`, `--layout`, `--harness`, and `--paused`.
+All schedule commands support `--json`. Cron uses local time, five fields, and
+`@hourly`, `@daily`, `@weekly`, `@monthly`, or `@yearly`. Missed intervals coalesce
+into one run; a still-live previous task causes a recorded skip, not an overlap.
+`run` fires immediately even when paused, with the same overlap protection.
+See [configuration](docs/configuration.md#schedules) for the on-disk format.
 
 ## Layouts
 

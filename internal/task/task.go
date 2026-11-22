@@ -146,7 +146,7 @@ func (e Env) place(id string) (place, error) {
 	if p.vdir != "" {
 		return p, nil
 	}
-	return p, checkID(id)
+	return p, ValidateID(id)
 }
 
 // primary is the repo munsu runs git in for t: the configured primary, or for a harness
@@ -231,7 +231,7 @@ var (
 	badID = regexp.MustCompile(`[.-][.-]|[.-]$|\.lock`)
 )
 
-func checkID(id string) error {
+func ValidateID(id string) error {
 	if verifyID(id) {
 		return &refusal.Refusal{Why: "task id " + id + " is reserved for munsu harness verify", Step: "pick another id, for example " + suggest(id)}
 	}
@@ -245,7 +245,7 @@ func checkID(id string) error {
 // parent and for a parent that is not a task id and a seat name, so no path is built from it.
 func (t *Task) parentSeat() (pid, ps string, ok bool) {
 	pid, ps, ok = strings.Cut(t.Parent, "/")
-	if _, seat := taskdir.ParseName(ps); !ok || checkID(pid) != nil || ps != taskdir.Lead && !seat {
+	if _, seat := taskdir.ParseName(ps); !ok || ValidateID(pid) != nil || ps != taskdir.Lead && !seat {
 		return "", "", false
 	}
 	return pid, ps, true
@@ -255,7 +255,7 @@ func (t *Task) badParent() *refusal.Refusal {
 	return &refusal.Refusal{Why: fmt.Sprintf("task %s: parent %q in its task.yaml is not <task>/<seat>", t.ID, t.Parent), Step: "fix that line, or end the task with munsu stop " + t.ID}
 }
 
-// suggest turns id into one checkID accepts.
+// suggest turns id into one ValidateID accepts.
 func suggest(id string) string {
 	var b strings.Builder
 	sep := rune(0)
@@ -357,7 +357,7 @@ func recordStep(err error, dir string) string {
 	case errors.As(err, &im):
 		tasks := filepath.Dir(dir)
 		switch _, serr := os.Lstat(filepath.Join(tasks, im.Held)); {
-		case checkID(im.Held) != nil:
+		case ValidateID(im.Held) != nil:
 			return away
 		case serr == nil:
 			return fmt.Sprintf("it is a copy of task %s, whose own record stays; move %s out of %s", im.Held, dir, tasks)
