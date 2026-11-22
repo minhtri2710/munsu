@@ -32,6 +32,7 @@ func TestHTTPAPI(t *testing.T) {
 	}
 	r.write(h.Secrets("api-token"), token+"\n")
 	r.write(h.Secrets("webhook-secret"), secret+"\n")
+	r.write(h.Config(), read(h.Config())+"\nmax_tasks: 1\n")
 	type delivery struct {
 		stamp, signature string
 		body             []byte
@@ -161,6 +162,9 @@ func TestHTTPAPI(t *testing.T) {
 	if second := receive(uuid, "task.started", "live"); first != second {
 		t.Fatal("webhook payload changed on retry")
 	}
+	call("POST", "/v1/tasks", `{"id":"queued-api","project":"app","brief":"private brief","harness":"fake"}`, 202, `"state":"queued"`)
+	call("GET", "/v1/tasks/queued-api", "", 404, "task not found")
+	r.must("queue", "cancel", "queued-api")
 	call("POST", "/v1/tasks/from-api/stop", `{"uuid":"wrong-uuid"}`, 409, "UUID")
 	call("POST", "/v1/tasks/from-api/stop", `{"uuid":"`+uuid+`"}`, 200, `"state":"stopped"`, uuid)
 	call("GET", "/v1/tasks/from-api", "", 200, `"state":"stopped"`, uuid)
