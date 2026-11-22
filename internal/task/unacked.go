@@ -60,8 +60,12 @@ func (t *Task) LeadNotices(mail []string) []string {
 // noticeLine is a notice's first non-blank text line after its header, a plugin's after the
 // plugin's frame line and name, its key when it has no text, or why it is unreadable.
 func noticeLine(path string) string {
-	b, opened, err := store.ReadPrefixNoFollow(path, 4<<10)
-	if !opened {
+	b, _, err := store.ReadPrefixNoFollow(path, 4<<10)
+	return formatNoticeLine(path, b, err)
+}
+
+func formatNoticeLine(path string, b []byte, err error) string {
+	if err != nil {
 		return esc.Strip(err.Error())
 	}
 	_, body, _ := taskdir.ParseHead(string(b))
