@@ -14,12 +14,17 @@ import (
 )
 
 func TestSchedules(t *testing.T) {
+	prepare := func(w *watcher) {
+		w.jobs = &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}
+		w.busy = map[key]bool{}
+	}
 	for _, tt := range []struct {
-		name                      string
-		paused, live, fail, first bool
-		calls                     int
+		name                               string
+		paused, live, fail, first, blocked bool
+		calls                              int
 	}{
 		{name: "due", calls: 1}, {name: "paused", paused: true}, {name: "live", live: true}, {name: "failure", fail: true, calls: 1}, {name: "first seen", first: true},
+		{name: "blocked start", blocked: true, calls: 1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
@@ -45,9 +50,15 @@ func TestSchedules(t *testing.T) {
 				}
 			}
 			calls := 0
+			nowCalls := 0
+			started, release := make(chan struct{}), make(chan struct{})
 			var logs []string
-			w := &watcher{ctx: context.Background(), e: task.Env{Home: h}, sys: &sys{now: func() time.Time { return now }, startSchedule: func(_ context.Context, s schedule.Spec, id string) error {
+			w := &watcher{ctx: context.Background(), e: task.Env{Home: h}, sys: &sys{now: func() time.Time { nowCalls++; return now }, startSchedule: func(_ context.Context, s schedule.Spec, id string) error {
 				calls++
+				if tt.blocked {
+					close(started)
+					<-release
+				}
 				if s.Project != "app" || id != "daily.20260102-0900" {
 					t.Fatalf("start %v %s", s, id)
 				}
@@ -56,8 +67,31 @@ func TestSchedules(t *testing.T) {
 				}
 				return nil
 			}}, log: func(s string) { logs = append(logs, s) }}
+			prepare(w)
 			w.schedules()
+			if tt.blocked {
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("start did not run")
+				}
+				if !w.mu.TryLock() {
+					close(release)
+					w.jobs.Wait()
+					t.Fatal("start holds watcher mutex")
+				}
+				w.mu.Unlock()
+			} else {
+				w.jobs.Wait()
+			}
 			w.schedules()
+			if tt.blocked {
+				close(release)
+			}
+			w.jobs.Wait()
+			if tt.blocked && nowCalls != 1 {
+				t.Fatalf("schedule passes stacked: %d", nowCalls)
+			}
 			if calls != tt.calls {
 				t.Fatalf("calls=%d want=%d", calls, tt.calls)
 			}
@@ -81,7 +115,9 @@ func TestSchedules(t *testing.T) {
 	}
 	t.Run("empty", func(t *testing.T) {
 		w := &watcher{ctx: context.Background(), e: task.Env{Home: store.Home{Root: t.TempDir()}}, sys: &sys{now: time.Now}, log: func(s string) { t.Error(s) }}
+		prepare(w)
 		w.schedules()
+		w.jobs.Wait()
 	})
 	t.Run("invalid", func(t *testing.T) {
 		h := store.Home{Root: t.TempDir()}
@@ -93,7 +129,9 @@ func TestSchedules(t *testing.T) {
 		}
 		var logs []string
 		w := &watcher{ctx: context.Background(), e: task.Env{Home: h}, sys: &sys{now: time.Now}, log: func(s string) { logs = append(logs, s) }}
+		prepare(w)
 		w.schedules()
+		w.jobs.Wait()
 		if len(logs) != 1 || !strings.Contains(logs[0], "cron") {
 			t.Fatalf("logs=%v", logs)
 		}
