@@ -204,6 +204,20 @@ func TestChildRefusals(t *testing.T) {
 func TestStopChildren(t *testing.T) {
 	t.Parallel()
 	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
+	queueAfterKid := func(f *fixture) {
+		f.t.Helper()
+		k, err := Start(context.Background(), f.e, StartOpts{ID: "next", Project: f.project, Brief: "x", After: []string{"kid"}})
+		if err != nil || k.Queued == nil {
+			f.t.Fatalf("dependent did not queue: %v, %v", k, err)
+		}
+	}
+	checkQueueState := func(f *fixture, state string) {
+		f.t.Helper()
+		q, err := Queue(f.e)
+		if err != nil || len(q) != 1 || q[0].State != state {
+			f.t.Fatalf("dependent queue state: %v, %v; want %s", q, err, state)
+		}
+	}
 	type rowOn uint8
 	const (
 		onLate      rowOn = 1 << iota // the refusal follows the kills
@@ -275,6 +289,7 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "child task kid is stopped: seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
 		{"a child discarded first lets the parent stop", 0, func(f *fixture) (string, StopOpts) {
+			queueAfterKid(f)
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
@@ -283,6 +298,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "", nil, func(f *fixture, _ StopResult) {
+			checkQueueState(f, "blocked")
 			if r, err := Stopped(f.e, "kid"); err != nil || !strings.Contains(r.Why, "--discard") {
 				f.t.Errorf("kid record %+v, %v; want why --discard", r, err)
 			}
@@ -295,10 +311,12 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Children: "stop"}
 		}, "", nil, nil},
 		{"--children stop recurses", 0, func(f *fixture) (string, StopOpts) {
+			queueAfterKid(f)
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "stop"}
 		}, "", nil, func(f *fixture, r StopResult) {
+			checkQueueState(f, "ready")
 			if got := slices.Sorted(slices.Values(r.Stopped)); !slices.Equal(got, []string{"gk", "k1", "kid"}) {
 				f.t.Errorf("stopped children %v, want gk, k1, kid", got)
 			}

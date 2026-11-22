@@ -170,7 +170,7 @@ func queueStatus(e Env, q []queuedStart, k queuedStart) QueueItem {
 			v.Blocked = append(v.Blocked, d.ID+" is still active")
 		default:
 			switch reason := readReason(t.dir); {
-			case reason == StopDiscard || reason == StopParent:
+			case reason == StopDiscard:
 				v.Blocked = append(v.Blocked, d.ID+" was stopped without completing")
 			case reason == "":
 				v.Blocked = append(v.Blocked, d.ID+" has no recorded stop reason")
