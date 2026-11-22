@@ -1,0 +1,70 @@
+package schedule
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCron(t *testing.T) {
+	local := time.Local
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
+	for _, tt := range []struct{ spec, after, want string }{
+		{"* * * * *", "2026-12-31T23:59:30Z", "2027-01-01T00:00:00Z"},
+		{"@hourly", "2026-01-31T23:01:00Z", "2026-02-01T00:00:00Z"},
+		{"@daily", "2026-12-31T01:00:00Z", "2027-01-01T00:00:00Z"},
+		{"@weekly", "2026-01-03T12:00:00Z", "2026-01-04T00:00:00Z"},
+		{"@monthly", "2026-01-31T12:00:00Z", "2026-02-01T00:00:00Z"},
+		{"@yearly", "2026-01-01T00:00:00Z", "2027-01-01T00:00:00Z"},
+		{"*/15 9-17/2 * JAN,MAR mon-fri", "2026-01-02T09:00:00Z", "2026-01-02T09:15:00Z"},
+		{"0 0 1 * mon", "2026-01-01T00:00:00Z", "2026-01-05T00:00:00Z"},
+		{"0 0 1 * mon", "2026-01-31T00:00:00Z", "2026-02-01T00:00:00Z"},
+		{"0 0 * * 7", "2026-01-03T00:00:00Z", "2026-01-04T00:00:00Z"},
+		{"0 0 29 feb *", "2025-03-01T00:00:00Z", "2028-02-29T00:00:00Z"},
+		{"1,7,59 23 * * *", "2026-01-01T23:07:00Z", "2026-01-01T23:59:00Z"},
+	} {
+		t.Run(tt.spec+tt.after, func(t *testing.T) {
+			c, err := Parse(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, _ := time.Parse(time.RFC3339, tt.after)
+			if got := c.Next(after).Format(time.RFC3339); got != tt.want {
+				t.Fatalf("next=%s want=%s", got, tt.want)
+			}
+		})
+	}
+	for _, spec := range []string{"", "@sometimes", "* * * *", "60 * * * *", "0 24 * * *", "0 0 0 * *", "0 0 * 13 *", "0 0 * * 8", "*/0 * * * *", "*/-1 * * * *", "1/2 * * * *", "5-2 * * * *", "* * * wat *", "* * * * sun-foo", "1,,2 * * * *", "1-2/3/4 * * * *"} {
+		t.Run("invalid "+spec, func(t *testing.T) {
+			if _, err := Parse(spec); err == nil {
+				t.Fatal("accepted invalid cron")
+			}
+		})
+	}
+	for _, tt := range []struct{ zone, spec, after, want string }{
+		{"America/New_York", "30 2 * * *", "2026-03-08T01:59:00-05:00", "2026-03-09T02:30:00-04:00"},
+		{"Europe/London", "0 9 * * *", "2026-03-28T09:00:00Z", "2026-03-29T09:00:00+01:00"},
+		{"Europe/London", "0 9 * * *", "2026-10-24T09:00:00+01:00", "2026-10-25T09:00:00Z"},
+	} {
+		t.Run(tt.zone+tt.after, func(t *testing.T) {
+			loc, err := time.LoadLocation(tt.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := time.Local
+			time.Local = loc
+			t.Cleanup(func() { time.Local = local })
+			c, err := Parse(tt.spec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			after, err := time.Parse(time.RFC3339, tt.after)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := c.Next(after); got.Format(time.RFC3339) != tt.want || got.Location() != loc {
+				t.Fatalf("DST next=%s want=%s", got, tt.want)
+			}
+		})
+	}
+}

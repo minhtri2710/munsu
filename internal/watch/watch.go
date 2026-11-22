@@ -24,6 +24,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -40,11 +41,12 @@ const (
 )
 
 type sys struct {
-	now, stamp func() time.Time
-	sleep      func(time.Duration)
-	probe      func(pid int) (proc.Ident, error)
-	log        *log.Logger
-	runner     *plugin.Runner
+	now, stamp    func() time.Time
+	sleep         func(time.Duration)
+	probe         func(pid int) (proc.Ident, error)
+	log           *log.Logger
+	runner        *plugin.Runner
+	startSchedule schedule.Starter
 }
 
 func realSys() *sys {
@@ -326,6 +328,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			w.files()
 			if beating {
 				w.panes()
+				w.schedules()
 			}
 		}
 		if ready := loaded && b.Ready.IsZero(); beating || ready {

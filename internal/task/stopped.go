@@ -111,7 +111,7 @@ func Records(e Env, id string) ([]DoneRecord, error) {
 // Stopped returns the newest tasks/.done record of id, with the older ones, or nil when id is
 // live or has no record.
 func Stopped(e Env, id string) (*Record, error) {
-	if err := checkID(id); err != nil {
+	if err := ValidateID(id); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Tasks(id)); err == nil {

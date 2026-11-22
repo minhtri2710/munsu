@@ -10,6 +10,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -30,6 +31,19 @@ munsu check --json`,
 			for _, name := range names {
 				if _, err := formula.Load(a.e.Home, name); err != nil {
 					errs = append(errs, err.Error())
+				}
+			}
+			if names, err := schedule.Names(a.e.Home); err != nil {
+				errs = append(errs, err.Error())
+			} else {
+				for _, name := range names {
+					if s, err := schedule.Load(a.e.Home, name); err != nil {
+						errs = append(errs, name+": "+err.Error())
+					} else if c, err := config.Load(a.e.Home); err == nil {
+						if err := c.HasProject(s.Project); err != nil {
+							errs = append(errs, name+": "+err.Error())
+						}
+					}
 				}
 			}
 			if c, err := config.Load(a.e.Home); err == nil {

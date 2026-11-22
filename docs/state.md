@@ -13,6 +13,8 @@ Representative paths are shown below; not every host, seat or task creates every
   layouts/<name>.yaml
   formulas/<name>.yaml
   formula-runs/<run-id>/run.yaml # rendered steps, task identities and states
+  schedules/<name>.yaml          # editable cron specification
+  schedules/<name>.state.yaml    # first seen, last fire/task/error, skipped
   prompts/
   plugins/<name>/plugin.yaml
   watch.lock
