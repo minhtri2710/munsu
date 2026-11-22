@@ -66,10 +66,10 @@ type Sys struct {
 	loadAvg   func() (float64, error)
 	// ancestry lists the caller's ancestor commands, nearest first.
 	ancestry func() ([]string, error)
-	// identWait bounds a spawn's wait for its ident, hangupWait how long closed seats' groups get
-	// to exit on the hangup, cwdWait how long killed seats get to leave their trees, and
-	// verifyWait and verifyTick a verify's checks.
-	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
+	// identWait and identTick bound and pace a spawn's wait for its ident, hangupWait how long
+	// closed seats' groups get to exit on the hangup, cwdWait and cwdTick how long killed seats get
+	// to leave their trees, and verifyWait and verifyTick a verify's checks.
+	identWait, identTick, hangupWait, cwdWait, cwdTick, verifyWait, verifyTick time.Duration
 
 	hook func(point)
 }
@@ -100,7 +100,7 @@ const (
 
 func OS() *Sys {
 	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
-		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
+		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		hook: func(point) {}}
 }
 
