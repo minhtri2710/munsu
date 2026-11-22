@@ -5468,9 +5468,9 @@ func TestPanes(t *testing.T) {
 func TestTick(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	dir := f.plugin("forge", "tick, done", map[string]string{"tick": `{"ok":true,"status":"PR 7 green","notices":[{"kind":"ci","to":"soldier-1","text":"red"}]}`,
+	dir := f.plugin("forge", "start, tick, done", map[string]string{"tick": `{"ok":true,"status":"PR 7 green","notices":[{"kind":"ci","to":"soldier-1","text":"red"}]}`,
 		"done": `{"ok":true,"notices":[{"kind":"ci","to":"soldier-1","text":"red"},{"kind":"ci","to":"scout-1","text":"red"}]}`})
-	f.start("t1", "")
+	tk := f.start("t1", "")
 	f.panes()
 	if s := f.read(f.dir("t1").Status("forge")); s != "PR 7 green\n" || len(f.inbox("t1", "soldier-1")) != 1 {
 		t.Fatalf("status %q inbox %v", s, f.inbox("t1", "soldier-1"))
@@ -5482,10 +5482,35 @@ func TestTick(t *testing.T) {
 		f.clock = f.clock.Add(30 * time.Second)
 		f.panes()
 	}
-	for range 2 {
-		f.handIn("t1")
+	var firstSHA string
+	for i := range 2 {
+		sha := f.handIn("t1")
+		if i == 0 {
+			firstSHA = sha
+		}
 		f.files()
 		f.clock = f.clock.Add(time.Second)
+	}
+	branch := tk.Branch("soldier-1")
+	for name, want := range map[string]map[string]any{
+		"start": {"project": "p", "base_sha": tk.BaseSha, "layout": "duo"},
+		"tick":  {"project": "p", "branch": branch},
+		"done":  {"seat": "soldier-1", "branch": branch, "sha": firstSHA},
+	} {
+		var in struct {
+			Event   string
+			Context json.RawMessage
+		}
+		if err := json.NewDecoder(strings.NewReader(f.read(filepath.Join(dir, name+".all")))).Decode(&in); err != nil {
+			t.Fatalf("%s call: %v", name, err)
+		}
+		want["task"], want["primary"], want["base_branch"] = "t1", f.primary, tk.BaseBranch
+		if name == "done" {
+			want["seat_text"] = map[string]string{"summary": f.sd("t1", "soldier-1").Body(filepath.Base(in.Event))}
+		}
+		if b, err := json.Marshal(want); err != nil || !bytes.Equal(in.Context, b) {
+			t.Errorf("%s context %s, want %s: %v", name, in.Context, b, err)
+		}
 	}
 	for _, l := range []string{"plugin forge tick notice to reviewer-1.r1 refused: ", "plugin forge tick notice to scout-1 refused: ", "plugin forge done notice to scout-1 refused: "} {
 		if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(s string) bool { return !strings.HasPrefix(s, l) })); n != 1 {

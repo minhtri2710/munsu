@@ -792,10 +792,8 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		} else if err != nil {
 			refusal = err.Error()
 		} else {
-			proj := e.Config.Projects[t.Project]
 			for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: hook.Done, Event: hook.Done.Event(t.UUID, req), Project: t.Project,
-				Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
-					"primary": proj.Path, "seat_text": map[string]string{"summary": summary}}}) {
+				Context: t.DoneContext(e, s, h.Sha, summary)}) {
 				notices = append(notices, r.Notices...)
 				if r.Refuse != "" {
 					refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, r.Refuse)
