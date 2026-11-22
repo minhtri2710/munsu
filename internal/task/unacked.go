@@ -96,8 +96,8 @@ type Outbox struct {
 // Outboxes are t's mail dirs the watcher routes: the lead's outbox, and for each of seats its
 // rw/outbox, which is capped, and released/, the messages the Human released, which is not.
 func (t *Task) Outboxes(seats []string) []Outbox {
-	lead := t.SeatDir("lead")
-	obs := []Outbox{{lead.Outbox(), "lead", "lead", string(lead), false}}
+	lead := t.SeatDir(taskdir.Lead)
+	obs := []Outbox{{lead.Outbox(), taskdir.Lead, taskdir.Lead, string(lead), false}}
 	for _, s := range seats {
 		sd := t.SeatDir(s)
 		obs = append(obs, Outbox{sd.Outbox(), s, t.tag(s), string(sd), true}, Outbox{sd.Released(), s, t.tag(s), string(sd), false})

@@ -89,7 +89,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	again := "munsu spawn " + id + " " + role
 	switch {
 	case text == "":
-	case by != "lead" || strings.Contains(text, "\n"):
+	case by != taskdir.Lead || strings.Contains(text, "\n"):
 		// A seat's text stays out of the watcher's log, and a TTY indents each line of an error.
 		again += " -m TEXT, TEXT being the text given to -m"
 	default:
@@ -286,7 +286,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		s.Tmp = e.Home.Tmp(seatTmp())
 	}
 	sd := t.SeatDir(name)
-	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir("lead").Inbox()} {
+	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir(taskdir.Lead).Inbox()} {
 		if err := t.dir.Mkdir(d); err != nil {
 			return err
 		}

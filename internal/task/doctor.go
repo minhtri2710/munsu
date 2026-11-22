@@ -111,7 +111,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				notes = append(notes, hw.Line(t.tag(s)))
 			}
 		}
-		inbox := t.SeatDir("lead").Inbox()
+		inbox := t.SeatDir(taskdir.Lead).Inbox()
 		if t.Parent != "" {
 			inbox = ""
 			if pid, ps, ok := t.parentSeat(); ok {

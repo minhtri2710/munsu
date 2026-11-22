@@ -217,7 +217,7 @@ func (r *Record) mailNotice() error {
 	if r.Why != "" {
 		why = " (" + r.Why + ")"
 	}
-	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, r.SeatDir("lead").Inbox())
+	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, r.SeatDir(taskdir.Lead).Inbox())
 }
 
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:
@@ -229,7 +229,7 @@ func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) 
 	if !t.Layout.Council || len(rs) == 0 {
 		return NoticeKey{}, "", "", false
 	}
-	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir("lead")
+	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir(taskdir.Lead)
 	if t.Parent != "" {
 		pid, ps, ok := t.parentSeat()
 		if !ok {

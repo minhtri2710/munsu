@@ -76,7 +76,7 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	}
 	var names, held, stuck []string
 	unacked, why, note, left := map[string]*int{}, map[string]string{}, map[string]string{}, map[string]string{}
-	count := func(t Task) *int { n := len(t.UnackedMail("lead")); return &n }
+	count := func(t Task) *int { n := len(t.UnackedMail(taskdir.Lead)); return &n }
 	// remove deletes p, naming it in stuck when it cannot, and reports whether it did.
 	remove := func(p string) bool {
 		if err := store.RemoveAll(e.Home.Tasks(), p); err != nil {
@@ -234,7 +234,7 @@ func StoppedMail(e Env) (out []Gone) {
 			continue
 		}
 		if t, ok := readRecord(e, id, e.Home.Done(d.Name())); ok {
-			if n := len(t.UnackedMail("lead")); n > 0 {
+			if n := len(t.UnackedMail(taskdir.Lead)); n > 0 {
 				_, at := recordAt(d.Name())
 				out = append(out, Gone{id, at, e.Home.Done(d.Name()), n})
 			}
