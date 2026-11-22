@@ -17,6 +17,8 @@ Representative paths are shown below; not every host, seat or task creates every
   watch.pid
   watch.beat
   watch.log                      # service log
+  queue.yaml                     # starts waiting for prerequisites or capacity
+  queue.lock
   tmux.sock                      # tmux host
   verified.yaml                  # harness verification results
   verify/                        # harness verification tasks
@@ -54,6 +56,7 @@ Representative paths are shown below; not every host, seat or task creates every
 ## Writers, readers, and formats
 
 - **Task and seat records.** Lifecycle operations write YAML metadata and freeze the task layout and Markdown prompts. The watcher reads these records alongside pane state. A task's id can be reused after stop; stopped records get separate timestamped paths and can retain unread lead mail or pending cleanup.
+- **Task queue.** Starts waiting for dependencies or capacity are stored in submission order, separate from live tasks. Dependencies name a specific task UUID, not just a reusable id. Garbage collection keeps stopped records while queued starts reference them.
 - **Mail.** `send` writes a UUID-named file with `from:`, `to:`, optional `steer: yes`, a blank line, and the body. The watcher links delivered mail into the inbox and removes it from the sender's outbox. System notices use keyed names. `inbox` records acknowledgments as separate files; opening a mailbox file yourself does not acknowledge it.
 - **Requests and hand-ins.** A delegated command writes a YAML request in `rw/req/`; `done` writes YAML at `rw/done`. The watcher processes these and can post a result notice. See [`task/request.go`](../internal/task/request.go) and [`taskdir/handin.go`](../internal/taskdir/handin.go).
 - **Review records.** The plain-text `round` file records `N SHA open` and then `N SHA OUTCOME` as each round concludes. The reader's `verdict` file records the vote or absence. See [`taskdir/round.go`](../internal/taskdir/round.go).

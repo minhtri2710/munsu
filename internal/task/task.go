@@ -219,6 +219,7 @@ type Task struct {
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
+	Queued *QueueItem     `yaml:"-"`
 	place  `yaml:"-"`
 	// claims holds the marker of each seat a claim of this Task has not released.
 	claims map[string]*os.File

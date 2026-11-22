@@ -1267,6 +1267,42 @@ func TestStartEmptyBrief(t *testing.T) {
 			}
 		})
 	}
+	t.Run("queued start", func(t *testing.T) {
+		r := newRig(t, false)
+		startable(t, r)
+		r.watcher(t)
+		taskDir(t, r.h.Tasks("first"), "first", "solo", nil)
+		for _, tc := range []struct {
+			args []string
+			code int
+			want string
+		}{
+			{[]string{"start", "next", "--project", "app", "--after", "first"}, 1, "--after is for a new task"},
+			{[]string{"start", "next", "--project", "app", "-m", "x", "--after", "missing"}, 1, "unknown prerequisite missing"},
+			{[]string{"start", "next", "--project", "app", "-m", "x", "--after", "next"}, 1, "cannot depend on itself"},
+			{[]string{"start", "next", "--project", "app", "-m", "x", "--after", "first", "--dry-run"}, 0, "would queue"},
+			{[]string{"queue"}, 0, "[]"},
+			{[]string{"start", "next", "--project", "app", "-m", "x", "--after", "first"}, 0, "queued"},
+			{[]string{"start", "next", "--project", "app", "-m", "x", "--after", "first"}, 1, "already queued"},
+			{[]string{"queue"}, 0, "first is still active"},
+			{[]string{"queue", "cancel", "next"}, 0, "cancelled"},
+			{[]string{"queue", "cancel", "next"}, 1, "not queued"},
+			{[]string{"queue"}, 0, "[]"},
+		} {
+			code := r.run(append(tc.args, "--json")...)
+			if got := r.out.String() + r.err.String(); code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("%v: exit %d, want %d and %q: %s", tc.args, code, tc.code, tc.want, got)
+			}
+		}
+		if code := r.run("start", "next", "--project", "app", "-m", "x", "--after", "first"); code != 0 {
+			t.Fatal(r.err.String())
+		}
+		t.Setenv("MUNSU_TASK", "first")
+		t.Setenv("MUNSU_SEAT", "soldier-1")
+		if code := r.run("queue", "cancel", "next"); code != 1 || !strings.Contains(r.err.String(), "only the lead can cancel") {
+			t.Fatalf("seat cancel exit %d: %s", code, r.err.String())
+		}
+	})
 }
 
 func TestStartWarnsOnce(t *testing.T) {

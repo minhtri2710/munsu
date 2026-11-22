@@ -7,10 +7,10 @@
 │ role reviewer  pi, claude · effort high  [set]                               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Top level ──────────────────────────────────────────────────────────────────╮
-│ lead label       general            [set]                                    │
-│ max tasks        16 (child starts)  [default]                                │
-│ max load         2 per CPU          [set]                                    │
-│ prompt rules.md  soldier            [set]                                    │
+│ lead label       general          [set]                                      │
+│ max tasks        16 (live tasks)  [default]                                  │
+│ max load         2 per CPU        [set]                                      │
+│ prompt rules.md  soldier          [set]                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ project app  ~/src/app ─────────────────────────────────────────────────────╮
 │ host      tmux    [default]                                                  │

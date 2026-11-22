@@ -40,10 +40,19 @@ type StartOpts struct {
 	// Pick asks the Human to choose one of choices; nil when there is no terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
+	After  []string
 	// Gate refuses on the task, once it is resolved and before anything is written or resumed.
 	Gate func(*Task) error
 	// set by Child: the requesting seat and its harness.
 	parent, seatHarness string
+	queued              *queuedStart
+}
+
+func (o StartOpts) queueUUID() string {
+	if o.queued != nil {
+		return o.queued.UUID
+	}
+	return ""
 }
 
 // noProject refuses a project config.yaml does not record; an empty name means the cwd's
@@ -132,6 +141,16 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if strings.TrimSpace(o.Brief) == "" {
 		o.Brief = ""
 	}
+	if len(o.After) != 0 && o.Brief == "" {
+		return nil, &refusal.Refusal{Why: "--after is for a new task", Step: "give it a brief with -m or --brief, or drop --after to resume"}
+	}
+	q, err := readQueue(e)
+	if err != nil {
+		return nil, err
+	}
+	if err := reserved(q, o.ID, o.queueUUID()); err != nil {
+		return nil, err
+	}
 	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it
 	// out.
 	if starting(e.Home, o.ID) {
@@ -190,9 +209,6 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	again := cmp.Or(o.Again, "munsu start "+o.ID+" again")
-	if err := e.headroom(again); err != nil {
-		return nil, err
-	}
 	proj, ok := e.Config.Projects[o.Project]
 	if !ok || proj.Path == "" {
 		return nil, noProject(e, o.Project)
@@ -200,6 +216,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
+	if o.queued != nil {
+		t.UUID, t.Host, t.Lead = o.queued.UUID, o.queued.Host, o.queued.Lead
+	}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, configHost(err)
@@ -216,40 +235,6 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		if _, err := loadHarness(e, o.Harness); err != nil {
 			return nil, err
 		}
-	}
-	gctx, g := context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv)
-	direct := t.direct(e)
-	if direct {
-		if err := t.primaryFree(gctx, e, again); err != nil {
-			return nil, err
-		}
-	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
-		var detached bool
-		if t.BaseBranch, detached, err = g.Branch(gctx); detached {
-			return nil, &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", ShellArg(proj.Path), o.Project, EditConfig, again)}
-		} else if err != nil {
-			return nil, t.gone(e, err)
-		}
-	}
-	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		if gone := t.gone(e, err); errors.As(gone, new(*refusal.Refusal)) || !strings.Contains(err.Error(), "Needed a single revision") {
-			return nil, gone
-		}
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet (%v)", t.BaseBranch, o.Project, err), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again), Cause: err}
-	}
-	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(o.ID, "*"))
-	if err != nil {
-		return nil, err
-	}
-	for _, ref := range strings.Fields(refs) {
-		if !isSeatBranch(o.ID, ref) {
-			continue
-		}
-		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
-		if cerr == nil && n == "0" {
-			return nil, &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
-		}
-		return nil, &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 	}
 	raw := t.Layout
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
@@ -298,6 +283,21 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
+	if t.Parent == "" && o.queued == nil {
+		if err := queueStart(e, t, o, false); err != nil {
+			return nil, err
+		}
+		if t.Queued != nil {
+			return t, nil
+		}
+	}
+	if err := e.headroom(again); err != nil {
+		return nil, err
+	}
+	if err := t.startBase(ctx, e, again); err != nil {
+		return nil, err
+	}
+	direct := t.direct(e)
 	if council != nil {
 		if err := retire(ctx, e, council, o.DryRun); err != nil {
 			return nil, err
@@ -314,8 +314,10 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
-	} else if t.Lead, err = adopt(host); err != nil {
-		return nil, err
+	} else if o.queued == nil {
+		if t.Lead, err = adopt(host); err != nil {
+			return nil, err
+		}
 	}
 	// A child's start hooks run and it is written under its parent's flock, so a racing stop or
 	// retire of the parent either sees the child or wins before any hook runs.
@@ -362,8 +364,8 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.Mkdir(string(t.dir), 0o700); err != nil {
-		return nil, taskExists(e, o.ID)
+	if err := makeStartDir(e, t, o); err != nil {
+		return nil, err
 	}
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
@@ -379,6 +381,12 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	}
 	defer release()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
+		if errors.Is(err, errQueueCapacity) && o.queued == nil {
+			if err := queueStart(e, t, o, true); err != nil {
+				return nil, err
+			}
+			return t, nil
+		}
 		return nil, err
 	}
 	written = true
@@ -391,6 +399,45 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return t, t.unstarted(err)
 	}
 	return t, nil
+}
+
+func (t *Task) startBase(ctx context.Context, e Env, again string) error {
+	proj := e.Config.Projects[t.Project]
+	gctx, g := context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv)
+	var err error
+	if t.direct(e) {
+		if err := t.primaryFree(gctx, e, again); err != nil {
+			return err
+		}
+	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
+		var detached bool
+		if t.BaseBranch, detached, err = g.Branch(gctx); detached {
+			return &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", ShellArg(proj.Path), t.Project, EditConfig, again)}
+		} else if err != nil {
+			return t.gone(e, err)
+		}
+	}
+	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
+		if gone := t.gone(e, err); errors.As(gone, new(*refusal.Refusal)) || !strings.Contains(err.Error(), "Needed a single revision") {
+			return gone
+		}
+		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet (%v)", t.BaseBranch, t.Project, err), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
+	}
+	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(t.ID, "*"))
+	if err != nil {
+		return err
+	}
+	for _, ref := range strings.Fields(refs) {
+		if !isSeatBranch(t.ID, ref) {
+			continue
+		}
+		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
+		if cerr == nil && n == "0" {
+			return &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
+		}
+		return &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
+	}
+	return nil
 }
 
 // unstarted is the error of a written task whose seats did not all start: each such seat with
@@ -414,11 +461,10 @@ func (t *Task) unstarted(err error) error {
 // flocks as spawn takes it, so of two such starts the second sees the first, and never a first
 // that refused.
 func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
-	var lf *os.File
-	var err error
 	child := t.Parent != ""
-	if direct || child {
-		lf, err = lockSpawn(e)
+	lf, err := lockSpawn(e)
+	if err == nil && !child {
+		err = rootCapacity(e)
 	}
 	if err == nil {
 		err = t.write(b, ly, prompts)
