@@ -427,7 +427,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
-		err := t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message("lead", t.tag(name), false, []byte(verifyAsk)), 0o600)
+		err := t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message(taskdir.Lead, t.tag(name), false, []byte(verifyAsk)), 0o600)
 		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)

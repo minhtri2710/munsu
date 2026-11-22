@@ -154,7 +154,7 @@ func (t *Task) noticeKey(n plugin.Notice) NoticeKey {
 	if n.Hook.Repeats() {
 		event = ""
 	}
-	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text + "\x00" + event))
+	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, taskdir.Lead) + "\x00" + n.Text + "\x00" + event))
 	kind := strings.TrimLeft(strings.Map(func(c rune) rune {
 		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
 			return c

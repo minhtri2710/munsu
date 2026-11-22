@@ -605,7 +605,7 @@ func (w *watcher) toLead(t *task.Task, k task.NoticeKey, text string) {
 }
 
 func (w *watcher) notice(b box, k task.NoticeKey, text string) {
-	if w.post(b, k, text) && b.seat == "lead" {
+	if w.post(b, k, text) && b.seat == taskdir.Lead {
 		w.remote(b.t, k, text)
 	}
 }

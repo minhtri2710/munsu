@@ -270,13 +270,13 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		k, _, _, _ = t.CouncilNotice(w.e)
 		tail = concluded(t)
 	}
-	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
+	if lb, err := w.leadBox(t); err == nil && lb.seat != taskdir.Lead {
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
 		if out == taskdir.RoundPass && hs != "" {
 			if root, err := t.Root(w.e); err != nil {
 				w.once(t.ID, key{"notice", k.String()}, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
-				w.notice(box{root, "lead"}, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
+				w.notice(box{root, taskdir.Lead}, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
 			}
 		}
 	} else {

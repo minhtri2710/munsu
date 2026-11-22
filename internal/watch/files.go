@@ -368,7 +368,7 @@ func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 		whose = seatTag(t, from) + "'s"
 	}
 	text := esc.OneLine(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, esc.Ends(why, 150, 250)))
-	if from == "lead" || gone {
+	if from == taskdir.Lead || gone {
 		w.toLead(t, k, text)
 		return
 	}
@@ -400,11 +400,11 @@ func (w *watcher) heldNotice(t *task.Task, s string) {
 		return
 	}
 	for _, d := range ents {
-		if exists(filepath.Join(w.seatDir(root, "lead").Inbox(), t.NoticeKey(task.NoticeHeld, s, d.Name()).String())) {
+		if exists(filepath.Join(w.seatDir(root, taskdir.Lead).Inbox(), t.NoticeKey(task.NoticeHeld, s, d.Name()).String())) {
 			return
 		}
 	}
-	w.notice(box{root, "lead"}, k, fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, MailCap, dir, t.ID, s))
+	w.notice(box{root, taskdir.Lead}, k, fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, MailCap, dir, t.ID, s))
 }
 
 // check is the watcher's route check: from is "lead" or a seat of t, to is <id>/<seat>.
@@ -421,7 +421,7 @@ func (w *watcher) check(t *task.Task, from, to string) (box, string) {
 	} else {
 		t = c
 	}
-	if seat == "lead" {
+	if seat == taskdir.Lead {
 		b, err := w.leadBox(t)
 		if err != nil {
 			return box{}, err.Error()
@@ -632,20 +632,20 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 		case st.Caps().InPrimary:
 		case reader == hs:
 			head += "; merge it with " + merge
-		case reader == "lead" && hs != "":
+		case reader == taskdir.Lead && hs != "":
 			head += fmt.Sprintf("; its branch is %s: %s", st.Branch, toHandin)
 		default:
 			head += "; its branch is " + st.Branch
 		}
 		return head + ".\n" + pv
 	}
-	if up == "" || up == "lead" {
+	if up == "" || up == taskdir.Lead {
 		lb, err := w.leadBox(t)
 		if err != nil {
 			return
 		}
-		lt := text("lead")
-		if lb.seat == "lead" {
+		lt := text(taskdir.Lead)
+		if lb.seat == taskdir.Lead {
 			lt += w.remember(t, s, req)
 		}
 		w.notice(lb, t.NoticeKey(task.NoticeHandin, s, req), lt+screen)
@@ -1318,7 +1318,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 		return
 	}
 	if t.Parent == "" {
-		lb = box{r.Moved, "lead"}
+		lb = box{r.Moved, taskdir.Lead}
 	}
 	for _, u := range r.Unread {
 		_, s, _ := strings.Cut(u.Seat, "/")
@@ -1329,14 +1329,14 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 		switch {
 		case n.Refused != "":
 			w.refuse(t, n, true)
-		case n.To == r.Moved && n.Seat != "lead":
+		case n.To == r.Moved && n.Seat != taskdir.Lead:
 			posted = w.post(lb, n.Key, plugin.Readdress(n.Text, n.Seat)) || posted
 		default:
 			posted = w.post(lb, n.Key, n.Text) || posted
 		}
 	}
 	if host, err := w.e.Host(t.Host); err == nil && posted && t.Parent == "" && !t.Lead.IsZero() {
-		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir("lead").Inbox() + "/"
+		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir(taskdir.Lead).Inbox() + "/"
 		w.must(hostJob(t.Host), func() { w.off(func() { host.Notify(t.Lead, text) }) })
 	}
 }

@@ -569,7 +569,7 @@ const (
 func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	var boxes []box
 	if t.Parent == "" {
-		boxes = append(boxes, box{t, "lead"})
+		boxes = append(boxes, box{t, taskdir.Lead})
 	}
 	for _, s := range w.seatNames(ps, t.ID) {
 		boxes = append(boxes, box{t, s})
@@ -678,7 +678,7 @@ func (w *watcher) doorbell(b box) {
 			m.rung++
 		}
 	case dead:
-		if b.seat != "lead" {
+		if b.seat != taskdir.Lead {
 			why, ok := w.gone(b, st.Gen)
 			if !ok {
 				return
@@ -793,7 +793,7 @@ func (w *watcher) held(b box) bool {
 // seat whose generation, process, hold or flag changed while its pane was read is not rung.
 func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
-	if b.seat == "lead" {
+	if b.seat == taskdir.Lead {
 		host, err := w.e.Host(t.Host)
 		if err != nil || t.Lead.IsZero() {
 			return wait
@@ -975,7 +975,7 @@ func (w *watcher) alive(b box) (pane.Host, *taskdir.Seat, proc.Ident, proc.State
 // typed-in seat keeps waiting, go past the hour under their own key, and held starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
 func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind) {
-	if last, ok := w.undel[b.addr()]; b.seat == "lead" || kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
+	if last, ok := w.undel[b.addr()]; b.seat == taskdir.Lead || kind == task.NoticeUndelivered && ok && w.sys.now().Sub(last) < time.Hour {
 		return
 	}
 	lb, err := w.leadBox(b.t)
