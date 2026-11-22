@@ -102,41 +102,10 @@ munsu start sc1 --project app --layout scout -m "which way?" --wait=false
 munsu inbox --wait`,
 		RunE: func(c *cobra.Command, as []string) error {
 			o.ID = as[0]
-			waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
-			seatWait := "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"
-			switch {
-			case a.e.Seat != "" && len(o.After) > 0:
-				return errors.New("--after is for tasks submitted by the lead; ask the lead to start it")
-			case a.e.Seat != "" && waitSet && wait:
-				return errors.New(seatWait)
-			case o.DryRun && waitSet && wait:
-				return errors.New("--wait cannot run with --dry-run: a dry run starts nothing to wait on; drop --wait")
-			case a.e.Seat != "" && timeoutSet:
-				return errors.New(seatWait + " --timeout " + ui.Dur(timeout))
-			case o.DryRun && timeoutSet:
-				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
-			case waitSet && !wait && timeoutSet:
-				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
-			case timeout < 0:
-				// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever
-				// the task.
-				c.Flags().Lookup("timeout").Changed = false
-				return fmt.Errorf("--timeout %s is negative; run %s", ui.Dur(timeout), a.startAgain(c, as[0]))
+			if err := a.validateStartFlags(c, o, wait, timeout); err != nil {
+				return err
 			}
-			o.Gate = func(t *task.Task) error {
-				if t.Parent != "" {
-					parented := fmt.Sprintf("task %s has a parent; its results land in the inbox of %s, not a box start can wait on; drop ", t.ID, esc.Strip(t.Parent))
-					switch {
-					case waitSet && wait:
-						return errors.New(parented + "--wait")
-					case timeoutSet:
-						return errors.New(parented + "--timeout")
-					}
-				} else if timeoutSet && !startWaits(c, wait, t.Layout) {
-					return fmt.Errorf("layout %s does not wait by default; run %s", t.Layout.Name, a.startAgain(c, o.ID, "--wait"))
-				}
-				return nil
-			}
+			o.Gate = a.startGate(c, o.ID, wait)
 			if file != "" {
 				b, err := os.ReadFile(file)
 				if err != nil {
@@ -170,16 +139,7 @@ munsu inbox --wait`,
 				return err
 			}
 			if t.Queued != nil {
-				state := "queued"
-				if o.DryRun {
-					state = "would queue"
-				}
-				a.emit(map[string]any{"task": t.ID, "state": state, "blocked": t.Queued.Blocked}, func(w io.Writer) {
-					fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
-					if !o.DryRun {
-						fmt.Fprintln(w, "see munsu queue; results land in your inbox once the task starts")
-					}
-				})
+				a.emitQueuedStart(t, o.DryRun)
 				return nil
 			}
 			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
@@ -199,85 +159,11 @@ munsu inbox --wait`,
 				a.emit(res, line)
 				return err
 			}
-			next := "munsu inbox " + t.ID + " --wait --timeout " + ui.Dur(startWait)
-			nextLine := func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
-			}
 			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
-				switch {
-				case o.DryRun:
-				case t.Parent != "":
-					res["result_to"] = t.Parent
-				default:
-					res["next"] = next
-				}
-				a.emit(res, func(w io.Writer) {
-					line(w)
-					switch {
-					case o.DryRun:
-					case t.Parent != "":
-						fmt.Fprintf(w, "%s\n", ui.Dim("results land in the inbox of "+esc.Strip(t.Parent)+", not yours; there is nothing here to wait on"))
-					default:
-						nextLine(w)
-					}
-				})
+				a.emitNoWaitStart(t, o.DryRun, res, line)
 				return nil
 			}
-			notice, _, _, ok := t.CouncilNotice(a.e)
-			if a.tty {
-				a.emit(res, line)
-			}
-			// On a TTY each plugin notice prints as it lands; elsewhere the wait claims it only
-			// when it ends, so a kill mid-wait acks nothing.
-			var notices []task.Message
-			var pass func([]task.Message)
-			if a.tty {
-				pass = func(ms []task.Message) {
-					notices = append(notices, ms...)
-					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms, false) })
-				}
-			}
-			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, timeout, a.inboxPoll, pass)
-			msgs := append(notices, fresh...)
-			timedOut := errors.Is(err, task.ErrNoMessage)
-			if err != nil && !timedOut && len(fresh) == 0 {
-				return err
-			}
-			if msgs == nil {
-				msgs = []task.Message{}
-			}
-			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
-			res["messages"] = msgs
-			step, held := t.OutcomeStep(msgs)
-			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
-			if gone {
-				next = "munsu ls " + t.ID
-			}
-			if !concluded && !held {
-				res["next"] = next
-			}
-			a.emit(res, func(w io.Writer) {
-				switch {
-				case timedOut:
-					nextLine(w)
-				case concluded:
-					a.inboxView(w, fresh, false)
-					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
-				case held:
-					a.inboxView(w, fresh, false)
-					fmt.Fprintf(w, "%s\n", ui.Dim(step))
-				case gone:
-					a.inboxView(w, fresh, false)
-					fmt.Fprintf(w, "%s\n", ui.Dim("see its record with "+next))
-				default:
-					a.inboxView(w, fresh, false)
-					nextLine(w)
-				}
-			})
-			if timedOut {
-				return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
-			}
-			return err
+			return a.waitForStart(t, timeout, res, line)
 		}}
 	c.Flags().StringVarP(&o.Brief, "message", "m", "", "the task text")
 	c.Flags().StringVar(&file, "brief", "", "read the task text from a file")
@@ -290,6 +176,151 @@ munsu inbox --wait`,
 	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+func (a *app) validateStartFlags(c *cobra.Command, o task.StartOpts, wait bool, timeout time.Duration) error {
+	waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
+	seatWait := "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"
+	switch {
+	case a.e.Seat != "" && len(o.After) > 0:
+		return errors.New("--after is for tasks submitted by the lead; ask the lead to start it")
+	case a.e.Seat != "" && waitSet && wait:
+		return errors.New(seatWait)
+	case o.DryRun && waitSet && wait:
+		return errors.New("--wait cannot run with --dry-run: a dry run starts nothing to wait on; drop --wait")
+	case a.e.Seat != "" && timeoutSet:
+		return errors.New(seatWait + " --timeout " + ui.Dur(timeout))
+	case o.DryRun && timeoutSet:
+		return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
+	case waitSet && !wait && timeoutSet:
+		return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
+	case timeout < 0:
+		// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever
+		// the task.
+		c.Flags().Lookup("timeout").Changed = false
+		return fmt.Errorf("--timeout %s is negative; run %s", ui.Dur(timeout), a.startAgain(c, o.ID))
+	}
+	return nil
+}
+
+func (a *app) startGate(c *cobra.Command, id string, wait bool) func(*task.Task) error {
+	waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
+	return func(t *task.Task) error {
+		if t.Parent != "" {
+			parented := fmt.Sprintf("task %s has a parent; its results land in the inbox of %s, not a box start can wait on; drop ", t.ID, esc.Strip(t.Parent))
+			switch {
+			case waitSet && wait:
+				return errors.New(parented + "--wait")
+			case timeoutSet:
+				return errors.New(parented + "--timeout")
+			}
+		} else if timeoutSet && !startWaits(c, wait, t.Layout) {
+			return fmt.Errorf("layout %s does not wait by default; run %s", t.Layout.Name, a.startAgain(c, id, "--wait"))
+		}
+		return nil
+	}
+}
+
+func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
+	state := "queued"
+	if dryRun {
+		state = "would queue"
+	}
+	a.emit(map[string]any{"task": t.ID, "state": state, "blocked": t.Queued.Blocked}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
+		if !dryRun {
+			fmt.Fprintln(w, "see munsu queue; results land in your inbox once the task starts")
+		}
+	})
+}
+
+func startInboxNext(id string) string {
+	return "munsu inbox " + id + " --wait --timeout " + ui.Dur(startWait)
+}
+
+func startInboxHint(next string) string {
+	return ui.Dim("results land in your inbox, never in your pane; wait with") + " " + next
+}
+
+func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res map[string]any, line func(io.Writer)) {
+	var hint func() string
+	switch {
+	case dryRun:
+	case t.Parent != "":
+		res["result_to"] = t.Parent
+		hint = func() string {
+			return ui.Dim("results land in the inbox of " + esc.Strip(t.Parent) + ", not yours; there is nothing here to wait on")
+		}
+	default:
+		next := startInboxNext(t.ID)
+		res["next"] = next
+		hint = func() string { return startInboxHint(next) }
+	}
+	a.emit(res, func(w io.Writer) {
+		line(w)
+		if hint != nil {
+			fmt.Fprintln(w, hint())
+		}
+	})
+}
+
+func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]any, line func(io.Writer)) error {
+	notice, _, _, ok := t.CouncilNotice(a.e)
+	if a.tty {
+		a.emit(res, line)
+	}
+	// On a TTY each plugin notice prints as it lands; elsewhere the wait claims it only
+	// when it ends, so a kill mid-wait acks nothing.
+	var notices []task.Message
+	var pass func([]task.Message)
+	if a.tty {
+		pass = func(ms []task.Message) {
+			notices = append(notices, ms...)
+			a.emit(ms, func(w io.Writer) { a.inboxView(w, ms, false) })
+		}
+	}
+	fresh, err := a.waitInbox(a.e, t.ID, t.UUID, timeout, a.inboxPoll, pass)
+	msgs := append(notices, fresh...)
+	timedOut := errors.Is(err, task.ErrNoMessage)
+	if err != nil && !timedOut && len(fresh) == 0 {
+		return err
+	}
+	if msgs == nil {
+		msgs = []task.Message{}
+	}
+	concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
+	res["messages"] = msgs
+	step, held := t.OutcomeStep(msgs)
+	gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
+	next := startInboxNext(t.ID)
+	if gone {
+		next = "munsu ls " + t.ID
+	}
+	if !concluded && !held {
+		res["next"] = next
+	}
+	a.emit(res, func(w io.Writer) {
+		switch {
+		case timedOut:
+			fmt.Fprintln(w, startInboxHint(next))
+		case concluded:
+			a.inboxView(w, fresh, false)
+			fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
+		case held:
+			a.inboxView(w, fresh, false)
+			fmt.Fprintf(w, "%s\n", ui.Dim(step))
+		case gone:
+			a.inboxView(w, fresh, false)
+			fmt.Fprintf(w, "%s\n", ui.Dim("see its record with "+next))
+		default:
+			a.inboxView(w, fresh, false)
+			fmt.Fprintln(w, startInboxHint(next))
+		}
+	})
+	if timedOut {
+		return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
+	}
+	return err
 }
 
 func (a *app) pick(choices []string) (string, error) {

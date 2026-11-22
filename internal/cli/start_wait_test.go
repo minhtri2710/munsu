@@ -277,6 +277,8 @@ func TestStartWaitText(t *testing.T) {
 		{name: "a plugin notice prints and the wait goes on", id: "sc1", plugin: true,
 			wants: []string{"sc1 resumed", "N-start", "council_sc1_u-sc1_1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
+		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"m1"}},
+		{name: "dry-run skips even the parent inbox hint", id: "pc1", args: []string{"--dry-run"}, wants: []string{"pc1 valid"}, nots: []string{"boss/captain", "munsu inbox pc1 --wait"}},
 		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
 			wants: []string{"so1 resumed", "decide_so1_u-so1_1", "round 1 passed; integrate the passed sha " + strings.Repeat("1", 40) + " as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
 		{name: "a stalled round names the review step", id: "so1", args: []string{"--wait"}, outcome: "STALLED",
