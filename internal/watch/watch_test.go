@@ -7154,6 +7154,72 @@ func TestRunRecoversFirst(t *testing.T) {
 	if order, _ := os.ReadFile(filepath.Join(dir, "order")); string(order) != "stop\ndone\n" {
 		t.Fatalf("hook order %q", order)
 	}
+	t.Run("queued tasks survive watcher restarts", func(t *testing.T) {
+		f := newFixture(t)
+		f.e.Config.MaxTasks = 2
+		ctx := context.Background()
+		submit := func(id string, after ...string) *task.Task {
+			t.Helper()
+			k, err := task.Start(ctx, f.e, task.StartOpts{ID: id, Project: "p", Brief: id, After: after})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return k
+		}
+		stop := func(id string, discard bool) {
+			t.Helper()
+			if _, err := task.Stop(ctx, f.e, id, task.StopOpts{Discard: discard}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		first, unused := submit("first"), submit("unused")
+		dependent := submit("dependent", "first")
+		followUp := submit("followup", "dependent", "first")
+		unrelated := submit("unrelated")
+		for _, k := range []*task.Task{dependent, followUp, unrelated} {
+			if k.Queued == nil || task.IsTask(f.e.Home, k.ID) {
+				t.Fatalf("task %s was not queued without a live task", k.ID)
+			}
+		}
+		stop(unused.ID, true)
+		f.w = newWatcher(ctx, f.e, f.sys)
+		f.files()
+		if k, err := task.LoadAs(f.e, unrelated.ID, unrelated.UUID); err != nil || k.Lead != first.Lead {
+			t.Fatalf("unrelated task did not bypass blocked entries with its lead: %v, %v", k, err)
+		}
+		stop(first.ID, false)
+		if _, skipped, err := task.GC(f.e, -time.Hour, false); err != nil || len(skipped) != 1 {
+			t.Fatalf("GC did not pin prerequisite: skipped %v, err %v", skipped, err)
+		}
+		record, err := task.Stopped(f.e, first.ID)
+		if err != nil || record == nil {
+			t.Fatalf("prerequisite record: %v, %v", record, err)
+		}
+		apply := record.Dir().PendingApply()
+		if err := os.WriteFile(apply, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.files()
+		if task.IsTask(f.e.Home, dependent.ID) {
+			t.Fatal("dependent started before the prerequisite's stop apply finished")
+		}
+		if err := os.Remove(apply); err != nil {
+			t.Fatal(err)
+		}
+		f.files()
+		if _, err := task.LoadAs(f.e, dependent.ID, dependent.UUID); err != nil {
+			t.Fatal(err)
+		}
+		stop(dependent.ID, true)
+		if k := submit(dependent.ID); k.UUID == dependent.UUID {
+			t.Fatal("task id reuse did not create a new instance")
+		}
+		f.files()
+		q, err := task.Queue(f.e)
+		if err != nil || len(q) != 1 || q[0].ID != followUp.ID || q[0].State != "blocked" || !strings.Contains(strings.Join(q[0].Blocked, " "), "stopped without completing") {
+			t.Fatalf("discarded prerequisite was satisfied by id reuse: %v, %v", q, err)
+		}
+	})
 }
 
 func TestUndeliveredKey(t *testing.T) {

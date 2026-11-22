@@ -3,6 +3,7 @@ package formula
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -38,5 +39,22 @@ func TestArchivedStep(t *testing.T) {
 		if s.State != want {
 			t.Fatalf("state %s, want %s: %s", s.State, want, s.Error)
 		}
+	}
+	for _, tc := range []struct{ name, uuid, failure, state, detail string }{
+		{"queued", "expected", "", running, ""},
+		{"queued launch failed", "expected", "start hook refused", failed, "start hook refused"},
+		{"different queued instance", "other", "", failed, "task disappeared"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			s := RunStep{Task: "unit.1", UUID: "expected", State: running}
+			if err := store.WriteYAML(h.Queue(), []map[string]string{{"id": s.Task, "uuid": tc.uuid, "failure": tc.failure}}); err != nil {
+				t.Fatal(err)
+			}
+			s.sync(context.Background(), task.Env{Home: h}, "app")
+			if s.State != tc.state || !strings.Contains(s.Error, tc.detail) || tc.detail == "" && s.Error != "" {
+				t.Fatalf("state %s, error %q; want %s, %q", s.State, s.Error, tc.state, tc.detail)
+			}
+		})
 	}
 }

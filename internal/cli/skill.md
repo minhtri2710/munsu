@@ -104,9 +104,8 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
    ```sh
 {{ex "munsu start"}}
    ```
-   Apart from that wait, `munsu start` returns once it has spawned each seat, without waiting
-   for a harness to be ready; while munsu is spawning a seat, in a start, a restart, a spawn or a
-   new round, `munsu ls` reads the seat as `starting`, until it writes its ident. When a seat fails to
+   Otherwise `munsu start` does not wait for a harness to be ready; `munsu ls` reads each spawning seat
+   as `starting` until it writes its ident. When a seat fails to
    spawn, start still prints the task as started, then the error, and exits 1, and the task
    stays live: fix the cause, then respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
    `munsu start <id>`. With no capture to show, `munsu ls <id>/<seat>` says why in a note: a
@@ -351,13 +350,11 @@ and so does retiring a seat with live children (`munsu stop <id> --seat <seat> -
 Reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with `can_start` (the `fleet` captain) can start children from a seat.
 A child defaults to its parent's project. A different `--project` must be in the parent's `children.projects`; list other projects there in a copy of the layout.
 When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
-and the primary to push it from. `max_tasks` (default 16) caps only those child starts, never
-your own `munsu start`, and counts every task in `~/.munsu/tasks`, finished ones not yet
-stopped included; a captain it refuses asks the seat it reports to. `max_load`, unset by
-default, is a 1-minute load average per CPU over which every `start` of a new task and every
-`spawn`, yours included, refuses as `host_busy`, naming the start to run again with every flag
-you gave. No limit queues: a start any of them refuses, `--wait` included, waits for no room. Both are top-level keys of `config.yaml`, beside
-`defaults`, not under it, and `munsu config show` lists them there. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
+and the primary to push it from. `max_tasks` (default 16) counts live tasks, including those not yet stopped. When full, your new tasks queue; a captain's start is refused.
+Use `--after <id>` (repeatable) to wait for existing prerequisites to stop without discarding their work. A queued start returns immediately; use `munsu queue` to see why it waits.
+`max_load`, unset by default, is the 1-minute load average per CPU above which immediate new starts and spawns refuse as `host_busy`; queued starts wait for room.
+Both are top-level keys of `config.yaml`, shown by `munsu config show`.
+A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests; the result reaches its inbox.
 You get no notice of a spawn, start or managed stop it asked for, only of one that failed to start; read them in `munsu ls`.
 The `fleet` captain runs your harness. To pin one, use `munsu layout new mine --from fleet`, set `harness:` on `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start with `--layout mine`.
 

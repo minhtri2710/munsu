@@ -232,6 +232,8 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 	}
 	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, Project: in.Project, Brief: in.Brief, Layout: in.Layout, Harness: in.Harness, BriefGiven: true})
 	switch {
+	case err == nil && t.Queued != nil:
+		send(w, http.StatusAccepted, view(t, "queued"))
 	case err == nil:
 		w.Header().Set("Location", "/v1/tasks/"+t.ID)
 		send(w, http.StatusCreated, view(t, "live"))

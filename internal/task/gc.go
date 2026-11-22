@@ -53,6 +53,27 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
 	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if !dry {
+		lk, err := lockFile(e.Home.QueueLock())
+		if err != nil {
+			return nil, nil, err
+		}
+		defer store.Unflock(lk)
+	}
+	q, err := readQueue(e.Home)
+	if err != nil {
+		return nil, nil, err
+	}
+	referenced := map[dependency]bool{}
+	for _, k := range q {
+		referenced[dependency{k.ID, k.UUID}] = true
+		for _, d := range k.After {
+			referenced[d] = true
+		}
+	}
 	var names, held, stuck []string
 	unacked, why, note, left := map[string]*int{}, map[string]string{}, map[string]string{}, map[string]string{}
 	count := func(t Task) *int { n := len(t.UnackedMail("lead")); return &n }
@@ -95,6 +116,10 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		p := filepath.Join(dir, d.Name())
 		t, ok := readRecord(e, id, p)
 		if !ok {
+			continue
+		}
+		if referenced[dependency{id, t.UUID}] {
+			held, why[d.Name()] = append(held, d.Name()), "referenced by the task queue"
 			continue
 		}
 		switch applyOf(p, nil) {

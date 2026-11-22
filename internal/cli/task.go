@@ -62,6 +62,11 @@ func (a *app) startAgain(c *cobra.Command, id string, more ...string) string {
 			v = ui.Dur(d)
 		}
 		switch {
+		case f.Name == "after":
+			ids, _ := c.Flags().GetStringArray("after")
+			for _, id := range ids {
+				out += " --after " + task.ShellArg(id)
+			}
 		case f.Name == "message" && a.tty && strings.Contains(v, "\n"):
 			out, file = out+" --brief FILE", ", FILE holding the text you gave -m"
 		case f.Value.Type() != "bool":
@@ -84,6 +89,8 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Create or resume a task", Args: args(1, 1),
 		Example: `# start a task from a one-line brief
 munsu start fix.login --project app -m "fix the login redirect"
+# queue a task behind a prerequisite
+munsu start test.login --project app -m "test the login fix" --after fix.login
 # start from a brief file with another layout
 munsu start fix.login --project app --brief brief.md --layout council-review
 # run the roles that set no harness on pi
@@ -98,6 +105,8 @@ munsu inbox --wait`,
 			waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
 			seatWait := "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"
 			switch {
+			case a.e.Seat != "" && len(o.After) > 0:
+				return errors.New("--after is for tasks submitted by the lead; ask the lead to start it")
 			case a.e.Seat != "" && waitSet && wait:
 				return errors.New(seatWait)
 			case o.DryRun && waitSet && wait:
@@ -159,6 +168,19 @@ munsu inbox --wait`,
 			})
 			if err != nil && (t == nil || o.DryRun) {
 				return err
+			}
+			if t.Queued != nil {
+				state := "queued"
+				if o.DryRun {
+					state = "would queue"
+				}
+				a.emit(map[string]any{"task": t.ID, "state": state, "blocked": t.Queued.Blocked}, func(w io.Writer) {
+					fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
+					if !o.DryRun {
+						fmt.Fprintln(w, "see munsu queue; results land in your inbox once the task starts")
+					}
+				})
+				return nil
 			}
 			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
 			if o.DryRun {
@@ -262,6 +284,7 @@ munsu inbox --wait`,
 	c.Flags().StringVar(&o.Layout, "layout", "", "layout name")
 	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml")
 	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
+	c.Flags().StringArrayVar(&o.After, "after", nil, "wait for this task to stop without discard (repeatable)")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
 	c.Flags().BoolVar(&wait, "wait", false, "wait for the task's first message, then print and ack it; default: on for a council layout, --wait=false opts out")
 	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")

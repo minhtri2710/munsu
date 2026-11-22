@@ -562,6 +562,7 @@ func TestStartRefusals(t *testing.T) {
 		onExact                      // the host's refusal reaches the Human whole
 		onDetached                   // the refusal names a detached HEAD
 		onEnds                       // the refusal ends with its text: no step follows
+		onQueued                     // a valid start waits without opening a live task
 	)
 	for _, tc := range []struct {
 		name  string
@@ -581,7 +582,7 @@ func TestStartRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}, "t1", ""},
-		{"max_tasks bounds a seat's child starts, not a lead's", 0, func(f *fixture) { f.mustStart("t2"); f.e.Config.MaxTasks = 1 }, "t1", ""},
+		{"max_tasks queues a new lead task", onQueued, func(f *fixture) { f.mustStart("t2"); f.e.Config.MaxTasks = 1 }, "t1", ""},
 		{"branch exists", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x-1") }, "t1", "branch munsu/t1-x-1 exists"},
 		{"branch of a longer id", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t10-x-1") }, "t1", ""},
 		{"branch of task t1-b does not block t1", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-soldier-1") }, "t1", ""},
@@ -867,7 +868,7 @@ func TestStartRefusals(t *testing.T) {
 			// The start runs on the home its dry run left.
 			for _, dry := range []bool{true, false} {
 				t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
-					_, err := Start(context.Background(), f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Again: f.again, Pick: f.pick})
+					started, err := Start(context.Background(), f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Again: f.again, Pick: f.pick})
 					// start hooks run on creation only, so a dry run never meets their refusal.
 					wantErr := tc.err
 					if dry && tc.on&onHook != 0 {
@@ -888,11 +889,15 @@ func TestStartRefusals(t *testing.T) {
 					if tc.on&onHeld != 0 {
 						return
 					}
-					// A refusal or a dry run writes nothing: no task dir, tree or branch.
+					queued := tc.on&onQueued != 0
+					if (started != nil && started.Queued != nil) != queued {
+						t.Fatalf("want queued=%v, got %v", queued, started)
+					}
+					// A refusal, dry run or queue entry makes no task dir, tree or branch.
 					_, terr := os.Lstat(f.e.Home.Tasks(tc.id))
 					_, rerr := os.Lstat(f.e.Home.Trees(tc.id))
 					out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/"+tc.id+"-soldier-1").Output()
-					if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
+					if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry && !queued) {
 						t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
 					}
 				})
@@ -2190,14 +2195,17 @@ func TestDirectStartRace(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, worktree, err string
+		maxTasks            int
 	}{
-		{"direct task appears", "", "task t2 already has a direct writer in the primary"},
-		{"git-worktree task appears", "git-worktree", ""},
+		{"direct task appears", "", "task t2 already has a direct writer in the primary", 16},
+		{"git-worktree task appears", "git-worktree", "", 16},
+		{"capacity fills during start", "git-worktree", "", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.e.Config.Defaults.Worktree = tc.worktree
+			f.e.Config.MaxTasks = tc.maxTasks
 			f.mustStart("t2")
 			stash := filepath.Join(t.TempDir(), "t2")
 			if err := os.Rename(f.e.Home.Tasks("t2"), stash); err != nil {
@@ -2211,13 +2219,117 @@ func TestDirectStartRace(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.e.Config.Defaults.Worktree = ""
-			_, err := f.start("t1")
+			started, err := f.start("t1")
 			want(t, err, tc.err)
-			if _, terr := os.Lstat(f.e.Home.Tasks("t1")); (terr == nil) != (tc.err == "") {
+			queued := started != nil && started.Queued != nil
+			if queued != (tc.maxTasks == 1) {
+				t.Fatalf("queued %v at max_tasks %d", queued, tc.maxTasks)
+			}
+			if _, terr := os.Lstat(f.e.Home.Tasks("t1")); (terr == nil) != (tc.err == "" && !queued) {
 				t.Fatalf("task dir %v after err %v", terr, err)
 			}
 		})
 	}
+}
+
+func TestQueueCycle(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		back []dependency
+		want string
+	}{
+		{"cycle", []dependency{{"a", "ua"}}, "dependency cycle through task a"},
+		{"chain", nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			q := []queuedStart{{ID: "a", UUID: "ua", After: []dependency{{"b", "ub"}}}, {ID: "b", UUID: "ub", After: tc.back}}
+			if err := store.WriteYAML(f.e.Home.Queue(), q); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Start(context.Background(), f.e, StartOpts{ID: "c", Brief: "x", Project: "p", After: []string{"a"}})
+			want(t, err, tc.want)
+		})
+	}
+}
+
+func TestQueueDispatchReplay(t *testing.T) {
+	f := newFixture(t)
+	live := f.mustStart("t1")
+	q := []queuedStart{{ID: live.ID, UUID: live.UUID, Starting: true}, {ID: "t2", UUID: "u2"}}
+	if err := store.WriteYAML(f.e.Home.Queue(), q); err != nil {
+		t.Fatal(err)
+	}
+	want(t, CancelQueued(f.e, "t1"), "task t1 is starting")
+	want(t, CancelQueued(f.e, "t2"), "")
+	want(t, DispatchQueue(context.Background(), f.e), "")
+	if q, err := Queue(f.e); err != nil || len(q) != 0 {
+		t.Fatalf("queue after reconciling live task: %v, %v", q, err)
+	}
+	if _, err := LoadAs(f.e, live.ID, live.UUID); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range []string{"ancestor", "pick"} {
+		t.Run(source, func(t *testing.T) {
+			f := newFixture(t)
+			ctx := context.Background()
+			f.mustStart("t1")
+			b := strings.ReplaceAll(stand, "harness: fake, ", "")
+			if err := os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(b), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			o := StartOpts{ID: "next", Project: "p", Brief: "x", Layout: "stand", After: []string{"t1"}}
+			noAncestor := func() ([]string, error) { return nil, nil }
+			f.e.Sys.ancestry = noAncestor
+			if source == "ancestor" {
+				f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
+			} else {
+				o.Pick = func([]string) (string, error) { return "fake", nil }
+			}
+			next, err := Start(ctx, f.e, o)
+			if err != nil || next.Queued == nil {
+				t.Fatalf("start did not queue: %v, %v", next, err)
+			}
+			f.e.Sys.ancestry = noAncestor
+			if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			want(t, DispatchQueue(ctx, f.e), "")
+			k, err := LoadAs(f.e, next.ID, next.UUID)
+			if err != nil || !slices.Equal(k.Layout.Roles["captain"].Harness, config.Names{"fake"}) {
+				t.Fatalf("replayed layout did not use fake: %v, %v", k, err)
+			}
+		})
+	}
+	t.Run("load rises after dispatch claims the entry", func(t *testing.T) {
+		f := newFixture(t)
+		ctx := context.Background()
+		f.mustStart("t1")
+		k, err := Start(ctx, f.e, StartOpts{ID: "next", Project: "p", Brief: "x", After: []string{"t1"}})
+		if err != nil || k.Queued == nil {
+			t.Fatalf("start did not queue: %v, %v", k, err)
+		}
+		if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		f.e.Config.MaxLoad = 1
+		probes := 0
+		f.e.Sys.loadAvg = func() (float64, error) {
+			probes++
+			if probes == 2 {
+				return 2 * float64(runtime.NumCPU()), nil
+			}
+			return 0, nil
+		}
+		want(t, DispatchQueue(ctx, f.e), "host_busy")
+		if q, err := Queue(f.e); err != nil || len(q) != 1 || q[0].State != "ready" {
+			t.Fatalf("dispatch did not leave the task retryable: %v, %v", q, err)
+		}
+		want(t, DispatchQueue(ctx, f.e), "")
+		if _, err := LoadAs(f.e, k.ID, k.UUID); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // TestStartDirRace: a task dir that appears while start runs its checks is refused as an

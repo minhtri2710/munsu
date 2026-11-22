@@ -201,6 +201,15 @@ func (r *Run) advance(ctx context.Context, e task.Env) error {
 }
 
 func (s *RunStep) sync(ctx context.Context, e task.Env, project string) {
+	// Dispatch writes the live record before removing the queue entry, so check the queue first.
+	failure, queued, queueErr := task.QueuedAs(e.Home, s.Task, s.UUID)
+	if queued {
+		s.State, s.Error = running, ""
+		if failure != "" {
+			s.State, s.Error = failed, failure
+		}
+		return
+	}
 	t, err := task.Load(e, s.Task)
 	if err == nil && t.UUID == s.UUID {
 		s.State = running
@@ -221,6 +230,8 @@ func (s *RunStep) sync(ctx context.Context, e task.Env, project string) {
 		s.State, s.Error = failed, "task ID is occupied by a different task"
 	case !errors.As(err, new(*store.NoTask)):
 		s.State, s.Error = failed, err.Error()
+	case queueErr != nil:
+		return
 	case s.State == running:
 		s.State, s.Error = failed, "task disappeared without a stop record"
 	case ctx.Err() == nil:

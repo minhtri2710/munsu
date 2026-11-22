@@ -63,6 +63,14 @@ func (w *watcher) files() {
 	}
 	w.leadPanes(ts)
 	w.sidebar(ts, ps)
+	w.job("task queue", key{"queue", ""}, func() {
+		e := w.e
+		var err error
+		w.off(func() { err = task.DispatchQueue(w.ctx, e) })
+		if err != nil {
+			w.once("", key{"queue error", err.Error()}, "task queue: "+err.Error())
+		}
+	})
 	w.memo.prune()
 	w.formulas()
 }

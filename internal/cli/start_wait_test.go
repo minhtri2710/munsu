@@ -405,6 +405,7 @@ func TestStartWaitRefusals(t *testing.T) {
 	}{
 		{"wait in a seat", true, []string{"start", "sc1", "--wait"}, "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"},
 		{"a seat without wait", true, []string{"start", "sc1"}, ""},
+		{"a seat with a prerequisite", true, []string{"start", "sc1", "--after", "so1"}, "--after is for tasks submitted by the lead"},
 		{"wait with dry-run", false, []string{"start", "sc1", "--wait", "--dry-run"}, "--wait cannot run with --dry-run"},
 		{"dry-run without wait", false, []string{"start", "sc1", "--dry-run"}, ""},
 		{"timeout with wait=false", false, []string{"start", "sc1", "--wait=false", "--timeout", "5s"}, "--timeout has nothing to bound with --wait=false"},

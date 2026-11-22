@@ -7,6 +7,8 @@
   EXAMPLES
     # start a task from a one-line brief
     munsu start fix.login --project app -m "fix the login redirect"
+    # queue a task behind a prerequisite
+    munsu start test.login --project app -m "test the login fix" --after fix.login
     # start from a brief file with another layout
     munsu start fix.login --project app --brief brief.md --layout council-review
     # run the roles that set no harness on pi
@@ -18,6 +20,7 @@
     munsu inbox --wait
 
   FLAGS
+    --after       Wait for this task to stop without discard (repeatable)
     --brief       Read the task text from a file
     --dry-run     Validate only
     --harness     Harness for roles that set none; default: the agent running

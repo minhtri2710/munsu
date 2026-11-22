@@ -239,7 +239,7 @@ func (a *app) configView(d configDoc) string {
 	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {
 		top = append(top, set(esc.Strip(k)+" label", esc.Strip(d.Labels[k])))
 	}
-	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (child starts)", src(d.MaxTasks.Source == sourceSet)})
+	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (live tasks)", src(d.MaxTasks.Source == sourceSet)})
 	if d.MaxLoad.Value == 0 {
 		top = append(top, [3]string{"max load", "no limit", src(false)})
 	} else {

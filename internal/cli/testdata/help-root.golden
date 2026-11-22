@@ -17,6 +17,7 @@
     formula [command] [--flags]         Define and run dependency workflows
     ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds, a seat's
                                         scrollback and screen, or its transcript
+    queue [command] [--flags]           Show tasks waiting to start
     spawn <id> <role> [--flags]         Add a seat
     start <id> [--flags]                Create or resume a task
     stop <id> [--flags]                 Retire a seat or a task
