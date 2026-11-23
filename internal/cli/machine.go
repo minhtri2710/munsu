@@ -3,6 +3,7 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -51,11 +52,22 @@ munsu machine builder -- ls fix.login --json`,
 			for _, arg := range as[1:] {
 				words = append(words, task.ShellArg(arg))
 			}
-			cmd := exec.CommandContext(c.Context(), "ssh", "-nT",
+			// sshd signals no command without a tty when the session ends, so the remote shell stops
+			// munsu once the stdin held open here reaches EOF: munsu exited or the connection dropped.
+			remote := "exec 3<&0; " + strings.Join(words, " ") + " 3<&- & p=$!; " +
+				"(while read -r _; do :; done <&3; kill $p 2>/dev/null) & w=$!; exec 3<&-; " +
+				"wait $p; s=$?; kill $w 2>/dev/null; exit $s"
+			in, hold, err := os.Pipe()
+			if err != nil {
+				return err
+			}
+			defer in.Close()
+			defer hold.Close()
+			cmd := exec.CommandContext(c.Context(), "ssh", "-T",
 				"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
 				"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-				"--", host, strings.Join(words, " "))
-			cmd.Env, cmd.Stdout, cmd.Stderr = a.environ, a.out, a.err
+				"--", host, remote)
+			cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = a.environ, in, a.out, a.err
 			var exit *exec.ExitError
 			if err := cmd.Run(); errors.As(err, &exit) && exit.ExitCode() > 0 {
 				return forwardedExit{exit}
