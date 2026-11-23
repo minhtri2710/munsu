@@ -84,7 +84,7 @@ printf '<%s>\n' "$@"
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, tok := range []string{"-T", "BatchMode=yes", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "--\n" + tc.host + "\nexec 3<&0; munsu "} {
+			for _, tok := range []string{"-T", "BatchMode=yes", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "StdinNull=no", "ForkAfterAuthentication=no", "--\n" + tc.host + "\nexec 3<&0; munsu "} {
 				if !strings.Contains(string(called), tok) {
 					t.Errorf("SSH arguments %q are missing %q", called, tok)
 				}
