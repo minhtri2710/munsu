@@ -66,7 +66,7 @@ munsu machine builder -- ls fix.login --json`,
 			cmd := exec.CommandContext(c.Context(), "ssh", "-T",
 				"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
 				"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-				"-o", "StdinNull=no", "-o", "ForkAfterAuthentication=no", "--", host, remote)
+				"--", host, remote)
 			cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = a.environ, in, a.out, a.err
 			var exit *exec.ExitError
 			if err := cmd.Run(); errors.As(err, &exit) && exit.ExitCode() > 0 {
