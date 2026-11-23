@@ -138,5 +138,6 @@ interactive tools such as `attach` and `dashboard`, log into the machine directl
 
 Task IDs, capacity, dependency queues and PR delivery all belong to the selected machine.
 Prerequisites must be on the same machine; the local dashboard, watcher and HTTP API do not
-aggregate remote homes. There is no automatic machine selection or repository sync. If a
-connection drops during a change, check the selected machine before retrying.
+aggregate remote homes. There is no automatic machine selection or repository sync. When the
+local command ends or the connection drops, the remote command is stopped too; if that
+happened during a change, check the selected machine before retrying.
