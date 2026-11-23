@@ -27,6 +27,7 @@ type Config struct {
 	Plugins  PluginConfig
 	Projects map[string]Project
 	Prompts  []Prompt
+	Machines map[string]string `yaml:",omitempty"`
 }
 
 type Prompt struct {

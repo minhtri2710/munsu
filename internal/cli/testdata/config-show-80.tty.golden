@@ -8,6 +8,8 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Top level ──────────────────────────────────────────────────────────────────╮
 │ lead label       general          [set]                                      │
+│ machine builder  app-builder      [set]                                      │
+│ machine runner   app-runner       [set]                                      │
 │ max tasks        16 (live tasks)  [default]                                  │
 │ max load         2 per CPU        [set]                                      │
 │ prompt rules.md  soldier          [set]                                      │

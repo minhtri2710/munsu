@@ -105,3 +105,38 @@ garbage-collected. Disable the plugin for the project to pause delivery and trac
 Queue and formula prerequisites keep the existing clean-stop rules: they do not wait for this
 plugin or separately gate on GitHub CI. Review and merge the PR yourself, then follow the usual
 task stop steps.
+
+### Machines
+
+To run tasks on another machine, install munsu there, initialize the project there, and run
+that user's watcher (`munsu service install` or `munsu watch`). Each machine needs its own
+local checkout, pane host, harnesses, and munsu home. Put the remote user, hostname and port
+in your local SSH configuration; make sure the host key is trusted and SSH can authenticate
+without prompting. The remote login shell must accept POSIX shell quoting and find `munsu`
+on its noninteractive PATH.
+
+In the local `~/.munsu/config.yaml`, map machine names to SSH host names or aliases:
+
+```yaml
+machines:
+  builder: app-builder
+  runner: app-runner
+```
+
+```sh
+munsu machine builder -- start fix.login --project app -m "fix the login redirect"
+munsu machine builder -- start test.login --project app -m "test the fix" --after fix.login
+munsu machine builder -- queue
+munsu machine builder -- ls fix.login --json
+munsu machine runner -- ls
+```
+
+The commands after `--` are `start`, `ls`, `queue` (including `queue cancel`), `inbox`, `send`,
+and `stop`. They run without a terminal or local stdin; pass a brief with `-m`, or use a
+file on the remote machine. Output and exit status come from the remote command. For
+interactive tools such as `attach` and `dashboard`, log into the machine directly.
+
+Task IDs, capacity, dependency queues and PR delivery all belong to the selected machine.
+Prerequisites must be on the same machine; the local dashboard, watcher and HTTP API do not
+aggregate remote homes. There is no automatic machine selection or repository sync. If a
+connection drops during a change, check the selected machine before retrying.

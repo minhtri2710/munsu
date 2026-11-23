@@ -99,5 +99,9 @@
       "disabled_plugins": [],
       "plugin_keys": []
     }
+  },
+  "machines": {
+    "builder": "app-builder",
+    "runner": "app-runner"
   }
 }
