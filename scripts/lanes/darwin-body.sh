@@ -13,15 +13,23 @@ fi
 if [ "$PART" != mac ]; then
   . scripts/lanes/e2e-select.sh
   . scripts/lanes/lib.sh
-  { echo "snapshot of $SHA (git archive into $PWD): $(go version), $(tmux -V) at $(command -v tmux), $(herdr --version) at $(command -v herdr)"
-    echo "env: HERDR_*, TMUX, TMUX_PANE, NO_COLOR unset; HOME, TMUX_TMPDIR in the run dir; TMPDIR $TMPDIR"
+  { echo "snapshot of $SHA (git archive into $PWD): $(go version), $(tmux -V) at $(command -v tmux), $(herdr --version) at $(command -v herdr), rex at $(command -v rex)"
+    echo "env: HERDR_*, REX_*, TMUX, TMUX_PANE, NO_COLOR unset; HOME, TMUX_TMPDIR in the run dir; TMPDIR $TMPDIR"
     echo "tmux: $(e2e tmux)"
     echo "herdr: $(e2e herdr)"
     echo "gate: $(e2e gate)"
-    echo "rex: NOT RUN (agents may not run rex)"; } > "$O/sha.txt"
+    echo "rex: $(e2e rex)"; } > "$O/sha.txt"
   eval "$(e2e tmux)" > "$O/tmux.log" 2>&1; r=$?; echo "TMUX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
   eval "$(e2e herdr)" > "$O/herdr.log" 2>&1; r=$?; echo "HERDR EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
   eval "$(e2e gate)" > "$O/gate-tests.log" 2>&1; r=$?; echo "GATE EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
-  echo "rex: NOT RUN" >> "$O/e2e.txt"
+  # A sha whose lib.sh predates the rex selection prints none, and a -run that matches no test
+  # exits 0: either would pass without a rex test.
+  c=$(e2e rex)
+  if [ -z "$c" ]; then echo "REX EXIT=2 (the lib.sh of $SHA has no rex selection)" >> "$O/e2e.txt"; F=1
+  else
+    eval "$c" > "$O/rex.log" 2>&1; r=$?
+    [ $r -ne 0 ] || grep -q '^--- PASS' "$O/rex.log" || { r=3; echo "the rex selection passed no test" >> "$O/rex.log"; }
+    echo "REX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1
+  fi
 fi
 exit $F

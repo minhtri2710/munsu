@@ -2,14 +2,14 @@
 # linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci on
 # this host. Usage: linux.sh <sha> [e2e] | --sweep. With e2e it runs lane 1 and the tmux e2e and
 # gate selections of e2e-select.sh instead of lane 2 (log <sha7>-e2e.log). Logs go to
-# ~/.paseo/reports/munsu/linux/; a run appends to its log, first a line "=== linux.sh <mode> run,
+# ~/.cache/munsu-lanes/reports/linux/; a run appends to its log, first a line "=== linux.sh <mode> run,
 # sha <sha>, pid <pid>", so a rerun keeps earlier runs and a run's result is the EXIT line after
 # the last such line. At most 2 munsu ci containers run at once: each run takes a slot
-# ~/.paseo/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci mutex) naming its process
+# ~/.cache/munsu-lanes/locks/munsu-linux-slots/{1,2} (mkdir, under the colima-ci mutex) naming its process
 # group, which the runner leads; a slot whose group has no live member is reclaimed.
-# Runs once per delivery at the exact merge head. The ci profile is shared (apex, jay-garden):
-# every use holds the lock ~/.paseo/locks/colima-ci, owner "ci shared holders", one holders/<pid>
-# per run; the first holder starts ci (creating it with 2 cpu, 4 GiB, 30 GiB disk if it does not
+# Runs once per delivery at the exact merge head. The ci profile is shared by the run's slots:
+# every use holds the lock ~/.cache/munsu-lanes/locks/colima-ci, owner "ci shared holders", one holders/<pid>
+# per run recording its pid and ps lstart; the first holder starts ci (creating it with 2 cpu, 4 GiB, 30 GiB disk if it does not
 # exist), the last stops it. Docker is always `docker --context colima-ci`: the global context and
 # profile default are never touched. The source goes to the container as a git archive of the SHA
 # on stdin; nothing of the checkout is left behind.
@@ -21,7 +21,7 @@ set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 . "$H/lib.sh"
-ST=$HOME/.paseo
+ST=$HOME/.cache/munsu-lanes
 MODE=unit EX=LINUX
 if [ "${1:-}" = --sweep ]; then
   SHA='' S7=sweep MODE=sweep EX=SWEEP
@@ -33,11 +33,11 @@ fi
 L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
 if [ $MODE = e2e ]; then
   . "$H/e2e-select.sh"
-  LOG=$ST/reports/munsu/linux/$S7-e2e.log
+  LOG=$ST/reports/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
   RUN="$L1 && $E2E_UNSET && { $(e2e tmux); t=\$?; echo \"TMUX EXIT=\$t\"; $(e2e gate); g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
 else
-  LOG=$ST/reports/munsu/linux/$S7.log
+  LOG=$ST/reports/linux/$S7.log
   NAME=munsu-linux-$S7-$$
   RUN="$L1 && go test -race -count=1 -p 2 -timeout 20m \$(go list ./... | grep -v /e2e)"
 fi
@@ -57,7 +57,7 @@ R() { /bin/sh -c "$1" 2>&1; }
 # creates it with the sizes the shared profile has, or starts it.
 ci() { colima list -p ci 2>/dev/null | awk '$1=="ci"{print $2}'; }
 cstart() { if [ -z "$(ci)" ]; then colima start -p ci --cpu 2 --memory 4 --disk 30 --activate=false; else colima start -p ci --activate=false; fi 2>&1; }
-mkdir -p "$ST/reports/munsu/linux" || exit 2
+mkdir -p "$ST/reports/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
 trap 'quit 143' TERM INT HUP
 say "load: $(uptime)"
@@ -66,10 +66,8 @@ LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
-# prune's *sh test and the empty holders/<pid> file are the format the other projects that share
-# ci (apex, jay-garden) write and prune in the same dir; it moves to a pid+lstart holder only when
-# all of them move together.
-prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
+# prune drops each holder whose recorded runner (pid and ps lstart) is gone.
+prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; IFS='	' read -r p s < "$f" && [ -n "$s" ] && [ "$(lst "$p")" = "$s" ] || rm "$f"; done; }
 SL=$ST/locks/munsu-linux-slots
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
 mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(lst "$g")" = "$s" ] && return 0; done; return 1; }
@@ -126,11 +124,11 @@ n=0
 while :; do
   lock
   if [ -d "$LK" ] && [ "$(cat "$LK/owner" 2>/dev/null)" = "$SHARED" ]; then
-    prune; : > "$LK/holders/$$"
+    prune; rec > "$LK/holders/$$"
     [ "$(ci)" = Running ] || { say "colima start ci (joined)"; cstart >>"$LOG"; }
     unlock; break
   elif mkdir "$LK" 2>/dev/null; then
-    printf '%s\n' "$SHARED" > "$LK/owner"; mkdir "$LK/holders"; : > "$LK/holders/$$"
+    printf '%s\n' "$SHARED" > "$LK/owner"; mkdir "$LK/holders"; rec > "$LK/holders/$$"
     case $(ci) in (Stopped|'') ;; (*) say "ABORT: ci is '$(ci)' with no lock holder"; rm -r "$LK"; unlock; quit 3;; esac
     say "colima start ci"
     cstart >>"$LOG" || { say "ABORT: colima start failed"; R 'colima stop -p ci' >>"$LOG"; rm -r "$LK"; unlock; quit 3; }
@@ -169,7 +167,7 @@ interrupted() {
     release
   else
     lock
-    printf 'stuck: munsu %s container %s since %s; see ~/.paseo/reports/munsu/handoff.md\n' "$S7" "$NAME" "$(date -u +%FT%TZ)" > "$LK/owner"
+    printf 'stuck: munsu %s container %s since %s; see %s\n' "$S7" "$NAME" "$(date -u +%FT%TZ)" "$LOG" > "$LK/owner"
     unlock
     say "STUCK: could not confirm $NAME gone; lock kept"
   fi
