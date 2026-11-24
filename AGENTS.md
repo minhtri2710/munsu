@@ -18,20 +18,22 @@ Heavy lanes test one exact full sha from a `git archive`, never the checkout, on
 
 ```sh
 sh scripts/lanes/linux.sh <sha>              # unit lane in colima profile ci; `<sha> e2e` for tmux e2e
-sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~/.paseo/reports/munsu/darwin-lanes/<sha7>-<tag>
+sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>
 ```
 
-They need tmux, herdr, jq, go, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
+They need tmux, herdr, jq, go, for `darwin.sh` rex, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
 (2 cpu, 4 GiB, 30 GiB) if missing, starts it, and stops it when it is the last holder of the shared
-`~/.paseo/locks/colima-ci`. Logs: `~/.paseo/reports/munsu/linux/`. Run one darwin lane at a time.
-Agents may not run rex, so the rex selection never runs (`rex: NOT RUN`). The tmux e2e selection
-skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, rex or a gate joins the
+`~/.cache/munsu-lanes/locks/colima-ci`. Logs: `~/.cache/munsu-lanes/reports/linux/`. Run one darwin lane at a time.
+The tmux e2e selection skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, rex or a gate joins the
 `-skip` list and its own list in `scripts/lanes/e2e-select.sh`.
 
 A darwin run touches only `~/.cache/munsu-lanes/<sha7>-<pid>`, its `TMPDIR`
-(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, the tmux and herdr servers
-on sockets in those dirs, the go module cache, `~/.paseo/locks/munsu-darwin` and its log dir. A linux run touches only colima profile `ci`, the shared
-`~/.paseo/locks/colima-ci` and `munsu-linux-slots`, and containers named `munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
+(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, the tmux, herdr and Rex servers
+on sockets in those dirs, the go module cache, `~/.cache/munsu-lanes/locks/munsu-darwin` and its log dir; TestRexLive
+runs the rex on PATH under sandbox-exec, lists the top-level names of the Human's
+`$DARWIN_USER_CACHE_DIR` and `$DARWIN_USER_TEMP_DIR`, and reads the Human's own Rex dirs that
+`e2e/testdata/rex.sb` fences, trying a create and a modify in each that the sandbox must refuse. A linux run touches only colima profile `ci`, the shared
+`~/.cache/munsu-lanes/locks/colima-ci` and `munsu-linux-slots`, and containers named `munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
 context, another project's files, containers or processes, or a server the run did not start.
 Signal only processes the run recorded, never `pkill` or `killall`.
 
@@ -54,8 +56,9 @@ Signal only processes the run recorded, never `pkill` or `killall`.
   `charm.land/bubbles/v2` (whose `progress` brings `github.com/charmbracelet/harmonica`),
   `golang.org/x/term`, `go.yaml.in/yaml/v3`.
 - **Review.** A reviewer checks the change against the code, the tests and the PR body.
-- **Self-merge.** The agent merges a munsu PR itself once an independent reviewer has passed
-  that exact head and the local lanes pass; if either is missing, it asks. New refusals and
+- **Self-merge.** The agent merges a munsu PR itself once a `/code-review` or open-code-review
+  run on that exact head leaves no finding open and the local lanes pass; if either is missing,
+  it asks. New refusals and
   scope stay with the Human, who may revoke this at any time.
 - **Comments.** Only where the code cannot say it.
 - **Pty captures.** Capture munsu screens only through `scripts/pty-capture.sh`; it refuses

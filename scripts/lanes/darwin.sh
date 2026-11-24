@@ -1,10 +1,9 @@
 #!/bin/sh
-# darwin.sh <sha> [mac|e2e|all] [tag]: the darwin lanes (mac lane 1+2, e2e tmux/herdr/gate) for one
-# SHA of the repo this script lives in, run on this host from a git archive of the SHA. The rex
-# selection never runs: agents may not run rex, and the log says "rex: NOT RUN". Logs land in
-# ~/.paseo/reports/munsu/darwin-lanes/<sha7>-<tag>/ with LANE1/LANE2/TMUX/HERDR/GATE EXIT lines;
+# darwin.sh <sha> [mac|e2e|all] [tag]: the darwin lanes (mac lane 1+2, e2e tmux/herdr/gate/rex) for
+# one SHA of the repo this script lives in, run on this host from a git archive of the SHA. Logs land in
+# ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>/ with LANE1/LANE2/TMUX/HERDR/GATE/REX EXIT lines;
 # the last line of runner.log is DARWIN EXIT=<rc>.
-# One run at a time: the lock ~/.paseo/locks/munsu-darwin names its holder by pid and ps lstart,
+# One run at a time: the lock ~/.cache/munsu-lanes/locks/munsu-darwin names its holder by pid and ps lstart,
 # and a run reclaims it from a holder that is gone.
 # The run dir ~/.cache/munsu-lanes/<sha7>-<pid> holds the source, HOME, TMUX_TMPDIR, GOCACHE (its own,
 # removed with it: a shared cache kept a copy per run dir path and filled the disk, 2026-10-27) and
@@ -12,7 +11,7 @@
 # <DARWIN_USER_TEMP_DIR>m.<pid>, short because a tmux socket path holds at most 103 bytes and
 # outside the real home because scripts/pty-capture.sh refuses a temp dir inside it. The body runs
 # in its own process group (lib.sh GUARD). On every exit but SIGKILL the run ends that group, each
-# tmux or herdr server on a socket in the run dir or in an e2e root the run made (by the root's
+# tmux, herdr or Rex server on a socket in the run dir or in an e2e root the run made (by the root's
 # owner record), runs the e2e suite's own sweep of roots whose owner is gone, and removes both
 # dirs. SIGKILL of the runner ends the body group within 1 s but leaves the dirs and servers; the
 # next run, under the lock, tears down each run dir whose .holder names a gone runner.
@@ -30,17 +29,17 @@ case $UT in (/*/) ;; (*) echo "no DARWIN_USER_TEMP_DIR"; exit 2;; esac
 T=${UT}m.$$ R=$HOME/.cache/munsu-lanes/$S7-$$
 # The longest socket path the e2e makes under TMPDIR; over 100 bytes the run refuses to start.
 [ $((${#T} + 33)) -le 100 ] || { echo "TMPDIR $T leaves no room for a tmux socket under 100 bytes"; exit 2; }
-O=$HOME/.paseo/reports/munsu/darwin-lanes/$S7-$TAG
+O=$HOME/.cache/munsu-lanes/reports/darwin/$S7-$TAG
 mkdir -p "$O" || exit 2
 # A run writes the log only once it holds the lock; until then say prints to stdout alone, so a
 # rerun of the same sha and tag leaves a running lane's logs alone.
 RL=/dev/null
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RL"; }
 quit() { say "load: $(uptime)"; say "DARWIN EXIT=$1"; exit "$1"; }
-LK=$HOME/.paseo/locks/munsu-darwin
+LK=$HOME/.cache/munsu-lanes/locks/munsu-darwin
 MX=$LK.mutex
 ME=$(rec)
-mkdir -p "$HOME/.paseo/locks"
+mkdir -p "$HOME/.cache/munsu-lanes/locks"
 live() { [ -f "$LK/holder" ] && IFS='	' read -r p s < "$LK/holder" && [ -n "$p" ] && [ "$(lst "$p")" = "$s" ]; }
 # rel removes the lock if its holder is this run. Under HX it skips lock(), so stop, run by a signal
 # inside rel, does not wait on its own mutex; a signal in lock's or unlock's gap leaves the mutex
@@ -57,16 +56,16 @@ roots() {
     case $p in ("$T"/*) echo "$d";; esac
   done
 }
-# servers prints "tmux <socket>" and "herdr <socket>" for each existing socket (no symlink) a run's
-# servers listen on, by the paths the lane and the e2e give them: the lane's (run dir h and tmux),
-# the rig dirs of the run's e2e roots and the TestEnd roots, end*, in TMPDIR (HOME and TMUX_TMPDIR
-# of each rig are its own h and tmux).
+# servers prints "tmux <socket>", "herdr <socket>" and "rex <socket>" for each existing socket (no
+# symlink) a run's servers listen on, by the paths the lane and the e2e give them: the lane's (run
+# dir h and tmux), the rig dirs of the run's e2e roots and the TestEnd roots, end*, in TMPDIR (HOME
+# and TMUX_TMPDIR of each rig are its own h and tmux, and TestRexLive's server listens on its s.sock).
 servers() {
   u=$(id -u)
   { echo "tmux $R/tmux/tmux-$u/default"; echo "tmux $T/tmux-$u/default"; echo "herdr $R/h/.config/herdr/herdr.sock"
     for x in $(roots | sed 's|$|/*|') "$T"/end*; do
       [ -d "$x" ] && [ ! -L "$x" ] || continue
-      echo "tmux $x/tmux/lead"; echo "tmux $x/h/.munsu/tmux.sock"; echo "tmux $x/tmux/tmux-$u/default"; echo "herdr $x/h/.config/herdr/herdr.sock"
+      echo "tmux $x/tmux/lead"; echo "rex $x/s.sock"; echo "tmux $x/h/.munsu/tmux.sock"; echo "tmux $x/tmux/tmux-$u/default"; echo "herdr $x/h/.config/herdr/herdr.sock"
     done; } | while read -r k s; do [ -S "$s" ] && [ ! -L "$s" ] && echo "$k $s"; done
 }
 # down tears the run down after its body group is gone, and removes the run's dirs.
@@ -74,8 +73,14 @@ down() {
   [ -n "$MADE" ] || return 0
   servers | while read -r k s; do
     case $k in
-    tmux) perl -e 'alarm 10; exec @ARGV' tmux -S "$s" kill-server >/dev/null 2>&1; say "tmux server on $s: kill-server rc=$?";;
-    herdr) HERDR_SOCKET_PATH=$s perl -e 'alarm 10; exec @ARGV' herdr server stop >/dev/null 2>&1; say "herdr server on $s: server stop rc=$?";;
+    tmux) perl -e 'alarm 10; exec @ARGV' tmux -S "$s" kill-server </dev/null >/dev/null 2>&1; say "tmux server on $s: kill-server rc=$?";;
+    herdr) HERDR_SOCKET_PATH=$s perl -e 'alarm 10; exec @ARGV' herdr server stop </dev/null >/dev/null 2>&1; say "herdr server on $s: server stop rc=$?";;
+    # The rig's own sandboxed rex wrapper, which TestRexLive writes before it starts the server; it
+    # runs only when the e2e root, the rig, its bin and the wrapper are this user's and neither bin nor
+    # the wrapper is a symlink, so no other user plants it and no rex outside the sandbox runs.
+    rex) g=${s%/s.sock} w=${s%/s.sock}/bin/rex
+      if [ -O "${g%/*}" ] && [ -O "$g" ] && [ ! -L "$g/bin" ] && [ -O "$g/bin" ] && [ -f "$w" ] && [ ! -L "$w" ] && [ -O "$w" ]; then (renv perl -e 'alarm 10; exec @ARGV' "$w" -S "unix://$s" --autostart=false server stop) </dev/null >/dev/null 2>&1; say "rex server on $s: server stop rc=$?"
+      else say "rex server on $s: no wrapper of this user at $w; not stopped here"; fi;;
     esac
   done
   rt=$(roots)
@@ -89,9 +94,10 @@ down() {
 }
 # renv execs a command (call it in a subshell, or in the background, where $! is then that command)
 # in the run's private env: what the host's terminal and harness set is unset, every HERDR_VARS name
-# among it, HOME and TMUX_TMPDIR (so the default herdr socket too) are in the run dir.
+# and every REX_ name among it, and HOME and TMUX_TMPDIR (so the default herdr socket too) are in the
+# run dir.
 renv() {
-  unset $HERDR_VARS TMUX TMUX_PANE NO_COLOR GOFLAGS GOENV GOTMPDIR
+  unset $HERDR_VARS $(env | sed -n 's/^\(REX_[A-Za-z0-9_]*\)=.*/\1/p') TMUX TMUX_PANE NO_COLOR GOFLAGS GOENV GOTMPDIR
   exec env \
     HOME="$R/h" TMPDIR="$T" TMUX_TMPDIR="$R/tmux" GOCACHE="$R/gocache" GOPATH="$GP" GOTOOLCHAIN=local "$@"
 }
@@ -125,12 +131,11 @@ while :; do
   [ $n -eq 0 ] && say "lock held by '$(tr '\t' ' ' < "$LK/holder")'; waiting"
   n=$((n+1)); [ $n -gt 120 ] && { say "ABORT: lock still held after 60m"; quit 3; }; nap
 done
-(cd "$O" && rm -f runner.log body.log mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log teardown.log)
+(cd "$O" && rm -f runner.log body.log mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log teardown.log)
 RL=$O/runner.log
 say "sha $SHA part $PART, run dir $R, TMPDIR $T"
 say "load: $(uptime)"
 GP=$(go env GOPATH)
-mkdir -p "$HOME/.cache/munsu-lanes"
 R0=$R T0=$T
 sweepold
 R=$R0 T=$T0

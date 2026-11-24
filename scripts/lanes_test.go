@@ -139,10 +139,12 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 
 // stubGo stands for go, and its log line for each go test shows the env the body gave it. go env
 // prints a name, go build and vet exit STUB_BUILD, go test -json (lane 2) exits STUB_MAC, the e2e
-// suite's sweep (-run ^$) is only logged, and an e2e selection exits STUB_TMUX, STUB_HERDR or
+// suite's sweep (-run ^$) is only logged, the rex selection passes TestRexLive and exits STUB_REX
+// (none: passes no test and exits 0), and an e2e selection exits STUB_TMUX, STUB_HERDR or
 // STUB_GATE by its E2E_HOSTS. STUB_ROOT makes the tmux selection leave an e2e root with an owner
 // record (golden $STUB_GOLDEN with /TMPDIR set to this run's TMPDIR, or for "other" to
-// /tmp/elsewhere) and a socket per server; STUB_HOLD makes it wait for a TERM.
+// /tmp/elsewhere), a socket per server and TestRexLive's rex wrapper, which logs its call, for
+// "link" a symlink to it, or for "binlink" in a symlinked bin; STUB_HOLD makes it wait for a TERM.
 const stubGo = `#!/bin/sh
 case $1 in
 env) echo "/stub/$2"; exit 0;;
@@ -150,17 +152,21 @@ version) echo "go version stub"; exit 0;;
 list) echo example.com/p; exit 0;;
 build|vet) exit ${STUB_BUILD:-0};;
 esac
-echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset} HERDR_CONFIG_PATH=${HERDR_CONFIG_PATH-unset}" >> "$STUB_LOG"
+echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset} HERDR_CONFIG_PATH=${HERDR_CONFIG_PATH-unset} REX_BLOCK=${REX_BLOCK-unset} E2E_HOSTS=${E2E_HOSTS-unset}" >> "$STUB_LOG"
 case " $* " in
 *' -json '*) exit ${STUB_MAC:-0};;
-*" -run ^$ "*) [ "${STUB_ROOT-}" = run ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); exit 0;;
+*" -run ^$ "*) [ "${STUB_ROOT-}" != other ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); exit 0;;
+*" -run ^(TestRexLive)$ "*) [ "${STUB_REX-}" = none ] && exit 0; echo '--- PASS: TestRexLive (0.00s)'; exit ${STUB_REX:-0};;
 esac
 case $E2E_HOSTS in
 tmux)
   if [ -n "${STUB_ROOT-}" ]; then
     r=$(mktemp -d /tmp/munsu-e2e.XXXXXX); echo "root $r" >> "$STUB_LOG"
-    mkdir -p "$r/a/tmux" "$r/a/h/.config/herdr"
-    for s in "$r/a/tmux/lead" "$r/a/h/.config/herdr/herdr.sock"; do perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die' "$s"; done
+    mkdir -p "$r/a/tmux" "$r/a/h/.config/herdr" "$r/a/bin"
+    w=$r/a/bin/rex; [ "$STUB_ROOT" = link ] && w=$r/a/bin/real && ln -s real "$r/a/bin/rex"
+    [ "$STUB_ROOT" = binlink ] && mv "$r/a/bin" "$r/a/realbin" && ln -s realbin "$r/a/bin" && w=$r/a/realbin/rex
+    { echo '#!/bin/sh'; echo 'echo "rexwrap $*" >> "$STUB_LOG"'; } > "$w"; chmod +x "$w"
+    for s in "$r/a/tmux/lead" "$r/a/h/.config/herdr/herdr.sock" "$r/a/s.sock"; do perl -MSocket -e 'socket(S, PF_UNIX, SOCK_STREAM, 0); bind(S, sockaddr_un($ARGV[0])) or die' "$s"; done
     d=$TMPDIR; [ "$STUB_ROOT" = other ] && d=/tmp/elsewhere
     sed "s|/TMPDIR|$d|" "$STUB_GOLDEN" > "$r/owner"
   fi
@@ -175,9 +181,9 @@ esac
 `
 
 // TestDarwin runs darwin.sh from a copy of lanes/ in a throwaway repo, under a temp HOME,
-// LC_ALL=en_US.UTF-8 TZ=ICT-7 and TMUX, HERDR_ENV and NO_COLOR set, with stub go (stubGo), tmux,
+// LC_ALL=en_US.UTF-8 TZ=ICT-7 and TMUX, HERDR_ENV, REX_BLOCK and NO_COLOR set, with stub go (stubGo), tmux,
 // herdr and rex first on PATH. A row's args follow darwin.sh, "@" is the commit's sha. A lane that
-// fails makes it exit 1; no row runs rex; the body sees none of the three set and a HOME in the run
+// fails makes it exit 1; no row runs rex; the body sees none of the four set and a HOME in the run
 // dir; the run dir and TMPDIR are gone after every exit. The lock: a live holder (a sleep) makes
 // the run wait and a TERM there leaves the holder, the lock and the first run's runner.log alone; a
 // gone holder is reclaimed. A TERM during the body ends its process group. An e2e root whose owner
@@ -196,7 +202,7 @@ func TestDarwin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	green := []string{"LANE1 EXIT=0", "LANE2 EXIT=0", "TMUX EXIT=0", "HERDR EXIT=0", "GATE EXIT=0", "rex: NOT RUN", "DARWIN EXIT=0"}
+	green := []string{"LANE1 EXIT=0", "LANE2 EXIT=0", "TMUX EXIT=0", "HERDR EXIT=0", "GATE EXIT=0", "REX EXIT=0", "DARWIN EXIT=0"}
 	for _, r := range []struct {
 		name, args, stub, kind string
 		want                   int
@@ -214,16 +220,21 @@ func TestDarwin(t *testing.T) {
 		{"lane 2 fails", "@ all t", "STUB_MAC=1", "", 1, []string{"LANE2 EXIT=1", "GATE EXIT=0"}, ""},
 		{"tmux fails", "@ all t", "STUB_TMUX=1", "", 1, []string{"TMUX EXIT=1", "HERDR EXIT=0"}, ""},
 		{"herdr fails", "@ all t", "STUB_HERDR=1", "", 1, []string{"HERDR EXIT=1", "GATE EXIT=0"}, ""},
-		{"gate fails", "@ all t", "STUB_GATE=1", "", 1, []string{"GATE EXIT=1", "DARWIN EXIT=1"}, ""},
+		{"gate fails", "@ all t", "STUB_GATE=1", "", 1, []string{"GATE EXIT=1", "REX EXIT=0", "DARWIN EXIT=1"}, ""},
+		{"rex fails", "@ all t", "STUB_REX=1", "", 1, []string{"GATE EXIT=0", "REX EXIT=1", "DARWIN EXIT=1"}, ""},
+		{"rex selection that passes no test", "@ e2e t", "STUB_REX=none", "", 1, []string{"GATE EXIT=0", "REX EXIT=3", "DARWIN EXIT=1"}, "REX EXIT=0"},
+		{"sha whose lib.sh has no rex selection", "@ e2e t", "", "norex", 1, []string{"GATE EXIT=0", "REX EXIT=2", "DARWIN EXIT=1"}, "REX EXIT=0"},
 		{"live lock holder, TERM while waiting", "@ all t", "", "livelock", 143, []string{"lock held by", "DARWIN EXIT=143"}, "reclaiming"},
 		{"gone lock holder", "@ all t", "", "gonelock", 0, append([]string{"reclaiming", "sweeping"}, green...), "lock held by"},
 		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "gone while running"},
-		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "e2e sweep of", "no e2e root left"}, ""},
-		{"e2e root another process made", "@ all t", "STUB_ROOT=other", "root", 0, []string{"no e2e root left"}, "kill-server"},
+		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "/a/s.sock --autostart=false server stop", "e2e sweep of", "no e2e root left"}, ""},
+		{"rex wrapper that is a symlink", "@ all t", "STUB_ROOT=link", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
+		{"rex wrapper in a symlinked bin", "@ all t", "STUB_ROOT=binlink", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
+		{"e2e root another process made", "@ all t", "STUB_ROOT=other", "root", 0, []string{"no e2e root left"}, "server on"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			home, bin := t.TempDir(), t.TempDir()
-			locks, calls := filepath.Join(home, ".paseo", "locks"), filepath.Join(home, "calls")
+			locks, calls := filepath.Join(home, ".cache", "munsu-lanes", "locks"), filepath.Join(home, "calls")
 			put(t, map[string]string{
 				filepath.Join(bin, "go"):     stubGo,
 				filepath.Join(bin, "tmux"):   "#!/bin/sh\necho \"tmux $*\" >> \"$STUB_LOG\"\n",
@@ -232,14 +243,23 @@ func TestDarwin(t *testing.T) {
 				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
 			})
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
-				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
+				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "REX_BLOCK=block:x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
 			if r.stub != "" {
 				env = append(env, r.stub)
 			}
 			var swept []string
 			var kept string
 			repo, sha := laneRepo(t, env)
-			run := filepath.Join(home, ".paseo", "reports", "munsu", "darwin-lanes", sha[:7]+"-"+strings.Fields(r.args)[2])
+			if r.kind == "norex" {
+				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam norex && git rev-parse HEAD`)
+				git.Dir, git.Env = repo, env
+				o, err := git.Output()
+				if err != nil {
+					t.Fatal(err)
+				}
+				sha = strings.TrimSpace(string(o))
+			}
+			run := filepath.Join(home, ".cache", "munsu-lanes", "reports", "darwin", sha[:7]+"-"+strings.Fields(r.args)[2])
 			put(t, map[string]string{filepath.Join(run, "runner.log"): "first run\n"})
 			if r.kind == "livelock" || r.kind == "gonelock" {
 				holder := exec.Command("sleep", "120")
@@ -357,7 +377,10 @@ func TestDarwin(t *testing.T) {
 					t.Errorf("output %q: want a load line after the sha line and one before the EXIT line", data)
 				}
 			}
-			if r.name == "all lanes pass" && (!strings.Contains(string(log), "TMUX=unset HERDR_ENV=unset NO_COLOR=unset HERDR_CONFIG_PATH=unset") || !strings.Contains(string(log), "HOME=munsu-lanes/"+sha[:7])) {
+			if r.name == "all lanes pass" && (!strings.Contains(string(log), "TMUX=unset HERDR_ENV=unset NO_COLOR=unset HERDR_CONFIG_PATH=unset REX_BLOCK=unset") || !strings.Contains(string(log), "HOME=munsu-lanes/"+sha[:7]) ||
+				!slices.ContainsFunc(strings.Split(string(log), "\n"), func(l string) bool {
+					return strings.Contains(l, "-run ^(TestRexLive)$") && strings.HasSuffix(l, " E2E_HOSTS=rex")
+				})) {
 				t.Errorf("calls %q lack the unset env or the run dir HOME", log)
 			}
 		})
@@ -397,16 +420,16 @@ func TestLinux(t *testing.T) {
 		tokens                                 []string
 		absent                                 string
 	}{
-		{"container of a held slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"colima stopped"}, "docker rm"},
+		{"container of a held slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", box, "", 0, []string{"colima stopped"}, "docker rm"},
 		{"container whose runner is gone", "", "", "", box, "", 0, []string{"load: stub-uptime", "orphan container " + box, "docker rm " + box, "load: stub-uptime", "SWEEP EXIT=0"}, ""},
-		{"container of a live shell in no slot", "", "", "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
-		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
+		{"container of a live runner in no slot", "", "", "4100001 lstart= " + st + "\n", box, "", 0, []string{"docker rm " + box}, ""},
+		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
 		{"TERM during the final release", "", "", "", "", "release", 0, []string{"colima stopped", "LINUX EXIT=0"}, "INTERRUPTED"},
 		{"TERM during colima start", "", "", "", "", "start", 143, []string{"colima start ci", "LINUX EXIT=143"}, "run (bound"},
 		{"colima lock of another owner, then freed", "", "", "", "", "lockwait", 0, []string{"lock held by: stuck: x; waiting", create, "LINUX EXIT=0"}, "ABORT"},
-		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
-		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
+		{"holder whose runner lives", "4100002", "", "4100002 lstart= " + st + "\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
+		{"holder whose pid has another start", "4100002", "", "4100002 lstart= " + st2 + "\n", "", "", 0, []string{"colima stopped"}, "live holders"},
 		{"run fails", "", "", "", "", "1", 1, []string{"LINUX EXIT=1"}, "LINUX EXIT=0"},
 		{"run passes, a new profile is created", "", "", "", "", "0", 0, []string{"load: stub-uptime", create, "colima stopped", "load: stub-uptime", "LINUX EXIT=0"}, "LINUX EXIT=1"},
 		{"run passes, a stopped profile is started plainly", "", "", "", "", "stopped", 0, []string{plain, "colima stopped", "LINUX EXIT=0"}, "--cpu"},
@@ -420,10 +443,10 @@ func TestLinux(t *testing.T) {
 				"term":     {"; waiting", "", ""},
 				"release":  {"(last holder)", "stop", ""},
 				"start":    {"colima start ci", "start", ""},
-				"lockwait": {"", "", `rm -rf "$HOME/.paseo/locks/colima-ci"`},
+				"lockwait": {"", "", `rm -rf "$HOME/.cache/munsu-lanes/locks/colima-ci"`},
 			}[r.run]
 			home, bin := t.TempDir(), t.TempDir()
-			locks := filepath.Join(home, ".paseo", "locks")
+			locks := filepath.Join(home, ".cache", "munsu-lanes", "locks")
 			files := map[string]string{
 				filepath.Join(home, "ps.tab"):     r.ps,
 				filepath.Join(home, "containers"): r.container,
@@ -459,7 +482,7 @@ esac
 				lk := filepath.Join(locks, "colima-ci")
 				files[filepath.Join(lk, "owner")] = "ci shared holders\n"
 				if r.holder != "" {
-					files[filepath.Join(lk, "holders", r.holder)] = ""
+					files[filepath.Join(lk, "holders", r.holder)] = r.holder + "\t" + st + "\n"
 				} else if err := os.MkdirAll(filepath.Join(lk, "holders"), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -487,13 +510,13 @@ esac
 			repo, sha := laneRepo(t, env)
 			lanes := filepath.Join(repo, "scripts", "lanes")
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
-			log, start := filepath.Join(home, ".paseo", "reports", "munsu", "linux", "sweep.log"), "=== linux.sh "
+			log, start := filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", "sweep.log"), "=== linux.sh "
 			if r.run == "e2e" {
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha, "e2e")
-				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+"-e2e.log")
+				log = filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", sha[:7]+"-e2e.log")
 			} else if r.run != "" {
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
-				log = filepath.Join(home, ".paseo", "reports", "munsu", "linux", sha[:7]+".log")
+				log = filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", sha[:7]+".log")
 			}
 			c.Env = env
 			var out []byte
