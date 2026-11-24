@@ -855,10 +855,17 @@ func (r *rig) outcome(id string, n int) (o, sha string) {
 func (r *rig) inbox(what string, d time.Duration, ok func(string) bool) string {
 	r.t.Helper()
 	var inbox string
+	waited := false
+	defer func() {
+		if !waited {
+			r.t.Logf("the lead's inbox read, its last 4096 bytes:\n%s", inbox[max(0, len(inbox)-4096):])
+		}
+	}()
 	r.waitFor(what, d, func() bool {
 		inbox += r.must("inbox")
 		return ok(inbox)
 	})
+	waited = true
 	return inbox
 }
 
