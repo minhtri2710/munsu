@@ -13,6 +13,10 @@ import (
 	"time"
 )
 
+// pfExiting is PF_EXITING in /proc/<pid>/stat's flags: set as the process starts to exit, before
+// it frees its memory, cmdline included, and closes its files.
+const pfExiting = 0x4
+
 // userHZ is the clock tick of /proc/<pid>/stat's starttime: USER_HZ, 100 on every Linux port Go
 // supports.
 const userHZ = 100
@@ -46,12 +50,13 @@ func boot(root string) (id string, btime int64, err error) {
 	return "", 0, fmt.Errorf("read process table: no boot id or btime under %s", root)
 }
 
+// zombie and exiting are its main thread's.
 type procStat struct {
-	comm   string
-	zombie bool
-	ppid   int
-	pgid   int
-	ticks  uint64
+	comm            string
+	zombie, exiting bool
+	ppid            int
+	pgid            int
+	ticks           uint64
 }
 
 // readStat reads pid's stat under root; comm may hold spaces and parentheses, so the fields
@@ -66,17 +71,19 @@ func readStat(root string, pid int) (procStat, error) {
 	if open >= 0 && end > open {
 		f = strings.Fields(string(data[end+1:]))
 	}
-	// f[0] is field 3, state; f[1] field 4, ppid; f[2] field 5, pgrp; f[19] field 22, starttime.
+	// f[0] is field 3, state; f[1] field 4, ppid; f[2] field 5, pgrp; f[6] field 9, flags; f[19]
+	// field 22, starttime.
 	if len(f) < 20 {
 		return procStat{}, fmt.Errorf("read process table: unexpected stat %q", data)
 	}
 	ppid, perr := strconv.Atoi(f[1])
 	pgid, gerr := strconv.Atoi(f[2])
+	flags, ferr := strconv.ParseUint(f[6], 10, 64)
 	ticks, terr := strconv.ParseUint(f[19], 10, 64)
-	if err := errors.Join(perr, gerr, terr); err != nil {
+	if err := errors.Join(perr, gerr, ferr, terr); err != nil {
 		return procStat{}, fmt.Errorf("read process table: %w", err)
 	}
-	return procStat{string(data[open+1 : end]), f[0] == "Z", ppid, pgid, ticks}, nil
+	return procStat{string(data[open+1 : end]), f[0] == "Z", flags&pfExiting != 0, ppid, pgid, ticks}, nil
 }
 
 func procErr(err error) error {
@@ -86,26 +93,29 @@ func procErr(err error) error {
 	return fmt.Errorf("read process table: %w", err)
 }
 
-// ident names program as ps does, " <defunct>" after a zombie's.
-func (s procStat) ident(pid int, bootID string, btime int64, program string) Ident {
-	if s.zombie {
+// ident names program as ps does a zombie's, " <defunct>" after it, when defunct.
+func (s procStat) ident(pid int, bootID string, btime int64, program string, defunct bool) Ident {
+	if defunct {
 		program += " <defunct>"
 	}
-	return Ident{PID: pid, Start: time.Unix(btime+int64(s.ticks/userHZ), 0), Boot: bootID, Ticks: s.ticks, Program: program}
+	return Ident{PID: pid, Start: time.Unix(btime+int64(s.ticks/userHZ), 0), Boot: bootID, Ticks: s.ticks, Program: program, Defunct: defunct}
 }
 
-// command is what ps's command prints for pid: its arguments joined by spaces, or [comm] when
-// there are none.
-func (t procTable) command(pid int, s procStat) (string, error) {
+// args is pid's arguments joined by spaces, "" when it has none.
+func (t procTable) args(pid int) (string, error) {
 	cmdline, err := os.ReadFile(filepath.Join(t.root, strconv.Itoa(pid), "cmdline"))
 	if err != nil {
 		return "", procErr(err)
 	}
-	program := strings.ReplaceAll(strings.TrimRight(string(cmdline), "\x00"), "\x00", " ")
-	if program == "" {
-		program = "[" + s.comm + "]"
+	return strings.ReplaceAll(strings.TrimRight(string(cmdline), "\x00"), "\x00", " "), nil
+}
+
+// command is what ps's command prints for a process of args: args, or [comm] when there are none.
+func command(args string, s procStat) string {
+	if args == "" {
+		return "[" + s.comm + "]"
 	}
-	return program, nil
+	return args
 }
 
 func (t procTable) probe(pid int) (Ident, error) {
@@ -113,15 +123,24 @@ func (t procTable) probe(pid int) (Ident, error) {
 	if err != nil {
 		return Ident{}, err
 	}
+	// cmdline is read before stat: an exiting process is flagged before it frees the memory
+	// cmdline is read from, so an empty one is followed by a stat that shows the exit. One that
+	// keeps its cmdline reads as its program, as before its exit; a zombie, whose cmdline may be
+	// read before it died, as [comm].
+	// shortcut: a main thread that exits alone while other threads run also reads defunct; read
+	// /proc/<pid>/task if a harness does that.
+	args, err := t.args(pid)
+	if err != nil {
+		return Ident{}, err
+	}
 	s, err := t.stat(t.root, pid)
 	if err != nil {
 		return Ident{}, err
 	}
-	program, err := t.command(pid, s)
-	if err != nil {
-		return Ident{}, err
+	if s.zombie {
+		args = ""
 	}
-	return s.ident(pid, bootID, btime, program), nil
+	return s.ident(pid, bootID, btime, command(args, s), s.zombie || s.exiting && args == ""), nil
 }
 
 // procs leaves out, as ps does, a process it cannot see: one gone while it reads, or one whose
@@ -148,7 +167,8 @@ func (t procTable) procs() (map[int]Proc, error) {
 		case err != nil:
 			return nil, err
 		}
-		ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm), s.pgid}
+		// No cmdline is read here, so only a zombie reads defunct.
+		ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm, s.zombie), s.pgid}
 	}
 	return ps, nil
 }
@@ -157,9 +177,9 @@ func (t procTable) ancestry(pid int) ([]string, error) {
 	var cmds []string
 	for seen := map[int]bool{}; !seen[pid]; {
 		s, err := t.stat(t.root, pid)
-		var cmd string
+		var args string
 		if err == nil {
-			cmd, err = t.command(pid, s)
+			args, err = t.args(pid)
 		}
 		switch {
 		case unseen(err):
@@ -168,7 +188,7 @@ func (t procTable) ancestry(pid int) ([]string, error) {
 			return nil, err
 		}
 		seen[pid] = true
-		cmds = append(cmds, cmd)
+		cmds = append(cmds, command(args, s))
 		pid = s.ppid
 	}
 	return cmds, nil

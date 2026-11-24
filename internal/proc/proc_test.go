@@ -25,25 +25,33 @@ func put(t *testing.T, root, name, data string) {
 }
 
 func TestParseProcessTable(t *testing.T) {
-	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     /usr/local/bin/node /x/bin/pi --flag\n"))
+	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     Ss   /usr/local/bin/node /x/bin/pi --flag\n"))
 	want := Ident{PID: 7, Start: time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), Program: "/usr/local/bin/node /x/bin/pi --flag"}
 	if err != nil || !id.SameStart(want) || id.Program != want.Program {
 		t.Fatalf("parsePS = %+v, %v", id, err)
 	}
-	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 /bin/pi\n"} {
+	for _, c := range []struct {
+		stat, command string
+		want          bool
+	}{{"RE", "(sh)", true}, {"RE", "sh -c x", false}, {"Z", "<defunct>", true}, {"Ss", "sh -c x", false}} {
+		if id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     "+c.stat+"   "+c.command+"\n")); err != nil || id.Defunct != c.want {
+			t.Errorf("parsePS of a process in state %s running %s = %+v, %v; want defunct %v", c.stat, c.command, id, err, c.want)
+		}
+	}
+	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 S /bin/pi\n", "Mon Oct  5 09:01:02 2026 /bin/pi\n"} {
 		if _, err := parsePS(7, []byte(bad)); err == nil || !strings.Contains(err.Error(), "read process table") {
 			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
 		}
 	}
 	root := t.TempDir()
 	fake := procTable{root, readStat}
-	proc := func(btime, boot, state string, ticks int, cmdline string) {
+	proc := func(btime, boot, state string, flags, ticks int, cmdline string) {
 		put(t, root, "stat", "cpu 1 2\nbtime "+btime+"\n")
 		put(t, root, "sys/kernel/random/boot_id", boot+"\n")
-		put(t, root, "7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, ticks))
+		put(t, root, "7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, flags, ticks))
 		put(t, root, "7/cmdline", cmdline)
 	}
-	proc("1000", "b1", "S", 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
+	proc("1000", "b1", "S", 0, 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
 	rec, err := fake.probe(7)
 	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
 		t.Fatalf("probe = %+v, %v; want %+v", rec, err, want)
@@ -54,22 +62,24 @@ func TestParseProcessTable(t *testing.T) {
 	rec.Program = "pi"
 	for _, r := range []struct {
 		name, btime, boot, state string
-		ticks                    int
+		flags, ticks             int
 		cmdline, program, comm   string
 		same                     bool
 		want                     State
 	}{
-		{"the wall clock stepped 3s", "1003", "b1", "S", 250, "pi\x00", "pi", "we(ird) x", true, Alive},
-		{"another start", "1000", "b1", "S", 251, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"another boot", "1000", "b2", "S", 250, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"a zombie, as ps names it", "1000", "b1", "Z", 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
-		{"an interpreter runs the program's script", "1000", "b1", "S", 250, "node\x00/x/bin/pi\x00", "node /x/bin/pi", "we(ird) x", true, Alive},
-		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead},
+		{"the wall clock stepped 3s", "1003", "b1", "S", 0, 250, "pi\x00", "pi", "we(ird) x", true, Alive},
+		{"another start", "1000", "b1", "S", 0, 251, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"another boot", "1000", "b2", "S", 0, 250, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"a zombie, as ps names it, its cmdline read before it died", "1000", "b1", "Z", 0, 250, "pi\x00", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
+		{"a process that is exiting, its memory freed", "1000", "b1", "S", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x", true, Dead},
+		{"a process that is exiting, its memory kept", "1000", "b1", "S", 0x4, 250, "pi\x00", "pi", "we(ird) x", true, Alive},
+		{"an interpreter runs the program's script", "1000", "b1", "S", 0, 250, "node\x00/x/bin/pi\x00", "node /x/bin/pi", "we(ird) x", true, Alive},
+		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 0, 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead},
 	} {
-		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
+		proc(r.btime, r.boot, r.state, r.flags, r.ticks, r.cmdline)
 		got, err := fake.probe(7)
 		ps, perr := fake.procs()
-		if err != nil || perr != nil || got.Program != r.program || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {
+		if err != nil || perr != nil || got.Program != r.program || Defunct(rec, fake.probe) != strings.HasSuffix(r.program, "<defunct>") || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {
 			t.Errorf("%s: probe = %+v, %v; procs = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, fake.probe), r.want)
 		}
 	}

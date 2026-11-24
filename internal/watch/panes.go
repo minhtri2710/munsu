@@ -31,7 +31,9 @@ var ringCount = [...]string{1: "once", 2: "twice", 3: "three times", 4: "four ti
 const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
-	rings  = 4 // the first ring and three re-rings
+	// exitWait bounds a poll's wait, in exitStep steps, for an exiting seat process to be reaped.
+	exitWait, exitStep = 2 * time.Second, 100 * time.Millisecond
+	rings              = 4 // the first ring and three re-rings
 	// MailCap is the messages a seat may send a minute; the rest are held until released.
 	MailCap = 10
 	// gcWait bounds git gc --auto, which detaches and returns at once unless gc.autoDetach is
@@ -142,14 +144,41 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	var r *paneRead
 	if err == nil && herr == nil && !st.Retired && !k.ReaderFinal(s, st) {
 		r = &paneRead{gen: st.Gen, id: id}
-		known, gone, probe := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe
+		known, gone, probe, sleep, now, ctx := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe, w.sys.sleep, w.sys.now, w.ctx
 		w.off(func() {
 			r.state = host.Alive(at, id)
+			// A seat exiting in its pane is read once the pane no longer holds its pid, as tmux's
+			// once it has reaped the process and read its output to the end, or exitWait passes,
+			// so its last output is drained; its screen is read first too, kept if the later
+			// read fails, as herdr closes the pane with its process.
+			// One proven exiting exited on its own, whatever its pane does in the wait, unless it
+			// reads alive after it; a read that cannot tell leaves it exited.
+			var early *pane.Screen
+			proven := r.state == proc.Dead && !gone && exiting(host, at, id, probe)
+			if proven {
+				if rd, err := host.Read(at, id, task.ScreenLines); err == nil {
+					early = &rd
+				}
+				for i, start := 0, now(); i < int(exitWait/exitStep) && now().Sub(start) < exitWait && ctx.Err() == nil; i++ {
+					sleep(exitStep)
+					if pid, err := host.PanePID(at, id); errors.Is(err, pane.ErrGone) || err == nil && pid != id.PID {
+						break
+					}
+				}
+				if r.state = host.Alive(at, id); r.state == proc.Unknown {
+					r.state = proc.Dead
+				}
+			}
 			if r.read = r.state == proc.Alive && full || r.state == proc.Dead && !gone; r.read {
 				r.rd, r.err = host.Read(at, id, task.ScreenLines)
+				if early != nil && r.err != nil && r.state == proc.Dead {
+					r.rd, r.err = *early, nil
+				}
 			}
 			if r.state == proc.Dead && !gone {
-				if r.why = known; r.why == "" {
+				if r.why = known; r.why == "" && proven {
+					r.why = taskdir.ExitedOwn
+				} else if r.why == "" {
 					r.why = whyFrom(r.err, id, probe)
 				}
 				if r.why == taskdir.RunsOther {
@@ -769,10 +798,25 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	return true
 }
 
+// exiting reports a seat process that is exiting, exited and not yet reaped, or reaped, while its
+// pane still holds its pid, as tmux's does till it has read the pane's output to the end.
+func exiting(host pane.Host, at pane.Addr, id proc.Ident, probe func(int) (proc.Ident, error)) bool {
+	if id.PID == 0 {
+		return false
+	}
+	if got, err := probe(id.PID); !errors.Is(err, proc.ErrNoProcess) && (err != nil || !got.DefunctOf(id)) {
+		return false
+	}
+	pid, err := host.PanePID(at, id)
+	return err == nil && pid == id.PID
+}
+
 func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) string {
 	switch {
 	case errors.Is(err, pane.ErrGone):
 		return taskdir.PaneGone
+	case id.PID != 0 && proc.Defunct(id, probe):
+		return taskdir.ExitedOwn
 	case proc.Replaced(id, probe) != "":
 		return taskdir.RunsOther
 	}
