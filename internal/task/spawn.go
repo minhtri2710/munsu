@@ -680,11 +680,13 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 		}
 		if id, err := t.ident(name); err == nil {
 			pid, err := host.PanePID(t.addr(name), spawned)
+			dead := errors.Is(err, pane.ErrGone) || err == nil && pid == 0
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
 			if err != nil {
-				if _, perr := e.Sys.probe(id.PID); errors.Is(perr, proc.ErrNoProcess) {
+				// One probe: a zombie reaped between two would read neither defunct nor gone.
+				if got, perr := e.Sys.probe(id.PID); errors.Is(perr, proc.ErrNoProcess) || dead && perr == nil && got.DefunctOf(id) {
 					return true, nil
 				}
 			}

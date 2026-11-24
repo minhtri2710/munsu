@@ -1199,27 +1199,29 @@ func TestExecSeatRefusals(t *testing.T) {
 }
 
 // TestSpawnChecksIdentAgainstPanePID: a pane pid other than the ident's refuses while that
-// process lives; once it has exited (a dead pane reads pid 0) the spawn stands, for the
-// watcher to report the exit. A live pane with no ident is asked about at most every
+// process lives; once it has exited (a dead pane reads pid 0), reaped or not, the spawn stands,
+// for the watcher to report the exit. A live pane with no ident is asked about at most every
 // panePoll until identWait ends, and the refusal names the host's line to look at the pane the
 // spawn made, or munsu attach when the host finds none; an ident found is checked against a
 // fresh ask, so an earlier host error does not fail a seat that runs.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name         string
-		pid          int
-		gone, silent bool
-		flaky        int
-		attach       int
-		err          string
+		name, gone string
+		pid        int
+		silent     bool
+		flaky      int
+		attach     int
+		err        string
 	}{
-		{"pane pid differs", 1, false, false, 0, 0, "ident pid"},
-		{"pane pid matches", os.Getpid(), false, false, 0, 0, ""},
-		{"pane pid matches after a host error", os.Getpid(), false, false, 1, 0, ""},
-		{"seat process exited before the check", 0, true, false, 0, 0, ""},
-		{"live pane that writes no ident, found by the pid its spawn returned", os.Getpid(), false, true, 0, os.Getpid(), "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
-		{"live pane that writes no ident, which the host cannot find", os.Getpid(), false, true, 0, 1, "look with munsu attach t1/soldier-1"},
+		{"pane pid differs", "", 1, false, 0, 0, "ident pid"},
+		{"pane pid matches", "", os.Getpid(), false, 0, 0, ""},
+		{"pane pid matches after a host error", "", os.Getpid(), false, 1, 0, ""},
+		{"seat process exited before the check", "reaped", 0, false, 0, 0, ""},
+		{"seat process exited before the check, reaped as it is probed", "reaping", 0, false, 0, 0, ""},
+		{"seat process exited, not yet reaped, another process in its pane", "defunct", 1, false, 0, 0, "ident pid"},
+		{"live pane that writes no ident, found by the pid its spawn returned", "", os.Getpid(), true, 0, os.Getpid(), "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
+		{"live pane that writes no ident, which the host cannot find", "", os.Getpid(), true, 0, 1, "look with munsu attach t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1228,10 +1230,19 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 			if tc.silent {
 				f.e.Sys.identWait = 1100 * time.Millisecond
 			}
-			if tc.gone {
-				exec := f.e.Sys.execve
+			if tc.gone != "" {
+				exec, probe := f.e.Sys.execve, f.e.Sys.probe
 				f.e.Sys.execve = func(bin string, argv, env []string) error {
-					f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
+					probed := false
+					f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+						if tc.gone == "reaped" || tc.gone == "reaping" && probed {
+							return proc.Ident{}, proc.ErrNoProcess
+						}
+						probed = true
+						id, err := probe(pid)
+						id.Defunct = true
+						return id, err
+					}
 					return exec(bin, argv, env)
 				}
 			}
