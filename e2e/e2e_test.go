@@ -280,7 +280,18 @@ func end(root string) error {
 			break
 		}
 		if time.Now().After(until) {
-			return fmt.Errorf("%s: pids %v still work in it, recorded nowhere, so none was signalled", root, pids)
+			args := []string{"-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="}
+			for _, p := range pids {
+				args = append(args, "-p", strconv.Itoa(p))
+			}
+			// ps exits 1 only when no listed pid runs any more, so only an empty answer carries its error.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ps, err := exec.CommandContext(ctx, "ps", args...).CombinedOutput()
+			cancel()
+			if err != nil && len(bytes.TrimSpace(ps)) == 0 {
+				ps = fmt.Appendf(ps, "ps: %v", err)
+			}
+			return fmt.Errorf("%s: pids %v still work in it, recorded nowhere, so none was signalled:\n%s", root, pids, ps)
 		}
 		time.Sleep(100 * time.Millisecond)
 		live, unread = alive(root)
