@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -23,7 +24,10 @@ type delivery struct {
 	Complete bool
 }
 
-const deliveryInterval = 30 * time.Second
+const (
+	deliveryInterval  = 30 * time.Second
+	deliveryFlockWait = time.Second
+)
 
 func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) error {
 	active := map[string][]string{}
@@ -71,8 +75,16 @@ func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) e
 	return errors.Join(errs...)
 }
 
+// deliverLive polls hooks names of live task t under its flock, which a stop waits for, so no hook
+// acts on work a stop discards. It waits deliveryFlockWait for a flock another holds, as the
+// tick's tally does briefly, then leaves the poll to the next pass, so a pass waits that long
+// for each live task whose flock another holds longer.
 func (t *Task) deliverLive(ctx context.Context, e Env, names []string, now time.Time) error {
 	lock, err := store.TryLockTasks(e.Home, []string{t.ID})
+	for end := time.Now().Add(deliveryFlockWait); errors.Is(err, syscall.EWOULDBLOCK) && time.Now().Before(end) && ctx.Err() == nil; {
+		time.Sleep(10 * time.Millisecond)
+		lock, err = store.TryLockTasks(e.Home, []string{t.ID})
+	}
 	if err != nil {
 		return nil
 	}
