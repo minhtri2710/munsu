@@ -49,10 +49,10 @@ E2E_UNSET="unset $(echo $HERDR_VARS) TMUX TMUX_PANE NO_COLOR"
 # e2e-select.sh (sourced first) in single quotes: a lane prints it into sha.txt and runs that text.
 e2e() {
 	case $1 in
-	tmux) printf '%s\n' "E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/" ;;
-	herdr) printf '%s\n' "E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run '$E2E_HERDR' -skip '/^tmux\$' -v ./e2e/" ;;
-	gate) printf '%s\n' "go test -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/" ;;
-	rex) printf '%s\n' "E2E_HOSTS=rex go test -count=1 -timeout 5m -run '$E2E_REX' -v ./e2e/" ;;
+	tmux) printf '%s\n' "E2E_HOSTS=tmux go test -race -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '$E2E_SKIP' -v ./e2e/" ;;
+	herdr) printf '%s\n' "E2E_HOSTS=herdr go test -race -count=1 -p 2 -timeout 20m -run '$E2E_HERDR' -skip '/^tmux\$' -v ./e2e/" ;;
+	gate) printf '%s\n' "go test -race -count=1 -p 2 -timeout 5m -run '$E2E_GATE' -v ./e2e/" ;;
+	rex) printf '%s\n' "E2E_HOSTS=rex go test -race -count=1 -timeout 5m -run '$E2E_REX' -v ./e2e/" ;;
 	*) echo "e2e: no selection $1" >&2; return 2 ;;
 	esac
 }
