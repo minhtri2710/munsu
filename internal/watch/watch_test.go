@@ -63,6 +63,7 @@ type fakeHost struct {
 	readFail string   // a tag whose screen read fails
 	held     string   // a tag whose Ring the host holds, as tmux does while someone types in it
 	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
+	dead     []string // tags whose pane reads dead, as tmux's once it reaps and drains its process
 	// husk is the screen of a pane under a seat's tag whose process is not the seat's, as herdr
 	// restores after its server restarts. A call whose ident is not the seat's reaches it; with
 	// no husk, such a call finds no pane.
@@ -100,6 +101,7 @@ func (h *fakeHost) Spawn(a pane.Addr, cwd, _ string, argv []string) (int, error)
 	h.spawned = append(h.spawned, tag)
 	h.state[tag] = proc.Alive
 	h.gone = slices.DeleteFunc(h.gone, func(g string) bool { return g == tag })
+	h.dead = slices.DeleteFunc(h.dead, func(g string) bool { return g == tag })
 	id, seat, _ := strings.Cut(tag, "/")
 	err := store.WriteYAML(taskdir.Dir(h.f.e.Home.Tasks(id)).Seat(seat).Ident(), proc.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
 	if tag == h.crash {
@@ -108,7 +110,17 @@ func (h *fakeHost) Spawn(a pane.Addr, cwd, _ string, argv []string) (int, error)
 	}
 	return os.Getpid(), err
 }
-func (h *fakeHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(), nil }
+func (h *fakeHost) PanePID(a pane.Addr, _ proc.Ident) (int, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if slices.Contains(h.gone, a.String()) {
+		return 0, pane.ErrGone
+	}
+	if slices.Contains(h.dead, a.String()) {
+		return 0, nil
+	}
+	return os.Getpid(), nil
+}
 
 func (h *fakeHost) proven(tag string, id proc.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
@@ -197,8 +209,12 @@ func (h *fakeHost) AttachCmd(pane.Addr, proc.Ident) (string, error) { return "",
 func (h *fakeHost) Adopt() (pane.Addr, error)                       { return pane.LeadAddr("%1"), nil }
 func (h *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
 	tag := a.String()
-	// As tmux does, a pane whose process id runs another program is not closed.
-	if proc.Replaced(id, h.f.sys.probe) != "" {
+	h.mu.Lock()
+	gone := slices.Contains(h.gone, tag) || slices.Contains(h.dead, tag)
+	h.mu.Unlock()
+	// As tmux does, a pane whose process id runs another program, as a defunct one reads to
+	// Replaced, is not closed; one already gone or dead needs no proof.
+	if !gone && proc.Replaced(id, h.f.sys.probe) != "" {
 		return pane.ErrMismatch
 	}
 	h.mu.Lock()
@@ -4587,19 +4603,86 @@ func TestExitReason(t *testing.T) {
 	t.Parallel()
 	gone := func(f *fixture) { f.host.readFail, f.host.gone = "", []string{"t1/soldier-1"} }
 	unreadable := func(f *fixture) { f.host.readFail = "t1/soldier-1" }
+	// seatExits: the seat's process reads gone if reaped, else defunct, then gone once a step of
+	// a poll's wait, n from 0, runs then, under the host's lock, and then reports it reaped; the
+	// wait sleeps no step after its pane reads dead or gone.
+	seatExits := func(reaped bool, then func(f *fixture, n int) (reaped bool)) func(f *fixture) {
+		return func(f *fixture) {
+			id, _ := f.sd("t1", "soldier-1").ReadIdent()
+			var gone atomic.Bool
+			gone.Store(reaped)
+			n := 0
+			probe, sleep := f.sys.probe, f.sys.sleep
+			f.sys.probe = func(pid int) (proc.Ident, error) {
+				if pid != id.PID {
+					return probe(pid)
+				}
+				if gone.Load() {
+					return proc.Ident{}, proc.ErrNoProcess
+				}
+				return proc.Ident{PID: pid, Start: id.Start, Program: "[sh] <defunct>", Defunct: true}, nil
+			}
+			f.sys.sleep = func(d time.Duration) {
+				if d != exitStep {
+					sleep(d)
+					return
+				}
+				f.host.mu.Lock()
+				defer f.host.mu.Unlock()
+				if slices.Contains(f.host.dead, "t1/soldier-1") || slices.Contains(f.host.gone, "t1/soldier-1") {
+					f.t.Errorf("the exit wait slept on after the pane read dead")
+				}
+				if then(f, n) {
+					gone.Store(true)
+				}
+				n++
+			}
+		}
+	}
 	for _, tc := range []struct {
 		row           string
 		exit          []string
 		why, not      string
 		before, after func(f *fixture)
-		open          bool
+		// open: the pane is left open; unkept: so is the exit's reason, unrecorded.
+		open, unkept bool
 	}{
-		{"pane kept", []string{"seat t1/soldier-1 exited on its own.", "Restart it with munsu restart t1/soldier-1"}, "it exited on its own", "gone", nil, nil, false},
-		{"pane gone", []string{"the pane of seat t1/soldier-1 is gone."}, "its pane is gone", "exited", gone, nil, false},
-		{"pid runs another program, its pane left open", []string{"now runs other, not ", "munsu restart t1/soldier-1, which closes its open pane"}, taskdir.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
-		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false},
-		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false},
-		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.sd("t1", "soldier-1").Exit(), 0o700) }, nil, true},
+		{"pane kept", []string{"seat t1/soldier-1 exited on its own.", "Restart it with munsu restart t1/soldier-1"}, "it exited on its own", "gone", nil, nil, false, false},
+		{"pane gone", []string{"the pane of seat t1/soldier-1 is gone."}, "its pane is gone", "exited", gone, nil, false, false},
+		{"the seat's process is reaped before its pane reads dead with its last output", []string{"exited on its own", "fake: bye"}, "it exited on its own", "another", seatExits(true, func(f *fixture, n int) bool {
+			if n == 1 {
+				f.host.screen["t1/soldier-1"], f.host.dead = []string{"fake: bye"}, []string{"t1/soldier-1"}
+			}
+			return true
+		}), nil, false, false},
+		{"the seat's process stays exiting", []string{"exited on its own"}, "it exited on its own", "another", seatExits(false, func(*fixture, int) bool { return false }), nil, true, false},
+		{"the seat's process exits, then its pane closes", []string{"exited on its own", "fake: bye"}, "it exited on its own", "another", func(f *fixture) {
+			f.host.screen["t1/soldier-1"] = []string{"fake: bye"}
+			seatExits(false, func(f *fixture, _ int) bool { f.host.gone = []string{"t1/soldier-1"}; return false })(f)
+		}, nil, false, false},
+		{"the seat's process exits, its screen unreadable, then its pane closes, no reason kept before", []string{"exited on its own"}, "it exited on its own", "gone", func(f *fixture) {
+			unreadable(f)
+			seatExits(false, func(f *fixture, _ int) bool { gone(f); return true })(f)
+		}, func(f *fixture) { os.Remove(f.sd("t1", "soldier-1").Exit()) }, false, false},
+		{"the seat's process exits, its state unreadable after the wait", []string{"exited on its own"}, "it exited on its own", "another", seatExits(false, func(f *fixture, _ int) bool {
+			f.host.onAlive = map[string]func(){"t1/soldier-1": func() {
+				f.host.mu.Lock()
+				defer f.host.mu.Unlock()
+				f.host.state["t1/soldier-1"] = proc.Unknown
+				f.host.onAlive["t1/soldier-1"] = func() {
+					f.host.mu.Lock()
+					defer f.host.mu.Unlock()
+					f.host.state["t1/soldier-1"] = proc.Dead
+				}
+			}}
+			return false
+		}), nil, true, false},
+		{"the seat's process reads defunct, then alive", nil, "", "", seatExits(false, func(f *fixture, _ int) bool { f.host.state["t1/soldier-1"] = proc.Alive; return false }), nil, true, false},
+		{"the seat's process exits, its pane gone", []string{"pane of seat t1/soldier-1 is gone"}, "its pane is gone", "exited", func(f *fixture) { seatExits(false, func(*fixture, int) bool { return false })(f); gone(f) }, nil, false, false},
+		{"pid runs another program, its pane left open", []string{"now runs other, not ", "munsu restart t1/soldier-1, which closes its open pane"}, taskdir.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true, false},
+		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false, false},
+		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false, false},
+		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.sd("t1", "soldier-1").Exit(), 0o700) }, nil, true, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -4615,8 +4698,14 @@ func TestExitReason(t *testing.T) {
 				tc.after(f)
 			}
 			f.panes()
+			if tc.exit == nil {
+				if slices.Contains(f.host.killed, "t1/soldier-1") || slices.Contains(f.inbox("t1", "lead"), f.key("exit", "t1", "soldier-1", 1)) {
+					t.Fatalf("a seat alive again was taken for exited: killed %v, lead %v", f.host.killed, f.inbox("t1", "lead"))
+				}
+				return
+			}
 			unkept := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") })
-			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != (open && tc.why != taskdir.RunsOther) {
+			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != tc.unkept {
 				t.Fatalf("pane open %v, logs %q", open, f.logs)
 			}
 			n := f.inbox("t1", "lead")

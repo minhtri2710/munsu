@@ -26,12 +26,15 @@ const (
 // the wall clock, to the second. On Linux, Boot and Ticks are its start: the boot id and the
 // clock ticks since that boot, which a step of the wall clock never moves, while Start, read
 // against the kernel's btime, moves with every step. Elsewhere Boot is "" and Start is its start.
+// Defunct is a probe's read of a process that exited and is not yet reaped, or is exiting with its
+// arguments gone; it is never recorded.
 type Ident struct {
 	PID     int
 	Start   time.Time
 	Boot    string
 	Ticks   uint64
 	Program string
+	Defunct bool `yaml:"-" json:"-"`
 }
 
 func (id Ident) SameStart(o Ident) bool {
@@ -83,7 +86,7 @@ type psTable struct{ wait time.Duration }
 // probe reads pid from ps, which reports the start time to the second. On macOS that is the
 // start xnu records once, at fork, which a step of the wall clock never moves.
 func (t psTable) probe(pid int) (Ident, error) {
-	out, err := output(t.wait, "ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
+	out, err := output(t.wait, "ps", "-ww", "-o", "lstart=,stat=,command=", "-p", strconv.Itoa(pid))
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		stderr := bytes.TrimSpace(ee.Stderr)
@@ -99,7 +102,7 @@ func (t psTable) probe(pid int) (Ident, error) {
 }
 
 func (t psTable) procs() (map[int]Proc, error) {
-	out, err := output(t.wait, "ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
+	out, err := output(t.wait, "ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,stat=,comm=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
@@ -174,14 +177,17 @@ func ancestry(pid int, out []byte) []string {
 
 func parsePS(pid int, out []byte) (Ident, error) {
 	f := strings.Fields(string(out))
-	if len(f) < 6 {
+	if len(f) < 7 {
 		return Ident{}, fmt.Errorf("read process table: unexpected ps output %q", out)
 	}
 	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[:5], " "), time.Local)
 	if err != nil {
 		return Ident{}, fmt.Errorf("read process table: %w", err)
 	}
-	return Ident{PID: pid, Start: t, Program: strings.Join(f[5:], " ")}, nil
+	// stat's first letter is the run state, Z a zombie; an E after it marks a process that is
+	// exiting, which darwin's ps names (comm) once its arguments are gone.
+	program := strings.Join(f[6:], " ")
+	return Ident{PID: pid, Start: t, Program: program, Defunct: f[5][0] == 'Z' || strings.ContainsRune(f[5], 'E') && strings.HasPrefix(program, "(")}, nil
 }
 
 // SameProgram matches the recorded program against the first command token, or the second
@@ -225,6 +231,16 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	id.Program = filepath.Base(tok[0])
 	return id, Alive
 }
+
+// Defunct reports id's process, by its start, exiting or exited and not yet reaped: it runs no
+// program, though its pid still reads, as another's would to Now.
+func Defunct(id Ident, probe func(int) (Ident, error)) bool {
+	got, err := probe(id.PID)
+	return err == nil && got.DefunctOf(id)
+}
+
+// DefunctOf is whether got, a probe of id's pid, is id's process, exiting or exited and not yet reaped.
+func (got Ident) DefunctOf(id Ident) bool { return got.Defunct && got.SameStart(id) }
 
 func Replaced(id Ident, probe func(int) (Ident, error)) string {
 	now, s := Now(id, probe)
