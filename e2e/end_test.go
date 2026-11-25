@@ -146,10 +146,12 @@ func TestEndProvesOwnership(t *testing.T) {
 				tmuxSession(t, tmuxBin, root, munsuOf(filepath.Join(root, "h")).TmuxSock(), "munsu")}
 		}
 		srv, srvExited := sleep(nil)
+		husk, huskExited := sleep(nil)
 		watcher, watcherExited := sleep(nil)
 		seat, seatExited := sleep(&syscall.SysProcAttr{Setpgid: true})
 		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
 		recordAt(filepath.Join(root, "server"), identRecord{identFormat, identOf(srv.Process.Pid, "", tc.recycle)})
+		recordAt(filepath.Join(root, "husk"), identRecord{identFormat, identOf(husk.Process.Pid, "", tc.recycle)})
 		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), beat.Beat{Ident: identOf(watcher.Process.Pid, "", tc.recycle)})
 		recordAt(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), identOf(seat.Process.Pid, "sleep", tc.recycle))
 		if tc.owner != "" {
@@ -171,7 +173,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		for _, p := range []struct {
 			what   string
 			exited chan error
-		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}, {"a process in the seat's group", memberExited}} {
+		}{{"server", srvExited}, {"herdr husk", huskExited}, {"watcher", watcherExited}, {"seat", seatExited}, {"a process in the seat's group", memberExited}} {
 			killed := false
 			select {
 			case <-p.exited:

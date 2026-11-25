@@ -1,17 +1,20 @@
 package e2e
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // TestHerdrLive is the herdr live check, on a private herdr server: a pane's label
@@ -230,8 +233,36 @@ func TestHerdrRestart(t *testing.T) {
 		}
 		return pi.ProcessInfo.ShellPID
 	}
-	r.waitFor("the husk restored under "+husk, 15*time.Second, func() bool { return r.paneOf(tag) == husk && shell(husk) != 0 })
-	huskPID := shell(husk)
+	// The restored husk's shell is no seat's, so it is recorded, each time its pid reads anew, for
+	// the root's end to signal; one gone before its record is waited past.
+	srv, err := readIdent(r.path("server"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	huskPID := 0
+	r.waitFor("the husk restored under "+husk, 15*time.Second, func() bool {
+		p, prev := shell(husk), []byte(nil)
+		if huskPID != 0 {
+			prev, _ = os.ReadFile(r.path("husk"))
+		}
+		// A proven husk's record that cannot be read is not overwritten, as it could not be restored.
+		if p != 0 && p != huskPID && (huskPID == 0 || len(prev) > 0) && descends(p, srv.PID) && record(r.path("husk"), p) == nil {
+			// Only a descendant of the server overwrites the record; one that is not still its
+			// descendant or not read again after its record may be a reused pid, so the record
+			// goes back to the last proven husk's, unprobed, or is dropped.
+			if state(srv) != proc.Alive || !descends(p, srv.PID) || shell(husk) != p {
+				if len(prev) == 0 || store.WriteFile(r.path("husk"), prev, 0o600) != nil {
+					if err := os.Remove(r.path("husk")); err != nil {
+						t.Fatal(err)
+					}
+					huskPID = 0
+				}
+			} else {
+				huskPID = p
+			}
+		}
+		return r.paneOf(tag) == husk && p != 0 && p == huskPID
+	})
 	r.waitFor("the seat read dead", time.Minute, func() bool { tk, _ := r.task("rs1"); return len(tk.Seats) == 1 && tk.Seats[0].State == "dead" })
 	rc := exec.Command(r.path("bin", "munsu"), "restart", tag)
 	rc.Env, rc.Dir = r.env, r.repo
@@ -309,4 +340,20 @@ func seatLeftovers(t *testing.T, sock string) {
 		prog, _ := exec.Command("ps", "-o", "comm=", "-p", pid).Output()
 		t.Errorf("the seat's herdr call left pid %s (%s) holding %s; not signalled, end it by hand", pid, strings.TrimSpace(string(prog)), sock)
 	}
+}
+
+func descends(pid, ancestor int) bool {
+	for seen := map[int]bool{}; pid > 1 && !seen[pid]; {
+		if pid == ancestor {
+			return true
+		}
+		seen[pid] = true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		out, err := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+		cancel()
+		if pid, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil {
+			return false
+		}
+	}
+	return false
 }
