@@ -11,8 +11,9 @@ gofmt -l .          # must print nothing
 go test -race ./...
 ```
 
-CI runs the last three on ubuntu and macos, with tmux installed. `go test -race ./...` includes
-`./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
+No hosted CI runs: the lanes below run these checks on linux and darwin, the herdr and rex e2e
+selections on darwin only. `go test -race ./...`
+includes `./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
 
 Heavy lanes test one exact full sha from a `git archive`, never the checkout, on this host:
 
