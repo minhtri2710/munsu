@@ -669,30 +669,57 @@ func Unspawned(err error) []error {
 // screen, its wrapped lines joined where the host can, holds why, and is saved as the seat's
 // last.txt, the screen ls reads. The pane, asked at most every panePoll, is read before the
 // ident, so a seat that wrote one and then exited is not taken for one that never ran; an ident
-// found is checked against a fresh ask.
+// found is checked against a fresh ask, each tick until its pid runs the recorded program. A
+// seat whose pid runs another one past identWait stands, as its ident is written, once its
+// pane's pid has matched a fresh ask or the last ask's host did not fail.
 func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident) error {
-	var died bool
+	var died, execing, matched bool
 	var asked time.Time
+	var unreadIdent, hostFail error
 	err := waitFor(e.Sys.identWait, e.Sys.identTick, func() (bool, error) {
 		if time.Since(asked) >= panePoll {
 			pid, err := host.PanePID(t.addr(name), spawned)
 			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
 		}
-		if id, err := t.ident(name); err == nil {
+		id, err := t.ident(name)
+		// A read that fails keeps what the last one found; an ident gone proves no exec-seat.
+		if unreadIdent = nil; errors.Is(err, fs.ErrNotExist) {
+			execing = false
+		} else if err != nil {
+			unreadIdent = err
+		}
+		if err == nil {
 			pid, err := host.PanePID(t.addr(name), spawned)
 			dead := errors.Is(err, pane.ErrGone) || err == nil && pid == 0
+			hostErr := err != nil && !dead
+			if hostFail = nil; hostErr {
+				err = fmt.Errorf("seat %s/%s: ask its pane's pid: %w", t.ID, name, err)
+				hostFail = err
+			}
+			matched = matched || err == nil && pid == id.PID
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
-			if err != nil {
-				// One probe: a zombie reaped between two would read neither defunct nor gone.
-				if got, perr := e.Sys.probe(id.PID); errors.Is(perr, proc.ErrNoProcess) || dead && perr == nil && got.DefunctOf(id) {
-					return true, nil
-				}
+			// One probe: a zombie reaped between two would read neither defunct nor gone.
+			got, perr := e.Sys.probe(id.PID)
+			if err != nil && (errors.Is(perr, proc.ErrNoProcess) || dead && perr == nil && got.DefunctOf(id)) {
+				return true, nil
+			}
+			// exec-seat writes the ident before it execs the harness, and a harness run through env
+			// or an interpreter execs again, so a stop before the pid runs the recorded program would
+			// prove one program and find another: the seat has started once it does. A defunct read
+			// of its start is mid-exec too, as procfs reads the main thread while an exec from another
+			// thread replaces it. A failed read proves nothing; a dead pane's is waited past till its
+			// process reads gone or defunct.
+			mid := got.Defunct || !proc.SameProgram(got.Program, id.Program)
+			unread := perr != nil && !errors.Is(perr, proc.ErrNoProcess)
+			if execing = unread && (err == nil || dead || hostErr) || (err == nil || hostErr) && perr == nil && got.SameStart(id) && mid; execing {
+				return false, nil
 			}
 			return true, err
 		}
-		if died {
+		// A pane dead with no ident never ran its harness; an ident read that fails is waited past.
+		if died && errors.Is(err, fs.ErrNotExist) {
 			read := func(a pane.Addr, id proc.Ident, n int) ([]string, error) {
 				s, err := host.Read(a, id, n)
 				return s.Lines, err
@@ -713,6 +740,15 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 		}
 		return false, nil
 	})
+	if errors.Is(err, errNotWithin) && execing && !matched && hostFail != nil {
+		return hostFail
+	}
+	if errors.Is(err, errNotWithin) && execing {
+		return nil
+	}
+	if errors.Is(err, errNotWithin) && unreadIdent != nil {
+		return fmt.Errorf("seat %s/%s: read its ident: %w", t.ID, name, unreadIdent)
+	}
 	if errors.Is(err, errNotWithin) {
 		look, err := host.AttachCmd(t.addr(name), spawned)
 		if err != nil {

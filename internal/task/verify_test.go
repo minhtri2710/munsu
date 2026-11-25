@@ -249,14 +249,19 @@ func TestVerify(t *testing.T) {
 				f.e.Config.Projects["p"] = config.Project{Path: primary, Layout: tc.layout, Roles: map[string]config.Role{"reviewer": {Model: "m3", Effort: "low"}}}
 			}
 			f.host.screen, f.host.exits = tc.screen, tc.exits != ""
-			if probe := f.e.Sys.probe; tc.exits == "gone" {
-				// The pid is gone once the seat recorded it.
+			if probe := f.e.Sys.probe; tc.exits != "" {
+				// The pid is gone, or runs munsu, once the seat recorded it; one that runs munsu
+				// holds its start till identWait.
 				f.e.Sys.probe = func(pid int) (proc.Ident, error) {
-					if ids, _ := filepath.Glob(f.e.Home.Verify("task", "seats", "*", "ident")); len(ids) > 0 {
+					id, err := probe(pid)
+					if ids, _ := filepath.Glob(f.e.Home.Verify("task", "seats", "*", "ident")); len(ids) > 0 && tc.exits == "gone" {
 						return proc.Ident{}, proc.ErrNoProcess
+					} else if len(ids) > 0 {
+						id.Program = "munsu"
 					}
-					return probe(pid)
+					return id, err
 				}
+				f.e.Sys.identWait = 200 * time.Millisecond
 			}
 			// A row that times a step out needs only the time the sim takes for the steps before
 			// it.
@@ -373,13 +378,6 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
 	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
-	// A seat's process runs the harness command, as exec-seat records it in ident.
-	read := f.e.Sys.probe
-	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
-		id, err := read(pid)
-		id.Program = "fakeagent"
-		return id, err
-	}
 	f.e.Host = func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, pane.NotInstalled(name)
