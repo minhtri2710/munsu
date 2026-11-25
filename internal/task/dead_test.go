@@ -99,10 +99,15 @@ func TestDeadStep(t *testing.T) {
 				want = fmt.Sprintf(want, serr)
 			}
 			want = strings.ReplaceAll(want, "PID", strconv.Itoa(os.Getpid()))
-			// The fixture reads every pid as munsu, another program than the seat's; the other
-			// rows' seats exited.
-			if !tc.runs {
-				f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
+			// A seat that runs reads as munsu, another program than its own; the others exited.
+			probe := f.e.Sys.probe
+			f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+				if !tc.runs {
+					return proc.Ident{}, proc.ErrNoProcess
+				}
+				id, err := probe(pid)
+				id.Program = "munsu"
+				return id, err
 			}
 			if got, revives := f.e.DeadStep(tk, tc.seat); got != want || revives != tc.revives {
 				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, want, tc.revives)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -356,8 +357,14 @@ func newFixture(t *testing.T) *fixture {
 	boot := time.Now()
 	sys := f.e.Sys
 	sys.ancestry = func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }
-	sys.probe = func(pid int) (proc.Ident, error) { return proc.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
+	// Every seat's pid is the test process's, which runs the harness exec'd last.
+	var program atomic.Value
+	program.Store("fakeagent")
+	sys.probe = func(pid int) (proc.Ident, error) {
+		return proc.Ident{PID: pid, Start: boot, Program: program.Load().(string)}, nil
+	}
 	sys.execve = func(bin string, argv, env []string) error {
+		program.Store(bin)
 		m := map[string]string{}
 		for _, kv := range env {
 			k, v, _ := strings.Cut(kv, "=")
@@ -1203,7 +1210,10 @@ func TestExecSeatRefusals(t *testing.T) {
 // for the watcher to report the exit. A live pane with no ident is asked about at most every
 // panePoll until identWait ends, and the refusal names the host's line to look at the pane the
 // spawn made, or munsu attach when the host finds none; an ident found is checked against a
-// fresh ask, so an earlier host error does not fail a seat that runs.
+// fresh ask, so an earlier host error does not fail a seat that runs, nor one while exec-seat
+// runs. A start returns once the ident's pid runs the recorded program, or, its ident written,
+// when identWait ends: standing once an ask matched the pane's pid or the last ask's host did
+// not fail, else with that failure.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1217,6 +1227,11 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		{"pane pid differs", "", 1, false, 0, 0, "ident pid"},
 		{"pane pid matches", "", os.Getpid(), false, 0, 0, ""},
 		{"pane pid matches after a host error", "", os.Getpid(), false, 1, 0, ""},
+		{"pane pid matches, exec-seat yet to exec the harness while the host fails an ask", "execing", os.Getpid(), false, 2, 0, ""},
+		{"pane pid matches, exec-seat's exec outlasts identWait", "stuck", os.Getpid(), false, 0, 0, ""},
+		{"exec-seat's exec outlasts identWait, the host failing every ask", "stuck", os.Getpid(), false, 1 << 30, 0, "host busy"},
+		{"pane pid matches, exec-seat's process unreadable till identWait, the host failing an ask", "unreadable", os.Getpid(), false, 3, 0, ""},
+		{"pane dead after host errors, the seat's process unreadable till identWait", "failing", 0, false, 2, 0, ""},
 		{"seat process exited before the check", "reaped", 0, false, 0, 0, ""},
 		{"seat process exited before the check, reaped as it is probed", "reaping", 0, false, 0, 0, ""},
 		{"seat process exited, not yet reaped, another process in its pane", "defunct", 1, false, 0, 0, "ident pid"},
@@ -1227,9 +1242,11 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.host.pid, f.host.silent, f.host.flaky, f.host.attachPID = tc.pid, tc.silent, tc.flaky, tc.attach
-			if tc.silent {
+			execWait := tc.gone == "execing" || tc.gone == "stuck" || tc.gone == "unreadable"
+			if tc.silent || execWait && tc.gone != "execing" || tc.gone == "failing" {
 				f.e.Sys.identWait = 1100 * time.Millisecond
 			}
+			waited, n := false, 0
 			if tc.gone != "" {
 				exec, probe := f.e.Sys.execve, f.e.Sys.probe
 				f.e.Sys.execve = func(bin string, argv, env []string) error {
@@ -1238,16 +1255,52 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 						if tc.gone == "reaped" || tc.gone == "reaping" && probed {
 							return proc.Ident{}, proc.ErrNoProcess
 						}
+						if tc.gone == "failing" {
+							return proc.Ident{}, errors.New("ps failed")
+						}
 						probed = true
 						id, err := probe(pid)
+						if execWait {
+							// exec-seat, then procfs's reads inside an execve from another thread and
+							// darwin ps's, a zombie's included, then env on its way to the harness's
+							// interpreter, then the harness; stuck stays exec-seat, unreadable fails
+							// after it.
+							switch n++; {
+							case n == 1 || tc.gone == "stuck":
+								id.Program = "munsu exec-seat t1 soldier-1"
+							case tc.gone == "unreadable":
+								return proc.Ident{}, errors.New("ps failed")
+							case n == 2:
+								id.Program, id.Defunct = "[munsu] <defunct>", true
+							case n == 3:
+								id.Program = "[munsu]"
+							case n == 4:
+								id.Program = "(munsu)"
+							case n == 5:
+								id.Program, id.Defunct = "fakeagent <defunct>", true
+							case n == 6:
+								id.Program = "/usr/bin/env node /usr/local/bin/fakeagent"
+							default:
+								waited = tc.gone == "execing"
+							}
+							return id, err
+						}
 						id.Defunct = true
 						return id, err
 					}
 					return exec(bin, argv, env)
 				}
 			}
+			began := time.Now()
 			_, err := f.start("t1")
 			want(t, err, tc.err)
+			took, full := time.Since(began), tc.gone == "stuck" || tc.gone == "unreadable" || tc.gone == "failing"
+			if full && took < f.e.Sys.identWait {
+				t.Fatalf("start returned in %s, after %d reads of its seat; want after identWait, %s", took, n, f.e.Sys.identWait)
+			}
+			if tc.gone == "execing" && (!waited || took > f.e.Sys.identWait/2) {
+				t.Fatalf("start returned in %s, after %d reads of its seat; want at the harness's read", took, n)
+			}
 			if tc.silent && f.host.asked > 3 {
 				t.Fatalf("the pane was asked about %d times in 1.1s", f.host.asked)
 			}

@@ -68,19 +68,27 @@ func put(t *testing.T, files map[string]string) {
 	}
 }
 
+var testFunc, hostsCall = regexp.MustCompile(`^(Test\w+)\(t \*testing\.T\)`), regexp.MustCompile(`\bhosts\(\s*\w+\s*,`)
+
 // TestE2ESelect checks that each name in e2e-select.sh's lists, each ^(A|B)$, is a top-level test of
 // ../e2e in exactly one of herdr, gate and rex, and that a gate or rex test is also in skip: so a
 // skipped test runs in its own list, and a test runs twice only as its tmux and herdr subtests.
+// A test that runs on both hosts through hosts() is in herdr and not in skip, so both its subtests
+// run, and only such a test is, so no other runs whole in both lanes; only a call in the test's
+// own body is seen, not one through a helper.
 func TestE2ESelect(t *testing.T) {
 	src, err := filepath.Glob("../e2e/*_test.go")
-	tests := map[string]bool{}
+	tests, both := map[string]bool{}, map[string]bool{}
 	for _, f := range src {
 		data, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range regexp.MustCompile(`(?m)^func (Test\w+)\(t \*testing\.T\)`).FindAllStringSubmatch(string(data), -1) {
-			tests[m[1]] = true
+		for _, fn := range strings.Split(string(data), "\nfunc ")[1:] {
+			fn, _, _ = strings.Cut(fn, "\n}\n")
+			if m := testFunc.FindStringSubmatch(fn); m != nil {
+				tests[m[1]], both[m[1]] = true, hostsCall.MatchString(fn)
+			}
 		}
 	}
 	out, err2 := exec.Command("sh", "-c", `. lanes/e2e-select.sh && echo "$E2E_SKIP $E2E_HERDR $E2E_GATE $E2E_REX"`).Output()
@@ -106,6 +114,14 @@ func TestE2ESelect(t *testing.T) {
 		}
 		if !tests[n] || owners != 1 || (slices.Contains(l, "gate") || slices.Contains(l, "rex")) && !skip {
 			t.Errorf("%s (a test of ../e2e: %v) is in %v; want one of herdr, gate, rex, and skip for gate and rex", n, tests[n], l)
+		}
+	}
+	for n, b := range both {
+		if slices.Contains(in[n], "gate") || slices.Contains(in[n], "rex") {
+			continue
+		}
+		if herdr := slices.Contains(in[n], "herdr") && !slices.Contains(in[n], "skip"); b != herdr {
+			t.Errorf("%s runs on both hosts through hosts(): %v, but is in %v; want herdr and not skip just when it does", n, b, in[n])
 		}
 	}
 }

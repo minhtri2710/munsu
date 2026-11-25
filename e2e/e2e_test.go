@@ -415,8 +415,10 @@ func grouped(pgid int) bool {
 
 func recorded(root string) []proc.Ident {
 	var ids []proc.Ident
-	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
-		ids = append(ids, id)
+	for _, f := range []string{"server", "husk"} {
+		if id, err := readIdent(filepath.Join(root, f)); err == nil {
+			ids = append(ids, id)
+		}
 	}
 	if b, err := beatOf(filepath.Join(root, "h")); err == nil {
 		ids = append(ids, b.Ident)
