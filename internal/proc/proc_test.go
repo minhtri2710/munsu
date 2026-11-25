@@ -79,7 +79,7 @@ func TestParseProcessTable(t *testing.T) {
 		proc(r.btime, r.boot, r.state, r.flags, r.ticks, r.cmdline)
 		got, err := fake.probe(7)
 		ps, perr := fake.procs()
-		if err != nil || perr != nil || got.Program != r.program || Defunct(rec, fake.probe) != strings.HasSuffix(r.program, "<defunct>") || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {
+		if err != nil || perr != nil || got.Program != r.program || got.DefunctOf(rec) != strings.HasSuffix(r.program, "<defunct>") || got.Defunct && Replaced(rec, fake.probe) != "" || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {
 			t.Errorf("%s: probe = %+v, %v; procs = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, fake.probe), r.want)
 		}
 	}

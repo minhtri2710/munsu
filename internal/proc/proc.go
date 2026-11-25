@@ -232,18 +232,18 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	return id, Alive
 }
 
-// Defunct reports id's process, by its start, exiting or exited and not yet reaped: it runs no
-// program, though its pid still reads, as another's would to Now.
-func Defunct(id Ident, probe func(int) (Ident, error)) bool {
-	got, err := probe(id.PID)
-	return err == nil && got.DefunctOf(id)
-}
-
 // DefunctOf is whether got, a probe of id's pid, is id's process, exiting or exited and not yet reaped.
 func (got Ident) DefunctOf(id Ident) bool { return got.Defunct && got.SameStart(id) }
 
+// Replaced names the program id's pid runs in its place, as after an exec; it is "" while the pid
+// runs id's program, is gone, is defunct, as a process that exits runs no program, or cannot be
+// read.
 func Replaced(id Ident, probe func(int) (Ident, error)) string {
-	now, s := Now(id, probe)
+	got, err := probe(id.PID)
+	if err == nil && got.DefunctOf(id) {
+		return ""
+	}
+	now, s := Now(id, func(int) (Ident, error) { return got, err })
 	if s != Alive || now.Program == id.Program {
 		return ""
 	}

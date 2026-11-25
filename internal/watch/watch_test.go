@@ -212,10 +212,13 @@ func (h *fakeHost) Kill(a pane.Addr, id proc.Ident) error {
 	h.mu.Lock()
 	gone := slices.Contains(h.gone, tag) || slices.Contains(h.dead, tag)
 	h.mu.Unlock()
-	// As tmux does, a pane whose process id runs another program, as a defunct one reads to
-	// Replaced, is not closed; one already gone or dead needs no proof.
-	if !gone && proc.Replaced(id, h.f.sys.probe) != "" {
-		return pane.ErrMismatch
+	// As tmux does, a pane whose process id runs another program or is defunct is not closed;
+	// one already gone or dead needs no proof. Unlike tmux, one whose pid is reaped or reused is.
+	if !gone {
+		got, err := h.f.sys.probe(id.PID)
+		if err == nil && got.DefunctOf(id) || proc.Replaced(id, func(int) (proc.Ident, error) { return got, err }) != "" {
+			return pane.ErrMismatch
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

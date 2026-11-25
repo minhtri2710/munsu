@@ -815,8 +815,6 @@ func whyFrom(err error, id proc.Ident, probe func(int) (proc.Ident, error)) stri
 	switch {
 	case errors.Is(err, pane.ErrGone):
 		return taskdir.PaneGone
-	case id.PID != 0 && proc.Defunct(id, probe):
-		return taskdir.ExitedOwn
 	case proc.Replaced(id, probe) != "":
 		return taskdir.RunsOther
 	}
