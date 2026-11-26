@@ -11,6 +11,7 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -40,10 +41,26 @@ type server struct {
 	log  *log.Logger
 }
 
+// Keys are serve's credentials: the API token, and the webhook signing secret when any
+// receiver is set.
+type Keys struct{ Token, Secret string }
+
+// Creds holds the current Keys; a reload stores new ones while requests and deliveries read.
+type Creds struct{ p atomic.Pointer[Keys] }
+
+func NewCreds(k Keys) *Creds {
+	c := &Creds{}
+	c.Store(k)
+	return c
+}
+
+func (c *Creds) Load() Keys { return *c.p.Load() }
+
+func (c *Creds) Store(k Keys) { c.p.Store(&k) }
+
 // Handler loads the current config before each mutation so plugin trust changes take effect.
-func Handler(home store.Home, token string, load func() (task.Env, error), log *log.Logger) http.Handler {
+func Handler(home store.Home, creds *Creds, load func() (task.Env, error), log *log.Logger) http.Handler {
 	s := &server{home: home, load: load, log: log}
-	tokenHash := sha256.Sum256([]byte(token))
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", route(http.MethodGet, s.health))
 	list := route(http.MethodGet, s.list, http.MethodPost)
@@ -64,8 +81,8 @@ func Handler(home store.Home, token string, load func() (task.Env, error), log *
 		values := r.Header.Values("Authorization")
 		if len(values) == 1 {
 			scheme, value, _ := strings.Cut(values[0], " ")
-			h := sha256.Sum256([]byte(value))
-			if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(h[:], tokenHash[:]) == 1 {
+			h, want := sha256.Sum256([]byte(value)), sha256.Sum256([]byte(creds.Load().Token))
+			if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(h[:], want[:]) == 1 {
 				mux.ServeHTTP(w, r)
 				return
 			}

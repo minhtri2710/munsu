@@ -2,12 +2,17 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
+	"net/http/httptest"
 	"os"
 	"reflect"
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/watch"
 )
@@ -113,6 +118,67 @@ func TestServeSetup(t *testing.T) {
 				t.Fatalf("exit %d, want %q in %s", code, c.want, r.err.String())
 			}
 		})
+	}
+}
+
+// A reload that fails keeps the credentials in use; one that loads takes over, while requests
+// read them.
+func TestServeReload(t *testing.T) {
+	const old, next = "old-token-000000000000000000000000", "new-token-000000000000000000000000"
+	r := newRig(t, false)
+	var logs strings.Builder
+	logger := log.New(&logs, "", 0)
+	creds := api.NewCreds(api.Keys{Token: old, Secret: "old-secret-00000000000000000000000"})
+	h := api.Handler(r.h, creds, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, logger)
+	health := func(token string) int {
+		req := httptest.NewRequest("GET", "/v1/health", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w.Code
+	}
+	stop := make(chan struct{})
+	reading := make(chan struct{})
+	go func() {
+		defer close(reading)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				health(old)
+			}
+		}
+	}()
+	for _, c := range []struct {
+		name, token, secret string
+		mode                os.FileMode
+		want, kept          string
+	}{
+		{"token missing", "", next, 0o600, old, "kept"},
+		{"token too short", "short", "new-secret-00000000000000000000000", 0o600, old, "32-128 URL-safe"},
+		{"token readable by others", next, "new-secret-00000000000000000000000", 0o644, old, "chmod 600"},
+		{"token and secret the same", next, next, 0o600, old, "must be different"},
+		{"token and secret valid", next, "new-secret-00000000000000000000000", 0o600, next, "reloaded"},
+	} {
+		os.Remove(r.h.Secrets("api-token"))
+		if c.token != "" {
+			write(t, r.h.Secrets("api-token"), []byte(c.token+"\n"))
+			if err := os.Chmod(r.h.Secrets("api-token"), c.mode); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(t, r.h.Secrets("webhook-secret"), []byte(c.secret))
+		logs.Reset()
+		reloadKeys(r.h, true, creds, logger)
+		if got := creds.Load().Token; got != c.want || !strings.Contains(logs.String(), c.kept) {
+			t.Errorf("%s: token %q, log %q; want %q and %q", c.name, got, logs.String(), c.want, c.kept)
+		}
+	}
+	close(stop)
+	<-reading
+	if health(old) != 401 || health(next) != 200 || creds.Load().Secret != "new-secret-00000000000000000000000" {
+		t.Errorf("after reload: old %d, new %d, secret %q", health(old), health(next), creds.Load().Secret)
 	}
 }
 

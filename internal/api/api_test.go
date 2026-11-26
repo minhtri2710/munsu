@@ -14,7 +14,7 @@ import (
 
 func TestRoutes(t *testing.T) {
 	const bearer = "Bearer operator-token"
-	h := Handler(store.Home{Root: t.TempDir()}, "operator-token", func() (task.Env, error) {
+	h := Handler(store.Home{Root: t.TempDir()}, NewCreds(Keys{Token: "operator-token"}), func() (task.Env, error) {
 		return task.Env{}, errors.New("bad config")
 	}, log.New(io.Discard, "", 0))
 	for _, c := range []struct {

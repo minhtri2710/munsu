@@ -162,7 +162,7 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 type Webhooks struct {
 	ob     *observer
 	urls   []string
-	secret []byte
+	creds  *Creds
 	client *http.Client
 	log    *log.Logger
 }
@@ -179,14 +179,14 @@ func ValidateWebhook(raw string) error {
 	return nil
 }
 
-func NewWebhooks(home store.Home, urls []string, secret string, log *log.Logger) (*Webhooks, error) {
+func NewWebhooks(home store.Home, urls []string, creds *Creds, log *log.Logger) (*Webhooks, error) {
 	ob, err := baseline(home)
 	if err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &Webhooks{ob: ob, urls: urls, secret: []byte(secret), log: log, client: &http.Client{
+	return &Webhooks{ob: ob, urls: urls, creds: creds, log: log, client: &http.Client{
 		Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -271,7 +271,7 @@ func (h *Webhooks) post(ctx context.Context, url string, body []byte) (retry boo
 		return false, errors.New("cannot build HTTP request")
 	}
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, h.secret)
+	mac := hmac.New(sha256.New, []byte(h.creds.Load().Secret))
 	mac.Write([]byte(stamp + "."))
 	mac.Write(body)
 	req.Header.Set("Content-Type", "application/json")

@@ -14,9 +14,13 @@ The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accep
 loopback address and port (IPv6 example: `[::1]:7373`). All routes require
 `Authorization: Bearer <api-token>`. Treat the token as lead access to **every** project in this
 home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
-Do not pass the token to seats or a webhook receiver. Serve reads credentials at startup; restart
-it to rotate them. Secret files must be private regular files containing 32–128 URL-safe
-characters (a trailing newline is fine).
+Do not pass the token to seats or a webhook receiver. Secret files must be private regular files
+containing 32–128 URL-safe characters (a trailing newline is fine).
+
+Serve reads credentials at startup and again on `SIGHUP`, so rotate them without a restart: write
+the new files, then run `kill -HUP <serve pid>`. A reload checks the files as startup does; if any
+is invalid, serve logs why and keeps the credentials it had. Requests and webhook attempts after a
+successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 
 ## Routes
 
@@ -107,8 +111,8 @@ after a lost response) or never.
 - **In memory only.** Each receiver has its own ordered queue of 64 events in serve's memory. An
   event that finds it full is dropped; one that fails its last attempt is not retried again.
   serve logs both with the event `id`.
-- **Lost on restart.** Stopping or restarting serve, including to rotate its secrets, drops every
-  queued and in-flight delivery. Nothing is persisted under `~/.munsu`.
+- **Lost on restart.** Stopping or restarting serve drops every queued and in-flight delivery
+  (rotate secrets with `SIGHUP` instead). Nothing is persisted under `~/.munsu`.
 - **No replay.** On start serve takes the task, archive and queue records already on disk as
   seen and emits nothing for them, so changes while it was down produce no events.
 - **Polled, not pushed.** serve reads the records once per second. A task that starts and stops
