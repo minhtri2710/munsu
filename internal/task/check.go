@@ -236,7 +236,10 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			bad("plugin "+s.Name, fmt.Errorf("%s; %s", s.Cause, plugin.EnableStep(s.Name)))
 		}
 	}
-	dirs, _ := os.ReadDir(h.Plugins())
+	dirs, err := os.ReadDir(h.Plugins())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		bad(h.Plugins(), err)
+	}
 	for _, d := range dirs {
 		if plugin.IsBuiltin(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Plugins(d.Name()), d.Name()))
