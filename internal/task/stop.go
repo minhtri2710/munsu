@@ -711,16 +711,15 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	// A stop that finished clears the one it ran again; until then a failure keeps it.
 	pr, pending := t.pendingStop()
 	pending = pending && (o.Seat == "" || pr.Seat == o.Seat)
-	n := len(ss)
 	if o.Seat != "" {
 		if err := t.dir.Remove(t.SeatDir(o.Seat).Hold()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return t.after(o, ss, n, false, err)
+			return t.afterRelease(o, ss, err)
 		}
 		r.Unread = append(r.Unread, t.neverRead(e, ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
 		if err := t.dir.WriteYAML(t.SeatDir(o.Seat).SeatYAML(), &s); err != nil {
-			return t.after(o, ss, n, false, err)
+			return t.afterRelease(o, ss, err)
 		}
 		if pending {
 			t.dir.Remove(t.dir.StopPending())
@@ -732,25 +731,25 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	p.warnUnpassed(ctx, e, r)
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: hook.Stop.Event(t.UUID, "apply")}
 	if err := t.dir.WriteYAML(t.dir.PendingApply(), pa); err != nil {
-		return t.after(o, ss, n, false, err)
+		return t.afterRelease(o, ss, err)
 	}
 	// No one reaches the record before the move, so its flock is free; under the task flocks it is
 	// taken without a wait, and it is released before the parent's flock is waited on.
 	al, err := lockRecord(t.dir.PendingApply(), syscall.LOCK_EX|syscall.LOCK_NB)
 	if err != nil {
-		return t.after(o, ss, n, false, err)
+		return t.afterRelease(o, ss, err)
 	}
 	defer func() { store.Unflock(al) }()
 	if err := os.MkdirAll(e.Home.Done(), 0o700); err != nil {
-		return t.after(o, ss, n, false, err)
+		return t.afterRelease(o, ss, err)
 	}
 	direct := t.direct(e)
 	if err := o.why().write(t.dir); err != nil {
-		return t.after(o, ss, n, false, err)
+		return t.afterRelease(o, ss, err)
 	}
 	done, err := t.toDone(e)
 	if err != nil {
-		return t.after(o, ss, n, false, err)
+		return t.afterRelease(o, ss, err)
 	}
 	rec := *t
 	rec.dir = taskdir.Dir(done)
@@ -1261,11 +1260,11 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		}
 	}
 	if err := cwdFree(e, trees, again); err != nil {
-		return nil, nil, t.after(o, ss, 0, false, err)
+		return nil, nil, t.beforeRelease(o, ss, err)
 	}
 	if !o.Discard {
 		if err := p.unsaved(gctx, e); err != nil {
-			return nil, nil, t.after(o, ss, 0, false, err)
+			return nil, nil, t.beforeRelease(o, ss, err)
 		}
 	}
 	// Every rescue runs before any release, so a fetch that fails keeps every clone: a refusal
@@ -1279,7 +1278,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		}
 	}
 	if !o.Discard && len(fails) > 0 {
-		return nil, nil, t.after(o, ss, 0, false, p.rescueRefusal(fails))
+		return nil, nil, t.beforeRelease(o, ss, p.rescueRefusal(fails))
 	}
 	for _, f := range fails {
 		e.warn(f.Error() + lostWithClone)
@@ -1290,7 +1289,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		// Read before release removes the tree, recorded once it has.
 		d, drops, sd, strays := p.losses(gctx, e, name, rescued[name])
 		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
-			return gone, nil, t.after(o, ss, i, true, err)
+			return gone, nil, t.releaseFailed(o, ss, i, err)
 		}
 		if drops {
 			p.dropped = append(p.dropped, d)
@@ -1303,11 +1302,11 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 			wt, _ := g.Run(gctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
 				if _, err := g.Run(gctx, "worktree", "remove", "--force", "--", wt); err != nil {
-					return gone, nil, t.after(o, ss, i+1, false, err)
+					return gone, nil, t.afterReleaseOf(o, ss, i, err)
 				}
 			}
 			if _, err := g.Run(gctx, "branch", "-D", s.Branch); err != nil {
-				return gone, nil, t.after(o, ss, i+1, false, err)
+				return gone, nil, t.afterReleaseOf(o, ss, i, err)
 			}
 			gone = append(gone, deleted(s.Branch, tip, primary))
 		}
@@ -1356,6 +1355,29 @@ func (t *Task) unkilled(o StopOpts, ss map[string]*taskdir.Seat, closed int, une
 		}
 	}
 	return refusal.Lead(and(append(did, tree+" is kept"))+": ", err, "")
+}
+
+// beforeRelease is after for err, a failure once every seat is stopped and before any tree's
+// release.
+func (t *Task) beforeRelease(o StopOpts, ss map[string]*taskdir.Seat, err error) error {
+	return t.after(o, ss, 0, false, err)
+}
+
+// afterRelease is after for err, a failure once every seat's tree is released.
+func (t *Task) afterRelease(o StopOpts, ss map[string]*taskdir.Seat, err error) error {
+	return t.after(o, ss, len(ss), false, err)
+}
+
+// afterReleaseOf is after for err, a failure once seat i in name order, and every seat before it,
+// released its tree.
+func (t *Task) afterReleaseOf(o StopOpts, ss map[string]*taskdir.Seat, i int, err error) error {
+	return t.after(o, ss, i+1, false, err)
+}
+
+// releaseFailed is after for err, the failed release of seat i in name order, once the seats
+// before it released their trees.
+func (t *Task) releaseFailed(o StopOpts, ss map[string]*taskdir.Seat, i int, err error) error {
+	return t.after(o, ss, i, true, err)
 }
 
 // after leads err, a failure once every seat is stopped, with what the stop did by then, which
