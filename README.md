@@ -185,6 +185,7 @@ rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 - [State on disk](docs/state.md): what lives in `~/.munsu` and which process writes it.
 - [Runtime flows](docs/flows.md): starting tasks, delivering mail, review rounds and status.
 - [Configuration](docs/configuration.md): projects, hosts, harnesses, layouts and providers.
+- [Deployment](docs/deployment.md): filesystem, supervising the watcher, backups and stuck tasks.
 - [Development](docs/development.md): local checks, test isolation and platform lanes.
 - [Lead guide](internal/cli/skill.md) (printed by `munsu skill`) and the
   [seat protocol](internal/task/protocol.md) embedded in every task brief.

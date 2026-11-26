@@ -1,0 +1,70 @@
+# Deployment
+
+How to run munsu on a host where it must keep working: its filesystem, its watcher, a backup, and
+what to do with a task that is stuck. Each munsu home is `$HOME/.munsu`; see
+[State on disk](state.md) for what lives there.
+
+## Filesystem
+
+Put the home on a local POSIX filesystem. munsu relies on `flock` locks, hard links, atomic renames
+and change detection. On a filesystem with an attribute cache (NFS, SMB, sshfs, a VM or container
+bind mount from the host) the watcher can see mail, requests, hand-ins and seat changes late. A
+container's own writable layer or a named volume is local; a bind mount of a host directory
+through a VM (Docker Desktop, colima) is not.
+
+## Watcher
+
+No task starts, spawns or restarts a seat until the home's watcher is ready, and mail and hand-ins
+wait for it.
+
+- **On a workstation**, `munsu service install` registers the watcher with launchd or
+  `systemd --user` and waits until it is ready. `munsu service status` shows its registration and
+  readiness; `munsu service restart` replaces it, for example after installing a new binary.
+- **In a container, CI or a sandbox `HOME`**, where no user manager should run it, run
+  `munsu watch` in the foreground under the container's supervisor (its init, `tini`, s6,
+  supervisord), with restart on exit. It runs until `SIGTERM`, `SIGHUP` or Ctrl-C and logs to
+  stderr. Run one per home: another `munsu watch` waits for `watch.lock`.
+
+`munsu ls` notes a stopped or stale watcher, and `send`, `done` and `status` warn when they queue
+for one that is not ready. `munsu doctor` checks tools, the host, the provider, plugins and stuck
+state. With `munsu serve` running, `GET /v1/health` reports `watcher` and its last heartbeat
+`watcher_beat`, for a probe from outside (see [HTTP API](api.md)).
+
+## Backup
+
+The home holds state no remote has: the config, task records, unread mail, review rounds and the
+queue. Worktrees under `trees/` hold writers' uncommitted changes.
+
+- **What to copy.** All of `~/.munsu`, without following symlinks. Leave out sockets
+  (`tmux.sock`), `watch.lock`, `watch.pid`, `watch.beat` and `t/`: they describe processes of this
+  host and mean nothing after a restore. `watch.log` is optional.
+- **Consistency.** The watcher and seats write the home all the time, and a copy taken while they
+  do can hold a hand-in or a message half moved. For a consistent copy, stop the watcher first
+  (`munsu service uninstall`, or end the supervised `munsu watch`), copy, then start it again
+  (`munsu service install`). Seats keep running; what they queue meanwhile waits for the watcher.
+  A filesystem snapshot (APFS, ZFS, btrfs, LVM) of the whole home is consistent at one instant and
+  can be taken with the watcher running. A file-by-file copy with the watcher running is only a
+  best-effort copy.
+- **Restore.** Restore into a home with no watcher running, then start one and check the home with
+  `munsu doctor` and `munsu ls`. Panes and seat processes are not part of a backup; restart a seat
+  that is gone with `munsu restart <id>/<seat>`.
+
+## Stuck tasks
+
+1. **Is it queued?** `munsu queue --json` lists every start that waits, each with `id`, `project`,
+   `state` (`ready`, `starting`, `blocked` or `failed`), `after` (its prerequisites) and
+   `blocked` (why it waits). A prerequisite must exist and finish stopping without discarding its
+   work. `munsu queue cancel <id>` removes an entry before it starts.
+2. **Is the watcher ready?** `munsu ls` notes a watcher that is stopped or stale, with its next
+   step; `munsu service status` shows its readiness.
+3. **What are its seats doing?** `munsu ls <id>` shows its seats, rounds and hand-in;
+   `munsu ls <id>/<seat>` a seat's screen, `munsu inbox` the mail waiting for the lead, and
+   `munsu doctor` stuck state across the home.
+4. **Retire it.** `munsu stop <id> --dry-run` runs the checks before the kills and prints what
+   would be stopped. A plain `munsu stop <id>` keeps unmerged branches and refuses while a writer
+   has uncommitted changes. Only when the work is to be dropped, preview with
+   `munsu stop <id> --discard --dry-run`, read what it would drop, then run
+   `munsu stop <id> --discard`: it drops unmerged work and writers' uncommitted changes. A task
+   with live children also needs `--children stop` or `--children reparent`.
+5. **Clean up.** `munsu gc --dry-run` lists stopped task state older than `--older`; `munsu gc`
+   removes it.
