@@ -12,7 +12,8 @@ integrates the branch with git, gh or gh-axi. Core munsu never pushes. The opt-i
 tracks CI without merging. Use [named SSH machines](docs/configuration.md#machines) to run
 and inspect tasks in separate munsu homes. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
 
-munsu is pre-release: its commands and files can change without compatibility shims.
+munsu is pre-release: its commands and files can change without compatibility shims. Releases are
+`v0.x.y` tags; [CHANGELOG.md](CHANGELOG.md) lists each one's breaking changes.
 
 ## Requirements
 
@@ -40,6 +41,9 @@ go install github.com/minhtri2710/munsu@latest
 ```sh
 go build -ldflags "-X github.com/minhtri2710/munsu/internal/cli.buildVersion=v0.1.0 -X github.com/minhtri2710/munsu/internal/cli.buildCommit=$(git rev-parse HEAD)" .
 ```
+
+`sh scripts/release.sh v0.1.0` builds those stamped binaries of an existing tag for darwin and
+linux on amd64 and arm64 into `dist/`; it never creates or pushes a tag.
 
 ## Quick start
 
