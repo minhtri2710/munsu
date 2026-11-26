@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -19,6 +20,9 @@ type tmux struct {
 	deps
 	bin  string
 	sock string
+	mu   sync.Mutex
+	// ids is the pane each address last resolved to, so Read takes no listing of every pane.
+	ids map[Addr]string
 }
 
 // keep is the /bin/sh script a seat pane runs, with tmux as $0, the seat socket as $1, the
@@ -54,17 +58,42 @@ func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
 	return out, err
 }
 
-func (t *tmux) resolve(a Addr) (tpane, error) {
-	srv, opt, val := t.seats(), "@munsu_seat", a.id
+// target is the server a's pane is on, the pane option that tags it, and its value.
+func (t *tmux) target(a Addr) (srv []string, opt, val string, err error) {
+	srv, opt, val = t.seats(), "@munsu_seat", a.id
 	if a.lead {
 		v, sock, _ := strings.Cut(a.id, ":")
 		if sock == "" {
-			return tpane{}, errBadTag
+			return nil, "", "", errBadTag
 		}
 		srv, opt, val = []string{t.bin, "-S", sock}, "@munsu_lead", v
 	}
 	if val == "" {
-		return tpane{}, errBadTag
+		return nil, "", "", errBadTag
+	}
+	return srv, opt, val, nil
+}
+
+// resolve finds a's pane in a listing of every pane of its server, and remembers its id.
+func (t *tmux) resolve(a Addr) (tpane, error) {
+	p, err := t.list(a)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if err == nil {
+		if t.ids == nil {
+			t.ids = map[Addr]string{}
+		}
+		t.ids[a] = p.id
+	} else if errors.Is(err, ErrGone) {
+		delete(t.ids, a)
+	}
+	return p, err
+}
+
+func (t *tmux) list(a Addr) (tpane, error) {
+	srv, opt, val, err := t.target(a)
+	if err != nil {
+		return tpane{}, err
 	}
 	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
 	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
@@ -88,6 +117,9 @@ func (t *tmux) resolve(a Addr) (tpane, error) {
 	}
 	return tpane{}, ErrGone
 }
+
+// errMoved is a pane id that no longer holds the address it was resolved for.
+var errMoved = errors.New("tmux pane moved")
 
 // transcriptCap bounds what one spawn appends to its transcript: head exits at the cap, which
 // closes the pipe, and tmux stops piping.
@@ -147,21 +179,53 @@ func (t *tmux) Alive(a Addr, id proc.Ident) proc.State {
 
 func (t *tmux) Can() Caps { return Caps{ReadJoined: t.readJoined, Terminal: true} }
 
-// Read takes the pane's height and its capture in one tmux call, so no resize falls between
-// them. capture-pane prints every visible row, blank ones too, after the scrollback.
+// Read takes the pane's height, its tag and its capture in one tmux call, so no resize falls
+// between them and the capture is of a's pane. capture-pane prints every visible row, blank ones
+// too, after the scrollback. It reads the pane a last resolved to, and lists the panes only when
+// none is known or that one holds a no longer.
 func (t *tmux) Read(a Addr, _ proc.Ident, lines int) (Screen, error) {
+	srv, opt, val, err := t.target(a)
+	if err != nil {
+		return Screen{}, err
+	}
+	t.mu.Lock()
+	id, ok := t.ids[a]
+	t.mu.Unlock()
+	if ok {
+		if s, err := t.capture(srv, id, opt, val, lines); !errors.Is(err, errMoved) {
+			return s, err
+		}
+	}
 	p, err := t.resolve(a)
 	if err != nil {
 		return Screen{}, err
 	}
-	out, err := t.tm(p.srv, "display-message", "-p", "-t", p.id, "#{pane_height}", ";", "capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines))
+	s, err := t.capture(p.srv, p.id, opt, val, lines)
+	if errors.Is(err, errMoved) {
+		return Screen{}, ErrGone
+	}
+	return s, err
+}
+
+func (t *tmux) capture(srv []string, id, opt, val string, lines int) (Screen, error) {
+	out, err := t.tm(srv, "display-message", "-p", "-t", id, "#{pane_height} #{"+opt+"}", ";", "capture-pane", "-p", "-t", id, "-S", strconv.Itoa(-lines))
+	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
+		return Screen{}, ErrGone
+	}
+	if err != nil && strings.Contains(stderr(err), "can't find pane") {
+		return Screen{}, errMoved
+	}
 	if err != nil {
 		return Screen{}, err
 	}
-	h, text, _ := strings.Cut(string(out), "\n")
+	head, text, _ := strings.Cut(string(out), "\n")
+	h, tag, _ := strings.Cut(head, " ")
+	if tag != val {
+		return Screen{}, errMoved
+	}
 	height, err := strconv.Atoi(h)
 	if err != nil {
-		return Screen{}, fmt.Errorf("tmux pane %s has height %q", p.id, h)
+		return Screen{}, fmt.Errorf("tmux pane %s has height %q", id, h)
 	}
 	return split(text, height), nil
 }

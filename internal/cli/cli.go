@@ -286,11 +286,23 @@ func (a *app) env(h store.Home, c *config.Config) {
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}
+	// One host per name, so a tmux host's resolved panes carry from one call to the next.
+	var mu sync.Mutex
+	hosts := map[string]pane.Host{}
 	a.e.Host = func(name string) (pane.Host, error) {
 		if a.e.Seat != "" {
 			return nil, errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or " + task.Step(a.e.Up(), "ask %s"))
 		}
-		return a.host(name, h)
+		mu.Lock()
+		defer mu.Unlock()
+		if host, ok := hosts[name]; ok {
+			return host, nil
+		}
+		host, err := a.host(name, h)
+		if err == nil {
+			hosts[name] = host
+		}
+		return host, err
 	}
 }
 
