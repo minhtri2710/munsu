@@ -2616,7 +2616,8 @@ func TestRoute(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, stopped %t", tc.row, stop), func(t *testing.T) {
 				f := newFixture(t)
 				f.start("t1", "")
-				tk := f.w.tasks()[0]
+				ts, _ := f.w.tasks()
+				tk := ts[0]
 				os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Outbox(), m1), []byte("to: t1/lead\n\nx"), 0o600)
 				if stop {
 					f.stopped("t1")
@@ -4929,6 +4930,15 @@ func TestPanes(t *testing.T) {
 		f.files()
 		if k := known(); !slices.Equal(k, []string{"logged load t9", "seen t1/advisor-1.r1.1", "seen t1/advisor-2.r1.1", "seen t1/advisor-3.r1.1", "sent t1/advisor-1.r1", "undel t1/advisor-1.r1"}) {
 			t.Fatalf("a live task's memory %q", k)
+		}
+		// A tasks/ that cannot be read forgets nothing and logs once.
+		os.Chmod(f.path(), 0o300)
+		f.files()
+		f.panes()
+		os.Chmod(f.path(), 0o700)
+		skips := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "skips its passes") })
+		if k := known(); len(k) != 6 || len(skips) != 1 {
+			t.Fatalf("an unreadable tasks/: memory %q, lines %q", k, skips)
 		}
 		os.RemoveAll(f.path("t9"))
 		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{}); err != nil {

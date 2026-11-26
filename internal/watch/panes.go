@@ -67,8 +67,11 @@ func (w *watcher) panes() {
 			w.paned = time.Time{}
 			delete(w.logged, key{kind: "panes"})
 		}()
+		live, ok := w.tasks()
+		if !ok {
+			return
+		}
 		gc := map[string][]string{}
-		live := w.tasks()
 		for _, t := range live {
 			for _, s := range w.taskDir(t.ID).SeatNames() {
 				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })

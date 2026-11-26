@@ -38,7 +38,11 @@ import (
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ts, ps := w.tasks(), &pass{}
+	ts, ok := w.tasks()
+	if !ok {
+		return
+	}
+	ps := &pass{}
 	for _, t := range ts {
 		w.route(t, ps)
 	}
@@ -1426,7 +1430,7 @@ func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ents, _ := os.ReadDir(w.e.Home.Done())
-	ts := w.tasks()
+	ts, _ := w.tasks()
 	for _, d := range ents {
 		if _, _, ok := taskdir.ParseRecord(d.Name()); !ok || !d.IsDir() {
 			continue
