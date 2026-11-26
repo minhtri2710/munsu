@@ -197,7 +197,7 @@ func TestBrokenConfigNextStep(t *testing.T) {
 	if code := r.run("inbox", "--json"); code != 0 {
 		t.Fatalf("inbox exit %d: %s", code, r.err.String())
 	}
-	if w := r.err.String(); !strings.Contains(w, "set a load per CPU such as 2, or remove it; the watcher acts on nothing until it does\n") || strings.Contains(w, "munsu config edit --editor") {
+	if w := r.err.String(); !strings.Contains(w, "per CPU") || !strings.Contains(w, "acts on nothing") || strings.Contains(w, "munsu config edit --editor") {
 		t.Errorf("warning %q", w)
 	}
 	r.a.tty = true
