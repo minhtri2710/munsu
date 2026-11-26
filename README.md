@@ -12,7 +12,8 @@ integrates the branch with git, gh or gh-axi. Core munsu never pushes. The opt-i
 tracks CI without merging. Use [named SSH machines](docs/configuration.md#machines) to run
 and inspect tasks in separate munsu homes. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
 
-munsu is pre-release: its commands and files can change without compatibility shims.
+munsu is pre-release: its commands and files can change without compatibility shims. Releases are
+`v0.x.y` tags; [CHANGELOG.md](CHANGELOG.md) lists each one's breaking changes.
 
 ## Requirements
 
@@ -40,6 +41,9 @@ go install github.com/minhtri2710/munsu@latest
 ```sh
 go build -ldflags "-X github.com/minhtri2710/munsu/internal/cli.buildVersion=v0.1.0 -X github.com/minhtri2710/munsu/internal/cli.buildCommit=$(git rev-parse HEAD)" .
 ```
+
+`sh scripts/release.sh v0.1.0` builds those stamped binaries of an existing tag for darwin and
+linux on amd64 and arm64 into `dist/`; it never creates or pushes a tag.
 
 ## Quick start
 
@@ -92,7 +96,8 @@ use `munsu queue` or `munsu queue --json` to check why it is waiting, or
 
 Messages go through files, not the pane: `munsu send <to> <text>` queues one, the watcher links it
 into the recipient's inbox and rings a doorbell in its pane, and `munsu inbox` prints and acks it.
-If the watcher stops, `send` and `done` still queue, and what they queue waits for it.
+If the watcher stops, `send` and `done` still queue, and what they queue waits for it; they, and
+`status`, warn when the watcher is not ready, and `munsu ls` notes a stopped or stale watcher.
 
 ## Commands
 
@@ -180,6 +185,7 @@ rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 - [State on disk](docs/state.md): what lives in `~/.munsu` and which process writes it.
 - [Runtime flows](docs/flows.md): starting tasks, delivering mail, review rounds and status.
 - [Configuration](docs/configuration.md): projects, hosts, harnesses, layouts and providers.
+- [Deployment](docs/deployment.md): filesystem, supervising the watcher, backups and stuck tasks.
 - [Development](docs/development.md): local checks, test isolation and platform lanes.
 - [Lead guide](internal/cli/skill.md) (printed by `munsu skill`) and the
   [seat protocol](internal/task/protocol.md) embedded in every task brief.
