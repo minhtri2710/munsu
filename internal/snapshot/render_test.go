@@ -17,11 +17,11 @@ func TestLines(t *testing.T) {
 	var b strings.Builder
 	Render(&b, Snapshot{Tasks: []Task{
 		{ID: "a", Lead: "lead:%1", Rounds: []Round{{N: 2, Sha: "abc", Outcome: "PASS"}}},
-		{ID: "b", Parent: "x/soldier-1", Rounds: []Round{{N: 3, Outcome: "open"}}},
-		{ID: "c", Queued: 2},
+		{ID: "b", Parent: "x/soldier-1", Rounds: []Round{{N: 3, Outcome: "open", Reasons: []Reason{{Seat: "reviewer-1.r3", Unreadable: "verdict of b/reviewer-1.r3: EACCES"}}}}},
+		{ID: "c", Queued: 2, RoundsUnreadable: "round file /r: EIO"},
 	}}, "", map[string]string{"lead": "general"}, ui.R{W: 120})
 	got := plain(b.String())
-	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS ", "round 3     ‖ OPEN ", "2 queued for the watcher"} {
+	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS ", "round 3     ‖ OPEN ", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("ls lacks %q:\n%s", want, got)
 		}

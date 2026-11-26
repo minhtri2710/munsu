@@ -29,10 +29,17 @@ func Tally(n, pass, fail int, allIn bool) taskdir.Outcome {
 	return taskdir.RoundOpen
 }
 
-func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark) {
+// Votes counts the verdicts of readers; err joins each verdict file that exists but cannot be
+// read, which counts as no verdict.
+func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark, err error) {
 	marks = make([]taskdir.Mark, len(readers))
+	var errs []error
 	for i, r := range readers {
-		m, _ := t.SeatDir(r).ReadMark()
+		m, rerr := t.SeatDir(r).ReadMark()
+		if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			errs = append(errs, rerr)
+			continue
+		}
 		if m.Verdict == "" {
 			continue
 		}
@@ -45,7 +52,7 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark
 			fail++
 		}
 	}
-	return pass, fail, in, marks
+	return pass, fail, in, marks, errors.Join(errs...)
 }
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
@@ -89,9 +96,9 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdi
 // dead maps each reader of t's open round that reads dead, and has no verdict, to its step. A
 // seat reads no pane host, so from one it is empty.
 func (e Env) dead(t *Task) map[string]string {
-	r, open := t.CurrentRound()
-	host, err := e.Host(t.Host)
-	if !open || err != nil || e.Seat != "" {
+	r, open, err := t.CurrentRound()
+	host, herr := e.Host(t.Host)
+	if !open || err != nil || herr != nil || e.Seat != "" {
 		return nil
 	}
 	dead := map[string]string{}
@@ -225,7 +232,10 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 	if len(rs) > 0 && rs[n-2].Outcome == taskdir.RoundOpen {
 		superseded = rs[n-2]
 		readers := t.Readers(superseded.N)
-		pass, fail, _, marks := t.Votes(readers)
+		pass, fail, _, marks, err := t.Votes(readers)
+		if err != nil {
+			return 0, taskdir.Round{}, err
+		}
 		for i, r := range readers {
 			if marks[i].Verdict == "" {
 				absent = append(absent, r)

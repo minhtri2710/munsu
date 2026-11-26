@@ -33,7 +33,10 @@ func TestCouncilNoticeParent(t *testing.T) {
 			if err := tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("a", 40), Outcome: taskdir.RoundOpen}); err != nil {
 				t.Fatal(err)
 			}
-			name, inbox, ack, ok := tk.CouncilNotice(Env{Home: store.Home{Root: "/h"}})
+			name, inbox, ack, ok, err := tk.CouncilNotice(Env{Home: store.Home{Root: "/h"}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if tc.parent == "" {
 				tc.inbox, tc.ack = tk.SeatDir("lead").Inbox(), tk.SeatDir("lead").Ack()
 			}

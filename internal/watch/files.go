@@ -54,7 +54,9 @@ func (w *watcher) files() {
 				w.handins(t, s)
 				w.young(t, s, ps)
 			}
-			if rd, open := t.CurrentRound(); open {
+			if rd, open, err := t.CurrentRound(); err != nil {
+				w.unread(t, err)
+			} else if open {
 				w.tally(t, rd)
 			}
 		})
@@ -495,7 +497,10 @@ func (w *watcher) handins(t *task.Task, s string) {
 		} else if !r.HandIn {
 			w.job(t.UUID, key{"handin", p}, func() { w.worker(t, s, req, h.Handin) })
 			continue
-		} else if dup, _ := duplicate(t, h.Sha); dup {
+		} else if dup, _, derr := duplicate(t, h.Sha); derr != nil {
+			w.unread(t, derr)
+			continue
+		} else if dup {
 			h.Result = "duplicate"
 			w.unhold(t, s, req)
 		} else {
@@ -514,7 +519,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 // lateNotice tells a reader that its second verdict was ignored, while its round is still open:
 // a reader of an ended round is gone by the time another could land.
 func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
-	rd, open := t.ReaderRound(s)
+	rd, open, err := t.ReaderRound(s)
+	if err != nil {
+		w.unread(t, err)
+		return
+	}
 	m, err := w.seatDir(t, s).ReadMark()
 	if !open || err != nil {
 		return
@@ -583,9 +592,11 @@ func (w *watcher) tipCut(t *task.Task, s, req string, err error) {
 	w.once(t.ID, key{"tip", seatTag(t, s) + " " + req}, fmt.Sprintf("%s/%s hand-in %s stays pending: git did not answer within %s: %v", t.ID, s, req, tipWait, err))
 }
 
-func duplicate(t *task.Task, sha string) (dup bool, rounds int) {
-	rs, _ := t.Dir().Rounds()
-	return len(rs) > 0 && rs[len(rs)-1].Sha == sha, len(rs)
+// duplicate reports whether sha is the latest round's, and how many rounds t has; err is why the
+// round file cannot be read.
+func duplicate(t *task.Task, sha string) (dup bool, rounds int, err error) {
+	rs, err := t.Dir().Rounds()
+	return len(rs) > 0 && rs[len(rs)-1].Sha == sha, len(rs), err
 }
 
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
@@ -763,14 +774,18 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	if !ok {
 		return
 	}
-	dup := false
+	dup, unread := false, false
 	w.locked(ctx, t, func(t *task.Task) {
-		if dup, _ = duplicate(t, h.Sha); dup {
+		var err error
+		if dup, _, err = duplicate(t, h.Sha); err != nil {
+			w.unread(t, err)
+			unread = true
+		} else if dup {
 			w.unhold(t, s, req)
 			w.record(t, filepath.Join(w.seatDir(t, s).Handin(), req), handin{h, "duplicate"})
 		}
 	})
-	if dup {
+	if dup || unread {
 		return
 	}
 	refusal, retry := "", false
@@ -839,7 +854,11 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 			return
 		}
 		// munsu review may have opened a round on this sha while the hooks ran.
-		dup, rounds := duplicate(t, h.Sha)
+		dup, rounds, err := duplicate(t, h.Sha)
+		if err != nil {
+			w.unread(t, err)
+			return
+		}
 		if dup {
 			w.record(t, p, handin{h, "duplicate"})
 			return
@@ -848,7 +867,6 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		// the flock stays, so passes only route and ring t meanwhile.
 		ctx, e := w.ctx, w.e
 		var n int
-		var err error
 		w.off(func() { n, _, err = t.OpenRound(ctx, e, h.Sha) })
 		if n == 0 && err != nil {
 			w.unopened(t, rounds+1, h.Sha, err)
@@ -1209,10 +1227,15 @@ func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bo
 	}, nil
 }
 
+// rounds is how many rounds task id has, which keys its fail notices; a round file that cannot be
+// read is logged once and counts none.
 func (w *watcher) rounds(id string) (n int) {
 	if k, err := task.Load(w.e, id); err == nil {
 		w.locked(context.WithoutCancel(w.ctx), k, func(t *task.Task) {
-			rs, _ := t.Dir().Rounds()
+			rs, err := t.Dir().Rounds()
+			if err != nil {
+				w.unread(t, err)
+			}
 			n = len(rs)
 		})
 	}

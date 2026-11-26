@@ -146,7 +146,8 @@ munsu inbox --wait`,
 			if o.DryRun {
 				verb = "valid"
 			}
-			seats := t.Spawns()
+			seats, serr := t.Spawns()
+			err = errors.Join(err, serr)
 			if seats == nil {
 				seats = []string{}
 			}
@@ -265,7 +266,7 @@ func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res map[string]any, lin
 }
 
 func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]any, line func(io.Writer)) error {
-	notice, _, _, ok := t.CouncilNotice(a.e)
+	notice, _, _, ok, _ := t.CouncilNotice(a.e)
 	if a.tty {
 		a.emit(res, line)
 	}
@@ -290,7 +291,7 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]a
 	}
 	concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
 	res["messages"] = msgs
-	step, held := t.OutcomeStep(msgs)
+	step, held, serr := t.OutcomeStep(msgs)
 	gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
 	next := startInboxNext(t.ID)
 	if gone {
@@ -320,7 +321,7 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]a
 	if timedOut {
 		return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
 	}
-	return err
+	return errors.Join(err, serr)
 }
 
 func (a *app) pick(choices []string) (string, error) {

@@ -120,7 +120,10 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		return errors.Join(bad...)
 	}
 	o.Discard = true
-	rs, _ := t.dir.Rounds()
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return errors.Join(append(bad, stepped{fmt.Errorf("munsu cannot read the rounds of %s, so it cannot tell which of %s a round passed: %w; fix that, then run %s again", t.ID, strings.Join(open, ", "), err, again)})...)
+	}
 	var passed []taskdir.Round
 	shas := []string{}
 	for _, r := range rs {
@@ -128,7 +131,10 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 			passed, shas = append(passed, r), append(shas, r.Sha)
 		}
 	}
-	base, _ := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
+	base, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
+	if err != nil {
+		return errors.Join(append(bad, stepped{&refusal.Refusal{Why: fmt.Sprintf("git cannot read %s in the primary %s (%v), so %s %s not proven merged", t.BaseBranch, proj.Path, err, strings.Join(open, ", "), Plural(len(open), "is", "are")), Step: fmt.Sprintf("fix git there, then run %s again", again)}})...)
+	}
 	// up is the base branch's upstream as last fetched; stop never fetches.
 	up, _ := g.Run(ctx, "rev-parse", "--verify", "-q", t.BaseBranch+"@{upstream}")
 	for _, b := range open {

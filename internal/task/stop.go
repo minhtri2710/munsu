@@ -1119,7 +1119,10 @@ func (p *stopping) unpassed(ctx context.Context, e Env) string {
 	}
 	proj, b := e.Config.Projects[t.Project], s.Branch
 	var last *taskdir.Round
-	rs, _ := t.dir.Rounds()
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return fmt.Sprintf("munsu cannot read the rounds of %s (%v), so it cannot name the commits on %s that no round passed", t.ID, err, b)
+	}
 	for _, r := range slices.Backward(rs) {
 		if r.Outcome == taskdir.RoundPass {
 			last = &r
@@ -1433,7 +1436,11 @@ func (t *Task) revived(host pane.Host, seat string) {
 // backUp reports whether every seat but except, other than those a resume skips, reads alive. A seat
 // whose files or state cannot be read is not.
 func (t *Task) backUp(host pane.Host, except string) bool {
-	for _, name := range t.seats() {
+	seats, err := t.seats()
+	if err != nil {
+		return false
+	}
+	for _, name := range seats {
 		s, err := t.seat(name)
 		if err != nil {
 			return false

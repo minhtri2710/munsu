@@ -168,6 +168,9 @@ func treeLine(s Seat) string {
 }
 
 func reasonLine(r Reason) string {
+	if r.Unreadable != "" {
+		return ui.Dim(r.Seat) + "  " + ui.Mark(ui.Failed, r.Unreadable)
+	}
 	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))+"  "+r.Text, " ")
 }
 
@@ -272,8 +275,11 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 			}
 			tn.Child(gn)
 		}
-		if len(t.Rounds) > 0 {
+		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" {
 			gn := node(ui.Bold("review"), depth+1)
+			if t.RoundsUnreadable != "" {
+				gn.Child(node(ui.Mark(ui.Failed, t.RoundsUnreadable), depth+2))
+			}
 			for _, r := range t.Rounds {
 				line := roundLine(r)
 				if c := d.Round(t, r); c != "" {

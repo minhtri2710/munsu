@@ -2129,7 +2129,7 @@ func TestCouncilStart(t *testing.T) {
 	os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 	var dry []string
 	if d, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
-		dry = d.Spawns()
+		dry, _ = d.Spawns()
 	}
 	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 	if err != nil {
@@ -2142,8 +2142,9 @@ func TestCouncilStart(t *testing.T) {
 	if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
 		t.Fatalf("spawned %v", f.host.spawned)
 	}
-	if seats := []string{"advisor-1.r1", "advisor-2.r1"}; !slices.Equal(dry, seats) || !slices.Equal(tk.Spawns(), seats) {
-		t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, tk.Spawns(), seats)
+	got, err := tk.Spawns()
+	if seats := []string{"advisor-1.r1", "advisor-2.r1"}; err != nil || !slices.Equal(dry, seats) || !slices.Equal(got, seats) {
+		t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, got, seats)
 	}
 	if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
 		t.Fatalf("advisor tree %+v", s.Tree)
@@ -2193,7 +2194,7 @@ func TestCouncilResume(t *testing.T) {
 			if got := f.host.spawned[n:]; !slices.Equal(got, tc.spawned) {
 				t.Fatalf("resume spawned %v, want %v", got, tc.spawned)
 			}
-			if got := tk.Spawns(); !slices.Equal(got, tc.seats) {
+			if got, err := tk.Spawns(); err != nil || !slices.Equal(got, tc.seats) {
 				t.Fatalf("Spawns %v, want %v", got, tc.seats)
 			}
 		})

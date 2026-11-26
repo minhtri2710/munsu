@@ -223,21 +223,24 @@ func (r *Record) mailNotice() error {
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:
 // the lead's, or the parent seat's for a child task. ok is false for a task that is not a council
 // or has no round yet, and for a parent that is not a task and seat name: that one still has
-// its key but no dirs.
-func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) {
-	rs, _ := t.dir.Rounds()
-	if !t.Layout.Council || len(rs) == 0 {
-		return NoticeKey{}, "", "", false
+// its key but no dirs. err is why the round file cannot be read.
+func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool, err error) {
+	if !t.Layout.Council {
+		return NoticeKey{}, "", "", false, nil
+	}
+	rs, err := t.dir.Rounds()
+	if err != nil || len(rs) == 0 {
+		return NoticeKey{}, "", "", false, err
 	}
 	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir(taskdir.Lead)
 	if t.Parent != "" {
 		pid, ps, ok := t.parentSeat()
 		if !ok {
-			return key, "", "", false
+			return key, "", "", false, nil
 		}
 		box = placeOf(e.Home, pid).dir.Seat(ps)
 	}
-	return key, box.Inbox(), box.Ack(), true
+	return key, box.Inbox(), box.Ack(), true, nil
 }
 
 func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
@@ -250,9 +253,13 @@ func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
 // OutcomeStep reports whether msgs hold the outcome notice of t's latest such round, of either
 // kind, that round is the task's latest, and it passed or stalled, so that waiting on the inbox
 // helps no more; step names what the lead does instead. A FAIL goes back to the hand-in seat,
-// which hands in again, and a later round is already under way, so neither counts.
-func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool) {
-	rs, _ := t.dir.Rounds()
+// which hands in again, and a later round is already under way, so neither counts. err is why
+// the round file cannot be read.
+func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool, err error) {
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return "", false, err
+	}
 	var held taskdir.Round
 	for _, r := range rs {
 		if slices.ContainsFunc(msgs, func(m Message) bool {
@@ -263,21 +270,21 @@ func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool) {
 		}
 	}
 	if held.N != len(rs) {
-		return "", false
+		return "", false, nil
 	}
 	switch held.Outcome {
 	case taskdir.RoundPass:
-		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
+		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true, nil
 	case taskdir.RoundStalled:
-		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
+		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 // CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
 // no ack: the watcher stops the council once the lead reads it.
 func (t *Task) CouncilNoticeUnacked(e Env) bool {
-	key, inbox, ack, ok := t.CouncilNotice(e)
+	key, inbox, ack, ok, _ := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
@@ -287,7 +294,7 @@ func (t *Task) CouncilNoticeUnacked(e Env) bool {
 }
 
 func (t *Task) noticeRead(e Env) bool {
-	key, _, ack, ok := t.CouncilNotice(e)
+	key, _, ack, ok, _ := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
@@ -298,10 +305,17 @@ func (t *Task) noticeRead(e Env) bool {
 // Retire stops council t once its lead acks its notice: a council ends with stop, and its result
 // must reach the lead before the task moves to tasks/.done. The watcher calls it as t's job, and
 // a start of t's id first, so a rerun right after the read never meets the old council. The stop
-// is for t alone: once a rerun holds the id, it stops nothing and says nothing.
+// is for t alone: once a rerun holds the id, it stops nothing and says nothing. A round file
+// that cannot be read stops nothing and returns its error.
 func (t *Task) Retire(ctx context.Context, e Env) (StopResult, error) {
 	k, err := Load(e, t.ID)
-	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
+	if err != nil || k.UUID != t.UUID {
+		return StopResult{}, nil
+	}
+	if _, _, _, _, err := k.CouncilNotice(e); err != nil {
+		return StopResult{}, err
+	}
+	if !k.noticeRead(e) {
 		return StopResult{}, nil
 	}
 	return Stop(ctx, e, t.ID, StopOpts{By: StopCouncil, UUID: t.UUID})

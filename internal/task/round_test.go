@@ -37,7 +37,7 @@ func TestReviewSupersedes(t *testing.T) {
 	if err := os.WriteFile(jumbled.dir.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := jumbled.CurrentRound(); !ok || r.N != 3 {
+	if r, ok, err := jumbled.CurrentRound(); err != nil || !ok || r.N != 3 {
 		t.Fatalf("open round %+v %v", r, ok)
 	}
 	const tri = "name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 3, access: read, prompt: reviewer.md}\n"
@@ -52,14 +52,18 @@ func TestReviewSupersedes(t *testing.T) {
 		// killFails is a round 1 reader whose Kill fails; the later readers are still killed and
 		// released, and the review returns the error.
 		killFails string
+		// unreadable is a round 1 reader whose verdict cannot be read: the review fails before it
+		// writes the round file or any verdict.
+		unreadable string
 	}{
-		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", ""},
-		{"a PASS vote is kept but the round stalls", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, "", ""},
-		{"two PASS votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictPass, Rest: "q2"}}, "", "PASS", []string{"reviewer-3.r1"}, "", ""},
-		{"two FAIL votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictFail, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictFail, Rest: "q2"}}, "", "FAIL", []string{"reviewer-3.r1"}, "", ""},
-		{"a round already decided", nil, "FAIL", "FAIL", nil, "", ""},
-		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1", ""},
-		{"a reader whose kill fails", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", "reviewer-1.r1"},
+		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", "", ""},
+		{"a PASS vote is kept but the round stalls", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, "", "", ""},
+		{"two PASS votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictPass, Rest: "q2"}}, "", "PASS", []string{"reviewer-3.r1"}, "", "", ""},
+		{"two FAIL votes decide the unwritten tally", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictFail, Rest: "q1"}, "reviewer-2.r1": {Verdict: taskdir.VerdictFail, Rest: "q2"}}, "", "FAIL", []string{"reviewer-3.r1"}, "", "", ""},
+		{"a round already decided", nil, "FAIL", "FAIL", nil, "", "", ""},
+		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1", "", ""},
+		{"a reader whose kill fails", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", "reviewer-1.r1", ""},
+		{"a verdict that cannot be read", map[string]taskdir.Mark{"reviewer-1.r1": {Verdict: taskdir.VerdictPass, Rest: "q1"}}, "", "", nil, "", "", "reviewer-2.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -82,8 +86,21 @@ func TestReviewSupersedes(t *testing.T) {
 			for r, m := range tc.verdicts {
 				tk.SeatDir(r).WriteMark(m)
 			}
+			if tc.unreadable != "" {
+				if err := os.Mkdir(tk.SeatDir(tc.unreadable).Verdict(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				before, _ := os.ReadFile(tk.dir.Round())
+				_, _, err := Review(context.Background(), f.e, "t1", "")
+				after, _ := os.ReadFile(tk.dir.Round())
+				m, _ := tk.SeatDir("reviewer-3.r1").ReadMark()
+				if err == nil || !strings.Contains(err.Error(), tc.unreadable) || string(after) != string(before) || m != (taskdir.Mark{}) || slices.ContainsFunc(f.host.spawned, func(s string) bool { return strings.HasSuffix(s, ".r2") }) {
+					t.Fatalf("review: %v, round file %q, was %q, reviewer-3.r1 %q, spawned %v", err, after, before, m, f.host.spawned)
+				}
+				return
+			}
 			if tc.decided != "" {
-				rd, _ := tk.CurrentRound()
+				rd, _, _ := tk.CurrentRound()
 				tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: rd.Sha, Outcome: taskdir.Outcome(tc.decided)})
 			}
 			var trees []string

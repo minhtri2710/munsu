@@ -283,6 +283,13 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work whose rounds cannot be read", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.commit(w.Tree.Path, "b.txt")
+			os.Remove(tk.dir.Round())
+			os.Mkdir(tk.dir.Round(), 0o700)
+			return StopOpts{}
+		}, "munsu cannot read the rounds of t1, so it cannot tell which of munsu/t1-soldier-1 a round passed: read …/round: is a directory; fix that, then run munsu stop t1 again"},
 		{"unmerged work a round passed that the base's upstream holds", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			pass := f.commit(w.Tree.Path, "b.txt")
@@ -359,7 +366,7 @@ func TestStopRefusals(t *testing.T) {
 			o := mine(false)(f, w)
 			os.WriteFile(filepath.Join(f.primary, ".git", "HEAD"), []byte("garbage\n"), 0o644)
 			return o
-		}, "munsu/t1-mine, munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-mine and munsu/t1-soldier-1…\ngit cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again"},
+		}, "git cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again\ngit cannot read main in the primary …/repo (git rev-parse…), so munsu/t1-mine, munsu/t1-soldier-1 are not proven merged; fix git there, then run munsu stop t1 again"},
 		{"work merged into the base branch", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)

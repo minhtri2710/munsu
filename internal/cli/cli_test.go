@@ -1225,7 +1225,7 @@ func TestStartConcludedCouncil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _, ack, _ := tk.CouncilNotice(r.a.e)
+	key, _, ack, _, _ := tk.CouncilNotice(r.a.e)
 	write(t, filepath.Join(ack, key.String()), []byte{})
 	r.out.Reset()
 	r.err.Reset()
