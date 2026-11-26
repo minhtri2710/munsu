@@ -126,7 +126,8 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = g.Dir
-	cmd.Env = g.Env
+	// Run and its callers tell git's errors by its English messages.
+	cmd.Env = append(slices.Clip(g.Env), "LC_ALL=C")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

@@ -796,7 +796,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 				Context: t.DoneContext(e, s, h.Sha, summary)}) {
 				notices = append(notices, r.Notices...)
 				if r.Refuse != "" {
-					refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, r.Refuse)
+					refusal = plugin.Refused(r.Plugin, "hand-in "+h.Sha, r.Refuse, "munsu done again").Error()
 				}
 				retry = retry || r.Retry
 				if r.Retry {

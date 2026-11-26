@@ -623,7 +623,7 @@ func TestStartRefusals(t *testing.T) {
 		{"provider clone", 0, func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", onHook, func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
-		}, "t1", "plugin gate refused start: no forge repo"},
+		}, "t1", `plugin gate refused start: "no forge repo"…fix what it names, then run munsu start t1 again`},
 		{"start hook crashes", onHook | onExact, func(f *fixture) {
 			dir := f.fakePlugin("gate", "hooks: [start]", nil)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
@@ -2312,7 +2312,7 @@ func TestQueueCycle(t *testing.T) {
 		{"batch distinct IDs", nil, "", []QueueTask{step("a", "ua"), step("b", "ub")}},
 		{"batch unknown prerequisite", nil, "unknown batch prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
 		{"batch known prerequisite", nil, "", []QueueTask{step("a", "ua"), step("b", "ub", "a")}},
-		{"batch cycle", nil, "dependency cycle through task", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
+		{"batch cycle", nil, "dependency cycle through task…remove the cycle", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
 		{"batch chain", nil, "", []QueueTask{step("a", "ua", "b"), step("b", "ub")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

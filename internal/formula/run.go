@@ -11,14 +11,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-const (
-	pending = "pending"
-	running = "running"
-	done    = "done"
-	failed  = "failed"
-	blocked = "blocked"
-)
-
 var runRE = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
 type Run struct {
@@ -29,13 +21,13 @@ type Run struct {
 }
 
 type RunStep struct {
-	ID     string   `yaml:"id" json:"id"`
-	Needs  []string `yaml:"needs,omitempty" json:"needs,omitempty"`
-	Layout string   `yaml:"layout,omitempty" json:"layout,omitempty"`
-	Task   string   `yaml:"task" json:"task"`
-	UUID   string   `yaml:"uuid" json:"-"`
-	State  string   `yaml:"-" json:"state"`
-	Error  string   `yaml:"-" json:"error,omitempty"`
+	ID     string          `yaml:"id" json:"id"`
+	Needs  []string        `yaml:"needs,omitempty" json:"needs,omitempty"`
+	Layout string          `yaml:"layout,omitempty" json:"layout,omitempty"`
+	Task   string          `yaml:"task" json:"task"`
+	UUID   string          `yaml:"uuid" json:"-"`
+	State  task.QueueState `yaml:"-" json:"state"`
+	Error  string          `yaml:"-" json:"error,omitempty"`
 }
 
 func Instantiate(e task.Env, name string, assignments []string, opts task.StartOpts) (*Run, error) {
@@ -78,7 +70,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 			batch[i].After = append(batch[i].After, ids[need])
 		}
 		r.Steps = append(r.Steps, RunStep{ID: s.ID, Needs: s.Needs, Layout: s.Layout,
-			Task: ref.ID, UUID: ref.UUID, State: pending})
+			Task: ref.ID, UUID: ref.UUID, State: task.QueuePending})
 	}
 	if err := os.MkdirAll(e.Home.FormulaRuns(), 0o700); err != nil {
 		return nil, err
@@ -125,18 +117,18 @@ func ReadRun(e task.Env, id string) (*Run, error) {
 	return &r, nil
 }
 
-func (r *Run) State() string {
+func (r *Run) State() task.QueueState {
 	bad := false
 	for _, s := range r.Steps {
 		switch s.State {
-		case pending, running:
-			return running
-		case blocked, failed:
+		case task.QueuePending, task.QueueRunning:
+			return task.QueueRunning
+		case task.QueueBlocked, task.QueueFailed:
 			bad = true
 		}
 	}
 	if bad {
-		return failed
+		return task.QueueFailed
 	}
-	return done
+	return task.QueueDone
 }

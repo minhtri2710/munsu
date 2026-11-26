@@ -86,7 +86,7 @@ munsu formula run release --project app --var version=1.2.0`, run,
 func (a *app) emitFormula(r *formula.Run) {
 	a.emit(struct {
 		*formula.Run
-		State string `json:"state"`
+		State task.QueueState `json:"state"`
 	}{r, r.State()}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
 		for _, s := range r.Steps {
