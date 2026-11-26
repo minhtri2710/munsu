@@ -1762,15 +1762,11 @@ func applyOf(dir string, wait func()) applyState {
 // is the one at rec, since a failed apply replaces it; nil means rec is gone.
 func lockRecord(rec string, how int) (*os.File, error) {
 	for {
-		f, err := os.OpenFile(rec, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		f, err := store.LockFile(how, func() (*os.File, error) { return os.OpenFile(rec, os.O_RDONLY|syscall.O_NOFOLLOW, 0) })
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		if err != nil {
-			return nil, err
-		}
-		if err := syscall.Flock(int(f.Fd()), how); err != nil {
-			f.Close()
 			return nil, err
 		}
 		fi, ferr := f.Stat()
