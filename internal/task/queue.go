@@ -416,6 +416,10 @@ func reserved(q []queuedStart, id, uuid string) error {
 	return nil
 }
 
+func cycleRefusal(id string) error {
+	return &refusal.Refusal{Why: "dependency cycle through task " + id, Step: "remove the cycle before queueing another task"}
+}
+
 func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
 	hostName := e.Config.Host(project)
 	host, err := e.Host(hostName)
@@ -462,7 +466,7 @@ func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
 		}
 		q = append(q, batch...)
 		if id := queueCycle(q); id != "" {
-			return nil, fmt.Errorf("dependency cycle through task %s", id)
+			return nil, cycleRefusal(id)
 		}
 		return q, nil
 	})
@@ -481,7 +485,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 		}
 		k.After = deps
 		if id := queueCycle(append(q, k)); id != "" {
-			return nil, &refusal.Refusal{Why: "dependency cycle through task " + id, Step: "remove the cycle before queueing another task"}
+			return nil, cycleRefusal(id)
 		}
 		view := viewQueue(e, q)
 		v := view.status(k)

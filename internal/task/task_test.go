@@ -2312,7 +2312,7 @@ func TestQueueCycle(t *testing.T) {
 		{"batch distinct IDs", nil, "", []QueueTask{step("a", "ua"), step("b", "ub")}},
 		{"batch unknown prerequisite", nil, "unknown batch prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
 		{"batch known prerequisite", nil, "", []QueueTask{step("a", "ua"), step("b", "ub", "a")}},
-		{"batch cycle", nil, "dependency cycle through task", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
+		{"batch cycle", nil, "dependency cycle through task…remove the cycle", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
 		{"batch chain", nil, "", []QueueTask{step("a", "ua", "b"), step("b", "ub")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
