@@ -138,6 +138,9 @@ func Load(name, userDir string) (*Adapter, error) {
 	if len(a.Command) == 0 || len(a.VersionCmd) == 0 {
 		return nil, fmt.Errorf("%s: command and version_cmd are required", at)
 	}
+	if a.MinVersion != "" && !dottedRe.MatchString(a.MinVersion) {
+		return nil, fmt.Errorf("%s: min_version %q is not a dotted number", at, a.MinVersion)
+	}
 	for code := range a.Markers {
 		if !slices.Contains(Codes, code) {
 			return nil, fmt.Errorf("%s: unknown attention code %q", at, code)
@@ -421,6 +424,9 @@ func state(data []byte, gen int) string {
 }
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
+
+// dottedRe is a min_version older can compare.
+var dottedRe = regexp.MustCompile(`^\d+(\.\d+)*$`)
 
 // What version_cmd printed by a second after a successful exit counts, though a child of it
 // still holds stdout.
