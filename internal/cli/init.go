@@ -134,7 +134,11 @@ munsu init --plugin notify`,
 			if err := write(func(c *config.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is
 				// recorded.
-				names, refused := layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)
+				names, err := layout.Layouts.List(a.e.Home.Layouts())
+				if err != nil {
+					return err
+				}
+				refused := task.LayoutRefused(a.e)
 				old := task.DanglingLayouts(c, names, refused)
 				d := &c.Defaults
 				for _, k := range []struct {
@@ -208,7 +212,11 @@ munsu init --plugin notify`,
 			if pc.Layout != "" {
 				lkey = task.LayoutKey(name)
 			}
-			for _, r := range task.DanglingLayouts(&now, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)) {
+			lnames, err := layout.Layouts.List(a.e.Home.Layouts())
+			if err != nil {
+				return err
+			}
+			for _, r := range task.DanglingLayouts(&now, lnames, task.LayoutRefused(a.e)) {
 				if r.Key == lkey {
 					notes = append(notes, fmt.Sprintf("%s, which this init leaves as it is, so start refuses it; %s, then run munsu check", r, task.DanglingLayoutStep))
 				}
@@ -314,7 +322,9 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			for _, r := range task.GoneProjects(c) {
 				cs = append(cs, check{Name: "project path", Detail: esc.Strip(r.Why), Fix: a.leadStep(r.Step + ", then run munsu doctor"), group: groupConfig, label: "project path"})
 			}
-			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)); len(refs) > 0 {
+			if lnames, err := layout.Layouts.List(a.e.Home.Layouts()); err != nil {
+				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(err.Error()), Fix: a.leadStep("make " + a.e.Home.Layouts() + " readable, then run munsu check"), group: "Config", label: "layouts"})
+			} else if refs := task.DanglingLayouts(c, lnames, task.LayoutRefused(a.e)); len(refs) > 0 {
 				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
 				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(task.JoinDangling(refs)), Fix: fix, group: groupConfig, label: "layouts"})
 			}

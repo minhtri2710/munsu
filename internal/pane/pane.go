@@ -174,7 +174,7 @@ func New(name string, h store.Home) (Host, error) {
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
 			return nil, &refusal.Refusal{Why: "home path too long for a tmux socket", Step: "use a shorter home"}
 		}
-		return &tmux{d, bin, sock}, nil
+		return &tmux{deps: d, bin: bin, sock: sock}, nil
 	case Rex:
 		srv := d.env("REX_SERVER")
 		if srv == "" {

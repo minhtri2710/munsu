@@ -390,7 +390,7 @@ func TestConfigEditRoles(t *testing.T) {
 	// The role form follows, accessible huh: role 4 = reviewer after none, advisor and captain;
 	// harness 4 = pi, 1 = claude, 0 ends; model empty; effort 4 = high after default, low and
 	// medium. Then 5 = clear role reviewer, listed after it.
-	settings := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+	settings := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 	for _, c := range []struct {
 		in   string
 		want map[string]config.Role

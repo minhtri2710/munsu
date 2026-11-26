@@ -104,13 +104,13 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			case "display-message":
 				// A 6-row screen below one scrolled line: trimming its blank rows first would
 				// count that line among the last 6.
-				return "6\nscrolled\na\nb\nc\nd\n\n\n", nil
+				return "6 " + seatTag + "\nscrolled\na\nb\nc\nd\n\n\n", nil
 			case "capture-pane":
 				return "scrolled\na\nb  \nc \nd\n\n\n", nil
 			}
 			return "", nil
 		}
-		return &tmux{d, tmuxBin, seatSock}, f
+		return &tmux{deps: d, bin: tmuxBin, sock: seatSock}, f
 	}
 	if kind == "rex" {
 		f.reply = func(a []string) (string, error) {
@@ -419,7 +419,7 @@ func TestHostStates(t *testing.T) {
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
 		}
-		h := map[string]Host{"tmux": &tmux{d, "tmux", seatSock}, "herdr": &herdr{d, herdrRec, ""}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
+		h := map[string]Host{"tmux": &tmux{deps: d, bin: "tmux", sock: seatSock}, "herdr": &herdr{d, herdrRec, ""}, "rex": &rex{d, rexRec, rexSrv}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
@@ -465,6 +465,7 @@ func TestCommands(t *testing.T) {
 	}
 	seat := proc.Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{tmuxBin, "-S", seatSock}, a...) }
+	readT := tm("display-message", "-p", "-t", "%7", "#{pane_height} #{@munsu_seat}", ";", "capture-pane", "-p", "-t", "%7", "-S", "-3")
 	clients := []string{"list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}"}
 	// ring is one of Ring's two tmux calls into %7: the paste, or in a dead pane only the buffer's
 	// delete and the token.
@@ -603,8 +604,40 @@ func TestCommands(t *testing.T) {
 			}
 			return h.Ring(seatAt, seat)
 		}, append(resolveH, []string{"herdr", "pane", "run", "w9:p2", Doorbell})},
-		{"tmux", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, [][]string{resolveT,
-			tm("display-message", "-p", "-t", "%7", "#{pane_height}", ";", "capture-pane", "-p", "-t", "%7", "-S", "-3")}},
+		{"tmux", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, [][]string{resolveT, readT}},
+		// A Read after Alive reads the pane Alive found, with no second listing; a pane that no
+		// longer holds the seat's tag is listed again, and one tmux cannot find reads gone.
+		{"tmux", func(h Host) error {
+			tx, live := h.(*tmux), proc.Ident{PID: seat.PID, Program: "claude"}
+			tx.probe = func(int) (proc.Ident, error) { return live, nil }
+			if h.Alive(seatAt, live) != proc.Alive {
+				return errors.New("not alive")
+			}
+			if s, err := h.Read(seatAt, seat, 3); err != nil || s.Visible != 4 {
+				return fmt.Errorf("Read = %+v, %v", s, err)
+			}
+			run, moved := tx.run, true
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				if a[3] == "display-message" && moved {
+					moved = false
+					return []byte("6 other\n"), nil
+				}
+				return run(tty, a...)
+			}
+			if _, err := h.Read(seatAt, seat, 3); err != nil {
+				return err
+			}
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				if a[3] == "display-message" {
+					return nil, failed("tmux -S", 1, "can't find pane: %7")
+				}
+				return run(tty, a...)
+			}
+			if _, err := h.Read(seatAt, seat, 3); !errors.Is(err, ErrGone) {
+				return fmt.Errorf("Read of a pane tmux cannot find = %v, want ErrGone", err)
+			}
+			return nil
+		}, [][]string{resolveT, readT, resolveT, readT, resolveT}},
 		{"tmux", func(h Host) error { _, err := h.Can().ReadJoined(seatAt, seat, 3); return err }, [][]string{resolveT,
 			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
 		{"herdr", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, append(resolveH,
@@ -874,7 +907,7 @@ func TestSpawn(t *testing.T) {
 			}
 			return "%5 88\n", nil
 		}
-		pid, err := (&tmux{deps{run: f.run}, bin, seatSock}).Spawn(seatAt, "/w", "/h/it's #1/transcript", argv)
+		pid, err := (&tmux{deps: deps{run: f.run}, bin: bin, sock: seatSock}).Spawn(seatAt, "/w", "/h/it's #1/transcript", argv)
 		if r.err == "" && (err != nil || pid != 88) || r.err != "" && (err == nil || !strings.Contains(err.Error(), r.err)) {
 			t.Fatalf("tmux %s: pid %d, %v", r.name, pid, err)
 		}
@@ -1069,7 +1102,7 @@ func TestAdopt(t *testing.T) {
 			}
 			return "", nil
 		}}
-		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, tmuxBin, ""}).Adopt()
+		tag, err := (&tmux{deps: deps{run: f.run, env: func(k string) string { return inTmux[k] }}, bin: tmuxBin}).Adopt()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1124,7 +1157,7 @@ func TestAdopt(t *testing.T) {
 	}
 	for _, env := range []map[string]string{{}, {"TMUX_PANE": "%3"}, {"TMUX": sock + ",123,0"}} {
 		d := deps{env: func(k string) string { return env[k] }}
-		for _, h := range []Host{&tmux{d, "tmux", ""}, &herdr{deps: d}, &rex{deps: d}} {
+		for _, h := range []Host{&tmux{deps: d, bin: "tmux"}, &herdr{deps: d}, &rex{deps: d}} {
 			if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
 				t.Errorf("%T Adopt with env %v = %v, want ErrNoPane", h, env, err)
 			}
