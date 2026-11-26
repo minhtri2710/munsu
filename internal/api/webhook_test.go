@@ -87,6 +87,10 @@ func TestObserver(t *testing.T) {
 		if err != nil || !slices.Equal(got, ids) {
 			t.Fatalf("events %v, want %v: %v", got, ids, err)
 		}
+		// Only a task a start still holds is parsed again on the next poll.
+		if ls, err := ob.scan(); err != nil || slices.ContainsFunc(ls, func(l loaded) bool { return l.t.ID != "rolling-back" }) {
+			t.Fatalf("a poll with nothing changed parsed %d tasks: %v", len(ls), err)
+		}
 	}
 	check()
 	writeQueue(queued("follow", "failed-in-queue", "private error"))
