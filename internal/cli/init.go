@@ -125,14 +125,11 @@ munsu init --plugin notify`,
 					now = *c
 					return nil
 				})
-				if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
-					return fmt.Errorf("%w; fix that, then run munsu init again", err)
-				}
 				changed = changed || wrote
 				if err == nil {
 					*a.e.Config = now
 				}
-				return err
+				return updateStep(err, "fix that, then run munsu init again")
 			}
 			if err := write(func(c *config.Config) error {
 				// Under the config lock, so layout rm cannot remove the layout before it is
@@ -184,17 +181,13 @@ munsu init --plugin notify`,
 			}); err != nil {
 				return err
 			}
-			for _, p := range plugins {
-				if slices.Contains(now.Plugins.Enabled, p) && a.e.Plugins.Quarantine(p) == "" {
-					continue
-				}
-				if err := a.e.Plugins.Enable(p, "", a.core); errors.Is(err, store.ErrNextStep) {
-					return err
-				} else if err != nil {
-					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
-				}
-				changed = true
+			enable := slices.DeleteFunc(slices.Clone(plugins), func(p string) bool {
+				return slices.Contains(now.Plugins.Enabled, p) && a.e.Plugins.Quarantine(p) == ""
+			})
+			if err := a.enablePlugins(enable, ""); err != nil {
+				return err
 			}
+			changed = changed || len(enable) > 0
 			var notes []string
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
@@ -552,6 +545,28 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 		out = append(out, r.Footer(notes, steps))
 	}
 	return strings.Join(out, "\n")
+}
+
+// updateStep is err of a config.Update with again, the step that writes config.yaml once more,
+// unless err already names its step.
+func updateStep(err error, again string) error {
+	if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
+		return fmt.Errorf("%w; %s", err, again)
+	}
+	return err
+}
+
+// enablePlugins enables each of plugins, for project when it is set, and stops at the first
+// that fails.
+func (a *app) enablePlugins(plugins []string, project string) error {
+	for _, p := range plugins {
+		if err := a.e.Plugins.Enable(p, project, a.core); errors.Is(err, store.ErrNextStep) {
+			return err
+		} else if err != nil {
+			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
+		}
+	}
+	return nil
 }
 
 func countBadge(k ui.Kind, n int, text string) string {

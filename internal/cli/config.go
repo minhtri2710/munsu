@@ -397,18 +397,11 @@ func (a *app) configForm(project string) error {
 		_, err = a.passesCheck(a.e.Home.Config(), a.checkConfig, after, "fix them, then run munsu config edit again")
 		return err
 	})
-	if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
-		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
-	}
-	if err != nil {
+	if err := updateStep(err, "config.yaml is unchanged; fix that, then run munsu config edit again"); err != nil {
 		return err
 	}
-	for _, p := range plugins {
-		if err := a.e.Plugins.Enable(p, project, a.core); errors.Is(err, store.ErrNextStep) {
-			return err
-		} else if err != nil {
-			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
-		}
+	if err := a.enablePlugins(plugins, project); err != nil {
+		return err
 	}
 	a.edited(changed || len(plugins) > 0, nil)
 	return nil
