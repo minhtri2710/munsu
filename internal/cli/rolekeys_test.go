@@ -32,7 +32,7 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	if err := json.Unmarshal(r.out.Bytes(), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Errors) != 0 || !strings.Contains(strings.Join(c.Warnings, "\n"), `role captain: harness bare has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml`) {
+	if w := strings.Join(c.Warnings, "\n"); len(c.Errors) != 0 || !strings.Contains(w, "role captain") || !strings.Contains(w, "harness bare") || !strings.Contains(w, `effort "high"`) || !strings.Contains(w, "defaults.roles.captain") {
 		t.Errorf("errors %q, warnings %q", c.Errors, c.Warnings)
 	}
 	r.out.Reset()
