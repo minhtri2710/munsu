@@ -12,7 +12,6 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/config"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -103,7 +102,7 @@ func TestInitProjectRefusals(t *testing.T) {
 			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
-				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layout.Layouts.List(r.h.Layouts()), func(n string) bool { return n == "fails" || n == "broken" }), false, pane.Tmux, worktree.Direct, "solo")
+				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layoutNames(t, r.h), func(n string) bool { return n == "fails" || n == "broken" }), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			}
 			code := r.run(append([]string{"init"}, c.args...)...)
@@ -126,7 +125,7 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r.installPlugin(t, "forge2", "commands: [pr]\n")
 	path := r.h.Config()
 	write(t, path, config.Config{})
-	in := "fresh\n" + settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+	in := "fresh\n" + settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader(in)), func() {
 		write(t, path, config.Config{Plugins: config.PluginConfig{Enabled: []string{"forge2"}}})
 	}}

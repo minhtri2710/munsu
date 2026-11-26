@@ -146,7 +146,10 @@ func (a *app) layoutCmd() *cobra.Command {
 munsu layout show squad
 munsu layout new mine --from squad`,
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), Example: `munsu layout list`, RunE: func(*cobra.Command, []string) error {
-			names := layout.Layouts.List(dir())
+			names, err := layout.Layouts.List(dir())
+			if err != nil {
+				return err
+			}
 			checked := make(map[string]checkedLayout, len(names))
 			for _, n := range names {
 				l, err := task.LoadChecked(a.e, n)
@@ -374,7 +377,11 @@ func (a *app) harnessCmd() *cobra.Command {
 		if err != nil {
 			return nil, nil, err
 		}
-		stale, rows := task.PassStale(a.e, ad), []shownPass{}
+		stale, err := task.PassStale(a.e, ad)
+		if err != nil {
+			return nil, nil, err
+		}
+		rows := []shownPass{}
 		for _, r := range v.Rows {
 			if r.Harness == ad.Name {
 				rows = append(rows, shownPass{VerifiedRow: r, Stale: stale(r.Args)})
@@ -389,7 +396,10 @@ munsu harness verify claude --project app`,
 			if err != nil {
 				return err
 			}
-			names := harness.Adapters.List(dir())
+			names, err := harness.Adapters.List(dir())
+			if err != nil {
+				return err
+			}
 			needs, needErr := map[string][]task.Need{}, error(nil)
 			for _, n := range names {
 				if !a.tty || needErr != nil {

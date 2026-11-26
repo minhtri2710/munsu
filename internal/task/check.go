@@ -112,7 +112,10 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	e.Config = c
 	hdir := h.Harnesses()
 	roles, harnesses, loaded, broken := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}, map[string]*layout.Layout{}
-	rs := readLayouts(e, over)
+	rs, err := readLayouts(e, over)
+	if err != nil {
+		bad(h.Layouts(), err)
+	}
 	names := make([]string, len(rs))
 	for i, r := range rs {
 		names[i] = r.name
@@ -388,15 +391,16 @@ type layoutRead struct {
 // those.
 func (r layoutRead) ok() bool { return r.l != nil && r.bad == nil && len(r.perrs) == 0 }
 
-func readLayouts(e Env, over map[string][]byte) []layoutRead {
+// readLayouts reads every layout it can; err is a layouts dir it cannot list.
+func readLayouts(e Env, over map[string][]byte) (out []layoutRead, err error) {
 	ldir := e.Home.Layouts()
-	names := layout.Layouts.List(ldir)
+	names, err := layout.Layouts.List(ldir)
 	for n := range over {
 		if !slices.Contains(names, n) {
 			names = append(names, n)
 		}
 	}
-	out := make([]layoutRead, len(names))
+	out = make([]layoutRead, len(names))
 	for i, n := range names {
 		r := layoutRead{name: n, path: filepath.Join(ldir, n+".yaml")}
 		_, uerr := os.Lstat(r.path)
@@ -413,7 +417,7 @@ func readLayouts(e Env, over map[string][]byte) []layoutRead {
 		}
 		out[i] = r
 	}
-	return out
+	return out, err
 }
 
 // noPass is check's warning for harness a with no live pass that start would want.
@@ -494,7 +498,8 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 		v = &harness.Verified{}
 	}
 	loaded := map[string]*layout.Layout{}
-	for _, r := range readLayouts(e, nil) {
+	rs, _ := readLayouts(e, nil)
+	for _, r := range rs {
 		if r.ok() {
 			loaded[r.name] = r.l
 		}

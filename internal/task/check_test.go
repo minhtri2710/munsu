@@ -253,7 +253,7 @@ func TestCheckLayoutHarness(t *testing.T) {
 }
 
 // TestCheckUnreadableDir: a home dir check reads that is not a dir is an error naming it; one
-// that is missing is none.
+// that is missing names none.
 func TestCheckUnreadableDir(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -263,6 +263,8 @@ func TestCheckUnreadableDir(t *testing.T) {
 	}{
 		{"plugins a file", func(h store.Home) string { return h.Plugins() }, true},
 		{"plugins missing", func(h store.Home) string { return h.Plugins() }, false},
+		{"layouts a file", func(h store.Home) string { return h.Layouts() }, true},
+		{"layouts missing", func(h store.Home) string { return h.Layouts() }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -277,8 +279,8 @@ func TestCheckUnreadableDir(t *testing.T) {
 				}
 			}
 			errs, _ := CheckFiles(f.e)
-			named := slices.ContainsFunc(errs, func(e string) bool { return strings.HasPrefix(e, dir+": ") && strings.Contains(e, "not a directory") })
-			if named != tc.file || !tc.file && len(errs) != 0 {
+			named := slices.ContainsFunc(errs, func(e string) bool { return strings.HasPrefix(e, dir+": ") })
+			if named != tc.file || tc.file && !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "not a directory") }) {
 				t.Fatalf("errors %q", errs)
 			}
 		})

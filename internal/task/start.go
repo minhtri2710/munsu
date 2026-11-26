@@ -760,7 +760,11 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 	}
 	hdir := e.Home.Harnesses()
 	var adapters []*harness.Adapter
-	for _, n := range harness.Adapters.List(hdir) {
+	names, err := harness.Adapters.List(hdir)
+	if err != nil {
+		return "", "", err
+	}
+	for _, n := range names {
 		if a, err := harness.Load(n, hdir); err == nil {
 			adapters = append(adapters, a)
 		}
@@ -834,14 +838,19 @@ func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 
 // PassStale is why start refuses, for every role, a's live pass whose spawn fingerprint is args:
 // no layout role's model, effort and args, as config.yaml fills them in each project, give it
-// under a's spawn keys. It is empty for a fingerprint some role gives.
-func PassStale(e Env, a *harness.Adapter) func(args string) string {
+// under a's spawn keys. It is empty for a fingerprint some role gives; err is a layouts dir it
+// cannot list.
+func PassStale(e Env, a *harness.Adapter) (func(args string) string, error) {
 	ps := []string{""}
 	if len(e.Config.Projects) > 0 {
 		ps = slices.Collect(maps.Keys(e.Config.Projects))
 	}
 	fps, ldir := map[string]bool{}, e.Home.Layouts()
-	for _, n := range layout.Layouts.List(ldir) {
+	names, err := layout.Layouts.List(ldir)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
 		for _, p := range ps {
 			if l, err := layout.Load(n, ldir); err == nil {
 				for _, r := range l.Apply(e.Config, p).Roles {
@@ -855,7 +864,7 @@ func PassStale(e Env, a *harness.Adapter) func(args string) string {
 			return ""
 		}
 		return "no layout role's model, effort and args under " + a.Name + "'s spawn keys give its fingerprint " + args + ", so start refuses it"
-	}
+	}, nil
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {
