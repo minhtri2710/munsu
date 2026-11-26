@@ -51,11 +51,11 @@ func TestArchivedStep(t *testing.T) {
 		name                 string
 		reason               task.StopReason
 		apply                bool
-		first, second, queue string
+		first, second, queue task.QueueState
 	}{
-		{"non-command stop", task.StopCouncil, false, failed, blocked, "blocked"},
-		{"normal stop with pending apply", task.StopCommand, true, running, pending, "blocked"},
-		{"normal stop after apply", task.StopCommand, false, done, pending, "ready"},
+		{"non-command stop", task.StopCouncil, false, task.QueueFailed, task.QueueBlocked, task.QueueBlocked},
+		{"normal stop with pending apply", task.StopCommand, true, task.QueueRunning, task.QueuePending, task.QueueBlocked},
+		{"normal stop after apply", task.StopCommand, false, task.QueueDone, task.QueuePending, task.QueueReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := os.WriteFile(d.StopReason(), []byte(tc.reason+"\n"), 0o600); err != nil {
@@ -81,10 +81,14 @@ func TestArchivedStep(t *testing.T) {
 			}
 		})
 	}
-	for _, tc := range []struct{ name, uuid, failure, state, detail string }{
-		{"queued", "expected", "", pending, ""},
-		{"queued launch failed", "expected", "start hook refused", failed, "start hook refused"},
-		{"different queued instance", "other", "", failed, "not queued, live, or archived"},
+	for _, tc := range []struct {
+		name, uuid, failure string
+		state               task.QueueState
+		detail              string
+	}{
+		{"queued", "expected", "", task.QueuePending, ""},
+		{"queued launch failed", "expected", "start hook refused", task.QueueFailed, "start hook refused"},
+		{"different queued instance", "other", "", task.QueueFailed, "not queued, live, or archived"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}

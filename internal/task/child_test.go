@@ -211,7 +211,7 @@ func TestStopChildren(t *testing.T) {
 			f.t.Fatalf("dependent did not queue: %v, %v", k, err)
 		}
 	}
-	checkQueueState := func(f *fixture, state string) {
+	checkQueueState := func(f *fixture, state QueueState) {
 		f.t.Helper()
 		q, err := Queue(f.e)
 		if err != nil || len(q) != 1 || q[0].State != state {

@@ -41,17 +41,31 @@ type queuedStart struct {
 	Failure    string    `yaml:"failure,omitempty"`
 }
 
+// QueueState is where a queued task is in its lifecycle.
+type QueueState string
+
+const (
+	QueueReady    QueueState = "ready"
+	QueueStarting QueueState = "starting"
+	QueuePending  QueueState = "pending"
+	QueueRunning  QueueState = "running"
+	QueueDone     QueueState = "done"
+	QueueFailed   QueueState = "failed"
+	QueueBlocked  QueueState = "blocked"
+)
+
 type QueueItem struct {
-	ID       string   `json:"id"`
-	Project  string   `json:"project"`
-	State    string   `json:"state"`
-	After    []string `json:"after,omitempty"`
-	Blocked  []string `json:"blocked,omitempty"`
+	ID       string     `json:"id"`
+	Project  string     `json:"project"`
+	State    QueueState `json:"state"`
+	After    []string   `json:"after,omitempty"`
+	Blocked  []string   `json:"blocked,omitempty"`
 	terminal bool
 }
 
 type QueueProgress struct {
-	State, Error string
+	State QueueState
+	Error string
 }
 
 type QueueRecord struct {
@@ -200,16 +214,16 @@ func viewQueue(e Env, q []queuedStart) *queueView {
 }
 
 func (view *queueView) status(k queuedStart) QueueItem {
-	v := QueueItem{ID: k.ID, Project: k.Project, State: "ready"}
+	v := QueueItem{ID: k.ID, Project: k.Project, State: QueueReady}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
 		if k.NormalStop {
 			p := view.progress(d)
 			switch p.State {
-			case "failed", "blocked":
+			case QueueFailed, QueueBlocked:
 				v.terminal = true
 				v.Blocked = append(v.Blocked, d.ID+" did not complete")
-			case "done":
+			case QueueDone:
 			default:
 				v.Blocked = append(v.Blocked, d.ID+" has not completed")
 			}
@@ -238,12 +252,12 @@ func (view *queueView) status(k queuedStart) QueueItem {
 	}
 	switch {
 	case k.Starting:
-		v.State = "starting"
+		v.State = QueueStarting
 	case k.Failure != "":
-		v.State = "failed"
+		v.State = QueueFailed
 		v.Blocked = append(v.Blocked, k.Failure)
 	case len(v.Blocked) != 0:
-		v.State = "blocked"
+		v.State = QueueBlocked
 	}
 	return v
 }
@@ -253,36 +267,36 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	if prior, ok := v.strict[ref]; ok {
 		return prior
 	}
-	v.strict[ref] = QueueProgress{State: "blocked", Error: "dependency cycle"}
+	v.strict[ref] = QueueProgress{State: QueueBlocked, Error: "dependency cycle"}
 	defer func() { v.strict[ref] = p }()
 	if t, err := Load(v.env, ref.ID); err == nil && t.UUID == ref.UUID {
-		return QueueProgress{State: "running"}
+		return QueueProgress{State: QueueRunning}
 	}
 	r, err := StoppedAs(v.env, ref.ID, ref.UUID)
 	switch {
 	case err != nil:
-		return QueueProgress{"failed", err.Error()}
+		return QueueProgress{QueueFailed, err.Error()}
 	case r != nil && r.Reason != StopCommand:
-		return QueueProgress{"failed", "task ended without a normal munsu stop: " + r.Why}
+		return QueueProgress{QueueFailed, "task ended without a normal munsu stop: " + r.Why}
 	case r != nil && r.StopApplied():
-		return QueueProgress{State: "done"}
+		return QueueProgress{State: QueueDone}
 	case r != nil:
-		return QueueProgress{State: "running"}
+		return QueueProgress{State: QueueRunning}
 	}
 	if k, ok := v.items[ref]; ok {
 		switch {
 		case k.Failure != "":
-			return QueueProgress{"failed", k.Failure}
+			return QueueProgress{QueueFailed, k.Failure}
 		case k.Starting:
-			return QueueProgress{State: "pending"}
+			return QueueProgress{State: QueuePending}
 		default:
 			if s := v.status(k); s.terminal {
-				return QueueProgress{"blocked", strings.Join(s.Blocked, "; ")}
+				return QueueProgress{QueueBlocked, strings.Join(s.Blocked, "; ")}
 			}
-			return QueueProgress{State: "pending"}
+			return QueueProgress{State: QueuePending}
 		}
 	}
-	return QueueProgress{"failed", "task is not queued, live, or archived"}
+	return QueueProgress{QueueFailed, "task is not queued, live, or archived"}
 }
 
 func QueueProgressOf(e Env, tasks []TaskRef) ([]QueueProgress, error) {
@@ -328,8 +342,8 @@ func Queue(e Env) ([]QueueItem, error) {
 	view := viewQueue(e, q)
 	for _, k := range q {
 		v := view.status(k)
-		if v.State == "ready" && wait != nil {
-			v.State = "blocked"
+		if v.State == QueueReady && wait != nil {
+			v.State = QueueBlocked
 			v.Blocked = append(v.Blocked, wait.Error())
 		}
 		out = append(out, v)
@@ -434,7 +448,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 		v := view.status(k)
 		if force {
 			v.Blocked = append(v.Blocked, errQueueCapacity.Error())
-		} else if v.State == "ready" {
+		} else if v.State == QueueReady {
 			if err := rootCapacity(e); errors.Is(err, errQueueCapacity) {
 				v.Blocked = append(v.Blocked, err.Error())
 			} else if err != nil {
@@ -443,7 +457,7 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			if len(v.Blocked) == 0 {
 				for _, older := range q {
 					state := view.status(older).State
-					if state == "ready" || state == "starting" {
+					if state == QueueReady || state == QueueStarting {
 						v.Blocked = append(v.Blocked, "waiting behind "+older.ID)
 						break
 					}
@@ -513,7 +527,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 				k = q[i]
 				return nil, nil
 			}
-			if view.status(q[i]).State != "ready" {
+			if view.status(q[i]).State != QueueReady {
 				continue
 			}
 			if rootCapacity(e) != nil || e.headroom("") != nil {
