@@ -237,6 +237,8 @@ func writeAs(t *testing.T, p, s string) {
 	}
 }
 
+// TestTaskMemo: a task's load and an inbox's unacked mail are remembered until a file under
+// them changes, and a caller's change to the task it got reaches no other.
 func TestTaskMemo(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
@@ -259,6 +261,34 @@ func TestTaskMemo(t *testing.T) {
 	}
 	if tk, _ := m.load(f.e, "t1"); tk.Harness != "edited" {
 		t.Fatalf("a rewritten task.yaml read %q", tk.Harness)
+	}
+	// A seat's unacked mail is remembered until its inbox or ack dir changes.
+	sd := f.sd("t1", "soldier-1")
+	writeAs(t, filepath.Join(sd.Inbox(), "m1"), "x")
+	unacked := func() []string {
+		t.Helper()
+		names, err := m.unacked(tk, "soldier-1", sd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	if got := unacked(); len(got) != 1 || len(m.mail) != 1 {
+		t.Fatalf("unacked %q, remembered %v", got, m.mail)
+	}
+	m.mail[sd.Inbox()] = memoMail{m.mail[sd.Inbox()].at, false, []string{"kept"}}
+	if got := unacked(); len(got) != 1 || got[0] != "kept" {
+		t.Fatalf("an unchanged inbox was read again: %q", got)
+	}
+	nextTick(t, sd.Inbox())
+	writeAs(t, filepath.Join(sd.Ack(), "m1"), "")
+	if got := unacked(); len(got) != 0 {
+		t.Fatalf("an ack left %q unacked", got)
+	}
+	nextTick(t, sd.Inbox())
+	writeAs(t, filepath.Join(sd.Inbox(), "m2"), "x")
+	if got := unacked(); len(got) != 1 || got[0] != "m2" {
+		t.Fatalf("new mail read %q", got)
 	}
 	f.stopped("t1")
 	if _, err := m.load(f.e, "t1"); err == nil || len(m.tasks) != 0 {

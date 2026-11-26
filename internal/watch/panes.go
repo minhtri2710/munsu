@@ -626,17 +626,11 @@ func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	}
 }
 
-// unacked is b.t.UnackedMail of b's seat, none without a read while its inbox stays empty.
+// unacked is b.t.UnackedMail of b's seat, read again only once its inbox or ack dir changes.
 func (w *watcher) unacked(b box) []string {
-	ents, err := w.memo.list(w.seatDir(b.t, b.seat).Inbox(), taskdir.SendOrder)
-	if errors.Is(err, fs.ErrNotExist) {
-		err = nil
-	}
+	mail, err := w.memo.unacked(b.t, b.seat, w.seatDir(b.t, b.seat))
 	w.inboxErr(b, err)
-	if len(ents) == 0 {
-		return nil
-	}
-	return b.t.UnackedIn(b.seat, ents)
+	return mail
 }
 
 // inboxErr logs once that b's inbox cannot be read, err, until a read of it succeeds; its mail
