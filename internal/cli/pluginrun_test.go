@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func (r *rig) forge(t *testing.T) {
@@ -261,15 +262,12 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	go func() { done <- r.run("land", "t2", "--json") }()
 	pidFile := filepath.Join(r.home, "child.pid")
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("forge never started its child")
-		}
-		data, _ := os.ReadFile(pidFile)
-		if strings.HasSuffix(string(data), "\n") {
+	testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool {
+		if data, _ := os.ReadFile(pidFile); strings.HasSuffix(string(data), "\n") {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
 		}
-	}
+		return pid != 0
+	}, "forge never started its child")
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
@@ -281,11 +279,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("munsu land did not return after a Ctrl-C")
 	}
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the plugin's child %d outlived the Ctrl-C", pid)
-		}
-	}
+	testwait.Gone(t, 5*time.Second, pid, "the plugin's child %d outlived the Ctrl-C", pid)
 	if _, err := os.Stat(r.h.Tasks("t2")); r.out.Len() != 0 || err != nil {
 		t.Errorf("stdout %q; t2: %v", r.out.String(), err)
 	}

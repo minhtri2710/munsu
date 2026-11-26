@@ -39,6 +39,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 // fakeHost writes the ident exec-seat would write, and records rings, notifies and kills. Jobs
@@ -681,12 +682,7 @@ func TestRoundSuperseded(t *testing.T) {
 			f.clock = f.clock.Add(time.Second)
 			next := f.handIn("t1")
 			f.w.files()
-			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !exists(filepath.Join(dir, "started")) {
-				f.t.Fatal("the done hook never started")
-			}
+			testwait.Until(f.t, time.Minute, 10*time.Millisecond, func() bool { return exists(filepath.Join(dir, "started")) }, "the done hook never started")
 			f.vote("t1", "reviewer-2.r1", "FAIL")
 			f.w.files()
 			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
@@ -1145,12 +1141,7 @@ func TestDoneHooks(t *testing.T) {
 			if len(f.inbox("t2", "soldier-1")) != 1 || slow && err == nil {
 				t.Fatalf("t2 inbox %v; the hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
-			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !exists(filepath.Join(dir, "started")) {
-				t.Fatal("the hook never started")
-			}
+			testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return exists(filepath.Join(dir, "started")) }, "the hook never started")
 			os.WriteFile(filepath.Join(rq, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
 				t.Fatal(err)
@@ -6519,11 +6510,7 @@ func TestRunSIGTERM(t *testing.T) {
 			}
 			data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-			for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-				if pid == 0 || time.Now().After(deadline) {
-					t.Fatalf("hook %d outlived the watcher", pid)
-				}
-			}
+			testwait.Gone(t, 2*time.Second, pid, "hook %d outlived the watcher", pid)
 		})
 	}
 }

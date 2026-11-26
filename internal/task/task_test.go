@@ -26,6 +26,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -1012,17 +1013,11 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 		tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
 		created <- started{tk, err}
 	}()
-	waiting := false
-	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		waiting = isClaimed(t, f.e.Home, "t1", "soldier-1")
-	}
+	testwait.Until(t, 10*time.Second, 5*time.Millisecond, func() bool { return isClaimed(t, f.e.Home, "t1", "soldier-1") }, "soldier-1 was not claimed while the create waited on spawn.lock")
 	store.Unflock(sl)
 	c := <-created
 	if c.err != nil {
 		t.Fatal(c.err)
-	}
-	if !waiting {
-		t.Fatal("soldier-1 was not claimed while the create waited on spawn.lock")
 	}
 	tk := c.tk
 	f.host.state["t1/soldier-1"] = proc.Dead
@@ -2613,11 +2608,7 @@ func TestStartInterrupted(t *testing.T) {
 			if dies && (tc.sig == syscall.SIGINT || tc.sig == syscall.SIGHUP) {
 				data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-				for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatalf("the start hook %d outlived the %v", pid, tc.sig)
-					}
-				}
+				testwait.Gone(t, 5*time.Second, pid, "the start hook %d outlived the %v", pid, tc.sig)
 			}
 			if !dies {
 				if !IsTask(f.e.Home, "c1") {

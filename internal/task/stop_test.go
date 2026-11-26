@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func (f *fixture) commit(dir, file string) string {
@@ -2033,11 +2034,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pid })
 				return ps
 			}
-			for end := time.Now().Add(10 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("seat group %v never started", mine())
-				}
-			}
+			testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
+				return len(mine()) >= map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1
+			}, "the seat group never started")
 			// The other seats read as gone, so only the harness seat's group is waited for.
 			ents, _ := os.ReadDir(tk.dir.Seats())
 			for _, d := range ents {
@@ -2141,11 +2140,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			ours()
 			err := tc.close(f)
 			want(t, err, tc.err)
-			for end := time.Now().Add(10 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("seat t1/%s's group outlived its pane: %v", tc.twin, err)
-				}
-			}
+			testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool {
+				return twin == 0 || !slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin })
+			}, "seat t1/%s's group outlived its pane: %v", tc.twin, err)
 			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
 				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
 			}
@@ -2159,11 +2156,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			switch tc.want {
 			case "ended":
-				for end := time.Now().Add(10 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatalf("seat %s's group %v outlived its pane", tag, ours())
-					}
-				}
+				testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool { return len(ours()) == 0 }, "seat %s's group outlived its pane", tag)
 				if tc.alone && signalled {
 					t.Fatalf("seat %s's group was signalled with no proven member left in it", tag)
 				}
