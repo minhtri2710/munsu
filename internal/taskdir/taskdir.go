@@ -89,8 +89,9 @@ func (d Dir) AllSeatNames() []string { return append(d.SeatNames(), Lead) }
 // element of a Link, WriteFileExcl or temp name is fs.ErrExist; a Rename or WriteFile replaces
 // it.
 //
-// Reads, and git's own writes below a task dir, are not covered.
-func (d Dir) open() (*os.Root, error) {
+// Reads, and git's own writes below a task dir, are not covered. A caller that makes many writes
+// opens the root once with Root and closes it.
+func (d Dir) Root() (*os.Root, error) {
 	seatRoot, rest := filepath.Dir(string(d)), filepath.Base(string(d))
 	if filepath.Base(seatRoot) == ".done" {
 		seatRoot, rest = filepath.Dir(seatRoot), filepath.Join(".done", rest)
@@ -127,10 +128,6 @@ func (d Dir) named(err error) error {
 	return err
 }
 
-// Root opens d as a root, as every write on d does, for a caller that makes many; the caller closes
-// it.
-func (d Dir) Root() (*os.Root, error) { return d.open() }
-
 // do opens d as a root and runs f on the form relative to d of each path in ps, which must be
 // inside d and not d.
 func (d Dir) do(f func(rt *os.Root, rels []string) error, ps ...string) error {
@@ -142,7 +139,7 @@ func (d Dir) do(f func(rt *os.Root, rels []string) error, ps ...string) error {
 		}
 		rels[i] = rel
 	}
-	rt, err := d.open()
+	rt, err := d.Root()
 	if err != nil {
 		return err
 	}

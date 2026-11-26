@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -48,6 +49,14 @@ func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) e
 			errs = append(errs, t.deliverLive(ctx, e, active[t.Project], now))
 		}
 	}
+	var names []string
+	for _, ns := range active {
+		for _, n := range ns {
+			if !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
 	entries, err := os.ReadDir(e.Home.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return errors.Join(errs...)
@@ -59,11 +68,18 @@ func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) e
 		if ctx.Err() != nil {
 			break
 		}
-		if _, _, ok := doneName(entry.Name()); !ok || !entry.IsDir() {
+		id, _, ok := doneName(entry.Name())
+		if !ok || !entry.IsDir() || !recordDue(taskdir.Dir(e.Home.Done(entry.Name())), names, now) {
 			continue
 		}
 		t, err := LoadRecord(e, entry.Name())
-		if err != nil || len(active[t.Project]) == 0 {
+		if err != nil {
+			if !gone(err) {
+				errs = append(errs, fmt.Errorf("task %s: %w", id, err))
+			}
+			continue
+		}
+		if len(active[t.Project]) == 0 {
 			continue
 		}
 		for _, name := range active[t.Project] {
@@ -85,12 +101,20 @@ func (t *Task) deliverLive(ctx context.Context, e Env, names []string, now time.
 		time.Sleep(10 * time.Millisecond)
 		lock, err = store.TryLockTasks(e.Home, []string{t.ID})
 	}
-	if err != nil {
+	if errors.Is(err, syscall.EWOULDBLOCK) || gone(err) {
 		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("task %s: %w", t.ID, err)
 	}
 	defer lock.Unlock()
 	current, err := loadLocked(e, t.ID)
-	if err != nil || current.UUID != t.UUID || current.Parent != "" {
+	switch {
+	case gone(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("task %s: %w", t.ID, err)
+	case current.UUID != t.UUID || current.Parent != "":
 		return nil
 	}
 	var errs []error
@@ -109,7 +133,7 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if state.Complete || now.Sub(state.Checked) < deliveryInterval {
+	if !state.due(now, live) {
 		return nil
 	}
 	if state.SHA == "" {
@@ -151,6 +175,27 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	}
 	return errors.Join(t.dir.WriteYAML(path, state), result.Failed)
 }
+
+// due is whether a poll of state is due at now; only a live task's poll may first pin its SHA.
+func (s delivery) due(now time.Time, live bool) bool {
+	return !s.Complete && now.Sub(s.Checked) >= deliveryInterval && (live || s.SHA != "")
+}
+
+// recordDue is whether record dir may hold a poll due for a plugin of names, so that only such a
+// record is loaded. A state that cannot be read is left to deliverWith to report.
+func recordDue(dir taskdir.Dir, names []string, now time.Time) bool {
+	return slices.ContainsFunc(names, func(name string) bool {
+		var state delivery
+		if err := store.ReadYAML(dir.Delivery(name), 4<<10, &state); err != nil {
+			return !errors.Is(err, fs.ErrNotExist)
+		}
+		return state.due(now, false)
+	})
+}
+
+// gone is whether err is a task or record that no longer exists, which delivery skips; a load
+// names a missing task.yaml so.
+func gone(err error) bool { return errors.As(err, new(*store.NoTask)) }
 
 func (t *Task) DeliveryStatus() map[string]string {
 	out := map[string]string{}

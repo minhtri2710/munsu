@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -449,6 +450,29 @@ func TestOneYAMLDocument(t *testing.T) {
 	}
 	if err := DecodeYAML(nil, &struct{}{}); err != io.EOF {
 		t.Errorf("empty data: %v, want io.EOF", err)
+	}
+}
+
+// TestPlaceKeys pins the text of yaml's unknown-field TypeError, which PlaceKeys cuts apart, so a
+// yaml upgrade that changes it fails here and not only in the CLI's tokens.
+func TestPlaceKeys(t *testing.T) {
+	type inner struct{ Model string }
+	type outer struct {
+		Name  string
+		Roles map[string]inner
+	}
+	places := []Place{{reflect.TypeFor[outer](), "at the top"}, {reflect.TypeFor[inner](), "in a role"}}
+	var v outer
+	err := DecodeYAML([]byte("name: x\nmodel: m\nroles: {r: {name: y}}\n"), &v)
+	if te := (typeErrors)(nil); !errors.As(err, &te) || len(te) != 2 ||
+		te[0] != "line 2: field model not found in type store.outer" || te[1] != "line 3: field name not found in type store.inner" {
+		t.Fatalf("yaml's type errors changed: %q", err)
+	}
+	got := PlaceKeys(err, places).Error()
+	for _, tok := range []string{"line 2: model is not a key at the top; it goes in a role", "line 3: name is not a key in a role; it goes at the top"} {
+		if !strings.Contains(got, tok) {
+			t.Fatalf("PlaceKeys: %q, want %q", got, tok)
+		}
 	}
 }
 

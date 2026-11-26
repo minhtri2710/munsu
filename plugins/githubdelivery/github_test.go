@@ -39,7 +39,7 @@ printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 	write("gh", `#!/bin/sh
 case "$1:$2" in
   pr:list)
-    if test "$FAKE_GH_NO_AUTH" = 1; then exit 1; fi
+    if test "$FAKE_GH_NO_AUTH" = 1; then printf '\nHTTP 401: Bad \033[31mcredentials\nsecond line\n' >&2; exit 1; fi
     if test -f "$FAKE_DIR/created"; then cat "$FAKE_DIR/pr"; else echo '[]'; fi ;;
   pr:create)
     printf 'gh %s\n' "$*" >> "$FAKE_DIR/actions"
@@ -60,7 +60,7 @@ esac
 		complete, noAuth             bool
 	}{
 		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false},
-		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "stored gh credentials", nil, false, true},
+		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): HTTP 401: Bad credentials", nil, false, true},
 		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false},
 		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false},
 		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false},
@@ -82,7 +82,7 @@ esac
 			}
 			write("pr", string(data))
 			status, complete := req.deliver(context.Background())
-			if !strings.Contains(status, tc.want) || complete != tc.complete {
+			if !strings.Contains(status, tc.want) || strings.ContainsAny(status, "\x1b\n") || strings.Contains(status, "second line") || complete != tc.complete {
 				t.Fatalf("status %q complete %t; want %q %t", status, complete, tc.want, tc.complete)
 			}
 			if tc.noAuth || tc.repo != "owner/repo" {
