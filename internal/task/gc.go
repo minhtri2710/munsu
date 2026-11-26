@@ -233,7 +233,8 @@ func readRecord(e Env, id, p string) (t Task, ok bool) {
 
 // StoppedMail is each tasks/.done record that holds unacked lead mail, or whose lead inbox
 // cannot be read, of any age and whether or not its id is live again. A record whose task.yaml
-// cannot be read, as gc reads it, is left out: munsu ls <id> names its error.
+// cannot be read, as gc reads it, is left out: munsu ls <id> names its error. Lead mail reads
+// nothing of task.yaml, so only a record that may hold some has its task.yaml read.
 func StoppedMail(e Env) (out []Gone) {
 	ents, _ := os.ReadDir(e.Home.Done())
 	for _, d := range ents {
@@ -241,15 +242,19 @@ func StoppedMail(e Env) (out []Gone) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if t, ok := readRecord(e, id, e.Home.Done(d.Name())); ok {
-			if mail, err := t.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
-				_, at := recordAt(d.Name())
-				g := Gone{Task: id, At: at, Path: e.Home.Done(d.Name()), Unacked: len(mail)}
-				if err != nil {
-					g.Unreadable = esc.OneLine(err.Error())
-				}
-				out = append(out, g)
+		p := e.Home.Done(d.Name())
+		rec := Task{place: recordPlace(e, id, p)}
+		mail, err := rec.UnackedMail(taskdir.Lead)
+		if len(mail) == 0 && err == nil {
+			continue
+		}
+		if _, ok := readRecord(e, id, p); ok {
+			_, at := recordAt(d.Name())
+			g := Gone{Task: id, At: at, Path: p, Unacked: len(mail)}
+			if err != nil {
+				g.Unreadable = esc.OneLine(err.Error())
 			}
+			out = append(out, g)
 		}
 	}
 	return out
