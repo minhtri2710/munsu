@@ -460,16 +460,22 @@ func (w *watcher) once(id string, k key, msg string) {
 	}
 }
 
-func (w *watcher) tasks() []*task.Task {
-	ents, _ := os.ReadDir(w.e.Home.Tasks())
-	var ts []*task.Task
+// tasks loads every live task and forgets what the watcher holds of any other. ok is false, and
+// nothing is forgotten, when tasks/ exists but cannot be read; the caller skips its pass.
+func (w *watcher) tasks() (ts []*task.Task, ok bool) {
+	ents, err := os.ReadDir(w.e.Home.Tasks())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once("", key{"tasks", ""}, fmt.Sprintf("%v; the watcher skips its passes until it can read it", err))
+		return nil, false
+	}
+	delete(w.logged, key{"tasks", ""})
 	live := map[string]bool{}
 	for _, d := range ents {
 		if !task.IsTask(w.e.Home, d.Name()) {
 			continue
 		}
 		live[d.Name()] = true
-		t, err := task.Load(w.e, d.Name())
+		t, err := w.memo.load(w.e, d.Name())
 		if err != nil {
 			w.once(d.Name(), key{"load", d.Name()}, err.Error())
 			continue
@@ -498,7 +504,7 @@ func (w *watcher) tasks() []*task.Task {
 	maps.DeleteFunc(w.blocked, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.shown, func(k, _ string) bool { return gone(k) })
 	maps.DeleteFunc(w.bells, func(k string, _ *bell) bool { return gone(k) })
-	return ts
+	return ts, true
 }
 
 // locked, for a job, runs fn under the task flock after re-checking that tasks/<id> still
@@ -565,7 +571,7 @@ func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 // live is task k as tasks/<id> holds it now; ok is false once a stop or a later task at the id
 // replaced it.
 func (w *watcher) live(k *task.Task) (t *task.Task, ok bool) {
-	t, err := task.Load(w.e, k.ID)
+	t, err := w.memo.load(w.e, k.ID)
 	return t, err == nil && t.UUID == k.UUID
 }
 

@@ -1,7 +1,9 @@
 package task
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -26,10 +28,14 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 // UnackedMail lists, oldest first as SendOrder orders them, the messages in a seat's inbox, or
 // the lead's, with no ack. In a reader of an ended round only mail the lead sent, named by a
 // uuid, counts: the answers and notices munsu wrote while its round was open, and could not read,
-// are not waiting for it.
-func (t *Task) UnackedMail(seat string) []string {
-	ents, _ := taskdir.SendOrder(t.SeatDir(seat).Inbox())
-	return t.UnackedIn(seat, ents)
+// are not waiting for it. An inbox that does not exist holds none; one that cannot be read
+// returns its error, with what of it was read.
+func (t *Task) UnackedMail(seat string) ([]string, error) {
+	ents, err := taskdir.SendOrder(t.SeatDir(seat).Inbox())
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return t.UnackedIn(seat, ents), err
 }
 
 // UnackedIn is UnackedMail for ents, the seat's inbox as SendOrder lists it.
@@ -214,9 +220,12 @@ func (t *Task) neverRead(e Env, ss map[string]*taskdir.Seat) []Unread {
 			continue
 		}
 		u := Unread{Seat: t.tag(name), Inbox: t.SeatDir(name).Inbox(), Queued: []Queued{}}
-		mail := t.UnackedMail(name)
+		mail, err := t.UnackedMail(name)
 		if len(mail) > 0 {
 			u.Mail = UnreadMail(u.Inbox, mail)
+		}
+		if err != nil {
+			u.Mail = strings.TrimPrefix(u.Mail+", ", ", ") + "and maybe more, as it cannot be read: " + esc.OneLine(err.Error())
 		}
 		for _, m := range qs[name] {
 			if slices.Contains(mail, m.name) || t.acked(name, m.name) {

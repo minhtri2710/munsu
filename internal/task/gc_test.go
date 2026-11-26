@@ -106,9 +106,18 @@ func TestGC(t *testing.T) {
 				t.Fatal(err)
 			}
 			// gc counts old.1700000000's lead mail from its task.yaml alone, and so does stopped mail.
-			if m := StoppedMail(f.e); len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 {
+			if m := StoppedMail(f.e); len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 || m[0].Unreadable != "" {
 				t.Errorf("stopped mail %+v, want old.1700000000 with 1 unacked", m)
 			}
+			// A lead inbox that cannot be read may hold mail: stopped mail names it, gc counts nil.
+			bad := f.stoppedDir("bad.1700000000", "bad", "seats/lead/inbox")
+			m := StoppedMail(f.e)
+			dryGone, _, _ := GC(f.e, 0, true)
+			i := slices.IndexFunc(dryGone, func(g Removed) bool { return g.Task == "bad" })
+			if len(m) != 2 || m[0].Task != "bad" || !strings.Contains(m[0].Unreadable, "not a directory") || i < 0 || dryGone[i].Unacked != nil {
+				t.Errorf("stopped mail %+v, gc %+v; want bad unreadable with no count", m, dryGone)
+			}
+			os.RemoveAll(bad)
 			if tc.linked {
 				moved := filepath.Join(t.TempDir(), "done")
 				os.Rename(f.e.Home.Done(), moved)
