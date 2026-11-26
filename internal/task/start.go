@@ -394,7 +394,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 		case r.Failed != nil:
 			refused = e.Plugins.Crash(r, "")
 		default:
-			refused = &refusal.Refusal{Why: fmt.Sprintf("plugin %s refused start: %s", r.Plugin, r.Refuse)}
+			refused = plugin.Refused(r.Plugin, "start", r.Refuse, again)
 		}
 	}
 	if refused != nil {

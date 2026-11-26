@@ -543,6 +543,12 @@ type Result struct {
 // EnableStep is the step out of a quarantine: doctor only repeats it, and only enable lifts it.
 func EnableStep(name string) string { return "fix it, then run munsu plugin enable " + name }
 
+// Refused is plugin name's refusal of op, its reason quoted as the plugin's own text, with the step
+// to fix what it names and run again, the command to rerun.
+func Refused(name, op, reason, again string) *refusal.Refusal {
+	return &refusal.Refusal{Why: fmt.Sprintf("plugin %s refused %s: %q", name, op, reason), Step: "fix what it names, then run " + again}
+}
+
 // Crash is r.Failed as a refusal: the plugin did not answer, which is not the plugin refusing. op names
 // the worktree op that failed, "" for a hook of a call that can still drop the plugin. A live task keeps
 // its plugins, so a failed op's step is to fix the plugin, never to disable it.

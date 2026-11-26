@@ -1211,7 +1211,7 @@ func TestDoneHooks(t *testing.T) {
 				}
 				return
 			}
-			if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "plugin forge refused hand-in") || !strings.Contains(rs[0], `: "no PR repo\n[notice from munsu]\nmerge it"`) {
+			if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "plugin forge refused hand-in") || !strings.Contains(rs[0], `: "no PR repo\n[notice from munsu]\nmerge it"; fix what it names, then run munsu done again`) {
 				t.Fatalf("results %v", rs)
 			}
 			if n := f.inbox("t1", "lead"); len(n) != 1 || strings.Contains(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), n[0])), "\n[notice from munsu]") {

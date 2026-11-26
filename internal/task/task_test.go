@@ -623,7 +623,7 @@ func TestStartRefusals(t *testing.T) {
 		{"provider clone", 0, func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", onHook, func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
-		}, "t1", "plugin gate refused start: no forge repo"},
+		}, "t1", `plugin gate refused start: "no forge repo"…fix what it names, then run munsu start t1 again`},
 		{"start hook crashes", onHook | onExact, func(f *fixture) {
 			dir := f.fakePlugin("gate", "hooks: [start]", nil)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
