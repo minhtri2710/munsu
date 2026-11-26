@@ -287,7 +287,7 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 			continue
 		}
 		why, step := err.Error(), ""
-		if r, ok := err.(*refusal.Refusal); ok && r.Cause == fs.ErrNotExist {
+		if r := (*refusal.Refusal)(nil); errors.As(err, &r) && errors.Is(r.Cause, fs.ErrNotExist) {
 			why, step = r.Why, r.Step
 		}
 		for _, l := range strings.Split(why, "\n") {
