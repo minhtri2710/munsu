@@ -234,6 +234,9 @@ type In struct {
 	ConfigStep  string
 	ServiceStep func(state string, b beat.Beat) string
 	Notices     bool
+	// Capture is the <id>/<seat> whose capture a snapshot of no id carries, as one of that
+	// seat would.
+	Capture string
 }
 
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
@@ -254,28 +257,31 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 			}
 		}
 	}
+	capture := func(tag string, sv Seat, d taskdir.SeatDir, host pane.Host) {
+		var kept bool
+		s.Capture, kept = Screen(d, pane.SeatAddr(tag), sv.State, host)
+		switch {
+		case sv.State == SeatAlive || sv.State == SeatUnknown || len(s.Capture) > 0:
+		case sv.State == SeatStarting:
+			s.CaptureNote = fmt.Sprintf("%s is starting: munsu is spawning it, so it has no capture", tag)
+		case sv.Exit != "":
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, sv.Exit)
+		case kept:
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane is still open but shows nothing", tag)
+		default:
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
+		}
+	}
 	one := func(v *Task, d taskdir.SeatDir, host pane.Host) error {
 		i := slices.IndexFunc(v.Seats, func(sv Seat) bool { return sv.Name == seat })
 		if i < 0 {
 			return noSeat(id, seat)
 		}
 		v.Seats = v.Seats[i : i+1]
-		tag, state := id+"/"+seat, v.Seats[0].State
-		var kept bool
-		s.Capture, kept = Screen(d, pane.SeatAddr(tag), state, host)
-		switch {
-		case state == SeatAlive || state == SeatUnknown || len(s.Capture) > 0:
-		case state == SeatStarting:
-			s.CaptureNote = fmt.Sprintf("%s is starting: munsu is spawning it, so it has no capture", tag)
-		case v.Seats[0].Exit != "":
-			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, v.Seats[0].Exit)
-		case kept:
-			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane is still open but shows nothing", tag)
-		default:
-			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
-		}
+		capture(id+"/"+seat, v.Seats[0], d, host)
 		return nil
 	}
+	capID, capSeat, _ := strings.Cut(in.Capture, "/")
 	var statuses []plugin.Status
 	if in.CfgErr != nil {
 		s.ConfigError, s.ConfigStep = esc.Strip(in.CfgErr.Error()), in.ConfigStep
@@ -303,6 +309,9 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 			if err := one(&v, t.SeatDir(seat), host); err != nil {
 				return s, err
 			}
+		}
+		if i := slices.IndexFunc(v.Seats, func(sv Seat) bool { return sv.Name == capSeat }); id == "" && t.ID == capID && i >= 0 {
+			capture(in.Capture, v.Seats[i], t.SeatDir(capSeat), host)
 		}
 		s.Tasks = append(s.Tasks, v)
 	}

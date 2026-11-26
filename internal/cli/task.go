@@ -975,7 +975,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 	if len(as) == n {
 		return as, nil
 	}
-	s, err := a.snapshot(id, "", false)
+	s, err := a.snapshot(id, "", snapshot.In{})
 	if err != nil {
 		return nil, err
 	}
