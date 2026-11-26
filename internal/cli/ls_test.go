@@ -879,8 +879,20 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	}
 	write(t, filepath.Join(in, "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "fix.login/reviewer-1.r1", false, []byte("x\n")))
 	r.out.Reset()
-	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 {
+	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 || strings.Contains(r.out.String(), "inbox_error") {
 		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+	// An inbox that cannot be read is named, never read as empty.
+	os.Chmod(in, 0o300)
+	t.Cleanup(func() { os.Chmod(in, 0o700) })
+	r.out.Reset()
+	if code := r.run("ls", "--json"); code != 0 || !strings.Contains(r.out.String(), `"inbox_error": "open `+in+`: permission denied"`) {
+		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+	r.out.Reset()
+	r.a.tty = true
+	if code := r.run("ls"); code != 0 || !strings.Contains(r.out.String(), "fix.login/reviewer-1.r1 cannot be read") {
+		t.Fatalf("TTY: exit %d: %s", code, r.out.String())
 	}
 }
 

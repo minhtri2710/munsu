@@ -4482,7 +4482,7 @@ func TestBusyHold(t *testing.T) {
 			}
 			unread := func() string {
 				var names []string
-				for _, m := range f.load("t1").UnackedMail(tc.seat) {
+				for _, m := range f.unacked("t1", tc.seat) {
 					names = append(names, m+" from lead")
 				}
 				return "Unread: " + strings.Join(names, ", ") + "."
@@ -4584,7 +4584,7 @@ func TestBusyHold(t *testing.T) {
 					spell("new mail after four rings", true, "20m0s", "")
 				}
 			}
-			mail := f.load("t1").UnackedMail(tc.seat)
+			mail := f.unacked("t1", tc.seat)
 			tc.end(f)
 			f.files()
 			f.files()
@@ -4939,6 +4939,15 @@ func TestPanes(t *testing.T) {
 		skips := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "skips its passes") })
 		if k := known(); len(k) != 6 || len(skips) != 1 {
 			t.Fatalf("an unreadable tasks/: memory %q, lines %q", k, skips)
+		}
+		// An unreadable inbox is logged once, not read as empty.
+		in := f.sd("t1", "advisor-2.r1").Inbox()
+		os.Chmod(in, 0o300)
+		f.files()
+		f.files()
+		os.Chmod(in, 0o700)
+		if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "inbox of t1/advisor-2.r1 cannot be read") })); n != 1 {
+			t.Fatalf("%d lines for an unreadable inbox: %q", n, f.logs)
 		}
 		os.RemoveAll(f.path("t9"))
 		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{}); err != nil {
@@ -7134,6 +7143,15 @@ func TestSpawnFailNotice(t *testing.T) {
 	}
 }
 
+func (f *fixture) unacked(id, seat string) []string {
+	f.t.Helper()
+	mail, err := f.load(id).UnackedMail(seat)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return mail
+}
+
 func (f *fixture) load(id string) *task.Task {
 	f.t.Helper()
 	tk, err := task.Load(f.e, id)
@@ -7462,8 +7480,8 @@ func TestEndedReaderRefusal(t *testing.T) {
 	f.vote("t1", "reviewer-2.r1", "PASS")
 	f.files()
 	tk := f.load("t1")
-	if len(tk.UnackedMail(reader)) != 0 {
-		t.Fatalf("a refusal counts as unacked: %v", tk.UnackedMail(reader))
+	if len(f.unacked("t1", reader)) != 0 {
+		t.Fatalf("a refusal counts as unacked: %v", f.unacked("t1", reader))
 	}
 	lead := len(f.inbox("t1", "lead"))
 	f.clock = f.clock.Add(time.Hour)
@@ -7480,8 +7498,8 @@ func TestEndedReaderRefusal(t *testing.T) {
 	}
 	f.files()
 	n := f.inbox("t1", "lead")
-	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
-		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
+	if len(f.unacked("t1", reader)) != 1 || len(n) != lead+1 {
+		t.Fatalf("unacked %v, lead inbox %v", f.unacked("t1", reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.sd("t1", reader).Inbox() + "/: " + f.load("t1").UnackedMail(reader)[0] + " from lead."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.sd("t1", reader).Inbox() + "/: " + f.unacked("t1", reader)[0] + " from lead."}, []string{"its pane is gone"})
 }

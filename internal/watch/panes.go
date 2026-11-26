@@ -628,11 +628,26 @@ func (w *watcher) doorbells(t *task.Task, ps *pass) {
 
 // unacked is b.t.UnackedMail of b's seat, none without a read while its inbox stays empty.
 func (w *watcher) unacked(b box) []string {
-	ents, _ := w.memo.list(w.seatDir(b.t, b.seat).Inbox(), taskdir.SendOrder)
+	ents, err := w.memo.list(w.seatDir(b.t, b.seat).Inbox(), taskdir.SendOrder)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	w.inboxErr(b, err)
 	if len(ents) == 0 {
 		return nil
 	}
 	return b.t.UnackedIn(b.seat, ents)
+}
+
+// inboxErr logs once that b's inbox cannot be read, err, until a read of it succeeds; its mail
+// may be more than the watcher rings for.
+func (w *watcher) inboxErr(b box, err error) {
+	k := key{"inbox", b.addr()}
+	if err == nil {
+		delete(w.logged, k)
+		return
+	}
+	w.once(b.t.ID, k, fmt.Sprintf("the inbox of %s cannot be read, so it may hold more mail than is rung for: %v", b.addr(), err))
 }
 
 // doorbell walks the doorbell ladder of inbox b, its host calls off mu; a step whose task
@@ -642,7 +657,8 @@ func (w *watcher) unacked(b box) []string {
 // ends with unacked mail tells the lead which mail it never read.
 func (w *watcher) doorbell(b box) {
 	t := b.t
-	mail := b.t.UnackedMail(b.seat)
+	mail, err := b.t.UnackedMail(b.seat)
+	w.inboxErr(b, err)
 	bl := w.bells[b.addr()]
 	if len(mail) == 0 || w.held(b) || !w.same(t) {
 		delete(w.bells, b.addr())
@@ -991,7 +1007,8 @@ func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) err
 	}
 	mail, unclaimed := make([][]string, len(g)), false
 	for i, t := range g {
-		mail[i] = t.UnclaimedLead()
+		mail[i], err = t.UnclaimedLead()
+		w.inboxErr(box{t, taskdir.Lead}, err)
 		unclaimed = unclaimed || len(mail[i]) > 0
 	}
 	if !unclaimed {
@@ -1039,7 +1056,8 @@ func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind
 	if kind != task.NoticeUndeliveredHeld {
 		w.undel[b.addr()] = w.sys.now()
 	}
-	mail := b.t.UnackedMail(b.seat)
+	mail, err := b.t.UnackedMail(b.seat)
+	w.inboxErr(b, err)
 	names := task.UnreadMail(w.seatDir(b.t, b.seat).Inbox(), mail)
 	why = strings.TrimSuffix(why, ".")
 	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)

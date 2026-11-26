@@ -71,6 +71,8 @@ type Task struct {
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
 	// for: munsu inbox <id>, or a stopped task's record lead inbox.
 	UnackedNext string `json:"unacked_next,omitempty"`
+	// InboxError is why the lead's inbox cannot be read, which may hold more than Unacked.
+	InboxError string `json:"inbox_error,omitempty"`
 	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
 	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
 	Queued   int               `json:"queued,omitempty"`
@@ -180,8 +182,10 @@ type Seat struct {
 	State     SeatState `json:"state"`
 	Attention string    `json:"attention,omitempty"`
 	Unacked   int       `json:"unacked"`
-	Dynamic   bool      `json:"dynamic"`
-	Hold      bool      `json:"hold"`
+	// InboxError is why the seat's inbox cannot be read, which may hold more than Unacked.
+	InboxError string `json:"inbox_error,omitempty"`
+	Dynamic    bool   `json:"dynamic"`
+	Hold       bool   `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
 	Tree         string               `json:"tree,omitempty"`
 	Branch       string               `json:"branch,omitempty"`
@@ -349,8 +353,9 @@ func olderList(rs []task.DoneRecord) []Older {
 }
 
 func stoppedView(r *task.Record) Task {
+	mail, merr := r.UnackedMail("lead")
 	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
-		Unacked: len(r.UnackedMail("lead")), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
+		Unacked: len(mail), InboxError: inboxError(merr), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
 		Stopped:  &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: string(r.Task.Dir()), PendingApply: r.PendingApply()},
 		Delivery: r.DeliveryStatus(),
 		Older:    olderList(r.Older)}
@@ -386,14 +391,22 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 			continue
 		}
 		st := ss.Seat
+		mail, merr := t.UnackedMail(name)
 		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
-			Unacked: len(t.UnackedMail(name)), Exit: t.SeatDir(name).ExitWhy(st.Gen)}
+			Unacked: len(mail), InboxError: inboxError(merr), Exit: t.SeatDir(name).ExitWhy(st.Gen)}
 		_, sv.Dynamic = t.Dynamic[name]
 		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
 		more(&sv, ss, sd)
 		out = append(out, sv)
 	}
 	return out
+}
+
+func inboxError(err error) string {
+	if err == nil {
+		return ""
+	}
+	return esc.OneLine(err.Error())
 }
 
 func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
@@ -403,9 +416,9 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
 	dir := t.Dir()
-	mail := t.UnackedMail("lead")
+	mail, merr := t.UnackedMail("lead")
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(mail), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
+		Unacked: len(mail), InboxError: inboxError(merr), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
 	}

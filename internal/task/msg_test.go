@@ -756,7 +756,7 @@ func TestNotices(t *testing.T) {
 			} else {
 				os.WriteFile(filepath.Join(in, tc.file), taskdir.Message("munsu", "t2/lead", false, []byte(tc.body)), 0o600)
 			}
-			got := tk.LeadNotices(tk.UnackedMail("lead"))
+			got := tk.LeadNotices(unacked(t, tk, "lead"))
 			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
 				t.Errorf("notices %q, want one line holding %q and no control byte", got, tc.want)
 			}
@@ -780,7 +780,16 @@ func TestNoticesSendOrder(t *testing.T) {
 	if err := cmp.Or(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, "exit_t2_c_1"), nil, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if got := tk.LeadNotices(tk.UnackedMail("lead")); len(got) != 2 || got[0] != "sent first" || got[1] != "sent second" {
+	if got := tk.LeadNotices(unacked(t, tk, "lead")); len(got) != 2 || got[0] != "sent first" || got[1] != "sent second" {
 		t.Errorf("notices %q, want sent first, then sent second", got)
 	}
+}
+
+func unacked(t *testing.T, tk *Task, seat string) []string {
+	t.Helper()
+	mail, err := tk.UnackedMail(seat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mail
 }
