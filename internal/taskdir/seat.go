@@ -197,7 +197,7 @@ func (d SeatDir) Read() SeatState {
 	_, s.HoldErr = os.Lstat(d.Hold())
 	held, err := os.ReadDir(d.Held())
 	s.Held, s.HeldErr = len(held), err
-	s.Busy, s.BusyErr = store.ReadNoFollow(d.Busy(), 256)
+	s.Busy, s.BusyErr = d.ReadBusy()
 	_, s.DoneErr = os.Lstat(d.Done())
 	s.Hold, s.Done = s.HoldErr == nil, s.DoneErr == nil
 	s.Status = d.ReadStatus()
@@ -208,6 +208,12 @@ func (d SeatDir) Read() SeatState {
 	}
 	return s
 }
+
+// BusyCap is the most of rw/busy a read takes.
+const BusyCap = 256
+
+// ReadBusy reads the rw/busy in d, which a harness hook writes.
+func (d SeatDir) ReadBusy() ([]byte, error) { return store.ReadNoFollow(d.Busy(), BusyCap) }
 
 const StatusCap = 200
 

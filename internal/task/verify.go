@@ -182,7 +182,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)}
 		if p.OK() {
 			st, _ := t.seat(s)
-			data, _ := store.ReadNoFollow(t.SeatDir(s).Busy(), 256)
+			data, _ := t.SeatDir(s).ReadBusy()
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
 			if p.Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
 				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $"+harness.BusyEnv+" in its live pass", again))
@@ -422,7 +422,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		return err
 	}
 	idle := wait(func() bool {
-		data, _ := store.ReadNoFollow(t.SeatDir(name).Busy(), 256)
+		data, _ := t.SeatDir(name).ReadBusy()
 		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen)
 	})
 	if add("idle", idle) {

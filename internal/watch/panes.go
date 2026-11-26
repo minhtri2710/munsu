@@ -255,7 +255,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
 	fi, _ := os.Lstat(w.seatDir(t, s).Busy())
-	data, _ := store.ReadNoFollow(w.seatDir(t, s).Busy(), 256)
+	data, _ := w.seatDir(t, s).ReadBusy()
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen.
@@ -862,7 +862,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == proc.Unknown:
 		return wait
 	}
-	data, _ := store.ReadNoFollow(w.seatDir(t, b.seat).Busy(), 256)
+	data, _ := w.seatDir(t, b.seat).ReadBusy()
 	bz := harness.ParseBusy(data, st.Gen)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
 	hold := wait
