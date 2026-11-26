@@ -24,7 +24,7 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"GET", "/v1/health", "", "", "", 401, "bearer"},
 		{"GET", "/v1/health", "Bearer wrong", "", "", 401, "bearer"},
-		{"GET", "/v1/health", bearer, "", "", 200, `"watcher":"stopped"`},
+		{"GET", "/v1/health", bearer, "", "", 200, `{"status":"ok","watcher":"stopped"}`},
 		{"GET", "/v1/tasks", bearer, "", "", 200, `"tasks":[]`},
 		{"GET", "/v1/tasks/not-here", bearer, "", "", 404, "task not found"},
 		{"GET", "/v1/no-route", bearer, "", "", 404, "route not found"},

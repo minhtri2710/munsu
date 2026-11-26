@@ -155,7 +155,13 @@ func (s *server) watcher() string {
 }
 
 func (s *server) health(w http.ResponseWriter, _ *http.Request) {
-	send(w, http.StatusOK, map[string]string{"status": "ok", "watcher": s.watcher()})
+	state, b := beat.Readiness(s.home, proc.Probe, time.Now())
+	send(w, http.StatusOK, struct {
+		Status  string    `json:"status"`
+		Watcher string    `json:"watcher"`
+		Beat    time.Time `json:"watcher_beat,omitzero"`
+		Ready   time.Time `json:"watcher_ready,omitzero"`
+	}{"ok", state, b.Time.UTC(), b.Ready.UTC()})
 }
 
 func (s *server) list(w http.ResponseWriter, _ *http.Request) {

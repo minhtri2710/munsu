@@ -22,7 +22,7 @@ characters (a trailing newline is fine).
 
 | Method and path | Result |
 | --- | --- |
-| `GET /v1/health` | `200` with `status: "ok"` and the current `watcher` state. |
+| `GET /v1/health` | `200` with `status: "ok"`, the `watcher` state (`ready`, `starting`, `stale`, `stopped` or `unknown`), and, once the watcher has written a heartbeat, `watcher_beat` (its last heartbeat) and `watcher_ready` (the end of its first pass) in UTC. |
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |

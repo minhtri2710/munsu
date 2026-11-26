@@ -657,6 +657,7 @@ munsu status`,
 			if err := task.Status(a.e, msg, p); err != nil {
 				return err
 			}
+			a.queued("its pane host's status display waits")
 			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, ui.Good("status recorded")+ui.Dim("; munsu ls shows it")) })
 			return nil
 		}}

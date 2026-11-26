@@ -96,7 +96,8 @@ use `munsu queue` or `munsu queue --json` to check why it is waiting, or
 
 Messages go through files, not the pane: `munsu send <to> <text>` queues one, the watcher links it
 into the recipient's inbox and rings a doorbell in its pane, and `munsu inbox` prints and acks it.
-If the watcher stops, `send` and `done` still queue, and what they queue waits for it.
+If the watcher stops, `send` and `done` still queue, and what they queue waits for it; they, and
+`status`, warn when the watcher is not ready, and `munsu ls` notes a stopped or stale watcher.
 
 ## Commands
 
