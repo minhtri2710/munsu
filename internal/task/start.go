@@ -484,7 +484,7 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 // unstarted is the error of a written task whose seats did not all start: each such seat with
 // its cause and, for a reader of the open round, when that round counts it absent.
 func (t *Task) unstarted(err error) error {
-	r, open := t.CurrentRound()
+	r, open, _ := t.CurrentRound()
 	due, derr := t.RoundDue()
 	var errs []error
 	for _, f := range SpawnFailures(err) {
@@ -562,7 +562,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		return nil, err
 	}
-	release, err := t.markSpawning(t.seats()...)
+	// A round file that cannot be read leaves out the readers; convene returns its error.
+	seats, _ := t.seats()
+	release, err := t.markSpawning(seats...)
 	if err != nil {
 		return nil, err
 	}
@@ -576,7 +578,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		}
 	}
 	var errs []error
-	for _, s := range t.seats() {
+	for _, s := range seats {
 		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true)))
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)

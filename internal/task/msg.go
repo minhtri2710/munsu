@@ -249,7 +249,8 @@ func (e Env) HoldNote(to string) string {
 func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) error {
 	if _, ok := t.Layout.Roles[seat]; ok {
 		why = fmt.Sprintf("%s is a role of layout %s, not a seat", seat, t.Layout.Name)
-		for _, s := range t.seats() {
+		seats, _ := t.seats()
+		for _, s := range seats {
 			r, _ := t.Layout.SeatRole(s)
 			ok, _ := route(s)
 			if st, err := t.seat(s); r == seat && ok && err == nil && !st.Retired {
@@ -332,7 +333,7 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 		case t.Layout.Roles[role].Access == layout.AccessRead:
 			why = readerWhy
 		case to == taskdir.Lead:
-		case !slices.Contains(t.seats(), to):
+		case !t.isSeat(to):
 			why = fmt.Sprintf("%s is neither a seat of layout %s nor a spawned seat of task %s%s", esc.Strip(to), t.Layout.Name, t.ID, reach)
 		default:
 			if s, _ := t.seat(to); s.Retired {
@@ -770,7 +771,7 @@ func (e *AmbiguousError) Error() string {
 // Resolve turns <id>/<seat> or a bare seat into a task and seat. In a seat a bare name
 // is its own task's; from the lead it must be unique among live tasks.
 func Resolve(e Env, addr string) (id, seat string, err error) {
-	return resolve(e, addr, func(t *Task, seat string) bool { return slices.Contains(t.seats(), seat) })
+	return resolve(e, addr, (*Task).isSeat)
 }
 
 // ResolveSend is Resolve for send, where a bare name also means a seat with a seat.yaml, as a
@@ -778,8 +779,15 @@ func Resolve(e Env, addr string) (id, seat string, err error) {
 func ResolveSend(e Env, addr string) (id, seat string, err error) {
 	return resolve(e, addr, func(t *Task, seat string) bool {
 		_, err := os.Lstat(t.SeatDir(seat).SeatYAML())
-		return err == nil || slices.Contains(t.seats(), seat)
+		return err == nil || t.isSeat(seat)
 	})
+}
+
+// isSeat reports whether seat is in t's recovery seat set; while the round file cannot be read,
+// that set holds no reader.
+func (t *Task) isSeat(seat string) bool {
+	seats, _ := t.seats()
+	return slices.Contains(seats, seat)
 }
 
 func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string, err error) {

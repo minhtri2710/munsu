@@ -786,6 +786,14 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	os.Chmod(string(r1), 0o700)
+	// A verdict that cannot be read skips the tally, logged once, and writes nothing.
+	os.Mkdir(f.sd("t1", "reviewer-2.r1").Verdict(), 0o700)
+	f.files()
+	f.files()
+	os.Remove(f.sd("t1", "reviewer-2.r1").Verdict())
+	if r, n := f.read(f.dir("t1").Round()), len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "its rounds wait for a pass") })); r != "1 "+sha+" open\n" || n != 1 || len(f.inbox("t1", "lead")) != 0 {
+		t.Fatalf("an unreadable verdict: round %q, logs %q, lead %v", r, f.logs, f.inbox("t1", "lead"))
+	}
 	os.Chmod(f.path("t1"), 0o500)
 	f.files()
 	f.files()
@@ -6985,7 +6993,7 @@ func TestCouncilRerun(t *testing.T) {
 				if err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
 					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
 				}
-				if seats := d.Spawns(); !slices.Equal(seats, []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"}) {
+				if seats, err := d.Spawns(); err != nil || !slices.Equal(seats, []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"}) {
 					t.Fatalf("a dry run of the rerun lists seats %v", seats)
 				}
 				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {

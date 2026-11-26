@@ -454,12 +454,14 @@ func (t *Task) seat(name string) (*taskdir.Seat, error) { return t.SeatDir(name)
 
 func (t *Task) ident(seat string) (proc.Ident, error) { return t.SeatDir(seat).ReadIdent() }
 
-func (t *Task) CurrentRound() (taskdir.Round, bool) {
-	rs, _ := t.dir.Rounds()
-	if len(rs) == 0 || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
-		return taskdir.Round{}, false
+// CurrentRound is the open round, if the latest round is open; err is why the round file cannot
+// be read.
+func (t *Task) CurrentRound() (taskdir.Round, bool, error) {
+	rs, err := t.dir.Rounds()
+	if err != nil || len(rs) == 0 || rs[len(rs)-1].Outcome != taskdir.RoundOpen {
+		return taskdir.Round{}, false, err
 	}
-	return rs[len(rs)-1], true
+	return rs[len(rs)-1], true, nil
 }
 
 func (t *Task) RoundDue() (time.Time, error) {
@@ -468,13 +470,14 @@ func (t *Task) RoundDue() (time.Time, error) {
 }
 
 // readerDone reports whether reader seat is past its turn, so the watcher no longer checks it:
-// it has a verdict or is not in the open round.
+// it has a verdict or is not in the open round. While the round file cannot be read it is not
+// done, so the watcher keeps checking it.
 func (t *Task) readerDone(seat string) bool {
 	if t.voted(seat) {
 		return true
 	}
-	_, ok := t.ReaderRound(seat)
-	return !ok
+	_, ok, err := t.ReaderRound(seat)
+	return !ok && err == nil
 }
 
 // ReaderFinal reports whether seat, read as st, is a reader the watcher no longer polls: it has
@@ -492,11 +495,12 @@ func (t *Task) CanGoSilent(seat string, st *taskdir.Seat, busy []byte) bool {
 		harness.ParseBusy(busy, st.Gen) != harness.Idle && !harness.Failed(busy, st.Gen)
 }
 
-// ReaderRound is the open round, and whether seat is one of its readers.
-func (t *Task) ReaderRound(seat string) (taskdir.Round, bool) {
-	r, ok := t.CurrentRound()
+// ReaderRound is the open round, and whether seat is one of its readers; err is why the round
+// file cannot be read.
+func (t *Task) ReaderRound(seat string) (taskdir.Round, bool, error) {
+	r, ok, err := t.CurrentRound()
 	n, _ := taskdir.ParseName(seat)
-	return r, ok && n.Round == r.N
+	return r, ok && n.Round == r.N, err
 }
 
 func (t *Task) Readers(n int) []string {
@@ -510,23 +514,28 @@ func (t *Task) Readers(n int) []string {
 }
 
 // seats is the recovery seat set: the layout's seats, the dynamic seats and the open round's
-// readers.
-func (t *Task) seats() []string {
+// readers; err is why the round file cannot be read, when the set lacks those readers.
+func (t *Task) seats() ([]string, error) {
 	s := append(t.Layout.Seats(), slices.Sorted(maps.Keys(t.Dynamic))...)
-	if r, ok := t.CurrentRound(); ok {
+	r, ok, err := t.CurrentRound()
+	if ok {
 		s = append(s, t.Readers(r.N)...)
 	}
-	return s
+	return s, err
 }
 
 // Spawns lists the task's seats as start sees them: the recovery set, plus a council's first
 // readers while it has no round, as convene opens one. A resume skips the live and finished ones.
-func (t *Task) Spawns() []string {
-	s := t.seats()
-	if rs, _ := t.dir.Rounds(); len(rs) == 0 && t.Layout.Council {
+func (t *Task) Spawns() ([]string, error) {
+	s, err := t.seats()
+	if err != nil {
+		return nil, err
+	}
+	rs, err := t.dir.Rounds()
+	if len(rs) == 0 && err == nil && t.Layout.Council {
 		s = append(s, t.Readers(1)...)
 	}
-	return s
+	return s, err
 }
 
 func (t *Task) kids(e Env, seat string) ([]*Task, error) {

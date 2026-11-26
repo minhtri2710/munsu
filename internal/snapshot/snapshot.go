@@ -75,13 +75,15 @@ type Task struct {
 	InboxError string `json:"inbox_error,omitempty"`
 	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
 	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
-	Queued   int               `json:"queued,omitempty"`
-	Seats    []Seat            `json:"seats"`
-	Rounds   []Round           `json:"rounds"`
-	Plugins  []Plugin          `json:"plugins"`
-	Stopped  *Stopped          `json:"stopped,omitempty"`
-	Older    []Older           `json:"older,omitzero"`
-	Delivery map[string]string `json:"delivery,omitempty"`
+	Queued int     `json:"queued,omitempty"`
+	Seats  []Seat  `json:"seats"`
+	Rounds []Round `json:"rounds"`
+	// RoundsUnreadable is why the round file cannot be read, which leaves Rounds empty.
+	RoundsUnreadable string            `json:"rounds_unreadable,omitempty"`
+	Plugins          []Plugin          `json:"plugins"`
+	Stopped          *Stopped          `json:"stopped,omitempty"`
+	Older            []Older           `json:"older,omitzero"`
+	Delivery         map[string]string `json:"delivery,omitempty"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
@@ -221,6 +223,8 @@ type Reason struct {
 	Verdict taskdir.Verdict `json:"verdict"`
 	Text    string          `json:"text"`
 	Path    string          `json:"path,omitempty"`
+	// Unreadable is why the seat's verdict file cannot be read, which leaves Verdict empty.
+	Unreadable string `json:"unreadable,omitempty"`
 }
 
 type Plugin struct {
@@ -372,13 +376,21 @@ func stoppedView(r *task.Record) Task {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
 	v.Seats = seats(r.Task, r.Task.Dir(), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
-	rs, _ := r.Task.Dir().Rounds()
+	rs, err := r.Task.Dir().Rounds()
+	v.RoundsUnreadable = roundsUnreadable(r.Task.Dir(), err)
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N)})
 		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
 	}
 	v.Done = seatsDone(v)
 	return v
+}
+
+func roundsUnreadable(dir taskdir.Dir, err error) string {
+	if err == nil {
+		return ""
+	}
+	return esc.Strip(fmt.Sprintf("round file %s: %s; fix it, then check again with munsu ls", dir.Round(), esc.OneLine(err.Error())))
 }
 
 func seatsDone(v Task) bool {
@@ -478,7 +490,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
-	rs, _ := dir.Rounds()
+	rs, err := dir.Rounds()
+	v.RoundsUnreadable = roundsUnreadable(dir, err)
 	for _, r := range rs {
 		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
 		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {
@@ -523,7 +536,11 @@ func pluginStatus(dir taskdir.Dir, n string) string {
 func reasons(t *task.Task, n int) []Reason {
 	out := []Reason{}
 	for _, rd := range t.Readers(n) {
-		m, _ := t.SeatDir(rd).ReadMark()
+		m, err := t.SeatDir(rd).ReadMark()
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			out = append(out, Reason{Seat: rd, Unreadable: esc.Strip(fmt.Sprintf("verdict of %s/%s: %s; fix or remove %s", t.ID, rd, esc.OneLine(err.Error()), t.SeatDir(rd).Verdict()))})
+			continue
+		}
 		if m.Verdict == "" {
 			continue
 		}

@@ -20,8 +20,8 @@ import (
 )
 
 func endRound(f *fixture, tk *Task) {
-	r, ok := tk.CurrentRound()
-	if !ok {
+	r, ok, err := tk.CurrentRound()
+	if err != nil || !ok {
 		f.t.Fatal("no open round")
 	}
 	if err := tk.dir.AppendRounds(taskdir.Round{N: r.N, Sha: r.Sha, Outcome: taskdir.RoundPass}); err != nil {
