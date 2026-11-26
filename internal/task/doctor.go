@@ -180,7 +180,10 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}
-	ents, _ := os.ReadDir(e.Home.Done())
+	ents, err := os.ReadDir(e.Home.Done())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, nil, err
+	}
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
 		dir, t := taskdir.Dir(e.Home.Done(d.Name())), Task{}
