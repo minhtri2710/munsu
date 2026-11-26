@@ -92,19 +92,28 @@ type DoneRecord struct {
 // Records are the tasks/.done records of id, newest first. The id is matched whole: a.b.<seconds>
 // is not a's.
 func Records(e Env, id string) ([]DoneRecord, error) {
+	recs, err := doneRecords(e, id)
+	return recs[id], err
+}
+
+// doneRecords are the tasks/.done records by id, each newest first, of id alone or, when id is
+// empty, of every id, from one read of the dir.
+func doneRecords(e Env, id string) (map[string][]DoneRecord, error) {
 	ents, err := os.ReadDir(e.Home.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	var out []DoneRecord
+	out := map[string][]DoneRecord{}
 	for _, d := range ents {
-		if rid, sec, ok := doneName(d.Name()); ok && rid == id && d.IsDir() {
-			out = append(out, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(d.Name())})
+		if rid, sec, ok := doneName(d.Name()); ok && (id == "" || rid == id) && d.IsDir() {
+			out[rid] = append(out[rid], DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(d.Name())})
 		}
 	}
-	slices.SortFunc(out, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	for _, recs := range out {
+		slices.SortFunc(recs, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	}
 	return out, nil
 }
 
@@ -127,6 +136,11 @@ func Stopped(e Env, id string) (*Record, error) {
 // StoppedAs finds the archived task with this exact identity, even if its ID has been reused.
 func StoppedAs(e Env, id, uuid string) (*Record, error) {
 	recs, err := Records(e, id)
+	return stoppedIn(e, id, uuid, recs, err)
+}
+
+// stoppedIn is StoppedAs over recs, the records of id that a read of tasks/.done gave with err.
+func stoppedIn(e Env, id, uuid string, recs []DoneRecord, err error) (*Record, error) {
 	for i := range recs {
 		if r, err := record(e, id, recs, i); err == nil && r.UUID == uuid {
 			return r, nil
@@ -138,11 +152,15 @@ func StoppedAs(e Env, id, uuid string) (*Record, error) {
 // LoadAs loads task id whose uuid is uuid: the live task, or once it stopped, the tasks/.done
 // record that holds it.
 func LoadAs(e Env, id, uuid string) (*Task, error) {
+	return loadAs(e, id, uuid, func() (*Record, error) { return StoppedAs(e, id, uuid) })
+}
+
+func loadAs(e Env, id, uuid string, stopped func() (*Record, error)) (*Task, error) {
 	t, err := Load(e, id)
 	if err == nil && t.UUID == uuid {
 		return t, nil
 	}
-	if r, _ := StoppedAs(e, id, uuid); r != nil {
+	if r, _ := stopped(); r != nil {
 		return r.Task, nil
 	}
 	if err == nil {

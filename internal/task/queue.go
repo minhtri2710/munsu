@@ -199,18 +199,57 @@ func queueCycle(q []queuedStart) string {
 	return ""
 }
 
+// queueView reads tasks/.done once, and each task its view loads once, for every status it gives.
 type queueView struct {
-	env    Env
-	items  map[TaskRef]queuedStart
-	strict map[TaskRef]QueueProgress
+	env     Env
+	items   map[TaskRef]queuedStart
+	strict  map[TaskRef]QueueProgress
+	done    map[string][]DoneRecord
+	doneErr error
+	indexed bool
+	stopped map[TaskRef]stoppedRef
+	loaded  map[TaskRef]loadedRef
+}
+
+type stoppedRef struct {
+	r   *Record
+	err error
+}
+
+type loadedRef struct {
+	t   *Task
+	err error
 }
 
 func viewQueue(e Env, q []queuedStart) *queueView {
-	v := &queueView{env: e, items: make(map[TaskRef]queuedStart, len(q)), strict: make(map[TaskRef]QueueProgress)}
+	v := &queueView{env: e, items: make(map[TaskRef]queuedStart, len(q)), strict: make(map[TaskRef]QueueProgress),
+		stopped: make(map[TaskRef]stoppedRef), loaded: make(map[TaskRef]loadedRef)}
 	for _, k := range q {
 		v.items[TaskRef{k.ID, k.UUID}] = k
 	}
 	return v
+}
+
+func (v *queueView) stoppedAs(ref TaskRef) (*Record, error) {
+	if s, ok := v.stopped[ref]; ok {
+		return s.r, s.err
+	}
+	if !v.indexed {
+		v.done, v.doneErr = doneRecords(v.env, "")
+		v.indexed = true
+	}
+	r, err := stoppedIn(v.env, ref.ID, ref.UUID, v.done[ref.ID], v.doneErr)
+	v.stopped[ref] = stoppedRef{r, err}
+	return r, err
+}
+
+func (v *queueView) loadAs(ref TaskRef) (*Task, error) {
+	if l, ok := v.loaded[ref]; ok {
+		return l.t, l.err
+	}
+	t, err := loadAs(v.env, ref.ID, ref.UUID, func() (*Record, error) { return v.stoppedAs(ref) })
+	v.loaded[ref] = loadedRef{t, err}
+	return t, err
 }
 
 func (view *queueView) status(k queuedStart) QueueItem {
@@ -233,7 +272,7 @@ func (view *queueView) status(k queuedStart) QueueItem {
 			v.Blocked = append(v.Blocked, d.ID+" is queued")
 			continue
 		}
-		t, err := LoadAs(view.env, d.ID, d.UUID)
+		t, err := view.loadAs(d)
 		switch {
 		case err != nil:
 			v.Blocked = append(v.Blocked, d.ID+" is unavailable")
@@ -272,7 +311,7 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	if t, err := Load(v.env, ref.ID); err == nil && t.UUID == ref.UUID {
 		return QueueProgress{State: QueueRunning}
 	}
-	r, err := StoppedAs(v.env, ref.ID, ref.UUID)
+	r, err := v.stoppedAs(ref)
 	switch {
 	case err != nil:
 		return QueueProgress{QueueFailed, err.Error()}
@@ -515,12 +554,11 @@ func makeStartDir(e Env, t *Task, o StartOpts) error {
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
 // cancellation and lets the next watcher reconcile an interrupted launch by UUID.
 func DispatchQueue(ctx context.Context, e Env) error {
-	q, err := readQueue(e.Home)
-	if err != nil || len(q) == 0 {
-		return err
+	if fi, err := os.Stat(e.Home.Queue()); errors.Is(err, fs.ErrNotExist) || err == nil && fi.Size() == 0 {
+		return nil
 	}
 	var k queuedStart
-	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+	err := changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		view := viewQueue(e, q)
 		for i := range q {
 			if q[i].Starting {
