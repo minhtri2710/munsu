@@ -58,11 +58,19 @@ type model struct {
 	spinning        bool
 	timers          map[string]timer.Model
 	list, scr       viewport.Model
-	box             [4]int // the seat list pane's x, y, w, h, for a click
+	hit             seatHit
 	help            help.Model
 	note            string
 	w, h            int
 	err             error
+}
+
+// seatHit is the seat list panel the last render drew, x, y, w and h with its border, and the
+// lines each of its rows spans, for a click.
+type seatHit struct {
+	x, y, w, h int
+	at         [][2]int
+	rows       []string
 }
 
 type fetched struct {
@@ -495,13 +503,13 @@ func (m *model) pick(sel string) tea.Cmd {
 }
 
 func (m *model) click(x, y int) tea.Cmd {
-	bx, by, bw, bh := m.box[0], m.box[1], m.box[2], m.box[3]
-	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
+	h := m.hit
+	if x <= h.x || x >= h.x+h.w-1 || y <= h.y || y >= h.y+h.h-1 {
 		return nil
 	}
-	g, row := snapshot.Grow(m.d.Labels, m.shown(), bw-6, rows{m: m}), m.list.YOffset()+y-by-1
-	if i := slices.IndexFunc(g.At, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
-		return m.pick(g.Rows[i])
+	row := m.list.YOffset() + y - h.y - 1
+	if i := slices.IndexFunc(h.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
+		return m.pick(h.rows[i])
 	}
 	return nil
 }
