@@ -84,6 +84,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 	t.Setenv("FAKE_OUT", out)
 	t.Setenv("GOCACHE", "/human/gocache")
+	t.Setenv("LC_ALL", "vi_VN.UTF-8")
 
 	g := Git{Dir: cwd, Env: slices.Concat(os.Environ(), []string{"PATH=" + good})}
 	if _, err := g.Run(context.Background(), "status", "--porcelain"); err != nil {
@@ -99,8 +100,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 	env, _ := os.ReadFile(filepath.Join(out, "env"))
 	lines := strings.Split(string(env), "\n")
-	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) {
-		t.Fatalf("env lost a variable or the PATH:\n%s", env)
+	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) || !slices.Contains(lines, "LC_ALL=C") || slices.Contains(lines, "LC_ALL=vi_VN.UTF-8") {
+		t.Fatalf("env lost a variable or the PATH, or kept the Human's locale:\n%s", env)
 	}
 
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler

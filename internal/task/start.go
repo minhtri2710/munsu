@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -456,11 +457,12 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 			return t.gone(e, err)
 		}
 	}
-	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		if gone := t.gone(e, err); errors.As(gone, new(*refusal.Refusal)) || !strings.Contains(err.Error(), "Needed a single revision") {
-			return gone
+	// rev-parse --verify -q exits 1 with no message when the ref names no commit.
+	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "-q", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
+		if ee := (*exec.ExitError)(nil); !errors.As(err, &ee) || ee.ExitCode() != 1 {
+			return t.gone(e, err)
 		}
-		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet (%v)", t.BaseBranch, t.Project, err), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
+		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
 	}
 	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(t.ID, "*"))
 	if err != nil {
