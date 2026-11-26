@@ -256,7 +256,18 @@ type check struct {
 	Fix    string `json:"fix,omitempty"`
 	// group is the TTY panel; label and meta name the row in it.
 	group, label, meta string
+	// quarantined: the row is a quarantined plugin's, which only plugin enable lifts.
+	quarantined bool
 }
+
+// The doctor panels a check is in.
+const (
+	groupTools     = "Tools"
+	groupConfig    = "Config"
+	groupHosts     = "Hosts"
+	groupProviders = "Providers"
+	groupPlugins   = "Plugins"
+)
 
 type doctorNotice struct {
 	Project string `json:"project"`
@@ -288,12 +299,12 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	if !pluginsOnly {
 		for _, tool := range []string{"git", "ps", "lsof"} {
 			_, err := exec.LookPath(tool)
-			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: "Tools", label: tool})
+			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: groupTools, label: tool})
 		}
 		if a.cfgErr != nil {
 			skipped = "host, provider and plugin checks skipped: " + snapshot.ConfigDoesNotLoad
 			notes = append(notes, skipped)
-			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
+			cs = append(cs, check{Name: "config", Detail: esc.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: groupConfig, label: "config.yaml"})
 		}
 		if mode, loose := config.LooseMode(a.e.Home); loose {
 			notes = append(notes, fmt.Sprintf("%s is mode %#o, so group or others can read it, and it can hold plugin settings such as a notify topic; run chmod 600 %s", a.e.Home.Config(), mode, a.e.Home.Config()))
@@ -305,14 +316,14 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 					causes[i] = r.Why
 				}
 				fix := a.leadStep("add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check")
-				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
+				cs = append(cs, check{Name: "prompts", Detail: esc.Strip(strings.Join(causes, "; ")), Fix: fix, group: groupConfig, label: "prompts"})
 			}
 			for _, r := range task.GoneProjects(c) {
-				cs = append(cs, check{Name: "project path", Detail: esc.Strip(r.Why), Fix: a.leadStep(r.Step + ", then run munsu doctor"), group: "Config", label: "project path"})
+				cs = append(cs, check{Name: "project path", Detail: esc.Strip(r.Why), Fix: a.leadStep(r.Step + ", then run munsu doctor"), group: groupConfig, label: "project path"})
 			}
 			if refs := task.DanglingLayouts(c, layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e)); len(refs) > 0 {
 				fix := a.leadStep(task.DanglingLayoutStep + ", then run munsu check")
-				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(task.JoinDangling(refs)), Fix: fix, group: "Config", label: "layouts"})
+				cs = append(cs, check{Name: "layouts", Detail: esc.Strip(task.JoinDangling(refs)), Fix: fix, group: groupConfig, label: "layouts"})
 			}
 			notes = append(notes, task.NoLeadHarness(a.e, c)...)
 		}
@@ -323,7 +334,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 				seen["host "+host] = true
 				if host == "" {
 					refusal = errors.New("no pane host is set; run munsu init, then run munsu doctor")
-					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: "Hosts", label: "not set"})
+					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: groupHosts, label: "not set"})
 				} else {
 					_, err := a.host(host, a.e.Home)
 					set := "set host with " + task.EditConfig
@@ -334,7 +345,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 					if err != nil {
 						refusal = fmt.Errorf("%w, or %s, then run munsu doctor", err, set)
 					}
-					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err), Fix: fix, group: "Hosts", label: host})
+					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err), Fix: fix, group: groupHosts, label: host})
 				}
 			}
 			if task.GoneProject(c, p) {
@@ -345,7 +356,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 				_, ok = a.e.Plugins.Provider(wt, p, "", "", a.e.Plugins.Active(p), a.e.PrintNotices)
 			}
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
-				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
+				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: groupProviders, label: cmp.Or(p, "defaults"), meta: wt})
 		}
 	}
 	enabled, notices := false, []doctorNotice{}
@@ -359,7 +370,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			}
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
 			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(esc.Strip(detail), "; "),
-				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
+				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: groupPlugins, label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
 		}
 	}
 	var listed []plugin.Status
@@ -369,15 +380,15 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	for _, s := range listed {
 		if s.State == plugin.Quarantined && (only == "" || s.Name == only) {
 			// The doctor hook of a quarantined plugin only repeats its quarantine.
-			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
-			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: plugin.EnableStep(s.Name), group: "Plugins", label: s.Name, meta: string(plugin.Quarantined)})
+			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == groupPlugins && ch.label == s.Name })
+			cs = append(cs, check{Name: "plugin " + s.Name + " " + string(plugin.Quarantined), Detail: s.Cause, Fix: plugin.EnableStep(s.Name), group: groupPlugins, label: s.Name, meta: string(plugin.Quarantined), quarantined: true})
 		}
 	}
 	failed, quarantined := 0, []string{}
 	for i, ch := range cs {
 		if !ch.OK {
 			failed++
-			if ch.group == "Plugins" && ch.meta == string(plugin.Quarantined) {
+			if ch.quarantined {
 				quarantined = append(quarantined, "munsu plugin enable "+ch.label)
 			}
 		} else {
@@ -479,11 +490,11 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 				rows, bad = append(rows, ch), bad || !ch.OK
 			}
 		}
-		if name == "Plugins" && len(rows) == 0 {
+		if name == groupPlugins && len(rows) == 0 {
 			return panel(name, text(ui.Mark(ui.Unset, map[bool]string{true: "no doctor check", false: "none enabled"}[enabled])), false)
 		}
 		var body []string
-		if name == "Tools" {
+		if name == groupTools {
 			var badges []string
 			for _, ch := range rows {
 				badges = append(badges, ui.Badge(map[bool]ui.Kind{true: ui.OK, false: ui.Failed}[ch.OK], ch.label))
@@ -517,7 +528,7 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 			return strings.Join(body, "\n")
 		}, bad)
 	}
-	cells := []ui.Cell{group("Plugins")}
+	cells := []ui.Cell{group(groupPlugins)}
 	if !pluginsOnly {
 		stuck := text(ui.Mark(ui.OK, "nothing stuck"))
 		if len(fs) > 0 {
@@ -531,9 +542,9 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 			}
 			stuck = func(w int) string { return ui.KV(w, kv) }
 		}
-		cells = []ui.Cell{group("Tools"), group("Hosts"), group("Providers"), cells[0], panel("Stuck state", stuck, len(fs) > 0)}
-		if slices.ContainsFunc(cs, func(ch check) bool { return ch.group == "Config" }) {
-			cells = slices.Insert(cells, 1, group("Config"))
+		cells = []ui.Cell{group(groupTools), group(groupHosts), group(groupProviders), cells[0], panel("Stuck state", stuck, len(fs) > 0)}
+		if slices.ContainsFunc(cs, func(ch check) bool { return ch.group == groupConfig }) {
+			cells = slices.Insert(cells, 1, group(groupConfig))
 		}
 	}
 	out := []string{r.Header(title, "", pills...), "", r.Grid(cells...)}
