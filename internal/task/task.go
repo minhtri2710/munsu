@@ -371,6 +371,22 @@ func recordStep(err error, dir string) string {
 	return fmt.Sprintf("fix what keeps munsu from reading %s, then run the command again", dir)
 }
 
+// DirOf is the dir Load reads task id from.
+func DirOf(h store.Home, id string) taskdir.Dir { return placeOf(h, id).dir }
+
+// Clone is a copy of t a caller may change without changing t: its maps, plugins and layout are
+// its own, and it holds no claim of t's.
+func (t *Task) Clone() *Task {
+	c := *t
+	c.Plugins, c.Dynamic, c.claims = slices.Clone(t.Plugins), maps.Clone(t.Dynamic), nil
+	if t.Layout != nil {
+		l := *t.Layout
+		l.Roles = maps.Clone(l.Roles)
+		c.Layout = &l
+	}
+	return &c
+}
+
 func (t *Task) save() error { return t.dir.WriteYAML(t.dir.TaskYAML(), t) }
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }

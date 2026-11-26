@@ -236,3 +236,32 @@ func writeAs(t *testing.T, p, s string) {
 		t.Fatal(err)
 	}
 }
+
+func TestTaskMemo(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	m := f.w.memo
+	m.clock = func() time.Time { return time.Now().Add(time.Hour) }
+	tk, err := m.load(f.e, "t1")
+	if err != nil || len(m.tasks) != 1 {
+		t.Fatalf("load %v, remembered %d", err, len(m.tasks))
+	}
+	tk.Dynamic = map[string]int{"x": 1}
+	tk.Layout.Roles["x"] = tk.Layout.Roles["soldier"]
+	again, _ := m.load(f.e, "t1")
+	if again == tk || again.Dynamic["x"] != 0 || len(again.Layout.Roles) != 2 {
+		t.Fatalf("a caller's change reached the remembered task: %v, %v", again.Dynamic, again.Layout.Roles)
+	}
+	nextTick(t, f.dir("t1").TaskYAML())
+	again.Harness = "edited"
+	if err := f.dir("t1").WriteYAML(f.dir("t1").TaskYAML(), again); err != nil {
+		t.Fatal(err)
+	}
+	if tk, _ := m.load(f.e, "t1"); tk.Harness != "edited" {
+		t.Fatalf("a rewritten task.yaml read %q", tk.Harness)
+	}
+	f.stopped("t1")
+	if _, err := m.load(f.e, "t1"); err == nil || len(m.tasks) != 0 {
+		t.Fatalf("a stopped task loads: %v, remembered %d", err, len(m.tasks))
+	}
+}

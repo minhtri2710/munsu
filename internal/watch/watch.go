@@ -475,7 +475,7 @@ func (w *watcher) tasks() (ts []*task.Task, ok bool) {
 			continue
 		}
 		live[d.Name()] = true
-		t, err := task.Load(w.e, d.Name())
+		t, err := w.memo.load(w.e, d.Name())
 		if err != nil {
 			w.once(d.Name(), key{"load", d.Name()}, err.Error())
 			continue
@@ -571,7 +571,7 @@ func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 // live is task k as tasks/<id> holds it now; ok is false once a stop or a later task at the id
 // replaced it.
 func (w *watcher) live(k *task.Task) (t *task.Task, ok bool) {
-	t, err := task.Load(w.e, k.ID)
+	t, err := w.memo.load(w.e, k.ID)
 	return t, err == nil && t.UUID == k.UUID
 }
 
