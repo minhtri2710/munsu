@@ -45,13 +45,26 @@ func TestParseProcessTable(t *testing.T) {
 	}
 	root := t.TempDir()
 	fake := procTable{root, readStat}
-	proc := func(btime, boot, state string, flags, ticks int, cmdline string) {
+	// thread is the state of pid 7's thread 8, which reads pi: E is S and exiting; "" is no thread
+	// but the main one.
+	proc := func(btime, boot, state string, flags, ticks int, cmdline, thread string) {
 		put(t, root, "stat", "cpu 1 2\nbtime "+btime+"\n")
 		put(t, root, "sys/kernel/random/boot_id", boot+"\n")
 		put(t, root, "7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, flags, ticks))
 		put(t, root, "7/cmdline", cmdline)
+		if err := os.RemoveAll(filepath.Join(root, "7", "task")); err != nil {
+			t.Fatal(err)
+		}
+		if thread != "" {
+			tflags := 0
+			if thread == "E" {
+				thread, tflags = "S", pfExiting
+			}
+			put(t, root, "7/task/8/stat", fmt.Sprintf("8 (we(ird) x) %s 1 7 7 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", thread, tflags, ticks))
+			put(t, root, "7/task/8/cmdline", "pi\x00")
+		}
 	}
-	proc("1000", "b1", "S", 0, 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
+	proc("1000", "b1", "S", 0, 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00", "")
 	rec, err := fake.probe(7)
 	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
 		t.Fatalf("probe = %+v, %v; want %+v", rec, err, want)
@@ -66,17 +79,21 @@ func TestParseProcessTable(t *testing.T) {
 		cmdline, program, comm   string
 		same                     bool
 		want                     State
+		thread                   string
 	}{
-		{"the wall clock stepped 3s", "1003", "b1", "S", 0, 250, "pi\x00", "pi", "we(ird) x", true, Alive},
-		{"another start", "1000", "b1", "S", 0, 251, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"another boot", "1000", "b2", "S", 0, 250, "pi\x00", "pi", "we(ird) x", false, Dead},
-		{"a zombie, as ps names it, its cmdline read before it died", "1000", "b1", "Z", 0, 250, "pi\x00", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
-		{"a process that is exiting, its memory freed", "1000", "b1", "S", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x", true, Dead},
-		{"a process that is exiting, its memory kept", "1000", "b1", "S", 0x4, 250, "pi\x00", "pi", "we(ird) x", true, Alive},
-		{"an interpreter runs the program's script", "1000", "b1", "S", 0, 250, "node\x00/x/bin/pi\x00", "node /x/bin/pi", "we(ird) x", true, Alive},
-		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 0, 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead},
+		{"the wall clock stepped 3s", "1003", "b1", "S", 0, 250, "pi\x00", "pi", "we(ird) x", true, Alive, ""},
+		{"another start", "1000", "b1", "S", 0, 251, "pi\x00", "pi", "we(ird) x", false, Dead, ""},
+		{"another boot", "1000", "b2", "S", 0, 250, "pi\x00", "pi", "we(ird) x", false, Dead, ""},
+		{"a zombie, as ps names it, its cmdline read before it died", "1000", "b1", "Z", 0, 250, "pi\x00", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead, ""},
+		{"a process that is exiting, its memory freed", "1000", "b1", "S", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x", true, Dead, ""},
+		{"a process that is exiting, its memory kept", "1000", "b1", "S", 0x4, 250, "pi\x00", "pi", "we(ird) x", true, Alive, ""},
+		{"an interpreter runs the program's script", "1000", "b1", "S", 0, 250, "node\x00/x/bin/pi\x00", "node /x/bin/pi", "we(ird) x", true, Alive, ""},
+		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 0, 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead, ""},
+		{"a main thread exited alone, another thread runs", "1000", "b1", "Z", 0x4, 250, "", "pi", "we(ird) x", true, Alive, "S"},
+		{"a main thread exited, its other thread a zombie too", "1000", "b1", "Z", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead, "Z"},
+		{"a main thread exited, its other thread exiting too", "1000", "b1", "Z", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead, "E"},
 	} {
-		proc(r.btime, r.boot, r.state, r.flags, r.ticks, r.cmdline)
+		proc(r.btime, r.boot, r.state, r.flags, r.ticks, r.cmdline, r.thread)
 		got, err := fake.probe(7)
 		ps, perr := fake.procs()
 		if err != nil || perr != nil || got.Program != r.program || got.DefunctOf(rec) != strings.HasSuffix(r.program, "<defunct>") || got.Defunct && Replaced(rec, fake.probe) != "" || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, fake.probe) != r.want {

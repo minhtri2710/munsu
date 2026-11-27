@@ -703,9 +703,8 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			// exec-seat writes the ident before it execs the harness, and a harness run through env
 			// or an interpreter execs again, so a stop before the pid runs the recorded program would
 			// prove one program and find another: the seat has started once it does. A defunct read
-			// of its start is mid-exec too, as procfs reads the main thread while an exec from another
-			// thread replaces it. A failed read proves nothing; a dead pane's is waited past till its
-			// process reads gone or defunct.
+			// of its start is mid-exec too. A failed read proves nothing; a dead pane's is waited past
+			// till its process reads gone or defunct.
 			mid := got.Defunct || !proc.SameProgram(got.Program, id.Program)
 			unread := perr != nil && !errors.Is(perr, proc.ErrNoProcess)
 			if execing = unread && (err == nil || dead || hostErr) || (err == nil || hostErr) && perr == nil && got.SameStart(id) && mid; execing {

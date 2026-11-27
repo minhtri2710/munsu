@@ -101,9 +101,9 @@ func (s procStat) ident(pid int, bootID string, btime int64, program string, def
 	return Ident{PID: pid, Start: time.Unix(btime+int64(s.ticks/userHZ), 0), Boot: bootID, Ticks: s.ticks, Program: program, Defunct: defunct}
 }
 
-// args is pid's arguments joined by spaces, "" when it has none.
-func (t procTable) args(pid int) (string, error) {
-	cmdline, err := os.ReadFile(filepath.Join(t.root, strconv.Itoa(pid), "cmdline"))
+// args is pid's arguments under root joined by spaces, "" when it has none.
+func args(root string, pid int) (string, error) {
+	cmdline, err := os.ReadFile(filepath.Join(root, strconv.Itoa(pid), "cmdline"))
 	if err != nil {
 		return "", procErr(err)
 	}
@@ -126,10 +126,9 @@ func (t procTable) probe(pid int) (Ident, error) {
 	// cmdline is read before stat: an exiting process is flagged before it frees the memory
 	// cmdline is read from, so an empty one is followed by a stat that shows the exit. One that
 	// keeps its cmdline reads as its program, as before its exit; a zombie, whose cmdline may be
-	// read before it died, as [comm].
-	// shortcut: a main thread that exits alone while other threads run also reads defunct; read
-	// /proc/<pid>/task if a harness does that.
-	args, err := t.args(pid)
+	// read before it died, as [comm]. A main thread that exits alone leaves the process to run on,
+	// with the arguments its other threads read.
+	a, err := args(t.root, pid)
 	if err != nil {
 		return Ident{}, err
 	}
@@ -138,9 +137,52 @@ func (t procTable) probe(pid int) (Ident, error) {
 		return Ident{}, err
 	}
 	if s.zombie {
-		args = ""
+		a = ""
 	}
-	return s.ident(pid, bootID, btime, command(args, s), s.zombie || s.exiting && args == ""), nil
+	defunct := s.zombie || s.exiting && a == ""
+	if defunct {
+		var live bool
+		if a, live, err = t.thread(pid); err != nil {
+			return Ident{}, err
+		}
+		defunct = !live
+	}
+	return s.ident(pid, bootID, btime, command(a, s), defunct), nil
+}
+
+// thread is the arguments of a thread of pid's other than its main one that is neither a zombie
+// nor exiting, and whether there is one.
+func (t procTable) thread(pid int) (string, bool, error) {
+	dir := filepath.Join(t.root, strconv.Itoa(pid), "task")
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		if err = procErr(err); unseen(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	for _, d := range ents {
+		tid, err := strconv.Atoi(d.Name())
+		if err != nil || tid == pid {
+			continue
+		}
+		s, err := t.stat(dir, tid)
+		if err == nil && (s.zombie || s.exiting) {
+			continue
+		}
+		var a string
+		if err == nil {
+			a, err = args(dir, tid)
+		}
+		switch {
+		case unseen(err):
+			continue
+		case err != nil:
+			return "", false, err
+		}
+		return a, true, nil
+	}
+	return "", false, nil
 }
 
 // procs leaves out, as ps does, a process it cannot see: one gone while it reads, or one whose
@@ -167,8 +209,16 @@ func (t procTable) procs() (map[int]Proc, error) {
 		case err != nil:
 			return nil, err
 		}
-		// No cmdline is read here, so only a zombie reads defunct.
-		ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm, s.zombie), s.pgid}
+		// No cmdline is read here, so only a zombie with no live thread reads defunct.
+		defunct := s.zombie
+		if defunct {
+			_, live, err := t.thread(pid)
+			if err != nil {
+				return nil, err
+			}
+			defunct = !live
+		}
+		ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm, defunct), s.pgid}
 	}
 	return ps, nil
 }
@@ -177,9 +227,9 @@ func (t procTable) ancestry(pid int) ([]string, error) {
 	var cmds []string
 	for seen := map[int]bool{}; !seen[pid]; {
 		s, err := t.stat(t.root, pid)
-		var args string
+		var a string
 		if err == nil {
-			args, err = t.args(pid)
+			a, err = args(t.root, pid)
 		}
 		switch {
 		case unseen(err):
@@ -188,7 +238,7 @@ func (t procTable) ancestry(pid int) ([]string, error) {
 			return nil, err
 		}
 		seen[pid] = true
-		cmds = append(cmds, command(args, s))
+		cmds = append(cmds, command(a, s))
 		pid = s.ppid
 	}
 	return cmds, nil

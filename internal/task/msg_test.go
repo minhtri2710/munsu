@@ -521,7 +521,7 @@ func TestInboxClaim(t *testing.T) {
 	for _, tc := range []struct {
 		name, seat string
 		all, wait  bool
-		race       string // what runs between the read and the claim: "rival", "stop" or none
+		race       string // what runs between the read and the claim: "rival", "stop", "temp" or none
 		outer      int
 		outerAcked bool
 		err        error
@@ -533,6 +533,7 @@ func TestInboxClaim(t *testing.T) {
 		{"lead: the task stops", "", false, false, "stop", 1, false, nil},
 		{"seat: the task stops", "soldier-1", false, false, "stop", 1, false, nil},
 		{"lead: no rival", "", false, false, "", 1, false, nil},
+		{"lead: a write in progress drops its temp file", "", false, false, "temp", 1, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -546,6 +547,13 @@ func TestInboxClaim(t *testing.T) {
 			}
 			os.MkdirAll(in, 0o700)
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: t1/x\n\nhi"), 0o600)
+			tmp := filepath.Join(in, store.TempPrefix+"m2")
+			if tc.race == "temp" {
+				later := time.Now().Add(time.Minute)
+				if err := cmp.Or(os.WriteFile(tmp, []byte("from: t1/x\n"), 0o600), os.Chtimes(tmp, later, later)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var rivalMsgs []Message
 			once(f.e.Sys, beforeClaim, func() {
 				switch tc.race {
@@ -553,6 +561,8 @@ func TestInboxClaim(t *testing.T) {
 					rivalMsgs, _ = Inbox(e, "t1", false)
 				case "stop":
 					toDone(f, "t1")
+				case "temp":
+					os.Remove(tmp)
 				}
 			})
 			var msgs []Message
