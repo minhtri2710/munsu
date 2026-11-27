@@ -59,7 +59,7 @@ ci() { colima list -p ci 2>/dev/null | awk '$1=="ci"{print $2}'; }
 cstart() { if [ -z "$(ci)" ]; then colima start -p ci --cpu 2 --memory 4 --disk 30 --activate=false; else colima start -p ci --activate=false; fi 2>&1; }
 mkdir -p "$ST/reports/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
-trap 'quit 143' TERM INT HUP
+trap 'runner || exit 143; quit 143' TERM INT HUP
 say "load: $(uptime)"
 say "host local, colima profile ci"
 LK=$ST/locks/colima-ci
@@ -173,7 +173,7 @@ interrupted() {
   fi
   quit 143
 }
-trap interrupted TERM INT HUP
+trap 'runner || exit 143; interrupted' TERM INT HUP
 R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
 ( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name $NAME -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc $IMG sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &

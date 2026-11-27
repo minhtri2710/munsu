@@ -118,7 +118,7 @@ sweepold() {
 
 P= MADE=
 stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the run"; [ -n "$P" ] && { kill $P 2>/dev/null; wait $P; P=; }; down; rel; quit 143; }
-trap stop TERM INT HUP
+trap 'runner || exit 143; stop' TERM INT HUP
 n=0
 while :; do
   lock

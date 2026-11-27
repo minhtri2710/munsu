@@ -23,6 +23,12 @@ exit $c'
 # to 1 s.
 nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 
+# runner is whether this shell is the script's own, not a subshell it forked: a signal that lands
+# in a subshell after its fork and before it resets the traps runs the script's trap there too (bash
+# 3.2, macOS /bin/sh), which would free the mutex and write an EXIT line under the runner. Each
+# signal trap starts `runner || exit 143;`.
+runner() { [ "$(exec sh -c 'echo $PPID')" = $$ ]; }
+
 # HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
 HX=
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
