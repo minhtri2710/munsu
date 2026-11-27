@@ -259,9 +259,7 @@ func (w *watcher) route(t *task.Task, ps *pass) {
 	for _, o := range t.Outboxes(w.seatNames(ps, t.ID)) {
 		ents, _ := w.memo.list(o.Dir, taskdir.SendOrder)
 		for _, d := range ents {
-			if !taskdir.IsTemp(d.Name()) {
-				w.deliver(t, o, filepath.Join(o.Dir, d.Name()))
-			}
+			w.deliver(t, o, filepath.Join(o.Dir, d.Name()))
 		}
 	}
 }
@@ -1039,9 +1037,6 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 	ents, _ := w.memo.list(w.seatDir(t, s).ReqIn(), taskdir.SendOrder)
 	for _, d := range ents {
 		name := d.Name()
-		if taskdir.IsTemp(name) {
-			continue
-		}
 		src, p := filepath.Join(w.seatDir(t, s).ReqIn(), name), filepath.Join(w.seatDir(t, s).Req(), name)
 		act, q, data, why := w.validate(t, s, name, src)
 		if err := cmp.Or(w.taskDir(t.ID).Mkdir(filepath.Dir(p)), w.taskDir(t.ID).Rename(src, p)); err != nil {

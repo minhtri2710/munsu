@@ -45,7 +45,8 @@ func TestParseProcessTable(t *testing.T) {
 	}
 	root := t.TempDir()
 	fake := procTable{root, readStat}
-	// thread is the state of pid 7's thread 8, which reads pi; "" is no thread but the main one.
+	// thread is the state of pid 7's thread 8, which reads pi: E is S and exiting; "" is no thread
+	// but the main one.
 	proc := func(btime, boot, state string, flags, ticks int, cmdline, thread string) {
 		put(t, root, "stat", "cpu 1 2\nbtime "+btime+"\n")
 		put(t, root, "sys/kernel/random/boot_id", boot+"\n")
@@ -55,7 +56,11 @@ func TestParseProcessTable(t *testing.T) {
 			t.Fatal(err)
 		}
 		if thread != "" {
-			put(t, root, "7/task/8/stat", fmt.Sprintf("8 (we(ird) x) %s 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", thread, ticks))
+			tflags := 0
+			if thread == "E" {
+				thread, tflags = "S", pfExiting
+			}
+			put(t, root, "7/task/8/stat", fmt.Sprintf("8 (we(ird) x) %s 1 7 7 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", thread, tflags, ticks))
 			put(t, root, "7/task/8/cmdline", "pi\x00")
 		}
 	}
@@ -86,6 +91,7 @@ func TestParseProcessTable(t *testing.T) {
 		{"a program of another name takes the program's name as an argument", "1000", "b1", "S", 0, 250, "vim\x00pi\x00", "vim pi", "we(ird) x", true, Dead, ""},
 		{"a main thread exited alone, another thread runs", "1000", "b1", "Z", 0x4, 250, "", "pi", "we(ird) x", true, Alive, "S"},
 		{"a main thread exited, its other thread a zombie too", "1000", "b1", "Z", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead, "Z"},
+		{"a main thread exited, its other thread exiting too", "1000", "b1", "Z", 0x4, 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead, "E"},
 	} {
 		proc(r.btime, r.boot, r.state, r.flags, r.ticks, r.cmdline, r.thread)
 		got, err := fake.probe(7)
