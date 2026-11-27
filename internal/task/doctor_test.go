@@ -335,7 +335,7 @@ func TestDiagnose(t *testing.T) {
 			if err := os.WriteFile(f.e.Home.Done(), nil, 0o600); err != nil {
 				f.t.Fatal(err)
 			}
-		}, nil, []string{"error: open %h/tasks/.done: not a directory"}},
+		}, nil, []string{"unreadable_done: the stopped tasks in %h/tasks/.done are not checked: open %h/tasks/.done: not a directory -> make %h/tasks/.done a readable dir, then run munsu doctor"}},
 		{"stopped task, pane gone", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
 		{"live seat with a husk under its tag", beat.WatcherReady, false, func(f *fixture) { f.host.husk = "t1/soldier-1" }, nil,
 			[]string{"orphan_pane: t1/soldier-1 is left open and is not this seat's process; close it by hand -> fake-focus husk t1/soldier-1"}},

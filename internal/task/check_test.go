@@ -265,6 +265,8 @@ func TestCheckUnreadableDir(t *testing.T) {
 		{"plugins missing", func(h store.Home) string { return h.Plugins() }, false},
 		{"layouts a file", func(h store.Home) string { return h.Layouts() }, true},
 		{"layouts missing", func(h store.Home) string { return h.Layouts() }, false},
+		{"harnesses a file", func(h store.Home) string { return h.Harnesses() }, true},
+		{"harnesses missing", func(h store.Home) string { return h.Harnesses() }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

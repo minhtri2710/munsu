@@ -210,7 +210,7 @@ func TestLoad(t *testing.T) {
 		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml…{asset:nope.json}…no such asset"},
 		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml…{model}…only the model key…not env"},
 		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}…only the effort key…not model"},
-		{"min_version not a dotted number", "fake", base + "min_version: v2.1\n", `fake.yaml: min_version "v2.1" is not a dotted number`},
+		{"min_version not a dotted number", "fake", base + "min_version: v2.1\n", "fake.yaml…min_version…v2.1…dotted number"},
 		{"min_version a dotted number", "fake", base + "min_version: \"2\"\n", ""},
 		{"quiet_ignore that compiles", "fake", base + "quiet_ignore: ['^\\($']\n", ""},
 		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml…quiet_ignore "^($"…error parsing regexp`},

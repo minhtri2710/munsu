@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 )
 
 func TestDelivery(t *testing.T) {
@@ -40,6 +43,7 @@ printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 case "$1:$2" in
   pr:list)
     if test "$FAKE_GH_NO_AUTH" = 1; then printf '\nHTTP 401: Bad \033[31mcredentials\nsecond line\n' >&2; exit 1; fi
+    if test "$FAKE_GH_LONG" = 1; then printf 'GraphQL: Could not resolve to a Repository with the name \303\251\303\251\303\251\303\251-owner/a-very-long-repository-name-that-goes-on. (repository)\n' >&2; exit 1; fi
     if test -f "$FAKE_DIR/created"; then cat "$FAKE_DIR/pr"; else echo '[]'; fi ;;
   pr:create)
     printf 'gh %s\n' "$*" >> "$FAKE_DIR/actions"
@@ -58,23 +62,24 @@ esac
 		name, repo, state, sha, want string
 		cs                           []check
 		complete, noAuth             bool
+		// long is a gh error that would put the status past the cap.
+		long bool
 	}{
-		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false},
-		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): HTTP 401: Bad credentials", nil, false, true},
-		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false},
-		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false},
-		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false},
-		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false, false},
-		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true, false},
-		{"closed after head change", "owner/repo", "CLOSED", changedHead, "closed", nil, true, false},
-		{"merged after head change", "owner/repo", "MERGED", changedHead, "merged", nil, true, false},
+		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false, false},
+		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): HTTP 401: Bad credentials", nil, false, true, false},
+		// gh's error past the cap is cut on a rune boundary, so the host takes the status.
+		{"long gh error", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): GraphQL: Could not resolve", nil, false, true, true},
+		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false, false},
+		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false, false},
+		{"checks failed", "owner/repo", "OPEN", req.Context.SHA, "CI failed", []check{{Status: "COMPLETED", Conclusion: "FAILURE"}, {State: "PENDING"}}, false, false, false},
+		{"checks passed", "owner/repo", "OPEN", req.Context.SHA, "CI passed", []check{{State: "SUCCESS"}, {Status: "COMPLETED", Conclusion: "NEUTRAL"}}, false, false, false},
+		{"merged", "owner/repo", "MERGED", req.Context.SHA, "merged", nil, true, false, false},
+		{"closed after head change", "owner/repo", "CLOSED", changedHead, "closed", nil, true, false, false},
+		{"merged after head change", "owner/repo", "MERGED", changedHead, "merged", nil, true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if tc.noAuth {
-				t.Setenv("FAKE_GH_NO_AUTH", "1")
-			} else {
-				t.Setenv("FAKE_GH_NO_AUTH", "")
-			}
+			t.Setenv("FAKE_GH_NO_AUTH", map[bool]string{true: "1"}[tc.noAuth && !tc.long])
+			t.Setenv("FAKE_GH_LONG", map[bool]string{true: "1"}[tc.long])
 			req.Config.Repository = tc.repo
 			data, err := json.Marshal([]pullRequest{{Number: 2, State: tc.state, HeadRefOid: tc.sha, StatusCheckRollup: tc.cs}})
 			if err != nil {
@@ -82,7 +87,7 @@ esac
 			}
 			write("pr", string(data))
 			status, complete := req.deliver(context.Background())
-			if !strings.Contains(status, tc.want) || strings.ContainsAny(status, "\x1b\n") || strings.Contains(status, "second line") || complete != tc.complete {
+			if !strings.Contains(status, tc.want) || strings.ContainsAny(status, "\x1b\n") || strings.Contains(status, "second line") || len(status) > hook.StatusCap || !utf8.ValidString(status) || complete != tc.complete {
 				t.Fatalf("status %q complete %t; want %q %t", status, complete, tc.want, tc.complete)
 			}
 			if tc.noAuth || tc.repo != "owner/repo" {

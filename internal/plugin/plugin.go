@@ -826,8 +826,6 @@ const (
 	CommandLimit   = 10 * time.Minute
 )
 
-const StatusCap = 200
-
 func timeout(m *Manifest, name string, command bool) time.Duration {
 	d, limit := m.Timeouts[name], HookLimit
 	if command {
@@ -927,8 +925,8 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if o.Refuse != "" {
 		o.Refuse = cmp.Or(esc.Strip(o.Refuse), "refused, with no printable reason")
 	}
-	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
-		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)
+	if len(o.Status) > hook.StatusCap || strings.Contains(o.Status, "\n") {
+		return o, fmt.Sprintf("status is not one line of at most %d bytes", hook.StatusCap)
 	}
 	if o.Then != "" && o.Then != ThenStop {
 		return o, fmt.Sprintf("then %q is not %s", o.Then, ThenStop)

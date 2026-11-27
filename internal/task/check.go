@@ -174,9 +174,15 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			}
 		}
 	}
-	files, _ := filepath.Glob(filepath.Join(hdir, "*.yaml"))
-	for _, f := range files {
-		harnesses[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
+	// Only user files join the set; a dir that exists but cannot be listed is an error.
+	ents, err := os.ReadDir(hdir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		bad(hdir, err)
+	}
+	for _, d := range ents {
+		if n, ok := strings.CutSuffix(d.Name(), ".yaml"); ok {
+			harnesses[n] = true
+		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(harnesses)) {
 		if a, err := harness.Load(n, hdir); errors.Is(err, harness.ErrNoHarness) {

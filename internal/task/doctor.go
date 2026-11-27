@@ -186,7 +186,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	}
 	ents, err := os.ReadDir(e.Home.Done())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, nil, err
+		add("unreadable_done", "make "+e.Home.Done()+" a readable dir, then run munsu doctor", "the stopped tasks in %s are not checked: %v", e.Home.Done(), err)
 	}
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())

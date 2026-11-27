@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
@@ -91,7 +92,7 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 	}
 	prs, err := list()
 	if err != nil {
-		return "cannot read GitHub PRs; check stored gh credentials and repository access (plugins do not inherit GH_TOKEN or GITHUB_TOKEN): " + why(err), false
+		return failed("cannot read GitHub PRs; check stored gh credentials and repository access (plugins do not inherit GH_TOKEN or GITHUB_TOKEN)", err), false
 	}
 	if len(prs) == 0 {
 		if !c.Live {
@@ -99,10 +100,10 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 		}
 		// A UUID names the same head on retries, even if the watcher died after the push.
 		if err := push(ctx, c.Primary, remote+".git", c.SHA+":refs/heads/"+branch); err != nil {
-			return "cannot push the reviewed commit; check stored gh credentials and repository write access: " + why(err), false
+			return failed("cannot push the reviewed commit; check stored gh credentials and repository write access", err), false
 		}
 		if _, err := gh("pr", "create", "--head", branch, "--base", c.Base, "--title", "munsu: "+c.Task, "--body", ""); err != nil {
-			return "cannot open GitHub PR; check that the reviewed commit differs from the PR base: " + why(err), false
+			return failed("cannot open GitHub PR; check that the reviewed commit differs from the PR base", err), false
 		}
 		prs, err = list()
 		if err != nil || len(prs) == 0 {
@@ -175,19 +176,27 @@ func push(ctx context.Context, primary, remote, ref string) error {
 	return err
 }
 
-// why is err's first line of stderr, or else of its text, stripped of control characters and cut
-// to about 200 characters, for a status line.
-func why(err error) string {
+// failed is the status what: err, with err's first line of stderr, or else of its text, stripped
+// of control characters and cut on a rune boundary so the status fits hook.StatusCap bytes.
+func failed(what string, err error) string {
 	text := err.Error()
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && strings.TrimSpace(string(ee.Stderr)) != "" {
 		text = string(ee.Stderr)
 	}
 	for l := range strings.Lines(text) {
 		if l = esc.OneLine(l); l != "" {
-			return esc.Ends(l, 200, 0)
+			s := what + ": " + l
+			if len(s) <= hook.StatusCap {
+				return s
+			}
+			cut := hook.StatusCap
+			for !utf8.RuneStart(s[cut]) {
+				cut--
+			}
+			return s[:cut]
 		}
 	}
-	return ""
+	return what
 }
 
 func run(ctx context.Context, dir, bin string, extra []string, args ...string) ([]byte, error) {

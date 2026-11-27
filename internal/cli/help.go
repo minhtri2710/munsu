@@ -75,7 +75,7 @@ munsu plugin enable notify
 #   start       ok or refuse
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
-#   tick        ok: true (or refuse) and status, one line of at most ` + strconv.Itoa(plugin.StatusCap) + ` bytes that munsu ls shows
+#   tick        ok: true (or refuse) and status, one line of at most ` + strconv.Itoa(hook.StatusCap) + ` bytes that munsu ls shows
 #   delivery    status as in tick; complete: true ends polling. Context: {task, uuid, sha,
 #               primary, base_branch, live}. Publish only while live; track after stop.
 ` + noticeDoc() + `
