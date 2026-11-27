@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -76,7 +77,13 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	}
 	var names, held, stuck []string
 	unacked, why, note, left := map[string]*int{}, map[string]string{}, map[string]string{}, map[string]string{}
-	count := func(t Task) *int { n := len(t.UnackedMail(taskdir.Lead)); return &n }
+	count := func(t Task) *int {
+		mail, err := t.UnackedMail(taskdir.Lead)
+		if err != nil {
+			return nil
+		}
+		return new(len(mail))
+	}
 	// remove deletes p, naming it in stuck when it cannot, and reports whether it did.
 	remove := func(p string) bool {
 		if err := store.RemoveAll(e.Home.Tasks(), p); err != nil {
@@ -162,12 +169,13 @@ type Removed struct {
 }
 
 // Gone is a tasks/.done record that holds unacked lead mail: its task id, stop time as ls prints
-// it, dir, and the count.
+// it, dir, and the count. Unreadable is why its lead inbox cannot be read, which may hold more.
 type Gone struct {
-	Task    string `json:"task"`
-	At      string `json:"at"`
-	Path    string `json:"path"`
-	Unacked int    `json:"unacked"`
+	Task       string `json:"task"`
+	At         string `json:"at"`
+	Path       string `json:"path"`
+	Unacked    int    `json:"unacked"`
+	Unreadable string `json:"unreadable,omitempty"`
 }
 
 // refused is the first entry left under p in walk order after a failed delete, one that could not be
@@ -223,9 +231,10 @@ func readRecord(e Env, id, p string) (t Task, ok bool) {
 	return t, true
 }
 
-// StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether or
-// not its id is live again. A record whose task.yaml cannot be read, as gc reads it, is left out:
-// munsu ls <id> names its error.
+// StoppedMail is each tasks/.done record that holds unacked lead mail, or whose lead inbox
+// cannot be read, of any age and whether or not its id is live again. A record whose task.yaml
+// cannot be read, as gc reads it, is left out: munsu ls <id> names its error. Lead mail reads
+// nothing of task.yaml, so only a record that may hold some has its task.yaml read.
 func StoppedMail(e Env) (out []Gone) {
 	ents, _ := os.ReadDir(e.Home.Done())
 	for _, d := range ents {
@@ -233,11 +242,19 @@ func StoppedMail(e Env) (out []Gone) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if t, ok := readRecord(e, id, e.Home.Done(d.Name())); ok {
-			if n := len(t.UnackedMail(taskdir.Lead)); n > 0 {
-				_, at := recordAt(d.Name())
-				out = append(out, Gone{id, at, e.Home.Done(d.Name()), n})
+		p := e.Home.Done(d.Name())
+		rec := Task{place: recordPlace(e, id, p)}
+		mail, err := rec.UnackedMail(taskdir.Lead)
+		if len(mail) == 0 && err == nil {
+			continue
+		}
+		if _, ok := readRecord(e, id, p); ok {
+			_, at := recordAt(d.Name())
+			g := Gone{Task: id, At: at, Path: p, Unacked: len(mail)}
+			if err != nil {
+				g.Unreadable = esc.OneLine(err.Error())
 			}
+			out = append(out, g)
 		}
 	}
 	return out

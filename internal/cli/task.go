@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
@@ -146,11 +147,10 @@ munsu inbox --wait`,
 			if o.DryRun {
 				verb = "valid"
 			}
-			seats := t.Spawns()
-			if seats == nil {
-				seats = []string{}
-			}
-			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
+			seats, serr := t.Spawns()
+			err = errors.Join(err, serr)
+			seats = nonNil(seats)
+			res := &startResult{Task: t.ID, Layout: t.Layout.Name, Seats: seats, State: verb}
 			line := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
 			}
@@ -221,12 +221,37 @@ func (a *app) startGate(c *cobra.Command, id string, wait bool) func(*task.Task)
 	}
 }
 
+// startResult is start --json; Messages is set only by a start that waits.
+type startResult struct {
+	Layout   string         `json:"layout"`
+	Messages []task.Message `json:"messages,omitzero"`
+	Next     string         `json:"next,omitempty"`
+	ResultTo string         `json:"result_to,omitempty"`
+	Seats    []string       `json:"seats"`
+	State    string         `json:"state"`
+	Task     string         `json:"task"`
+}
+
+type queuedStartResult struct {
+	Blocked []string `json:"blocked"`
+	State   string   `json:"state"`
+	Task    string   `json:"task"`
+}
+
+// nonNil is s, or an empty slice for nil, so JSON prints [] and never null.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
 func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 	state := "queued"
 	if dryRun {
 		state = "would queue"
 	}
-	a.emit(map[string]any{"task": t.ID, "state": state, "blocked": t.Queued.Blocked}, func(w io.Writer) {
+	a.emit(queuedStartResult{Task: t.ID, State: state, Blocked: nonNil(t.Queued.Blocked)}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
 		if !dryRun {
 			fmt.Fprintln(w, "see munsu queue; results land in your inbox once the task starts")
@@ -242,18 +267,18 @@ func startInboxHint(next string) string {
 	return ui.Dim("results land in your inbox, never in your pane; wait with") + " " + next
 }
 
-func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res map[string]any, line func(io.Writer)) {
+func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res *startResult, line func(io.Writer)) {
 	var hint func() string
 	switch {
 	case dryRun:
 	case t.Parent != "":
-		res["result_to"] = t.Parent
+		res.ResultTo = t.Parent
 		hint = func() string {
 			return ui.Dim("results land in the inbox of " + esc.Strip(t.Parent) + ", not yours; there is nothing here to wait on")
 		}
 	default:
 		next := startInboxNext(t.ID)
-		res["next"] = next
+		res.Next = next
 		hint = func() string { return startInboxHint(next) }
 	}
 	a.emit(res, func(w io.Writer) {
@@ -264,8 +289,8 @@ func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res map[string]any, lin
 	})
 }
 
-func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]any, line func(io.Writer)) error {
-	notice, _, _, ok := t.CouncilNotice(a.e)
+func (a *app) waitForStart(t *task.Task, timeout time.Duration, res *startResult, line func(io.Writer)) error {
+	notice, _, _, ok, _ := t.CouncilNotice(a.e)
 	if a.tty {
 		a.emit(res, line)
 	}
@@ -280,24 +305,21 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]a
 		}
 	}
 	fresh, err := a.waitInbox(a.e, t.ID, t.UUID, timeout, a.inboxPoll, pass)
-	msgs := append(notices, fresh...)
+	msgs := nonNil(append(notices, fresh...))
 	timedOut := errors.Is(err, task.ErrNoMessage)
 	if err != nil && !timedOut && len(fresh) == 0 {
 		return err
 	}
-	if msgs == nil {
-		msgs = []task.Message{}
-	}
 	concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice.String() })
-	res["messages"] = msgs
-	step, held := t.OutcomeStep(msgs)
+	res.Messages = msgs
+	step, held, serr := t.OutcomeStep(msgs)
 	gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
 	next := startInboxNext(t.ID)
 	if gone {
 		next = "munsu ls " + t.ID
 	}
 	if !concluded && !held {
-		res["next"] = next
+		res.Next = next
 	}
 	a.emit(res, func(w io.Writer) {
 		switch {
@@ -320,7 +342,7 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res map[string]a
 	if timedOut {
 		return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
 	}
-	return err
+	return errors.Join(err, serr)
 }
 
 func (a *app) pick(choices []string) (string, error) {
@@ -415,6 +437,16 @@ munsu spawn fix.api soldier -m "take the API half"`,
 	return c
 }
 
+// sendResult is send --json; Held is set only in a seat whose mail the cap holds.
+type sendResult struct {
+	Held   int    `json:"held,omitempty"`
+	Note   string `json:"note,omitempty"`
+	OnHold bool   `json:"on_hold,omitempty"`
+	Route  string `json:"route"`
+	Sent   bool   `json:"sent"`
+	To     string `json:"to"`
+}
+
 func (a *app) sendCmd() *cobra.Command {
 	var dry, steer bool
 	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. A text over 256 KiB is refused; write it to a file and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
@@ -465,20 +497,18 @@ munsu send lead "which config file wins?"`,
 			if err != nil {
 				return err
 			}
-			res, note, held, hold := map[string]any{"to": as[0], "route": why, "sent": !dry}, "", "", ""
+			res, held, hold := sendResult{To: as[0], Route: why, Sent: !dry}, "", ""
 			if !dry {
-				if note = a.e.DeadNote(as[0]); note != "" {
-					res["note"] = note
-				}
+				res.Note = a.e.DeadNote(as[0])
 				if hold = a.e.HoldNote(as[0]); hold != "" {
-					res["on_hold"] = true
+					res.OnHold = true
 				}
 				a.queued("the message waits")
 				// The cap counts in the watcher, so a seat's send knows only what is held when it reads,
 				// which a watcher pass may or may not have made include this message.
 				if a.e.Seat != "" {
 					if n := taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).Read().Held; n > 0 {
-						res["held"] = n
+						res.Held = n
 						held = fmt.Sprintf("the mail cap (%d messages a minute) holds %d of your messages until the lead releases them; that count may not include this one, which the cap holds too if it is over the cap; munsu ls counts it once the watcher has seen it", watch.MailCap, n)
 					}
 				}
@@ -489,11 +519,11 @@ munsu send lead "which config file wins?"`,
 				} else {
 					fmt.Fprintf(w, "%s to %s\n", ui.Good("sent"), ui.Bold(as[0]))
 				}
-				if note != "" {
-					fmt.Fprintln(w, ui.Dim(note))
+				if res.Note != "" {
+					fmt.Fprintln(w, ui.Dim(res.Note))
 				}
 				// A dead seat's note leads: its bell waits for the restart first.
-				if hold != "" && note == "" {
+				if hold != "" && res.Note == "" {
 					fmt.Fprintln(w, ui.Dim(hold))
 				}
 				if held != "" {
@@ -657,12 +687,19 @@ munsu status`,
 			if err := task.Status(a.e, msg, p); err != nil {
 				return err
 			}
+			a.queued("its pane host's status display waits")
 			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, ui.Good("status recorded")+ui.Dim("; munsu ls shows it")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "what the seat is doing, one line")
 	c.Flags().IntVar(&pct, "percent", 0, "how far along, 0 to 100")
 	return c
+}
+
+type reviewResult struct {
+	Round      int    `json:"round"`
+	Superseded int    `json:"superseded,omitempty"`
+	Task       string `json:"task"`
 }
 
 func (a *app) reviewCmd() *cobra.Command {
@@ -688,11 +725,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			if err != nil && n == 0 {
 				return err
 			}
-			res := map[string]any{"task": as[0], "round": n}
-			if sup.N > 0 {
-				res["superseded"] = sup.N
-			}
-			a.emit(res, func(w io.Writer) {
+			a.emit(reviewResult{Task: as[0], Round: n, Superseded: sup.N}, func(w io.Writer) {
 				fmt.Fprintf(w, "%s round %d %s\n", ui.Bold(as[0]), n, ui.Good("opened"))
 				if sup.N > 0 {
 					fmt.Fprintf(w, "%s\n", ui.Dim(fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)))
@@ -735,6 +768,25 @@ munsu restart fix.login/soldier-1 --harness claude`,
 	return c
 }
 
+// stopResult is stop --json.
+type stopResult struct {
+	AlreadyStopped  bool              `json:"already_stopped"`
+	Applied         []string          `json:"applied"`
+	Deleted         []task.Deleted    `json:"deleted"`
+	Detached        []task.Detached   `json:"detached"`
+	DryRun          bool              `json:"dry_run"`
+	Dropped         []task.Dropped    `json:"dropped"`
+	Kept            []task.Kept       `json:"kept"`
+	Notices         []plugin.Notice   `json:"notices"`
+	PendingApply    []string          `json:"pending_apply"`
+	Reparented      map[string]string `json:"reparented"`
+	Stopped         string            `json:"stopped"`
+	StoppedChildren []string          `json:"stopped_children"`
+	Switched        string            `json:"switched"`
+	Unpassed        []string          `json:"unpassed"`
+	Unread          []task.Unread     `json:"unread"`
+}
+
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
 	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1), GroupID: "task",
@@ -757,22 +809,12 @@ munsu stop fix.login --discard --children stop`,
 			if a.tty || err != nil {
 				a.e.PrintNotices(r.Notices)
 			}
-			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
-				for _, b := range r.Branches() {
-					a.warn(b)
-				}
-				for _, d := range r.Dropped {
-					a.warn(d.String())
-				}
-				for _, d := range r.Detached {
-					a.warn(d.String())
-				}
-				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
-					a.warn(k + " handed to " + r.Reparented[k])
-				}
-				for _, u := range r.Unread {
-					a.warn(u.String())
+				// The error names the child tasks the stop stopped.
+				for _, l := range r.Lines(false) {
+					if !l.Child {
+						a.warn(strings.TrimSpace(l.Subject + " " + l.Text))
+					}
 				}
 				return err
 			}
@@ -782,33 +824,23 @@ munsu stop fix.login --discard --children stop`,
 			}
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
-			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "pending_apply": append([]string{}, r.Pending...),
-				"stopped_children": append([]string{}, kids...), "deleted": append([]task.Deleted{}, r.Deleted...), "kept": append([]task.Kept{}, r.Kept...),
-				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...), "switched": r.Switched, "dropped": append([]task.Dropped{}, r.Dropped...), "detached": append([]task.Detached{}, r.Detached...)}
+			res := stopResult{Stopped: what, AlreadyStopped: r.Already, Applied: nonNil(r.Applied), PendingApply: nonNil(r.Pending),
+				StoppedChildren: nonNil(slices.Sorted(slices.Values(r.Stopped))), Deleted: nonNil(r.Deleted), Kept: nonNil(r.Kept),
+				Reparented: reparented, Unread: nonNil(r.Unread), DryRun: o.DryRun, Notices: jsonNotices(r.Notices), Unpassed: nonNil(r.Unpassed),
+				Switched: r.Switched, Dropped: nonNil(r.Dropped), Detached: nonNil(r.Detached)}
+			lines := func(w io.Writer, dry bool) {
+				for _, l := range r.Lines(dry) {
+					text := map[bool]func(string) string{true: ui.Warn, false: ui.Dim}[l.Warn](l.Text)
+					if l.Subject != "" {
+						text = ui.Bold(l.Subject) + " " + text
+					}
+					fmt.Fprintln(w, text)
+				}
+			}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
-					for _, k := range kids {
-						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would stop with its parent"))
-					}
-					for _, d := range r.Deleted {
-						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would delete branch %s at %s in %s", d.Branch, d.Sha, d.Repo)))
-					}
-					for _, d := range r.Dropped {
-						fmt.Fprintln(w, ui.Warn(d.Would()))
-					}
-					for _, d := range r.Detached {
-						fmt.Fprintln(w, ui.Warn(d.Would()))
-					}
-					for _, k := range r.Kept {
-						fmt.Fprintln(w, ui.Dim(k.Would()))
-					}
-					for _, k := range slices.Sorted(maps.Keys(reparented)) {
-						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
-					}
-					for _, u := range r.Unread {
-						fmt.Fprintln(w, ui.Warn(u.Would()))
-					}
+					lines(w, true)
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with"), o.Typed(as[0]))
 					return
 				}
@@ -824,27 +856,7 @@ munsu stop fix.login --discard --children stop`,
 				} else {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				}
-				for _, k := range kids {
-					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
-				}
-				for _, b := range r.Branches() {
-					fmt.Fprintln(w, ui.Dim(b))
-				}
-				for _, d := range r.Dropped {
-					fmt.Fprintln(w, ui.Warn(d.String()))
-				}
-				for _, d := range r.Detached {
-					fmt.Fprintln(w, ui.Warn(d.String()))
-				}
-				if r.Switched != "" {
-					fmt.Fprintln(w, ui.Dim(r.Switched))
-				}
-				for _, k := range slices.Sorted(maps.Keys(reparented)) {
-					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
-				}
-				for _, u := range r.Unread {
-					fmt.Fprintln(w, ui.Warn(u.String()))
-				}
+				lines(w, false)
 			})
 			return nil
 		}}
@@ -929,13 +941,12 @@ munsu watch --once`,
 			}
 			end, err := watch.Run(cmd.Context(), a.e, once)
 			if err == nil && end == watch.Held {
-				holder, res := "another watcher", map[string]any{"ran": false}
+				holder, res := "another watcher", watchResult{}
 				if pid, ok := beat.Holder(a.e.Home); ok {
-					holder, res["pid"] = fmt.Sprintf("watcher pid %d", pid), pid
+					holder, res.PID = fmt.Sprintf("watcher pid %d", pid), &pid
 				}
-				note := holder + " holds " + a.e.Home.WatchLock() + ", so no pass ran"
-				res["note"] = note
-				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
+				res.Note = holder + " holds " + a.e.Home.WatchLock() + ", so no pass ran"
+				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(res.Note)) })
 				return nil
 			}
 			if err != nil || !a.tty {
@@ -946,6 +957,14 @@ munsu watch --once`,
 		}}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
 	return c
+}
+
+// watchResult is watch --json of a watcher that ran no pass; PID is the holder's when watch.pid
+// names it.
+type watchResult struct {
+	Note string `json:"note"`
+	PID  *int   `json:"pid,omitempty"`
+	Ran  bool   `json:"ran"`
 }
 
 func watchEnd(end watch.End) string {
@@ -975,7 +994,7 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 	if len(as) == n {
 		return as, nil
 	}
-	s, err := a.snapshot(id, "", false)
+	s, err := a.snapshot(id, "", snapshot.In{})
 	if err != nil {
 		return nil, err
 	}

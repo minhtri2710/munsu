@@ -26,6 +26,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -623,7 +624,7 @@ func TestStartRefusals(t *testing.T) {
 		{"provider clone", 0, func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", onHook, func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
-		}, "t1", "plugin gate refused start: no forge repo"},
+		}, "t1", `plugin gate refused start: "no forge repo"…fix what it names, then run munsu start t1 again`},
 		{"start hook crashes", onHook | onExact, func(f *fixture) {
 			dir := f.fakePlugin("gate", "hooks: [start]", nil)
 			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\necho boom >&2\nexit 3\n"), 0o700)
@@ -1012,17 +1013,11 @@ func TestSeatsReadStartingWhileSpawned(t *testing.T) {
 		tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
 		created <- started{tk, err}
 	}()
-	waiting := false
-	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		waiting = isClaimed(t, f.e.Home, "t1", "soldier-1")
-	}
+	testwait.Until(t, 10*time.Second, 5*time.Millisecond, func() bool { return isClaimed(t, f.e.Home, "t1", "soldier-1") }, "soldier-1 was not claimed while the create waited on spawn.lock")
 	store.Unflock(sl)
 	c := <-created
 	if c.err != nil {
 		t.Fatal(c.err)
-	}
-	if !waiting {
-		t.Fatal("soldier-1 was not claimed while the create waited on spawn.lock")
 	}
 	tk := c.tk
 	f.host.state["t1/soldier-1"] = proc.Dead
@@ -2129,7 +2124,7 @@ func TestCouncilStart(t *testing.T) {
 	os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
 	var dry []string
 	if d, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
-		dry = d.Spawns()
+		dry, _ = d.Spawns()
 	}
 	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 	if err != nil {
@@ -2142,8 +2137,9 @@ func TestCouncilStart(t *testing.T) {
 	if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
 		t.Fatalf("spawned %v", f.host.spawned)
 	}
-	if seats := []string{"advisor-1.r1", "advisor-2.r1"}; !slices.Equal(dry, seats) || !slices.Equal(tk.Spawns(), seats) {
-		t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, tk.Spawns(), seats)
+	got, err := tk.Spawns()
+	if seats := []string{"advisor-1.r1", "advisor-2.r1"}; err != nil || !slices.Equal(dry, seats) || !slices.Equal(got, seats) {
+		t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, got, seats)
 	}
 	if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
 		t.Fatalf("advisor tree %+v", s.Tree)
@@ -2193,7 +2189,7 @@ func TestCouncilResume(t *testing.T) {
 			if got := f.host.spawned[n:]; !slices.Equal(got, tc.spawned) {
 				t.Fatalf("resume spawned %v, want %v", got, tc.spawned)
 			}
-			if got := tk.Spawns(); !slices.Equal(got, tc.seats) {
+			if got, err := tk.Spawns(); err != nil || !slices.Equal(got, tc.seats) {
 				t.Fatalf("Spawns %v, want %v", got, tc.seats)
 			}
 		})
@@ -2312,7 +2308,7 @@ func TestQueueCycle(t *testing.T) {
 		{"batch distinct IDs", nil, "", []QueueTask{step("a", "ua"), step("b", "ub")}},
 		{"batch unknown prerequisite", nil, "unknown batch prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
 		{"batch known prerequisite", nil, "", []QueueTask{step("a", "ua"), step("b", "ub", "a")}},
-		{"batch cycle", nil, "dependency cycle through task", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
+		{"batch cycle", nil, "dependency cycle through task…remove the cycle", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
 		{"batch chain", nil, "", []QueueTask{step("a", "ua", "b"), step("b", "ub")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2612,11 +2608,7 @@ func TestStartInterrupted(t *testing.T) {
 			if dies && (tc.sig == syscall.SIGINT || tc.sig == syscall.SIGHUP) {
 				data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-				for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatalf("the start hook %d outlived the %v", pid, tc.sig)
-					}
-				}
+				testwait.Gone(t, 5*time.Second, pid, "the start hook %d outlived the %v", pid, tc.sig)
 			}
 			if !dies {
 				if !IsTask(f.e.Home, "c1") {

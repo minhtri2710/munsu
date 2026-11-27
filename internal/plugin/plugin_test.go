@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -563,11 +564,7 @@ func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
 		t.Fatalf("results %+v after %v", rs, time.Since(start))
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(e.read("a", "run.pid")))
-	for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if pid == 0 || time.Now().After(deadline) {
-			t.Fatalf("group child %d survived the timeout", pid)
-		}
-	}
+	testwait.Gone(t, 2*time.Second, pid, "group child %d survived the timeout", pid)
 	os.Remove(e.file("a", "run.hang"))
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: hook.Tick}); !rs[0].OK || e.c.Plugins.Pins["a"].Quarantine != "" {
 		t.Fatalf("timeout quarantined: %+v", rs)
@@ -594,20 +591,14 @@ func TestEnd(t *testing.T) {
 			return
 		}
 		var pid int
-		for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatal("the hook never started its child")
-			}
+		testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool {
 			if data := e.read("a", "run.pid"); strings.HasSuffix(data, "\n") {
 				pid, _ = strconv.Atoi(strings.TrimSpace(data))
 			}
-		}
+			return pid != 0
+		}, "the hook never started its child")
 		e.p.r.End()
-		for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("group child %d outlived End", pid)
-			}
-		}
+		testwait.Gone(t, 2*time.Second, pid, "group child %d outlived End", pid)
 		select {
 		case rs := <-ran:
 			t.Fatalf("the ended hook's run returned %+v", rs)

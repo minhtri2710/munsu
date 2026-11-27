@@ -92,19 +92,28 @@ type DoneRecord struct {
 // Records are the tasks/.done records of id, newest first. The id is matched whole: a.b.<seconds>
 // is not a's.
 func Records(e Env, id string) ([]DoneRecord, error) {
+	recs, err := doneRecords(e, id)
+	return recs[id], err
+}
+
+// doneRecords are the tasks/.done records by id, each newest first, of id alone or, when id is
+// empty, of every id, from one read of the dir.
+func doneRecords(e Env, id string) (map[string][]DoneRecord, error) {
 	ents, err := os.ReadDir(e.Home.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	} else if err != nil {
 		return nil, err
 	}
-	var out []DoneRecord
+	out := map[string][]DoneRecord{}
 	for _, d := range ents {
-		if rid, sec, ok := doneName(d.Name()); ok && rid == id && d.IsDir() {
-			out = append(out, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(d.Name())})
+		if rid, sec, ok := doneName(d.Name()); ok && (id == "" || rid == id) && d.IsDir() {
+			out[rid] = append(out[rid], DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(d.Name())})
 		}
 	}
-	slices.SortFunc(out, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	for _, recs := range out {
+		slices.SortFunc(recs, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	}
 	return out, nil
 }
 
@@ -127,6 +136,11 @@ func Stopped(e Env, id string) (*Record, error) {
 // StoppedAs finds the archived task with this exact identity, even if its ID has been reused.
 func StoppedAs(e Env, id, uuid string) (*Record, error) {
 	recs, err := Records(e, id)
+	return stoppedIn(e, id, uuid, recs, err)
+}
+
+// stoppedIn is StoppedAs over recs, the records of id that a read of tasks/.done gave with err.
+func stoppedIn(e Env, id, uuid string, recs []DoneRecord, err error) (*Record, error) {
 	for i := range recs {
 		if r, err := record(e, id, recs, i); err == nil && r.UUID == uuid {
 			return r, nil
@@ -138,11 +152,15 @@ func StoppedAs(e Env, id, uuid string) (*Record, error) {
 // LoadAs loads task id whose uuid is uuid: the live task, or once it stopped, the tasks/.done
 // record that holds it.
 func LoadAs(e Env, id, uuid string) (*Task, error) {
+	return loadAs(e, id, uuid, func() (*Record, error) { return StoppedAs(e, id, uuid) })
+}
+
+func loadAs(e Env, id, uuid string, stopped func() (*Record, error)) (*Task, error) {
 	t, err := Load(e, id)
 	if err == nil && t.UUID == uuid {
 		return t, nil
 	}
-	if r, _ := StoppedAs(e, id, uuid); r != nil {
+	if r, _ := stopped(); r != nil {
 		return r.Task, nil
 	}
 	if err == nil {
@@ -223,21 +241,24 @@ func (r *Record) mailNotice() error {
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:
 // the lead's, or the parent seat's for a child task. ok is false for a task that is not a council
 // or has no round yet, and for a parent that is not a task and seat name: that one still has
-// its key but no dirs.
-func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool) {
-	rs, _ := t.dir.Rounds()
-	if !t.Layout.Council || len(rs) == 0 {
-		return NoticeKey{}, "", "", false
+// its key but no dirs. err is why the round file cannot be read.
+func (t *Task) CouncilNotice(e Env) (key NoticeKey, inbox, ack string, ok bool, err error) {
+	if !t.Layout.Council {
+		return NoticeKey{}, "", "", false, nil
+	}
+	rs, err := t.dir.Rounds()
+	if err != nil || len(rs) == 0 {
+		return NoticeKey{}, "", "", false, err
 	}
 	key, box := t.NoticeKey(NoticeCouncil, "", rs[0].N), t.SeatDir(taskdir.Lead)
 	if t.Parent != "" {
 		pid, ps, ok := t.parentSeat()
 		if !ok {
-			return key, "", "", false
+			return key, "", "", false, nil
 		}
 		box = placeOf(e.Home, pid).dir.Seat(ps)
 	}
-	return key, box.Inbox(), box.Ack(), true
+	return key, box.Inbox(), box.Ack(), true, nil
 }
 
 func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
@@ -250,9 +271,13 @@ func (t *Task) OutcomeKey(n int, o taskdir.Outcome) NoticeKey {
 // OutcomeStep reports whether msgs hold the outcome notice of t's latest such round, of either
 // kind, that round is the task's latest, and it passed or stalled, so that waiting on the inbox
 // helps no more; step names what the lead does instead. A FAIL goes back to the hand-in seat,
-// which hands in again, and a later round is already under way, so neither counts.
-func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool) {
-	rs, _ := t.dir.Rounds()
+// which hands in again, and a later round is already under way, so neither counts. err is why
+// the round file cannot be read.
+func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool, err error) {
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return "", false, err
+	}
 	var held taskdir.Round
 	for _, r := range rs {
 		if slices.ContainsFunc(msgs, func(m Message) bool {
@@ -263,21 +288,21 @@ func (t *Task) OutcomeStep(msgs []Message) (step string, ok bool) {
 		}
 	}
 	if held.N != len(rs) {
-		return "", false
+		return "", false, nil
 	}
 	switch held.Outcome {
 	case taskdir.RoundPass:
-		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
+		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true, nil
 	case taskdir.RoundStalled:
-		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
+		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true, nil
 	}
-	return "", false
+	return "", false, nil
 }
 
 // CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
 // no ack: the watcher stops the council once the lead reads it.
 func (t *Task) CouncilNoticeUnacked(e Env) bool {
-	key, inbox, ack, ok := t.CouncilNotice(e)
+	key, inbox, ack, ok, _ := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
@@ -287,7 +312,7 @@ func (t *Task) CouncilNoticeUnacked(e Env) bool {
 }
 
 func (t *Task) noticeRead(e Env) bool {
-	key, _, ack, ok := t.CouncilNotice(e)
+	key, _, ack, ok, _ := t.CouncilNotice(e)
 	if !ok {
 		return false
 	}
@@ -298,10 +323,17 @@ func (t *Task) noticeRead(e Env) bool {
 // Retire stops council t once its lead acks its notice: a council ends with stop, and its result
 // must reach the lead before the task moves to tasks/.done. The watcher calls it as t's job, and
 // a start of t's id first, so a rerun right after the read never meets the old council. The stop
-// is for t alone: once a rerun holds the id, it stops nothing and says nothing.
+// is for t alone: once a rerun holds the id, it stops nothing and says nothing. A round file
+// that cannot be read stops nothing and returns its error.
 func (t *Task) Retire(ctx context.Context, e Env) (StopResult, error) {
 	k, err := Load(e, t.ID)
-	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
+	if err != nil || k.UUID != t.UUID {
+		return StopResult{}, nil
+	}
+	if _, _, _, _, err := k.CouncilNotice(e); err != nil {
+		return StopResult{}, err
+	}
+	if !k.noticeRead(e) {
 		return StopResult{}, nil
 	}
 	return Stop(ctx, e, t.ID, StopOpts{By: StopCouncil, UUID: t.UUID})

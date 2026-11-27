@@ -14,7 +14,7 @@ import (
 
 func TestRoutes(t *testing.T) {
 	const bearer = "Bearer operator-token"
-	h := Handler(store.Home{Root: t.TempDir()}, "operator-token", func() (task.Env, error) {
+	h := Handler(store.Home{Root: t.TempDir()}, NewCreds(Keys{Token: "operator-token"}), func() (task.Env, error) {
 		return task.Env{}, errors.New("bad config")
 	}, log.New(io.Discard, "", 0))
 	for _, c := range []struct {
@@ -24,7 +24,7 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"GET", "/v1/health", "", "", "", 401, "bearer"},
 		{"GET", "/v1/health", "Bearer wrong", "", "", 401, "bearer"},
-		{"GET", "/v1/health", bearer, "", "", 200, `"watcher":"stopped"`},
+		{"GET", "/v1/health", bearer, "", "", 200, `{"status":"ok","watcher":"stopped"}`},
 		{"GET", "/v1/tasks", bearer, "", "", 200, `"tasks":[]`},
 		{"GET", "/v1/tasks/not-here", bearer, "", "", 404, "task not found"},
 		{"GET", "/v1/no-route", bearer, "", "", 404, "route not found"},

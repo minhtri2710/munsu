@@ -97,16 +97,21 @@ func Names(h store.Home) ([]string, error) {
 }
 
 func ReadState(h store.Home, name string, now time.Time) (State, error) {
-	var st State
+	st, _, err := readState(h, name, now)
+	return st, err
+}
+
+// readState is ReadState, fresh when name has no state file yet and st is first seen at now.
+func readState(h store.Home, name string, now time.Time) (st State, fresh bool, err error) {
 	if err := ValidateName(name); err != nil {
-		return st, err
+		return st, false, err
 	}
-	err := store.ReadYAML(h.Schedules(name+".state.yaml"), 1<<20, &st)
+	err = store.ReadYAML(h.Schedules(name+".state.yaml"), 1<<20, &st)
 	if errors.Is(err, fs.ErrNotExist) {
 		st.FirstSeen = now
-		return st, nil
+		return st, true, nil
 	}
-	return st, err
+	return st, false, err
 }
 
 func List(h store.Home, now time.Time) ([]Entry, error) {
@@ -169,7 +174,7 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		return st, err
 	}
 	now := e.Now()
-	st, err = ReadState(e.Home, name, now)
+	st, fresh, err := readState(e.Home, name, now)
 	if err != nil {
 		return st, err
 	}
@@ -180,6 +185,9 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 	}
 	next := c.Next(base)
 	if !force && (s.Paused || next.IsZero() || next.After(now)) {
+		if !fresh {
+			return st, nil
+		}
 		return st, store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st)
 	}
 	st.LastFire, st.LastError, st.Skipped = now, "", false

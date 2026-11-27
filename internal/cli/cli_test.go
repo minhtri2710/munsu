@@ -461,6 +461,8 @@ func TestRefusals(t *testing.T) {
 		"a seat's send beside held mail on a TTY":              {"may not include this one", "munsu ls counts it"},
 		"send to a held seat on a TTY":                         {"is on hold", "once munsu hold fix.login/soldier-2 --off runs"},
 		"a seat's hand-in with no ready watcher":               {"so the hand-in waits for it; it moves once a watcher runs"},
+		"status from a seat with no ready watcher":             {"watcher is stopped", "status display waits", "once a watcher runs", `"status": true`},
+		"send with a stale watcher":                            {"watcher is stale", "the message waits", "munsu watch"},
 		"release with no ready watcher":                        {"so the released messages wait for it; install its service with munsu service install"},
 		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
 	}
@@ -476,6 +478,7 @@ func TestRefusals(t *testing.T) {
 		{"spawn request from a live seat", "tmux", "soldier-1", []string{"spawn", "fix.login", "soldier"}, "", nil},
 		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "runs inside a seat…munsu ls", nil},
 		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, "", nil},
+		{"status from a seat with no ready watcher", "tmux", "soldier-1", []string{"status", "-m", "x"}, "", noWatcher},
 		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101…0 to 100", nil},
 		{"status percent 100", "tmux", "soldier-1", []string{"status", "--percent", "100"}, "", nil},
 		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1…0 to 100", nil},
@@ -571,6 +574,7 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, store.Home) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
+		{"send with a stale watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", staleWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},
 		{"a seat's send beside held mail on a TTY", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", nil},
 		{"send to a held seat on a TTY", "tmux", "", []string{"send", "fix.login/soldier-2", "hi"}, "", nil},
@@ -1225,7 +1229,7 @@ func TestStartConcludedCouncil(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _, ack, _ := tk.CouncilNotice(r.a.e)
+	key, _, ack, _, _ := tk.CouncilNotice(r.a.e)
 	write(t, filepath.Join(ack, key.String()), []byte{})
 	r.out.Reset()
 	r.err.Reset()
@@ -1413,7 +1417,7 @@ func TestClocks(t *testing.T) {
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
-			s, err := r.a.snapshot("fix.login", seat, false)
+			s, err := r.a.snapshot("fix.login", seat, snapshot.In{})
 			if err != nil {
 				t.Fatal(err)
 			}

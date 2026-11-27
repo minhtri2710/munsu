@@ -397,18 +397,11 @@ func (a *app) configForm(project string) error {
 		_, err = a.passesCheck(a.e.Home.Config(), a.checkConfig, after, "fix them, then run munsu config edit again")
 		return err
 	})
-	if errors.Is(err, config.ErrUpdate) && !errors.Is(err, store.ErrNextStep) {
-		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
-	}
-	if err != nil {
+	if err := updateStep(err, "config.yaml is unchanged; fix that, then run munsu config edit again"); err != nil {
 		return err
 	}
-	for _, p := range plugins {
-		if err := a.e.Plugins.Enable(p, project, a.core); errors.Is(err, store.ErrNextStep) {
-			return err
-		} else if err != nil {
-			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
-		}
+	if err := a.enablePlugins(plugins, project); err != nil {
+		return err
 	}
 	a.edited(changed || len(plugins) > 0, nil)
 	return nil
@@ -668,7 +661,11 @@ func (a *app) settingsForm(s settings) error {
 	}
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Defaults.Host, "unset")+")", slices.Clone(pane.Hosts)...)
 	sel("Worktree provider", s.worktree, "default ("+d.Worktree("")+")", slices.Clone(worktree.Names)...)
-	offered := slices.DeleteFunc(layout.Layouts.List(a.e.Home.Layouts()), task.LayoutRefused(a.e))
+	lnames, err := layout.Layouts.List(a.e.Home.Layouts())
+	if err != nil {
+		return err
+	}
+	offered := slices.DeleteFunc(lnames, task.LayoutRefused(a.e))
 	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", offered...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
@@ -685,7 +682,11 @@ func (a *app) settingsForm(s settings) error {
 func (a *app) roleForm(roles map[string]config.Role) (string, config.Role, error) {
 	dir := a.e.Home.Layouts()
 	names := slices.Collect(maps.Keys(roles))
-	for _, n := range layout.Layouts.List(dir) {
+	lnames, err := layout.Layouts.List(dir)
+	if err != nil {
+		return "", config.Role{}, err
+	}
+	for _, n := range lnames {
 		if l, err := layout.Load(n, dir); err == nil {
 			names = slices.AppendSeq(names, maps.Keys(l.Roles))
 		}
@@ -718,7 +719,8 @@ func (a *app) roleForm(roles map[string]config.Role) (string, config.Role, error
 }
 
 func (a *app) harnessField(title string, hs *[]string) huh.Field {
-	opts := harness.Adapters.List(a.e.Home.Harnesses())
+	// A harnesses dir that cannot be listed offers the built-ins; check names its error.
+	opts, _ := harness.Adapters.List(a.e.Home.Harnesses())
 	for _, h := range *hs {
 		if !slices.Contains(opts, h) {
 			opts = append(opts, h)

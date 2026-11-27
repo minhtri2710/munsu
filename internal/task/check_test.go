@@ -8,6 +8,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
@@ -246,6 +247,43 @@ func TestCheckLayoutHarness(t *testing.T) {
 			}
 			if !slices.Equal(errs, want) {
 				t.Fatalf("errors %q, want %q", errs, want)
+			}
+		})
+	}
+}
+
+// TestCheckUnreadableDir: a home dir check reads that is not a dir is an error naming it; one
+// that is missing names none.
+func TestCheckUnreadableDir(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		dir  func(store.Home) string
+		file bool
+	}{
+		{"plugins a file", func(h store.Home) string { return h.Plugins() }, true},
+		{"plugins missing", func(h store.Home) string { return h.Plugins() }, false},
+		{"layouts a file", func(h store.Home) string { return h.Layouts() }, true},
+		{"layouts missing", func(h store.Home) string { return h.Layouts() }, false},
+		{"harnesses a file", func(h store.Home) string { return h.Harnesses() }, true},
+		{"harnesses missing", func(h store.Home) string { return h.Harnesses() }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			dir := tc.dir(f.e.Home)
+			if err := os.RemoveAll(dir); err != nil {
+				t.Fatal(err)
+			}
+			if tc.file {
+				if err := os.WriteFile(dir, nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			errs, _ := CheckFiles(f.e)
+			named := slices.ContainsFunc(errs, func(e string) bool { return strings.HasPrefix(e, dir+": ") })
+			if named != tc.file || tc.file && !slices.ContainsFunc(errs, func(e string) bool { return strings.Contains(e, "not a directory") }) {
+				t.Fatalf("errors %q", errs)
 			}
 		})
 	}

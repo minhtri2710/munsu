@@ -168,6 +168,9 @@ func treeLine(s Seat) string {
 }
 
 func reasonLine(r Reason) string {
+	if r.Unreadable != "" {
+		return ui.Dim(r.Seat) + "  " + ui.Mark(ui.Failed, r.Unreadable)
+	}
 	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))+"  "+r.Text, " ")
 }
 
@@ -272,8 +275,11 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 			}
 			tn.Child(gn)
 		}
-		if len(t.Rounds) > 0 {
+		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" {
 			gn := node(ui.Bold("review"), depth+1)
+			if t.RoundsUnreadable != "" {
+				gn.Child(node(ui.Mark(ui.Failed, t.RoundsUnreadable), depth+2))
+			}
 			for _, r := range t.Rounds {
 				line := roundLine(r)
 				if c := d.Round(t, r); c != "" {
@@ -388,12 +394,18 @@ func Steps(s Snapshot) []string {
 			if st.Held > 0 {
 				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, task.Count(st.Held, "message"), at))
 			}
+			if st.InboxError != "" {
+				out = append(out, fmt.Sprintf("the inbox of %s cannot be read, so it may hold more unacked mail: %s", at, st.InboxError))
+			}
 		}
 		if t.AllDeadNext != "" {
 			out = append(out, t.AllDeadNext)
 		}
 		if t.Unacked > 0 {
 			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
+		}
+		if t.InboxError != "" {
+			out = append(out, fmt.Sprintf("the lead inbox of %s cannot be read, so it may hold more unacked mail: %s", t.ID, t.InboxError))
 		}
 	}
 	for _, k := range s.Skipped {
@@ -402,7 +414,11 @@ func Steps(s Snapshot) []string {
 	if len(s.StoppedMail) > 0 {
 		held := make([]string, len(s.StoppedMail))
 		for i, g := range s.StoppedMail {
-			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, task.Count(g.Unacked, "message"), ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
+			n := task.Count(g.Unacked, "message")
+			if g.Unreadable != "" {
+				n += ", maybe more: " + g.Unreadable
+			}
+			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, n, ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
 		}
 		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it")
 	}

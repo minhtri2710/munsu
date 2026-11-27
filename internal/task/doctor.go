@@ -94,7 +94,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		start := "munsu start " + t.ID
 		if !watching {
 			due, err := t.RoundDue()
-			if r, open := t.CurrentRound(); open && err == nil && time.Now().After(due) {
+			if r, open, rerr := t.CurrentRound(); open && err == nil && rerr == nil && time.Now().After(due) {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
 			for _, s := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
@@ -127,7 +127,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		}
 		var unreported [][2]string
 		read := map[string]proc.State{}
-		for _, s := range t.seats() {
+		seats, err := t.seats()
+		if err != nil {
+			add("unreadable_rounds", "munsu ls "+t.ID, "the round file of task %s cannot be read, so its readers are not checked: %v", t.ID, err)
+		}
+		for _, s := range seats {
 			st, err := t.seat(s)
 			id, ierr := t.ident(s)
 			if err == nil && st.Retired {
@@ -180,7 +184,10 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}
-	ents, _ := os.ReadDir(e.Home.Done())
+	ents, err := os.ReadDir(e.Home.Done())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		add("unreadable_done", "make "+e.Home.Done()+" a readable dir, then run munsu doctor", "the stopped tasks in %s are not checked: %v", e.Home.Done(), err)
+	}
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
 		dir, t := taskdir.Dir(e.Home.Done(d.Name())), Task{}

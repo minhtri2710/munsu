@@ -53,6 +53,7 @@ type rig struct {
 	snap      snapshot.Snapshot
 	screenErr bool
 	notes     map[string]string // a seat's capture note, by "<task>/<seat>"
+	reads     int               // the snapshots of one seat
 }
 
 func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " + sel} }
@@ -60,9 +61,9 @@ func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " +
 func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 	r := &rig{snap: snap}
 	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
-		Snapshot: func(id, seat string, notices bool) (snapshot.Snapshot, error) {
+		Snapshot: func(id, seat string, in snapshot.In) (snapshot.Snapshot, error) {
 			s := r.snap
-			if !notices {
+			if !in.Notices {
 				s.Tasks = slices.Clone(s.Tasks)
 				for i := range s.Tasks {
 					s.Tasks[i].Notices = nil
@@ -72,8 +73,12 @@ func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 				return s, errors.New("no screen")
 			}
 			if seat != "" {
-				s.Capture = screenOf(id + "/" + seat)
-				s.CaptureNote = r.notes[id+"/"+seat]
+				r.reads++
+				in.Capture = id + "/" + seat
+			}
+			if in.Capture != "" {
+				s.Capture = screenOf(in.Capture)
+				s.CaptureNote = r.notes[in.Capture]
 			}
 			return s, nil
 		},
@@ -178,7 +183,7 @@ func TestUpdate(t *testing.T) {
 		{name: "? shows every key", keys: []string{"?"}, sel: "fix.login/soldier-1", foot: "j/k       move"},
 		{name: "/ filters the seats as typed", keys: []string{"/", "c", "h"}, sel: "fix.child/soldier-1", foot: "/ch"},
 		{name: "no seats: keys do nothing", keys: []string{"j", "k", "enter", "s", "r", "R", "x"}, empty: true},
-		{name: "a screen read error shows as the screen", sel: "fix.login/soldier-1", screenErr: true},
+		{name: "a screen read error shows as the screen", keys: []string{"j", "k"}, sel: "fix.login/soldier-1", screenErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
@@ -189,10 +194,7 @@ func TestUpdate(t *testing.T) {
 				snap.Tasks[1].Seats = append(snap.Tasks[1].Seats, snapshot.Seat{Name: "soldier-2", State: "unreadable", Unreadable: "seat.yaml of fix.child/soldier-2: bad"})
 			}
 			r := newRig(t, snap)
-			if tc.screenErr {
-				r.screenErr = true
-				r.m.Update(r.m.fetch()())
-			}
+			r.screenErr = tc.screenErr
 			r.press(tc.keys...)
 			if r.m.sel != tc.sel || r.m.note != tc.note || r.m.showEv != tc.ev || r.m.showNo != tc.no || !reflect.DeepEqual(r.runs, tc.runs) {
 				t.Errorf("sel %q note %q ev %v no %v runs %q", r.m.sel, r.m.note, r.m.showEv, r.m.showNo, r.runs)
@@ -228,7 +230,11 @@ func TestStaleScreen(t *testing.T) {
 	_, second := r.m.Update(keyMsg("j"))
 	r.m.Update(second())
 	r.m.Update(first())
+	reads := r.reads
 	r.m.Update(tick())
+	if r.reads != reads {
+		t.Errorf("a tick read the screen with %d more snapshots", r.reads-reads)
+	}
 	if want := screenOf("fix.child/soldier-1"); r.m.sel != "fix.child/soldier-1" || !slices.Equal(r.m.screen, want) {
 		t.Errorf("sel %q screen %q, want %q", r.m.sel, r.m.screen, want)
 	}
@@ -677,7 +683,7 @@ func TestQuitAndSnapshotError(t *testing.T) {
 		}
 	}
 	r := newRig(t, fixture())
-	r.m.d.Snapshot = func(string, string, bool) (snapshot.Snapshot, error) {
+	r.m.d.Snapshot = func(string, string, snapshot.In) (snapshot.Snapshot, error) {
 		return snapshot.Snapshot{}, errors.New("home unreadable")
 	}
 	if _, c := r.m.Update(r.m.fetch()()); r.m.err == nil || c == nil {

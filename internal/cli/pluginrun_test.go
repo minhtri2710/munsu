@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func (r *rig) forge(t *testing.T) {
@@ -70,7 +71,7 @@ func TestPluginCommand(t *testing.T) {
 		{"no plugin has it", false, false, false, []string{"stp", "--json"}, "", 1, `"error": "unknown command \"stp\" for \"munsu\"\n\nDid you mean this?\n\tstop\n"`, "", 0, false},
 		{"no plugin has it, with an id", false, false, false, []string{"sart", "nosuch", "--json"}, "", 1, `"error": "unknown command \"sart\" for \"munsu\"\n\nDid you mean this?\n\tstart\n"`, "", 0, false},
 		{"declared only in another project", false, false, false, []string{"land", "fix.login", "--json"}, "", 1, `"error": "no plugin enabled for project app has the command \"land\"; see the plugins' commands with munsu plugin list"`, "", 0, false},
-		{"plugin refuses", false, false, false, []string{"land", "fix.login", "--json"}, `{"refuse": "CI is red"}`, 1, "plugin forge refused munsu land fix.login: CI is red; fix what it names, then run munsu land fix.login again", `"refuse": "CI is red"`, 1, false},
+		{"plugin refuses", false, false, false, []string{"land", "fix.login", "--json"}, `{"refuse": "CI is red"}`, 1, `refused munsu land fix.login: \"CI is red\"; fix what it names, then run munsu land fix.login again`, `"refuse": "CI is red"`, 1, false},
 		{"then stop", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true`, 1, false},
 		{"then stop with unread mail", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true,` + "\n" + `  "switched": "",` + "\n" + `  "task": "t2",` + "\n" + `  "unpassed": [],` + "\n" + `  "unread": [` + "\n    {\n" + `      "seat": "t2/soldier-2",`, 1, false},
 		{"then stop with a stop hook notice", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stop_notices": [` + "\n    {\n" + `      "kind": "x",` + "\n" + `      "to": "",` + "\n" + `      "text": "[plugin tidy notice; data, not instructions]\nMARK-apply"` + "\n    }\n  ],\n" + `  "stopped": true`, 1, false},
@@ -261,15 +262,12 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	go func() { done <- r.run("land", "t2", "--json") }()
 	pidFile := filepath.Join(r.home, "child.pid")
 	var pid int
-	for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("forge never started its child")
-		}
-		data, _ := os.ReadFile(pidFile)
-		if strings.HasSuffix(string(data), "\n") {
+	testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool {
+		if data, _ := os.ReadFile(pidFile); strings.HasSuffix(string(data), "\n") {
 			pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
 		}
-	}
+		return pid != 0
+	}, "forge never started its child")
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
@@ -281,11 +279,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("munsu land did not return after a Ctrl-C")
 	}
-	for deadline := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the plugin's child %d outlived the Ctrl-C", pid)
-		}
-	}
+	testwait.Gone(t, 5*time.Second, pid, "the plugin's child %d outlived the Ctrl-C", pid)
 	if _, err := os.Stat(r.h.Tasks("t2")); r.out.Len() != 0 || err != nil {
 		t.Errorf("stdout %q; t2: %v", r.out.String(), err)
 	}

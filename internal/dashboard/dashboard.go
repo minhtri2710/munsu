@@ -32,7 +32,7 @@ import (
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
-	Snapshot func(id, seat string, notices bool) (snapshot.Snapshot, error)
+	Snapshot func(id, seat string, in snapshot.In) (snapshot.Snapshot, error)
 	Run      func(in string, args ...string) error
 	Runner   *plugin.Runner
 }
@@ -58,11 +58,19 @@ type model struct {
 	spinning        bool
 	timers          map[string]timer.Model
 	list, scr       viewport.Model
-	box             [4]int // the seat list pane's x, y, w, h, for a click
+	hit             seatHit
 	help            help.Model
 	note            string
 	w, h            int
 	err             error
+}
+
+// seatHit is the seat list panel the last render drew, x, y, w and h with its border, and the
+// lines each of its rows spans, for a click.
+type seatHit struct {
+	x, y, w, h int
+	at         [][2]int
+	rows       []string
 }
 
 type fetched struct {
@@ -128,12 +136,18 @@ func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgrou
 func (m *model) fetch() tea.Cmd {
 	sel := m.sel
 	return func() tea.Msg {
-		s, err := m.d.Snapshot("", "", true)
+		s, err := m.d.Snapshot("", "", snapshot.In{Notices: true, Capture: sel})
 		if err != nil {
 			return fetched{err: err}
 		}
-		sel = survivor(seatsOf(s), sel)
-		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.WatchLog(), 8<<10), notices: notices(s)}
+		f := fetched{snap: s, sel: survivor(seatsOf(s), sel), events: tail(m.d.Home.WatchLog(), 8<<10), notices: notices(s)}
+		// s holds the capture of sel only, so a selection that moves reads its own.
+		if f.sel == sel {
+			f.screen = screen(s, sel)
+		} else {
+			f.screen = m.read(f.sel)
+		}
+		return f
 	}
 }
 
@@ -142,15 +156,24 @@ func (m *model) read(sel string) []string {
 	if seat == "" {
 		return nil
 	}
-	one, err := m.d.Snapshot(id, seat, false)
+	one, err := m.d.Snapshot(id, seat, snapshot.In{})
 	if err != nil {
 		return []string{err.Error()}
 	}
-	lines := one.Capture
-	if one.CaptureNote != "" {
-		lines = append(lines, one.CaptureNote)
+	return screen(one, sel)
+}
+
+// screen is the capture s holds of sel, its note, and the step of a dead seat.
+func screen(s snapshot.Snapshot, sel string) []string {
+	id, seat, _ := strings.Cut(sel, "/")
+	if seat == "" {
+		return nil
 	}
-	for _, t := range one.Tasks {
+	lines := s.Capture
+	if s.CaptureNote != "" {
+		lines = append(lines, s.CaptureNote)
+	}
+	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
 			if t.ID == id && st.Name == seat && st.State == snapshot.SeatDead && st.DeadStep != "" {
 				lines = append(lines, st.DeadStep)
@@ -480,13 +503,13 @@ func (m *model) pick(sel string) tea.Cmd {
 }
 
 func (m *model) click(x, y int) tea.Cmd {
-	bx, by, bw, bh := m.box[0], m.box[1], m.box[2], m.box[3]
-	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
+	h := m.hit
+	if x <= h.x || x >= h.x+h.w-1 || y <= h.y || y >= h.y+h.h-1 {
 		return nil
 	}
-	g, row := snapshot.Grow(m.d.Labels, m.shown(), bw-6, rows{m: m}), m.list.YOffset()+y-by-1
-	if i := slices.IndexFunc(g.At, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
-		return m.pick(g.Rows[i])
+	row := m.list.YOffset() + y - h.y - 1
+	if i := slices.IndexFunc(h.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
+		return m.pick(h.rows[i])
 	}
 	return nil
 }

@@ -39,9 +39,14 @@ func (k Kind) Load(dir, name string) (data []byte, builtin bool, err error) {
 	return data, err == nil, err
 }
 
-func (k Kind) List(dir string) []string {
-	user, _ := os.ReadDir(dir)
-	return k.names(user)
+// List is the built-in names and those of dir's files; a dir that does not exist holds none, and
+// one that cannot be read gives its error with the built-in names.
+func (k Kind) List(dir string) ([]string, error) {
+	user, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return k.names(user), err
 }
 
 func (k Kind) Builtins() []string { return k.names(nil) }

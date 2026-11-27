@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"os/signal"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/api"
@@ -27,7 +29,7 @@ func (a *app) serveCmd() *cobra.Command {
 	var endpoints []string
 	c := &cobra.Command{
 		Use: "serve", Short: "Serve the local HTTP API and outbound webhooks", GroupID: "admin",
-		Long: "Serve the bearer-authenticated HTTP API on loopback until Ctrl-C, SIGTERM or SIGHUP. Store the API token in ~/.munsu/secrets/api-token. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. Run the watcher separately.",
+		Long: "Serve the bearer-authenticated HTTP API on loopback until Ctrl-C or SIGTERM. Store the API token in ~/.munsu/secrets/api-token. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.",
 		Example: `munsu serve
 munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 		Args: args(0, 0), Annotations: opens(openHome),
@@ -45,27 +47,20 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 				}
 			}
 			h := a.e.Home
-			token, err := readAPISecret(h.Secrets("api-token"))
+			keys, err := loadKeys(h, len(endpoints) > 0)
 			if err != nil {
 				return err
 			}
+			creds := api.NewCreds(keys)
 			logger := log.New(a.err, "munsu serve: ", log.LstdFlags)
 			var hooks *api.Webhooks
 			if len(endpoints) > 0 {
-				secret, err := readAPISecret(h.Secrets("webhook-secret"))
-				if err != nil {
-					return err
-				}
-				if secret == token {
-					return errors.New("api-token and webhook-secret must be different")
-				}
-				hooks, err = api.NewWebhooks(h, endpoints, secret, logger)
-				if err != nil {
+				if hooks, err = api.NewWebhooks(h, endpoints, creds, logger); err != nil {
 					return err
 				}
 			}
 			runner := plugin.CallerRunner()
-			handler := api.Handler(h, token, func() (task.Env, error) {
+			handler := api.Handler(h, creds, func() (task.Env, error) {
 				cfg, err := config.Load(h)
 				if err != nil {
 					return task.Env{}, err
@@ -75,14 +70,53 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 				b.env(h, cfg)
 				return b.e, nil
 			}, logger)
-			ctx, stop := signal.NotifyContext(c.Context(), runner.Signals()...)
+			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			hup := make(chan os.Signal, 1)
+			signal.Notify(hup, syscall.SIGHUP)
+			defer signal.Stop(hup)
+			go func() {
+				for {
+					select {
+					case <-ctx.Done():
+						return
+					case <-hup:
+						reloadKeys(h, len(endpoints) > 0, creds, logger)
+					}
+				}
+			}()
 			return serveHTTP(ctx, addr, handler, hooks, logger)
 		},
 	}
 	c.Flags().StringVar(&listen, "listen", "127.0.0.1:7373", "listen on a literal loopback address and port")
 	c.Flags().StringArrayVar(&endpoints, "webhook", nil, "send task events to this URL (repeatable)")
 	return c
+}
+
+// loadKeys reads the API token and, for webhooks, the signing secret, both as readAPISecret
+// checks them.
+func loadKeys(h store.Home, webhooks bool) (api.Keys, error) {
+	token, err := readAPISecret(h.Secrets("api-token"))
+	if err != nil || !webhooks {
+		return api.Keys{Token: token}, err
+	}
+	secret, err := readAPISecret(h.Secrets("webhook-secret"))
+	if err == nil && secret == token {
+		err = errors.New("api-token and webhook-secret must be different")
+	}
+	return api.Keys{Token: token, Secret: secret}, err
+}
+
+// reloadKeys stores the credentials loadKeys reads now, or keeps the current ones if they are
+// invalid.
+func reloadKeys(h store.Home, webhooks bool, creds *api.Creds, logger *log.Logger) {
+	keys, err := loadKeys(h, webhooks)
+	if err != nil {
+		logger.Printf("SIGHUP: kept the current credentials: %v", err)
+		return
+	}
+	creds.Store(keys)
+	logger.Print("SIGHUP: reloaded credentials")
 }
 
 var apiSecret = regexp.MustCompile(`^[A-Za-z0-9._~-]{32,128}$`)

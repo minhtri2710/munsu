@@ -151,7 +151,7 @@ func (a *app) pluginCommand(ctx context.Context, unknown error, name string, as 
 		}
 	})
 	if !r.OK {
-		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, r.Refuse, again)
+		return plugin.Refused(r.Plugin, again, r.Refuse, again+" again")
 	}
 	return stopErr
 }

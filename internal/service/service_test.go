@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"github.com/minhtri2710/munsu/internal/watch"
 )
 
@@ -142,15 +143,13 @@ func child(t *testing.T) proc.Ident {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
-	for end := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		id, err := proc.Probe(c.Process.Pid)
-		if err == nil && strings.HasPrefix(id.Program, "sleep") {
-			return id
-		}
-		if time.Now().After(end) {
-			t.Fatalf("pid %d never probed as sleep: %+v, %v", c.Process.Pid, id, err)
-		}
-	}
+	var id proc.Ident
+	var err error
+	testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool {
+		id, err = proc.Probe(c.Process.Pid)
+		return err == nil && strings.HasPrefix(id.Program, "sleep")
+	}, "pid %d never probed as sleep", c.Process.Pid)
+	return id
 }
 
 func TestIdentity(t *testing.T) {

@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -185,7 +186,7 @@ func TestFormKeepsConcurrentWrite(t *testing.T) {
 		write(t, cfg, []byte("plugins: {enabled: [p1]}\n"))
 		write(t, r.h.Plugins("p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
 		quarantine := func() { write(t, cfg, []byte("plugins: {enabled: [p1], pins: {p1: {quarantine: exec changed}}}\n")) }
-		in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+		in := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 		r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader(in)), quarantine}, true, true
 		code := r.run(args...)
 		if got, _ := os.ReadFile(cfg); code != 0 || !strings.Contains(string(got), "quarantine: exec changed") || !strings.Contains(string(got), "host: tmux") {
@@ -219,7 +220,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 			during := func() { write(t, cfg, []byte(c.during)) }
 			var err error
 			if c.args[0] == "config" || c.args[0] == "init" {
-				in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				in := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader(in)), during}, true, true
 				r.run(c.args...)
 				var out struct{ Error string }
@@ -241,6 +242,16 @@ func TestRacedConfigNextStep(t *testing.T) {
 			}
 		})
 	}
+}
+
+// layoutNames is the layouts h lists, which the forms offer.
+func layoutNames(t *testing.T, h store.Home) []string {
+	t.Helper()
+	names, err := layout.Layouts.List(h.Layouts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return names
 }
 
 // settingsIn answers the accessible settings form, whose selects number their options from 1: the
@@ -284,7 +295,7 @@ func TestOffer(t *testing.T) {
 	write(t, r.h.Plugins("notify", "plugin.yaml"), []byte("name: notify\nhooks: [doctor]\n"))
 	write(t, r.h.Config(), config.Config{})
 	// The plugins select then takes 1, the first plugin offered, and 0 to end.
-	in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo") + "1\n0\n"
+	in := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo") + "1\n0\n"
 	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 	if code := r.run("config", "edit"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
@@ -478,7 +489,7 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 			write(t, mine, []byte(mineYAML))
 			write(t, "c.yaml", []byte("max_tasks: 2\ndefaults: {layout: mine}\n"))
 			if c.form {
-				in := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+				in := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			} else {
 				dir := t.TempDir()

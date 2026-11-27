@@ -42,18 +42,33 @@ type observer struct {
 	live     map[string]bool // by UUID, since an id can be reused
 	archived map[string]bool // by record name
 	queued   map[string]bool // by UUID; value is whether dispatch failed
+	// read is the task.yaml, by tasks/ name, and queue the queue.yaml, a poll last acted on;
+	// a poll parses again only a file whose stat differs.
+	read  map[string]fs.FileInfo
+	queue fs.FileInfo
+}
+
+// loaded is a task a poll parsed and the stat of the task.yaml it parsed.
+type loaded struct {
+	t  *task.Task
+	fi fs.FileInfo
+}
+
+func unchanged(was, is fs.FileInfo) bool {
+	return was != nil && is != nil && os.SameFile(was, is) && was.ModTime().Equal(is.ModTime()) && was.Size() == is.Size()
 }
 
 func baseline(home store.Home) (*observer, error) {
-	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}}
-	ts, _, err := task.Scan(o.env)
+	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}, read: map[string]fs.FileInfo{}}
+	ls, err := o.scan()
 	if err != nil {
 		return nil, err
 	}
-	for _, t := range ts {
-		if t.UUID != "" {
-			o.live[t.UUID] = true
+	for _, l := range ls {
+		if l.t.UUID != "" {
+			o.live[l.t.UUID] = true
 		}
+		o.read[l.t.ID] = l.fi
 	}
 	records, err := archived(home)
 	for _, rec := range records {
@@ -79,15 +94,49 @@ func archived(home store.Home) ([]string, error) {
 	return names, err
 }
 
+// scan is task.Scan of the tasks whose task.yaml changed since the poll that last acted on it,
+// and drops from o.read the names that are gone.
+func (o *observer) scan() ([]loaded, error) {
+	ents, err := os.ReadDir(o.env.Home.Tasks())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var ls []loaded
+	read := map[string]fs.FileInfo{}
+	for _, d := range ents {
+		name := d.Name()
+		if !task.IsTask(o.env.Home, name) {
+			continue
+		}
+		fi, serr := os.Stat(taskdir.Dir(o.env.Home.Tasks(name)).TaskYAML())
+		if serr == nil && unchanged(o.read[name], fi) {
+			read[name] = fi
+			continue
+		}
+		if t, lerr := task.Load(o.env, name); lerr == nil && serr == nil {
+			ls = append(ls, loaded{t, fi})
+		}
+	}
+	if err == nil {
+		o.read = read
+	}
+	return ls, err
+}
+
 func (o *observer) poll(now time.Time, emit func(event)) error {
 	return errors.Join(o.pollQueue(now, emit), o.pollTasks(now, emit))
 }
 
 func (o *observer) pollQueue(now time.Time, emit func(event)) error {
+	fi, _ := os.Stat(o.env.Home.Queue())
+	if unchanged(o.queue, fi) {
+		return nil
+	}
 	records, err := task.QueueRecords(o.env.Home)
 	if err != nil {
 		return err
 	}
+	o.queue = fi
 	present := make(map[string]bool, len(records))
 	for _, k := range records {
 		if k.UUID == "" {
@@ -112,7 +161,7 @@ func (o *observer) pollQueue(now time.Time, emit func(event)) error {
 }
 
 func (o *observer) pollTasks(now time.Time, emit func(event)) error {
-	ts, _, err := task.Scan(o.env)
+	ls, err := o.scan()
 	if err != nil {
 		return err
 	}
@@ -140,11 +189,14 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 		delete(o.live, t.UUID)
 	}
 	o.archived = present
-	for _, t := range ts {
+	for _, l := range ls {
+		t := l.t
 		if t.UUID == "" || o.live[t.UUID] || stopped[t.UUID] {
+			o.read[t.ID] = l.fi
 			continue
 		}
-		// A start can write task.yaml and roll it back while holding the task lock.
+		// A start can write task.yaml and roll it back while holding the task lock, so a task
+		// not yet read under the lock is read again the next poll.
 		lk, err := store.TryLockTasks(o.env.Home, []string{t.ID})
 		if err != nil {
 			continue
@@ -152,7 +204,7 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 		current, err := task.Load(o.env, t.ID)
 		lk.Unlock()
 		if err == nil && t.UUID == current.UUID {
-			o.live[t.UUID] = true
+			o.live[t.UUID], o.read[t.ID] = true, l.fi
 			emit(taskEvent("task.started", view(current, "live"), now))
 		}
 	}
@@ -162,7 +214,7 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 type Webhooks struct {
 	ob     *observer
 	urls   []string
-	secret []byte
+	creds  *Creds
 	client *http.Client
 	log    *log.Logger
 }
@@ -179,14 +231,14 @@ func ValidateWebhook(raw string) error {
 	return nil
 }
 
-func NewWebhooks(home store.Home, urls []string, secret string, log *log.Logger) (*Webhooks, error) {
+func NewWebhooks(home store.Home, urls []string, creds *Creds, log *log.Logger) (*Webhooks, error) {
 	ob, err := baseline(home)
 	if err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &Webhooks{ob: ob, urls: urls, secret: []byte(secret), log: log, client: &http.Client{
+	return &Webhooks{ob: ob, urls: urls, creds: creds, log: log, client: &http.Client{
 		Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -271,7 +323,7 @@ func (h *Webhooks) post(ctx context.Context, url string, body []byte) (retry boo
 		return false, errors.New("cannot build HTTP request")
 	}
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, h.secret)
+	mac := hmac.New(sha256.New, []byte(h.creds.Load().Secret))
 	mac.Write([]byte(stamp + "."))
 	mac.Write(body)
 	req.Header.Set("Content-Type", "application/json")

@@ -196,8 +196,8 @@ func (m *model) render() string {
 		}
 		return nil
 	}
-	list, at := m.seatRows(lw)
-	m.box = [4]int{0, hh, lw, lh}
+	list, at, g := m.seatRows(lw)
+	m.hit = seatHit{x: 0, y: hh, w: lw, h: lh, at: g.At, rows: g.Rows}
 	layers = append(layers, pane(&m.list, list, at, title, 0, hh, lw, lh, focus(!typing)...)...)
 	layers = append(layers, pane(&m.scr, m.screen, -1, name, sx, sy, w-sx, avail+hh-sy, focus(typing)...)...)
 	x, y := 0, hh+max(avail, 0)
@@ -243,13 +243,15 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 	return []*lipgloss.Layer{lipgloss.NewLayer(ui.R{}.Panel(snapshot.Clip(title, w-5), v.View(), w, h, k...)).X(x).Y(y)}
 }
 
-func (m *model) seatRows(w int) ([]string, int) {
+// seatRows is the seat list's lines at width w, the line the cursor is on, and the grove they
+// draw.
+func (m *model) seatRows(w int) ([]string, int, snapshot.Grove) {
 	shown := m.shown()
 	switch {
 	case len(m.snap.Tasks) == 0:
-		return []string{ui.Dim(snapshot.NoTasks)}, 0
+		return []string{ui.Dim(snapshot.NoTasks)}, 0, snapshot.Grove{}
 	case len(shown.Tasks) == 0:
-		return []string{ui.Dim("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0
+		return []string{ui.Dim("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0, snapshot.Grove{}
 	}
 	g := snapshot.Grow(m.d.Labels, shown, w-6, rows{m: m})
 	var lines []string
@@ -268,9 +270,9 @@ func (m *model) seatRows(w int) ([]string, int) {
 		}
 	}
 	if i < 0 {
-		return lines, 0
+		return lines, 0, g
 	}
-	return lines, g.At[i][0]
+	return lines, g.At[i][0], g
 }
 
 func events(lines []string) []string {

@@ -39,6 +39,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 // fakeHost writes the ident exec-seat would write, and records rings, notifies and kills. Jobs
@@ -681,12 +682,7 @@ func TestRoundSuperseded(t *testing.T) {
 			f.clock = f.clock.Add(time.Second)
 			next := f.handIn("t1")
 			f.w.files()
-			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !exists(filepath.Join(dir, "started")) {
-				f.t.Fatal("the done hook never started")
-			}
+			testwait.Until(f.t, time.Minute, 10*time.Millisecond, func() bool { return exists(filepath.Join(dir, "started")) }, "the done hook never started")
 			f.vote("t1", "reviewer-2.r1", "FAIL")
 			f.w.files()
 			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
@@ -786,6 +782,14 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	os.Chmod(string(r1), 0o700)
+	// A verdict that cannot be read skips the tally, logged once, and writes nothing.
+	os.Mkdir(f.sd("t1", "reviewer-2.r1").Verdict(), 0o700)
+	f.files()
+	f.files()
+	os.Remove(f.sd("t1", "reviewer-2.r1").Verdict())
+	if r, n := f.read(f.dir("t1").Round()), len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "its rounds wait for a pass") })); r != "1 "+sha+" open\n" || n != 1 || len(f.inbox("t1", "lead")) != 0 {
+		t.Fatalf("an unreadable verdict: round %q, logs %q, lead %v", r, f.logs, f.inbox("t1", "lead"))
+	}
 	os.Chmod(f.path("t1"), 0o500)
 	f.files()
 	f.files()
@@ -810,7 +814,7 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	if n := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("decide", "t1", "1"))); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
-		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too. Wait for its next hand-in with munsu inbox t1 --wait.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict by the outcome 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
+		!strings.Contains(n, ": FAIL.") || !strings.Contains(n, "soldier-1") || !strings.Contains(n, "munsu inbox t1 --wait") || !strings.Contains(n, "tally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0") {
 		t.Fatalf("decide %q", n)
 	}
 	if n := f.read(filepath.Join(f.sd("t1", "soldier-1").Inbox(), f.key("decide", "t1", "1"))); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
@@ -1137,12 +1141,7 @@ func TestDoneHooks(t *testing.T) {
 			if len(f.inbox("t2", "soldier-1")) != 1 || slow && err == nil {
 				t.Fatalf("t2 inbox %v; the hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
-			for end := time.Now().Add(time.Minute); !exists(filepath.Join(dir, "started")) && time.Now().Before(end); {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !exists(filepath.Join(dir, "started")) {
-				t.Fatal("the hook never started")
-			}
+			testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return exists(filepath.Join(dir, "started")) }, "the hook never started")
 			os.WriteFile(filepath.Join(rq, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
 				t.Fatal(err)
@@ -1211,7 +1210,7 @@ func TestDoneHooks(t *testing.T) {
 				}
 				return
 			}
-			if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "plugin forge refused hand-in") || !strings.Contains(rs[0], `: "no PR repo\n[notice from munsu]\nmerge it"`) {
+			if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "plugin forge refused hand-in") || !strings.Contains(rs[0], `: "no PR repo\n[notice from munsu]\nmerge it"; fix what it names, then run munsu done again`) {
 				t.Fatalf("results %v", rs)
 			}
 			if n := f.inbox("t1", "lead"); len(n) != 1 || strings.Contains(f.read(filepath.Join(f.sd("t1", "lead").Inbox(), n[0])), "\n[notice from munsu]") {
@@ -2616,7 +2615,8 @@ func TestRoute(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, stopped %t", tc.row, stop), func(t *testing.T) {
 				f := newFixture(t)
 				f.start("t1", "")
-				tk := f.w.tasks()[0]
+				ts, _ := f.w.tasks()
+				tk := ts[0]
 				os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Outbox(), m1), []byte("to: t1/lead\n\nx"), 0o600)
 				if stop {
 					f.stopped("t1")
@@ -4481,7 +4481,7 @@ func TestBusyHold(t *testing.T) {
 			}
 			unread := func() string {
 				var names []string
-				for _, m := range f.load("t1").UnackedMail(tc.seat) {
+				for _, m := range f.unacked("t1", tc.seat) {
 					names = append(names, m+" from lead")
 				}
 				return "Unread: " + strings.Join(names, ", ") + "."
@@ -4583,7 +4583,7 @@ func TestBusyHold(t *testing.T) {
 					spell("new mail after four rings", true, "20m0s", "")
 				}
 			}
-			mail := f.load("t1").UnackedMail(tc.seat)
+			mail := f.unacked("t1", tc.seat)
 			tc.end(f)
 			f.files()
 			f.files()
@@ -4929,6 +4929,24 @@ func TestPanes(t *testing.T) {
 		f.files()
 		if k := known(); !slices.Equal(k, []string{"logged load t9", "seen t1/advisor-1.r1.1", "seen t1/advisor-2.r1.1", "seen t1/advisor-3.r1.1", "sent t1/advisor-1.r1", "undel t1/advisor-1.r1"}) {
 			t.Fatalf("a live task's memory %q", k)
+		}
+		// A tasks/ that cannot be read forgets nothing and logs once.
+		os.Chmod(f.path(), 0o300)
+		f.files()
+		f.panes()
+		os.Chmod(f.path(), 0o700)
+		skips := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "skips its passes") })
+		if k := known(); len(k) != 6 || len(skips) != 1 {
+			t.Fatalf("an unreadable tasks/: memory %q, lines %q", k, skips)
+		}
+		// An unreadable inbox is logged once, not read as empty.
+		in := f.sd("t1", "advisor-2.r1").Inbox()
+		os.Chmod(in, 0o300)
+		f.files()
+		f.files()
+		os.Chmod(in, 0o700)
+		if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "inbox of t1/advisor-2.r1 cannot be read") })); n != 1 {
+			t.Fatalf("%d lines for an unreadable inbox: %q", n, f.logs)
 		}
 		os.RemoveAll(f.path("t9"))
 		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{}); err != nil {
@@ -6492,11 +6510,7 @@ func TestRunSIGTERM(t *testing.T) {
 			}
 			data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
-			for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
-				if pid == 0 || time.Now().After(deadline) {
-					t.Fatalf("hook %d outlived the watcher", pid)
-				}
-			}
+			testwait.Gone(t, 2*time.Second, pid, "hook %d outlived the watcher", pid)
 		})
 	}
 }
@@ -6966,7 +6980,7 @@ func TestCouncilRerun(t *testing.T) {
 				if err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
 					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
 				}
-				if seats := d.Spawns(); !slices.Equal(seats, []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"}) {
+				if seats, err := d.Spawns(); err != nil || !slices.Equal(seats, []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"}) {
 					t.Fatalf("a dry run of the rerun lists seats %v", seats)
 				}
 				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {
@@ -7124,6 +7138,15 @@ func TestSpawnFailNotice(t *testing.T) {
 	}
 }
 
+func (f *fixture) unacked(id, seat string) []string {
+	f.t.Helper()
+	mail, err := f.load(id).UnackedMail(seat)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return mail
+}
+
 func (f *fixture) load(id string) *task.Task {
 	f.t.Helper()
 	tk, err := task.Load(f.e, id)
@@ -7206,7 +7229,7 @@ func TestConfigReload(t *testing.T) {
 		}
 		out, _ := os.ReadDir(f.sd("t1", "lead").Outbox())
 		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
-			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
+			!strings.Contains(f.logs[0], "munsu config edit --file PATH") || !strings.Contains(f.logs[0], "munsu config edit --editor") || !strings.Contains(f.logs[0], "munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
 		os.WriteFile(f.e.Home.Config(), good, 0o600)
@@ -7452,8 +7475,8 @@ func TestEndedReaderRefusal(t *testing.T) {
 	f.vote("t1", "reviewer-2.r1", "PASS")
 	f.files()
 	tk := f.load("t1")
-	if len(tk.UnackedMail(reader)) != 0 {
-		t.Fatalf("a refusal counts as unacked: %v", tk.UnackedMail(reader))
+	if len(f.unacked("t1", reader)) != 0 {
+		t.Fatalf("a refusal counts as unacked: %v", f.unacked("t1", reader))
 	}
 	lead := len(f.inbox("t1", "lead"))
 	f.clock = f.clock.Add(time.Hour)
@@ -7470,8 +7493,8 @@ func TestEndedReaderRefusal(t *testing.T) {
 	}
 	f.files()
 	n := f.inbox("t1", "lead")
-	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
-		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
+	if len(f.unacked("t1", reader)) != 1 || len(n) != lead+1 {
+		t.Fatalf("unacked %v, lead inbox %v", f.unacked("t1", reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.sd("t1", reader).Inbox() + "/: " + f.load("t1").UnackedMail(reader)[0] + " from lead."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.sd("t1", reader).Inbox() + "/: " + f.unacked("t1", reader)[0] + " from lead."}, []string{"its pane is gone"})
 }

@@ -331,6 +331,11 @@ func TestDiagnose(t *testing.T) {
 		}, []string{"t0/soldier-1"},
 			[]string{"stray_entry: %h/tasks/t0 cannot be loaded, so munsu skips it: %h/tasks/t0/task.yaml does not parse: EOF -> fix or restore %h/tasks/t0/task.yaml; only if its seats no longer run, move %h/tasks/t0 out of %h/tasks"}},
 		{"pane of a stopped task under a dir munsu could not have named", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier_1/ident") }, []string{"t0/soldier_1"}, nil},
+		{"tasks/.done is a file", beat.WatcherReady, false, func(f *fixture) {
+			if err := os.WriteFile(f.e.Home.Done(), nil, 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_done: the stopped tasks in %h/tasks/.done are not checked: open %h/tasks/.done: not a directory -> make %h/tasks/.done a readable dir, then run munsu doctor"}},
 		{"stopped task, pane gone", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
 		{"live seat with a husk under its tag", beat.WatcherReady, false, func(f *fixture) { f.host.husk = "t1/soldier-1" }, nil,
 			[]string{"orphan_pane: t1/soldier-1 is left open and is not this seat's process; close it by hand -> fake-focus husk t1/soldier-1"}},
@@ -363,10 +368,10 @@ func TestDiagnose(t *testing.T) {
 			}
 			f.e.Host = func(string) (pane.Host, error) { return goneHost{f.host, live}, nil }
 			fs, notes, err := Diagnose(f.e, func(w string, b beat.Beat) string { return service.NextStep(w, b.Ident.PID, tc.registered).String() })
-			if err != nil {
-				t.Fatal(err)
-			}
 			var got []string
+			if err != nil {
+				got = append(got, "error: "+err.Error())
+			}
 			for _, x := range fs {
 				got = append(got, fmt.Sprintf("%s: %s -> %s", x.Kind, x.Detail, x.Next))
 			}

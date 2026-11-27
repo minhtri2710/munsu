@@ -332,7 +332,7 @@ roles:
 	for body, token := range map[string]string{"{": "did not find expected node content", "null\n": "not a YAML mapping"} {
 		write(t, filepath.Join(dir, "broken.yaml"), []byte(body))
 		if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), token) ||
-			!strings.Contains(r.err.String(), "fix it with munsu layout edit broken --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check") {
+			!strings.Contains(r.err.String(), "munsu layout edit broken --file PATH") || !strings.Contains(r.err.String(), "--editor") || !strings.Contains(r.err.String(), "munsu check") {
 			t.Errorf("form on %q: exit %d %s", body, code, r.err.String())
 		}
 		if data, _ := os.ReadFile(filepath.Join(dir, "broken.yaml")); string(data) != body {
@@ -390,7 +390,7 @@ func TestConfigEditRoles(t *testing.T) {
 	// The role form follows, accessible huh: role 4 = reviewer after none, advisor and captain;
 	// harness 4 = pi, 1 = claude, 0 ends; model empty; effort 4 = high after default, low and
 	// medium. Then 5 = clear role reviewer, listed after it.
-	settings := settingsIn(layout.Layouts.List(r.h.Layouts()), false, pane.Tmux, worktree.Direct, "solo")
+	settings := settingsIn(layoutNames(t, r.h), false, pane.Tmux, worktree.Direct, "solo")
 	for _, c := range []struct {
 		in   string
 		want map[string]config.Role

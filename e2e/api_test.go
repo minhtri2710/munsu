@@ -153,7 +153,7 @@ func TestHTTPAPI(t *testing.T) {
 		}
 	}
 
-	call("GET", "/v1/health", "", 200, `"watcher":"ready"`)
+	call("GET", "/v1/health", "", 200, `"watcher":"ready","watcher_beat":"`)
 	call("POST", "/v1/tasks", `{"id":"from-api","project":"app","brief":"private brief"}`, 409, "--harness")
 	call("POST", "/v1/tasks", `{"id":"from-api","project":"app","brief":"private brief","harness":"fake"}`, 201, `"state":"live"`)
 	uuid := r.uuid("from-api")

@@ -375,6 +375,20 @@ func Unflock(f *os.File) {
 	f.Close()
 }
 
+// LockFile flocks with how the file open gives, closing it if the flock fails; Unflock releases
+// it.
+func LockFile(how int, open func() (*os.File, error)) (*os.File, error) {
+	f, err := open()
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), how); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // ErrNextStep matches an error whose message already ends in its one next step, so a caller
 // adds none.
 var ErrNextStep = errors.New("the error names its next step")
@@ -415,12 +429,8 @@ func PlaceKeys(err error, places []Place) error {
 }
 
 func LockDir(dir string) (*Lock, error) {
-	f, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	f, err := LockFile(syscall.LOCK_EX, func() (*os.File, error) { return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0) })
 	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		f.Close()
 		return nil, err
 	}
 	return &Lock{fds: []*os.File{f}}, nil

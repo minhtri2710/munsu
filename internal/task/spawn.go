@@ -214,7 +214,9 @@ func (t *Task) markSpawning(seats ...string) (release func(), err error) {
 		if t.claims[s] != nil {
 			continue
 		}
-		f, err := flocked(t.dir.OpenFile(t.dir.Spawning(s), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600))
+		f, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+			return t.dir.OpenFile(t.dir.Spawning(s), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+		})
 		if err != nil {
 			release()
 			return nil, err
@@ -359,19 +361,9 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.SpawnLock()) }
 
 func lockFile(path string) (*os.File, error) {
-	return flocked(os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600))
-}
-
-// flocked takes the exclusive flock on lf, the result of an open that gave err.
-func flocked(lf *os.File, err error) (*os.File, error) {
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
-		lf.Close()
-		return nil, err
-	}
-	return lf, nil
+	return store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	})
 }
 
 // seatBranch is the branch munsu makes for seat of task id; isSeatBranch tells whether branch
@@ -436,7 +428,10 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha}
 	if r.Access == layout.AccessRead {
-		rd, ok := t.ReaderRound(name)
+		rd, ok, err := t.ReaderRound(name)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}

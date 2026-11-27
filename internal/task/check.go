@@ -112,7 +112,10 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	e.Config = c
 	hdir := h.Harnesses()
 	roles, harnesses, loaded, broken := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}, map[string]*layout.Layout{}
-	rs := readLayouts(e, over)
+	rs, err := readLayouts(e, over)
+	if err != nil {
+		bad(h.Layouts(), err)
+	}
 	names := make([]string, len(rs))
 	for i, r := range rs {
 		names[i] = r.name
@@ -171,9 +174,15 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			}
 		}
 	}
-	files, _ := filepath.Glob(filepath.Join(hdir, "*.yaml"))
-	for _, f := range files {
-		harnesses[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
+	// Only user files join the set; a dir that exists but cannot be listed is an error.
+	ents, err := os.ReadDir(hdir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		bad(hdir, err)
+	}
+	for _, d := range ents {
+		if n, ok := strings.CutSuffix(d.Name(), ".yaml"); ok {
+			harnesses[n] = true
+		}
 	}
 	for _, n := range slices.Sorted(maps.Keys(harnesses)) {
 		if a, err := harness.Load(n, hdir); errors.Is(err, harness.ErrNoHarness) {
@@ -236,7 +245,10 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			bad("plugin "+s.Name, fmt.Errorf("%s; %s", s.Cause, plugin.EnableStep(s.Name)))
 		}
 	}
-	dirs, _ := os.ReadDir(h.Plugins())
+	dirs, err := os.ReadDir(h.Plugins())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		bad(h.Plugins(), err)
+	}
 	for _, d := range dirs {
 		if plugin.IsBuiltin(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Plugins(d.Name()), d.Name()))
@@ -284,7 +296,7 @@ func PromptErrors(h store.Home, c *config.Config) (rs []*refusal.Refusal) {
 			continue
 		}
 		why, step := err.Error(), ""
-		if r, ok := err.(*refusal.Refusal); ok && r.Cause == fs.ErrNotExist {
+		if r := (*refusal.Refusal)(nil); errors.As(err, &r) && errors.Is(r.Cause, fs.ErrNotExist) {
 			why, step = r.Why, r.Step
 		}
 		for _, l := range strings.Split(why, "\n") {
@@ -385,15 +397,16 @@ type layoutRead struct {
 // those.
 func (r layoutRead) ok() bool { return r.l != nil && r.bad == nil && len(r.perrs) == 0 }
 
-func readLayouts(e Env, over map[string][]byte) []layoutRead {
+// readLayouts reads every layout it can; err is a layouts dir it cannot list.
+func readLayouts(e Env, over map[string][]byte) (out []layoutRead, err error) {
 	ldir := e.Home.Layouts()
-	names := layout.Layouts.List(ldir)
+	names, err := layout.Layouts.List(ldir)
 	for n := range over {
 		if !slices.Contains(names, n) {
 			names = append(names, n)
 		}
 	}
-	out := make([]layoutRead, len(names))
+	out = make([]layoutRead, len(names))
 	for i, n := range names {
 		r := layoutRead{name: n, path: filepath.Join(ldir, n+".yaml")}
 		_, uerr := os.Lstat(r.path)
@@ -410,7 +423,7 @@ func readLayouts(e Env, over map[string][]byte) []layoutRead {
 		}
 		out[i] = r
 	}
-	return out
+	return out, err
 }
 
 // noPass is check's warning for harness a with no live pass that start would want.
@@ -491,7 +504,8 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 		v = &harness.Verified{}
 	}
 	loaded := map[string]*layout.Layout{}
-	for _, r := range readLayouts(e, nil) {
+	rs, _ := readLayouts(e, nil)
+	for _, r := range rs {
 		if r.ok() {
 			loaded[r.name] = r.l
 		}

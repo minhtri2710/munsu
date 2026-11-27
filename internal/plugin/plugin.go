@@ -543,6 +543,12 @@ type Result struct {
 // EnableStep is the step out of a quarantine: doctor only repeats it, and only enable lifts it.
 func EnableStep(name string) string { return "fix it, then run munsu plugin enable " + name }
 
+// Refused is plugin name's refusal of op, its reason quoted as the plugin's own text, with the step
+// to fix what it names and run again, the command to rerun.
+func Refused(name, op, reason, again string) *refusal.Refusal {
+	return &refusal.Refusal{Why: fmt.Sprintf("plugin %s refused %s: %q", name, op, reason), Step: "fix what it names, then run " + again}
+}
+
 // Crash is r.Failed as a refusal: the plugin did not answer, which is not the plugin refusing. op names
 // the worktree op that failed, "" for a hook of a call that can still drop the plugin. A live task keeps
 // its plugins, so a failed op's step is to fix the plugin, never to disable it.
@@ -820,8 +826,6 @@ const (
 	CommandLimit   = 10 * time.Minute
 )
 
-const StatusCap = 200
-
 func timeout(m *Manifest, name string, command bool) time.Duration {
 	d, limit := m.Timeouts[name], HookLimit
 	if command {
@@ -921,8 +925,8 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if o.Refuse != "" {
 		o.Refuse = cmp.Or(esc.Strip(o.Refuse), "refused, with no printable reason")
 	}
-	if len(o.Status) > StatusCap || strings.Contains(o.Status, "\n") {
-		return o, fmt.Sprintf("status is not one line of at most %d bytes", StatusCap)
+	if len(o.Status) > hook.StatusCap || strings.Contains(o.Status, "\n") {
+		return o, fmt.Sprintf("status is not one line of at most %d bytes", hook.StatusCap)
 	}
 	if o.Then != "" && o.Then != ThenStop {
 		return o, fmt.Sprintf("then %q is not %s", o.Then, ThenStop)

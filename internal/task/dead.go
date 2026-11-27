@@ -35,7 +35,7 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	switch {
 	case err == nil:
 		// Restart refuses a reader outside the open round, so this one's round is open.
-		if rd, ok := t.ReaderRound(seat); ok && t.voted(seat) {
+		if rd, ok, err := t.ReaderRound(seat); err == nil && ok && t.voted(seat) {
 			return fmt.Sprintf("its verdict counts in round %d, so wait for the round with munsu inbox %s --wait, or %s", rd.N, t.ID,
 				e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s if you need it again", t.ID, seat))), true
 		}
@@ -158,7 +158,10 @@ func (t *Task) AllDeadStep(dead []string) string {
 	if gone {
 		steps = append(steps, "for the readers that cannot come back, "+t.roundStep())
 	}
-	if r, ok := t.CurrentRound(); ok && len(steps) == 0 {
+	switch r, ok, err := t.CurrentRound(); {
+	case err != nil:
+		steps = append(steps, t.unreadRounds(err))
+	case ok && len(steps) == 0:
 		steps = append(steps, fmt.Sprintf("the verdicts count in round %d, so wait for the round with munsu inbox %s --wait", r.N, t.ID))
 	}
 	return strings.Join(steps, "; ")
@@ -169,10 +172,12 @@ func (t *Task) voted(seat string) bool {
 	return err == nil
 }
 
+// ReaderEnded reports whether seat is a reader outside the open round. While the round file
+// cannot be read no reader has ended.
 func (t *Task) ReaderEnded(seat string) bool {
 	_, r, err := t.role(seat)
-	_, open := t.ReaderRound(seat)
-	return err == nil && r.Access == layout.AccessRead && !open
+	_, open, rerr := t.ReaderRound(seat)
+	return err == nil && rerr == nil && r.Access == layout.AccessRead && !open
 }
 
 func (t *Task) NotSpawned(seat string) error {
@@ -191,7 +196,11 @@ func (t *Task) unspawned(name string) error {
 	}
 	if s, ok := taskdir.ParseName(name); ok && s.Round > 0 {
 		n := s.Round
-		if rs, _ := t.dir.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
+		rs, err := t.dir.Rounds()
+		if err != nil {
+			return err
+		}
+		if n > len(rs) && slices.Contains(t.Readers(n), name) {
 			return &refusal.Refusal{Why: fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n), Step: fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
 		}
 	}
@@ -212,7 +221,11 @@ func (t *Task) restartable(seat string) error {
 	if err := t.NotSpawned(seat); err != nil {
 		return err
 	}
-	if !slices.Contains(t.seats(), seat) {
+	seats, err := t.seats()
+	if err != nil {
+		return err
+	}
+	if !slices.Contains(seats, seat) {
 		return t.unspawned(seat)
 	}
 	s, err := t.seat(seat)
@@ -239,6 +252,11 @@ func (t *Task) restartable(seat string) error {
 	return nil
 }
 
+// unreadRounds is the step for t while its round file cannot be read, as err says.
+func (t *Task) unreadRounds(err error) string {
+	return fmt.Sprintf("the rounds of task %s cannot be read (%v); fix that, then check it with munsu ls %[1]s", t.ID, err)
+}
+
 // roundStep is what a reader that cannot come back leaves the lead.
 func (t *Task) roundStep() string {
 	if t.HandinSeat() != "" {
@@ -254,7 +272,10 @@ func (t *Task) endStep(dead map[string]string) string {
 	if !t.Layout.Council {
 		return "end the task with munsu stop " + t.ID
 	}
-	r, open := t.CurrentRound()
+	r, open, err := t.CurrentRound()
+	if err != nil {
+		return t.unreadRounds(err)
+	}
 	if !open {
 		return fmt.Sprintf("a council ends once the lead has read its notice: run munsu inbox %s, or end it now with munsu stop %[1]s", t.ID)
 	}

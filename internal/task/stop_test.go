@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func (f *fixture) commit(dir, file string) string {
@@ -283,6 +284,13 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work whose rounds cannot be read", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.commit(w.Tree.Path, "b.txt")
+			os.Remove(tk.dir.Round())
+			os.Mkdir(tk.dir.Round(), 0o700)
+			return StopOpts{}
+		}, "munsu cannot read the rounds of t1, so it cannot tell which of munsu/t1-soldier-1 a round passed: read …/round: is a directory; fix that, then run munsu stop t1 again"},
 		{"unmerged work a round passed that the base's upstream holds", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			pass := f.commit(w.Tree.Path, "b.txt")
@@ -359,7 +367,7 @@ func TestStopRefusals(t *testing.T) {
 			o := mine(false)(f, w)
 			os.WriteFile(filepath.Join(f.primary, ".git", "HEAD"), []byte("garbage\n"), 0o644)
 			return o
-		}, "munsu/t1-mine, munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-mine and munsu/t1-soldier-1…\ngit cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again"},
+		}, "git cannot read branch munsu/t1-mine in the primary …/repo (git for-each-ref…); fix git there, then run munsu stop t1 again\ngit cannot read main in the primary …/repo (git rev-parse…), so munsu/t1-mine, munsu/t1-soldier-1 are not proven merged; fix git there, then run munsu stop t1 again"},
 		{"work merged into the base branch", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -2026,11 +2034,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pid })
 				return ps
 			}
-			for end := time.Now().Add(10 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("seat group %v never started", mine())
-				}
-			}
+			testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
+				return len(mine()) >= map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1
+			}, "the seat group never started")
 			// The other seats read as gone, so only the harness seat's group is waited for.
 			ents, _ := os.ReadDir(tk.dir.Seats())
 			for _, d := range ents {
@@ -2134,11 +2140,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			ours()
 			err := tc.close(f)
 			want(t, err, tc.err)
-			for end := time.Now().Add(10 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
-				if time.Now().After(end) {
-					t.Fatalf("seat t1/%s's group outlived its pane: %v", tc.twin, err)
-				}
-			}
+			testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool {
+				return twin == 0 || !slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin })
+			}, "seat t1/%s's group outlived its pane: %v", tc.twin, err)
 			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
 				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
 			}
@@ -2152,11 +2156,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			switch tc.want {
 			case "ended":
-				for end := time.Now().Add(10 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatalf("seat %s's group %v outlived its pane", tag, ours())
-					}
-				}
+				testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool { return len(ours()) == 0 }, "seat %s's group outlived its pane", tag)
 				if tc.alone && signalled {
 					t.Fatalf("seat %s's group was signalled with no proven member left in it", tag)
 				}

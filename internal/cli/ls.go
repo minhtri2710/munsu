@@ -34,7 +34,7 @@ munsu ls --json`,
 			if tr && seat == "" {
 				return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
 			}
-			s, err := a.snapshot(id, seat, false)
+			s, err := a.snapshot(id, seat, snapshot.In{})
 			if err == nil && tr {
 				// The snapshot holds at most id's task; a task ls does not list, such as a harness
 				// verify task, has no transcript under tasks/.
@@ -64,8 +64,9 @@ munsu ls --json`,
 	return c
 }
 
-func (a *app) snapshot(id, seat string, notices bool) (snapshot.Snapshot, error) {
-	in := snapshot.In{CfgErr: a.cfgErr, ServiceStep: a.serviceText, Notices: notices}
+// snapshot builds the snapshot of id and seat, with in's Notices and Capture.
+func (a *app) snapshot(id, seat string, in snapshot.In) (snapshot.Snapshot, error) {
+	in.CfgErr, in.ServiceStep = a.cfgErr, a.serviceText
 	if a.cfgErr != nil {
 		in.ConfigStep = a.configStep()
 	}

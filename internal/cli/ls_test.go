@@ -232,7 +232,7 @@ func TestLsDeadStep(t *testing.T) {
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
-			s, err := r.a.snapshot("t1", "", false)
+			s, err := r.a.snapshot("t1", "", snapshot.In{})
 			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
@@ -246,8 +246,11 @@ func TestLsDeadStep(t *testing.T) {
 			if pills := strings.Join(snapshot.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
-			if s, err = r.a.snapshot("t1", tc.seat, false); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
+			if s, err = r.a.snapshot("t1", tc.seat, snapshot.In{}); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
 				t.Errorf("capture %q note %q: %v, want note %q", s.Capture, s.CaptureNote, err, tc.note)
+			}
+			if all, err := r.a.snapshot("", "", snapshot.In{Capture: "t1/" + tc.seat}); err != nil || !slices.Equal(all.Capture, s.Capture) || all.CaptureNote != s.CaptureNote || len(all.Tasks) != 1 {
+				t.Errorf("full snapshot capture %q note %q: %v, want %q %q", all.Capture, all.CaptureNote, err, s.Capture, s.CaptureNote)
 			}
 		})
 	}
@@ -370,7 +373,7 @@ func TestLsSeatNotes(t *testing.T) {
 					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
 				}
 			}
-			s, err := r.a.snapshot("t1", "", false)
+			s, err := r.a.snapshot("t1", "", snapshot.In{})
 			if err != nil || len(s.Tasks) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
@@ -462,14 +465,14 @@ func TestLsNotice(t *testing.T) {
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
-			s, err := r.a.snapshot("t1", "", false)
+			s, err := r.a.snapshot("t1", "", snapshot.In{})
 			if want := len(slices.DeleteFunc(slices.Clone(tc.mail), func(m string) bool { return strings.Contains(m, "/.tmp-") })); err == nil && len(s.Tasks) == 1 && s.Tasks[0].Queued != want {
 				t.Fatalf("queued %d, want %d", s.Tasks[0].Queued, want)
 			}
 			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked || s.Tasks[0].Notices != nil || strings.Contains(r.out.String(), "council_t1") {
 				t.Fatalf("snapshot %+v: %v, want unacked %v", s.Tasks, err, tc.unacked)
 			}
-			s, err = r.a.snapshot("t1", "", true)
+			s, err = r.a.snapshot("t1", "", snapshot.In{Notices: true})
 			if want := tc.posted && !tc.acks && tc.parent == ""; err != nil || len(s.Tasks) != 1 || slices.Equal(s.Tasks[0].Notices, []string{"council_t1_u-t1_1"}) != want || !want && s.Tasks[0].Notices != nil {
 				t.Fatalf("dashboard snapshot notices %q: %v", s.Tasks[0].Notices, err)
 			}
@@ -879,8 +882,20 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	}
 	write(t, filepath.Join(in, "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), taskdir.Message("lead", "fix.login/reviewer-1.r1", false, []byte("x\n")))
 	r.out.Reset()
-	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 {
+	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 || strings.Contains(r.out.String(), "inbox_error") {
 		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+	// An inbox that cannot be read is named, never read as empty.
+	os.Chmod(in, 0o300)
+	t.Cleanup(func() { os.Chmod(in, 0o700) })
+	r.out.Reset()
+	if code := r.run("ls", "--json"); code != 0 || !strings.Contains(r.out.String(), `"inbox_error": "open `+in+`: permission denied"`) {
+		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+	r.out.Reset()
+	r.a.tty = true
+	if code := r.run("ls"); code != 0 || !strings.Contains(r.out.String(), "fix.login/reviewer-1.r1 cannot be read") {
+		t.Fatalf("TTY: exit %d: %s", code, r.out.String())
 	}
 }
 

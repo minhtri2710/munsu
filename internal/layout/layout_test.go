@@ -199,7 +199,19 @@ func TestRoute(t *testing.T) {
 }
 
 func TestBuiltins(t *testing.T) {
-	for _, name := range Layouts.List(t.TempDir()) {
+	builtins, err := Layouts.List(filepath.Join(t.TempDir(), "absent"))
+	if err != nil || len(builtins) == 0 {
+		t.Fatalf("List of an absent dir = %v, %v; want the built-ins", builtins, err)
+	}
+	// A layouts path that is a file, not a dir, lists the built-ins and its error.
+	file := filepath.Join(t.TempDir(), "layouts")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := Layouts.List(file); err == nil || !slices.Equal(names, builtins) {
+		t.Errorf("List of a file = %v, %v; want the built-ins and an error", names, err)
+	}
+	for _, name := range builtins {
 		l, err := Load(name, t.TempDir())
 		if err != nil {
 			t.Fatal(err)

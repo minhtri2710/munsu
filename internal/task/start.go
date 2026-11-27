@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -164,7 +165,8 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	// stops it and says so, and a start with a brief stops it once the create has passed every
 	// check it can make before writing.
 	var council *Task
-	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
+	k, kerr := Load(e, o.ID)
+	if kerr == nil && k.noticeRead(e) {
 		if o.queued != nil {
 			return nil, taskExists(e, o.ID)
 		}
@@ -177,26 +179,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		council = k
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil && council == nil {
-		if !IsTask(e.Home, o.ID) {
-			return nil, &refusal.Refusal{Why: fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Tasks(o.ID), o.ID), Step: "munsu doctor names the step"}
-		}
-		if o.Brief != "" {
-			return nil, taskExists(e, o.ID)
-		}
-		if o.Harness != "" || o.Layout != "" {
-			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
-		}
-		if k, err := Load(e, o.ID); err == nil && o.Project != "" && o.Project != k.Project {
-			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
-		}
-		if !o.DryRun {
-			return resume(ctx, e, o.ID, o.parent, o.Gate)
-		}
-		t, err := Load(e, o.ID)
-		if err == nil && o.Gate != nil {
-			err = o.Gate(t)
-		}
-		return t, err
+		return startExisting(ctx, e, o, k, kerr)
 	}
 	if o.Brief == "" && o.BriefGiven {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("the brief for task %s is empty", o.ID), Step: fmt.Sprintf("give it text with munsu start %s -m TEXT", o.ID)}
@@ -213,6 +196,58 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if err := refusePending(e, o.ID); err != nil {
 		return nil, err
 	}
+	p, err := planStart(e, o)
+	if err != nil {
+		return nil, err
+	}
+	if p.t.Parent == "" && o.queued == nil {
+		if err := queueStart(e, p.t, o, p.harness, false); err != nil {
+			return nil, err
+		}
+		if p.t.Queued != nil {
+			return p.t, nil
+		}
+	}
+	return createStart(ctx, e, o, p, council)
+}
+
+// startExisting resumes task o.ID, which exists, k as Load read it with err; a dry run only
+// gates it.
+func startExisting(ctx context.Context, e Env, o StartOpts, k *Task, err error) (*Task, error) {
+	if !IsTask(e.Home, o.ID) {
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Tasks(o.ID), o.ID), Step: "munsu doctor names the step"}
+	}
+	if o.Brief != "" {
+		return nil, taskExists(e, o.ID)
+	}
+	if o.Harness != "" || o.Layout != "" {
+		e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
+	}
+	if err == nil && o.Project != "" && o.Project != k.Project {
+		e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
+	}
+	if !o.DryRun {
+		return resume(ctx, e, o.ID, o.parent, o.Gate)
+	}
+	if err == nil && o.Gate != nil {
+		err = o.Gate(k)
+	}
+	return k, err
+}
+
+// startPlan is a new task that passed every check planStart makes before a write.
+type startPlan struct {
+	t       *Task
+	host    pane.Host
+	path    string
+	again   string
+	ly      []byte
+	prompts map[string][]byte
+	harness string
+}
+
+// planStart builds and checks task o.ID from its layout, harnesses and prompts, and writes nothing.
+func planStart(e Env, o StartOpts) (*startPlan, error) {
 	again := cmp.Or(o.Again, "munsu start "+o.ID+" again")
 	proj, ok := e.Config.Projects[o.Project]
 	if !ok || proj.Path == "" {
@@ -288,14 +323,14 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
-	if t.Parent == "" && o.queued == nil {
-		if err := queueStart(e, t, o, resolvedHarness, false); err != nil {
-			return nil, err
-		}
-		if t.Queued != nil {
-			return t, nil
-		}
-	}
+	return &startPlan{t: t, host: host, path: proj.Path, again: again, ly: ly, prompts: prompts, harness: resolvedHarness}, nil
+}
+
+// createStart makes p's task: the last checks, then the read council's stop, the start hooks
+// under a parent's flock, the write and the spawns.
+func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council *Task) (*Task, error) {
+	t, again := p.t, p.again
+	var err error
 	if err := e.headroom(again); err != nil {
 		return nil, err
 	}
@@ -320,7 +355,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
 	} else if o.queued == nil {
-		if t.Lead, err = adopt(host); err != nil {
+		if t.Lead, err = adopt(p.host); err != nil {
 			return nil, err
 		}
 	}
@@ -353,14 +388,14 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		}
 	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: hook.Start, Event: hook.Start.Event(t.UUID, "create"), Project: t.Project,
-		Context: t.startContext(proj.Path)}) {
+		Context: t.startContext(p.path)}) {
 		ns = append(ns, r.Notices...)
 		switch {
 		case r.OK || refused != nil:
 		case r.Failed != nil:
 			refused = e.Plugins.Crash(r, "")
 		default:
-			refused = &refusal.Refusal{Why: fmt.Sprintf("plugin %s refused start: %s", r.Plugin, r.Refuse)}
+			refused = plugin.Refused(r.Plugin, "start", r.Refuse, again)
 		}
 	}
 	if refused != nil {
@@ -385,9 +420,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer release()
-	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
+	if err := t.written(e, direct, o.Brief, p.ly, p.prompts); err != nil {
 		if errors.Is(err, errQueueCapacity) && o.queued == nil {
-			if err := queueStart(e, t, o, resolvedHarness, true); err != nil {
+			if err := queueStart(e, t, o, p.harness, true); err != nil {
 				return nil, err
 			}
 			return t, nil
@@ -398,7 +433,7 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {
-		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, false)))
+		errs = append(errs, spawnErr(s, t.spawn(ctx, e, p.host, s, false)))
 	}
 	if err := errors.Join(append(errs, t.convene(ctx, e))...); err != nil {
 		return t, t.unstarted(err)
@@ -422,11 +457,12 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 			return t.gone(e, err)
 		}
 	}
-	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		if gone := t.gone(e, err); errors.As(gone, new(*refusal.Refusal)) || !strings.Contains(err.Error(), "Needed a single revision") {
-			return gone
+	// rev-parse --verify -q exits 1 with no message when the ref names no commit.
+	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "-q", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
+		if ee := (*exec.ExitError)(nil); !errors.As(err, &ee) || ee.ExitCode() != 1 {
+			return t.gone(e, err)
 		}
-		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet (%v)", t.BaseBranch, t.Project, err), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
+		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
 	}
 	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(t.ID, "*"))
 	if err != nil {
@@ -448,7 +484,7 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 // unstarted is the error of a written task whose seats did not all start: each such seat with
 // its cause and, for a reader of the open round, when that round counts it absent.
 func (t *Task) unstarted(err error) error {
-	r, open := t.CurrentRound()
+	r, open, _ := t.CurrentRound()
 	due, derr := t.RoundDue()
 	var errs []error
 	for _, f := range SpawnFailures(err) {
@@ -526,7 +562,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		return nil, err
 	}
-	release, err := t.markSpawning(t.seats()...)
+	// A round file that cannot be read leaves out the readers; convene returns its error.
+	seats, _ := t.seats()
+	release, err := t.markSpawning(seats...)
 	if err != nil {
 		return nil, err
 	}
@@ -540,7 +578,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		}
 	}
 	var errs []error
-	for _, s := range t.seats() {
+	for _, s := range seats {
 		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true)))
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
@@ -760,7 +798,11 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 	}
 	hdir := e.Home.Harnesses()
 	var adapters []*harness.Adapter
-	for _, n := range harness.Adapters.List(hdir) {
+	names, err := harness.Adapters.List(hdir)
+	if err != nil {
+		return "", "", err
+	}
+	for _, n := range names {
 		if a, err := harness.Load(n, hdir); err == nil {
 			adapters = append(adapters, a)
 		}
@@ -834,14 +876,19 @@ func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 
 // PassStale is why start refuses, for every role, a's live pass whose spawn fingerprint is args:
 // no layout role's model, effort and args, as config.yaml fills them in each project, give it
-// under a's spawn keys. It is empty for a fingerprint some role gives.
-func PassStale(e Env, a *harness.Adapter) func(args string) string {
+// under a's spawn keys. It is empty for a fingerprint some role gives; err is a layouts dir it
+// cannot list.
+func PassStale(e Env, a *harness.Adapter) (func(args string) string, error) {
 	ps := []string{""}
 	if len(e.Config.Projects) > 0 {
 		ps = slices.Collect(maps.Keys(e.Config.Projects))
 	}
 	fps, ldir := map[string]bool{}, e.Home.Layouts()
-	for _, n := range layout.Layouts.List(ldir) {
+	names, err := layout.Layouts.List(ldir)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
 		for _, p := range ps {
 			if l, err := layout.Load(n, ldir); err == nil {
 				for _, r := range l.Apply(e.Config, p).Roles {
@@ -855,7 +902,7 @@ func PassStale(e Env, a *harness.Adapter) func(args string) string {
 			return ""
 		}
 		return "no layout role's model, effort and args under " + a.Name + "'s spawn keys give its fingerprint " + args + ", so start refuses it"
-	}
+	}, nil
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {

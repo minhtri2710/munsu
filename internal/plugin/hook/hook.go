@@ -24,6 +24,9 @@ var (
 
 func Command(name string) Hook { return Hook{name: name, command: true} }
 
+// StatusCap is the most bytes of a plugin's one-line status; the host refuses a longer one.
+const StatusCap = 200
+
 type Fail int
 
 const (

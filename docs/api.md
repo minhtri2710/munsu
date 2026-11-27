@@ -14,15 +14,19 @@ The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accep
 loopback address and port (IPv6 example: `[::1]:7373`). All routes require
 `Authorization: Bearer <api-token>`. Treat the token as lead access to **every** project in this
 home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
-Do not pass the token to seats or a webhook receiver. Serve reads credentials at startup; restart
-it to rotate them. Secret files must be private regular files containing 32–128 URL-safe
-characters (a trailing newline is fine).
+Do not pass the token to seats or a webhook receiver. Secret files must be private regular files
+containing 32–128 URL-safe characters (a trailing newline is fine).
+
+Serve reads credentials at startup and again on `SIGHUP`, so rotate them without a restart: write
+the new files, then run `kill -HUP <serve pid>`. A reload checks the files as startup does; if any
+is invalid, serve logs why and keeps the credentials it had. Requests and webhook attempts after a
+successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 
 ## Routes
 
 | Method and path | Result |
 | --- | --- |
-| `GET /v1/health` | `200` with `status: "ok"` and the current `watcher` state. |
+| `GET /v1/health` | `200` with `status: "ok"`, the `watcher` state (`ready`, `starting`, `stale`, `stopped` or `unknown`), and, once the watcher has written a heartbeat, `watcher_beat` (its last heartbeat) and `watcher_ready` (the end of its first pass) in UTC. |
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |
@@ -97,8 +101,30 @@ for each attempt. Reject stale timestamps, compare signatures in constant time, 
 unknown event types and fields.
 
 Any 2xx acknowledges delivery. Network errors, 429 and 5xx get up to two retries after 1 and 2
-seconds; each attempt has a 5-second timeout. Each receiver has its own ordered, bounded in-memory
-queue. Drops and final failures are logged. Delivery is best effort: serve polls local task and
-queue records once per second, starts from existing records without replaying them, and does not
-persist pending deliveries across restarts. Queue entries added and removed between polls may not
-produce a `task.queued` event.
+seconds; each attempt has a 5-second timeout.
+
+### Delivery guarantees
+
+Delivery is best effort, with no durable state: a receiver can get an event more than once (a retry
+after a lost response) or never.
+
+- **In memory only.** Each receiver has its own ordered queue of 64 events in serve's memory. An
+  event that finds it full is dropped; one that fails its last attempt is not retried again.
+  serve logs both with the event `id`.
+- **Lost on restart.** Stopping or restarting serve drops every queued and in-flight delivery
+  (rotate secrets with `SIGHUP` instead). Nothing is persisted under `~/.munsu`.
+- **No replay.** On start serve takes the task, archive and queue records already on disk as
+  seen and emits nothing for them, so changes while it was down produce no events.
+- **Polled, not pushed.** serve reads the records once per second. A task that starts and stops
+  between two polls still yields `task.started` then `task.stopped`, but a queue entry added and
+  removed between polls (cancelled, or launched at once) yields no `task.queued`, and a failure
+  cleared between polls yields no `task.queue_failed`.
+
+A webhook is a hint to look, not a record of state. A receiver reconciles from the API whenever it
+starts, after it was unreachable, after serve restarts, and from time to time:
+
+- `GET /v1/tasks` lists every live task; a UUID the receiver holds as live that is not listed has
+  stopped (or its record is unreadable: `skipped` counts those).
+- `GET /v1/tasks/{id}` gives the live task or its newest stopped record. Compare its `uuid` with
+  the one held: a different UUID is a later run of the same ID.
+- Queue entries have no route; read them on the host with `munsu queue --json`.

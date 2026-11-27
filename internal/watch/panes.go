@@ -67,8 +67,11 @@ func (w *watcher) panes() {
 			w.paned = time.Time{}
 			delete(w.logged, key{kind: "panes"})
 		}()
+		live, ok := w.tasks()
+		if !ok {
+			return
+		}
 		gc := map[string][]string{}
-		live := w.tasks()
 		for _, t := range live {
 			for _, s := range w.taskDir(t.ID).SeatNames() {
 				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })
@@ -255,7 +258,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
 	fi, _ := os.Lstat(w.seatDir(t, s).Busy())
-	data, _ := store.ReadNoFollow(w.seatDir(t, s).Busy(), 256)
+	data, _ := w.seatDir(t, s).ReadBusy()
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen.
@@ -365,7 +368,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		return kept
 	}
 	text := head + task.Evidence(last) + "\n" + next
-	if rd, open := t.ReaderRound(s); open && stop == "" && t.Layout.Roles[st.Role].Access == layout.AccessRead {
+	if rd, open, _ := t.ReaderRound(s); open && stop == "" && t.Layout.Roles[st.Role].Access == layout.AccessRead {
 		if due, err := t.RoundDue(); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, due.UTC().Format(time.RFC3339))
 		}
@@ -623,13 +626,22 @@ func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	}
 }
 
-// unacked is b.t.UnackedMail of b's seat, none without a read while its inbox stays empty.
+// unacked is b.t.UnackedMail of b's seat, read again only once its inbox or ack dir changes.
 func (w *watcher) unacked(b box) []string {
-	ents, _ := w.memo.list(w.seatDir(b.t, b.seat).Inbox(), taskdir.SendOrder)
-	if len(ents) == 0 {
-		return nil
+	mail, err := w.memo.unacked(b.t, b.seat, w.seatDir(b.t, b.seat))
+	w.inboxErr(b, err)
+	return mail
+}
+
+// inboxErr logs once that b's inbox cannot be read, err, until a read of it succeeds; its mail
+// may be more than the watcher rings for.
+func (w *watcher) inboxErr(b box, err error) {
+	k := key{"inbox", b.addr()}
+	if err == nil {
+		delete(w.logged, k)
+		return
 	}
-	return b.t.UnackedIn(b.seat, ents)
+	w.once(b.t.ID, k, fmt.Sprintf("the inbox of %s cannot be read, so it may hold more mail than is rung for: %v", b.addr(), err))
 }
 
 // doorbell walks the doorbell ladder of inbox b, its host calls off mu; a step whose task
@@ -639,7 +651,8 @@ func (w *watcher) unacked(b box) []string {
 // ends with unacked mail tells the lead which mail it never read.
 func (w *watcher) doorbell(b box) {
 	t := b.t
-	mail := b.t.UnackedMail(b.seat)
+	mail, err := b.t.UnackedMail(b.seat)
+	w.inboxErr(b, err)
 	bl := w.bells[b.addr()]
 	if len(mail) == 0 || w.held(b) || !w.same(t) {
 		delete(w.bells, b.addr())
@@ -862,7 +875,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == proc.Unknown:
 		return wait
 	}
-	data, _ := store.ReadNoFollow(w.seatDir(t, b.seat).Busy(), 256)
+	data, _ := w.seatDir(t, b.seat).ReadBusy()
 	bz := harness.ParseBusy(data, st.Gen)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
 	hold := wait
@@ -988,7 +1001,8 @@ func (w *watcher) leadRead(g []*task.Task) (func(pane.Addr, pane.LeadScreen) err
 	}
 	mail, unclaimed := make([][]string, len(g)), false
 	for i, t := range g {
-		mail[i] = t.UnclaimedLead()
+		mail[i], err = t.UnclaimedLead()
+		w.inboxErr(box{t, taskdir.Lead}, err)
 		unclaimed = unclaimed || len(mail[i]) > 0
 	}
 	if !unclaimed {
@@ -1036,7 +1050,8 @@ func (w *watcher) undelivered(b box, why string, live bool, kind task.NoticeKind
 	if kind != task.NoticeUndeliveredHeld {
 		w.undel[b.addr()] = w.sys.now()
 	}
-	mail := b.t.UnackedMail(b.seat)
+	mail, err := b.t.UnackedMail(b.seat)
+	w.inboxErr(b, err)
 	names := task.UnreadMail(w.seatDir(b.t, b.seat).Inbox(), mail)
 	why = strings.TrimSuffix(why, ".")
 	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)

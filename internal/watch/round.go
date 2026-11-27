@@ -30,10 +30,20 @@ const tipWait = time.Minute
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
 // open round. A line for an ended round, for one its verdicts already decide, whose outcome line
 // tally's job has yet to write, or after the reader's first line, is late and ignored. A line
-// whose write fails is logged once and returns "", so the caller leaves it to a later pass.
+// whose write fails, or whose round or verdicts cannot be read, is logged once and returns "", so
+// the caller leaves it to a later pass.
 func (w *watcher) mark(t *task.Task, s string, m taskdir.Mark) string {
-	rd, open := t.ReaderRound(s)
-	if !open || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != taskdir.RoundOpen {
+	rd, open, err := t.ReaderRound(s)
+	if err != nil {
+		w.unread(t, err)
+		return ""
+	}
+	if !open || exists(w.seatDir(t, s).Verdict()) {
+		return "late"
+	}
+	if out, ok := w.outcome(t, rd); !ok {
+		return ""
+	} else if out != taskdir.RoundOpen {
 		return "late"
 	}
 	if err := w.seatDir(t, s).WriteMark(m); err != nil {
@@ -48,28 +58,49 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, taskdir.Absent(why))
 }
 
+// unread logs once that t's round file or a verdict of its round cannot be read, so the pass
+// skips what needs it until a later pass reads it.
+func (w *watcher) unread(t *task.Task, err error) {
+	w.once(t.ID, key{"rounds", t.ID}, fmt.Sprintf("task %s: %v; its rounds wait for a pass that reads them", t.ID, err))
+}
+
 // outcome is the outcome the verdicts of round rd decide, taskdir.RoundOpen while they do not; a
 // council's waits for every advisor. The ABSENT that OpenRound gave a reader when it superseded rd
-// is no verdict, so for an ended round it is the outcome its verdicts decided before that.
-func outcome(t *task.Task, rd taskdir.Round) taskdir.Outcome {
+// is no verdict, so for an ended round it is the outcome its verdicts decided before that. ok is
+// false, logged, while a verdict cannot be read.
+func (w *watcher) outcome(t *task.Task, rd taskdir.Round) (out taskdir.Outcome, ok bool) {
 	readers := t.Readers(rd.N)
-	pass, fail, in, verdicts := t.Votes(readers)
+	pass, fail, in, verdicts, err := t.Votes(readers)
+	if err != nil {
+		w.unread(t, err)
+		return "", false
+	}
 	for _, m := range verdicts {
 		if m.Superseded(rd.N) {
 			in--
 		}
 	}
 	if t.Layout.Council && in < len(readers) {
-		return taskdir.RoundOpen
+		return taskdir.RoundOpen, true
 	}
-	return task.Tally(len(readers), pass, fail, in == len(readers))
+	return task.Tally(len(readers), pass, fail, in == len(readers)), true
+}
+
+// votes is the verdicts of the readers of round n and how many are in; ok is false, logged, while
+// one cannot be read.
+func (w *watcher) votes(t *task.Task, n int) (in int, verdicts []taskdir.Mark, ok bool) {
+	_, _, in, verdicts, err := t.Votes(t.Readers(n))
+	if err != nil {
+		w.unread(t, err)
+	}
+	return in, verdicts, err == nil
 }
 
 // tally queues end, the job of task t that ends the open round rd, once its verdicts decide it;
 // each pass calls it, so a job that ended without the outcome line is queued again. The caller
 // holds the flock.
 func (w *watcher) tally(t *task.Task, rd taskdir.Round) {
-	if outcome(t, rd) != taskdir.RoundOpen {
+	if out, ok := w.outcome(t, rd); ok && out != taskdir.RoundOpen {
 		w.job(t.UUID, key{"tally", fmt.Sprintf("%s %d", t.UUID, rd.N)}, func() { w.end(t, rd) })
 	}
 }
@@ -92,8 +123,11 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 		return
 	}
 	readers := t.Readers(rd.N)
-	_, _, _, verdicts := t.Votes(readers)
-	out := outcome(t, rd)
+	_, verdicts, vok := w.votes(t, rd.N)
+	out, ook := w.outcome(t, rd)
+	if !vok || !ook {
+		return
+	}
 	looks, reads := make([]func() *paneRead, len(readers)), make([]*paneRead, len(readers))
 	for i, m := range verdicts {
 		if m.Rest != "" && m.Verdict != taskdir.VerdictAbsent {
@@ -127,9 +161,13 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 	}
 	written := false
 	w.locked(ctx, t, func(t *task.Task) {
-		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
+		rs, err := t.Dir().Rounds()
+		switch {
+		case err != nil:
+			w.unread(t, err)
+		case len(rs) == rd.N && rs[rd.N-1].Outcome == taskdir.RoundOpen:
 			written = w.ended(t, rd, out, reads, tip)
-		} else if rs, _ := t.Dir().Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == out {
+		case len(rs) > rd.N && rs[rd.N-1].Outcome == out:
 			w.tell(t, rd, out, reads, tip)
 		}
 	})
@@ -157,12 +195,16 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 // rounds superseded undecided. No one read the branch since a PASS (tipUnknown). The caller holds
 // the flock.
 func (w *watcher) silenced(t *task.Task) {
-	rs, _ := t.Dir().Rounds()
+	rs, err := t.Dir().Rounds()
+	if err != nil {
+		w.unread(t, err)
+		return
+	}
 	lb, err := w.leadBox(t)
 	if err != nil {
 		return
 	}
-	council, _, _, _ := t.CouncilNotice(w.e)
+	council, _, _, _, _ := t.CouncilNotice(w.e)
 	for _, rd := range slices.Backward(rs) {
 		if rd.Outcome == taskdir.RoundOpen {
 			continue
@@ -171,10 +213,13 @@ func (w *watcher) silenced(t *task.Task) {
 		if !t.Layout.Council {
 			k = t.OutcomeKey(rd.N, rd.Outcome)
 		}
-		switch {
-		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k.String())):
+		if exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k.String())) {
 			return
-		case outcome(t, rd) == rd.Outcome:
+		}
+		switch out, ok := w.outcome(t, rd); {
+		case !ok:
+			return
+		case out == rd.Outcome:
 			w.tell(t, rd, rd.Outcome, make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
 			return
 		}
@@ -186,6 +231,10 @@ const tipUnknown = "unknown"
 
 // The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) bool {
+	// tell reads the verdicts again; one it cannot read leaves the outcome line unwritten.
+	if _, _, ok := w.votes(t, rd.N); !ok {
+		return false
+	}
 	if err := w.taskDir(t.ID).AppendRounds(taskdir.Round{N: rd.N, Sha: rd.Sha, Outcome: out}); err != nil {
 		w.once(t.ID, key{"tally", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
@@ -222,10 +271,13 @@ func passSteps(t *task.Task, rd taskdir.Round, b, primary string, direct, pinned
 // instead. Their keys hold the round, so a second tell posts nothing. reads are the readers'
 // screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread, which
 // reads as unmoved; with tipUnknown the notice pushes the passed sha, as for a moved branch, and
-// names no tip. The caller holds the flock.
+// names no tip. A verdict it cannot read, logged, posts nothing. The caller holds the flock.
 func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, reads []*paneRead, tip string) {
 	readers := t.Readers(rd.N)
-	_, _, _, verdicts := t.Votes(readers)
+	in, verdicts, ok := w.votes(t, rd.N)
+	if !ok {
+		return
+	}
 	reasons, screens := w.reasons(t, readers, verdicts, reads)
 	hs := t.HandinSeat()
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
@@ -266,18 +318,19 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 	if out == taskdir.RoundFail && hs != "" {
 		leadHead += " The hand-in seat " + hs + " got these reasons too."
 	}
-	body := "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
+	tallied := tallyLine(readers, in, verdicts)
+	body := "\n" + tallied + rest + w.remembers(t, readers)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		body += w.remember(t, hs, req)
 	}
 	body += screens
 	k, tail := t.OutcomeKey(rd.N, out), ""
 	if t.Layout.Council {
-		k, _, _, _ = t.CouncilNotice(w.e)
+		k, _, _, _, _ = t.CouncilNotice(w.e)
 		tail = concluded(t)
 	}
 	if lb, err := w.leadBox(t); err == nil && lb.seat != taskdir.Lead {
-		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
+		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+tallied, reasons)+screens, tail))
 		if out == taskdir.RoundPass && hs != "" {
 			if root, err := t.Root(w.e); err != nil {
 				w.once(t.ID, key{"notice", k.String()}, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
@@ -391,8 +444,7 @@ func capNotice(t *task.Task, head, tail string) string {
 	return head[:n] + note + tail
 }
 
-func (w *watcher) tallyLine(t *task.Task, readers []string) string {
-	_, _, in, verdicts := t.Votes(readers)
+func tallyLine(readers []string, in int, verdicts []taskdir.Mark) string {
 	n := map[taskdir.Verdict]int{}
 	for _, m := range verdicts {
 		if m.Verdict != "" {
