@@ -43,7 +43,7 @@ printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 case "$1:$2" in
   pr:list)
     if test "$FAKE_GH_NO_AUTH" = 1; then printf '\nHTTP 401: Bad \033[31mcredentials\nsecond line\n' >&2; exit 1; fi
-    if test "$FAKE_GH_LONG" = 1; then printf 'GraphQL: Could not resolve to a Repository with the name \303\251\303\251\303\251\303\251-owner/a-very-long-repository-name-that-goes-on. (repository)\n' >&2; exit 1; fi
+    if test "$FAKE_GH_LONG" = 1; then printf 'GraphQL: Could not resolve to a Repository with the name owner-xxxxxxxxxxx-\303\251\303\251\303\251\303\251-owner/a-very-long-repository-name-that-goes-on. (repository)\n' >&2; exit 1; fi
     if test -f "$FAKE_DIR/created"; then cat "$FAKE_DIR/pr"; else echo '[]'; fi ;;
   pr:create)
     printf 'gh %s\n' "$*" >> "$FAKE_DIR/actions"
@@ -67,7 +67,7 @@ esac
 	}{
 		{"invalid destination", "https://another.example/repo", "", "", "OWNER/REPO", nil, false, false, false},
 		{"no stored auth", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): HTTP 401: Bad credentials", nil, false, true, false},
-		// gh's error past the cap is cut on a rune boundary, so the host takes the status.
+		// gh's error past the cap has an é across byte 200, so the cut steps back to its start.
 		{"long gh error", "owner/repo", "OPEN", req.Context.SHA, "GITHUB_TOKEN): GraphQL: Could not resolve", nil, false, true, true},
 		{"publish reviewed head", "owner/repo", "OPEN", req.Context.SHA, "CI pending", []check{{Status: "IN_PROGRESS"}}, false, false, false},
 		{"head changed", "owner/repo", "OPEN", changedHead, "head changed", nil, false, false, false},
