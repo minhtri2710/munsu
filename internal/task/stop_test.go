@@ -831,6 +831,14 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
+		{"--seat on a dynamic seat when the seats dir cannot be read", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
+			spawned(f)
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{Seat: "worker-2"}
+		}, "task t1: open …/tasks/t1/seats: not a directory; nothing stopped or deleted; make …/tasks/t1/seats a readable dir, then run munsu stop t1 --seat worker-2 again"},
 		{"--seat on a dynamic seat that forks from an unmerged hand-in tip", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {

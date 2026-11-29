@@ -403,12 +403,12 @@ func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tre
 	if err != nil {
 		return nil, err
 	}
+	names, err := t.dir.AllSeatNames()
+	if err != nil {
+		return nil, refusal.Lead("task "+t.ID+": ", err, "nothing stopped or deleted; make "+t.dir.Seats()+" a readable dir, then run "+again+" again")
+	}
 	seats := []string{o.Seat}
 	if o.Seat == "" {
-		names, err := t.dir.AllSeatNames()
-		if err != nil {
-			return nil, refusal.Lead("task "+t.ID+": ", err, "nothing stopped or deleted; make "+t.dir.Seats()+" a readable dir, then run "+again+" again")
-		}
 		seats = nil
 		for _, name := range slices.Sorted(slices.Values(names)) {
 			if _, err := os.Lstat(t.SeatDir(name).SeatYAML()); err == nil {
