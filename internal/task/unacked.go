@@ -123,10 +123,13 @@ type queuedMail struct{ dir, name, sender string }
 // queued is the mail to t's seats that still waits in a dir the watcher routes, by seat, in its
 // dirs' order and each dir's by name: t's Outboxes, and for a child the parent seat's.
 func (t *Task) queued(e Env) map[string][]queuedMail {
-	obs := t.Outboxes(t.dir.SeatNames())
+	names, _ := t.dir.SeatNames()
+	obs := t.Outboxes(names)
 	if pid, ps, ok := t.parentSeat(); ok {
 		if p, err := Load(e, pid); err == nil {
-			obs = append(obs, slices.DeleteFunc(p.Outboxes(p.dir.SeatNames()), func(o Outbox) bool { return o.From != ps })...)
+			if pn, err := p.dir.SeatNames(); err == nil {
+				obs = append(obs, slices.DeleteFunc(p.Outboxes(pn), func(o Outbox) bool { return o.From != ps })...)
+			}
 		}
 	}
 	q := map[string][]queuedMail{}

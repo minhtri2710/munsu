@@ -100,8 +100,18 @@ func (w *watcher) seatNames(ps *pass, id string) []string {
 	}
 	n, ok := ps.names[id]
 	if !ok {
-		n = w.taskDir(id).SeatNames()
+		n = w.seatsOf(id)
 		ps.names[id] = n
+	}
+	return n
+}
+
+// seatsOf is the seats of task id; a seats dir that cannot be read is logged once, and its
+// seats are left alone until it can.
+func (w *watcher) seatsOf(id string) []string {
+	n, err := w.taskDir(id).SeatNames()
+	if err != nil {
+		w.once(id, key{"seats", id}, fmt.Sprintf("%s: read its seats: %v", id, err))
 	}
 	return n
 }
@@ -1419,7 +1429,7 @@ func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, d
 // restart silenced are posted (silenced).
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
-	for _, s := range w.taskDir(t.ID).SeatNames() {
+	for _, s := range w.seatsOf(t.ID) {
 		ents, _ := os.ReadDir(w.seatDir(t, s).Req())
 		for _, d := range ents {
 			p := filepath.Join(w.seatDir(t, s).Req(), d.Name())

@@ -79,11 +79,13 @@ type Task struct {
 	Seats  []Seat  `json:"seats"`
 	Rounds []Round `json:"rounds"`
 	// RoundsUnreadable is why the round file cannot be read, which leaves Rounds empty.
-	RoundsUnreadable string            `json:"rounds_unreadable,omitempty"`
-	Plugins          []Plugin          `json:"plugins"`
-	Stopped          *Stopped          `json:"stopped,omitempty"`
-	Older            []Older           `json:"older,omitzero"`
-	Delivery         map[string]string `json:"delivery,omitempty"`
+	RoundsUnreadable string `json:"rounds_unreadable,omitempty"`
+	// SeatsUnreadable is why the seats dir cannot be read, which leaves Seats empty.
+	SeatsUnreadable string            `json:"seats_unreadable,omitempty"`
+	Plugins         []Plugin          `json:"plugins"`
+	Stopped         *Stopped          `json:"stopped,omitempty"`
+	Older           []Older           `json:"older,omitzero"`
+	Delivery        map[string]string `json:"delivery,omitempty"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
@@ -375,7 +377,9 @@ func stoppedView(r *task.Record) Task {
 	if v.Unacked > 0 {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
-	v.Seats = seats(r.Task, r.Task.Dir(), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
+	var serr error
+	v.Seats, serr = seats(r.Task, r.Task.Dir(), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
+	v.SeatsUnreadable = seatsUnreadable(r.Task.Dir(), serr)
 	rs, err := r.Task.Dir().Rounds()
 	v.RoundsUnreadable = roundsUnreadable(r.Task.Dir(), err)
 	for _, rd := range rs {
@@ -393,16 +397,24 @@ func roundsUnreadable(dir taskdir.Dir, err error) string {
 	return esc.Strip(fmt.Sprintf("round file %s: %s; fix it, then check again with munsu ls", dir.Round(), esc.OneLine(err.Error())))
 }
 
+func seatsUnreadable(dir taskdir.Dir, err error) string {
+	if err == nil {
+		return ""
+	}
+	return esc.Strip(fmt.Sprintf("seats dir %s: %s; make it a readable dir, then check again with munsu ls", dir.Seats(), esc.OneLine(err.Error())))
+}
+
 func seatsDone(v Task) bool {
-	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != taskdir.RoundOpen &&
+	return v.SeatsUnreadable == "" && len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != taskdir.RoundOpen &&
 		!slices.ContainsFunc(v.Seats, func(sv Seat) bool {
 			return slices.Contains([]SeatState{SeatAlive, SeatUnknown, SeatUnreadable, SeatStarting}, sv.State)
 		})
 }
 
-func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) []Seat {
+func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) ([]Seat, error) {
 	out := []Seat{}
-	for _, name := range dir.SeatNames() {
+	names, err := dir.SeatNames()
+	for _, name := range names {
 		sd := t.SeatDir(name)
 		ss := sd.Read()
 		if ss.SeatErr != nil {
@@ -420,7 +432,7 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 		more(&sv, ss, sd)
 		out = append(out, sv)
 	}
-	return out
+	return out, err
 }
 
 func inboxError(err error) string {
@@ -450,7 +462,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	inSeat := e.Seat != ""
 	host, herr := e.Host(t.Host)
 	read := map[string]proc.State{}
-	v.Seats = seats(t, dir, SeatDead, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
+	var serr error
+	v.Seats, serr = seats(t, dir, SeatDead, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
@@ -487,6 +500,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
 		}
 	})
+	v.SeatsUnreadable = seatsUnreadable(dir, serr)
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}

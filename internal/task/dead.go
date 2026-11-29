@@ -105,8 +105,12 @@ func (t *Task) NewRound(seat string) bool {
 // round, and AllDead is nil unless two or more read dead and every other one is a reader of an
 // ended round that reads dead too. A seat that still runs proves the server is there.
 func (t *Task) AllDead(read map[string]proc.State) []string {
+	names, err := t.dir.SeatNames()
+	if err != nil {
+		return nil
+	}
 	var dead []string
-	for _, s := range t.dir.SeatNames() {
+	for _, s := range names {
 		switch st, asked := read[s]; {
 		case !asked || st == proc.Dead && t.ReaderEnded(s):
 		case st != proc.Dead:

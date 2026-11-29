@@ -460,7 +460,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 }
 
 func (t *Task) replied(name string) bool {
-	ents, _ := os.ReadDir(t.SeatDir(name).Outbox())
+	ents, _ := taskdir.SendOrder(t.SeatDir(name).Outbox())
 	for _, d := range ents {
 		m := Message{Path: filepath.Join(t.SeatDir(name).Outbox(), d.Name())}
 		if m.read(t.ID, t.dir, "") == nil && m.From == t.tag(name) {
@@ -474,7 +474,11 @@ func (t *Task) replied(name string) bool {
 // identity cannot be read is refused, as stop refuses it, and the dir stays for the next run.
 func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string) error {
 	ss := map[string]*taskdir.Seat{}
-	for _, name := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
+	names, err := t.dir.AllSeatNames()
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(slices.Values(names)) {
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}

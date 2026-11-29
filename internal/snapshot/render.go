@@ -260,8 +260,11 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 		for _, o := range t.Older {
 			tn.Child(node(ui.Bold("older")+"  "+ui.Dim(o.At)+"  "+ui.Tilde(o.Path), depth+1))
 		}
-		if len(t.Seats) > 0 {
+		if len(t.Seats) > 0 || t.SeatsUnreadable != "" {
 			gn := node(ui.Bold("seats"), depth+1)
+			if t.SeatsUnreadable != "" {
+				gn.Child(node(ui.Mark(ui.Failed, t.SeatsUnreadable), depth+2))
+			}
 			for _, s := range t.Seats {
 				warn = warn || s.Attention != ""
 				mk, clock, under := d.Seat(t, s)

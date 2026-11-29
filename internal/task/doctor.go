@@ -92,12 +92,16 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	for _, t := range ts {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
+		names, serr := t.dir.SeatNames()
+		if serr != nil {
+			add("unreadable_seats", "make "+t.dir.Seats()+" a readable dir, then run munsu doctor", "the seats of task %s are not checked: %v", t.ID, serr)
+		}
 		if !watching {
 			due, err := t.RoundDue()
 			if r, open, rerr := t.CurrentRound(); open && err == nil && rerr == nil && time.Now().After(due) {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
-			for _, s := range slices.Sorted(slices.Values(t.dir.AllSeatNames())) {
+			for _, s := range slices.Sorted(slices.Values(append(slices.Clone(names), taskdir.Lead))) {
 				reqs, _ := filepath.Glob(filepath.Join(t.SeatDir(s).Req(), "*"))
 				for _, p := range reqs {
 					if _, err := os.Lstat(taskdir.Answered(p)); errors.Is(err, os.ErrNotExist) {
@@ -161,7 +165,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 		}
 		// The readers of the ended rounds are asked too: one that still runs is no lost server.
-		for _, s := range t.dir.SeatNames() {
+		for _, s := range names {
 			if _, asked := read[s]; asked {
 				continue
 			}
@@ -204,7 +208,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			continue
 		}
 		host, err := e.Host(t.Host)
-		for _, s := range dir.SeatNames() {
+		names, serr := dir.SeatNames()
+		if serr != nil {
+			add("unreadable_seats", "make "+dir.Seats()+" a readable dir, then run munsu doctor", "the seats of stopped task %s are not checked for open panes: %v", id, serr)
+		}
+		for _, s := range names {
 			if err == nil {
 				ident, _ := dir.Seat(s).ReadIdent()
 				orphan(host, id+"/"+s, ident, "task "+id+" is stopped")
@@ -222,7 +230,8 @@ func countFiles(dir string) int {
 // OutboxWaiting counts the messages in t's outboxes, which only a watcher routes into inboxes.
 func (t *Task) OutboxWaiting() int {
 	n := 0
-	for _, o := range t.Outboxes(t.dir.SeatNames()) {
+	names, _ := t.dir.SeatNames()
+	for _, o := range t.Outboxes(names) {
 		n += countFiles(o.Dir)
 	}
 	return n
@@ -234,7 +243,8 @@ func (t *Task) OutboxWaiting() int {
 func waitingOnWatcher(ts []*Task) string {
 	var handins, verdicts, outbox, reqs int
 	for _, t := range ts {
-		for _, s := range t.dir.AllSeatNames() {
+		names, _ := t.dir.AllSeatNames()
+		for _, s := range names {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
 				if _, r, _ := t.role(s); r.Access == layout.AccessRead {

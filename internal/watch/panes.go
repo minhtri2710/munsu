@@ -73,7 +73,7 @@ func (w *watcher) panes() {
 		}
 		gc := map[string][]string{}
 		for _, t := range live {
-			for _, s := range w.taskDir(t.ID).SeatNames() {
+			for _, s := range w.seatsOf(t.ID) {
 				w.busyWhile(pollKey(t, s), func() { w.poll(t, s, true) })
 			}
 			w.tick(t)

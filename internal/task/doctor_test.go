@@ -337,6 +337,14 @@ func TestDiagnose(t *testing.T) {
 			}
 		}, nil, []string{"unreadable_done: the stopped tasks in %h/tasks/.done are not checked: open %h/tasks/.done: not a directory -> make %h/tasks/.done a readable dir, then run munsu doctor"}},
 		{"stopped task, pane gone", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
+		{"stopped task whose seats is a file", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats") }, nil,
+			[]string{"unreadable_seats: the seats of stopped task t0 are not checked for open panes: open %h/tasks/.done/t0.1700000000/seats: not a directory -> make %h/tasks/.done/t0.1700000000/seats a readable dir, then run munsu doctor"}},
+		{"live task whose seats is a file", beat.WatcherReady, false, func(f *fixture) {
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_seats: the seats of task t1 are not checked: open %h/tasks/t1/seats: not a directory -> make %h/tasks/t1/seats a readable dir, then run munsu doctor"}},
 		{"live seat with a husk under its tag", beat.WatcherReady, false, func(f *fixture) { f.host.husk = "t1/soldier-1" }, nil,
 			[]string{"orphan_pane: t1/soldier-1 is left open and is not this seat's process; close it by hand -> fake-focus husk t1/soldier-1"}},
 		{"stopped task, its pane gone and a husk under its tag", beat.WatcherReady, false, func(f *fixture) {
