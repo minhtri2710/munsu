@@ -10,14 +10,17 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// TestFireNotDue: a schedule that is not due writes its state only when it has none yet.
-func TestFireNotDue(t *testing.T) {
+// TestFire: a schedule that is not due writes its state only when it has none yet; a due one
+// whose state is removed while it starts does not write it back.
+func TestFire(t *testing.T) {
 	for _, tt := range []struct {
 		name    string
 		initial string
+		removed bool
 	}{
-		{"first seen", ""},
-		{"seen before", "first_seen: 2026-01-02T08:00:00Z\nlast_fire: 0001-01-01T00:00:00Z\nlast_task: \"\"\nlast_error: \"\"\nskipped: false\n# kept\n"},
+		{"first seen", "", false},
+		{"seen before", "first_seen: 2026-01-02T08:00:00Z\nlast_fire: 0001-01-01T00:00:00Z\nlast_task: \"\"\nlast_error: \"\"\nskipped: false\n# kept\n", false},
+		{"removed while it starts", "first_seen: 2026-01-01T08:00:00Z\n", true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
@@ -34,12 +37,20 @@ func TestFireNotDue(t *testing.T) {
 				}
 			}
 			now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
-			e := Engine{Home: h, Now: func() time.Time { return now }, Start: func(context.Context, Spec, string) error {
-				t.Fatal("not-due schedule started")
-				return nil
+			e := Engine{Home: h, Now: func() time.Time { return now }, Live: func(string) bool { return false }, Start: func(context.Context, Spec, string) error {
+				if !tt.removed {
+					t.Fatal("not-due schedule started")
+				}
+				return os.Remove(path)
 			}}
 			if _, err := e.Fire(context.Background(), "daily", false); err != nil {
 				t.Fatal(err)
+			}
+			if _, err := os.Stat(path); tt.removed {
+				if !os.IsNotExist(err) {
+					t.Fatalf("state written back after its removal: %v", err)
+				}
+				return
 			}
 			got, err := os.ReadFile(path)
 			if err != nil {
