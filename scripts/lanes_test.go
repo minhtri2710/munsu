@@ -196,9 +196,13 @@ herdr) exit ${STUB_HERDR:-0};;
 esac
 `
 
+// rexApp is the rex darwin.sh takes when none is on PATH.
+const rexApp = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+
 // TestDarwin runs darwin.sh from a copy of lanes/ in a throwaway repo, under a temp HOME,
 // LC_ALL=en_US.UTF-8 TZ=ICT-7 and TMUX, HERDR_ENV, REX_BLOCK and NO_COLOR set, with stub go (stubGo), tmux,
-// herdr and rex first on PATH. A row's args follow darwin.sh, "@" is the commit's sha. A lane that
+// herdr and rex first on PATH; a "bare" row drops the named stubs and has PATH hold only the stub dir and the
+// system dirs. A row's args follow darwin.sh, "@" is the commit's sha. A lane that
 // fails makes it exit 1; no row runs rex; the body sees none of the four set and a HOME in the run
 // dir; the run dir and TMPDIR are gone after every exit. The lock: a live holder (a sleep) makes
 // the run wait and a TERM there leaves the holder, the lock and the first run's runner.log alone; a
@@ -228,6 +232,9 @@ func TestDarwin(t *testing.T) {
 		{"all lanes pass", "@ all t", "", "", 0, green, "TMUX=1"},
 		{"mac only", "@ mac t", "", "", 0, green[:2], "TMUX EXIT"},
 		{"e2e only", "@ e2e t", "", "", 0, green[2:], "LANE1"},
+		{"e2e with tmux and herdr missing", "@ e2e t", "", "bare tmux herdr", 2, []string{"missing on PATH: tmux herdr"}, "DARWIN EXIT"},
+		{"mac only with tmux and herdr missing", "@ mac t", "", "bare tmux herdr", 0, green[:2], "missing on PATH"},
+		{"rex only in Rex.app", "@ e2e t", "", "bare rex", 0, append([]string{"using /Applications/Rex.app/"}, green[2:]...), "missing on PATH"},
 		{"part the script lacks", "@ rex t", "", "", 2, []string{"usage"}, "DARWIN EXIT"},
 		{"tag with / is refused", "@ all ../x", "", "", 2, []string{"tag:"}, "DARWIN EXIT"},
 		{"tag of letters and digits", "@ all d22", "", "", 0, green, ""},
@@ -263,6 +270,15 @@ func TestDarwin(t *testing.T) {
 				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "REX_BLOCK=block:x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
 			if r.stub != "" {
 				env = append(env, r.stub)
+			}
+			if k, ok := strings.CutPrefix(r.kind, "bare "); ok {
+				if _, err := os.Stat(rexApp); k == "rex" && err != nil {
+					t.Skip("no Rex.app on this host")
+				}
+				for _, x := range strings.Fields(k) {
+					os.Remove(filepath.Join(bin, x))
+				}
+				env = append(env, "PATH="+bin+":/usr/bin:/bin:/usr/sbin:/sbin")
 			}
 			var swept []string
 			var kept string
