@@ -344,9 +344,14 @@ func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	return w.Inspect(ctx, s.Dest)
 }
 
+// Release has git remove the tree only once store.Inside proves it lies inside w.root.
 func (w gitWorktree) Release(ctx context.Context, t Tree) error {
 	ctx = context.WithoutCancel(ctx)
-	_, err := w.in(t.CommonDir).Run(ctx, "worktree", "remove", "--force", "--", t.Path)
+	p, err := store.Inside(t.Path, w.root)
+	if err != nil && (p == "" || !errors.Is(err, fs.ErrNotExist)) {
+		return err
+	}
+	_, err = w.in(t.CommonDir).Run(ctx, "worktree", "remove", "--force", "--", p)
 	return err
 }
 

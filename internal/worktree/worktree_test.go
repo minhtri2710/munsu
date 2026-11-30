@@ -474,11 +474,16 @@ func TestContainmentRoot(t *testing.T) {
 			t.Fatalf("%s Acquire followed inside symlink and damaged outside dir: %v", name, err)
 		}
 	}
-	p, _ := Core(Clone, g, root)
-	if err := p.Release(ctx, Tree{Path: outside}); err == nil || !strings.Contains(err.Error(), "not inside") {
-		t.Errorf("clone Release outside root: err %v, want containment refusal", err)
-	}
-	if _, err := os.Stat(keep); err != nil {
-		t.Fatalf("clone Release removed outside dir: %v", err)
+	// A worktree git has registered outside root, which git itself would remove.
+	registered := filepath.Join(tempDir(t), "registered")
+	git(t, prim, "worktree", "add", "-q", "--detach", registered, second)
+	for _, name := range []string{GitWorktree, Clone} {
+		p, _ := Core(name, g, root)
+		if err := p.Release(ctx, Tree{Path: registered, CommonDir: filepath.Join(prim, ".git")}); err == nil || !strings.Contains(err.Error(), "not inside") {
+			t.Errorf("%s Release outside root: err %v, want containment refusal", name, err)
+		}
+		if _, err := os.Stat(registered); err != nil {
+			t.Fatalf("%s Release removed outside dir: %v", name, err)
+		}
 	}
 }
