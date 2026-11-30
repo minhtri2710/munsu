@@ -1,6 +1,6 @@
 # Architecture
 
-munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages and handles asynchronous requests, reviews, pane polling, and recovery.
+munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages, handles asynchronous requests, reviews, pane polling, and recovery, and starts tasks from due cron schedules. Task operations and the watcher run executable plugins on lifecycle hooks. The opt-in `munsu serve` puts a local HTTP API in front of the same task operations and posts signed webhooks for task lifecycle changes it observes in the home.
 
 ```mermaid
 flowchart LR
@@ -16,6 +16,13 @@ flowchart LR
     Seat -->|"Runs munsu commands"| CLI
     Task --> Git["Git checkout, worktree or clone"]
     Seat -->|"Works in assigned location"| Git
+    Watch -->|"Start tasks from due schedules"| Task
+    Task -->|"Run lifecycle hooks"| Plugins["Executable plugins"]
+    Watch -->|"Run lifecycle hooks"| Plugins
+    Client["HTTP client"] -->|"Bearer token"| Serve["munsu serve"]
+    Serve -->|"List, start and stop tasks"| Task
+    Serve -->|"Observe task changes"| Home
+    Serve -->|"Signed webhooks"| Receiver["Webhook receiver"]
 ```
 
 Run one watcher per home: use `munsu service install` for the OS user service (systemd on Linux, launchd on macOS), or `munsu watch` in the foreground in a sandbox. `watch.lock` prevents concurrent watchers for that home. A foreground watcher logs to stderr; the service logs to `~/.munsu/watch.log`.
@@ -39,5 +46,6 @@ Run one watcher per home: use `munsu service install` for the OS user service (s
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
 | [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |
-| [`internal/plugin`](../internal/plugin), [`plugins/notify`](../plugins/notify), [`plugins/githubdelivery`](../plugins/githubdelivery) | Executable plugin protocol and first-party notification and GitHub PR delivery plugins. |
+| [`internal/plugin`](../internal/plugin), [`internal/plugin/hook`](../internal/plugin/hook), [`plugins/notify`](../plugins/notify), [`plugins/githubdelivery`](../plugins/githubdelivery) | Executable plugin protocol, its hook names, and first-party notification and GitHub PR delivery plugins. |
 | [`internal/desktop`](../internal/desktop), [`internal/ui`](../internal/ui), [`internal/esc`](../internal/esc), [`internal/refusal`](../internal/refusal) | Desktop notifications, terminal formatting and escape handling, and errors with suggested next steps. |
+| [`internal/testwait`](../internal/testwait) | Polling helper for tests. |
