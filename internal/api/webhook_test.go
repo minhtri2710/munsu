@@ -64,13 +64,19 @@ func TestObserver(t *testing.T) {
 		}
 	}
 	writeQueue(queued("old-failed", "failed-before-serve", "private error"))
-	ob, err := baseline(h)
+	// The clock reads as a's task.yaml was written, so neither it nor the later queue has settled.
+	fi, err := os.Stat(taskdir.Dir(h.Tasks("a")).TaskYAML())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := store.StampOf(fi).Ctime()
+	ob, err := baseline(h, func() time.Time { return at })
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Fresh files are re-read while inside the ctime settlement window, without duplicating events.
-	if ls, err := ob.scan(); err != nil || len(ls) != 1 || ls[0].t.ID != "a" {
-		t.Fatalf("unsettled baseline file was not re-read: %d %v", len(ls), err)
+	if ls, err := ob.scan(); err != nil || len(ls) != 1 || ls[0].t.ID != "a" || ob.queue != (store.Stamp{}) {
+		t.Fatalf("unsettled baseline files were remembered: %d tasks re-read, queue %v: %v", len(ls), ob.queue, err)
 	}
 	ob.clock = func() time.Time { return time.Now().Add(racy + time.Second) }
 	check := func(ids ...string) {
@@ -98,6 +104,9 @@ func TestObserver(t *testing.T) {
 		}
 	}
 	check()
+	if ob.queue == (store.Stamp{}) {
+		t.Fatal("a settled queue was not remembered")
+	}
 	writeQueue(queued("follow", "failed-in-queue", "private error"))
 	check("failed-in-queue:task.queued", "failed-in-queue:task.queue_failed")
 	check()
