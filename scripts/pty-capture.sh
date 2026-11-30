@@ -141,7 +141,7 @@ wait_for() {
 	fail "timed out after ${TIMEOUT}s waiting for: $1"
 }
 
-BIN= FIXTURE= SIZE= OUT= TIMEOUT=10 STEPS=
+BIN='' FIXTURE='' SIZE='' OUT='' TIMEOUT=10 STEPS=''
 while getopts b:H:s:o:t:w:k:c: opt; do
 	case $opt in
 	b) BIN=$OPTARG ;;
@@ -303,7 +303,9 @@ cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard
 SOCK=$ROOT/tmux/sock
 
 tm new-session -d -s sentinel -x 80 -y 24 cat -u || die "cannot start tmux"
-tm set-option -gw remain-on-exit on && tm set-option -gw remain-on-exit-format "" || die "tmux 3.3 or newer is required"
+if ! tm set-option -gw remain-on-exit on || ! tm set-option -gw remain-on-exit-format ""; then
+	die "tmux 3.3 or newer is required"
+fi
 tm new-session -d -s cap -c "$ROOT/home" -x "$COLS" -y "$ROWS" \
 	env -i HOME="$ROOT/home" PATH="$TPATH" TERM=xterm-256color COLORTERM=truecolor \
 	TMUX_TMPDIR="$ROOT/tmux" /bin/sh "$ROOT/guard.sh" "$ROOT" "$BIN" "$@" || die "cannot start the capture pane"

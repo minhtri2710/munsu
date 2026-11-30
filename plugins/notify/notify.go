@@ -188,6 +188,7 @@ func post(req *http.Request) error {
 	} else if err != nil {
 		return err
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
 	resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		return fmt.Errorf("ntfy answered %s", resp.Status)

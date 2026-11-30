@@ -5,11 +5,15 @@ import (
 	"io"
 	"log"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestRoutes(t *testing.T) {
@@ -51,6 +55,61 @@ func TestRoutes(t *testing.T) {
 			}
 			if w.Code == 401 && w.Header().Get("WWW-Authenticate") == "" || w.Code == 405 && w.Header().Get("Allow") != "GET, HEAD, POST" {
 				t.Fatalf("missing or wrong HTTP header: %v", w.Header())
+			}
+		})
+	}
+}
+
+func TestTaskReadAndGuards(t *testing.T) {
+	const bearer = "Bearer operator-token"
+	h := store.Home{Root: t.TempDir()}
+	ly, _, err := layout.Source("solo", h.Layouts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTask := func(dir, id, uuid string) {
+		t.Helper()
+		d := taskdir.Dir(dir)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app", Host: "tmux"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.LayoutYAML(), ly, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTask(h.Tasks("live-one"), "live-one", "u-live")
+	writeTask(h.Done("stopped-one.100"), "stopped-one", "u-stopped")
+
+	cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}}
+	handler := Handler(h, NewCreds(Keys{Token: "operator-token"}), func() (task.Env, error) {
+		return task.Env{Home: h, Config: cfg}, nil
+	}, log.New(io.Discard, "", 0))
+
+	for _, c := range []struct {
+		method, path, body string
+		code               int
+		want               string
+	}{
+		{"GET", "/v1/tasks", "", 200, `"id":"live-one"`},
+		{"GET", "/v1/tasks/live-one", "", 200, `"state":"live"`},
+		{"GET", "/v1/tasks/stopped-one", "", 200, `"state":"stopped"`},
+		{"POST", "/v1/tasks", `{"id":"new-one","project":"other","brief":"work"}`, 400, "project is not configured"},
+		{"POST", "/v1/tasks", `{"id":"new-one","project":"app","brief":"work"}`, 503, "watcher is stopped"},
+		{"POST", "/v1/tasks/live-one/stop", `{"uuid":"stale-uuid"}`, 409, "UUID has changed"},
+	} {
+		t.Run(c.method+" "+c.path+" "+c.want, func(t *testing.T) {
+			req := httptest.NewRequest(c.method, c.path, strings.NewReader(c.body))
+			req.Header.Set("Authorization", bearer)
+			if c.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) {
+				t.Fatalf("%d %s; want %d and %q", w.Code, w.Body.String(), c.code, c.want)
 			}
 		})
 	}

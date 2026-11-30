@@ -36,8 +36,12 @@ The home holds state no remote has: the config, task records, unread mail, revie
 queue. Worktrees under `trees/` hold writers' uncommitted changes.
 
 - **What to copy.** All of `~/.munsu`, without following symlinks. Leave out sockets
-  (`tmux.sock`), `watch.lock`, `watch.pid`, `watch.beat` and `t/`: they describe processes of this
-  host and mean nothing after a restore. `watch.log` is optional.
+  (`tmux.sock`), host-local locks and process records (`watch.lock`, `watch.pid`, `watch.beat`,
+  `watch.needs`, `spawn.lock`, `queue.lock`, `verify.lock`, `herdr.yaml`, `rex.yaml`), temporary
+  paths (`t/`) and rebuildable caches (`cache/`): they describe processes or caches of this host
+  and mean nothing after a restore. `watch.log` is optional. `secrets/` holds API and plugin
+  credentials (`api-token`, `webhook-secret`, `notify/ntfy-token`): either encrypt the backup
+  accordingly or omit `secrets/` and recreate fresh secrets on restore.
 - **Consistency.** The watcher and seats write the home all the time, and a copy taken while they
   do can hold a hand-in or a message half moved. For a consistent copy, stop the watcher first
   (`munsu service uninstall`, or end the supervised `munsu watch`), copy, then start it again

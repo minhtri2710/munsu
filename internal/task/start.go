@@ -416,7 +416,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	e.Sys.hook(beforeSeatClaim)
 	release, err := t.markSpawning(t.Layout.Seats()...)
 	if err != nil {
-		os.RemoveAll(string(t.dir))
+		store.RemoveAll(e.Home.Tasks(), string(t.dir))
 		return nil, err
 	}
 	defer release()
@@ -517,7 +517,7 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		err = t.fits(e)
 	}
 	if err != nil {
-		os.RemoveAll(string(t.dir))
+		store.RemoveAll(e.Home.Tasks(), string(t.dir))
 	}
 	if lf != nil {
 		store.Unflock(lf)
@@ -860,7 +860,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 		role, _, _ := t.role(seat)
 		name = t.defaultProvider(e, role)
 	}
-	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
+	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv), t.trees); ok {
 		return name, p, nil
 	}
 	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID, seat, t.Plugins, notices); ok {

@@ -32,11 +32,12 @@ Run one watcher per home: use `munsu service install` for the OS user service (s
 | Entry point or package | Responsibility |
 | --- | --- |
 | [`main.go`](../main.go), [`internal/cli`](../internal/cli) | Entry point, Cobra commands, input and output. |
-| [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree) | Task lifecycle, Git operations, seats, worktree providers, and review rules. |
+| [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree), [`internal/formula`](../internal/formula) | Task lifecycle, Git operations, seats, worktree providers, review rules, and formula workflows. |
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
-| [`internal/watch`](../internal/watch), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, watcher readiness, and OS service management. |
+| [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
+| [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
 | [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |
-| [`internal/plugin`](../internal/plugin), [`plugins/notify`](../plugins/notify) | Executable plugin protocol and first-party notification plugin. |
+| [`internal/plugin`](../internal/plugin), [`plugins/notify`](../plugins/notify), [`plugins/githubdelivery`](../plugins/githubdelivery) | Executable plugin protocol and first-party notification and GitHub PR delivery plugins. |
 | [`internal/desktop`](../internal/desktop), [`internal/ui`](../internal/ui), [`internal/esc`](../internal/esc), [`internal/refusal`](../internal/refusal) | Desktop notifications, terminal formatting and escape handling, and errors with suggested next steps. |

@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # The lane library, sourced by linux.sh and darwin.sh from the dir they live in and by
 # darwin-body.sh from the snapshot's copy. It is plain sh. lock calls the sourcing script's say (one
 # log line) and quit <rc> (its EXIT line, then exit), and takes its mutex dir from MX.
@@ -11,6 +12,7 @@ rec() { printf '%s\t%s\n' $$ "$(lst $$)"; }
 # process group and, on every exit of cmd, after seconds, when the runner is gone or on TERM, INT or
 # HUP, ends what is left of that group (TERM, 3 s, KILL). It exits with cmd's status, 124 on the
 # bound or a gone runner, 143 on a signal.
+# shellcheck disable=SC2016,SC2034
 GUARD='$r=shift; $t=time+shift; $p=fork; if(!$p){setpgrp(0,0); exec @ARGV or exit 127}
 $SIG{$_}=sub{$x=143} for qw(TERM INT HUP);
 while(1){ if(waitpid($p,1)>0){$c=($?&127)?128+($?&127):$?>>8; last} if($x||!kill(0,$r)||time>$t){$c=$x||124; last} select(undef,undef,undef,.2) }
@@ -32,6 +34,7 @@ runner() { [ "$(exec sh -c 'echo $PPID')" = $$ ]; }
 # HX: set after mkdir, cleared before rmdir; a signal in either gap fails closed (mutex left held).
 HX=
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; HX=1; }
+# shellcheck disable=SC2034
 unlock() { HX=; rmdir "$MX"; }
 
 # HERDR_VARS is every HERDR_ name the herdr binary or munsu reads (found by grepping the repo and the
@@ -50,7 +53,8 @@ HERDR_REATTACH_COMMAND HERDR_REMOTE_BINARY HERDR_REMOTE_KEYBINDINGS HERDR_REMOTE
 HERDR_RENDER_PROF HERDR_SESSION HERDR_SOCKET_PATH HERDR_STARTUP_CWD HERDR_TAB_ID
 HERDR_TEST_HANDOFF_IMPORT_FAIL HERDR_WORKSPACE_ID'
 # E2E_UNSET clears what the host's terminal and harness set, which an e2e run must not inherit.
-E2E_UNSET="unset $(echo $HERDR_VARS) TMUX TMUX_PANE NO_COLOR"
+# shellcheck disable=SC2034
+E2E_UNSET="unset $(printf '%s' "$HERDR_VARS" | tr '\n' ' ') TMUX TMUX_PANE NO_COLOR"
 # e2e prints the go test command line of e2e selection $1 (tmux, herdr, gate or rex), the lists of
 # e2e-select.sh (sourced first) in single quotes: a lane prints it into sha.txt and runs that text.
 e2e() {

@@ -9,13 +9,14 @@ go build ./...
 go vet ./...
 gofmt -l .          # must print nothing
 go test -race ./...
+shellcheck scripts/*.sh scripts/lanes/*.sh  # when editing shell scripts
 ```
 
 For a standalone CLI binary, run `go build -o <path> .`. For a quicker check without race instrumentation, run `go test ./...`; the full suite still includes E2E and can take several minutes. Package tests live beside the Go sources, and [`e2e/`](../e2e) builds the real CLI and exercises it with sandbox homes, pane hosts, and fake harnesses.
 
 ## If a process holds a test tree open
 
-E2E roots are created under hard-coded `/tmp/munsu-e2e.*`, so changing `TMPDIR` alone does not move them. On a managed Linux runner, a repo indexer can start `git cat-file` in one of those trees. The teardown check then refuses with `a process has its cwd in a tree` instead of removing a tree still in use. See [the E2E temp-root setup](../e2e/e2e_test.go) and [`cwdFree`](../internal/task/stop.go).
+E2E roots are created under hard-coded `/tmp/munsu-e2e.*`, so changing `TMPDIR` alone does not move them. On a managed Linux runner, a repo indexer can start `git cat-file` in one of those trees. The teardown check then refuses with `a process has its cwd in a tree` instead of removing a tree still in use. See [the E2E temp-root setup](../e2e/e2e_test.go) and [`cwdFree`](../internal/task/stop_own.go).
 
 If you have permission to create a private Linux mount namespace, bind a fresh local directory over `/tmp` **inside that namespace only**. This keeps the test roots out of the runner's shared `/tmp`, without changing the code or stopping other processes:
 

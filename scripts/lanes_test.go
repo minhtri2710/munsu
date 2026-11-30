@@ -144,7 +144,7 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 		files[filepath.Join(repo, "scripts", "lanes", e.Name())] = string(data)
 	}
 	put(t, files)
-	git := exec.Command("sh", "-c", "git init -q && git add -A && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x && git rev-parse HEAD")
+	git := exec.Command("sh", "-c", "git init -q && git add -A && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x && git rev-parse HEAD")
 	git.Dir, git.Env = repo, env
 	o, err := git.Output()
 	if err != nil {
@@ -171,7 +171,7 @@ esac
 echo "go $* HOME=${HOME##*/.cache/} TMUX=${TMUX-unset} HERDR_ENV=${HERDR_ENV-unset} NO_COLOR=${NO_COLOR-unset} HERDR_CONFIG_PATH=${HERDR_CONFIG_PATH-unset} REX_BLOCK=${REX_BLOCK-unset} E2E_HOSTS=${E2E_HOSTS-unset}" >> "$STUB_LOG"
 case " $* " in
 *' -json '*) exit ${STUB_MAC:-0};;
-*" -run ^$ "*) [ "${STUB_ROOT-}" != other ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); exit 0;;
+*" -run ^$ "*) [ "${STUB_ROOT-}" != other ] && rm -rf $(sed -n 's/^root //p' "$STUB_LOG"); [ "${STUB_ROOT-}" = fail ] && exit 7; exit 0;;
 *" -run ^(TestRexLive)$ "*) [ "${STUB_REX-}" = none ] && exit 0; echo '--- PASS: TestRexLive (0.00s)'; exit ${STUB_REX:-0};;
 esac
 case $E2E_HOSTS in
@@ -244,6 +244,7 @@ func TestDarwin(t *testing.T) {
 		{"gone lock holder", "@ all t", "", "gonelock", 0, append([]string{"reclaiming", "sweeping"}, green...), "lock held by"},
 		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "gone while running"},
 		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "/a/s.sock --autostart=false server stop", "e2e sweep of", "no e2e root left"}, ""},
+		{"e2e sweep fails", "@ all t", "STUB_ROOT=fail", "root", 0, []string{"e2e sweep of", "rc=7", "no e2e root left"}, ""},
 		{"rex wrapper that is a symlink", "@ all t", "STUB_ROOT=link", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
 		{"rex wrapper in a symlinked bin", "@ all t", "STUB_ROOT=binlink", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
 		{"e2e root another process made", "@ all t", "STUB_ROOT=other", "root", 0, []string{"no e2e root left"}, "server on"},
@@ -267,7 +268,7 @@ func TestDarwin(t *testing.T) {
 			var kept string
 			repo, sha := laneRepo(t, env)
 			if r.kind == "norex" {
-				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam norex && git rev-parse HEAD`)
+				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam norex && git rev-parse HEAD`)
 				git.Dir, git.Env = repo, env
 				o, err := git.Output()
 				if err != nil {

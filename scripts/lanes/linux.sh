@@ -20,6 +20,7 @@
 set -u
 [ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
+# shellcheck disable=SC1091
 . "$H/lib.sh"
 ST=$HOME/.cache/munsu-lanes
 MODE=unit EX=LINUX
@@ -30,8 +31,10 @@ else
   S7=$(printf %.7s "$SHA")
   case ${2:-} in ('') ;; (e2e) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e] | --sweep"; exit 2;; esac
 fi
+# shellcheck disable=SC2016
 L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
-if [ $MODE = e2e ]; then
+if [ "$MODE" = e2e ]; then
+  # shellcheck disable=SC1091
   . "$H/e2e-select.sh"
   LOG=$ST/reports/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
@@ -63,6 +66,7 @@ trap 'runner || exit 143; quit 143' TERM INT HUP
 say "load: $(uptime)"
 say "host local, colima profile ci"
 LK=$ST/locks/colima-ci
+# shellcheck disable=SC2034
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
 mkdir -p "$ST/locks"
@@ -84,7 +88,7 @@ if [ -z "$SHA" ]; then
   else
     prune
     if [ -n "$(ls -A "$LK/holders" 2>/dev/null)" ]; then
-      say "sweep: live holders $(ls "$LK/holders" | tr '\n' ' '); left as is"
+      say "sweep: live holders $(find "$LK/holders" -mindepth 1 -maxdepth 1 -exec basename {} \; | tr '\n' ' '); left as is"
     else
       [ "$(ci)" = Running ] && orphans
       say "colima stop ci (sweep: no live holder)"
@@ -157,13 +161,15 @@ P=
 # An interrupt removes this run's container and confirms it is gone before the lock is released;
 # if it cannot confirm (docker's own error counts as a container), the lock stays held under a
 # "stuck: ..." owner.
+# shellcheck disable=SC2329
 gone() { x=$(R "$D ps -aq --filter name=^$NAME\$"); [ -z "$x" ]; }
+# shellcheck disable=SC2329
 interrupted() {
   trap '' TERM INT HUP
   say "INTERRUPTED: removing container $NAME before releasing the lock"
   R "$D rm -f $NAME" >>"$LOG"
   if gone; then
-    [ -n "$P" ] && wait $P 2>/dev/null
+    [ -n "$P" ] && wait "$P" 2>/dev/null
     release
   else
     lock
@@ -176,7 +182,8 @@ interrupted() {
 trap 'runner || exit 143; interrupted' TERM INT HUP
 R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
-( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name $NAME -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc $IMG sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
+# shellcheck disable=SC2086
+( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
 P=$!
 # A trapped signal interrupts wait, so the trap runs while the run is still going.
 wait $P

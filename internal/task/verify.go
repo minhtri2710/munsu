@@ -276,7 +276,7 @@ func reap(ctx context.Context, e Env, pl place, again string) error {
 	var old Task
 	err := store.ReadYAML(pl.dir.TaskYAML(), 1<<20, &old)
 	if errors.Is(err, fs.ErrNotExist) {
-		if err = os.RemoveAll(vdir); err == nil {
+		if err = store.RemoveAll(e.Home.Root, vdir); err == nil {
 			return nil
 		}
 	}
@@ -490,7 +490,7 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string)
 	if _, _, err := p.teardown(ctx, e, t.deliver(e)); err != nil {
 		return err
 	}
-	return os.RemoveAll(t.vdir)
+	return store.RemoveAll(e.Home.Root, t.vdir)
 }
 
 // Need is a live pass munsu start asks of a harness: the key of a role that runs it in a

@@ -28,14 +28,25 @@ func TestDelivery(t *testing.T) {
 	if out, err := exec.Command(git, "init", "-q", root).CombinedOutput(); err != nil {
 		t.Fatalf("git init: %s: %v", out, err)
 	}
+	if out, err := exec.Command(git, "-C", root, "config", "core.fsmonitor", "touch "+filepath.Join(root, "fsmonitor-ran")).CombinedOutput(); err != nil {
+		t.Fatalf("git config fsmonitor: %s: %v", out, err)
+	}
 	t.Setenv("REAL_GIT", git)
 	t.Setenv("FAKE_DIR", root)
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
 	write("git", `#!/bin/sh
-case "$1" in
-  rev-parse|init) exec "$REAL_GIT" "$@" ;;
-esac
 test "$GIT_CONFIG_GLOBAL" = /dev/null || exit 9
+test "$GIT_CONFIG_SYSTEM" = /dev/null || exit 9
+for a in "$@"; do
+  case "$a" in
+    rev-parse)
+      case " $* " in
+        *" -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= "*) exec "$REAL_GIT" "$@" ;;
+        *) exit 9 ;;
+      esac ;;
+    init) exec "$REAL_GIT" "$@" ;;
+  esac
+done
 test -s objects/info/alternates || exit 9
 printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 `)
@@ -107,5 +118,8 @@ esac
 	if len(lines) != 2 || !strings.Contains(lines[0], "push -- https://github.com/owner/repo.git "+req.Context.SHA+":refs/heads/"+branch) ||
 		!strings.Contains(lines[1], "pr create --head "+branch+" --base main") || !strings.Contains(lines[1], "--repo github.com/owner/repo") {
 		t.Fatalf("want exactly one scoped push and one PR creation, got %s", actions)
+	}
+	if _, err := os.Stat(filepath.Join(root, "fsmonitor-ran")); !os.IsNotExist(err) {
+		t.Fatalf("push ran repo core.fsmonitor: %v", err)
 	}
 }

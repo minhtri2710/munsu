@@ -17,7 +17,7 @@ DIST=${2:-$M/dist}
 mkdir -p "$DIST"
 DIST=$(cd "$DIST" && pwd)
 SRC=$(mktemp -d "${TMPDIR:-/tmp}/munsu-release.XXXXXXXX")
-trap 'rm -rf "$SRC"' EXIT
+trap 'rm -rf -- "$SRC"' EXIT
 git -C "$M" archive "$SHA" | tar -x -C "$SRC"
 PKG=github.com/minhtri2710/munsu/internal/cli
 for target in darwin/amd64 darwin/arm64 linux/amd64 linux/arm64; do

@@ -354,7 +354,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 			if task.GoneProject(c, p) {
 				continue // its project path check is the one finding
 			}
-			_, ok := worktree.Core(wt, worktree.Git{})
+			_, ok := worktree.Core(wt, worktree.Git{}, "")
 			if !ok {
 				_, ok = a.e.Plugins.Provider(wt, p, "", "", a.e.Plugins.Active(p), a.e.PrintNotices)
 			}

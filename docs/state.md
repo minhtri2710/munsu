@@ -17,16 +17,24 @@ Representative paths are shown below; not every host, seat or task creates every
   schedules/<name>.state.yaml    # first seen, last fire/task/error, skipped
   prompts/
   plugins/<name>/plugin.yaml
+  secrets/                       # operator secrets (api-token, webhook-secret, notify/ntfy-token)
+  edits/                         # refused config.yaml edits kept for retry
   watch.lock
   watch.pid
   watch.beat
   watch.log                      # service log
+  watch.needs                    # hosts showing a sidebar needs-you count
+  spawn.lock
+  verify.lock
   queue.yaml                     # starts waiting for prerequisites or capacity
   queue.lock
   tmux.sock                      # tmux host
+  herdr.yaml                     # herdr workspace ownership record
+  rex.yaml                       # Rex session ownership record
   verified.yaml                  # harness verification results
   verify/                        # harness verification tasks
   trees/                         # managed work trees
+  cache/                         # per-seat cache_env directories
   t/                             # temporary paths
   tasks/
     .done/<id>.<UTC seconds>/     # stopped record

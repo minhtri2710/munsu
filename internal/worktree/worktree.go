@@ -73,14 +73,14 @@ func CapsOf(name string) Caps {
 	return Caps{}
 }
 
-func Core(name string, g Git) (Provider, bool) {
+func Core(name string, g Git, root string) (Provider, bool) {
 	switch name {
 	case Direct:
-		return direct{core{g}}, true
+		return direct{core{g, root}}, true
 	case GitWorktree:
-		return gitWorktree{core{g}}, true
+		return gitWorktree{core{g, root}}, true
 	case Clone:
-		return clone{core{g}}, true
+		return clone{core{g, root}}, true
 	}
 	return nil, false
 }
@@ -217,8 +217,11 @@ func (d noDir) Error() string { return string(d) + " does not exist" }
 func (noDir) Is(target error) bool { return target == ErrNoDir }
 
 // core is a provider made of git calls, which run to completion past ctx's end, so a signal never
-// cuts one mid-write.
-type core struct{ g Git }
+// cuts one mid-write. root is the containment dir every managed tree must lie strictly inside.
+type core struct {
+	g    Git
+	root string
+}
 
 func (c core) in(dir string) Git {
 	g := c.g
@@ -245,15 +248,32 @@ func (d direct) Acquire(ctx context.Context, s Spec) (Tree, error) { return d.In
 
 func (direct) Release(context.Context, Tree) error { return nil }
 
-// vacate removes what a cut-off acquire left at dest, which nothing recorded and so no seat ever
-// ran in, through os.Root at its parent, and reports whether anything was there.
-func vacate(dest string) (bool, error) {
-	if _, err := os.Lstat(dest); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	} else if err != nil {
-		return false, err
+// checkDest proves that dest lies strictly inside root before Acquire reads, vacates, or creates
+// it. A leaf symlink is reported with link=true so the caller unlinks it through store.RemoveAll
+// (which verifies containment via os.Root without following the link) and never reads through it.
+// A missing dest is accepted only when store.Inside proves its existing parent lies inside root.
+func checkDest(root, dest string) (exists, link bool, err error) {
+	fi, lerr := os.Lstat(dest)
+	if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+		return false, false, lerr
 	}
-	return true, store.RemoveAll(filepath.Dir(dest), dest)
+	if lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return true, true, nil
+	}
+	p, err := store.Inside(dest, root)
+	if errors.Is(lerr, fs.ErrNotExist) {
+		if p != "" && (err == nil || errors.Is(err, fs.ErrNotExist)) {
+			return false, false, nil
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, false, fmt.Errorf("%s is not inside %s: %w", dest, root, err)
+		}
+		return false, false, err
+	}
+	if err != nil {
+		return false, false, err
+	}
+	return true, false, nil
 }
 
 type gitWorktree struct{ core }
@@ -282,9 +302,14 @@ func unregister(ctx context.Context, g Git, dest string) error {
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
 	g := w.in(s.Primary)
-	if left, err := vacate(s.Dest); err != nil {
+	left, _, err := checkDest(w.root, s.Dest)
+	if err != nil {
 		return Tree{}, err
-	} else if left {
+	}
+	if left {
+		if err := store.RemoveAll(w.root, s.Dest); err != nil {
+			return Tree{}, err
+		}
 		if err := unregister(ctx, g, s.Dest); err != nil {
 			return Tree{}, err
 		}
@@ -331,13 +356,19 @@ type clone struct{ core }
 // and writes only its own store, then checks out before the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
-	if !s.Reader {
+	left, link, err := checkDest(c.root, s.Dest)
+	if err != nil {
+		return Tree{}, err
+	}
+	if !s.Reader && left && !link {
 		if err := c.keepsWork(ctx, s); err != nil {
 			return Tree{}, err
 		}
 	}
-	if _, err := vacate(s.Dest); err != nil {
-		return Tree{}, err
+	if left {
+		if err := store.RemoveAll(c.root, s.Dest); err != nil {
+			return Tree{}, err
+		}
 	}
 	if _, err := c.in(s.Primary).Run(ctx, "clone", "--shared", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
 		return Tree{}, err
@@ -346,14 +377,14 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	if s.Reader {
 		args = []string{"checkout", "--detach", s.Sha}
 	}
-	_, err := c.in(s.Dest).Run(ctx, args...)
+	_, err = c.in(s.Dest).Run(ctx, args...)
 	var t Tree
 	if err == nil {
 		t, err = c.Inspect(ctx, s.Dest)
 	}
 	if err != nil {
 		// Nothing records a tree that failed here, so the clone goes now or blocks the next acquire.
-		return Tree{}, errors.Join(err, store.RemoveAll(filepath.Dir(s.Dest), s.Dest))
+		return Tree{}, errors.Join(err, store.RemoveAll(c.root, s.Dest))
 	}
 	return t, nil
 }
@@ -375,7 +406,7 @@ func (c clone) keepsWork(ctx context.Context, s Spec) error {
 	return nil
 }
 
-// Release removes the clone through os.Root at its parent, so it never follows a link there.
-func (clone) Release(_ context.Context, t Tree) error {
-	return store.RemoveAll(filepath.Dir(t.Path), t.Path)
+// Release removes the clone through os.Root at c.root, so it never escapes the containment root.
+func (c clone) Release(_ context.Context, t Tree) error {
+	return store.RemoveAll(c.root, t.Path)
 }

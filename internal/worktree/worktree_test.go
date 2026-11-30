@@ -208,7 +208,7 @@ func TestCoreNames(t *testing.T) {
 		{"plugprov", false, Caps{}},
 		{"", false, Caps{}},
 	} {
-		if _, got := Core(tc.name, Git{}); got != tc.core {
+		if _, got := Core(tc.name, Git{}, ""); got != tc.core {
 			t.Errorf("Core(%q) = %v, want %v", tc.name, got, tc.core)
 		}
 		if got := CapsOf(tc.name); got != tc.caps {
@@ -250,7 +250,7 @@ func TestAcquireInspectRelease(t *testing.T) {
 		prim, first, second := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
 		g, _ := hostGit(t)
-		p, _ := Core(tc.provider, g)
+		p, _ := Core(tc.provider, g, filepath.Dir(dest))
 		tip, held := second, filepath.Join(tempDir(t), "held")
 		switch tc.branch {
 		case "base":
@@ -342,7 +342,7 @@ func TestDirect(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)
 	g, _ := hostGit(t)
-	p, _ := Core("direct", g)
+	p, _ := Core("direct", g, "")
 	tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: filepath.Join(tempDir(t), "tree"), Branch: "munsu/fix-soldier-1", Base: second})
 	if want := (Tree{Path: prim, GitDir: filepath.Join(prim, ".git"), CommonDir: filepath.Join(prim, ".git")}); err != nil || tree != want {
 		t.Fatalf("Acquire = %+v, %v; want %+v", tree, err, want)
@@ -359,7 +359,7 @@ func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
 	prim, _, second := primary(t)
 	dest := filepath.Join(tempDir(t), "reader")
 	g, _ := hostGit(t)
-	p, _ := Core("clone", g)
+	p, _ := Core("clone", g, filepath.Dir(dest))
 	if _, err := p.Acquire(context.Background(), Spec{Primary: prim, Dest: dest, Sha: second, Reader: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -412,8 +412,8 @@ func TestAdopt(t *testing.T) {
 	} {
 		prim, first, _ := primary(t)
 		g, _ := hostGit(t)
-		p, _ := Core("git-worktree", g)
 		dest := filepath.Join(tempDir(t), "tree")
+		p, _ := Core("git-worktree", g, filepath.Dir(dest))
 		if _, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: first}); err != nil {
 			t.Fatal(err)
 		}
@@ -422,5 +422,63 @@ func TestAdopt(t *testing.T) {
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.err)
 		}
+	}
+}
+
+func TestContainmentRoot(t *testing.T) {
+	ctx := context.Background()
+	prim, _, second := primary(t)
+	root, outside := tempDir(t), filepath.Join(tempDir(t), "escape")
+	if err := os.MkdirAll(outside, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(outside, "keep")
+	if err := os.WriteFile(keep, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missingParent := filepath.Join(tempDir(t), "no-such-parent", "escape")
+	outsideLink := filepath.Join(tempDir(t), "escape-link")
+	if err := os.Symlink(outside, outsideLink); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := hostGit(t)
+	for _, name := range []string{GitWorktree, Clone} {
+		p, _ := Core(name, g, root)
+		for _, dest := range []string{outside, missingParent, outsideLink} {
+			if _, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: second}); err == nil || !strings.Contains(err.Error(), "not inside") {
+				t.Errorf("%s Acquire(%s) outside root: err %v, want containment refusal", name, dest, err)
+			}
+		}
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("%s Acquire damaged outside dir: %v", name, err)
+		}
+		if _, err := os.Lstat(outsideLink); err != nil {
+			t.Fatalf("%s Acquire removed outside symlink: %v", name, err)
+		}
+		if _, err := os.Stat(missingParent); !os.IsNotExist(err) {
+			t.Fatalf("%s Acquire created dir outside root: %v", name, err)
+		}
+		// A leftover leaf symlink inside root is unlinked without following it to outside.
+		insideLink := filepath.Join(root, "seat-"+name)
+		if err := os.Symlink(outside, insideLink); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: insideLink, Sha: second, Reader: true})
+		if err != nil {
+			t.Fatalf("%s Acquire over inside symlink: %v", name, err)
+		}
+		if err := p.Release(ctx, tree); err != nil {
+			t.Fatalf("%s Release: %v", name, err)
+		}
+		if _, err := os.Stat(keep); err != nil {
+			t.Fatalf("%s Acquire followed inside symlink and damaged outside dir: %v", name, err)
+		}
+	}
+	p, _ := Core(Clone, g, root)
+	if err := p.Release(ctx, Tree{Path: outside}); err == nil || !strings.Contains(err.Error(), "not inside") {
+		t.Errorf("clone Release outside root: err %v, want containment refusal", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Fatalf("clone Release removed outside dir: %v", err)
 	}
 }

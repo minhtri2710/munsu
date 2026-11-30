@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
@@ -37,29 +38,39 @@ func taskEvent(kind string, t taskView, now time.Time) event {
 	return event{Version: 1, ID: t.UUID + ":" + kind, Type: kind, Time: now.UTC(), Subject: "task/" + t.UUID, Data: t}
 }
 
+// racy is how old a file's ctime must be before its stat is remembered: two writes inside the
+// same filesystem timestamp tick can share a Stamp, matching watch/memo.go.
+const racy = 2 * time.Second
+
 type observer struct {
 	env      task.Env
+	clock    func() time.Time
 	live     map[string]bool // by UUID, since an id can be reused
 	archived map[string]bool // by record name
 	queued   map[string]bool // by UUID; value is whether dispatch failed
 	// read is the task.yaml, by tasks/ name, and queue the queue.yaml, a poll last acted on;
-	// a poll parses again only a file whose stat differs.
-	read  map[string]fs.FileInfo
-	queue fs.FileInfo
+	// a poll parses again only a file whose stat differs or was not yet settled.
+	read  map[string]store.Stamp
+	queue store.Stamp
 }
 
 // loaded is a task a poll parsed and the stat of the task.yaml it parsed.
 type loaded struct {
-	t  *task.Task
-	fi fs.FileInfo
+	t       *task.Task
+	stamp   store.Stamp
+	settled bool
 }
 
-func unchanged(was, is fs.FileInfo) bool {
-	return was != nil && is != nil && os.SameFile(was, is) && was.ModTime().Equal(is.ModTime()) && was.Size() == is.Size()
+func settled(at store.Stamp, now time.Time) bool {
+	return at != (store.Stamp{}) && now.Sub(at.Ctime()) >= racy
+}
+
+func unchanged(was, is store.Stamp) bool {
+	return was != (store.Stamp{}) && was == is
 }
 
 func baseline(home store.Home) (*observer, error) {
-	o := &observer{env: task.Env{Home: home}, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}, read: map[string]fs.FileInfo{}}
+	o := &observer{env: task.Env{Home: home}, clock: time.Now, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}, read: map[string]store.Stamp{}}
 	ls, err := o.scan()
 	if err != nil {
 		return nil, err
@@ -68,7 +79,9 @@ func baseline(home store.Home) (*observer, error) {
 		if l.t.UUID != "" {
 			o.live[l.t.UUID] = true
 		}
-		o.read[l.t.ID] = l.fi
+		if l.settled {
+			o.read[l.t.ID] = l.stamp
+		}
 	}
 	records, err := archived(home)
 	for _, rec := range records {
@@ -102,19 +115,23 @@ func (o *observer) scan() ([]loaded, error) {
 		return nil, nil
 	}
 	var ls []loaded
-	read := map[string]fs.FileInfo{}
+	read := map[string]store.Stamp{}
 	for _, d := range ents {
 		name := d.Name()
 		if !task.IsTask(o.env.Home, name) {
 			continue
 		}
+		now := o.clock()
 		fi, serr := os.Stat(taskdir.Dir(o.env.Home.Tasks(name)).TaskYAML())
-		if serr == nil && unchanged(o.read[name], fi) {
-			read[name] = fi
-			continue
-		}
-		if t, lerr := task.Load(o.env, name); lerr == nil && serr == nil {
-			ls = append(ls, loaded{t, fi})
+		if serr == nil {
+			at := store.StampOf(fi)
+			if unchanged(o.read[name], at) {
+				read[name] = at
+				continue
+			}
+			if t, lerr := task.Load(o.env, name); lerr == nil {
+				ls = append(ls, loaded{t, at, settled(at, now)})
+			}
 		}
 	}
 	if err == nil {
@@ -128,15 +145,23 @@ func (o *observer) poll(now time.Time, emit func(event)) error {
 }
 
 func (o *observer) pollQueue(now time.Time, emit func(event)) error {
-	fi, _ := os.Stat(o.env.Home.Queue())
-	if unchanged(o.queue, fi) {
+	t0 := o.clock()
+	var at store.Stamp
+	if fi, err := os.Stat(o.env.Home.Queue()); err == nil {
+		at = store.StampOf(fi)
+	}
+	if unchanged(o.queue, at) {
 		return nil
 	}
 	records, err := task.QueueRecords(o.env.Home)
 	if err != nil {
 		return err
 	}
-	o.queue = fi
+	if settled(at, t0) {
+		o.queue = at
+	} else {
+		o.queue = store.Stamp{}
+	}
 	present := make(map[string]bool, len(records))
 	for _, k := range records {
 		if k.UUID == "" {
@@ -192,7 +217,9 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 	for _, l := range ls {
 		t := l.t
 		if t.UUID == "" || o.live[t.UUID] || stopped[t.UUID] {
-			o.read[t.ID] = l.fi
+			if l.settled {
+				o.read[t.ID] = l.stamp
+			}
 			continue
 		}
 		// A start can write task.yaml and roll it back while holding the task lock, so a task
@@ -204,7 +231,10 @@ func (o *observer) pollTasks(now time.Time, emit func(event)) error {
 		current, err := task.Load(o.env, t.ID)
 		lk.Unlock()
 		if err == nil && t.UUID == current.UUID {
-			o.live[t.UUID], o.read[t.ID] = true, l.fi
+			o.live[t.UUID] = true
+			if l.settled {
+				o.read[t.ID] = l.stamp
+			}
 			emit(taskEvent("task.started", view(current, "live"), now))
 		}
 	}
@@ -334,6 +364,7 @@ func (h *Webhooks) post(ctx context.Context, url string, body []byte) (retry boo
 		// A url.Error can include receiver credentials in its URL.
 		return true, errors.New("HTTP request failed")
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 4<<10))
 	res.Body.Close()
 	if code := res.StatusCode; code < 200 || code >= 300 {
 		return code == 429 || code >= 500, fmt.Errorf("HTTP %d", code)

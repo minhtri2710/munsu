@@ -1,3 +1,5 @@
+# shellcheck shell=sh
+# shellcheck disable=SC2034
 # The e2e selections of every lane, sourced by linux.sh and darwin-body.sh. The tmux run
 # runs each top-level test but those in E2E_SKIP, and each subtest but herdr; herdr, gate and rex
 # each run their own list. A test owned by herdr, gate or rex is in its list and in E2E_SKIP; a test with both a

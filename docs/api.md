@@ -15,7 +15,10 @@ loopback address and port (IPv6 example: `[::1]:7373`). All routes require
 `Authorization: Bearer <api-token>`. Treat the token as lead access to **every** project in this
 home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
 Do not pass the token to seats or a webhook receiver. Secret files must be private regular files
-containing 32–128 URL-safe characters (a trailing newline is fine).
+containing 32–128 URL-safe characters (a trailing newline is fine). Because built-in harnesses run
+seats with approval bypass under the same OS user and `$HOME`, file permissions (`0600`) isolate
+`~/.munsu/secrets/` from other OS users, not from an adversarial or prompt-injected seat; run
+untrusted repositories inside an isolated container, VM, or dedicated OS user.
 
 Serve reads credentials at startup and again on `SIGHUP`, so rotate them without a restart: write
 the new files, then run `kill -HUP <serve pid>`. A reload checks the files as startup does; if any

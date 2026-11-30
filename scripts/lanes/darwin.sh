@@ -18,6 +18,7 @@
 # Exit: 0 green, 1 a lane failed, 2 usage, 3 lock, 124 bound, 143 interrupted.
 set -u
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
+# shellcheck disable=SC1091
 . "$H/lib.sh"
 SHA=$(git -C "$M" rev-parse --verify -q "${1:-}^{commit}") || { echo "usage: darwin.sh <sha> [mac|e2e|all] [tag]"; exit 2; }
 PART=${2:-all} TAG=${3:-local}
@@ -37,8 +38,11 @@ RL=/dev/null
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RL"; }
 quit() { say "load: $(uptime)"; say "DARWIN EXIT=$1"; exit "$1"; }
 LK=$HOME/.cache/munsu-lanes/locks/munsu-darwin
+# shellcheck disable=SC2034
 MX=$LK.mutex
 ME=$(rec)
+UID_ME=$(id -u)
+own() { [ "$(stat -f %u "$1" 2>/dev/null)" = "$UID_ME" ]; }
 mkdir -p "$HOME/.cache/munsu-lanes/locks"
 live() { [ -f "$LK/holder" ] && IFS='	' read -r p s < "$LK/holder" && [ -n "$p" ] && [ "$(lst "$p")" = "$s" ]; }
 # rel removes the lock if its holder is this run. Under HX it skips lock(), so stop, run by a signal
@@ -51,7 +55,7 @@ rel() { [ -n "$HX" ] || lock; [ "$(cat "$LK/holder" 2>/dev/null)" = "$ME" ] && r
 # during the run is not.
 roots() {
   for d in /tmp/munsu-e2e.*; do
-    [ -d "$d" ] && [ ! -L "$d" ] && ! grep -qxF "$d" "$R/e2e-before" || continue
+    if ! [ -d "$d" ] || [ -L "$d" ] || grep -qxF "$d" "$R/e2e-before"; then continue; fi
     p=$(sed -n "s/^program: *['\"]*\([^ '\"]*\).*/\1/p" "$d/owner" 2>/dev/null | head -1)
     case $p in ("$T"/*) echo "$d";; esac
   done
@@ -79,17 +83,18 @@ down() {
     # runs only when the e2e root, the rig, its bin and the wrapper are this user's and neither bin nor
     # the wrapper is a symlink, so no other user plants it and no rex outside the sandbox runs.
     rex) g=${s%/s.sock} w=${s%/s.sock}/bin/rex
-      if [ -O "${g%/*}" ] && [ -O "$g" ] && [ ! -L "$g/bin" ] && [ -O "$g/bin" ] && [ -f "$w" ] && [ ! -L "$w" ] && [ -O "$w" ]; then (renv perl -e 'alarm 10; exec @ARGV' "$w" -S "unix://$s" --autostart=false server stop) </dev/null >/dev/null 2>&1; say "rex server on $s: server stop rc=$?"
+      if own "${g%/*}" && own "$g" && [ ! -L "$g/bin" ] && own "$g/bin" && [ -f "$w" ] && [ ! -L "$w" ] && own "$w"; then (renv perl -e 'alarm 10; exec @ARGV' "$w" -S "unix://$s" --autostart=false server stop) </dev/null >/dev/null 2>&1; say "rex server on $s: server stop rc=$?"
       else say "rex server on $s: no wrapper of this user at $w; not stopped here"; fi;;
     esac
   done
   rt=$(roots)
   if [ -n "$rt" ] && [ -d "$R/src/e2e" ]; then
     (cd "$R/src" && renv perl -e 'alarm 600; exec @ARGV' go test -count=1 -run '^$' ./e2e/) >> "$O/teardown.log" 2>&1
-    say "e2e sweep of $(echo $rt): rc=$?"
+    r=$?
+    say "e2e sweep of $(printf '%s' "$rt" | tr '\n' ' '): rc=$r"
   fi
   rt=$(roots)
-  [ -z "$rt" ] && say "no e2e root left" || say "LEFT e2e roots: $(echo $rt)"
+  if [ -z "$rt" ]; then say "no e2e root left"; else say "LEFT e2e roots: $(printf '%s' "$rt" | tr '\n' ' ')"; fi
   cd / && rm -rf "$R" "$T" && say "removed $R and $T"
 }
 # renv execs a command (call it in a subshell, or in the background, where $! is then that command)
@@ -97,6 +102,7 @@ down() {
 # and every REX_ name among it, and HOME and TMUX_TMPDIR (so the default herdr socket too) are in the
 # run dir.
 renv() {
+  # shellcheck disable=SC2086,SC2046
   unset $HERDR_VARS $(env | sed -n 's/^\(REX_[A-Za-z0-9_]*\)=.*/\1/p') TMUX TMUX_PANE NO_COLOR GOFLAGS GOENV GOTMPDIR
   exec env \
     HOME="$R/h" TMPDIR="$T" TMUX_TMPDIR="$R/tmux" GOCACHE="$R/gocache" GOPATH="$GP" GOTOOLCHAIN=local "$@"
@@ -116,8 +122,9 @@ sweepold() {
   done
 }
 
-P= MADE=
-stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the run"; [ -n "$P" ] && { kill $P 2>/dev/null; wait $P; P=; }; down; rel; quit 143; }
+P='' MADE=''
+# shellcheck disable=SC2329
+stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the run"; [ -n "$P" ] && { kill "$P" 2>/dev/null; wait "$P"; P=''; }; down; rel; quit 143; }
 trap 'runner || exit 143; stop' TERM INT HUP
 n=0
 while :; do

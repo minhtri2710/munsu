@@ -62,6 +62,11 @@ type Manifest struct {
 	argv      []string // plugin-run <name> for a built-in, which carries no pin
 }
 
+type cachedSum struct {
+	stamp store.Stamp
+	sum   string
+}
+
 type Host struct {
 	h    store.Home
 	c    *config.Config
@@ -71,19 +76,19 @@ type Host struct {
 
 	self  func() (string, error)
 	mu    sync.Mutex
-	cache map[store.Stamp]string
+	cache map[string]cachedSum
 
 	r *Runner
 }
 
 func Open(h store.Home, c *config.Config, environ []string, r *Runner) *Host {
 	path, _ := store.LookupEnv(environ, "PATH")
-	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[store.Stamp]string{}, r: r}
+	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[string]cachedSum{}, r: r}
 }
 
 // List is for a caller that runs no hook.
 func List(h store.Home, c *config.Config) []Status {
-	return (&Host{h: h, c: c, self: os.Executable, cache: map[store.Stamp]string{}}).List()
+	return (&Host{h: h, c: c, self: os.Executable, cache: map[string]cachedSum{}}).List()
 }
 
 func Unreadable(h store.Home, name string) error {
@@ -182,27 +187,32 @@ func sum(data []byte) string {
 }
 
 func (p *Host) execSum(path string) (string, error) {
-	fi, err := os.Stat(path)
+	f, err := store.OpenNoFollow(path)
+	if err != nil {
+		if errors.Is(err, store.ErrNotRegular) {
+			return "", fmt.Errorf("exec %s is not a regular file", path)
+		}
+		return "", fmt.Errorf("exec %s: %w", path, reason(err))
+	}
+	defer f.Close()
+	fi, err := f.Stat()
 	if err != nil {
 		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
-	if !fi.Mode().IsRegular() {
-		return "", fmt.Errorf("exec %s is not a regular file", path)
-	}
-	key := store.StampOf(fi)
+	stamp := store.StampOf(fi)
 	p.mu.Lock()
-	s, ok := p.cache[key]
+	c, ok := p.cache[path]
 	p.mu.Unlock()
-	if ok {
-		return s, nil
+	if ok && c.stamp == stamp {
+		return c.sum, nil
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
 		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
-	s = sum(data)
+	s := hex.EncodeToString(h.Sum(nil))
 	p.mu.Lock()
-	p.cache[key] = s
+	p.cache[path] = cachedSum{stamp, s}
 	p.mu.Unlock()
 	return s, nil
 }

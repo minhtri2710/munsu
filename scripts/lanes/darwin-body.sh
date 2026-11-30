@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Body of darwin.sh, run by it in the snapshot dir under the run's private env: sh darwin-body.sh
 # <part> <sha> <outdir>. The e2e selections come from the snapshot's scripts/lanes/e2e-select.sh
 # and their command lines from its lib.sh.
@@ -7,6 +8,7 @@ if [ "$PART" != e2e ]; then
   { echo "snapshot of $SHA (git archive into $PWD): macOS $(sw_vers -productVersion) $(uname -m), $(sysctl -n hw.ncpu) cores, $(go version)"
     echo "lane2: go test -json -race -count=1 -p 2 -timeout 30m <every package but ./e2e>, no -run filter"
     sh -c 'go build ./... && go vet ./... && test -z "$(gofmt -l .)" && GOOS=linux go vet ./... && GOOS=linux go build ./...'; r=$?; echo "LANE1 EXIT=$r"; [ $r -eq 0 ] || F=1
+    # shellcheck disable=SC2046
     perl -e 'alarm 2400; exec @ARGV' go test -json -race -count=1 -p 2 -timeout 30m $(go list ./... | grep -v /e2e) > "$O/mac.json" 2> "$O/mac.stderr"; r=$?; echo $r > "$O/lane2.rc"; [ $r -eq 0 ] || F=1
     cat "$O/mac.stderr"; rm -f "$O/mac.stderr"; } > "$O/mac.txt" 2>&1
 fi

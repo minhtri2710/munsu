@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 //go:embed plugin.yaml
@@ -154,7 +155,9 @@ func checks(cs []check) string {
 }
 
 func push(ctx context.Context, primary, remote, ref string) error {
-	objects, err := run(ctx, primary, "git", nil, "rev-parse", "--path-format=absolute", "--git-path", "objects")
+	// Use the checkout's objects, not its hooks, fsmonitor, transport helpers or push URL rewrites.
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
+	objects, err := run(ctx, primary, "git", env, append(worktree.GitArgv(), "rev-parse", "--path-format=absolute", "--git-path", "objects")...)
 	if err != nil {
 		return err
 	}
@@ -163,8 +166,6 @@ func push(ctx context.Context, primary, remote, ref string) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Use the checkout's objects, not its hooks, transport helpers or push URL rewrites.
-	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
 	if _, err := run(ctx, dir, "git", env, "init", "-q", "--bare", "--template="); err != nil {
 		return err
 	}

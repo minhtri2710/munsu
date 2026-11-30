@@ -68,6 +68,11 @@ func TestObserver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Fresh files are re-read while inside the ctime settlement window, without duplicating events.
+	if ls, err := ob.scan(); err != nil || len(ls) != 1 || ls[0].t.ID != "a" {
+		t.Fatalf("unsettled baseline file was not re-read: %d %v", len(ls), err)
+	}
+	ob.clock = func() time.Time { return time.Now().Add(racy + time.Second) }
 	check := func(ids ...string) {
 		t.Helper()
 		var got []string

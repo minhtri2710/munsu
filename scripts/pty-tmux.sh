@@ -38,6 +38,7 @@ while getopts ':2CDc:f:hL:lNS:T:uVv' opt; do
 		l=1
 		case $OPTARG in */*) refuse "tmux socket label holds a slash: $OPTARG" ;; esac
 		;;
+	2 | C | D | c | f | h | l | N | T | u | V | v) ;;
 	'?' | :) refuse "tmux flag not understood: -$OPTARG" ;;
 	esac
 done
