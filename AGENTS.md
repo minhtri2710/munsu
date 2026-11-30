@@ -40,6 +40,10 @@ Signal only processes the run recorded, never `pkill` or `killall`.
 
 ## Rules
 
+- **Commits.** Conventional Commits: a `type(scope): subject` line of at most 72 characters,
+  imperative, no trailing period, with `type` one of `feat`, `fix`, `refactor`, `perf`, `test`,
+  `docs`, `chore` and `scope` the package or area, e.g. `fix(stop): ...`. Then a blank line and
+  a body saying why; `feat`, `fix`, `refactor` and `perf` always carry one. Trailers go last.
 - **Words.** A commit that adds or widens a refusal, including a new `refuse` path in a
   first-party plugin, carries a `Words:` trailer: grantor, channel, date, then the words
   restated as an English imperative brief (goal, scope in and out, acceptance, limits,
