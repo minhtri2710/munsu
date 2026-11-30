@@ -53,7 +53,8 @@ var verifyLayouts = map[string]string{
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
-type sim struct{ busy, busyLink, ack, touch, reply, planted bool }
+// tempReply leaves the reply as a temp file its write never renamed.
+type sim struct{ busy, busyLink, ack, touch, reply, tempReply, planted bool }
 
 var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
 
@@ -173,6 +174,7 @@ func (m sim) step(h *simHost, id string, sd taskdir.SeatDir) {
 		once(m.ack, filepath.Join(sd.Ack(), msg.Name()), "")
 		once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
 		once(m.reply, filepath.Join(sd.Outbox(), "r-"+msg.Name()), string(taskdir.Message(id+"/"+s, id+"/lead", false, []byte("done"))))
+		once(m.tempReply, filepath.Join(sd.Outbox(), store.TempPrefix+"r-"+msg.Name()), string(taskdir.Message(id+"/"+s, id+"/lead", false, []byte("done"))))
 	}
 }
 
@@ -209,6 +211,7 @@ func TestVerify(t *testing.T) {
 		{"no ack", "", "", "", nil, "", 0, sim{busy: true, touch: true, reply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
+		{"reply only in a temp file", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true, tempReply: true}, true, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"--layout reruns with it", "other", "mixed", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, true, "reviewer-1.r1 git-worktree: spawn idle !ring plant", "not within",
 			"fixed in layout mixed when the args it gives reviewer (--model m1) cause it…then run munsu harness verify fake --layout mixed --project p"},
 		{"a planted file ran", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true}, false,
@@ -538,6 +541,13 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "an earlier harness verify in HOME/verify: seat OLD (pid PID) cannot be checked; end pid PID, then run munsu harness verify fake --project p", false},
 		{"an earlier verify's seat dir cannot be checked", unchecked("soldier-9"), "an earlier harness verify in HOME/verify: seat …/soldier-9 (pid PID) cannot be checked", false},
 		{"an earlier verify's dir munsu could not have named cannot be checked", unchecked("soldier_9"), "", false},
+		{"an earlier verify's seats dir cannot be read", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			seats := f.e.Home.Verify("task", "seats")
+			if err := cmp.Or(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				t.Fatal(err)
+			}
+		}, "an earlier harness verify in HOME/verify: open HOME/verify/task/seats: not a directory; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"a process has its cwd in an earlier verify's tree", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.e.Sys.cwdWait = 300 * time.Millisecond

@@ -2495,7 +2495,11 @@ func TestRoute(t *testing.T) {
 		f.files()
 	}
 	tk := f.load("t1")
-	obs := tk.Outboxes(f.w.taskDir("t1").SeatNames())
+	names, err := f.w.taskDir("t1").SeatNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	obs := tk.Outboxes(names)
 	f.w.deliver(tk, obs[slices.IndexFunc(obs, func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
 	mail := func(s string) []string {
 		return slices.DeleteFunc(f.inbox("t1", s), func(n string) bool { return strings.HasPrefix(n, "refused_") })

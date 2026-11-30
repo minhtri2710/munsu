@@ -59,20 +59,27 @@ func (d Dir) Hook(k string) string { return d.at("hooks", k) }
 func (d Dir) Seat(seat string) SeatDir { return SeatDir(d.at("seats", seat)) }
 
 // SeatNames lists the seat dirs in d, the lead's excepted; a dir whose name is not a seat name
-// munsu could have made is no seat.
-func (d Dir) SeatNames() []string {
-	ents, _ := os.ReadDir(d.Seats())
+// munsu could have made is no seat. A missing seats dir holds none; one that cannot be read
+// returns its error, so no caller reads a task's seats as gone.
+func (d Dir) SeatNames() ([]string, error) {
+	ents, err := os.ReadDir(d.Seats())
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
 	var s []string
 	for _, e := range ents {
 		if _, ok := ParseName(e.Name()); e.IsDir() && ok {
 			s = append(s, e.Name())
 		}
 	}
-	return s
+	return s, err
 }
 
 // AllSeatNames is SeatNames, then Lead.
-func (d Dir) AllSeatNames() []string { return append(d.SeatNames(), Lead) }
+func (d Dir) AllSeatNames() ([]string, error) {
+	s, err := d.SeatNames()
+	return append(s, Lead), err
+}
 
 // A seat writes anywhere in tasks/, so it can swap a dir or file below a task dir for a link
 // while munsu works there. Every write and remove munsu makes below a task dir therefore goes

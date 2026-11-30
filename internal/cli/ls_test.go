@@ -68,7 +68,8 @@ func TestLsDone(t *testing.T) {
 		unknown string // the seat given an ident the fake host does not know
 		child   bool   // a live task t2 is a child of t1's soldier-1
 		done    bool
-		// raw: paths under seats/ by hand, to their text; a path ending in / is a dir
+		// raw: paths under seats/ by hand, to their text; a path ending in / is a dir, and "" puts
+		// a file where seats/ is
 		raw map[string]string
 	}{
 		{"a dead seat and a passed round", passed, map[string]taskdir.Seat{"soldier-1": {}}, "", false, true, nil},
@@ -85,6 +86,7 @@ func TestLsDone(t *testing.T) {
 		{"a dead seat and a file in seats/", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
 		{"a dead seat and dirs munsu could not name, each with a seat.yaml", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true,
 			map[string]string{"Not A Seat/seat.yaml": "role: [\n", "Soldier-1/seat.yaml": "role: [\n", "soldier-1.r0/seat.yaml": "role: [\n", "soldier-1\x1b[2J/seat.yaml": "role: [\n"}},
+		{"a passed round and a seats dir that is a file", passed, nil, "", false, false, map[string]string{"": "x"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -99,7 +101,12 @@ func TestLsDone(t *testing.T) {
 				seatYAML(t, dir, name, s, name == tc.unknown)
 			}
 			for p, text := range tc.raw {
-				if !strings.HasSuffix(p, "/") {
+				if p == "" {
+					if err := os.RemoveAll(taskdir.Dir(dir).Seats()); err != nil {
+						t.Fatal(err)
+					}
+					write(t, taskdir.Dir(dir).Seats(), []byte(text))
+				} else if !strings.HasSuffix(p, "/") {
 					write(t, filepath.Join(taskdir.Dir(dir).Seats(), p), []byte(text))
 				} else if err := os.MkdirAll(filepath.Join(taskdir.Dir(dir).Seats(), p), 0o700); err != nil {
 					t.Fatal(err)
@@ -127,6 +134,13 @@ func TestLsDone(t *testing.T) {
 					t.Errorf("%s: children %q, want %q", state, got.Children, want)
 				}
 				for p := range tc.raw {
+					if p == "" {
+						r.a.tty = true
+						if !strings.Contains(got.SeatsUnreadable, "not a directory") || r.run("ls", "t1") != 0 || !strings.Contains(r.out.String(), "seats dir") {
+							t.Errorf("%s: seats_unreadable %q, TTY: %s", state, got.SeatsUnreadable, r.out.String())
+						}
+						continue
+					}
 					name, file, _ := strings.Cut(p, "/")
 					i := slices.IndexFunc(got.Seats, func(sv snapshot.Seat) bool { return sv.Name == name })
 					if _, ok := taskdir.ParseName(name); file != "seat.yaml" || !ok {

@@ -770,6 +770,19 @@ func TestStopRefusals(t *testing.T) {
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat identity unknown in a seat dir", 0, unplaced("soldier-9"), "seat t1/soldier-9: identity unknown…nothing stopped or deleted"},
 		{"seat identity unknown in a dir munsu could not have named", 0, unplaced("soldier_9"), ""},
+		{"seats dir that cannot be read", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{}
+		}, "task t1: open …/tasks/t1/seats: not a directory; nothing stopped or deleted; make …/tasks/t1/seats a readable dir, then run munsu stop t1 again"},
+		{"seats dir holding a file that is no seat", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			if err := os.WriteFile(f.e.Home.Tasks("t1", "seats", "stray"), nil, 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{}
+		}, ""},
 		{"seat dead", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			return StopOpts{}
@@ -818,6 +831,14 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
+		{"--seat on a dynamic seat when the seats dir cannot be read", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
+			spawned(f)
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{Seat: "worker-2"}
+		}, "task t1: open …/tasks/t1/seats: not a directory; nothing stopped or deleted; make …/tasks/t1/seats a readable dir, then run munsu stop t1 --seat worker-2 again"},
 		{"--seat on a dynamic seat that forks from an unmerged hand-in tip", onCrew, func(f *fixture, w *taskdir.Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
