@@ -144,7 +144,7 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 		files[filepath.Join(repo, "scripts", "lanes", e.Name())] = string(data)
 	}
 	put(t, files)
-	git := exec.Command("sh", "-c", "git init -q && git add -A && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q -m x && git rev-parse HEAD")
+	git := exec.Command("sh", "-c", "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m x && git rev-parse HEAD")
 	git.Dir, git.Env = repo, env
 	o, err := git.Output()
 	if err != nil {
@@ -259,7 +259,7 @@ func TestDarwin(t *testing.T) {
 				filepath.Join(bin, "rex"):    "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
 				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
 			})
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
 				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "REX_BLOCK=block:x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
 			if r.stub != "" {
 				env = append(env, r.stub)
@@ -268,7 +268,7 @@ func TestDarwin(t *testing.T) {
 			var kept string
 			repo, sha := laneRepo(t, env)
 			if r.kind == "norex" {
-				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c core.hooksPath=/dev/null -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qam norex && git rev-parse HEAD`)
+				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c user.name=t -c user.email=t@t commit -qam norex && git rev-parse HEAD`)
 				git.Dir, git.Env = repo, env
 				o, err := git.Output()
 				if err != nil {
@@ -528,7 +528,7 @@ esac
 			if _, err := strconv.Atoi(r.run); err == nil {
 				run = r.run
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "STUB_TEST="+strconv.Itoa(os.Getpid()), "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "STUB_TEST="+strconv.Itoa(os.Getpid()), "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
 			repo, sha := laneRepo(t, env)
 			lanes := filepath.Join(repo, "scripts", "lanes")
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")

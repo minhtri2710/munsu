@@ -69,8 +69,8 @@ func unchanged(was, is store.Stamp) bool {
 	return was != (store.Stamp{}) && was == is
 }
 
-func baseline(home store.Home) (*observer, error) {
-	o := &observer{env: task.Env{Home: home}, clock: time.Now, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}, read: map[string]store.Stamp{}}
+func baseline(home store.Home, clock func() time.Time) (*observer, error) {
+	o := &observer{env: task.Env{Home: home}, clock: clock, live: map[string]bool{}, archived: map[string]bool{}, queued: map[string]bool{}, read: map[string]store.Stamp{}}
 	ls, err := o.scan()
 	if err != nil {
 		return nil, err
@@ -262,7 +262,7 @@ func ValidateWebhook(raw string) error {
 }
 
 func NewWebhooks(home store.Home, urls []string, creds *Creds, log *log.Logger) (*Webhooks, error) {
-	ob, err := baseline(home)
+	ob, err := baseline(home, time.Now)
 	if err != nil {
 		return nil, err
 	}
