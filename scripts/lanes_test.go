@@ -452,7 +452,7 @@ func TestLinux(t *testing.T) {
 		{"run passes, a stopped profile is started plainly", "", "", "", "", "stopped", 0, []string{plain, "colima stopped", "LINUX EXIT=0"}, "--cpu"},
 		{"ci up with no lock holder", "", "", "", "", "orphanci", 3, []string{"ABORT: ci is 'Running'", "LINUX EXIT=3"}, "run (bound"},
 		{"e2e mode", "", "", "", "", "e2e", 0, []string{"=== linux.sh e2e run", "LINUX EXIT=0"}, "ABORT"},
-		{"ps cannot read the runner's group", "", "", "", "", "psfail", 2, nil, ""},
+		{"ps cannot read the runner's group", "", "", "", "", "psfail", 2, []string{"linux.sh: ps does not show pid", "leading its process group"}, ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			kind := map[string]struct {
@@ -545,6 +545,13 @@ esac
 			var err error
 			if kind.at != "" {
 				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				// A file, not a pipe, so the wait never hangs on a lane child holding it open.
+				of, ferr := os.Create(filepath.Join(home, "out"))
+				if ferr != nil {
+					t.Fatal(ferr)
+				}
+				defer of.Close()
+				c.Stdout, c.Stderr = of, of
 				if err := c.Start(); err != nil {
 					t.Fatal(err)
 				}
@@ -560,6 +567,7 @@ esac
 					}
 					return err
 				}, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
+				out, _ = os.ReadFile(of.Name())
 			} else {
 				out, err = c.CombinedOutput()
 			}
@@ -574,8 +582,8 @@ esac
 				rest = rest[max(j, 0):]
 			}
 			if r.want == 2 {
-				if code != 2 || len(data) != 0 {
-					t.Fatalf("exit %d, want 2 before any log; log %q", code, data)
+				if code != 2 || len(data) != 0 || slices.ContainsFunc(r.tokens, func(tok string) bool { return !strings.Contains(string(out), tok) }) {
+					t.Fatalf("exit %d, want 2 before any log with %q; output %q, log %q", code, r.tokens, out, data)
 				}
 				return
 			}
