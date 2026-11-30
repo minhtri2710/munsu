@@ -452,6 +452,7 @@ func TestLinux(t *testing.T) {
 		{"run passes, a stopped profile is started plainly", "", "", "", "", "stopped", 0, []string{plain, "colima stopped", "LINUX EXIT=0"}, "--cpu"},
 		{"ci up with no lock holder", "", "", "", "", "orphanci", 3, []string{"ABORT: ci is 'Running'", "LINUX EXIT=3"}, "run (bound"},
 		{"e2e mode", "", "", "", "", "e2e", 0, []string{"=== linux.sh e2e run", "LINUX EXIT=0"}, "ABORT"},
+		{"ps cannot read the runner's group", "", "", "", "", "psfail", 2, nil, ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			kind := map[string]struct {
@@ -461,13 +462,14 @@ func TestLinux(t *testing.T) {
 				"release":  {"(last holder)", "stop", ""},
 				"start":    {"colima start ci", "start", ""},
 				"lockwait": {"", "", `rm -rf "$HOME/.cache/munsu-lanes/locks/colima-ci"`},
+				"psfail":   {"\x00 never logged", "", ""},
 			}[r.run]
 			home, bin := t.TempDir(), t.TempDir()
 			locks := filepath.Join(home, ".cache", "munsu-lanes", "locks")
 			files := map[string]string{
 				filepath.Join(home, "ps.tab"):     r.ps,
 				filepath.Join(home, "containers"): r.container,
-				filepath.Join(bin, "ps"): "#!/bin/sh\nv=$(awk -v f=\"$2\" -v p=\"$4\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\")\n" +
+				filepath.Join(bin, "ps"): "#!/bin/sh\n[ \"$2\" = pgid= ] && [ -f \"$HOME/ps.fail\" ] && exit 1\nv=$(awk -v f=\"$2\" -v p=\"$4\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\")\n" +
 					"[ \"$2\" != lstart= ] || [ \"$LC_ALL/$TZ\" = C/UTC0 ] || v=${v:+\"$v $LC_ALL $TZ\"}\n" +
 					"[ -n \"$v\" ] && { printf '%s\\n' \"$v\"; exit 0; }\nexec " + real["ps"] + " \"$@\"\n",
 				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
@@ -475,8 +477,8 @@ func TestLinux(t *testing.T) {
 				filepath.Join(bin, "colima"): `#!/bin/sh
 case $1 in
 list) [ -f "$HOME/ci.state" ] && echo "ci $(cat "$HOME/ci.state") aarch64";;
-start) echo "colima $*"; while [ -f "$HOME/hold.start" ]; do sleep 0.1; done; echo Running > "$HOME/ci.state";;
-stop) while [ -f "$HOME/hold.stop" ]; do sleep 0.1; done; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
+start) echo "colima $*"; while [ -f "$HOME/hold.start" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Running > "$HOME/ci.state";;
+stop) while [ -f "$HOME/hold.stop" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
 esac
 `,
 				filepath.Join(bin, "docker"): `#!/bin/sh
@@ -515,6 +517,9 @@ esac
 			if kind.nap != "" {
 				files[filepath.Join(home, "nap")] = kind.nap
 			}
+			if r.run == "psfail" {
+				files[filepath.Join(home, "ps.fail")] = ""
+			}
 			if r.run == "lockwait" {
 				files[filepath.Join(locks, "colima-ci", "owner")] = "stuck: x\n"
 			}
@@ -523,7 +528,7 @@ esac
 			if _, err := strconv.Atoi(r.run); err == nil {
 				run = r.run
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "STUB_TEST="+strconv.Itoa(os.Getpid()), "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
 			repo, sha := laneRepo(t, env)
 			lanes := filepath.Join(repo, "scripts", "lanes")
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
@@ -567,6 +572,12 @@ esac
 				j := strings.Index(rest, tok)
 				ordered = ordered && j >= 0
 				rest = rest[max(j, 0):]
+			}
+			if r.want == 2 {
+				if code != 2 || len(data) != 0 {
+					t.Fatalf("exit %d, want 2 before any log; log %q", code, data)
+				}
+				return
 			}
 			if code != r.want || i < 0 || !ordered || r.absent != "" && strings.Contains(last, r.absent) ||
 				strings.Count(last, " EXIT=") != 1 {
