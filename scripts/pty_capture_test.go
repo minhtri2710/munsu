@@ -332,9 +332,13 @@ func fixtureDir(t *testing.T, kind, real string) string {
 	return tempHome(t)
 }
 
+// git runs git past the Human's global and system config, whose hooks, signing or fsmonitor
+// would act on a fixture repo.
 func git(t *testing.T, args ...string) {
 	t.Helper()
-	if out, err := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+	cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...)
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
 }
