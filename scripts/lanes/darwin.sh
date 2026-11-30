@@ -15,7 +15,7 @@
 # owner record), runs the e2e suite's own sweep of roots whose owner is gone, and removes both
 # dirs. SIGKILL of the runner ends the body group within 1 s but leaves the dirs and servers; the
 # next run, under the lock, tears down each run dir whose .holder names a gone runner.
-# Exit: 0 green, 1 a lane failed, 2 usage, 3 lock, 124 bound, 143 interrupted.
+# Exit: 0 green, 1 a lane failed, 2 usage or a missing tool, 3 lock, 124 bound, 143 interrupted.
 set -u
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 # shellcheck disable=SC1091
@@ -24,6 +24,14 @@ SHA=$(git -C "$M" rev-parse --verify -q "${1:-}^{commit}") || { echo "usage: dar
 PART=${2:-all} TAG=${3:-local}
 case $PART in (mac|e2e|all) ;; (*) echo "usage: darwin.sh <sha> [mac|e2e|all] [tag]"; exit 2;; esac
 case $TAG in (''|*[!A-Za-z0-9._-]*) echo "tag: letters, digits, . _ - only"; exit 2;; esac
+# Each tool the part runs is checked before the lock, so a missing one stops the run here rather
+# than after the lanes before it. A rex not on PATH is taken from Rex.app when it is there.
+RX="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
+[ "$PART" = mac ] || command -v rex >/dev/null || ! [ -x "$RX/rex" ] || { PATH=$RX:$PATH; echo "rex is not on PATH; using $RX/rex"; }
+# mac runs ./scripts, whose TestPtyCapture needs tmux.
+case $PART in (mac) need='go jq tmux';; (e2e) need='go tmux herdr rex';; (*) need='go jq tmux herdr rex';; esac
+miss=''; for x in $need; do command -v "$x" >/dev/null || miss="$miss $x"; done
+[ -z "$miss" ] || { echo "missing on PATH:$miss; install it, then run darwin.sh again"; exit 2; }
 S7=$(printf %.7s "$SHA")
 UT=$(getconf DARWIN_USER_TEMP_DIR)
 case $UT in (/*/) ;; (*) echo "no DARWIN_USER_TEMP_DIR"; exit 2;; esac
