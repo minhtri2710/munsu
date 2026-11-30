@@ -18,7 +18,12 @@
 # container no slot records by that pid and its ps lstart. A dead last holder leaves ci up until the
 # next run or `linux.sh --sweep`, which stops ci when no live holder is left.
 set -u
-[ "$(ps -o pgid= -p $$ | tr -d ' ')" = $$ ] || exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
+# The runner leads its own process group. One re-exec makes it lead; if ps still does not show it
+# leading (as under a sandbox that blocks ps), it stops rather than re-exec without end.
+if [ "$(ps -o pgid= -p $$ | tr -d ' ')" != $$ ]; then
+  [ "${LINUX_LANE_PGRP:-}" != $$ ] || { echo "linux.sh: ps does not show pid $$ leading its process group" >&2; exit 2; }
+  LINUX_LANE_PGRP=$$ exec perl -e 'setpgrp(0, 0); exec @ARGV' /bin/sh "$0" "$@"
+fi
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 # shellcheck disable=SC1091
 . "$H/lib.sh"
