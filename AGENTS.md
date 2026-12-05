@@ -1,6 +1,7 @@
 # AGENTS.md
 
-munsu is a Go CLI. The code, its tests and the PR body are the contract.
+munsu is a pre-release Go CLI. The code, its tests and the branch's commit messages are the
+contract.
 
 ## Commands
 
@@ -26,11 +27,6 @@ prerequisites, logs and what a run may touch before running it. `go test -race .
   `perf` always carry one. Trailers go last. A message git writes itself (`Merge ...`,
   `Revert ...`, `fixup!`, `squash!`, `amend!`) is exempt, so a local merge keeps
   `Merge branch '...'`. `sh scripts/commit-msg.sh main..<sha>` checks a branch.
-- **Words.** A commit that adds or widens a refusal, including a new `refuse` path in a
-  first-party plugin, carries a `Words:` trailer: grantor, channel, date, then the words
-  restated as an English imperative brief (goal, scope in and out, acceptance, limits,
-  assumptions marked), never a verbatim quote, e.g. `Words: Human, typed, 2026-10-19: Refuse
-  ...`. No words, no refusal.
 - **Refusal tests.** Each refusal's test table gives it two rows, one blocking and one for the
   nearest valid case.
 - **Test growth.** Extend an existing test or table row before adding a new test; a closeout
@@ -40,13 +36,3 @@ prerequisites, logs and what a run may touch before running it. `go test -race .
   Data-safety text is the exception.
 - **Dependencies.** Only the modules in `allowedDeps` of `deps_test.go`, which fails on any other
   direct require. Ask the Human before adding one.
-- **Review.** A reviewer checks the change against the code, the tests and the PR body.
-- **Self-merge.** The agent merges a munsu PR itself once a `/code-review` or open-code-review
-  run on that exact head leaves no finding open and the local lanes pass; if either is missing,
-  it asks. New refusals and
-  scope stay with the Human, who may revoke this at any time.
-- **Comments.** Only where the code cannot say it.
-- **Pty captures.** Capture munsu screens only through `scripts/pty-capture.sh`; it refuses
-  to run munsu against the real HOME or with `HERDR_*` set.
-- **No compat.** Pre-release: no shims, aliases, fallbacks or dual paths. Change the
-  interface and update every caller.
