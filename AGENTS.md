@@ -46,7 +46,7 @@ Signal only processes the run recorded, never `pkill` or `killall`.
   `fix(stop): ...`. Then a blank line and a body saying why; `feat`, `fix`, `refactor` and
   `perf` always carry one. Trailers go last. A message git writes itself (`Merge ...`,
   `Revert ...`, `fixup!`, `squash!`, `amend!`) is exempt, so a local merge keeps
-  `Merge branch '...'`.
+  `Merge branch '...'`. `sh scripts/commit-msg.sh main..<sha>` checks a branch.
 - **Words.** A commit that adds or widens a refusal, including a new `refuse` path in a
   first-party plugin, carries a `Words:` trailer: grantor, channel, date, then the words
   restated as an English imperative brief (goal, scope in and out, acceptance, limits,
