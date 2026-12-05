@@ -17,7 +17,8 @@
 # within 1 s of the runner's death, and under the lock each run removes each munsu-linux-*-<pid>
 # container no slot records by that pid and its ps lstart. A dead last holder leaves ci up until the
 # next run or `linux.sh --sweep`, which stops ci when no live holder is left.
-# Needs colima, docker, git and perl on this host; the image brings go, tmux, lsof and shellcheck.
+# Needs colima, docker, git and perl on this host; the image brings go, tmux, lsof and shellcheck
+# 0.11.0, pinned by checksum: bookworm's 0.9.0 reports SC2317 where 0.11 reports SC2329.
 # A run touches only colima profile ci, the colima-ci lock, the munsu-linux-slots and containers
 # named munsu-linux-*; never colima default, the global docker context, another project's files,
 # containers or processes, or a server it did not start. It signals only processes it recorded,
@@ -55,7 +56,7 @@ else
   RUN="$L1 && go test -race -count=1 -p 2 -timeout 20m \$(go list ./... | grep -v /e2e)"
 fi
 RUN=$(printf '%s\n' "$RUN" | base64 | tr -d '\n')
-IMG=munsu-linux:go1.27.4-b3
+IMG=munsu-linux:go1.27.4-b4
 D="docker --context colima-ci"
 # say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
 # `R ... >>"$LOG"` call, whose stdout is the log.
@@ -190,7 +191,8 @@ interrupted() {
   quit 143
 }
 trap 'runner || exit 143; interrupted' TERM INT HUP
-R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof shellcheck >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
+# shellcheck disable=SC2016
+R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof xz-utils >/dev/null && rm -rf /var/lib/apt/lists/* && a=$(uname -m) && case $a in aarch64) h=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588;; x86_64) h=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198;; *) exit 1;; esac && curl -fsSL -o /tmp/sc.txz https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.$a.tar.xz && echo "$h  /tmp/sc.txz" | sha256sum -c - && tar -xJf /tmp/sc.txz -C /usr/local/bin --strip-components=1 shellcheck-v0.11.0/shellcheck && rm /tmp/sc.txz && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
 # shellcheck disable=SC2086
 ( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
