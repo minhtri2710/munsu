@@ -59,10 +59,8 @@ Signal only processes the run recorded, never `pkill` or `killall`.
   test as a finding.
 - **Assertions.** Tests assert the exit code and key tokens, not whole sentences.
   Data-safety text is the exception.
-- **Dependencies.** Only these: cobra (with its `pflag` flag types), `charm.land/lipgloss/v2`
-  (with its `table`, `tree` and `list`), `charm.land/huh/v2`, `charm.land/bubbletea/v2`,
-  `charm.land/bubbles/v2` (whose `progress` brings `github.com/charmbracelet/harmonica`),
-  `golang.org/x/term`, `go.yaml.in/yaml/v3`.
+- **Dependencies.** Only the modules in `allowedDeps` of `deps_test.go`, which fails on any other
+  direct require. Ask the Human before adding one.
 - **Review.** A reviewer checks the change against the code, the tests and the PR body.
 - **Self-merge.** The agent merges a munsu PR itself once a `/code-review` or open-code-review
   run on that exact head leaves no finding open and the local lanes pass; if either is missing,
