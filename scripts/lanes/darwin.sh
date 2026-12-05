@@ -28,8 +28,8 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) echo "tag: letters, digits, . _ - only"; exi
 # than after the lanes before it. A rex not on PATH is taken from Rex.app when it is there.
 RX="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
 [ "$PART" = mac ] || command -v rex >/dev/null || ! [ -x "$RX/rex" ] || { PATH=$RX:$PATH; echo "rex is not on PATH; using $RX/rex"; }
-# mac runs ./scripts, whose TestPtyCapture needs tmux.
-case $PART in (mac) need='go jq tmux';; (e2e) need='go tmux herdr rex';; (*) need='go jq tmux herdr rex';; esac
+# mac runs ./scripts, whose TestPtyCapture needs tmux, and shellcheck in lane 1.
+case $PART in (mac) need='go jq tmux shellcheck';; (e2e) need='go tmux herdr rex';; (*) need='go jq tmux shellcheck herdr rex';; esac
 miss=''; for x in $need; do command -v "$x" >/dev/null || miss="$miss $x"; done
 [ -z "$miss" ] || { echo "missing on PATH:$miss; install it, then run darwin.sh again"; exit 2; }
 S7=$(printf %.7s "$SHA")

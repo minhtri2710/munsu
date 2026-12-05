@@ -22,7 +22,7 @@ sh scripts/lanes/linux.sh <sha>              # unit lane in colima profile ci; `
 sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>
 ```
 
-They need tmux, herdr, jq, go, for `darwin.sh` rex, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
+They need tmux, herdr, jq, go, shellcheck, for `darwin.sh` rex, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
 (2 cpu, 4 GiB, 30 GiB) if missing, starts it, and stops it when it is the last holder of the shared
 `~/.cache/munsu-lanes/locks/colima-ci`. Logs: `~/.cache/munsu-lanes/reports/linux/`. Run one darwin lane at a time.
 The tmux e2e selection skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, rex or a gate joins the

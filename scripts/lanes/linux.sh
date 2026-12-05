@@ -37,7 +37,7 @@ else
   case ${2:-} in ('') ;; (e2e) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e] | --sweep"; exit 2;; esac
 fi
 # shellcheck disable=SC2016
-L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && echo LANE1 OK'
+L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && shellcheck scripts/*.sh scripts/lanes/*.sh && echo LANE1 OK'
 if [ "$MODE" = e2e ]; then
   # shellcheck disable=SC1091
   . "$H/e2e-select.sh"
@@ -50,7 +50,7 @@ else
   RUN="$L1 && go test -race -count=1 -p 2 -timeout 20m \$(go list ./... | grep -v /e2e)"
 fi
 RUN=$(printf '%s\n' "$RUN" | base64 | tr -d '\n')
-IMG=munsu-linux:go1.27.4-b2
+IMG=munsu-linux:go1.27.4-b3
 D="docker --context colima-ci"
 # say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
 # `R ... >>"$LOG"` call, whose stdout is the log.
@@ -185,7 +185,7 @@ interrupted() {
   quit 143
 }
 trap 'runner || exit 143; interrupted' TERM INT HUP
-R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
+R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof shellcheck >/dev/null && rm -rf /var/lib/apt/lists/* && useradd -m -u 1000 runner\nUSER runner\n' | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
 # shellcheck disable=SC2086
 ( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
