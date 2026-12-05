@@ -25,8 +25,6 @@ sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~
 They need tmux, herdr, jq, go, shellcheck, for `darwin.sh` rex, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
 (2 cpu, 4 GiB, 30 GiB) if missing, starts it, and stops it when it is the last holder of the shared
 `~/.cache/munsu-lanes/locks/colima-ci`. Logs: `~/.cache/munsu-lanes/reports/linux/`. Run one darwin lane at a time.
-The tmux e2e selection skips the herdr, rex and gate tests; a new top-level e2e test owned by herdr, rex or a gate joins the
-`-skip` list and its own list in `scripts/lanes/e2e-select.sh`.
 
 A darwin run touches only `~/.cache/munsu-lanes/<sha7>-<pid>`, its `TMPDIR`
 (`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, the tmux, herdr and Rex servers

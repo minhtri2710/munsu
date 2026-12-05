@@ -68,17 +68,19 @@ func put(t *testing.T, files map[string]string) {
 	}
 }
 
-var testFunc, hostsCall = regexp.MustCompile(`^(Test\w+)\(t \*testing\.T\)`), regexp.MustCompile(`\bhosts\(\s*\w+\s*,`)
+var testFunc, hostsCall, presentCall = regexp.MustCompile(`^(Test\w+)\(t \*testing\.T\)`), regexp.MustCompile(`\bhosts\(\s*\w+\s*,`), regexp.MustCompile(`\bpresent\(t, "(herdr|rex)"\)`)
 
 // TestE2ESelect checks that each name in e2e-select.sh's lists, each ^(A|B)$, is a top-level test of
 // ../e2e in exactly one of herdr, gate and rex, and that a gate or rex test is also in skip: so a
 // skipped test runs in its own list, and a test runs twice only as its tmux and herdr subtests.
 // A test that runs on both hosts through hosts() is in herdr and not in skip, so both its subtests
 // run, and only such a test is, so no other runs whole in both lanes; only a call in the test's
-// own body is seen, not one through a helper.
+// own body is seen, not one through a helper. A test that calls present(t, "herdr") or
+// present(t, "rex") in its own body is owned by that list, and each test of session_test.go by
+// gate: so a new herdr, rex or gate test fails here until it is in its list and in skip.
 func TestE2ESelect(t *testing.T) {
 	src, err := filepath.Glob("../e2e/*_test.go")
-	tests, both := map[string]bool{}, map[string]bool{}
+	tests, both, owner := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, f := range src {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -88,6 +90,11 @@ func TestE2ESelect(t *testing.T) {
 			fn, _, _ = strings.Cut(fn, "\n}\n")
 			if m := testFunc.FindStringSubmatch(fn); m != nil {
 				tests[m[1]], both[m[1]] = true, hostsCall.MatchString(fn)
+				if p := presentCall.FindStringSubmatch(fn); p != nil {
+					owner[m[1]] = p[1]
+				} else if filepath.Base(f) == "session_test.go" {
+					owner[m[1]] = "gate"
+				}
 			}
 		}
 	}
@@ -114,6 +121,11 @@ func TestE2ESelect(t *testing.T) {
 		}
 		if !tests[n] || owners != 1 || (slices.Contains(l, "gate") || slices.Contains(l, "rex")) && !skip {
 			t.Errorf("%s (a test of ../e2e: %v) is in %v; want one of herdr, gate, rex, and skip for gate and rex", n, tests[n], l)
+		}
+	}
+	for n, o := range owner {
+		if !slices.Contains(in[n], o) || !slices.Contains(in[n], "skip") {
+			t.Errorf("%s is a %s test but is in %v; add it to the %s list and to skip in e2e-select.sh", n, o, in[n], o)
 		}
 	}
 	for n, b := range both {
