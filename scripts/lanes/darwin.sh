@@ -15,6 +15,13 @@
 # owner record), runs the e2e suite's own sweep of roots whose owner is gone, and removes both
 # dirs. SIGKILL of the runner ends the body group within 1 s but leaves the dirs and servers; the
 # next run, under the lock, tears down each run dir whose .holder names a gone runner.
+# A run touches only its run dir, its TMPDIR, the e2e suite's /tmp/munsu-e2e.* roots, the tmux, herdr
+# and Rex servers on sockets in those dirs, the go module cache, the munsu-darwin lock and its log
+# dir. TestRexLive runs the rex on PATH under sandbox-exec, lists the top-level names of the Human's
+# DARWIN_USER_CACHE_DIR and DARWIN_USER_TEMP_DIR, and reads the Human's own Rex dirs that
+# e2e/testdata/rex.sb fences, trying a create and a modify in each that the sandbox must refuse.
+# It signals only processes it recorded, never by pkill or killall, and never another project's
+# files or processes or a server it did not start.
 # Exit: 0 green, 1 a lane failed, 2 usage or a missing tool, 3 lock, 124 bound, 143 interrupted.
 set -u
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2

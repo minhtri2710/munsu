@@ -17,6 +17,11 @@
 # within 1 s of the runner's death, and under the lock each run removes each munsu-linux-*-<pid>
 # container no slot records by that pid and its ps lstart. A dead last holder leaves ci up until the
 # next run or `linux.sh --sweep`, which stops ci when no live holder is left.
+# Needs colima, docker, git and perl on this host; the image brings go, tmux, lsof and shellcheck.
+# A run touches only colima profile ci, the colima-ci lock, the munsu-linux-slots and containers
+# named munsu-linux-*; never colima default, the global docker context, another project's files,
+# containers or processes, or a server it did not start. It signals only processes it recorded,
+# never by pkill or killall. Run one darwin.sh at a time and never darwin.sh and linux.sh together.
 set -u
 # The runner leads its own process group. One re-exec makes it lead; if ps still does not show it
 # leading (as under a sandbox that blocks ps), it stops rather than re-exec without end.

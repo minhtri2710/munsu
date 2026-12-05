@@ -11,30 +11,11 @@ gofmt -l .          # must print nothing
 go test -race ./...
 ```
 
-No hosted CI runs: the lanes below run these checks on linux and darwin, the herdr and rex e2e
-selections on darwin only. `go test -race ./...`
-includes `./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
-
-Heavy lanes test one exact full sha from a `git archive`, never the checkout, on this host:
-
-```sh
-sh scripts/lanes/linux.sh <sha>              # unit lane in colima profile ci; `<sha> e2e` for tmux e2e
-sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]   # darwin lanes, logs in ~/.cache/munsu-lanes/reports/darwin/<sha7>-<tag>
-```
-
-They need tmux, herdr, jq, go, shellcheck, for `darwin.sh` rex, and for `linux.sh` colima and docker; `linux.sh` creates profile `ci`
-(2 cpu, 4 GiB, 30 GiB) if missing, starts it, and stops it when it is the last holder of the shared
-`~/.cache/munsu-lanes/locks/colima-ci`. Logs: `~/.cache/munsu-lanes/reports/linux/`. Run one darwin lane at a time.
-
-A darwin run touches only `~/.cache/munsu-lanes/<sha7>-<pid>`, its `TMPDIR`
-(`$DARWIN_USER_TEMP_DIR`m.<pid>), the e2e suite's `/tmp/munsu-e2e.*`, the tmux, herdr and Rex servers
-on sockets in those dirs, the go module cache, `~/.cache/munsu-lanes/locks/munsu-darwin` and its log dir; TestRexLive
-runs the rex on PATH under sandbox-exec, lists the top-level names of the Human's
-`$DARWIN_USER_CACHE_DIR` and `$DARWIN_USER_TEMP_DIR`, and reads the Human's own Rex dirs that
-`e2e/testdata/rex.sb` fences, trying a create and a modify in each that the sandbox must refuse. A linux run touches only colima profile `ci`, the shared
-`~/.cache/munsu-lanes/locks/colima-ci` and `munsu-linux-slots`, and containers named `munsu-linux-*` through `docker --context colima-ci`; never colima `default`, the global docker
-context, another project's files, containers or processes, or a server the run did not start.
-Signal only processes the run recorded, never `pkill` or `killall`.
+No hosted CI runs. The lanes run these checks and the e2e selections, each on one exact full sha
+from a `git archive`, never the checkout: `sh scripts/lanes/linux.sh <sha> [e2e]` and
+`sh scripts/lanes/darwin.sh <sha> [mac|e2e|all] [tag]`. Read a script's header for its
+prerequisites, logs and what a run may touch before running it. `go test -race ./...` includes
+`./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
 
 ## Rules
 

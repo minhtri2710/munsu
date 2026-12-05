@@ -35,4 +35,4 @@ Run local demos in a sandbox `HOME`, not against the home holding real tasks. Fo
 
 ## Platform lanes
 
-For heavier checks, [`scripts/lanes/linux.sh`](../scripts/lanes/linux.sh) runs the Linux unit lane in a dedicated Colima profile, or the tmux E2E lane with the `e2e` argument. [`scripts/lanes/darwin.sh`](../scripts/lanes/darwin.sh) runs the Darwin lane selections. Both take an exact full Git SHA and test its archive rather than the working tree. Read [`AGENTS.md`](../AGENTS.md) for prerequisites, selectors, log paths, and cleanup boundaries before running them.
+For heavier checks, [`scripts/lanes/linux.sh`](../scripts/lanes/linux.sh) runs the Linux unit lane in a dedicated Colima profile, or the tmux E2E lane with the `e2e` argument. [`scripts/lanes/darwin.sh`](../scripts/lanes/darwin.sh) runs the Darwin lane selections. Both take an exact full Git SHA and test its archive rather than the working tree. Each script's header gives its prerequisites, selectors, log paths, and cleanup boundaries; read it before running the script.
