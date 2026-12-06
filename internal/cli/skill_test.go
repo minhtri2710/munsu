@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"os"
 	"regexp"
 	"slices"
 	"strconv"
@@ -47,6 +48,10 @@ func TestSkill(t *testing.T) {
 		root := r.a.root()
 		if bad := unknownCommands(root, out); len(bad) > 0 {
 			t.Errorf("tty=%v: names no live command or flag: %q", tty, bad)
+		}
+		// The seat protocol embedded in every brief names commands too.
+		if proto, err := os.ReadFile("../task/protocol.md"); err != nil || len(unknownCommands(root, string(proto))) > 0 {
+			t.Errorf("protocol.md names no live command or flag: %q (%v)", unknownCommands(root, string(proto)), err)
 		}
 		for _, code := range harness.Codes {
 			if !strings.Contains(out, "`"+code+"`") {

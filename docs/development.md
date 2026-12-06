@@ -1,16 +1,6 @@
 # Development
 
-## Local checks
-
-Use Go **1.27.4 or newer** (see [`go.mod`](../go.mod)), Git, tmux for the tmux tests, and `lsof` for teardown checks.
-
-```sh
-go build ./...
-go vet ./...
-gofmt -l .          # must print nothing
-go test -race ./...
-shellcheck scripts/*.sh scripts/lanes/*.sh  # when editing shell scripts
-```
+The checks every change runs are in [`AGENTS.md`](../AGENTS.md) under Commands. Besides Go **1.27.4 or newer** (see [`go.mod`](../go.mod)) and Git, the tests need tmux for the tmux tests and `lsof` for teardown checks.
 
 For a standalone CLI binary, run `go build -o <path> .`. For a quicker check without race instrumentation, run `go test ./...`; the full suite still includes E2E and can take several minutes. Package tests live beside the Go sources, and [`e2e/`](../e2e) builds the real CLI and exercises it with sandbox homes, pane hosts, and fake harnesses.
 
@@ -31,8 +21,8 @@ sudo unshare -m sh -c '
 ' sh "$test_tmp" "$(id -un)" "$HOME" "$PATH"
 ```
 
-Run local demos in a sandbox `HOME`, not against the home holding real tasks. Follow [`AGENTS.md`](../AGENTS.md) for PTY captures and host safety rules.
+Run local demos in a sandbox `HOME`, not against the home holding real tasks. Capture munsu screens only through [`scripts/pty-capture.sh`](../scripts/pty-capture.sh), which refuses the real `HOME` and a set `HERDR_*`.
 
 ## Platform lanes
 
-For heavier checks, [`scripts/lanes/linux.sh`](../scripts/lanes/linux.sh) runs the Linux unit lane in a dedicated Colima profile, or the tmux E2E lane with the `e2e` argument. [`scripts/lanes/darwin.sh`](../scripts/lanes/darwin.sh) runs the Darwin lane selections. Both take an exact full Git SHA and test its archive rather than the working tree. Read [`AGENTS.md`](../AGENTS.md) for prerequisites, selectors, log paths, and cleanup boundaries before running them.
+For heavier checks, [`scripts/lanes/linux.sh`](../scripts/lanes/linux.sh) runs the Linux unit lane in a dedicated Colima profile, or the tmux E2E lane with the `e2e` argument. [`scripts/lanes/darwin.sh`](../scripts/lanes/darwin.sh) runs the Darwin lane selections. Both take an exact full Git SHA and test its archive rather than the working tree. Each script's header gives its prerequisites, selectors, log paths, and cleanup boundaries; read it before running the script.

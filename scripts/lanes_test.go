@@ -68,17 +68,19 @@ func put(t *testing.T, files map[string]string) {
 	}
 }
 
-var testFunc, hostsCall = regexp.MustCompile(`^(Test\w+)\(t \*testing\.T\)`), regexp.MustCompile(`\bhosts\(\s*\w+\s*,`)
+var testFunc, hostsCall, presentCall = regexp.MustCompile(`^(Test\w+)\(t \*testing\.T\)`), regexp.MustCompile(`\bhosts\(\s*\w+\s*,`), regexp.MustCompile(`\bpresent\(t, "(herdr|rex)"\)`)
 
 // TestE2ESelect checks that each name in e2e-select.sh's lists, each ^(A|B)$, is a top-level test of
 // ../e2e in exactly one of herdr, gate and rex, and that a gate or rex test is also in skip: so a
 // skipped test runs in its own list, and a test runs twice only as its tmux and herdr subtests.
 // A test that runs on both hosts through hosts() is in herdr and not in skip, so both its subtests
 // run, and only such a test is, so no other runs whole in both lanes; only a call in the test's
-// own body is seen, not one through a helper.
+// own body is seen, not one through a helper. A test that calls present(t, "herdr") or
+// present(t, "rex") in its own body is owned by that list, and each test of session_test.go by
+// gate: so a new herdr, rex or gate test fails here until it is in its list and in skip.
 func TestE2ESelect(t *testing.T) {
 	src, err := filepath.Glob("../e2e/*_test.go")
-	tests, both := map[string]bool{}, map[string]bool{}
+	tests, both, owner := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, f := range src {
 		data, err := os.ReadFile(f)
 		if err != nil {
@@ -88,6 +90,11 @@ func TestE2ESelect(t *testing.T) {
 			fn, _, _ = strings.Cut(fn, "\n}\n")
 			if m := testFunc.FindStringSubmatch(fn); m != nil {
 				tests[m[1]], both[m[1]] = true, hostsCall.MatchString(fn)
+				if p := presentCall.FindStringSubmatch(fn); p != nil {
+					owner[m[1]] = p[1]
+				} else if filepath.Base(f) == "session_test.go" {
+					owner[m[1]] = "gate"
+				}
 			}
 		}
 	}
@@ -114,6 +121,11 @@ func TestE2ESelect(t *testing.T) {
 		}
 		if !tests[n] || owners != 1 || (slices.Contains(l, "gate") || slices.Contains(l, "rex")) && !skip {
 			t.Errorf("%s (a test of ../e2e: %v) is in %v; want one of herdr, gate, rex, and skip for gate and rex", n, tests[n], l)
+		}
+	}
+	for n, o := range owner {
+		if !slices.Contains(in[n], o) || !slices.Contains(in[n], "skip") {
+			t.Errorf("%s is a %s test but is in %v; add it to the %s list and to skip in e2e-select.sh", n, o, in[n], o)
 		}
 	}
 	for n, b := range both {
@@ -234,6 +246,8 @@ func TestDarwin(t *testing.T) {
 		{"e2e only", "@ e2e t", "", "", 0, green[2:], "LANE1"},
 		{"e2e with tmux and herdr missing", "@ e2e t", "", "bare tmux herdr", 2, []string{"missing on PATH: tmux herdr"}, "DARWIN EXIT"},
 		{"mac only with tmux missing", "@ mac t", "", "bare tmux", 2, []string{"missing on PATH: tmux"}, "DARWIN EXIT"},
+		{"mac only with shellcheck missing", "@ mac t", "", "bare shellcheck", 2, []string{"missing on PATH: shellcheck"}, "DARWIN EXIT"},
+		{"e2e only with shellcheck missing", "@ e2e t", "", "bare shellcheck", 0, green[2:], "missing on PATH"},
 		{"mac only with herdr and rex missing", "@ mac t", "", "bare herdr rex", 0, green[:2], "Rex.app"},
 		{"rex only in Rex.app", "@ e2e t", "", "bare rex", 0, append([]string{"using /Applications/Rex.app/"}, green[2:]...), "missing on PATH"},
 		{"part the script lacks", "@ rex t", "", "", 2, []string{"usage"}, "DARWIN EXIT"},
@@ -241,6 +255,7 @@ func TestDarwin(t *testing.T) {
 		{"tag of letters and digits", "@ all d22", "", "", 0, green, ""},
 		{"sha the checkout lacks", "0123456789abcdef0123456789abcdef01234567 all t", "", "", 2, []string{"usage"}, "DARWIN EXIT"},
 		{"lane 1 fails", "@ all t", "STUB_BUILD=1", "", 1, []string{"LANE1 EXIT=1", "GATE EXIT=0", "DARWIN EXIT=1"}, ""},
+		{"shellcheck fails lane 1", "@ mac t", "STUB_SC=1", "", 1, []string{"LANE1 EXIT=1", "DARWIN EXIT=1"}, "LANE1 EXIT=0"},
 		{"lane 2 fails", "@ all t", "STUB_MAC=1", "", 1, []string{"LANE2 EXIT=1", "GATE EXIT=0"}, ""},
 		{"tmux fails", "@ all t", "STUB_TMUX=1", "", 1, []string{"TMUX EXIT=1", "HERDR EXIT=0"}, ""},
 		{"herdr fails", "@ all t", "STUB_HERDR=1", "", 1, []string{"HERDR EXIT=1", "GATE EXIT=0"}, ""},
@@ -261,11 +276,12 @@ func TestDarwin(t *testing.T) {
 			home, bin := t.TempDir(), t.TempDir()
 			locks, calls := filepath.Join(home, ".cache", "munsu-lanes", "locks"), filepath.Join(home, "calls")
 			put(t, map[string]string{
-				filepath.Join(bin, "go"):     stubGo,
-				filepath.Join(bin, "tmux"):   "#!/bin/sh\necho \"tmux $*\" >> \"$STUB_LOG\"\n",
-				filepath.Join(bin, "herdr"):  "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$STUB_LOG\"\n",
-				filepath.Join(bin, "rex"):    "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
-				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
+				filepath.Join(bin, "go"):         stubGo,
+				filepath.Join(bin, "tmux"):       "#!/bin/sh\necho \"tmux $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "herdr"):      "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "rex"):        "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
+				filepath.Join(bin, "uptime"):     "#!/bin/sh\necho stub-uptime\n",
+				filepath.Join(bin, "shellcheck"): "#!/bin/sh\necho \"shellcheck $*\"\nexit ${STUB_SC:-0}\n",
 			})
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
 				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "REX_BLOCK=block:x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
@@ -618,6 +634,9 @@ esac
 				}
 			}
 			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
+			if r.run == "0" && !strings.Contains(string(lane), "shellcheck scripts/*.sh scripts/lanes/*.sh") {
+				t.Fatalf("the container's lane script %q runs no shellcheck in lane 1", lane)
+			}
 			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ACTION ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test -race ", "-timeout 20m -skip '^(TestHerdrLive|", "|/^herdr$' -v ./e2e/", "; go test -race -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
 				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {
 				t.Fatalf("the container's lane script %q lacks the unset list or the tmux and gate lines", lane)
