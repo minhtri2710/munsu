@@ -22,7 +22,7 @@
 # A run touches only colima profile ci, the colima-ci lock, the munsu-linux-slots and containers
 # named munsu-linux-*; never colima default, the global docker context, another project's files,
 # containers or processes, or a server it did not start. It signals only processes it recorded,
-# never by pkill or killall. Run one darwin.sh at a time and never darwin.sh and linux.sh together.
+# never by pkill or killall.
 set -u
 # The runner leads its own process group. One re-exec makes it lead; if ps still does not show it
 # leading (as under a sandbox that blocks ps), it stops rather than re-exec without end.
