@@ -639,8 +639,6 @@ esac
 			if r.run == "0" && !strings.Contains(string(lane), "shellcheck scripts/*.sh scripts/lanes/*.sh") {
 				t.Fatalf("the container's lane script %q runs no shellcheck in lane 1", lane)
 			}
-			// The image tag names lib.sh SCV, so a new SCV builds a new image instead of reusing one
-			// with the old shellcheck.
 			if r.run == "0" {
 				lib, _ := os.ReadFile("lanes/lib.sh")
 				m := regexp.MustCompile(`(?m)^SCV=(\S+)$`).FindSubmatch(lib)
