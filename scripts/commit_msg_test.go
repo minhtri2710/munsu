@@ -21,6 +21,8 @@ func TestCommitMsg(t *testing.T) {
 		{"trailing period", "docs: name the lanes.", 1, "period"},
 		{"subject over 72", "docs: " + strings.Repeat("x", 67), 1, "72"},
 		{"fix without body", "fix: refuse a --seat stop first", 1, "body"},
+		{"fix whose body is only trailers", "fix: refuse a --seat stop first\n\nRefs: #1\nCo-authored-by: a <a@a>", 1, "body"},
+		{"fix with body and trailers", "fix: refuse a --seat stop first\n\nwhy\n\nRefs: #1", 0, ""},
 		{"no blank line before body", "fix: refuse\nwhy", 1, "blank"},
 		{"git-made merge", "Merge branch 'x'", 0, ""},
 	} {

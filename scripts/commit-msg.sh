@@ -15,8 +15,12 @@ for c in $shas; do
   [ ${#s} -le 72 ] || bad "subject is ${#s} characters, over 72"
   case $s in (*.) bad 'subject ends with a period';; esac
   [ -z "$(git log -1 --format=%B "$c" | sed -n 2p)" ] || bad 'no blank line after the subject'
+  # The why is the body without its trailer block: git's trailers are the last paragraph, so a
+  # body that is only trailers (Refs:, Co-authored-by:) says no why.
   case $s in (feat*|fix*|refactor*|perf*)
-    [ -n "$(git log -1 --format=%b "$c" | tr -d '[:space:]')" ] || bad 'feat, fix, refactor and perf need a body saying why';;
+    why=$(git log -1 --format=%b "$c")
+    [ -z "$(git log -1 --format='%(trailers:only)' "$c" | tr -d '[:space:]')" ] || why=$(printf '%s\n' "$why" | awk 'BEGIN{RS=""} {p[NR]=$0} END{for(i=1;i<NR;i++) print p[i]}')
+    [ -n "$(printf '%s' "$why" | tr -d '[:space:]')" ] || bad 'feat, fix, refactor and perf need a body saying why';;
   esac
 done
 exit $F
