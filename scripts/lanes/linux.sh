@@ -56,7 +56,8 @@ else
   RUN="$L1 && go test -race -count=1 -p 2 -timeout 20m \$(go list ./... | grep -v /e2e)"
 fi
 RUN=$(printf '%s\n' "$RUN" | base64 | tr -d '\n')
-IMG=munsu-linux:go1.27.4-b5
+# The tag names SCV, so a new SCV builds a new image rather than reusing one with the old shellcheck.
+IMG=munsu-linux:go1.27.4-sc$SCV-b5
 D="docker --context colima-ci"
 # say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
 # `R ... >>"$LOG"` call, whose stdout is the log.
@@ -192,7 +193,7 @@ interrupted() {
 }
 trap 'runner || exit 143; interrupted' TERM INT HUP
 # shellcheck disable=SC2016
-R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof xz-utils >/dev/null && rm -rf /var/lib/apt/lists/* && a=$(uname -m) && case $a in aarch64) h=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491;; x86_64) h=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754;; *) exit 1;; esac && curl -fsSL -o /tmp/sc.txz https://github.com/koalaman/shellcheck/releases/download/v%s/shellcheck-v%s.linux.$a.tar.xz && echo "$h  /tmp/sc.txz" | sha256sum -c - && tar -xJf /tmp/sc.txz -C /usr/local/bin --strip-components=1 shellcheck-v%s/shellcheck && rm /tmp/sc.txz && useradd -m -u 1000 runner\nUSER runner\n' "$SCV" "$SCV" "$SCV" | $D build -q -t $IMG - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
+R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof xz-utils >/dev/null && rm -rf /var/lib/apt/lists/* && a=$(uname -m) && case $a in aarch64) h=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491;; x86_64) h=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754;; *) exit 1;; esac && curl -fsSL -o /tmp/sc.txz https://github.com/koalaman/shellcheck/releases/download/v%s/shellcheck-v%s.linux.$a.tar.xz && echo "$h  /tmp/sc.txz" | sha256sum -c - && tar -xJf /tmp/sc.txz -C /usr/local/bin --strip-components=1 shellcheck-v%s/shellcheck && rm /tmp/sc.txz && useradd -m -u 1000 runner\nUSER runner\n' "$SCV" "$SCV" "$SCV" | $D build -q -t "$IMG" - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
 # shellcheck disable=SC2086
 ( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &

@@ -522,7 +522,7 @@ shift 2
 case $1 in
 ps) [ "$2" = -a ] && cat "$HOME/containers";;
 rm) echo "docker rm $3";;
-run) for a; do c=$a; done; r=${c#echo }; printf '%s\n' "${r%% |*}" | base64 -d > "$HOME/lane.sh"; cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
+run) for a; do c=$a; case $a in munsu-linux:*) echo "$a" > "$HOME/img";; esac; done; r=${c#echo }; printf '%s\n' "${r%% |*}" | base64 -d > "$HOME/lane.sh"; cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
 esac
 `,
 			}
@@ -638,6 +638,16 @@ esac
 			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
 			if r.run == "0" && !strings.Contains(string(lane), "shellcheck scripts/*.sh scripts/lanes/*.sh") {
 				t.Fatalf("the container's lane script %q runs no shellcheck in lane 1", lane)
+			}
+			// The image tag names lib.sh SCV, so a new SCV builds a new image instead of reusing one
+			// with the old shellcheck.
+			if r.run == "0" {
+				lib, _ := os.ReadFile("lanes/lib.sh")
+				m := regexp.MustCompile(`(?m)^SCV=(\S+)$`).FindSubmatch(lib)
+				img, _ := os.ReadFile(filepath.Join(home, "img"))
+				if m == nil || !strings.Contains(string(img), "-sc"+string(m[1])+"-") {
+					t.Fatalf("image %q does not carry lib.sh SCV %q", img, m)
+				}
 			}
 			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ACTION ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test -race ", "-timeout 20m -skip '^(TestHerdrLive|", "|/^herdr$' -v ./e2e/", "; go test -race -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
 				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {
