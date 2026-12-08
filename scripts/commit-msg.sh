@@ -16,7 +16,9 @@ for c in $shas; do
   case $s in (*.) bad 'subject ends with a period';; esac
   [ -z "$(git log -1 --format=%B "$c" | sed -n 2p)" ] || bad 'no blank line after the subject'
   # The why is the body without its trailer block: git's trailers are the last paragraph, so a
-  # body that is only trailers (Refs:, Co-authored-by:) says no why.
+  # body that is only trailers (Refs:, Co-authored-by:) says no why. A one-paragraph why written
+  # as Key: value lines is a trailer block to git too, so it fails here on purpose: write the why
+  # as a sentence.
   case $s in (feat*|fix*|refactor*|perf*)
     why=$(git log -1 --format=%b "$c")
     [ -z "$(git log -1 --format='%(trailers:only)' "$c" | tr -d '[:space:]')" ] || why=$(printf '%s\n' "$why" | awk 'BEGIN{RS=""} {p[NR]=$0} END{for(i=1;i<NR;i++) print p[i]}')
