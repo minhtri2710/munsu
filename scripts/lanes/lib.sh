@@ -21,6 +21,11 @@ kill("TERM",-$p); for(1..30){last unless live(); select(undef,undef,undef,.1)}
 if(live()){kill("KILL",-$p); for(1..30){last unless live(); select(undef,undef,undef,.1)}}
 exit $c'
 
+# SCV is the shellcheck version lane 1 runs: darwin.sh refuses any other on PATH and linux.sh
+# installs it in the image, so a script is checked by the same rules on both.
+# shellcheck disable=SC2034
+SCV=0.12.0
+
 # nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay
 # to 1 s.
 nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
