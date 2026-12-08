@@ -248,6 +248,8 @@ func TestDarwin(t *testing.T) {
 		{"mac only with tmux missing", "@ mac t", "", "bare tmux", 2, []string{"missing on PATH: tmux"}, "DARWIN EXIT"},
 		{"mac only with shellcheck missing", "@ mac t", "", "bare shellcheck", 2, []string{"missing on PATH: shellcheck"}, "DARWIN EXIT"},
 		{"e2e only with shellcheck missing", "@ e2e t", "", "bare shellcheck", 0, green[2:], "missing on PATH"},
+		{"mac only with another shellcheck version", "@ mac t", "STUB_SCV=0.11.0", "", 2, []string{"shellcheck 0.11.0", "want 0.12.0"}, "DARWIN EXIT"},
+		{"e2e only with another shellcheck version", "@ e2e t", "STUB_SCV=0.11.0", "", 0, green[2:], "want 0.12.0"},
 		{"mac only with herdr and rex missing", "@ mac t", "", "bare herdr rex", 0, green[:2], "Rex.app"},
 		{"rex only in Rex.app", "@ e2e t", "", "bare rex", 0, append([]string{"using /Applications/Rex.app/"}, green[2:]...), "missing on PATH"},
 		{"part the script lacks", "@ rex t", "", "", 2, []string{"usage"}, "DARWIN EXIT"},
@@ -281,7 +283,7 @@ func TestDarwin(t *testing.T) {
 				filepath.Join(bin, "herdr"):      "#!/bin/sh\necho \"herdr $HERDR_SOCKET_PATH $*\" >> \"$STUB_LOG\"\n",
 				filepath.Join(bin, "rex"):        "#!/bin/sh\necho \"rex $*\" >> \"$STUB_LOG\"\n",
 				filepath.Join(bin, "uptime"):     "#!/bin/sh\necho stub-uptime\n",
-				filepath.Join(bin, "shellcheck"): "#!/bin/sh\necho \"shellcheck $*\"\nexit ${STUB_SC:-0}\n",
+				filepath.Join(bin, "shellcheck"): "#!/bin/sh\n[ \"$1\" = --version ] && { printf 'ShellCheck\\nversion: %s\\n' \"${STUB_SCV:-0.12.0}\"; exit 0; }\necho \"shellcheck $*\"\nexit ${STUB_SC:-0}\n",
 			})
 			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "LC_ALL=en_US.UTF-8", "TZ=ICT-7",
 				"TMUX=1", "HERDR_ENV=1", "HERDR_CONFIG_PATH=/x", "REX_BLOCK=block:x", "NO_COLOR=1", "STUB_LOG="+calls, "STUB_GOLDEN="+golden)
@@ -520,7 +522,7 @@ shift 2
 case $1 in
 ps) [ "$2" = -a ] && cat "$HOME/containers";;
 rm) echo "docker rm $3";;
-run) for a; do c=$a; done; r=${c#echo }; printf '%s\n' "${r%% |*}" | base64 -d > "$HOME/lane.sh"; cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
+run) for a; do c=$a; case $a in munsu-linux:*) echo "$a" > "$HOME/img";; esac; done; r=${c#echo }; printf '%s\n' "${r%% |*}" | base64 -d > "$HOME/lane.sh"; cat > /dev/null; echo 'LANE1 OK'; exit "${STUB_RUN:-0}";;
 esac
 `,
 			}
@@ -636,6 +638,14 @@ esac
 			lane, _ := os.ReadFile(filepath.Join(home, "lane.sh"))
 			if r.run == "0" && !strings.Contains(string(lane), "shellcheck scripts/*.sh scripts/lanes/*.sh") {
 				t.Fatalf("the container's lane script %q runs no shellcheck in lane 1", lane)
+			}
+			if r.run == "0" {
+				lib, _ := os.ReadFile("lanes/lib.sh")
+				m := regexp.MustCompile(`(?m)^SCV=(\S+)$`).FindSubmatch(lib)
+				img, _ := os.ReadFile(filepath.Join(home, "img"))
+				if m == nil || !strings.Contains(string(img), "-sc"+string(m[1])+"-") {
+					t.Fatalf("image %q does not carry lib.sh SCV %q", img, m)
+				}
 			}
 			if r.run == "e2e" && slices.ContainsFunc([]string{"&& unset HERDR_ACTION ", " TMUX TMUX_PANE NO_COLOR && { E2E_HOSTS=tmux go test -race ", "-timeout 20m -skip '^(TestHerdrLive|", "|/^herdr$' -v ./e2e/", "; go test -race -count=1 -p 2 -timeout 5m -run '^(TestSessionDiff|"},
 				func(tok string) bool { return !strings.Contains(string(lane), tok) }) {

@@ -22,7 +22,8 @@
 # e2e/testdata/rex.sb fences, trying a create and a modify in each that the sandbox must refuse.
 # It signals only processes it recorded, never by pkill or killall, and never another project's
 # files or processes or a server it did not start.
-# Exit: 0 green, 1 a lane failed, 2 usage or a missing tool, 3 lock, 124 bound, 143 interrupted.
+# Exit: 0 green, 1 a lane failed, 2 usage, a missing tool or a shellcheck other than lib.sh SCV,
+# 3 lock, 124 bound, 143 interrupted.
 set -u
 H=$(cd "$(dirname "$0")" && pwd) && M=$(git -C "$H" rev-parse --show-toplevel) || exit 2
 # shellcheck disable=SC1091
@@ -39,6 +40,10 @@ RX="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS"
 case $PART in (mac) need='go jq tmux shellcheck';; (e2e) need='go tmux herdr rex';; (*) need='go jq tmux shellcheck herdr rex';; esac
 miss=''; for x in $need; do command -v "$x" >/dev/null || miss="$miss $x"; done
 [ -z "$miss" ] || { echo "missing on PATH:$miss; install it, then run darwin.sh again"; exit 2; }
+case " $need " in (*" shellcheck "*)
+  v=$(shellcheck --version | sed -n 's/^version: //p')
+  [ "$v" = "$SCV" ] || { echo "shellcheck $v on PATH, want $SCV (lib.sh SCV, as in the linux image); install it, then run darwin.sh again"; exit 2; };;
+esac
 S7=$(printf %.7s "$SHA")
 UT=$(getconf DARWIN_USER_TEMP_DIR)
 case $UT in (/*/) ;; (*) echo "no DARWIN_USER_TEMP_DIR"; exit 2;; esac
