@@ -11,6 +11,7 @@ go vet ./...
 gofmt -l .          # must print nothing
 go test -race ./...
 shellcheck scripts/*.sh scripts/lanes/*.sh
+staticcheck ./... && GOOS=linux staticcheck ./...   # lib.sh STV
 ```
 
 No hosted CI runs. The lanes run these checks and the e2e selections, each on one exact full sha
