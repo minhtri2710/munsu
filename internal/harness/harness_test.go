@@ -755,10 +755,11 @@ func TestResumeRefusal(t *testing.T) {
 		resume        bool
 		setup         func(t *testing.T, cfg string)
 		refused       bool
+		unreadable    bool
 	}{
-		{"no session dir", "omp", true, func(*testing.T, string) {}, true},
-		{"empty session dir", "omp", true, file(""), true},
-		{"only a file that is no session", "omp", true, file("notes.txt"), true},
+		{"no session dir", "omp", true, func(*testing.T, string) {}, true, false},
+		{"empty session dir", "omp", true, file(""), true, false},
+		{"only a file that is no session", "omp", true, file("notes.txt"), true, false},
 		{"session file a link", "omp", true, func(t *testing.T, cfg string) {
 			file("")(t, cfg)
 			real := filepath.Join(t.TempDir(), "s.jsonl")
@@ -768,24 +769,31 @@ func TestResumeRefusal(t *testing.T) {
 			if err := os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl")); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
+		}, true, false},
 		{"session dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
 			other := t.TempDir()
 			file("s.jsonl")(t, other)
 			if err := os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions")); err != nil {
 				t.Fatal(err)
 			}
-		}, true},
-		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false},
-		{"fresh spawn with no session dir", "omp", false, func(*testing.T, string) {}, false},
-		{"resume of a harness without session_dir", "pi", true, func(*testing.T, string) {}, false},
+		}, true, false},
+		{"session dir unreadable", "omp", true, func(t *testing.T, cfg string) {
+			file("s.jsonl")(t, cfg)
+			if err := os.Chmod(filepath.Join(cfg, "sessions"), 0); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { os.Chmod(filepath.Join(cfg, "sessions"), 0o700) })
+		}, false, true},
+		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false, false},
+		{"fresh spawn with no session dir", "omp", false, func(*testing.T, string) {}, false, false},
+		{"resume of a harness without session_dir", "pi", true, func(*testing.T, string) {}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := t.TempDir()
 			tc.setup(t, cfg)
 			err := prepare(load(t, tc.harness), Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Resume: tc.resume})
-			if errors.Is(err, ErrNoSession) != tc.refused || !tc.refused && err != nil {
-				t.Fatalf("err = %v, refused %v", err, tc.refused)
+			if errors.Is(err, ErrNoSession) != tc.refused || (err != nil) != (tc.refused || tc.unreadable) {
+				t.Fatalf("err = %v, refused %v, unreadable %v", err, tc.refused, tc.unreadable)
 			}
 		})
 	}
