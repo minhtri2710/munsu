@@ -35,6 +35,9 @@ const (
 
 const panePoll = 500 * time.Millisecond
 
+// hangupTick paces the reads of closed seats' groups in their hangup wait.
+const hangupTick = 50 * time.Millisecond
+
 // Spawn adds a dynamic seat of role to task id. by is "lead" or the
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
 // seat's request: a request a seat of role was already spawned for gets that seat again. The
@@ -671,10 +674,10 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 	var died, execing, matched bool
 	var asked time.Time
 	var unreadIdent, hostFail error
-	err := waitFor(e.Sys.identWait, e.Sys.identTick, func() (bool, error) {
-		if time.Since(asked) >= panePoll {
+	err := e.Sys.waitFor(e.Sys.identWait, e.Sys.identTick, func() (bool, error) {
+		if e.Sys.now().Sub(asked) >= panePoll {
 			pid, err := host.PanePID(t.addr(name), spawned)
-			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
+			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, e.Sys.now()
 		}
 		id, err := t.ident(name)
 		// A read that fails keeps what the last one found; an ident gone proves no exec-seat.
@@ -887,14 +890,6 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id proc.Ident) (boo
 	return false, host.Kill(t.addr(name), id)
 }
 
-// killGroup ends every process of the process group led by pid.
-func killGroup(pid int) error {
-	if err := syscall.Kill(-pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
-		return err
-	}
-	return nil
-}
-
 // proven reads the seat's ident and reports whether it proves, as running program, the program
 // its proof found, that the seat's pid is still the seat's process; a pid that is gone or held
 // by another process proves nothing about its group.
@@ -937,12 +932,12 @@ type ending struct {
 
 var errNotWithin = errors.New("not within")
 
-func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
-	for end := time.Now().Add(wait); ; time.Sleep(tick) {
+func (s *Sys) waitFor(wait, tick time.Duration, f func() (bool, error)) error {
+	for end := s.now().Add(wait); ; s.sleep(tick) {
 		if ok, err := f(); ok || err != nil {
 			return err
 		}
-		if time.Now().After(end) {
+		if s.now().After(end) {
 			return fmt.Errorf("%w %s", errNotWithin, wait)
 		}
 	}
@@ -959,7 +954,7 @@ func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // after it a wait of their own, so a closed seat is left unended only by a failure of its own.
 func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	n := len(gs)
-	err := waitFor(e.Sys.hangupWait, 50*time.Millisecond, func() (bool, error) {
+	err := e.Sys.waitFor(e.Sys.hangupWait, hangupTick, func() (bool, error) {
 		var ps map[int]proc.Proc
 		read, all := false, true
 		for i, g := range gs {
@@ -1025,12 +1020,12 @@ func (g *ending) end(e Env, tag string) error {
 		}
 	}
 	if g.ok || g.held {
-		if err := e.Sys.killGroup(g.id.PID); err != nil {
+		if err := e.Sys.kill(-g.id.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
 	}
 	for _, m := range g.left {
-		if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+		if err := e.Sys.kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
 	}

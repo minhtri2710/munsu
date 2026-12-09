@@ -392,7 +392,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	// a trust_gate, which holds it until answered.
 	gated, warned := false, false
 	wait := func(done func() bool) error {
-		err := waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
+		err := e.Sys.waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
 			id, ierr := t.ident(name)
 			s, _ := host.Read(t.addr(name), id, 0)
 			screen = s.Shown()
@@ -435,7 +435,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		if err == nil {
 			// A host holds the ring while someone types in the pane, as the Human may at a
 			// trust_gate.
-			err = waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
+			err = e.Sys.waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
 				if err := host.Ring(t.addr(name), id); !errors.Is(err, pane.ErrHeld) {
 					return true, err
 				}

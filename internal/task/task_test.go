@@ -375,7 +375,12 @@ func newFixture(t *testing.T) *fixture {
 		return nil
 	}
 	// A seat's pid here is the test process's own, so no group or member is signalled.
-	sys.killGroup = func(pid int) error { f.endedGroups = append(f.endedGroups, pid); return nil }
+	sys.kill = func(pid int, _ syscall.Signal) error {
+		if pid < 0 {
+			f.endedGroups = append(f.endedGroups, -pid)
+		}
+		return nil
+	}
 	sys.pgid = func(pid int) (int, error) { return pid, nil }
 	sys.procs = func() (map[int]proc.Proc, error) { return nil, nil }
 	// Every seat here reads alive, so none would exit on the hangup.

@@ -2140,15 +2140,12 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				return ps, nil
 			}
 			signalled := false
-			f.e.Sys.killGroup = func(p int) error {
-				if twin != 0 && p == twin {
-					return killGroup(p)
-				}
-				if p != pid {
+			// Only the seat's and the twin's groups are signalled; a member is signalled by pid.
+			f.e.Sys.kill = func(p int, sig syscall.Signal) error {
+				if signalled = signalled || p == -pid; p < 0 && p != -pid && (twin == 0 || p != -twin) {
 					return nil
 				}
-				signalled = true
-				return killGroup(p)
+				return syscall.Kill(p, sig)
 			}
 			f.e.Sys.hangupWait = 200 * time.Millisecond
 			if tc.cmd == hupSlow {

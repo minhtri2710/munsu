@@ -58,12 +58,16 @@ type Env struct {
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
 // load, with the waits that bound them, and the hooks tests run inside a race window.
 type Sys struct {
-	probe     func(pid int) (proc.Ident, error)
-	procs     func() (map[int]proc.Proc, error)
-	execve    func(bin string, argv, env []string) error
-	killGroup func(pid int) error
-	pgid      func(pid int) (int, error)
-	loadAvg   func() (float64, error)
+	probe  func(pid int) (proc.Ident, error)
+	procs  func() (map[int]proc.Proc, error)
+	execve func(bin string, argv, env []string) error
+	// kill signals pid, or the process group -pid.
+	kill    func(pid int, sig syscall.Signal) error
+	pgid    func(pid int) (int, error)
+	loadAvg func() (float64, error)
+	// now and sleep are the clock every wait reads and paces itself by.
+	now   func() time.Time
+	sleep func(time.Duration)
 	// ancestry lists the caller's ancestor commands, nearest first.
 	ancestry func() ([]string, error)
 	// identWait and identTick bound and pace a spawn's wait for its ident, hangupWait how long
@@ -99,7 +103,8 @@ const (
 )
 
 func OS() *Sys {
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, kill: syscall.Kill, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
+		now: time.Now, sleep: time.Sleep,
 		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		hook: func(point) {}}
 }
