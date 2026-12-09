@@ -257,3 +257,25 @@ func TestLoadAvgReadsHost(t *testing.T) {
 		})
 	}
 }
+
+// FuzzProcTable feeds raw to parsePS and readStat, which must not panic, and reads comm back from
+// a stat whose fields after it are known: a ')' in comm must not shift them.
+func FuzzProcTable(f *testing.F) {
+	f.Add("we(ird) x", []byte("Mon Oct  5 09:01:02 2026     Ss   /usr/local/bin/node /x/bin/pi --flag\n"))
+	f.Add("x", []byte("7 (x) S 1\n"))
+	f.Add("a) Z 9 9 9", []byte("9 (x) S 1 9 9 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n"))
+	root := f.TempDir()
+	f.Fuzz(func(t *testing.T, comm string, raw []byte) {
+		_, _ = parsePS(7, raw)
+		put(t, root, "7/stat", string(raw))
+		_, _ = readStat(root, 7)
+		if strings.ContainsRune(comm, 0) {
+			return
+		}
+		put(t, root, "7/stat", "7 ("+comm+") S 1 7 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n")
+		want := procStat{comm: comm, exiting: true, ppid: 1, pgid: 7, ticks: 250}
+		if got, err := readStat(root, 7); err != nil || got != want {
+			t.Fatalf("readStat of comm %q = %+v, %v", comm, got, err)
+		}
+	})
+}
