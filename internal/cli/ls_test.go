@@ -647,6 +647,13 @@ func TestLsStopped(t *testing.T) {
 			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, r.err.String())
 			}
+			if tc.doneIsFile {
+				// A bare ls names the tasks/.done it cannot read for stopped mail, never no mail.
+				var bare snapshot.Snapshot
+				if code := r.run("ls", "--json"); json.Unmarshal(r.out.Bytes(), &bare) != nil || code != 0 || len(bare.Skipped) != 1 || bare.Skipped[0].Dir != r.h.Done() || !strings.Contains(bare.Skipped[0].Why, "not a directory") {
+					t.Fatalf("bare ls: exit %d, skipped %+v", code, bare.Skipped)
+				}
+			}
 			if tc.code != 0 {
 				return
 			}

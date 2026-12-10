@@ -30,8 +30,8 @@ type Snapshot struct {
 	// StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether
 	// or not its id is live again; only a snapshot of no id has it.
 	StoppedMail []task.Gone `json:"stopped_mail,omitempty"`
-	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out; only a
-	// snapshot of no id has it.
+	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out, and a
+	// tasks/.done StoppedMail cannot read; only a snapshot of no id has it.
 	Skipped []Skipped `json:"skipped,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
@@ -336,9 +336,12 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		s.Tasks = append(s.Tasks, v)
 	}
 	if id == "" {
-		s.StoppedMail = task.StoppedMail(e)
 		for _, b := range bad {
 			s.Skipped = append(s.Skipped, Skipped{b.Dir, b.Why(), b.Step()})
+		}
+		var merr error
+		if s.StoppedMail, merr = task.StoppedMail(e); merr != nil {
+			s.Skipped = append(s.Skipped, Skipped{e.Home.Done(), esc.OneLine(merr.Error()) + ", so its stopped tasks' unacked lead mail is not named", "make it a readable dir"})
 		}
 	}
 	switch {
