@@ -1021,12 +1021,8 @@ func (f *facts) Isolates(h string) bool {
 	return a == nil || len(a.Isolate.Argv) > 0
 }
 
-// isolates is the isolate rule for a harness name, which restart and verify share; one that
-// does not load cannot isolate.
-func isolates(e Env, h string) bool {
-	a, _ := harness.Load(h, e.Home.Harnesses())
-	return a != nil && len(a.Isolate.Argv) > 0
-}
+// isolates is the isolate rule for a loaded harness, which restart and verify share.
+func isolates(a *harness.Adapter) bool { return len(a.Isolate.Argv) > 0 }
 
 func (f *facts) Takes(h, key string) bool {
 	a := f.load(h)

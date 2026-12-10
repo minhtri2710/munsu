@@ -40,6 +40,9 @@ func TestRestartRefusals(t *testing.T) {
 		}, "on fake alone, the harness its layout or its start gave it, and a task keeps its layout; to switch, list both in role soldier's harness with munsu layout"},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs; pick an isolate harness from ["},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
+		{"harness that cannot be read for a reader", "reviewer-1.r1", "plain", func(f *fixture, tk *Task) {
+			os.Chmod(f.e.Home.Harnesses("plain.yaml"), 0)
+		}, "plain.yaml: permission denied"},
 		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
 		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, ""},
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {

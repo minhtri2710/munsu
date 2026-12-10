@@ -109,7 +109,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			l.Roles[name] = r
 		}
 	}
-	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return runs(e, r, h) }) {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return runs(r, a) }) {
 		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
 	}
 	ver, err := a.Version()
@@ -247,7 +247,7 @@ func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		k := t.passKey(e, a, name)
-		if runs(e, t.Layout.Roles[name], a.Name) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+		if runs(t.Layout.Roles[name], a) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
 			keys[name] = k
 		}
 	}
@@ -500,13 +500,13 @@ type Need struct {
 	harness.Key
 }
 
-// runs reports whether role r may run harness h: r lists h, or lists none, so any lead's
+// runs reports whether role r may run harness a: r lists a, or lists none, so any lead's
 // harness that meets the isolate rule may run it.
-func runs(e Env, r layout.Role, h string) bool {
+func runs(r layout.Role, a *harness.Adapter) bool {
 	if len(r.Harness) == 0 {
-		return r.Access == layout.AccessWrite || isolates(e, h)
+		return r.Access == layout.AccessWrite || isolates(a)
 	}
-	return slices.Contains(r.Harness, h)
+	return slices.Contains(r.Harness, a.Name)
 }
 
 func Needs(e Env, a *harness.Adapter) ([]Need, error) {
@@ -525,7 +525,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]
-			if n := (Need{p, t.passKey(e, a, name)}); runs(e, r, a.Name) && !slices.Contains(out, n) {
+			if n := (Need{p, t.passKey(e, a, name)}); runs(r, a) && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}
