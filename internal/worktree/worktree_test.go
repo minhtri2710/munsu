@@ -104,6 +104,16 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		t.Fatalf("env lost a variable or the PATH, or kept the Human's locale:\n%s", env)
 	}
 
+	// A git that exited 0 has succeeded however late its output reaches EOF: here a child holding
+	// its stdout writes the rest 2s after Run reaps git, past the second a cut git gets.
+	late := "#!/bin/sh\necho out\n(while kill -0 $$ 2>/dev/null; do /bin/sleep 0.05; done; /bin/sleep 2; echo late) &\n"
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := g.Run(context.Background(), "worktree", "remove"); err != nil || !strings.HasSuffix(out, "late") {
+		t.Fatalf("Run = %q, %v, want the late output and no error", out, err)
+	}
+
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler
 	// does.
 	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; kill $!; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\n/bin/sleep 30 & wait $!\n"
