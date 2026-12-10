@@ -1919,8 +1919,6 @@ const (
 	hupTrap = `trap "" HUP; while :; do sleep 0.05; done`
 	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
 	hupChild = `(trap "" HUP; while :; do sleep 0.05; done) & wait`
-	// hupSlow is a seat that takes 0.2s to exit on the hangup, then writes the file $0.
-	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
 	// hupFork is hupChild whose member forks on the hangup, so inside the hangup wait.
 	hupFork = `(trap 'sleep 30 &' HUP; sleep 30; wait) & wait`
 	// hupExec is hupChild whose member execs on the hangup, on every shell; the trailing true
@@ -1933,10 +1931,8 @@ const (
 // TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give
 // the group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
 // left, a group member and what it forked included once the seat itself exited, and a seat whose
-// pid runs another program, as after an exec, included. A seat that exits in time is never
-// signalled, nor is a group no proven member is left in. A member whose pid now names another
-// process, a failed close, and a failed process table read signal nothing; a read that fails for
-// one seat still ends the next.
+// pid runs another program, as after an exec, included. A group no proven member is left in is
+// never signalled. TestGroupSim covers the rows that need no kernel.
 func TestCloseEndsSeatGroup(t *testing.T) {
 	task := func(seat string) func(f *fixture) (*Task, string, string) {
 		return func(f *fixture) (*Task, string, string) {
@@ -1977,19 +1973,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		cmd   string
 		setup func(f *fixture) (*Task, string, string)
 		close func(f *fixture) error
-		// reused reads the members' pids as other processes once the pane is closed.
-		reused, closeFails bool
 		// alone: the seat's group is never signalled as a group.
 		alone bool
-		// failRead is the process table read that fails, counted from the snapshot.
-		failRead int
-		err      string
-		// ended: nothing of the group is left; exited: the seat finished its hangup handler
-		// unsignalled; kept: nothing was signalled and the group still runs.
+		// ended: nothing of the group is left; kept: nothing was signalled and the group still
+		// runs.
 		want string
-		// twin is a seat after seat in name order that runs cmd in a group of its own, which
-		// must end.
-		twin string
 		// left: a warning names the seat's pid, which no pane holds, to be ended by hand.
 		left bool
 	}{
@@ -2015,18 +2003,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "stop, a member execs during the hangup wait", cmd: hupExec, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "stop, a member leaves the group during the hangup wait", cmd: hupLeave, setup: task("soldier-1"), close: stop, alone: true, want: "ended"},
-		{name: "stop, the seat exits slowly on the hangup", cmd: hupSlow, setup: task("soldier-1"), close: stop, want: "exited"},
-		{name: "stop, the members' pids name other processes", cmd: hupChild, setup: task("soldier-1"), close: stop, reused: true, want: "kept"},
-		{name: "restart, the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, closeFails: true, err: "close failed", want: "kept"},
-		{name: "restart, the read before the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, failRead: 1, err: "seat t1/soldier-1: ps failed", want: "kept"},
-		{name: "restart, the read after the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, failRead: 2, err: "seat t1/soldier-1: ps failed", want: "kept"},
-		{name: "stop, the shared wait's read fails at the first of two seats", cmd: hupTrap, setup: task("reviewer-1.r1"), close: stop, twin: "soldier-1", failRead: 3, err: "the stop of t1/reviewer-1.r1 failed after its pane closed", want: "kept"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			tk, seat, program := tc.setup(f)
-			marker := filepath.Join(t.TempDir(), "exited")
-			cmd := exec.Command("sh", "-c", tc.cmd, marker)
+			cmd := exec.Command("sh", "-c", tc.cmd)
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -2034,18 +2015,6 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			pid, exited := cmd.Process.Pid, make(chan struct{})
 			go func() { cmd.Wait(); close(exited) }()
 			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
-			twin := 0
-			if tc.twin != "" {
-				c := exec.Command("sh", "-c", tc.cmd)
-				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-				if err := c.Start(); err != nil {
-					t.Fatal(err)
-				}
-				twin = c.Process.Pid
-				done := make(chan struct{})
-				go func() { c.Wait(); close(done) }()
-				t.Cleanup(func() { syscall.Kill(-twin, syscall.SIGKILL); <-done })
-			}
 			// The seat's group, read from the real process table; nothing else is visible.
 			mine := func() map[int]proc.Proc {
 				ps, err := proc.Procs()
@@ -2062,31 +2031,28 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			ents, _ := os.ReadDir(tk.dir.Seats())
 			for _, d := range ents {
 				var id proc.Ident
-				if store.ReadYAML(tk.SeatDir(d.Name()).Ident(), 1<<20, &id) == nil && d.Name() != seat && d.Name() != tc.twin {
+				if store.ReadYAML(tk.SeatDir(d.Name()).Ident(), 1<<20, &id) == nil && d.Name() != seat {
 					id.Start = time.Unix(1, 0)
 					if err := store.WriteYAML(tk.SeatDir(d.Name()).Ident(), id); err != nil {
 						t.Fatal(err)
 					}
 				}
 			}
-			for s, p := range map[string]int{seat: pid, tc.twin: twin} {
-				id, err := proc.Probe(p)
-				if id.Program = program; err == nil && p != 0 {
-					err = store.WriteYAML(tk.SeatDir(s).Ident(), id)
-				}
-				if err != nil && p != 0 {
-					t.Fatal(err)
-				}
+			id, err := proc.Probe(pid)
+			if id.Program = program; err == nil {
+				err = store.WriteYAML(tk.SeatDir(seat).Ident(), id)
+			}
+			if err != nil {
+				t.Fatal(err)
 			}
 			tag := tk.ID + "/" + seat
 			live := f.e.Sys.probe
 			f.e.Sys.probe = func(p int) (proc.Ident, error) {
-				if p == pid || twin != 0 && p == twin {
+				if p == pid {
 					return proc.Probe(p)
 				}
 				return live(p)
 			}
-			reads := 0
 			// ours is the real table of what is or was in the seat's group, a member that left it
 			// included.
 			seen := map[int]proc.Proc{}
@@ -2097,7 +2063,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 				maps.DeleteFunc(ps, func(k int, p proc.Proc) bool {
 					was, ok := seen[k]
-					return p.PGID != pid && (twin == 0 || p.PGID != twin) && !(ok && was.SameStart(p.Ident))
+					return p.PGID != pid && !(ok && was.SameStart(p.Ident))
 				})
 				maps.Copy(seen, ps)
 				return ps
@@ -2119,17 +2085,10 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 			}
 			f.e.Sys.procs = func() (map[int]proc.Proc, error) {
-				if reads++; reads == tc.failRead {
-					return nil, errors.New("ps failed")
-				}
 				var ps map[int]proc.Proc
 				for end := time.Now().Add(10 * time.Second); ps == nil || snap != nil && (acts && !acted || leader()) && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 					ps = ours()
 					for k, p := range ps {
-						if tc.reused && slices.Contains(f.host.killed, tag) {
-							p.Start, p.Ticks = p.Start.Add(time.Hour), p.Ticks+1
-						}
-						ps[k] = p
 						was, ok := snap[k]
 						acted = acted || snap != nil && !strings.HasSuffix(p.Program, "<defunct>") && (!ok || was.Program != p.Program || was.PGID != p.PGID)
 					}
@@ -2140,29 +2099,19 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				return ps, nil
 			}
 			signalled := false
-			// Only the seat's and the twin's groups are signalled; a member is signalled by pid.
+			// Only the seat's group is signalled; a member is signalled by pid.
 			f.e.Sys.kill = func(p int, sig syscall.Signal) error {
-				if signalled = signalled || p == -pid; p < 0 && p != -pid && (twin == 0 || p != -twin) {
+				if signalled = signalled || p == -pid; p < 0 && p != -pid {
 					return nil
 				}
 				return syscall.Kill(p, sig)
 			}
 			f.e.Sys.hangupWait = 200 * time.Millisecond
-			if tc.cmd == hupSlow {
-				f.e.Sys.hangupWait = 10 * time.Second
-			}
 			f.host.hup = pid
-			if tc.closeFails {
-				f.host.killErr = errors.New("close failed")
-			}
 			ours()
-			err := tc.close(f)
-			want(t, err, tc.err)
-			testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool {
-				return twin == 0 || !slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p proc.Proc) bool { return p.PGID == twin })
-			}, "seat t1/%s's group outlived its pane: %v", tc.twin, err)
-			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
-				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
+			want(t, tc.close(f), "")
+			if !slices.Contains(f.host.killed, tag) {
+				t.Fatalf("pane %s not closed, killed %v", tag, f.host.killed)
 			}
 			if left := slices.ContainsFunc(f.warns, func(w string) bool {
 				return strings.Contains(w, fmt.Sprintf("pid %d now runs sh", pid)) && strings.Contains(w, fmt.Sprintf("kill %d", pid))
@@ -2177,10 +2126,6 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				testwait.Until(t, 10*time.Second, 50*time.Millisecond, func() bool { return len(ours()) == 0 }, "seat %s's group outlived its pane", tag)
 				if tc.alone && signalled {
 					t.Fatalf("seat %s's group was signalled with no proven member left in it", tag)
-				}
-			case "exited":
-				if _, err := os.Lstat(marker); err != nil || signalled {
-					t.Fatalf("seat %s was signalled (%v) before its hangup handler finished: %v", tag, signalled, err)
 				}
 			case "kept":
 				time.Sleep(200 * time.Millisecond)

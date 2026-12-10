@@ -14,6 +14,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // simKind is how a seat of a simulated teardown stands at its close.
@@ -462,11 +463,11 @@ func (w *simWorld) run(c simCase) (*procSim, int, []string, error) {
 // seat or one never closed (S3), and nothing of a group that emptied in the hangup wait (S4);
 // every closed seat ends, finishes, is foreign or is unended by a failure of its own (L1); kill
 // counts the panes it closed, closing none past a refusal (L2); and each failed read adds at
-// most one hangup wait (B1).
-// The schedules are every one of up to one event, every one of two on fixed seats, and a seeded
-// walk.
+// most one hangup wait (B1). The rows are the cases TestCloseEndsSeatGroup needs no kernel for;
+// every schedule of up to one event, then of two on fixed seats, and a seeded walk follow.
 func TestGroupSim(t *testing.T) {
 	t.Parallel()
+	w := newSimWorld(t)
 	check := func(t *testing.T, w *simWorld, c simCase) (*procSim, int, []string, error) {
 		t.Helper()
 		s, n, unended, err := w.run(c)
@@ -474,6 +475,36 @@ func TestGroupSim(t *testing.T) {
 			t.Fatalf("%v: kills %v, closes %v, unended %v, err %v:\n%s", c, s.kills, s.calls, unended, err, strings.Join(s.bad, "\n"))
 		}
 		return s, n, unended, err
+	}
+	two := [2]int{1, 1}
+	for _, tc := range []struct {
+		name  string
+		c     simCase
+		err   string
+		kills []int
+		// stop: tokens of a stop's refusal for the outcome.
+		stop string
+	}{
+		{name: "the members' pids name other processes", c: simCase{kinds: [2]simKind{simGone, simNormal}, members: [2]int{1, 2}, evs: []simEv{{1, simExit, 200}, {1, simExit, 201}, {1, simReuse, 201}, {1, simReuse, 200}}}},
+		{name: "the close fails", c: simCase{kinds: [2]simKind{simGone, simRefused}, members: [2]int{1, 2}}, err: "close failed"},
+		{name: "the read before the close fails", c: simCase{kinds: [2]simKind{simGone, simNormal}, members: [2]int{1, 2}, failRead: 1}, err: "seat t1/soldier-1: ps failed"},
+		{name: "the read after the close fails", c: simCase{kinds: [2]simKind{simGone, simNormal}, members: [2]int{1, 2}, failRead: 2}, err: "seat t1/soldier-1: ps failed"},
+		{name: "the shared wait's read fails at the first of two seats", c: simCase{members: two, failRead: 3}, err: "seat t1/reviewer-1.r1: ps failed", kills: []int{-200, 200},
+			stop: "t1/soldier-1 is stopped…the stop of t1/reviewer-1.r1 failed after its pane closed"},
+		{name: "the seat exits slowly on the hangup", c: simCase{kinds: [2]simKind{simGone, simNormal}, members: [2]int{1, 1}, evs: []simEv{{4, simExit, 200}}}},
+		{name: "the seat ignores the hangup", c: simCase{members: two}, kills: []int{-100, 100, -200, 200}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, n, unended, err := check(t, w, tc.c)
+			want(t, err, tc.err)
+			if !slices.Equal(s.kills, tc.kills) {
+				t.Fatalf("kills %v, want %v", s.kills, tc.kills)
+			}
+			if tc.stop != "" {
+				ss := map[string]*taskdir.Seat{simNames[0]: {}, simNames[1]: {}}
+				want(t, w.tk.unkilled(StopOpts{}, ss, n, unended, err), tc.stop)
+			}
+		})
 	}
 	kinds := []simKind{simNormal, simGone, simForeign, simRefused, simInit, simMember}
 	// events lists every event at each tick on each pid seats of ma and mb members hold, or the
