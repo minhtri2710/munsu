@@ -1,6 +1,7 @@
 package proc
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -265,5 +266,38 @@ func TestLoadAvgReadsHost(t *testing.T) {
 	start := time.Now()
 	if b, err := (psTable{time.Minute}).loadAvg(); err != nil || !strings.HasPrefix(string(b), "{ 1.50") || time.Since(start) > 3*time.Second {
 		t.Fatalf("loadAvg = %q, %v after %s, want the load within 3s", b, err, time.Since(start))
+	}
+}
+
+// slow is a writer that stalls once it holds all but tail bytes of want, so the copy is still
+// stalled when the command exits and its grace ends, with the rest of its output in the pipe.
+type slow struct {
+	bytes.Buffer
+	want, tail int
+	stall      time.Duration
+	stalled    bool
+}
+
+func (s *slow) Write(p []byte) (int, error) {
+	n, err := s.Buffer.Write(p)
+	if !s.stalled && s.Len() >= s.want-s.tail {
+		s.stalled = true
+		time.Sleep(s.stall)
+	}
+	return n, err
+}
+
+// TestRun: a command that exited 0 has all its own output, however late the copy reads it, and
+// Run returns about grace after it though a child holds the pipe; what the child writes later
+// is dropped.
+func TestRun(t *testing.T) {
+	const size = 200 << 10
+	want := strings.Repeat("abcdefg\n", size/8)
+	c := exec.Command("/bin/sh", "-c", "/usr/bin/yes abcdefg | /usr/bin/head -c 204800; (/bin/sleep 5; echo late) &")
+	out := &slow{want: size, tail: 8 << 10, stall: 2 * time.Second}
+	c.Stdout = out
+	start := time.Now()
+	if err := Run(c, 500*time.Millisecond); err != nil || out.String() != want || time.Since(start) > 2500*time.Millisecond+2*time.Second {
+		t.Fatalf("Run = %v after %s with %d of %d bytes, equal %v", err, time.Since(start), out.Len(), size, out.String() == want)
 	}
 }

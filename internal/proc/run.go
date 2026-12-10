@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -27,10 +28,11 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 }
 
 // Run runs c as c.Run does, copying what it writes to c.Stdout and c.Stderr through pipes of its
-// own, one for both when they are one writer, as exec gives them. A child c leaves behind can hold the pipes
-// open past c's exit, so the copy ends at EOF or grace after c exits, whichever is first: a held
-// pipe neither hangs Run, whatever c's context, nor fails a c that exited 0, and what reaches it
-// later is dropped.
+// own, one for both when they are one writer, as exec gives them. A child c leaves behind can hold
+// the pipes open past c's exit, so the copy waits for EOF at most grace after c exits; then it
+// stops and drains what the pipes hold, which is every byte c wrote that the copy has not read
+// yet, since c has exited. A held pipe neither hangs Run, whatever c's context, nor fails a c
+// that exited 0, and c's own output is whole; what a child writes after the drain is dropped.
 func Run(c *exec.Cmd, grace time.Duration) error {
 	var rs, ws []*os.File
 	var dsts []io.Writer
@@ -78,8 +80,38 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 			r.SetReadDeadline(time.Unix(1, 0))
 		}
 		<-copied
+		for i, r := range rs {
+			drain(r, dsts[i])
+		}
 	}
 	return err
+}
+
+// maxDrain bounds a drain: no pipe holds more, so a child that keeps writing cannot hold it.
+const maxDrain = 1 << 20
+
+// drain copies to w what r holds now, reading without blocking until it is empty or at EOF.
+func drain(r *os.File, w io.Writer) {
+	r.SetReadDeadline(time.Time{})
+	rc, err := r.SyscallConn()
+	if err != nil {
+		return
+	}
+	p := make([]byte, 32<<10)
+	rc.Read(func(fd uintptr) bool {
+		for n := 0; n < maxDrain; {
+			k, err := syscall.Read(int(fd), p)
+			if k > 0 {
+				w.Write(p[:k])
+				n += k
+				continue
+			}
+			if err != syscall.EINTR {
+				break
+			}
+		}
+		return true
+	})
 }
 
 // same is whether a and b are one writer; writers of an uncomparable type are not.
