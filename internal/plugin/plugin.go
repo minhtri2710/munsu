@@ -28,6 +28,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -748,10 +749,10 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Outp
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	cmd.WaitDelay = time.Second
 	out, stderr := &capped{max: maxOutput}, &ends{n: 32 << 10}
 	cmd.Stdout, cmd.Stderr = out, stderr
-	err = cmd.Run()
+	// A child the plugin left can hold its pipes past its exit; only ctx's end kills the group.
+	err = proc.Run(cmd, time.Second)
 	signal.Stop(sigs)
 	close(ran)
 	<-joined
