@@ -482,19 +482,23 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 }
 
 // unstarted is the error of a written task whose seats did not all start: each such seat with
-// its cause and, for a reader of the open round, when that round counts it absent.
+// its cause and, for a reader of the open round, when that round counts it absent. A round
+// that cannot be read is named too, never read as no open round.
 func (t *Task) unstarted(err error) error {
-	r, open, _ := t.CurrentRound()
-	due, derr := t.RoundDue()
+	r, open, rerr := t.CurrentRound()
+	var due time.Time
+	if open {
+		due, rerr = t.RoundDue()
+	}
 	var errs []error
 	for _, f := range SpawnFailures(err) {
 		at := ""
-		if open && derr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
+		if open && rerr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
 			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, due.UTC().Format(time.RFC3339))
 		}
 		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
 	}
-	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(errs, Unspawned(err)...)...), t.ID)
+	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(append(errs, rerr), Unspawned(err)...)...), t.ID)
 }
 
 // written writes a new task and removes its dir on failure. A direct one or a child writes,
