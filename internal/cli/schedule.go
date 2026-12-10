@@ -82,6 +82,16 @@ func (a *app) scheduleCmd() *cobra.Command {
 			return err
 		}
 		a.emit(entries, func(w io.Writer) { fmt.Fprintln(w, a.scheduleTable(entries)) })
+		// The list is whole, but a schedule that does not load fails it, so a script sees it.
+		var bad []string
+		for _, e := range entries {
+			if e.Error != "" {
+				bad = append(bad, "schedule "+esc.OneLine(e.Name)+": "+esc.OneLine(e.Error)+"; "+a.scheduleFix(e))
+			}
+		}
+		if len(bad) > 0 {
+			return errors.New(strings.Join(bad, "\n"))
+		}
 		return nil
 	}}
 	run := &cobra.Command{Use: "run <name>", Short: "Fire a schedule now, even when paused", Example: "munsu schedule run daily", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
@@ -147,6 +157,15 @@ func (a *app) scheduleCmd() *cobra.Command {
 	return group("schedule", "Cron scheduled automations", "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", add, ls, rm, edit("pause", "Pause a schedule", paused(true)), edit("resume", "Resume a schedule", paused(false)), run)
 }
 
+// scheduleFix is the step past entry e, whose spec does not load: rm when rm takes its name,
+// else the file itself.
+func (a *app) scheduleFix(e schedule.Entry) string {
+	if schedule.ValidateName(e.Name) == nil {
+		return "fix it, or remove it with munsu schedule rm " + e.Name
+	}
+	return "fix or remove " + esc.OneLine(a.e.Home.Schedules(e.Name+".yaml"))
+}
+
 func (a *app) scheduleTable(entries []schedule.Entry) string {
 	r := a.r()
 	rows := make([][]string, 0, len(entries))
@@ -154,12 +173,13 @@ func (a *app) scheduleTable(entries []schedule.Entry) string {
 		next := e.Next.Format(time.RFC3339)
 		switch {
 		case e.Error != "":
-			next = "invalid: " + e.Error + "; fix it, or remove it with munsu schedule rm " + e.Name
+			next = "invalid: " + e.Error + "; " + a.scheduleFix(e)
 		case e.Paused:
 			next = "paused"
 		}
-		rows = append(rows, []string{ui.Bold(esc.Strip(e.Name)), esc.Strip(e.Cron), esc.Strip(e.Project), strconv.FormatBool(e.Paused), next,
-			e.LastFire.Format(time.RFC3339), esc.Strip(e.LastTask), esc.Strip(e.LastError)})
+		cell := esc.OneLine
+		rows = append(rows, []string{ui.Bold(cell(e.Name)), cell(e.Cron), cell(e.Project), strconv.FormatBool(e.Paused), cell(next),
+			e.LastFire.Format(time.RFC3339), cell(e.LastTask), cell(e.LastError)})
 	}
 	return strings.Join([]string{r.Header("schedule ls", task.Count(len(entries), "schedule")), "",
 		r.Table([]string{"NAME", "CRON", "PROJECT", "PAUSED", "NEXT FIRE", "LAST FIRE", "LAST TASK", "LAST ERROR"}, rows)}, "\n")

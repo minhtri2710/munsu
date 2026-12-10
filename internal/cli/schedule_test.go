@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,11 +91,24 @@ func TestSchedule(t *testing.T) {
 	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "starter failed") {
 		t.Fatalf("state lost after edit: exit=%d %s", code, r.out.String())
 	}
-	// A stored schedule whose cron no longer parses is listed with its error beside the others,
-	// and rm removes it.
+	// Every schedule is listed, one whose spec does not load with its error, and ls then fails naming
+	// each such schedule and its way out: rm for a name rm takes, else the file.
 	write(t, r.h.Schedules("feb31.yaml"), []byte("name: feb31\ncron: 0 0 31 2 *\nproject: app\nbrief: review\n"))
-	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "never falls") || !strings.Contains(r.out.String(), "starter failed") {
-		t.Fatalf("ls of an unloadable schedule: exit=%d %s %s", code, r.out.String(), r.err.String())
+	write(t, r.h.Schedules("bad\nname.yaml"), []byte("name: x\n"))
+	if code := r.run("schedule", "ls"); code != 1 || !strings.Contains(r.out.String(), "\"name\": \"feb31\"") || !strings.Contains(r.out.String(), "never falls") || !strings.Contains(r.out.String(), "starter failed") ||
+		!strings.Contains(r.err.String(), "schedule rm feb31") || strings.Contains(r.err.String(), "schedule rm bad") {
+		t.Fatalf("ls --json with unloadable schedules: exit=%d %s %s", code, r.out.String(), r.err.String())
+	}
+	r.a.tty, r.a.width = true, 1000
+	// The name with a newline is one line: its row holds it in NAME and in the file path.
+	code := r.run("schedule", "ls")
+	badRow := slices.IndexFunc(strings.Split(r.out.String(), "\n"), func(l string) bool { return strings.Count(l, "bad name") == 2 })
+	if code != 1 || !strings.Contains(r.out.String(), "schedule rm feb31") || strings.Contains(r.out.String(), "schedule rm bad") || badRow < 0 {
+		t.Fatalf("ls with unloadable schedules: exit=%d %s %s", code, r.out.String(), r.err.String())
+	}
+	r.a.tty, r.a.width = false, 0
+	if err := os.Remove(r.h.Schedules("bad\nname.yaml")); err != nil {
+		t.Fatal(err)
 	}
 	if code := r.run("schedule", "rm", "feb31"); code != 0 {
 		t.Fatalf("rm of an unloadable schedule: exit=%d %s", code, r.err.String())
