@@ -1,12 +1,30 @@
 package proc
 
 import (
+	"bytes"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
 	"sync"
 	"time"
 )
+
+// Output runs c as c.Output does, through Run: it returns stdout, and a failed c's stderr is in
+// its ExitError unless c.Stderr takes it.
+func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
+	var out, stderr bytes.Buffer
+	c.Stdout = &out
+	kept := c.Stderr == nil
+	if kept {
+		c.Stderr = &stderr
+	}
+	err := Run(c, grace)
+	if ee := (*exec.ExitError)(nil); kept && errors.As(err, &ee) {
+		ee.Stderr = stderr.Bytes()
+	}
+	return out.Bytes(), err
+}
 
 // Run runs c as c.Run does, copying what it writes to c.Stdout and c.Stderr, which must be
 // distinct writers or nil, through pipes of its own. A child c leaves behind can hold the pipes

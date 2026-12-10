@@ -256,4 +256,14 @@ func TestLoadAvgReadsHost(t *testing.T) {
 			}
 		})
 	}
+	// A sysctl that exited 0 has answered, though a child of it holds its stdout 5s more.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sysctl"), []byte("#!/bin/sh\necho '{ 1.50 1.20 1.00 }'\n/bin/sleep 5 &\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	start := time.Now()
+	if b, err := (psTable{time.Minute}).loadAvg(); err != nil || !strings.HasPrefix(string(b), "{ 1.50") || time.Since(start) > 3*time.Second {
+		t.Fatalf("loadAvg = %q, %v after %s, want the load within 3s", b, err, time.Since(start))
+	}
 }
