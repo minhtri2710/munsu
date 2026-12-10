@@ -1002,7 +1002,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 }
 
 // facts answers layout validation, loading each harness once; every fact holds for one that
-// fails to load, whose error roleProblems reports (layout.Facts).
+// fails to load, whose error LayoutErrors reports (layout.Facts).
 type facts struct {
 	e    Env
 	as   map[string]*harness.Adapter
