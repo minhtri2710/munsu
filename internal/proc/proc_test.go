@@ -270,16 +270,21 @@ func TestLoadAvgReadsHost(t *testing.T) {
 }
 
 // slow is a writer that stalls once it holds all but tail bytes of want, so the copy is still
-// stalled when the command exits and its grace ends, with the rest of its output in the pipe.
+// stalled when the command exits and its grace ends, with the rest of its output in the pipe. It
+// has no ReadFrom, so io.Copy goes through its Write.
 type slow struct {
-	bytes.Buffer
+	b          bytes.Buffer
 	want, tail int
 	stall      time.Duration
 	stalled    bool
 }
 
+func (s *slow) String() string { return s.b.String() }
+
+func (s *slow) Len() int { return s.b.Len() }
+
 func (s *slow) Write(p []byte) (int, error) {
-	n, err := s.Buffer.Write(p)
+	n, err := s.b.Write(p)
 	if !s.stalled && s.Len() >= s.want-s.tail {
 		s.stalled = true
 		time.Sleep(s.stall)
