@@ -593,10 +593,21 @@ func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 // LayoutErrors are the errors munsu check reports for the user layout l, one per line and
 // without the layout's path.
 func LayoutErrors(e Env, l *layout.Layout) []string {
-	errs := []error{l.Validate(&facts{e: e})}
+	f := &facts{e: e}
+	errs := []error{l.Validate(f)}
 	perrs, _ := roleProblems(e, l)
+	errs = append(errs, perrs...)
+	// roleProblems names a harness that does not exist; one that does not load, which check
+	// names by its own file, is named here for the layout's other readers.
+	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		for _, hn := range l.Roles[rn].Harness {
+			if _, err := f.load(hn); err != nil && !errors.Is(err, harness.ErrNoHarness) {
+				errs = append(errs, fmt.Errorf("role %s: %w", rn, err))
+			}
+		}
+	}
 	var out []string
-	for _, err := range append(errs, perrs...) {
+	for _, err := range errs {
 		if err != nil {
 			out = append(out, strings.Split(err.Error(), "\n")...)
 		}

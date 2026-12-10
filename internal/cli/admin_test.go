@@ -457,6 +457,7 @@ func TestListSource(t *testing.T) {
 
 func TestLayoutShowErrors(t *testing.T) {
 	const cycle = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"
+	const reader = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {harness: pi, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, c := range []struct {
 		name, body string
 		args       []string
@@ -468,12 +469,24 @@ func TestLayoutShowErrors(t *testing.T) {
 		{"broken layout on a TTY", cycle, []string{"layout", "show", "cyc"}, true, []string{"Errors", "role w: reports_to forms a cycle", "fix them, then run munsu check"}},
 		{"broken layout as YAML", cycle, []string{"layout", "show", "cyc", "--yaml"}, false, nil},
 		{"built-in layout", "", []string{"layout", "show", "solo"}, false, nil},
+		{"a reader's harness that cannot be read", reader, []string{"layout", "show", "cyc"}, false, []string{"pi.yaml: permission denied"}},
+		{"a reader's harness that can be read", reader, []string{"layout", "show", "cyc"}, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			write(t, r.h.Config(), config.Config{})
 			if c.body != "" {
 				write(t, r.h.Layouts("cyc.yaml"), []byte(c.body))
+			}
+			if c.body == reader {
+				b, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(t, r.h.Harnesses("pi.yaml"), b)
+				if strings.Contains(c.name, "cannot") {
+					os.Chmod(r.h.Harnesses("pi.yaml"), 0)
+				}
 			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
