@@ -203,6 +203,8 @@ type Seat struct {
 	Unreadable   string               `json:"unreadable,omitempty"`
 	HandinWaits  []taskdir.HandinWait `json:"handin_waits,omitempty"`
 	HandinQueued bool                 `json:"handin_queued,omitempty"`
+	// NextUnreadable is why the seat's latest body cannot be read, which leaves Next empty.
+	NextUnreadable string `json:"next_unreadable,omitempty"`
 	// Busy: the seat is alive and its hook state reads busy.
 	Busy bool `json:"-"`
 	// Revives: DeadStep brings the seat back, so a message to it is read.
@@ -474,7 +476,11 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
-		sv.Next = task.NextLines(task.LatestBody(sd))
+		body, berr := task.LatestBody(sd)
+		sv.Next = task.NextLines(body)
+		if berr != nil {
+			sv.NextUnreadable = esc.Strip(fmt.Sprintf("its latest body in %s: %s", sd.Files(), esc.OneLine(berr.Error())))
+		}
 		sv.HandinWaits = t.HandinWaits(sv.Name)
 		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != layout.AccessRead
 		switch {

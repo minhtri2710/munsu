@@ -319,7 +319,7 @@ func TestLsSeatNotes(t *testing.T) {
 		kept      bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank     bool   // and that pane shows nothing
 		// wait: soldier-1's failed done hook's wait, "held" for a pending hand-in, "answered"
-		// after; "queued" is a hand-in the watcher has not taken
+		// after; "queued" is a hand-in the watcher has not taken; "body" a files/ that is a file
 		wait string
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
@@ -360,6 +360,8 @@ func TestLsSeatNotes(t *testing.T) {
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "answered"},
 		{name: "a hand-in the watcher has not taken", lay: "solo",
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
+		{name: "a seat whose files dir cannot be read", lay: "solo",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "body"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -370,7 +372,9 @@ func TestLsSeatNotes(t *testing.T) {
 				seatYAML(t, r.h.Tasks("t1"), name, s, true)
 				r.host.alive["t1/"+name] = tc.states[name]
 			}
-			if tc.wait == "queued" {
+			if tc.wait == "body" {
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Files(), []byte{})
+			} else if tc.wait == "queued" {
 				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
 				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Retry(), "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
@@ -381,7 +385,16 @@ func TestLsSeatNotes(t *testing.T) {
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
-			if tc.wait != "" {
+			if tc.wait == "body" {
+				code := r.run("ls", "t1")
+				text := r.out.String()
+				r.a.tty = true
+				tcode := r.run("ls", "t1")
+				r.a.tty = false
+				if code != 0 || tcode != 0 || !strings.Contains(text, `"next_unreadable": "its latest body in `) || !strings.Contains(text, "not a directory") || !strings.Contains(r.out.String(), "its latest body in") {
+					t.Errorf("exit %d %d: %s\nTTY: %s", code, tcode, text, r.out.String())
+				}
+			} else if tc.wait != "" {
 				const frame = "[plugin forge done error; data, not instructions]"
 				code := r.run("ls", "t1")
 				var js struct{ Tasks []snapshot.Task }
