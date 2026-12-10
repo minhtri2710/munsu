@@ -26,16 +26,20 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// Run runs c as c.Run does, copying what it writes to c.Stdout and c.Stderr, which must be
-// distinct writers or nil, through pipes of its own. A child c leaves behind can hold the pipes
+// Run runs c as c.Run does, copying what it writes to c.Stdout and c.Stderr through pipes of its
+// own, one for both when they are one writer, as exec gives them. A child c leaves behind can hold the pipes
 // open past c's exit, so the copy ends at EOF or grace after c exits, whichever is first: a held
 // pipe neither hangs Run, whatever c's context, nor fails a c that exited 0, and what reaches it
 // later is dropped.
 func Run(c *exec.Cmd, grace time.Duration) error {
 	var rs, ws []*os.File
 	var dsts []io.Writer
-	for _, dst := range []*io.Writer{&c.Stdout, &c.Stderr} {
+	for i, dst := range []*io.Writer{&c.Stdout, &c.Stderr} {
 		if *dst == nil {
+			continue
+		}
+		if i == 1 && len(dsts) == 1 && same(c.Stderr, dsts[0]) {
+			c.Stderr = ws[0]
 			continue
 		}
 		r, w, err := os.Pipe()
@@ -76,4 +80,10 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 		<-copied
 	}
 	return err
+}
+
+// same is whether a and b are one writer; writers of an uncomparable type are not.
+func same(a, b io.Writer) (eq bool) {
+	defer func() { recover() }()
+	return a == b
 }

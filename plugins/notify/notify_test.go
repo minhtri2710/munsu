@@ -118,6 +118,15 @@ func TestDesktop(t *testing.T) {
 	if len(f.argv) != 1 || !slices.Equal(f.argv[0], want) || len(f.reqs) != 0 {
 		t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
 	}
+	// A desktop tool that exited 0 has notified, though a child of it holds its output.
+	desktopArgv = func(string, string, bool) ([]string, error) {
+		return []string{"/bin/sh", "-c", "echo out; echo err >&2; /bin/sleep 5 &"}, nil
+	}
+	run = prodRun
+	start := time.Now()
+	if out, err := runHook(t, hook.Notice, `{"desktop":true}`); err != nil || out != `{"ok":true}` || time.Since(start) > 3*time.Second {
+		t.Fatalf("with a child holding the output: %q %v after %s", out, err, time.Since(start))
+	}
 }
 
 func TestNtfy(t *testing.T) {
