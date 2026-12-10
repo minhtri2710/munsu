@@ -121,23 +121,35 @@ func (o Outbox) Contained() error {
 type queuedMail struct{ dir, name, sender string }
 
 // queued is the mail to t's seats that still waits in a dir the watcher routes, by seat, in its
-// dirs' order and each dir's by name: t's Outboxes, and for a child the parent seat's.
-func (t *Task) queued(e Env) map[string][]queuedMail {
-	names, _ := t.dir.SeatNames()
+// dirs' order and each dir's by name: t's Outboxes, and for a child the parent seat's. A dir it
+// cannot read may hold mail for any seat, so it is returned in bad, never read as empty.
+func (t *Task) queued(e Env) (q map[string][]queuedMail, bad []Queued) {
+	unreadable := func(dir string, err error) {
+		bad = append(bad, Queued{Dir: dir, Unreadable: esc.OneLine(err.Error())})
+	}
+	names, err := t.dir.SeatNames()
+	if err != nil {
+		unreadable(t.dir.Seats(), err)
+	}
 	obs := t.Outboxes(names)
 	if pid, ps, ok := t.parentSeat(); ok {
 		if p, err := Load(e, pid); err == nil {
-			if pn, err := p.dir.SeatNames(); err == nil {
-				obs = append(obs, slices.DeleteFunc(p.Outboxes(pn), func(o Outbox) bool { return o.From != ps })...)
+			pn, err := p.dir.SeatNames()
+			if err != nil {
+				unreadable(p.dir.Seats(), err)
 			}
+			obs = append(obs, slices.DeleteFunc(p.Outboxes(pn), func(o Outbox) bool { return o.From != ps })...)
 		}
 	}
-	q := map[string][]queuedMail{}
+	q = map[string][]queuedMail{}
 	for _, o := range obs {
 		if o.Contained() != nil {
 			continue
 		}
-		ents, _ := os.ReadDir(o.Dir)
+		ents, err := os.ReadDir(o.Dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unreadable(o.Dir, err)
+		}
 		for _, m := range ents {
 			if !taskdir.IsMail(m.Name()) {
 				continue
@@ -148,7 +160,7 @@ func (t *Task) queued(e Env) map[string][]queuedMail {
 			}
 		}
 	}
-	return q
+	return q, bad
 }
 
 // UnreadMail names the sent mail in inbox, named by a uuid, each with its sender, and counts
@@ -188,10 +200,11 @@ type Unread struct {
 	Queued []Queued `json:"queued"`
 }
 
-// Queued is the mail still in Dir, each message with its sender.
+// Queued is the mail still in Dir, each message with its sender, or why Dir cannot be read.
 type Queued struct {
-	Dir  string `json:"dir"`
-	Mail string `json:"mail"`
+	Dir        string `json:"dir"`
+	Mail       string `json:"mail"`
+	Unreadable string `json:"unreadable,omitempty"`
 }
 
 func (u Unread) Where() string {
@@ -200,6 +213,10 @@ func (u Unread) Where() string {
 		ws = append(ws, fmt.Sprintf("in %s/: %s", u.Inbox, u.Mail))
 	}
 	for _, q := range u.Queued {
+		if q.Unreadable != "" {
+			ws = append(ws, fmt.Sprintf("maybe more still queued in %s/, as it cannot be read: %s", q.Dir, q.Unreadable))
+			continue
+		}
 		ws = append(ws, fmt.Sprintf("still queued in %s/: %s", q.Dir, q.Mail))
 	}
 	return strings.Join(ws, "; ")
@@ -216,7 +233,7 @@ func (u Unread) Would() string { return u.Seat + " would never read, " + u.Where
 // read first: the watcher links a message into the inbox before it removes it from its queue, so
 // one in both is named in the inbox.
 func (t *Task) neverRead(e Env, ss map[string]*taskdir.Seat) []Unread {
-	qs := t.queued(e)
+	qs, bad := t.queued(e)
 	var us []Unread
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		if _, ended := t.EndedRound(name); ended || ss[name].Retired {
@@ -237,9 +254,10 @@ func (t *Task) neverRead(e Env, ss map[string]*taskdir.Seat) []Unread {
 			if n := len(u.Queued); n > 0 && u.Queued[n-1].Dir == m.dir {
 				u.Queued[n-1].Mail += ", " + m.name + " from " + m.sender
 			} else {
-				u.Queued = append(u.Queued, Queued{m.dir, m.name + " from " + m.sender})
+				u.Queued = append(u.Queued, Queued{Dir: m.dir, Mail: m.name + " from " + m.sender})
 			}
 		}
+		u.Queued = append(u.Queued, bad...)
 		if u.Mail != "" || len(u.Queued) > 0 {
 			us = append(us, u)
 		}
