@@ -152,7 +152,10 @@ func (a *app) scheduleTable(entries []schedule.Entry) string {
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
 		next := e.Next.Format(time.RFC3339)
-		if e.Paused {
+		switch {
+		case e.Error != "":
+			next = "invalid: " + e.Error + "; fix it, or remove it with munsu schedule rm " + e.Name
+		case e.Paused:
 			next = "paused"
 		}
 		rows = append(rows, []string{ui.Bold(esc.Strip(e.Name)), esc.Strip(e.Cron), esc.Strip(e.Project), strconv.FormatBool(e.Paused), next,
