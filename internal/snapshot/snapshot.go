@@ -269,9 +269,12 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	}
 	capture := func(tag string, sv Seat, d taskdir.SeatDir, host pane.Host) {
 		var kept bool
-		s.Capture, kept = Screen(d, pane.SeatAddr(tag), sv.State, host)
+		var lerr error
+		s.Capture, kept, lerr = Screen(d, pane.SeatAddr(tag), sv.State, host)
 		switch {
 		case sv.State == SeatAlive || sv.State == SeatUnknown || len(s.Capture) > 0:
+		case lerr != nil:
+			s.CaptureNote = fmt.Sprintf("%s's saved capture cannot be read: %s", tag, esc.OneLine(lerr.Error()))
 		case sv.State == SeatStarting:
 			s.CaptureNote = fmt.Sprintf("%s is starting: munsu is spawning it, so it has no capture", tag)
 		case sv.Exit != "":
@@ -583,7 +586,10 @@ func reason(body string) string {
 	return ""
 }
 
-func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool) {
+// Screen is the seat's screen: its pane's while alive, else its saved capture, else a dead
+// seat's open pane's, with kept set when that pane was read; lerr is a saved capture that
+// cannot be read.
+func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool, lerr error) {
 	var id proc.Ident
 	if host != nil {
 		id, _ = d.ReadIdent()
@@ -593,7 +599,7 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		lines = s.Lines
 	}
 	if lines == nil {
-		lines = task.LastScreen(d)
+		lines, lerr = task.LastScreen(d)
 	}
 	// A dead seat's pane stays open until the watcher saves last.txt.
 	if lines == nil && state == SeatDead && host != nil {
@@ -601,11 +607,11 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		lines, kept = s.Lines, err == nil
 	}
 	if !task.Shown(lines) {
-		return []string{}, kept
+		return []string{}, kept, lerr
 	}
 	lines = slices.Clone(lines)
 	for i := range lines {
 		lines[i] = esc.Strip(lines[i])
 	}
-	return lines, kept
+	return lines, kept, lerr
 }

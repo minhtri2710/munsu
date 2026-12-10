@@ -54,12 +54,17 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 // scrollback above it.
 const ScreenLines = 200
 
-func LastScreen(d taskdir.SeatDir) []string {
-	b, _ := store.ReadNoFollow(d.Last(), 1<<20)
-	if saved := strings.TrimRight(string(b), "\n"); saved != "" {
-		return strings.Split(saved, "\n")
+// LastScreen is the seat's saved capture, none when it saved none; err is a last.txt that
+// cannot be read.
+func LastScreen(d taskdir.SeatDir) ([]string, error) {
+	b, err := store.ReadNoFollow(d.Last(), 1<<20)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return nil
+	if saved := strings.TrimRight(string(b), "\n"); saved != "" {
+		return strings.Split(saved, "\n"), nil
+	}
+	return nil, err
 }
 
 func Shown(lines []string) bool {
@@ -90,8 +95,11 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 		return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
 	}
 	step, _ := e.DeadStep(t, seat)
-	if ls := "munsu ls " + tag; !strings.Contains(step, ls) && Shown(LastScreen(t.SeatDir(seat))) {
-		step += "; or read its last screen with " + ls
+	// A saved capture that cannot be read may hold why: ls names its error.
+	if ls := "munsu ls " + tag; !strings.Contains(step, ls) {
+		if lines, err := LastScreen(t.SeatDir(seat)); err != nil || Shown(lines) {
+			step += "; or read its last screen with " + ls
+		}
 	}
 	return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 }

@@ -198,11 +198,12 @@ func TestLsDeadStep(t *testing.T) {
 		state            snapshot.SeatState
 		step, end        string
 		revives          bool
-		// last: the seat's saved capture; note: ls <id>/<seat>'s capture note
+		// last: the seat's saved capture, "/" a dir in its place; note: ls <id>/<seat>'s capture note
 		last, note string
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
+		{"a dead writer whose saved capture cannot be read", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "/", "t1/soldier-1's saved capture cannot be read: "},
 		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false, "", "t1/soldier-1 is starting: "},
 		{"a reader of the open round whose old process is dead, while a round opens", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "start", "starting", "", "", false, "", "t1/reviewer-1.r1 is starting: "},
 		{"a writer whose spawn failed, while another seat spawns", "soldier-1", "soldier", passed, false, false, "sibling", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
@@ -223,7 +224,11 @@ func TestLsDeadStep(t *testing.T) {
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
-			if tc.last != "" {
+			if tc.last == "/" {
+				if err := os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.last != "" {
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), []byte(tc.last))
 			}
 			switch tc.holder {
