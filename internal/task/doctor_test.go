@@ -206,6 +206,13 @@ func TestDiagnose(t *testing.T) {
 				}
 			}
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> " + install}},
+		{"no watcher, a task whose seats is a file", beat.WatcherStopped, false, func(f *fixture) {
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: maybe more in task t1's seats, which cannot be read: open %h/tasks/t1/seats: not a directory -> " + install,
+			"unreadable_seats: the seats of task t1 are not checked: open %h/tasks/t1/seats: not a directory -> make %h/tasks/t1/seats a readable dir, then run munsu doctor"}},
 		{"no watcher, two live tasks", beat.WatcherStopped, false, func(f *fixture) {
 			f.mustStart("t2")
 			p := taskdir.Dir(f.e.Home.Tasks("t2")).Seat("soldier-1").Done()

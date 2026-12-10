@@ -450,8 +450,9 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
 	dir := t.Dir()
 	mail, merr := t.UnackedMail("lead")
+	queued, qerr := t.OutboxWaiting()
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(mail), InboxError: inboxError(merr), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
+		Unacked: len(mail), InboxError: inboxError(merr), Queued: queued, Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
 	}
@@ -500,7 +501,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
 		}
 	})
-	v.SeatsUnreadable = seatsUnreadable(dir, serr)
+	v.SeatsUnreadable = seatsUnreadable(dir, cmp.Or(serr, qerr))
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
