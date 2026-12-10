@@ -189,7 +189,7 @@ func refused(p string) (at string) {
 			at = q
 			return fs.SkipAll
 		}
-		if es, _ := os.ReadDir(q); len(es) == 0 {
+		if es, err := os.ReadDir(q); err != nil || len(es) == 0 {
 			at = q
 			return fs.SkipAll
 		}
