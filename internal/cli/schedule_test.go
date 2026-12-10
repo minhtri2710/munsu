@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -100,10 +101,14 @@ func TestSchedule(t *testing.T) {
 		t.Fatalf("ls --json with unloadable schedules: exit=%d %s %s", code, r.out.String(), r.err.String())
 	}
 	r.a.tty, r.a.width = true, 1000
-	// The name with a newline is one line: its row holds it in NAME and in the file path.
+	// The name with a newline stays one line that names it, and its file, and no other: no cell
+	// reads it as "bad name".
 	code := r.run("schedule", "ls")
-	badRow := slices.IndexFunc(strings.Split(r.out.String(), "\n"), func(l string) bool { return strings.Count(l, "bad name") == 2 })
-	if code != 1 || !strings.Contains(r.out.String(), "schedule rm feb31") || strings.Contains(r.out.String(), "schedule rm bad") || badRow < 0 {
+	badRow := slices.IndexFunc(strings.Split(r.out.String(), "\n"), func(l string) bool {
+		return strings.Contains(l, `"bad\nname"`) && strings.Contains(l, strconv.Quote(r.h.Schedules("bad\nname.yaml")))
+	})
+	if code != 1 || !strings.Contains(r.out.String(), "schedule rm feb31") || strings.Contains(r.out.String(), "schedule rm bad") || badRow < 0 ||
+		strings.Contains(r.out.String(), "bad name") {
 		t.Fatalf("ls with unloadable schedules: exit=%d %s %s", code, r.out.String(), r.err.String())
 	}
 	r.a.tty, r.a.width = false, 0

@@ -86,7 +86,7 @@ func (a *app) scheduleCmd() *cobra.Command {
 		var bad []string
 		for _, e := range entries {
 			if e.Error != "" {
-				bad = append(bad, "schedule "+esc.OneLine(e.Name)+": "+esc.OneLine(e.Error)+"; "+a.scheduleFix(e))
+				bad = append(bad, "schedule "+esc.Line(e.Name)+": "+esc.Line(e.Error)+"; "+a.scheduleFix(e))
 			}
 		}
 		if len(bad) > 0 {
@@ -158,12 +158,12 @@ func (a *app) scheduleCmd() *cobra.Command {
 }
 
 // scheduleFix is the step past entry e, whose spec does not load: rm when rm takes its name,
-// else the file itself.
+// else the file itself, which esc.Line keeps told apart from every other file.
 func (a *app) scheduleFix(e schedule.Entry) string {
 	if schedule.ValidateName(e.Name) == nil {
 		return "fix it, or remove it with munsu schedule rm " + e.Name
 	}
-	return "fix or remove " + esc.OneLine(a.e.Home.Schedules(e.Name+".yaml"))
+	return "fix or remove " + esc.Line(a.e.Home.Schedules(e.Name+".yaml"))
 }
 
 func (a *app) scheduleTable(entries []schedule.Entry) string {
@@ -173,12 +173,13 @@ func (a *app) scheduleTable(entries []schedule.Entry) string {
 		next := e.Next.Format(time.RFC3339)
 		switch {
 		case e.Error != "":
-			next = "invalid: " + e.Error + "; " + a.scheduleFix(e)
+			next = "invalid: " + esc.Line(e.Error) + "; " + a.scheduleFix(e)
 		case e.Paused:
 			next = "paused"
 		}
-		cell := esc.OneLine
-		rows = append(rows, []string{ui.Bold(cell(e.Name)), cell(e.Cron), cell(e.Project), strconv.FormatBool(e.Paused), cell(next),
+		// Each stored text is one escaped line; next is built of such lines.
+		cell := esc.Line
+		rows = append(rows, []string{ui.Bold(cell(e.Name)), cell(e.Cron), cell(e.Project), strconv.FormatBool(e.Paused), next,
 			e.LastFire.Format(time.RFC3339), cell(e.LastTask), cell(e.LastError)})
 	}
 	return strings.Join([]string{r.Header("schedule ls", task.Count(len(entries), "schedule")), "",
