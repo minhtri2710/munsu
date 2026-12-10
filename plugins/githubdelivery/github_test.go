@@ -51,6 +51,7 @@ test -s objects/info/alternates || exit 9
 printf 'git %s\n' "$*" >> "$FAKE_DIR/actions"
 `)
 	write("gh", `#!/bin/sh
+if test "$FAKE_GH_HELD" = 1; then /bin/sleep 5 & fi
 case "$1:$2" in
   pr:list)
     if test "$FAKE_GH_NO_AUTH" = 1; then printf '\nHTTP 401: Bad \033[31mcredentials\nsecond line\n' >&2; exit 1; fi
@@ -91,6 +92,8 @@ esac
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("FAKE_GH_NO_AUTH", map[bool]string{true: "1"}[tc.noAuth && !tc.long])
 			t.Setenv("FAKE_GH_LONG", map[bool]string{true: "1"}[tc.long])
+			// A gh that exited 0 has answered, though a child of it holds its stdout.
+			t.Setenv("FAKE_GH_HELD", map[bool]string{true: "1"}[tc.name == "checks passed"])
 			req.Config.Repository = tc.repo
 			data, err := json.Marshal([]pullRequest{{Number: 2, State: tc.state, HeadRefOid: tc.sha, StatusCheckRollup: tc.cs}})
 			if err != nil {
