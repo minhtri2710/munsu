@@ -104,14 +104,15 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		t.Fatalf("env lost a variable or the PATH, or kept the Human's locale:\n%s", env)
 	}
 
-	// A git that exited 0 has succeeded however late its output reaches EOF: here a child holding
-	// its stdout writes the rest 2s after Run reaps git, past the second a cut git gets.
-	late := "#!/bin/sh\necho out\n(while kill -0 $$ 2>/dev/null; do /bin/sleep 0.05; done; /bin/sleep 2; echo late) &\n"
+	// A git that exited 0 has succeeded with what it wrote, and Run returns a second after it with no
+	// deadline on ctx, though a child of git holds its stdout and writes 5s later.
+	late := "#!/bin/sh\necho out\n(while kill -0 $$ 2>/dev/null; do /bin/sleep 0.05; done; /bin/sleep 5; echo late) &\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := g.Run(context.Background(), "worktree", "remove"); err != nil || !strings.HasSuffix(out, "late") {
-		t.Fatalf("Run = %q, %v, want the late output and no error", out, err)
+	start := time.Now()
+	if out, err := g.Run(context.Background(), "worktree", "remove"); err != nil || out != "out" || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run = %q, %v after %s, want out and no error within 3s", out, err, time.Since(start))
 	}
 
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler
@@ -122,7 +123,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	start := time.Now()
+	start = time.Now()
 	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(start) > 2*time.Second {
 		t.Fatalf("Run = %v after %s, want an error within 2s", err, time.Since(start))
 	}

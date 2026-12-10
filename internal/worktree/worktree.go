@@ -1,7 +1,6 @@
 package worktree
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -12,11 +11,10 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -129,51 +127,9 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Dir = g.Dir
 	// Run and its callers tell git's errors by its English messages.
 	cmd.Env = append(slices.Clip(g.Env), "LC_ALL=C")
-	// Wait reads no pipe: its WaitDelay would fail a git that exited 0 when EOF comes over a second
-	// after, as under load, where the reading goroutines wait for a thread or a process this binary
-	// forked meanwhile holds the pipes until it execs. Only ctx's end bounds the read: a child of
-	// git that holds the pipes, as a foreground gc's repack does, is cut a second after it.
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		return "", err
-	}
-	defer outR.Close()
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		outW.Close()
-		return "", err
-	}
-	defer errR.Close()
-	cmd.Stdout, cmd.Stderr = outW, errW
-	err = cmd.Start()
-	outW.Close()
-	errW.Close()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
-	}
-	var stdout, stderr bytes.Buffer
-	var wg sync.WaitGroup
-	wg.Go(func() { stdout.ReadFrom(outR) })
-	wg.Go(func() { stderr.ReadFrom(errR) })
-	read := make(chan struct{})
-	go func() { wg.Wait(); close(read) }()
-	var cut atomic.Bool
-	defer context.AfterFunc(ctx, func() {
-		select {
-		case <-read:
-		case <-time.After(time.Second):
-			cut.Store(true)
-			outR.Close()
-			errR.Close()
-		}
-	})()
-	err = cmd.Wait()
-	<-read
-	if err == nil && cut.Load() {
-		err = context.Cause(ctx)
-	}
-	out := stdout.Bytes()
-	if msg := strings.TrimSpace(stderr.String()); errors.As(err, new(*exec.ExitError)) && msg != "" {
+	// A child of git, as a foreground gc's repack, can hold its pipes past its exit.
+	out, stderr, err := proc.Output(cmd, time.Second)
+	if msg := strings.TrimSpace(string(stderr)); errors.As(err, new(*exec.ExitError)) && msg != "" {
 		e := fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 		if strings.Contains(msg, "not a git repository") {
 			return "", notRepo{e}
