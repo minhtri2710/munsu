@@ -1,6 +1,7 @@
 package worktree
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -128,8 +129,10 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	// Run and its callers tell git's errors by its English messages.
 	cmd.Env = append(slices.Clip(g.Env), "LC_ALL=C")
 	// A child of git, as a foreground gc's repack, can hold its pipes past its exit.
-	out, stderr, err := proc.Output(cmd, time.Second)
-	if msg := strings.TrimSpace(string(stderr)); errors.As(err, new(*exec.ExitError)) && msg != "" {
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	err = proc.Run(cmd, time.Second)
+	if msg := strings.TrimSpace(stderr.String()); errors.As(err, new(*exec.ExitError)) && msg != "" {
 		e := fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 		if strings.Contains(msg, "not a git repository") {
 			return "", notRepo{e}
@@ -138,7 +141,7 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	} else if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return strings.TrimSpace(out.String()), nil
 }
 
 // Branch is the branch HEAD is on in g.Dir. detached is a detached HEAD, which git symbolic-ref
