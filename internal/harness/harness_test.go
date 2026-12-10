@@ -800,11 +800,13 @@ func TestModels(t *testing.T) {
 		{"json selectors", []string{"/bin/echo", `{"models":[{"selector":"anthropic/opus","id":"opus"},{"selector":"openai/gpt"}]}`}, []string{"anthropic/opus", "openai/gpt"}},
 		{"table under a header", []string{"/usr/bin/printf", "provider  model  context\nanthropic opus 1M\n\nopenai gpt 200K\n"}, []string{"anthropic/opus", "openai/gpt"}},
 		{"failing command", []string{"/usr/bin/false"}, nil},
+		{"child holding stdout", []string{"/bin/sh", "-c", `echo '{"models":[{"selector":"a/b"}]}'; /bin/sleep 5 &`}, []string{"a/b"}},
 		{"no models_cmd", nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := (&Adapter{ModelsCmd: c.cmd}).Models(); !slices.Equal(got, c.want) {
-				t.Fatalf("Models() = %q, want %q", got, c.want)
+			start := time.Now()
+			if got := (&Adapter{ModelsCmd: c.cmd}).Models(); !slices.Equal(got, c.want) || time.Since(start) > 3*time.Second {
+				t.Fatalf("Models() = %q after %s, want %q", got, time.Since(start), c.want)
 			}
 		})
 	}

@@ -488,8 +488,7 @@ func (a *Adapter) Models() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, a.ModelsCmd[0], a.ModelsCmd[1:]...)
-	c.WaitDelay = time.Second
-	out, err := c.Output()
+	out, err := proc.Output(c, time.Second)
 	if err != nil {
 		return nil
 	}
