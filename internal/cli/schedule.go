@@ -106,10 +106,10 @@ func (a *app) scheduleCmd() *cobra.Command {
 		return err
 	}}
 	// edit runs change on schedule name under the schedules lock and reports it as action.
-	edit := func(action, short string, change func(name string, spec schedule.Spec) error) *cobra.Command {
+	edit := func(action, short string, change func(name string) error) *cobra.Command {
 		return &cobra.Command{Use: action + " <name>", Short: short, Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			name := as[0]
-			if _, err := schedule.Load(a.e.Home, name); err != nil {
+			if err := schedule.ValidateName(name); err != nil {
 				return err
 			}
 			lock, err := store.LockDir(a.e.Home.Schedules())
@@ -117,18 +117,15 @@ func (a *app) scheduleCmd() *cobra.Command {
 				return err
 			}
 			defer lock.Unlock()
-			spec, err := schedule.Load(a.e.Home, name)
-			if err != nil {
-				return err
-			}
-			if err := change(name, spec); err != nil {
+			if err := change(name); err != nil {
 				return err
 			}
 			a.emit(map[string]any{"name": name, "action": action}, func(w io.Writer) { fmt.Fprintf(w, "schedule %s %s\n", esc.Strip(name), action) })
 			return nil
 		}}
 	}
-	rm := edit("rm", "Remove a schedule", func(name string, _ schedule.Spec) error {
+	// rm needs no spec that loads: it is how a stored schedule that no longer loads goes away.
+	rm := edit("rm", "Remove a schedule", func(name string) error {
 		if err := os.Remove(a.e.Home.Schedules(name + ".yaml")); err != nil {
 			return err
 		}
@@ -137,8 +134,12 @@ func (a *app) scheduleCmd() *cobra.Command {
 		}
 		return nil
 	})
-	paused := func(p bool) func(string, schedule.Spec) error {
-		return func(name string, spec schedule.Spec) error {
+	paused := func(p bool) func(string) error {
+		return func(name string) error {
+			spec, err := schedule.Load(a.e.Home, name)
+			if err != nil {
+				return err
+			}
 			spec.Paused = p
 			return store.WriteYAML(a.e.Home.Schedules(name+".yaml"), spec)
 		}

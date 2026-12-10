@@ -89,4 +89,15 @@ func TestSchedule(t *testing.T) {
 	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "starter failed") {
 		t.Fatalf("state lost after edit: exit=%d %s", code, r.out.String())
 	}
+	// A stored schedule whose cron no longer parses blocks ls, which names it, and rm removes it.
+	write(t, r.h.Schedules("feb31.yaml"), []byte("name: feb31\ncron: 0 0 31 2 *\nproject: app\nbrief: review\n"))
+	if code := r.run("schedule", "ls"); code != 1 || !strings.Contains(r.err.String(), "schedule rm feb31") {
+		t.Fatalf("ls of an unloadable schedule: exit=%d %s", code, r.err.String())
+	}
+	if code := r.run("schedule", "rm", "feb31"); code != 0 {
+		t.Fatalf("rm of an unloadable schedule: exit=%d %s", code, r.err.String())
+	}
+	if code := r.run("schedule", "ls"); code != 0 || !strings.Contains(r.out.String(), "retry") {
+		t.Fatalf("ls after rm: exit=%d %s", code, r.out.String())
+	}
 }

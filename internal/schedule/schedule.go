@@ -123,7 +123,7 @@ func List(h store.Home, now time.Time) ([]Entry, error) {
 	for _, name := range names {
 		s, err := Load(h, name)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w; fix it, or remove it with munsu schedule rm %s", err, name)
 		}
 		st, err := ReadState(h, name, now)
 		if err != nil {
