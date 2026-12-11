@@ -319,7 +319,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		leadHead += " The hand-in seat " + hs + " got these reasons too."
 	}
 	tallied := tallyLine(readers, in, verdicts)
-	body := "\n" + tallied + rest + w.remembers(t, readers)
+	body := "\n" + tallied + rest + w.remembers(t, readers, verdicts)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		body += w.remember(t, hs, req)
 	}
@@ -372,10 +372,14 @@ func seatOutcome(lb box, t *task.Task, out taskdir.Outcome, passed, head string,
 }
 
 // opened is the hand-in seat's request whose answered hand-in opened a round on sha, or "" when
-// none did, as for a round munsu review opened.
+// none did, as for a round munsu review opened. A dir of answered hand-ins that cannot be read is
+// logged once and gives "".
 func (w *watcher) opened(t *task.Task, s, sha string) string {
 	dir := w.seatDir(t, s).AnsweredHandin()
-	ents, _ := os.ReadDir(dir)
+	ents, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once(t.ID, key{"opened", seatTag(t, s)}, fmt.Sprintf("read the answered hand-ins of %s/%s: %v; the round's notice leaves out its ## %s", t.ID, s, err, task.RememberSection))
+	}
 	for _, d := range ents {
 		var h handin
 		if store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &h) == nil && h.Sha == sha && h.Result == "ok" {
