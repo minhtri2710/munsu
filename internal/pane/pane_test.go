@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/testwait"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -1233,19 +1234,25 @@ func TestDetect(t *testing.T) {
 
 func TestCallWait(t *testing.T) {
 	for _, r := range []struct{ name, script, out, err, stderr string }{
-		{"hung host", "echo boom >&2; sleep 30", "", "herdr pane read p1 did not answer within 2s", ""},
+		{"hung host", "BLOCK echo boom >&2", "", "herdr pane read p1 did not answer within 2s", ""},
 		{"host that answers", "echo screen", "screen\n", "", ""},
+		{"host whose child holds its stdout", "HOLD echo screen", "screen\n", "", ""},
 		{"host that fails", "echo out; echo ' boom ' >&2; exit 3", "out\n", "herdr pane: exit status 3: boom", "boom"},
 	} {
 		t.Run(r.name, func(t *testing.T) {
-			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
+			dir, script := t.TempDir(), r.script
+			if rest, ok := strings.CutPrefix(script, "HOLD "); ok {
+				script = testwait.NewHold(t, "").Sh + rest
+			} else if rest, ok := strings.CutPrefix(script, "BLOCK "); ok {
+				script = rest + "; " + testwait.NewHold(t, "").Block
+			}
+			if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 			start := time.Now()
 			out, err := execRun(2*time.Second)(false, "herdr", "pane", "read", "p1")
-			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || stderr(err) != r.stderr || time.Since(start) > 10*time.Second {
+			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || stderr(err) != r.stderr || time.Since(start) > 5*time.Second {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}
 		})

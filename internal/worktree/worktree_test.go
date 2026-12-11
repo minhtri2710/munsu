@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func tempDir(t *testing.T) string {
@@ -104,23 +106,63 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		t.Fatalf("env lost a variable or the PATH, or kept the Human's locale:\n%s", env)
 	}
 
+	// A git that exited 0 has succeeded with what it wrote, and Run returns a second after it with no
+	// deadline on ctx, though a child of git holds its stdout and writes later.
+	late := "#!/bin/sh\n" + testwait.NewHold(t, "echo late").Sh + "echo out\n"
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if out, err := g.Run(context.Background(), "worktree", "remove"); err != nil || out != "out" || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run = %q, %v after %s, want out and no error within 3s", out, err, time.Since(start))
+	}
+
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler
-	// does.
-	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; kill $!; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\n/bin/sleep 30 & wait $!\n"
+	// does. ctx ends once the fake has its trap set, as its lock file shows; its loop sleeps in the
+	// foreground, so the trap runs within one sleep, which a TERM just before a wait can miss.
+	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\ni=0; while [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(start) > 2*time.Second {
-		t.Fatalf("Run = %v after %s, want an error within 2s", err, time.Since(start))
+	// The fake marks when it is ready, and the cut waits for that, so it lands where a row means it
+	// to and not on the fake shell's own start, which load can stretch.
+	cutAt := func(ready string) (context.Context, <-chan time.Time) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		cut := make(chan time.Time, 1)
+		go func() {
+			for range 1000 {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			cut <- time.Now()
+		}()
+		return ctx, cut
+	}
+	ctx, cut := cutAt(filepath.Join(out, "lock"))
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
+		t.Fatalf("Run = %v, want an error within 1.5s of ctx's end", err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
 		t.Fatal("the lock file outlived the cancelled git")
 	}
 	if _, err := os.Stat(filepath.Join(out, "termed")); err != nil {
 		t.Fatalf("git's TERM trap did not run: %v", err)
+	}
+
+	// A git deaf to TERM is killed a second after ctx's end, and Run returns then, though a child of
+	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them.
+	h := testwait.NewHold(t, "")
+	deaf := "#!/bin/sh\ntrap '' TERM\n" + h.Sh + ": > \"$FAKE_OUT/deaf\"\n" + h.Block + "\n"
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cut = cutAt(filepath.Join(out, "deaf"))
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
+		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 1.5s of ctx's end", err)
 	}
 }
 

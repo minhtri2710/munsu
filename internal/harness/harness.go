@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/asset"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -434,9 +435,8 @@ func (a *Adapter) Version() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, a.VersionCmd[0], a.VersionCmd[1:]...)
-	c.WaitDelay = time.Second
-	out, err := c.Output()
-	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+	out, err := proc.Output(c, time.Second)
+	if err != nil {
 		return "", fmt.Errorf("%s: %w", strings.Join(a.VersionCmd, " "), err)
 	}
 	v := versionRe.FindString(string(out))
@@ -488,8 +488,7 @@ func (a *Adapter) Models() []string {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, a.ModelsCmd[0], a.ModelsCmd[1:]...)
-	c.WaitDelay = time.Second
-	out, err := c.Output()
+	out, err := proc.Output(c, time.Second)
 	if err != nil {
 		return nil
 	}
