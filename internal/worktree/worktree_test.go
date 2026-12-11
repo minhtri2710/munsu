@@ -135,8 +135,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		cut <- time.Now()
 		cancel()
 	}()
-	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 2*time.Second {
-		t.Fatalf("Run = %v, want an error within 2s of ctx's end", err)
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
+		t.Fatalf("Run = %v, want an error within 1.5s of ctx's end", err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
 		t.Fatal("the lock file outlived the cancelled git")
@@ -145,8 +145,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		t.Fatalf("git's TERM trap did not run: %v", err)
 	}
 
-	// A git deaf to TERM is killed a second after ctx's end, and a child of it that holds its pipes
-	// holds Run grace more: Run returns within 2s of ctx's end, plus scheduling.
+	// A git deaf to TERM is killed a second after ctx's end, and Run returns then, though a child of
+	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them.
 	deaf := "#!/bin/sh\ntrap '' TERM\n: > \"$FAKE_OUT/deaf\"\n/bin/sleep 30 & wait\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
 		t.Fatal(err)
@@ -163,8 +163,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 		cut <- time.Now()
 		cancel()
 	}()
-	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 3*time.Second {
-		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 3s of ctx's end", err)
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
+		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 1.5s of ctx's end", err)
 	}
 }
 

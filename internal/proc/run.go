@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -61,7 +62,8 @@ func (e *Ends) Bytes() []byte {
 // yet, since c has exited. A held pipe neither hangs Run, whatever c's context, nor fails a c
 // that exited 0, and c's own output is whole; what a child writes after the drain is dropped.
 // A c.Stdin that is no file is fed through a pipe of Run's own too, which Run closes once c
-// exits, so a child holding stdin cannot hold Run on a write c never read.
+// exits, so a child holding stdin cannot hold Run on a write c never read. A c its context
+// stopped gets no grace: its output is drained at once, as exec closes its pipes when it kills c.
 func Run(c *exec.Cmd, grace time.Duration) (err error) {
 	var in *os.File
 	var fed chan struct{}
@@ -103,6 +105,10 @@ func Run(c *exec.Cmd, grace time.Duration) (err error) {
 			r.Close()
 		}
 	}()
+	var stopped atomic.Bool
+	if cancel := c.Cancel; cancel != nil {
+		c.Cancel = func() error { stopped.Store(true); return cancel() }
+	}
 	err = c.Start()
 	for _, w := range ws {
 		w.Close()
@@ -136,6 +142,9 @@ func Run(c *exec.Cmd, grace time.Duration) (err error) {
 	copied := make(chan struct{})
 	go func() { wg.Wait(); close(copied) }()
 	err = c.Wait()
+	if stopped.Load() {
+		grace = 0
+	}
 	select {
 	case <-copied:
 	case <-time.After(grace):
