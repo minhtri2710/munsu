@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -315,18 +316,14 @@ func TestRun(t *testing.T) {
 
 	// A writer that fails ends the copy and Run returns its error, though the command still
 	// writes: its pipe is closed, so it gets EPIPE instead of blocking, and exits 0 here.
-	c = exec.Command("/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
+	// The context only ends a command that blocks, so a Run that does not close fails, not hangs.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c = exec.CommandContext(ctx, "/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
 	c.Stdout = failing{}
-	done := make(chan error, 1)
-	go func() { done <- Run(c, 500*time.Millisecond) }()
-	select {
-	case err := <-done:
-		if !errors.Is(err, errFailing) {
-			t.Fatalf("Run with a failing writer = %v, want %v", err, errFailing)
-		}
-	case <-time.After(5 * time.Second):
-		c.Process.Kill()
-		t.Fatal("Run with a failing writer did not return within 5s")
+	start = time.Now()
+	if err := Run(c, 30*time.Second); !errors.Is(err, errFailing) || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run with a failing writer = %v after %s, want %v at once", err, time.Since(start), errFailing)
 	}
 
 	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
@@ -340,7 +337,7 @@ func TestRun(t *testing.T) {
 
 	// A command that exits without reading a stdin larger than a pipe, whose child holds its
 	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
-	c = exec.Command("/bin/sh", "-c", "/bin/sleep 5 & exit 0")
+	c = exec.Command("/bin/sh", "-c", "/bin/sleep 5 <&0 & exit 0")
 	c.Stdin = bytes.NewReader(make([]byte, 1<<20))
 	start = time.Now()
 	if err := Run(c, 500*time.Millisecond); err != nil || time.Since(start) > 3*time.Second {
