@@ -942,10 +942,14 @@ munsu watch --once`,
 			end, err := watch.Run(cmd.Context(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", watchResult{}
-				if pid, ok := beat.Holder(a.e.Home); ok {
+				pid, ok, perr := beat.Holder(a.e.Home)
+				if ok {
 					holder, res.PID = fmt.Sprintf("watcher pid %d", pid), &pid
 				}
 				res.Note = holder + " holds " + a.e.Home.WatchLock() + ", so no pass ran"
+				if perr != nil {
+					res.Note += "; its pid is unknown: " + esc.OneLine(perr.Error())
+				}
 				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(res.Note)) })
 				return nil
 			}

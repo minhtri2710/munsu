@@ -6127,7 +6127,8 @@ func TestJobLock(t *testing.T) {
 
 func TestRunLockHeld(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ held, fail, wait, probe bool }{{true, false, false, false}, {false, false, false, false}, {false, true, false, false}, {true, false, true, false}, {false, false, false, true}, {false, false, true, true}} {
+	// pidDir: the holder's watch.pid is a dir, which cannot be read.
+	for _, tc := range []struct{ held, fail, wait, probe, pidDir bool }{{true, false, false, false, false}, {false, false, false, false, false}, {false, true, false, false, false}, {true, false, true, false, false}, {true, false, true, false, true}, {false, false, false, true, false}, {false, false, true, true, false}} {
 		held := tc.held
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
@@ -6145,7 +6146,11 @@ func TestRunLockHeld(t *testing.T) {
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)
 			}
-			os.WriteFile(f.e.Home.WatchPID(), []byte("1\n"), 0o600)
+			if tc.pidDir {
+				os.Mkdir(f.e.Home.WatchPID(), 0o700)
+			} else {
+				os.WriteFile(f.e.Home.WatchPID(), []byte("1\n"), 0o600)
+			}
 		}
 		if tc.probe {
 			pr, err := os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
@@ -6199,7 +6204,11 @@ func TestRunLockHeld(t *testing.T) {
 			f.sys.log.SetOutput(&logs)
 			end, err := run(ctx, f.e, f.sys, false)
 			cancel()
-			if end != Stopped || err != nil || sleeps != 3 || strings.Count(logs.String(), "another watcher (pid 1) holds") != 1 {
+			holder := "another watcher (pid 1) holds"
+			if tc.pidDir {
+				holder = "another watcher (pid unknown: " + f.e.Home.WatchPID()
+			}
+			if end != Stopped || err != nil || sleeps != 3 || strings.Count(logs.String(), holder) != 1 {
 				t.Fatalf("waiting: end %v, err %v, sleeps %d, log %q", end, err, sleeps, logs.String())
 			}
 			continue

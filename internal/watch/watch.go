@@ -277,8 +277,10 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		if !waited {
 			waited = true
 			pid := "unknown"
-			if n, ok := beat.Holder(h); ok {
+			if n, ok, err := beat.Holder(h); ok {
 				pid = strconv.Itoa(n)
+			} else if err != nil {
+				pid += ": " + err.Error()
 			}
 			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", pid, h.WatchLock())
 		}
