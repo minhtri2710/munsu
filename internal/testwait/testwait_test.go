@@ -67,6 +67,25 @@ func TestHold(t *testing.T) {
 		t.Fatalf("after its release the pipe read %q and ended %v, want late and EOF", got, ended)
 	}
 
+	// A test that never lets its holder go has its cleanup do it.
+	r, w, err = os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	start := time.Now()
+	ok := t.Run("unreleased", func(t *testing.T) {
+		c := exec.Command("/bin/sh", "-c", NewHold(t, "").Sh+"exit 0")
+		c.Stdout = w
+		if err := c.Run(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	w.Close()
+	if _, ended := eof(r, time.Second); !ok || !ended || time.Since(start) > 3*time.Second {
+		t.Fatalf("an unreleased holder: test ok %v, pipe ended %v after %s", ok, ended, time.Since(start))
+	}
+
 	// The holder of a test that is killed ends with it.
 	r, w, err = os.Pipe()
 	if err != nil {
