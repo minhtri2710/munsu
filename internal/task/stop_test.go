@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -1941,8 +1942,7 @@ func seatGroup(owner *os.File, cmd string, args ...string) *exec.Cmd {
 	return c
 }
 
-// owned is a seatGroup owner whose only writer the test holds until its cleanup, or its death,
-// closes it.
+// owned is a seatGroup owner that lives as long as t.
 func owned(t *testing.T) *os.File {
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -1962,15 +1962,46 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// On TERM the owner closes its writer and its pid goes on as a sleep, as a reused pid
-		// would.
-		owner := exec.Command("sh", "-c", `trap 'exec 3>&-; exec sleep 30' TERM; sleep 30 3>&- & wait`)
-		owner.ExtraFiles = []*os.File{w}
+		// The owner holds the writer as fd 3 and blocks reading its stdin, forking nothing. On
+		// TERM it closes the writer and execs another program under its pid, as a reused pid
+		// would; it says ready, then replaced, on its stdout.
+		owner := exec.Command("sh", "-c", `trap 'exec 3>&-; exec sh -c "echo replaced; read x"' TERM; echo ready; read x`)
+		stdin, hold, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		said, stdout, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner.Stdin, owner.Stdout, owner.ExtraFiles = stdin, stdout, []*os.File{w}
 		if err := owner.Start(); err != nil {
 			t.Fatal(err)
 		}
 		w.Close()
-		t.Cleanup(func() { owner.Process.Kill(); owner.Wait(); r.Close() })
+		stdin.Close()
+		stdout.Close()
+		t.Cleanup(func() { owner.Process.Kill(); owner.Wait(); hold.Close(); said.Close(); r.Close() })
+		lines := make(chan string)
+		go func() {
+			s := bufio.NewScanner(said)
+			for s.Scan() {
+				lines <- s.Text()
+			}
+			close(lines)
+		}()
+		says := func(want string) {
+			t.Helper()
+			select {
+			case got := <-lines:
+				if got != want {
+					t.Fatalf("owner said %q, want %q", got, want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("owner never said %s", want)
+			}
+		}
+		says("ready")
 		seat := seatGroup(r, cmd, filepath.Join(t.TempDir(), "exited"))
 		if err := seat.Start(); err != nil {
 			t.Fatal(err)
@@ -1991,6 +2022,7 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 			owner.Wait()
 		} else {
 			owner.Process.Signal(syscall.SIGTERM)
+			says("replaced")
 		}
 		testwait.Until(t, 5*time.Second, 20*time.Millisecond, func() bool { return group() == 0 }, "%s outlived its owner, %s", cmd, tc.end)
 	}
