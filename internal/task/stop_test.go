@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1915,12 +1916,13 @@ func TestStopped(t *testing.T) {
 
 const (
 	// hupTrap is a seat that ignores its pane's hangup. Its sleeps are short, as are hupChild's,
-	// so a sleep a wrong kill orphans is gone before a "kept" row looks.
-	hupTrap = `trap "" HUP; while :; do sleep 0.05; done`
+	// so a sleep a wrong kill orphans is gone before a "kept" row looks. Each loop runs only while
+	// the test process lives, so a killed test leaves none behind.
+	hupTrap = `trap "" HUP; while kill -0 "$MUNSU_TEST_PID" 2>/dev/null; do sleep 0.05; done`
 	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
-	hupChild = `(trap "" HUP; while :; do sleep 0.05; done) & wait`
+	hupChild = `(trap "" HUP; while kill -0 "$MUNSU_TEST_PID" 2>/dev/null; do sleep 0.05; done) & wait`
 	// hupSlow is a seat that takes 0.2s to exit on the hangup, then writes the file $0.
-	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
+	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; while kill -0 "$MUNSU_TEST_PID" 2>/dev/null; do sleep 0.2; done`
 	// hupFork is hupChild whose member forks on the hangup, so inside the hangup wait.
 	hupFork = `(trap 'sleep 30 &' HUP; sleep 30; wait) & wait`
 	// hupExec is hupChild whose member execs on the hangup, on every shell; the trailing true
@@ -1929,6 +1931,46 @@ const (
 	// hupLeave is hupChild whose member moves to a group of its own on the hangup.
 	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
+
+// seatGroup runs cmd as a seat whose loops end with owner: only the test's cleanup kills the
+// group, and a killed test runs none, so the loops watch owner to die with it. A pid reused
+// after owner dies keeps them up until that process ends too.
+func seatGroup(owner int, cmd string, args ...string) *exec.Cmd {
+	c := exec.Command("sh", append([]string{"-c", cmd}, args...)...)
+	c.Env = append(os.Environ(), "MUNSU_TEST_PID="+strconv.Itoa(owner))
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return c
+}
+
+// TestSeatGroupsEndWithTheirOwner: a seat group TestCloseEndsSeatGroup starts ends once the
+// process that runs the test is gone, as when the test binary is killed, so none outlives it.
+func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
+	for _, cmd := range []string{hupTrap, hupChild, hupSlow} {
+		owner := exec.Command("sleep", "30")
+		if err := owner.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { owner.Process.Kill(); owner.Wait() })
+		c := seatGroup(owner.Process.Pid, cmd, filepath.Join(t.TempDir(), "exited"))
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pgid := c.Process.Pid
+		t.Cleanup(func() { syscall.Kill(-pgid, syscall.SIGKILL); c.Wait() })
+		group := func() int {
+			ps, err := proc.Procs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pgid || p.Defunct })
+			return len(ps)
+		}
+		testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool { return group() > 0 }, "%s never started", cmd)
+		owner.Process.Kill()
+		owner.Wait()
+		testwait.Until(t, 5*time.Second, 20*time.Millisecond, func() bool { return group() == 0 }, "%s outlived its owner", cmd)
+	}
+}
 
 // TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give
 // the group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
@@ -2026,8 +2068,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			f := newFixture(t)
 			tk, seat, program := tc.setup(f)
 			marker := filepath.Join(t.TempDir(), "exited")
-			cmd := exec.Command("sh", "-c", tc.cmd, marker)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd := seatGroup(os.Getpid(), tc.cmd, marker)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -2036,8 +2077,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
 			twin := 0
 			if tc.twin != "" {
-				c := exec.Command("sh", "-c", tc.cmd)
-				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				c := seatGroup(os.Getpid(), tc.cmd)
 				if err := c.Start(); err != nil {
 					t.Fatal(err)
 				}
