@@ -33,7 +33,22 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 // stops and drains what the pipes hold, which is every byte c wrote that the copy has not read
 // yet, since c has exited. A held pipe neither hangs Run, whatever c's context, nor fails a c
 // that exited 0, and c's own output is whole; what a child writes after the drain is dropped.
+// A c.Stdin that is no file is fed through a pipe of Run's own too, which Run closes once c
+// exits, so a child holding stdin cannot hold Run on a write c never read.
 func Run(c *exec.Cmd, grace time.Duration) error {
+	var in *os.File
+	var fed chan struct{}
+	if src := c.Stdin; src != nil {
+		if _, ok := src.(*os.File); !ok {
+			r, w, err := os.Pipe()
+			if err != nil {
+				return err
+			}
+			c.Stdin, in, fed = r, w, make(chan struct{})
+			defer r.Close()
+			go func() { io.Copy(w, src); w.Close(); close(fed) }()
+		}
+	}
 	var rs, ws []*os.File
 	var dsts []io.Writer
 	for i, dst := range []*io.Writer{&c.Stdout, &c.Stderr} {
@@ -62,6 +77,12 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 	err := c.Start()
 	for _, w := range ws {
 		w.Close()
+	}
+	if in != nil {
+		c.Stdin.(*os.File).Close()
+		// c has exited or never started: what it did not read is no one's, so a write still
+		// blocked on a pipe a child holds stops here.
+		defer func() { in.SetWriteDeadline(time.Unix(1, 0)); <-fed }()
 	}
 	if err != nil {
 		return err

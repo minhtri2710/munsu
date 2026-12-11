@@ -305,4 +305,13 @@ func TestRun(t *testing.T) {
 	if err := Run(c, 500*time.Millisecond); err != nil || out.String() != want || time.Since(start) > 2500*time.Millisecond+2*time.Second {
 		t.Fatalf("Run = %v after %s with %d of %d bytes, equal %v", err, time.Since(start), out.Len(), size, out.String() == want)
 	}
+
+	// A command that exits without reading a stdin larger than a pipe, whose child holds its
+	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
+	c = exec.Command("/bin/sh", "-c", "/bin/sleep 5 & exit 0")
+	c.Stdin = bytes.NewReader(make([]byte, 1<<20))
+	start = time.Now()
+	if err := Run(c, 500*time.Millisecond); err != nil || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run with unread stdin = %v after %s, want nil within 3s", err, time.Since(start))
+	}
 }
