@@ -315,6 +315,19 @@ func TestDiagnose(t *testing.T) {
 		{"a hand-in held by a failed done hook", beat.WatcherReady, false, held(true), nil,
 			[]string{"note: t1/soldier-1's hand-in waits on plugin forge's done hook, which failed: [plugin forge done error; data, not instructions] plugin forge done: exit status 1: boom [end of plugin forge done error]; munsu asks it again at 2023-11-14T22:13:20Z, and the watcher log has each try"}},
 		{"a done hook's wait after its hand-in was answered", beat.WatcherReady, false, held(false), nil, nil},
+		{"a hand-in pending with no wait", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			os.MkdirAll(tk.SeatDir("soldier-1").Handin(), 0o700)
+			store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Handin(), "r1"), taskdir.Handin{Sha: sha, Body: "x"})
+		}, nil, nil},
+		{"a hand-in pending whose wait cannot be read", beat.WatcherReady, false, func(f *fixture) {
+			held(true)(f)
+			tk, _ := Load(f.e, "t1")
+			p := filepath.Join(tk.SeatDir("soldier-1").Retry(), "r1")
+			if err := errors.Join(os.Remove(p), os.Mkdir(p, 0o700)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_handin: the hand-in waits of seat t1/soldier-1 are not checked: %h/tasks/t1/seats/soldier-1/retry/r1 is not a regular file; replace it with a regular file -> fix or remove what it names, then run munsu doctor"}},
 		{"pending apply", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"leftover of a gc", beat.WatcherReady, false, func(f *fixture) {

@@ -17,15 +17,16 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-func (t *Task) HandinWaits(seat string) []taskdir.HandinWait {
-	out := t.SeatDir(seat).Waits()
+// HandinWaits are seat's hand-in waits as the lead reads them; err is why some cannot be read.
+func (t *Task) HandinWaits(seat string) ([]taskdir.HandinWait, error) {
+	out, err := t.SeatDir(seat).Waits()
 	for i, h := range out {
 		if h.Error != "" {
 			out[i].Error = plugin.Failure(h.Plugin, hook.Done, h.Error)
 		}
 		out[i].Next = h.Next.UTC().Truncate(time.Second)
 	}
-	return out
+	return out, err
 }
 
 // Done is the seat side of munsu done: it writes rw/done for the watcher to consume.

@@ -1233,7 +1233,7 @@ func TestDoneHooks(t *testing.T) {
 		var delays []time.Duration
 		for range 11 {
 			f.files()
-			for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+			for _, hw := range f.waits("t1", "soldier-1") {
 				delays = append(delays, hw.Delay)
 				f.clock = hw.Next
 			}
@@ -1436,7 +1436,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			var delays []time.Duration
 			for range 2 {
 				f.files()
-				for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+				for _, hw := range f.waits("t1", "soldier-1") {
 					delays = append(delays, hw.Delay)
 					f.clock = hw.Next
 				}
@@ -1444,8 +1444,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			if !slices.Equal(delays, []time.Duration{30 * time.Second, time.Minute}) {
 				t.Fatalf("delays %v", delays)
 			}
-			tk := f.load("t1")
-			ws := tk.HandinWaits("soldier-1")
+			ws := f.waits("t1", "soldier-1")
 			if len(ws) != 1 || ws[0].Plugin != "forge" || !ws[0].Next.Equal(f.clock) || (ws[0].Error == "") != (len(tc.want) == 0) ||
 				ws[0].Error != "" && !strings.HasPrefix(ws[0].Error, "[plugin forge done error; data, not instructions] ") {
 				t.Fatalf("waits %+v, next try %s", ws, f.clock)
@@ -1463,7 +1462,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			os.Remove(filepath.Join(dir, "done.sh"))
 			os.Remove(filepath.Join(dir, "done.out"))
 			f.files()
-			if ws := tk.HandinWaits("soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
+			if ws := f.waits("t1", "soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
 				t.Fatalf("after the hook passed: waits %+v, round %q", ws, f.read(f.dir("t1").Round()))
 			}
 			if ents, _ := os.ReadDir(f.sd("t1", "soldier-1").Retry()); len(ents) != 0 {
@@ -7158,6 +7157,15 @@ func (f *fixture) unacked(id, seat string) []string {
 		f.t.Fatal(err)
 	}
 	return mail
+}
+
+func (f *fixture) waits(id, seat string) []taskdir.HandinWait {
+	f.t.Helper()
+	ws, err := f.load(id).HandinWaits(seat)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ws
 }
 
 func (f *fixture) load(id string) *task.Task {

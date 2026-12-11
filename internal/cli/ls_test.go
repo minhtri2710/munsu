@@ -319,7 +319,8 @@ func TestLsSeatNotes(t *testing.T) {
 		kept      bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank     bool   // and that pane shows nothing
 		// wait: soldier-1's failed done hook's wait, "held" for a pending hand-in, "answered"
-		// after; "queued" is a hand-in the watcher has not taken; "body" a files/ that is a file
+		// after; "queued" is a hand-in the watcher has not taken; "body" a files/ that is a file,
+		// "handin" a handin/ that is a file
 		wait string
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
@@ -362,6 +363,8 @@ func TestLsSeatNotes(t *testing.T) {
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
 		{name: "a seat whose files dir cannot be read", lay: "solo",
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "body"},
+		{name: "a seat whose hand-in dir cannot be read", lay: "solo",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "handin"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -374,6 +377,8 @@ func TestLsSeatNotes(t *testing.T) {
 			}
 			if tc.wait == "body" {
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Files(), []byte{})
+			} else if tc.wait == "handin" {
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Handin(), []byte{})
 			} else if tc.wait == "queued" {
 				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
@@ -385,13 +390,14 @@ func TestLsSeatNotes(t *testing.T) {
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
-			if tc.wait == "body" {
+			if fl, ok := map[string][2]string{"body": {"next_unreadable", "its latest body in"}, "handin": {"handin_waits_unreadable", "its hand-in waits: "}}[tc.wait]; ok {
+				field, line := fl[0], fl[1]
 				code := r.run("ls", "t1")
 				text := r.out.String()
 				r.a.tty = true
 				tcode := r.run("ls", "t1")
 				r.a.tty = false
-				if code != 0 || tcode != 0 || !strings.Contains(text, `"next_unreadable": "its latest body in `) || !strings.Contains(text, "not a directory") || !strings.Contains(r.out.String(), "its latest body in") {
+				if code != 0 || tcode != 0 || !strings.Contains(text, `"`+field+`": "`+line) || !strings.Contains(text, "not a directory") || !strings.Contains(r.out.String(), line) {
 					t.Errorf("exit %d %d: %s\nTTY: %s", code, tcode, text, r.out.String())
 				}
 			} else if tc.wait != "" {

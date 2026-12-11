@@ -191,18 +191,21 @@ type Seat struct {
 	Dynamic    bool   `json:"dynamic"`
 	Hold       bool   `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
-	Tree         string               `json:"tree,omitempty"`
-	Branch       string               `json:"branch,omitempty"`
-	Held         int                  `json:"held"` // its messages the mail cap holds
-	Exit         string               `json:"exit,omitempty"`
-	DeadStep     string               `json:"dead_step,omitempty"`
-	EndStep      string               `json:"-"`
-	Status       string               `json:"status,omitempty"`
-	Percent      *int                 `json:"percent,omitempty"`
-	Next         []string             `json:"next,omitempty"`
-	Unreadable   string               `json:"unreadable,omitempty"`
-	HandinWaits  []taskdir.HandinWait `json:"handin_waits,omitempty"`
-	HandinQueued bool                 `json:"handin_queued,omitempty"`
+	Tree        string               `json:"tree,omitempty"`
+	Branch      string               `json:"branch,omitempty"`
+	Held        int                  `json:"held"` // its messages the mail cap holds
+	Exit        string               `json:"exit,omitempty"`
+	DeadStep    string               `json:"dead_step,omitempty"`
+	EndStep     string               `json:"-"`
+	Status      string               `json:"status,omitempty"`
+	Percent     *int                 `json:"percent,omitempty"`
+	Next        []string             `json:"next,omitempty"`
+	Unreadable  string               `json:"unreadable,omitempty"`
+	HandinWaits []taskdir.HandinWait `json:"handin_waits,omitempty"`
+	// HandinWaitsUnreadable is why the seat's hand-ins or their waits cannot be read, which may
+	// leave HandinWaits short.
+	HandinWaitsUnreadable string `json:"handin_waits_unreadable,omitempty"`
+	HandinQueued          bool   `json:"handin_queued,omitempty"`
 	// NextUnreadable is why the seat's latest body cannot be read, which leaves Next empty.
 	NextUnreadable string `json:"next_unreadable,omitempty"`
 	// Busy: the seat is alive and its hook state reads busy.
@@ -485,7 +488,10 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		if berr != nil {
 			sv.NextUnreadable = esc.Strip(fmt.Sprintf("its latest body in %s: %s", sd.Files(), esc.OneLine(berr.Error())))
 		}
-		sv.HandinWaits = t.HandinWaits(sv.Name)
+		var werr error
+		if sv.HandinWaits, werr = t.HandinWaits(sv.Name); werr != nil {
+			sv.HandinWaitsUnreadable = esc.Strip("its hand-in waits: " + esc.OneLine(werr.Error()))
+		}
 		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != layout.AccessRead
 		switch {
 		case st.Retired:

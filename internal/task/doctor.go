@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -110,9 +111,13 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				}
 			}
 		}
-		if s := t.HandinSeat(); s != "" {
-			for _, hw := range t.HandinWaits(s) {
+		if s := t.HandinSeat(); s != "" && serr == nil {
+			ws, werr := t.HandinWaits(s)
+			for _, hw := range ws {
 				notes = append(notes, hw.Line(t.tag(s)))
+			}
+			if werr != nil {
+				add("unreadable_handin", "fix or remove what it names, then run munsu doctor", "the hand-in waits of seat %s are not checked: %s", t.tag(s), esc.OneLine(werr.Error()))
 			}
 		}
 		inbox := t.SeatDir(taskdir.Lead).Inbox()

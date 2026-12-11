@@ -2,7 +2,9 @@ package taskdir
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -47,14 +49,22 @@ func (task Dir) KeepWait(d SeatDir, req string, w HandinWait) error {
 	return cmp.Or(task.Mkdir(d.Retry()), task.WriteYAML(filepath.Join(d.Retry(), req), w))
 }
 
-func (d SeatDir) Waits() []HandinWait {
-	var out []HandinWait
-	ents, _ := os.ReadDir(d.Handin())
+// Waits are the waits of d's pending hand-ins; a hand-in with no wait file has none. err is why
+// the hand-ins or a wait cannot be read, beside the waits that could.
+func (d SeatDir) Waits() (out []HandinWait, err error) {
+	ents, err := os.ReadDir(d.Handin())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var errs []error
 	for _, e := range ents {
 		var w HandinWait
-		if store.ReadYAML(filepath.Join(d.Retry(), e.Name()), 1<<20, &w) == nil {
+		switch werr := store.ReadYAML(filepath.Join(d.Retry(), e.Name()), 1<<20, &w); {
+		case werr == nil:
 			out = append(out, w)
+		case !errors.Is(werr, fs.ErrNotExist):
+			errs = append(errs, werr)
 		}
 	}
-	return out
+	return out, errors.Join(append([]error{err}, errs...)...)
 }
