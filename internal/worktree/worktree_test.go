@@ -116,22 +116,55 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 
 	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler
-	// does.
-	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; kill $!; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\n/bin/sleep 30 & wait $!\n"
+	// does. ctx ends once the fake has its trap set, as its lock file shows; its loop sleeps in the
+	// foreground, so the trap runs within one sleep, which a TERM just before a wait can miss.
+	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\ni=0; while [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	start = time.Now()
-	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(start) > 2*time.Second {
-		t.Fatalf("Run = %v after %s, want an error within 2s", err, time.Since(start))
+	cut := make(chan time.Time, 1)
+	go func() {
+		for range 1000 {
+			if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cut <- time.Now()
+		cancel()
+	}()
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 2*time.Second {
+		t.Fatalf("Run = %v, want an error within 2s of ctx's end", err)
 	}
 	if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
 		t.Fatal("the lock file outlived the cancelled git")
 	}
 	if _, err := os.Stat(filepath.Join(out, "termed")); err != nil {
 		t.Fatalf("git's TERM trap did not run: %v", err)
+	}
+
+	// A git deaf to TERM is killed a second after ctx's end, and a child of it that holds its pipes
+	// holds Run grace more: Run returns within 2s of ctx's end, plus scheduling.
+	deaf := "#!/bin/sh\ntrap '' TERM\n: > \"$FAKE_OUT/deaf\"\n/bin/sleep 30 & wait\n"
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		for range 1000 {
+			if _, err := os.Stat(filepath.Join(out, "deaf")); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cut <- time.Now()
+		cancel()
+	}()
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 3*time.Second {
+		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 3s of ctx's end", err)
 	}
 }
 

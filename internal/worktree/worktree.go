@@ -122,7 +122,8 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	}
 	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
 	// At ctx's end git gets TERM, on which it removes its lock files and exits; one that has not
-	// exited a second later is killed.
+	// exited a second later is killed. A child of git holding its pipes holds Run a second more,
+	// so Run returns within 2s of ctx's end.
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = g.Dir

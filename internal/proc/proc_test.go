@@ -337,7 +337,7 @@ func TestRun(t *testing.T) {
 
 	// A command that exits without reading a stdin larger than a pipe, whose child holds its
 	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
-	c = exec.Command("/bin/sh", "-c", "/bin/sleep 5 <&0 & exit 0")
+	c = exec.Command("/bin/sh", "-c", "exec 3<&0; /bin/sleep 5 <&3 & exit 0")
 	c.Stdin = bytes.NewReader(make([]byte, 1<<20))
 	start = time.Now()
 	if err := Run(c, 500*time.Millisecond); err != nil || time.Since(start) > 3*time.Second {
