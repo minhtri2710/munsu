@@ -124,7 +124,9 @@ func TestDesktop(t *testing.T) {
 	}
 	run = prodRun
 	start := time.Now()
-	if out, err := runHook(t, hook.Notice, `{"desktop":true}`); err != nil || out != `{"ok":true}` || time.Since(start) > 3*time.Second {
+	out, err := runHook(t, hook.Notice, `{"desktop":true}`)
+	var got struct{ OK bool }
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || !got.OK || time.Since(start) > 3*time.Second {
 		t.Fatalf("with a child holding the output: %q %v after %s", out, err, time.Since(start))
 	}
 }
