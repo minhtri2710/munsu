@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -1914,13 +1915,14 @@ func TestStopped(t *testing.T) {
 }
 
 const (
-	// hupTrap is a seat that ignores its pane's hangup. Its sleeps are short, as are hupChild's,
-	// so a sleep a wrong kill orphans is gone before a "kept" row looks.
-	hupTrap = `trap "" HUP; while :; do sleep 0.05; done`
+	// hupTrap is a seat that ignores its pane's hangup. It and hupChild's member block reading
+	// fd 3, the owner pipe seatGroup gives them, so they run until its writer closes and fork
+	// nothing a wrong kill could orphan.
+	hupTrap = `trap "" HUP; read x <&3`
 	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
-	hupChild = `(trap "" HUP; while :; do sleep 0.05; done) & wait`
+	hupChild = `(trap "" HUP; read x <&3) & wait`
 	// hupSlow is a seat that takes 0.2s to exit on the hangup, then writes the file $0.
-	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
+	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; read x <&3`
 	// hupFork is hupChild whose member forks on the hangup, so inside the hangup wait.
 	hupFork = `(trap 'sleep 30 &' HUP; sleep 30; wait) & wait`
 	// hupExec is hupChild whose member execs on the hangup, on every shell; the trailing true
@@ -1929,6 +1931,154 @@ const (
 	// hupLeave is hupChild whose member moves to a group of its own on the hangup.
 	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
+
+// seatGroup runs cmd as a seat with owner, the read end of a pipe, as its fd 3: only the
+// test's cleanup kills the group, and a killed test runs none, so the seat reads owner to end
+// once every writer is closed, which no pid outlives.
+func seatGroup(owner *os.File, cmd string, args ...string) *exec.Cmd {
+	c := exec.Command("sh", append([]string{"-c", cmd}, args...)...)
+	c.ExtraFiles = []*os.File{owner}
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	return c
+}
+
+// owned is the seatGroup owner for a test that stands for the owner process itself.
+func owned(t *testing.T) *os.File {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { w.Close(); r.Close() })
+	return r
+}
+
+// ownerProc stands in for the process that runs a test: it holds the writer of r as fd 3 and
+// blocks reading its stdin, hold's pipe, forking nothing. On TERM it closes the writer and execs
+// another program under its pid, as a reused pid would; it says ready, then replaced, on said.
+type ownerProc struct {
+	cmd           *exec.Cmd
+	r, hold, said *os.File
+}
+
+// startOwner starts an ownerProc; pipe and start are os.Pipe and (*exec.Cmd).Start but where a
+// test makes them fail.
+func startOwner(pipe func() (*os.File, *os.File, error), start func(*exec.Cmd) error) (o *ownerProc, err error) {
+	var ends []*os.File
+	defer func() {
+		if err != nil {
+			for _, f := range ends {
+				f.Close()
+			}
+		}
+	}()
+	for range 3 {
+		r, w, err := pipe()
+		if err != nil {
+			return nil, err
+		}
+		ends = append(ends, r, w)
+	}
+	r, w, stdin, hold, said, stdout := ends[0], ends[1], ends[2], ends[3], ends[4], ends[5]
+	cmd := exec.Command("sh", "-c", `trap 'exec 3>&-; exec sh -c "echo replaced; read x"' TERM; echo ready; read x`)
+	cmd.Stdin, cmd.Stdout, cmd.ExtraFiles = stdin, stdout, []*os.File{w}
+	if err := start(cmd); err != nil {
+		return nil, err
+	}
+	w.Close()
+	stdin.Close()
+	stdout.Close()
+	return &ownerProc{cmd, r, hold, said}, nil
+}
+
+func (o *ownerProc) close() {
+	o.cmd.Process.Kill()
+	o.cmd.Wait()
+	o.hold.Close()
+	o.said.Close()
+	o.r.Close()
+}
+
+// TestSeatGroupsEndWithTheirOwner: a seat group TestCloseEndsSeatGroup starts ends once the
+// process that runs the test is gone, as when the test binary is killed, so none outlives it,
+// also when that process's pid then runs another program, as after the pid is reused. An owner
+// that fails to start leaves none of its pipes open.
+func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
+	for failAt := 1; failAt <= 4; failAt++ {
+		var opened []*os.File
+		calls := 0
+		pipeFails, startFails := errors.New("pipe failed"), errors.New("start failed")
+		pipe := func() (*os.File, *os.File, error) {
+			if calls++; calls == failAt {
+				return nil, nil, pipeFails
+			}
+			r, w, err := os.Pipe()
+			opened = append(opened, r, w)
+			return r, w, err
+		}
+		// start never starts the owner, so this loop runs no process whatever startOwner does.
+		start := func(*exec.Cmd) error { return startFails }
+		if _, err := startOwner(pipe, start); err != map[bool]error{true: startFails, false: pipeFails}[failAt == 4] {
+			t.Fatalf("fail at %d: %v", failAt, err)
+		}
+		for i, f := range opened {
+			if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("fail at %d: pipe end %d was left open", failAt, i)
+			}
+		}
+	}
+	for _, tc := range []struct{ cmd, end string }{{hupTrap, "killed"}, {hupChild, "killed"}, {hupSlow, "killed"}, {hupTrap, "pid reused"}} {
+		cmd := tc.cmd
+		o, err := startOwner(os.Pipe, (*exec.Cmd).Start)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(o.close)
+		owner, r := o.cmd, o.r
+		lines := make(chan string)
+		go func() {
+			s := bufio.NewScanner(o.said)
+			for s.Scan() {
+				lines <- s.Text()
+			}
+			close(lines)
+		}()
+		says := func(want string) {
+			t.Helper()
+			select {
+			case got := <-lines:
+				if got != want {
+					t.Fatalf("owner said %q, want %q", got, want)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("owner never said %s", want)
+			}
+		}
+		says("ready")
+		seat := seatGroup(r, cmd, filepath.Join(t.TempDir(), "exited"))
+		if err := seat.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pgid := seat.Process.Pid
+		t.Cleanup(func() { syscall.Kill(-pgid, syscall.SIGKILL); seat.Wait() })
+		group := func() int {
+			ps, err := proc.Procs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pgid || p.Defunct })
+			return len(ps)
+		}
+		testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool { return group() > 0 }, "%s never started", cmd)
+		if tc.end == "killed" {
+			owner.Process.Kill()
+			owner.Wait()
+		} else {
+			owner.Process.Signal(syscall.SIGTERM)
+			says("replaced")
+		}
+		testwait.Until(t, 5*time.Second, 20*time.Millisecond, func() bool { return group() == 0 }, "%s outlived its owner, %s", cmd, tc.end)
+	}
+}
 
 // TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give
 // the group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
@@ -2026,8 +2176,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			f := newFixture(t)
 			tk, seat, program := tc.setup(f)
 			marker := filepath.Join(t.TempDir(), "exited")
-			cmd := exec.Command("sh", "-c", tc.cmd, marker)
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			cmd := seatGroup(owned(t), tc.cmd, marker)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
@@ -2036,8 +2185,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
 			twin := 0
 			if tc.twin != "" {
-				c := exec.Command("sh", "-c", tc.cmd)
-				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+				c := seatGroup(owned(t), tc.cmd)
 				if err := c.Start(); err != nil {
 					t.Fatal(err)
 				}
@@ -2056,7 +2204,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				return ps
 			}
 			testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
-				return len(mine()) >= map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1
+				return len(mine()) >= map[string]int{hupChild: 1, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1
 			}, "the seat group never started")
 			// The other seats read as gone, so only the harness seat's group is waited for.
 			ents, _ := os.ReadDir(tk.dir.Seats())
