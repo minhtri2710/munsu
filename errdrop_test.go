@@ -12,12 +12,16 @@ import (
 
 // osReaders and readers are the calls whose last result says a state read failed: os's by
 // package, munsu's by name. Dropping it with _ reads an unreadable dir or file as empty, the bug
-// class of 143aa0b and a5071f3.
+// class of 143aa0b and a5071f3. readers covers only the names listed, matched by name in any
+// package; a reader not listed here, such as task.List or plugin's load, is not checked.
 var osReaders = map[string]bool{"ReadDir": true, "ReadFile": true, "Stat": true, "Lstat": true, "Open": true}
 
 var readers = map[string]bool{
 	"SeatNames": true, "AllSeatNames": true, "ReadMark": true, "Rounds": true, "CurrentRound": true,
 	"Spawns": true, "tasks": true, "Load": true, "ReadNoFollow": true,
+	"Holder": true, "offer": true, "hasSession": true, "Entries": true, "Screen": true, "LatestBody": true,
+	"LastScreen": true, "OutboxWaiting": true, "HandinWaits": true, "StoppedMail": true, "deadWhy": true,
+	"Waits": true, "ExitWhy": true, "body": true,
 }
 
 // droppedReads gives the position of each reader call in src whose last result is _ or unused.
