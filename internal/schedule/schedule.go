@@ -32,10 +32,13 @@ type State struct {
 	Starting  time.Time `yaml:"starting,omitempty" json:"starting,omitempty"`
 }
 
+// Entry is one listed schedule. Error is why its spec does not load; such an entry has no
+// state or next fire, and run, pause and resume refuse it until it is fixed or removed.
 type Entry struct {
 	Spec  `yaml:",inline"`
 	State `yaml:",inline"`
 	Next  time.Time `json:"next_fire"`
+	Error string    `yaml:"-" json:"error,omitempty"`
 }
 
 func ValidateName(name string) error {
@@ -123,7 +126,9 @@ func List(h store.Home, now time.Time) ([]Entry, error) {
 	for _, name := range names {
 		s, err := Load(h, name)
 		if err != nil {
-			return nil, err
+			s.Name = name
+			out = append(out, Entry{Spec: s, Error: err.Error()})
+			continue
 		}
 		st, err := ReadState(h, name, now)
 		if err != nil {

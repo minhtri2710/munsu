@@ -82,6 +82,16 @@ func (a *app) scheduleCmd() *cobra.Command {
 			return err
 		}
 		a.emit(entries, func(w io.Writer) { fmt.Fprintln(w, a.scheduleTable(entries)) })
+		// The list is whole, but a schedule that does not load fails it, so a script sees it.
+		var bad []string
+		for _, e := range entries {
+			if e.Error != "" {
+				bad = append(bad, "schedule "+esc.Line(e.Name)+": "+esc.Line(e.Error)+"; "+a.scheduleFix(e))
+			}
+		}
+		if len(bad) > 0 {
+			return errors.New(strings.Join(bad, "\n"))
+		}
 		return nil
 	}}
 	run := &cobra.Command{Use: "run <name>", Short: "Fire a schedule now, even when paused", Example: "munsu schedule run daily", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
@@ -106,10 +116,10 @@ func (a *app) scheduleCmd() *cobra.Command {
 		return err
 	}}
 	// edit runs change on schedule name under the schedules lock and reports it as action.
-	edit := func(action, short string, change func(name string, spec schedule.Spec) error) *cobra.Command {
+	edit := func(action, short string, change func(name string) error) *cobra.Command {
 		return &cobra.Command{Use: action + " <name>", Short: short, Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			name := as[0]
-			if _, err := schedule.Load(a.e.Home, name); err != nil {
+			if err := schedule.ValidateName(name); err != nil {
 				return err
 			}
 			lock, err := store.LockDir(a.e.Home.Schedules())
@@ -117,18 +127,15 @@ func (a *app) scheduleCmd() *cobra.Command {
 				return err
 			}
 			defer lock.Unlock()
-			spec, err := schedule.Load(a.e.Home, name)
-			if err != nil {
-				return err
-			}
-			if err := change(name, spec); err != nil {
+			if err := change(name); err != nil {
 				return err
 			}
 			a.emit(map[string]any{"name": name, "action": action}, func(w io.Writer) { fmt.Fprintf(w, "schedule %s %s\n", esc.Strip(name), action) })
 			return nil
 		}}
 	}
-	rm := edit("rm", "Remove a schedule", func(name string, _ schedule.Spec) error {
+	// rm needs no spec that loads: it is how a stored schedule that no longer loads goes away.
+	rm := edit("rm", "Remove a schedule", func(name string) error {
 		if err := os.Remove(a.e.Home.Schedules(name + ".yaml")); err != nil {
 			return err
 		}
@@ -137,8 +144,12 @@ func (a *app) scheduleCmd() *cobra.Command {
 		}
 		return nil
 	})
-	paused := func(p bool) func(string, schedule.Spec) error {
-		return func(name string, spec schedule.Spec) error {
+	paused := func(p bool) func(string) error {
+		return func(name string) error {
+			spec, err := schedule.Load(a.e.Home, name)
+			if err != nil {
+				return err
+			}
 			spec.Paused = p
 			return store.WriteYAML(a.e.Home.Schedules(name+".yaml"), spec)
 		}
@@ -146,16 +157,30 @@ func (a *app) scheduleCmd() *cobra.Command {
 	return group("schedule", "Cron scheduled automations", "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", add, ls, rm, edit("pause", "Pause a schedule", paused(true)), edit("resume", "Resume a schedule", paused(false)), run)
 }
 
+// scheduleFix is the step past entry e, whose spec does not load: rm when rm takes its name,
+// else the file itself, which esc.Line keeps told apart from every other file.
+func (a *app) scheduleFix(e schedule.Entry) string {
+	if schedule.ValidateName(e.Name) == nil {
+		return "fix it, or remove it with munsu schedule rm " + e.Name
+	}
+	return "fix or remove " + esc.Line(a.e.Home.Schedules(e.Name+".yaml"))
+}
+
 func (a *app) scheduleTable(entries []schedule.Entry) string {
 	r := a.r()
 	rows := make([][]string, 0, len(entries))
 	for _, e := range entries {
 		next := e.Next.Format(time.RFC3339)
-		if e.Paused {
+		switch {
+		case e.Error != "":
+			next = "invalid: " + esc.Line(e.Error) + "; " + a.scheduleFix(e)
+		case e.Paused:
 			next = "paused"
 		}
-		rows = append(rows, []string{ui.Bold(esc.Strip(e.Name)), esc.Strip(e.Cron), esc.Strip(e.Project), strconv.FormatBool(e.Paused), next,
-			e.LastFire.Format(time.RFC3339), esc.Strip(e.LastTask), esc.Strip(e.LastError)})
+		// Each stored text is one escaped line; next is built of such lines.
+		cell := esc.Line
+		rows = append(rows, []string{ui.Bold(cell(e.Name)), cell(e.Cron), cell(e.Project), strconv.FormatBool(e.Paused), next,
+			e.LastFire.Format(time.RFC3339), cell(e.LastTask), cell(e.LastError)})
 	}
 	return strings.Join([]string{r.Header("schedule ls", task.Count(len(entries), "schedule")), "",
 		r.Table([]string{"NAME", "CRON", "PROJECT", "PAUSED", "NEXT FIRE", "LAST FIRE", "LAST TASK", "LAST ERROR"}, rows)}, "\n")
