@@ -756,25 +756,79 @@ func TestLsLiveOlderTTY(t *testing.T) {
 	}
 }
 
+// TestLsStoppedReasons: a verdict's body gives its reason text, a missing body none; a body that
+// cannot be read is named, its verdict still shown.
 func TestLsStoppedReasons(t *testing.T) {
-	r := newRig(t, false)
-	r.fixture(t)
-	dir := r.h.Done("gone.100")
-	taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
-	write(t, taskdir.Dir(dir).Seat("scout-1.r1").Body("req1"), []byte("# Report\n\nanswered\n"))
-	if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{"file", "missing", "dir"} {
+		r := newRig(t, false)
+		r.fixture(t)
+		dir := r.h.Done("gone.100")
+		taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
+		body := taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")
+		write(t, body, []byte("# Report\n\nanswered\n"))
+		if kind != "file" {
+			if err := os.Remove(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if kind == "dir" {
+			if err := os.Mkdir(body, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
+			t.Fatal(err)
+		}
+		if code := r.run("ls", "gone"); code != 0 {
+			t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+		}
+		text := r.out.String()
+		var s snapshot.Snapshot
+		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
+			t.Fatalf("%v: %s", err, text)
+		}
+		got := s.Tasks[0].Rounds[0].Reasons
+		if kind != "dir" {
+			if want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: map[string]string{"file": "answered"}[kind], Path: body}}; !slices.Equal(got, want) {
+				t.Errorf("%s: reasons %+v, want %+v", kind, got, want)
+			}
+			continue
+		}
+		r.a.tty = true
+		if code := r.run("ls", "gone"); code != 0 || len(got) != 1 || got[0].Verdict != "PASS" || got[0].Text != "" ||
+			!strings.Contains(text, `"text_unreadable": "its body: `) || !strings.Contains(text, "not a regular file") ||
+			!strings.Contains(r.out.String(), "PASS  ✕ its body: ") {
+			t.Errorf("exit %d, reasons %+v: %s\nTTY: %s", code, got, text, r.out.String())
+		}
 	}
-	if code := r.run("ls", "gone"); code != 0 {
-		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
-	}
-	var s snapshot.Snapshot
-	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
-		t.Fatalf("%v: %s", err, r.out.String())
-	}
-	want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")}}
-	if got := s.Tasks[0].Rounds[0].Reasons; !slices.Equal(got, want) {
-		t.Errorf("reasons %+v, want %+v", got, want)
+}
+
+// TestLsPluginStatus: a plugin's status file is its status line; one that cannot be read is
+// named, not shown blank.
+func TestLsPluginStatus(t *testing.T) {
+	for _, unreadable := range []bool{false, true} {
+		r := newRig(t, false)
+		r.fixture(t)
+		st := taskdir.Dir(r.h.Tasks("fix.login")).Status("acme")
+		write(t, st, []byte("PR 7 green\n"))
+		if unreadable {
+			if err := os.Remove(st); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(st, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code := r.run("ls", "fix.login")
+		text := r.out.String()
+		r.a.tty = true
+		tcode := r.run("ls", "fix.login")
+		out := r.out.String()
+		if code != 0 || tcode != 0 || unreadable == strings.Contains(text, `"status": "PR 7 green"`) || unreadable == strings.Contains(out, "PR 7 green") ||
+			unreadable != strings.Contains(text, `"status_unreadable": "its status: `) || unreadable != strings.Contains(out, "its status:") ||
+			unreadable != strings.Contains(text, "not a regular file") {
+			t.Errorf("unreadable %v: exit %d %d: %s\nTTY: %s", unreadable, code, tcode, text, out)
+		}
 	}
 }
 

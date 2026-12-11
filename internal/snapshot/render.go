@@ -174,7 +174,11 @@ func reasonLine(r Reason) string {
 	if r.Unreadable != "" {
 		return ui.Dim(r.Seat) + "  " + ui.Mark(ui.Failed, r.Unreadable)
 	}
-	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))+"  "+r.Text, " ")
+	line := ui.Dim(r.Seat) + "  " + ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))
+	if r.TextUnreadable != "" {
+		return line + "  " + ui.Mark(ui.Failed, r.TextUnreadable)
+	}
+	return strings.TrimRight(line+"  "+r.Text, " ")
 }
 
 func pluginLine(p Plugin) string {
@@ -186,6 +190,9 @@ func pluginLine(p Plugin) string {
 	}
 	if p.Status != "" {
 		line += "  " + p.Status
+	}
+	if p.StatusUnreadable != "" {
+		line += "  " + ui.Mark(ui.Failed, p.StatusUnreadable)
 	}
 	return line
 }

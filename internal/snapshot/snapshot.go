@@ -229,6 +229,8 @@ type Reason struct {
 	Path    string          `json:"path,omitempty"`
 	// Unreadable is why the seat's verdict file cannot be read, which leaves Verdict empty.
 	Unreadable string `json:"unreadable,omitempty"`
+	// TextUnreadable is why the verdict's body cannot be read, which leaves Text empty.
+	TextUnreadable string `json:"text_unreadable,omitempty"`
 }
 
 type Plugin struct {
@@ -237,6 +239,8 @@ type Plugin struct {
 	Cause  string       `json:"cause,omitempty"`
 	Drift  string       `json:"drift,omitempty"`
 	Status string       `json:"status,omitempty"`
+	// StatusUnreadable is why the plugin's status file cannot be read, which leaves Status empty.
+	StatusUnreadable string `json:"status_unreadable,omitempty"`
 }
 
 const ConfigDoesNotLoad = "config.yaml does not load"
@@ -530,7 +534,9 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
-			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: pluginStatus(dir, n)})
+			pv := Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad}
+			pv.Status, pv.StatusUnreadable = pluginStatus(dir, n)
+			v.Plugins = append(v.Plugins, pv)
 		}
 		return v, host
 	}
@@ -548,16 +554,20 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case !slices.Contains(active, n):
 			pv.Drift = "not active now; the snapshot still runs it"
 		}
-		pv.Status = pluginStatus(dir, n)
+		pv.Status, pv.StatusUnreadable = pluginStatus(dir, n)
 		v.Plugins = append(v.Plugins, pv)
 	}
 	return v, host
 }
 
-// pluginStatus is plugin n's status line in dir, "" when it has none or it cannot be read.
-func pluginStatus(dir taskdir.Dir, n string) string {
-	b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
-	return strings.TrimSpace(esc.Strip(string(b)))
+// pluginStatus is plugin n's status line in dir, "" when it has none; unreadable is why its
+// status file cannot be read.
+func pluginStatus(dir taskdir.Dir, n string) (status, unreadable string) {
+	b, err := store.ReadNoFollow(dir.Status(n), 1<<10)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", esc.Strip("its status: " + esc.OneLine(err.Error()))
+	}
+	return strings.TrimSpace(esc.Strip(string(b))), ""
 }
 
 func reasons(t *task.Task, n int) []Reason {
@@ -574,8 +584,12 @@ func reasons(t *task.Task, n int) []Reason {
 		rsn := Reason{Seat: rd, Verdict: m.Verdict, Text: m.Rest}
 		if rsn.Verdict != taskdir.VerdictAbsent && m.Rest != "" {
 			rsn.Path = t.SeatDir(rd).Body(m.Rest)
-			body, _ := store.ReadNoFollow(rsn.Path, taskdir.MaxBody)
-			rsn.Text = reason(esc.Strip(string(body)))
+			body, err := store.ReadNoFollow(rsn.Path, taskdir.MaxBody)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				rsn.Text, rsn.TextUnreadable = "", esc.Strip("its body: "+esc.OneLine(err.Error()))
+			} else {
+				rsn.Text = reason(esc.Strip(string(body)))
+			}
 		}
 		out = append(out, rsn)
 	}
