@@ -92,7 +92,25 @@ func Parse(spec string) (*Cron, error) {
 			}
 		}
 	}
+	if c.wild[4] && !c.domFits() {
+		return nil, fmt.Errorf("cron: day of month never falls in the listed months")
+	}
 	return c, nil
+}
+
+// domFits reports whether some listed month has some listed day of month.
+// A restricted day of week ORs with a restricted day of month, so Parse checks
+// this only when day of week is wild.
+func (c *Cron) domFits() bool {
+	for m := range c.fields[3] {
+		days := time.Date(2000, time.Month(m)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+		for d := range c.fields[2] {
+			if d <= days {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *Cron) Next(after time.Time) time.Time {

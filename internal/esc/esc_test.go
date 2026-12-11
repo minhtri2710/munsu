@@ -2,6 +2,22 @@ package esc
 
 import "testing"
 
+func TestLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"/h/.munsu/schedules/a b.yaml": "/h/.munsu/schedules/a b.yaml",
+		"bad\nname":                    `"bad\nname"`,
+		"a\x1b[31mb":                   `"a\x1b[31mb"`,
+		"a\u202eb":                     `"a\u202eb"`,
+		"a\xffb":                       `"a\xffb"`,
+		" a":                           `" a"`,
+		`"a"`:                          `"\"a\""`,
+	} {
+		if got := Line(in); got != want {
+			t.Errorf("Line(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
 func TestStrip(t *testing.T) {
 	for in, want := range map[string]string{
 		"plain\ttext\n":            "plain\ttext\n",
