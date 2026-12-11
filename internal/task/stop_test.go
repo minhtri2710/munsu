@@ -1942,7 +1942,7 @@ func seatGroup(owner *os.File, cmd string, args ...string) *exec.Cmd {
 	return c
 }
 
-// owned is a seatGroup owner that lives as long as t.
+// owned is the seatGroup owner for a test that stands for the owner process itself.
 func owned(t *testing.T) *os.File {
 	r, w, err := os.Pipe()
 	if err != nil {
