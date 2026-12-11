@@ -597,8 +597,9 @@ func LayoutErrors(e Env, l *layout.Layout) []string {
 	errs := []error{l.Validate(f)}
 	perrs, _ := roleProblems(e, l)
 	errs = append(errs, perrs...)
-	// roleProblems names a harness that does not exist; one that does not load, which check
-	// names by its own file, is named here for the layout's other readers.
+	// start refuses a harness that exists but does not load (Task.verify). Name it here, so that
+	// layout show and list, the init and config pickers and LoadChecked refuse the layout as start
+	// does, instead of offering it as valid; roleProblems names only a harness that does not exist.
 	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
 		for _, hn := range l.Roles[rn].Harness {
 			if _, err := f.load(hn); err != nil && !errors.Is(err, harness.ErrNoHarness) {
