@@ -1,17 +1,23 @@
 package proc
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func put(t *testing.T, root, name, data string) {
@@ -255,5 +261,146 @@ func TestLoadAvgReadsHost(t *testing.T) {
 				t.Fatalf("load %v: %v", l, err)
 			}
 		})
+	}
+	// A sysctl that exited 0 has answered, though a child of it holds its stdout.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sysctl"), []byte("#!/bin/sh\n"+testwait.NewHold(t, "").Sh+"echo '{ 1.50 1.20 1.00 }'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	start := time.Now()
+	if b, err := (psTable{time.Minute}).loadAvg(); err != nil || !strings.HasPrefix(string(b), "{ 1.50") || time.Since(start) > 3*time.Second {
+		t.Fatalf("loadAvg = %q, %v after %s, want the load within 3s", b, err, time.Since(start))
+	}
+}
+
+// slow is a writer that stalls once it holds all but tail bytes of want, so the copy is still
+// stalled when the command exits and its grace ends, with the rest of its output in the pipe. It
+// has no ReadFrom, so io.Copy goes through its Write.
+type slow struct {
+	b          bytes.Buffer
+	want, tail int
+	stall      time.Duration
+	stalled    bool
+}
+
+func (s *slow) String() string { return s.b.String() }
+
+func (s *slow) Len() int { return s.b.Len() }
+
+func (s *slow) Write(p []byte) (int, error) {
+	n, err := s.b.Write(p)
+	if !s.stalled && s.Len() >= s.want-s.tail {
+		s.stalled = true
+		time.Sleep(s.stall)
+	}
+	return n, err
+}
+
+var errFailing = errors.New("disk full")
+
+// failing is a writer whose every write fails with err, or with no err writes one byte short.
+type failing struct{ err error }
+
+func (f failing) Write(p []byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return len(p) - 1, nil
+}
+
+// badReader is a reader that fails at once.
+type badReader struct{}
+
+func (badReader) Read([]byte) (int, error) { return 0, errFailing }
+
+// TestRun: a command that exited 0 has all its own output, however late the copy reads it, and
+// Run returns about grace after it though a child holds the pipe; what the child writes later
+// is dropped.
+func TestRun(t *testing.T) {
+	const size = 200 << 10
+	want := strings.Repeat("abcdefg\n", size/8)
+	c := exec.Command("/bin/sh", "-c", testwait.NewHold(t, "echo late").Sh+"/usr/bin/yes abcdefg | /usr/bin/head -c 204800")
+	out := &slow{want: size, tail: 8 << 10, stall: 2 * time.Second}
+	c.Stdout = out
+	start := time.Now()
+	if err := Run(c, 500*time.Millisecond); err != nil || out.String() != want || time.Since(start) > 2500*time.Millisecond+2*time.Second {
+		t.Fatalf("Run = %v after %s with %d of %d bytes, equal %v", err, time.Since(start), out.Len(), size, out.String() == want)
+	}
+
+	// A writer that fails ends the copy and Run returns its error, though the command still
+	// writes: its pipe is closed, so it gets EPIPE instead of blocking, and exits 0 here. An
+	// error that wraps a deadline is the writer's too, and a short write is one.
+	// The context only ends a command that blocks, so a Run that does not close fails, not hangs.
+	for _, f := range []failing{{errFailing}, {fmt.Errorf("upload: %w", os.ErrDeadlineExceeded)}, {}} {
+		want := f.err
+		if want == nil {
+			want = io.ErrShortWrite
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		c = exec.CommandContext(ctx, "/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
+		c.Stdout = f
+		start = time.Now()
+		err := Run(c, 30*time.Second)
+		cancel()
+		if !errors.Is(err, want) || time.Since(start) > 3*time.Second {
+			t.Fatalf("Run with a writer failing %v = %v after %s, want it at once", want, err, time.Since(start))
+		}
+	}
+
+	// A stdin that fails to read is Run's error, as exec's is.
+	c = exec.Command("/bin/sh", "-c", "/bin/cat >/dev/null")
+	c.Stdin = badReader{}
+	if err := Run(c, 500*time.Millisecond); !errors.Is(err, errFailing) {
+		t.Fatalf("Run with a failing stdin = %v, want %v", err, errFailing)
+	}
+
+	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
+	c = exec.Command("/bin/sh", "-c", "echo HEAD >&2; /usr/bin/yes x | /usr/bin/head -c 4194304 >&2; echo TAIL >&2; exit 3")
+	_, err := Output(c, 500*time.Millisecond)
+	ee := &exec.ExitError{}
+	if !errors.As(err, &ee) || len(ee.Stderr) > 70<<10 || !bytes.HasPrefix(ee.Stderr, []byte("HEAD\n")) ||
+		!bytes.HasSuffix(ee.Stderr, []byte("TAIL\n")) || !bytes.Contains(ee.Stderr, []byte("\n... omitting ")) {
+		t.Fatalf("Output = %v with %d bytes of stderr, want its ends", err, len(ee.Stderr))
+	}
+
+	// A command its context stops keeps the grace, counted from the stop, for what a child that
+	// holds its pipe writes, as exec's WaitDelay does. The child writes only once the command is
+	// reaped, so Run is past its Wait and holds the pipe for the grace alone.
+	h := testwait.NewHold(t, "echo late")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ready := filepath.Join(t.TempDir(), "ready")
+	c = exec.CommandContext(ctx, "/bin/sh", "-c", h.Sh+"echo $$ > \"$0.tmp\"; /bin/mv \"$0.tmp\" \"$0\"; "+h.Block, ready)
+	var held bytes.Buffer
+	c.Stdout = &held
+	go func() {
+		// Run reaps the command in its Wait; until then its pid names it or its zombie. A wait that
+		// runs out lets the holder go anyway, and the row fails on the output.
+		defer h.Release()
+		pid := 0
+		for i := 0; i < 1000 && pid == 0; i++ {
+			b, _ := os.ReadFile(ready)
+			if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid == 0 {
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		cancel()
+		for i := 0; i < 500 && pid > 0 && syscall.Kill(pid, 0) == nil; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if err := Run(c, time.Second); err == nil || held.String() != "late\n" {
+		t.Fatalf("Run stopped = %v with %q, want an error and the child's late output", err, held.String())
+	}
+
+	// A command that exits without reading a stdin larger than a pipe, whose child holds its
+	// stdin, ends Run in about grace, not when the child lets the write go.
+	// A background job of sh reads /dev/null as its stdin, so the holder keeps the pipe as fd 3.
+	c = exec.Command("/bin/sh", "-c", "exec 3<&0; "+testwait.NewHold(t, "").Sh+"exit 0")
+	c.Stdin = bytes.NewReader(make([]byte, 1<<20))
+	start = time.Now()
+	if err := Run(c, 500*time.Millisecond); err != nil || time.Since(start) > 3*time.Second {
+		t.Fatalf("Run with unread stdin = %v after %s, want nil within 3s", err, time.Since(start))
 	}
 }

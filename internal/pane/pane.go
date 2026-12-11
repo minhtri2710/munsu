@@ -281,11 +281,9 @@ func execRun(wait time.Duration) runner {
 		ctx, cancel := context.WithTimeout(context.Background(), wait)
 		defer cancel()
 		c := exec.CommandContext(ctx, args[0], args[1:]...)
-		// A child of the host that holds its stdout would hold Output past ctx's end.
-		c.WaitDelay = time.Second
 		var stderr bytes.Buffer
 		c.Stderr = &stderr
-		out, err := c.Output()
+		out, err := proc.Output(c, time.Second)
 		if ctx.Err() != nil {
 			return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), wait)
 		}

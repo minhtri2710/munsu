@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 const sid = "0b9f6c3e-1d2a-4c5b-8e7f-9a0b1c2d3e4f"
@@ -479,7 +480,7 @@ func TestVersion(t *testing.T) {
 	if v, err := a.Version(); v != "2.1.303" || err != nil {
 		t.Fatalf("got %q %v", v, err)
 	}
-	a.VersionCmd = []string{"/bin/sh", "-c", "echo 2.1.303; sleep 10 &"}
+	a.VersionCmd = []string{"/bin/sh", "-c", testwait.NewHold(t, "").Sh + "echo 2.1.303"}
 	start := time.Now()
 	if v, err := a.Version(); v != "2.1.303" || err != nil || time.Since(start) > 5*time.Second {
 		t.Fatalf("with a child holding stdout: got %q %v after %s", v, err, time.Since(start))
@@ -800,11 +801,19 @@ func TestModels(t *testing.T) {
 		{"json selectors", []string{"/bin/echo", `{"models":[{"selector":"anthropic/opus","id":"opus"},{"selector":"openai/gpt"}]}`}, []string{"anthropic/opus", "openai/gpt"}},
 		{"table under a header", []string{"/usr/bin/printf", "provider  model  context\nanthropic opus 1M\n\nopenai gpt 200K\n"}, []string{"anthropic/opus", "openai/gpt"}},
 		{"failing command", []string{"/usr/bin/false"}, nil},
+		{"child holding stdout", []string{"/bin/sh", "-c", `HOLD echo '{"models":[{"selector":"a/b"}]}'`}, []string{"a/b"}},
 		{"no models_cmd", nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			if got := (&Adapter{ModelsCmd: c.cmd}).Models(); !slices.Equal(got, c.want) {
-				t.Fatalf("Models() = %q, want %q", got, c.want)
+			cmd := slices.Clone(c.cmd)
+			if len(cmd) == 3 {
+				if rest, ok := strings.CutPrefix(cmd[2], "HOLD "); ok {
+					cmd[2] = testwait.NewHold(t, "").Sh + rest
+				}
+			}
+			start := time.Now()
+			if got := (&Adapter{ModelsCmd: cmd}).Models(); !slices.Equal(got, c.want) || time.Since(start) > 3*time.Second {
+				t.Fatalf("Models() = %q after %s, want %q", got, time.Since(start), c.want)
 			}
 		})
 	}

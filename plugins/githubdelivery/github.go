@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
@@ -204,6 +205,5 @@ func run(ctx context.Context, dir, bin string, extra []string, args ...string) (
 	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	cmd.Env = append(append(os.Environ(), "GH_PROMPT_DISABLED=1", "GIT_TERMINAL_PROMPT=0"), extra...)
-	cmd.WaitDelay = time.Second
-	return cmd.Output()
+	return proc.Output(cmd, time.Second)
 }

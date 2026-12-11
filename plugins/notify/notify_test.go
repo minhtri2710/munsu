@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 type fake struct {
@@ -117,6 +118,18 @@ func TestDesktop(t *testing.T) {
 	want := []string{"desktop", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox", "false"}
 	if len(f.argv) != 1 || !slices.Equal(f.argv[0], want) || len(f.reqs) != 0 {
 		t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
+	}
+	// A desktop tool that exited 0 has notified, though a child of it holds its output.
+	held := testwait.NewHold(t, "").Sh
+	desktopArgv = func(string, string, bool) ([]string, error) {
+		return []string{"/bin/sh", "-c", held + "echo out; echo err >&2"}, nil
+	}
+	run = prodRun
+	start := time.Now()
+	out, err := runHook(t, hook.Notice, `{"desktop":true}`)
+	var got struct{ OK bool }
+	if err != nil || json.Unmarshal([]byte(out), &got) != nil || !got.OK || time.Since(start) > 3*time.Second {
+		t.Fatalf("with a child holding the output: %q %v after %s", out, err, time.Since(start))
 	}
 }
 
