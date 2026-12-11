@@ -2,6 +2,7 @@ package proc
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -113,9 +114,17 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 	if err != nil {
 		return err
 	}
+	// A copy whose writer fails closes its pipe, as exec does, so c gets EPIPE rather than
+	// blocking on a pipe no one reads; Run returns that error when c's own end does not fail.
 	var wg sync.WaitGroup
+	errs := make([]error, len(rs))
 	for i, r := range rs {
-		wg.Go(func() { io.Copy(dsts[i], r) })
+		wg.Go(func() {
+			if _, err := io.Copy(dsts[i], r); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+				errs[i] = err
+				r.Close()
+			}
+		})
 	}
 	copied := make(chan struct{})
 	go func() { wg.Wait(); close(copied) }()
@@ -128,28 +137,35 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 		}
 		<-copied
 		for i, r := range rs {
-			drain(r, dsts[i])
+			if errs[i] == nil {
+				errs[i] = drain(r, dsts[i])
+			}
 		}
 	}
-	return err
+	return cmp.Or(append([]error{err}, errs...)...)
 }
 
-// maxDrain bounds a drain: no pipe holds more, so a child that keeps writing cannot hold it.
+// maxDrain bounds a drain so a child that keeps writing cannot hold it. It is no less than a
+// pipe munsu opens: 64 KiB by default on darwin and linux, and munsu never resizes one. Linux
+// lets a pipe grow to its pipe-max-size, 1 MiB by default, which this also covers.
 const maxDrain = 1 << 20
 
-// drain copies to w what r holds now, reading without blocking until it is empty or at EOF.
-func drain(r *os.File, w io.Writer) {
+// drain copies to w what r holds now, reading without blocking until it is empty or at EOF; it
+// returns w's first error, at which it stops.
+func drain(r *os.File, w io.Writer) (werr error) {
 	r.SetReadDeadline(time.Time{})
 	rc, err := r.SyscallConn()
 	if err != nil {
-		return
+		return nil
 	}
 	p := make([]byte, 32<<10)
 	rc.Read(func(fd uintptr) bool {
 		for n := 0; n < maxDrain; {
 			k, err := syscall.Read(int(fd), p)
 			if k > 0 {
-				w.Write(p[:k])
+				if _, werr = w.Write(p[:k]); werr != nil {
+					break
+				}
 				n += k
 				continue
 			}
@@ -159,9 +175,11 @@ func drain(r *os.File, w io.Writer) {
 		}
 		return true
 	})
+	return werr
 }
 
-// same is whether a and b are one writer; writers of an uncomparable type are not.
+// same is whether a and b are one writer, which exec gives one pipe so their order holds; a
+// writer of an uncomparable type panics on ==, so it counts as distinct.
 func same(a, b io.Writer) (eq bool) {
 	defer func() { recover() }()
 	return a == b

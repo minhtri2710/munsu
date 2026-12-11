@@ -292,6 +292,13 @@ func (s *slow) Write(p []byte) (int, error) {
 	return n, err
 }
 
+var errFailing = errors.New("disk full")
+
+// failing is a writer that fails every write.
+type failing struct{}
+
+func (failing) Write([]byte) (int, error) { return 0, errFailing }
+
 // TestRun: a command that exited 0 has all its own output, however late the copy reads it, and
 // Run returns about grace after it though a child holds the pipe; what the child writes later
 // is dropped.
@@ -304,6 +311,22 @@ func TestRun(t *testing.T) {
 	start := time.Now()
 	if err := Run(c, 500*time.Millisecond); err != nil || out.String() != want || time.Since(start) > 2500*time.Millisecond+2*time.Second {
 		t.Fatalf("Run = %v after %s with %d of %d bytes, equal %v", err, time.Since(start), out.Len(), size, out.String() == want)
+	}
+
+	// A writer that fails ends the copy and Run returns its error, though the command still
+	// writes: its pipe is closed, so it gets EPIPE instead of blocking, and exits 0 here.
+	c = exec.Command("/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
+	c.Stdout = failing{}
+	done := make(chan error, 1)
+	go func() { done <- Run(c, 500*time.Millisecond) }()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errFailing) {
+			t.Fatalf("Run with a failing writer = %v, want %v", err, errFailing)
+		}
+	case <-time.After(5 * time.Second):
+		c.Process.Kill()
+		t.Fatal("Run with a failing writer did not return within 5s")
 	}
 
 	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
