@@ -361,6 +361,26 @@ func TestRun(t *testing.T) {
 		t.Fatalf("Output = %v with %d bytes of stderr, want its ends", err, len(ee.Stderr))
 	}
 
+	// A command its context stops keeps the grace, counted from the stop, for what a child that
+	// holds its pipe writes, as exec's WaitDelay does.
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := filepath.Join(t.TempDir(), "ready")
+	c = exec.CommandContext(ctx, "/bin/sh", "-c", "(/bin/sleep 0.2; echo late) & : > \"$0\"; /bin/sleep 30", ready)
+	var held bytes.Buffer
+	c.Stdout = &held
+	go func() {
+		for range 500 {
+			if _, err := os.Stat(ready); err == nil {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if err := Run(c, time.Second); err == nil || held.String() != "late\n" {
+		t.Fatalf("Run stopped = %v with %q, want an error and the child's late output", err, held.String())
+	}
+
 	// A command that exits without reading a stdin larger than a pipe, whose child holds its
 	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
 	c = exec.Command("/bin/sh", "-c", "exec 3<&0; /bin/sleep 5 <&3 & exit 0")
