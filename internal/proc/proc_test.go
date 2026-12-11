@@ -262,7 +262,7 @@ func TestLoadAvgReadsHost(t *testing.T) {
 			}
 		})
 	}
-	// A sysctl that exited 0 has answered, though a child of it holds its stdout 5s more.
+	// A sysctl that exited 0 has answered, though a child of it holds its stdout.
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sysctl"), []byte("#!/bin/sh\n"+testwait.NewHold(t, "").Sh+"echo '{ 1.50 1.20 1.00 }'\n"), 0o755); err != nil {
 		t.Fatal(err)

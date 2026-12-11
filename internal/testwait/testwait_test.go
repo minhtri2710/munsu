@@ -2,6 +2,7 @@ package testwait
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -67,6 +68,25 @@ func TestHold(t *testing.T) {
 		t.Fatalf("after its release the pipe read %q and ended %v, want late and EOF", got, ended)
 	}
 
+	// A command that starts only after its holder was let go, as a stalled start can once the
+	// fallback fires, does not wait for a writer that is gone: the holder runs then and ends, and
+	// Block returns.
+	for _, block := range []bool{false, true} {
+		h := NewHold(t, "echo late")
+		h.Release()
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		sh := h.Sh + "echo out"
+		if block {
+			sh = h.Block + "echo out"
+		}
+		start := time.Now()
+		out, err := exec.CommandContext(ctx, "/bin/sh", "-c", sh).Output()
+		if err != nil || !strings.Contains(string(out), "out") || time.Since(start) > 2*time.Second {
+			t.Fatalf("a start after the release (Block %v) = %q, %v after %s, want out at once", block, out, err, time.Since(start))
+		}
+	}
+
 	// A test that never lets its holder go has its cleanup do it.
 	r, w, err = os.Pipe()
 	if err != nil {
@@ -93,7 +113,8 @@ func TestHold(t *testing.T) {
 	}
 	defer r.Close()
 	owner := exec.Command(os.Args[0], "-test.run=^TestHold$", "-test.count=1")
-	owner.Env = append(os.Environ(), "MUNSU_TEST_HOLD_OWNER=1")
+	// The killed owner runs no cleanup, so its temp dirs go in one this test owns.
+	owner.Env = append(os.Environ(), "MUNSU_TEST_HOLD_OWNER=1", "TMPDIR="+t.TempDir())
 	owner.Stdout = w
 	stderr, err := owner.StderrPipe()
 	if err != nil {
