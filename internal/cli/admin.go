@@ -791,7 +791,10 @@ func (a *app) pluginCmd() *cobra.Command {
 	disable.Long = "Disable a plugin. A pending apply of a disabled plugin still runs its hook: fix what it names and run munsu stop again."
 	return group("plugin", "Plugins", pluginExample,
 		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), Example: `munsu plugin list`, RunE: func(*cobra.Command, []string) error {
-			l := a.e.Plugins.List()
+			l, err := a.e.Plugins.List()
+			if err != nil {
+				return fmt.Errorf("%w; make %s a readable dir, then run munsu plugin list", err, a.e.Home.Plugins())
+			}
 			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},

@@ -334,7 +334,11 @@ func (a *app) configForm(project string) error {
 	was := get(c)
 	v := was
 	var plugins []string
-	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: a.offer(project)}
+	offer, err := a.offer(project)
+	if err != nil {
+		return err
+	}
+	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: offer}
 	if project != "" {
 		s.inherit = c
 	}
@@ -787,17 +791,21 @@ func (a *app) form(fs ...huh.Field) error {
 }
 
 // offer is the installed plugins neither active nor disabled for project, "" for the defaults.
-func (a *app) offer(project string) []string {
+func (a *app) offer(project string) ([]string, error) {
 	c := a.e.Config
 	disabled := c.Plugins.Disabled
 	if project != "" {
 		disabled = c.Projects[project].DisabledPlugins
 	}
+	ents, err := plugin.Entries(a.e.Home)
+	if err != nil {
+		return nil, fmt.Errorf("the plugins to offer: %w; make %s a readable dir", err, a.e.Home.Plugins())
+	}
 	var out []string
-	for _, e := range plugin.Entries(a.e.Home) {
+	for _, e := range ents {
 		if n := e.Name(); e.IsDir() && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
 			out = append(out, n)
 		}
 	}
-	return out
+	return out, nil
 }

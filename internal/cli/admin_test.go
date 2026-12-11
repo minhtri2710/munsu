@@ -137,9 +137,19 @@ func TestPluginListInstalled(t *testing.T) {
 	}{
 		{"fresh home", "[" + delivery + "," + notify + "]"},
 		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + delivery + "," + notify + "]"},
+		{"plugin dir that cannot be read", ""},
 	} {
 		if c.name == "plugin dir" {
 			r.plugin(t)
+		}
+		if c.want == "" {
+			os.Chmod(r.h.Plugins(), 0)
+			code := r.run("plugin", "list")
+			os.Chmod(r.h.Plugins(), 0o700)
+			if code == 0 || !strings.Contains(r.err.String(), r.h.Plugins()) || !strings.Contains(r.err.String(), "permission denied") {
+				t.Errorf("%s: exit %d: %s%s", c.name, code, r.out.String(), r.err.String())
+			}
+			continue
 		}
 		var got, want any
 		code := r.run("plugin", "list")

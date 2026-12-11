@@ -239,7 +239,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles(config.ProjectRoles(p), c.Projects[p].Roles)
 	}
-	ps := plugin.List(h, c)
+	ps := plugin.Configured(h, c)
 	for _, s := range ps {
 		if s.State == plugin.Quarantined {
 			bad("plugin "+s.Name, fmt.Errorf("%s; %s", s.Cause, plugin.EnableStep(s.Name)))

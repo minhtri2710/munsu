@@ -44,6 +44,16 @@ type env struct {
 	p *Host
 }
 
+// list is e.p.List, which must not fail.
+func (e *env) list() []Status {
+	e.t.Helper()
+	st, err := e.p.List()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return st
+}
+
 func newEnv(t *testing.T) *env {
 	h := store.Home{Root: filepath.Join(t.TempDir(), ".munsu")}
 	os.MkdirAll(h.Root, 0o700)
@@ -354,7 +364,7 @@ func TestEnableClearsQuarantine(t *testing.T) {
 	if _, err := os.Stat(e.h.Config()); err == nil {
 		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
 	}
-	if st := e.p.List(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
+	if st := e.list(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
 		t.Fatalf("list %+v", st)
 	}
 	e.enable("a", "")
@@ -536,11 +546,11 @@ func TestBuiltin(t *testing.T) {
 	}
 	os.WriteFile(bin+".out", []byte("{"), 0o600)
 	e.p.Run(context.Background(), []string{"notify"}, call)
-	if st := e.p.List(); len(st) != 2 || st[0].State != "quarantined" || st[1].Name != "github-delivery" {
+	if st := e.list(); len(st) != 2 || st[0].State != "quarantined" || st[1].Name != "github-delivery" {
 		t.Fatalf("list %+v", st)
 	}
 	e.enable("notify", "")
-	if st := e.p.List(); st[0].State != "enabled" || len(e.c.Plugins.Pins) != 0 {
+	if st := e.list(); st[0].State != "enabled" || len(e.c.Plugins.Pins) != 0 {
 		t.Fatalf("after enable: %+v pins %+v", st, e.c.Plugins.Pins)
 	}
 	contains(t, RunBuiltin("nosuch", nil, nil, nil), `no built-in plugin "nosuch"`)
@@ -742,7 +752,7 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
 	want := []Status{{"b", "user", "", "enabled", "", nil}, {"a", "user", "", "disabled", "", nil}, {"c", "user", "p", "enabled", "", nil}, {"a", "user", "p", "enabled", "", nil},
 		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"github-delivery", "built-in", "", "installed", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
-	if got := e.p.List(); !reflect.DeepEqual(got, want) {
+	if got := e.list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list %+v", got)
 	}
 }
@@ -758,7 +768,7 @@ func TestListInstalled(t *testing.T) {
 	e.install("notify")
 	os.MkdirAll(e.h.Plugins("empty"), 0o700)
 	os.WriteFile(e.h.Plugins("afile"), nil, 0o600)
-	got := e.p.List()
+	got := e.list()
 	if len(got) != 6 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
 		!reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", State: "installed", Commands: []string{"merge"}}) ||
 		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
@@ -769,7 +779,7 @@ func TestListInstalled(t *testing.T) {
 	}
 	e.enable("idle", "p")
 	e.enable("notify", "p")
-	if got := e.p.List(); len(got) != 6 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
+	if got := e.list(); len(got) != 6 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
 		!reflect.DeepEqual(got[2], Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
 		t.Fatalf("list after enable %+v", got)
 	}
@@ -911,7 +921,7 @@ func TestCommand(t *testing.T) {
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n#\n"), 0o600)
 	e.enable("forge", "q")
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n"), 0o600)
-	if st := e.p.List(); st[2].Name != "forge" || st[2].State != "quarantined" || !slices.Equal(st[2].Commands, []string{"merge"}) {
+	if st := e.list(); st[2].Name != "forge" || st[2].State != "quarantined" || !slices.Equal(st[2].Commands, []string{"merge"}) {
 		t.Fatalf("list %+v", st)
 	}
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("commands: [\n"), 0o600)

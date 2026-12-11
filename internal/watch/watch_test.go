@@ -5855,8 +5855,8 @@ func TestNoticeHook(t *testing.T) {
 	}
 	f.w.jobs.Wait()
 	restart()
-	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.dir("t1").Hook(f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.List()[0].State != "enabled" {
-		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.List())
+	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.dir("t1").Hook(f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.Configured()[0].State != "enabled" {
+		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.Configured())
 	}
 }
 

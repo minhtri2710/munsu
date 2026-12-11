@@ -301,7 +301,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	if in.CfgErr != nil {
 		s.ConfigError, s.ConfigStep = esc.Strip(in.CfgErr.Error()), in.ConfigStep
 	} else {
-		statuses = e.Plugins.List()
+		statuses = e.Plugins.Configured()
 	}
 	children := map[string][]string{}
 	for _, t := range ts {
