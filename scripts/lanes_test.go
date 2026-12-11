@@ -442,7 +442,8 @@ func TestDarwin(t *testing.T) {
 // TestLinux runs linux.sh with stub colima, docker, ps and sleep first on PATH under a temp HOME, from
 // a copy of lanes/ inside a throwaway repo. The stub colima keeps the profile's state in
 // $HOME/ci.state (no file: no profile; start waits while $HOME/hold.start exists, stop while
-// $HOME/hold.stop does); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
+// $HOME/hold.stop does, or until fd 9, the read end of a pipe only the test writes, closes, as
+// when the test dies; it refuses to hold with no fd 9); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
 // `ps -a`, and keeps the lane script of `run` in $HOME/lane.sh with rc STUB_RUN; the stub ps answers
 // from $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
 // lstart unless they are C and UTC0; the stub sleep, while $HOME/nap exists, runs it instead of
@@ -479,6 +480,7 @@ func TestLinux(t *testing.T) {
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
 		{"TERM during the final release", "", "", "", "", "release", 0, []string{"colima stopped", "LINUX EXIT=0"}, "INTERRUPTED"},
 		{"TERM during colima start", "", "", "", "", "start", 143, []string{"colima start ci", "LINUX EXIT=143"}, "run (bound"},
+		{"the test dies during colima start", "", "", "", "", "orphan", 0, []string{"colima start ci", "LINUX EXIT=0"}, "INTERRUPTED"},
 		{"colima lock of another owner, then freed", "", "", "", "", "lockwait", 0, []string{"lock held by: stuck: x; waiting", create, "LINUX EXIT=0"}, "ABORT"},
 		{"holder whose runner lives", "4100002", "", "4100002 lstart= " + st + "\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder whose pid has another start", "4100002", "", "4100002 lstart= " + st2 + "\n", "", "", 0, []string{"colima stopped"}, "live holders"},
@@ -496,6 +498,7 @@ func TestLinux(t *testing.T) {
 				"term":     {"; waiting", "", ""},
 				"release":  {"(last holder)", "stop", ""},
 				"start":    {"colima start ci", "start", ""},
+				"orphan":   {"colima start ci", "start", ""},
 				"lockwait": {"", "", `rm -rf "$HOME/.cache/munsu-lanes/locks/colima-ci"`},
 				"psfail":   {"\x00 never logged", "", ""},
 			}[r.run]
@@ -510,10 +513,17 @@ func TestLinux(t *testing.T) {
 				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
 				filepath.Join(bin, "sleep"):  "#!/bin/sh\n[ -f \"$HOME/nap\" ] || exec " + real["sleep"] + " \"$@\"\n. \"$HOME/nap\"\n",
 				filepath.Join(bin, "colima"): `#!/bin/sh
+hold() {
+  [ -f "$1" ] || return 0
+  { : <&9; } 2>/dev/null || { echo "colima stub: no owner pipe on fd 9"; exit 9; }
+  while [ -f "$1" ]; do sleep 0.1; done 9<&- & w=$!
+  ( read -r _ <&9; kill $w 2>/dev/null ) & r=$!
+  wait $w; kill $r 2>/dev/null
+}
 case $1 in
 list) [ -f "$HOME/ci.state" ] && echo "ci $(cat "$HOME/ci.state") aarch64";;
-start) echo "colima $*"; while [ -f "$HOME/hold.start" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Running > "$HOME/ci.state";;
-stop) while [ -f "$HOME/hold.stop" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
+start) echo "colima $*"; hold "$HOME/hold.start"; echo Running > "$HOME/ci.state";;
+stop) hold "$HOME/hold.stop"; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
 esac
 `,
 				filepath.Join(bin, "docker"): `#!/bin/sh
@@ -563,7 +573,7 @@ esac
 			if _, err := strconv.Atoi(r.run); err == nil {
 				run = r.run
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "STUB_TEST="+strconv.Itoa(os.Getpid()), "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
 			repo, sha := laneRepo(t, env)
 			lanes := filepath.Join(repo, "scripts", "lanes")
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
@@ -575,9 +585,14 @@ esac
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
 				log = filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", sha[:7]+".log")
 			}
-			c.Env = env
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pw.Close(); pr.Close() })
+			// fd 9: linux.sh takes fd 3 for itself.
+			c.Env, c.ExtraFiles = env, []*os.File{nil, nil, nil, nil, nil, nil, pr}
 			var out []byte
-			var err error
 			if kind.at != "" {
 				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				// A file, not a pipe, so the wait never hangs on a lane child holding it open.
@@ -587,7 +602,9 @@ esac
 				}
 				defer of.Close()
 				c.Stdout, c.Stderr = of, of
-				if err := c.Start(); err != nil {
+				err = c.Start()
+				pr.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
 				done := make(chan error, 1)
@@ -596,6 +613,9 @@ esac
 					data, _ := os.ReadFile(log)
 					return fmt.Sprintf("log %q", data), strings.Contains(string(data), kind.at)
 				}, func() error {
+					if r.run == "orphan" {
+						return pw.Close()
+					}
 					err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM)
 					if err == nil {
 						os.Remove(filepath.Join(home, "hold."+kind.hold))
