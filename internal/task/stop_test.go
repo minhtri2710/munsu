@@ -1960,8 +1960,8 @@ type ownerProc struct {
 	r, hold, said *os.File
 }
 
-// startOwner opens the ownerProc's three pipes with pipe and starts it with start. When either
-// fails, it closes every pipe end it opened.
+// startOwner starts an ownerProc; pipe and start are os.Pipe and (*exec.Cmd).Start but where a
+// test makes them fail.
 func startOwner(pipe func() (*os.File, *os.File, error), start func(*exec.Cmd) error) (o *ownerProc, err error) {
 	var ends []*os.File
 	defer func() {
@@ -2006,22 +2006,18 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 	for failAt := 1; failAt <= 4; failAt++ {
 		var opened []*os.File
 		calls := 0
-		fail := errors.New("injected")
+		pipeFails, startFails := errors.New("pipe failed"), errors.New("start failed")
 		pipe := func() (*os.File, *os.File, error) {
 			if calls++; calls == failAt {
-				return nil, nil, fail
+				return nil, nil, pipeFails
 			}
 			r, w, err := os.Pipe()
 			opened = append(opened, r, w)
 			return r, w, err
 		}
-		start := func(c *exec.Cmd) error {
-			if failAt == 4 {
-				return fail
-			}
-			return c.Start()
-		}
-		if _, err := startOwner(pipe, start); err != fail {
+		// start never starts the owner, so this loop runs no process whatever startOwner does.
+		start := func(*exec.Cmd) error { return startFails }
+		if _, err := startOwner(pipe, start); err != map[bool]error{true: startFails, false: pipeFails}[failAt == 4] {
 			t.Fatalf("fail at %d: %v", failAt, err)
 		}
 		for i, f := range opened {
