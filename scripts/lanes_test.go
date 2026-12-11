@@ -172,7 +172,9 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 // STUB_GATE by its E2E_HOSTS. STUB_ROOT makes the tmux selection leave an e2e root with an owner
 // record (golden $STUB_GOLDEN with /TMPDIR set to this run's TMPDIR, or for "other" to
 // /tmp/elsewhere), a socket per server and TestRexLive's rex wrapper, which logs its call, for
-// "link" a symlink to it, or for "binlink" in a symlinked bin; STUB_HOLD makes it wait for a TERM.
+// "link" a symlink to it, or for "binlink" in a symlinked bin; STUB_HOLD makes it ignore TERM and
+// wait for its group's end or for fd 3, the test's pipe, to close, then exit STUB_TMUX; the body's
+// GUARD ends the loop it leaves. It refuses to hold with no fd 3, as a read of it would not wait.
 const stubGo = `#!/bin/sh
 case $1 in
 env) echo "/stub/$2"; exit 0;;
@@ -199,8 +201,10 @@ tmux)
     sed "s|/TMPDIR|$d|" "$STUB_GOLDEN" > "$r/owner"
   fi
   if [ -n "${STUB_HOLD-}" ]; then
+    { : <&3; } 2>/dev/null || { echo "no owner pipe" >> "$STUB_LOG"; exit 9; }
     trap '' TERM; echo "held $$" >> "$STUB_LOG"
-    while :; do [ -d "$TMPDIR" ] || echo "tmpdir gone while running" >> "$STUB_LOG"; sleep 0.1; done
+    while :; do [ -d "$TMPDIR" ] || echo "tmpdir gone while running" >> "$STUB_LOG"; sleep 0.1; done 3<&- &
+    read -r _ <&3
   fi
   exit ${STUB_TMUX:-0};;
 herdr) exit ${STUB_HERDR:-0};;
@@ -218,7 +222,9 @@ const rexApp = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/M
 // fails makes it exit 1; no row runs rex; the body sees none of the four set and a HOME in the run
 // dir; the run dir and TMPDIR are gone after every exit. The lock: a live holder (a sleep) makes
 // the run wait and a TERM there leaves the holder, the lock and the first run's runner.log alone; a
-// gone holder is reclaimed. A TERM during the body ends its process group. An e2e root whose owner
+// gone holder is reclaimed. A TERM during the body ends its process group. darwin.sh gets fd 3, the
+// read end of a pipe only the test writes, as a lane run started by a test would: a test that dies
+// during the body closes it, and the run ends on its own, the held stub with it. An e2e root whose owner
 // record names this run's TMPDIR has its servers killed and the e2e suite's sweep run; one another
 // process made is left alone.
 func TestDarwin(t *testing.T) {
@@ -268,6 +274,7 @@ func TestDarwin(t *testing.T) {
 		{"live lock holder, TERM while waiting", "@ all t", "", "livelock", 143, []string{"lock held by", "DARWIN EXIT=143"}, "reclaiming"},
 		{"gone lock holder", "@ all t", "", "gonelock", 0, append([]string{"reclaiming", "sweeping"}, green...), "lock held by"},
 		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "gone while running"},
+		{"the test dies during the body", "@ all t", "STUB_HOLD=1", "orphan", 0, []string{"TMUX EXIT=0", "DARWIN EXIT=0"}, "INTERRUPTED"},
 		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "/a/s.sock --autostart=false server stop", "e2e sweep of", "no e2e root left"}, ""},
 		{"e2e sweep fails", "@ all t", "STUB_ROOT=fail", "root", 0, []string{"e2e sweep of", "rc=7", "no e2e root left"}, ""},
 		{"rex wrapper that is a symlink", "@ all t", "STUB_ROOT=link", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
@@ -364,18 +371,29 @@ func TestDarwin(t *testing.T) {
 			}
 			defer f.Close()
 			c := exec.Command("sh", append([]string{filepath.Join(repo, "scripts", "lanes", "darwin.sh")}, strings.Fields(strings.ReplaceAll(r.args, "@", sha))...)...)
-			c.Env, c.Stdout, c.Stderr = env, f, f
-			if err := c.Start(); err != nil {
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pw.Close() })
+			c.Env, c.Stdout, c.Stderr, c.ExtraFiles = env, f, f, []*os.File{pr}
+			err = c.Start()
+			pr.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
-			at := map[string]string{"livelock": "; waiting", "hold": "held "}[r.kind]
+			at := map[string]string{"livelock": "; waiting", "hold": "held ", "orphan": "held "}[r.kind]
+			term := func() error { return c.Process.Signal(syscall.SIGTERM) }
+			if r.kind == "orphan" {
+				term = pw.Close
+			}
 			err = waitTerm(t, done, func() (string, bool) {
 				data, _ := os.ReadFile(f.Name())
 				log, _ := os.ReadFile(calls)
 				return fmt.Sprintf("output %q, calls %q", data, log), at != "" && strings.Contains(string(data)+string(log), at)
-			}, func() error { return c.Process.Signal(syscall.SIGTERM) }, func() { c.Process.Kill() })
+			}, term, func() { c.Process.Kill() })
 			data, _ := os.ReadFile(f.Name())
 			log, _ := os.ReadFile(calls)
 			got := string(data) + string(log)
