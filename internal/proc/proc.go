@@ -137,8 +137,7 @@ func output(wait time.Duration, name string, args ...string) ([]byte, error) {
 	defer cancel()
 	c := exec.CommandContext(ctx, name, args...)
 	c.Env = append(os.Environ(), "LC_ALL=C")
-	c.WaitDelay = time.Second
-	out, err := c.Output()
+	out, err := Output(c, time.Second)
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("%s did not answer within %s", name, wait)
 	}

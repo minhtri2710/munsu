@@ -1,6 +1,7 @@
 package esc
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -22,6 +23,17 @@ func Strip(s string) string {
 }
 
 func OneLine(s string) string { return strings.Join(strings.Fields(Strip(s)), " ") }
+
+// Line is s on one line, still told apart from any other string: s itself when it is valid
+// UTF-8 whose every rune prints, with no space at either end and no leading quote, else s
+// Go-quoted, which escapes every control and format character.
+func Line(s string) string {
+	if utf8.ValidString(s) && !strings.HasPrefix(s, `"`) && strings.TrimSpace(s) == s &&
+		strings.IndexFunc(s, func(r rune) bool { return !strconv.IsPrint(r) }) < 0 {
+		return s
+	}
+	return strconv.Quote(s)
+}
 
 // Ends keeps the first head and last tail runes of s, joined by " ... " when it cuts.
 func Ends(s string, head, tail int) string {
