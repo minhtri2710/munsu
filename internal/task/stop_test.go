@@ -1952,39 +1952,95 @@ func owned(t *testing.T) *os.File {
 	return r
 }
 
+// ownerProc stands in for the process that runs a test: it holds the writer of r as fd 3 and
+// blocks reading its stdin, hold's pipe, forking nothing. On TERM it closes the writer and execs
+// another program under its pid, as a reused pid would; it says ready, then replaced, on said.
+type ownerProc struct {
+	cmd           *exec.Cmd
+	r, hold, said *os.File
+}
+
+// startOwner opens the ownerProc's three pipes with pipe and starts it with start. When either
+// fails, it closes every pipe end it opened.
+func startOwner(pipe func() (*os.File, *os.File, error), start func(*exec.Cmd) error) (o *ownerProc, err error) {
+	var ends []*os.File
+	defer func() {
+		if err != nil {
+			for _, f := range ends {
+				f.Close()
+			}
+		}
+	}()
+	for range 3 {
+		r, w, err := pipe()
+		if err != nil {
+			return nil, err
+		}
+		ends = append(ends, r, w)
+	}
+	r, w, stdin, hold, said, stdout := ends[0], ends[1], ends[2], ends[3], ends[4], ends[5]
+	cmd := exec.Command("sh", "-c", `trap 'exec 3>&-; exec sh -c "echo replaced; read x"' TERM; echo ready; read x`)
+	cmd.Stdin, cmd.Stdout, cmd.ExtraFiles = stdin, stdout, []*os.File{w}
+	if err := start(cmd); err != nil {
+		return nil, err
+	}
+	w.Close()
+	stdin.Close()
+	stdout.Close()
+	return &ownerProc{cmd, r, hold, said}, nil
+}
+
+func (o *ownerProc) close() {
+	o.cmd.Process.Kill()
+	o.cmd.Wait()
+	o.hold.Close()
+	o.said.Close()
+	o.r.Close()
+}
+
 // TestSeatGroupsEndWithTheirOwner: a seat group TestCloseEndsSeatGroup starts ends once the
 // process that runs the test is gone, as when the test binary is killed, so none outlives it,
-// also when that process's pid then runs another program, as after the pid is reused.
+// also when that process's pid then runs another program, as after the pid is reused. An owner
+// that fails to start leaves none of its pipes open.
 func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
+	for failAt := 1; failAt <= 4; failAt++ {
+		var opened []*os.File
+		calls := 0
+		fail := errors.New("injected")
+		pipe := func() (*os.File, *os.File, error) {
+			if calls++; calls == failAt {
+				return nil, nil, fail
+			}
+			r, w, err := os.Pipe()
+			opened = append(opened, r, w)
+			return r, w, err
+		}
+		start := func(c *exec.Cmd) error {
+			if failAt == 4 {
+				return fail
+			}
+			return c.Start()
+		}
+		if _, err := startOwner(pipe, start); err != fail {
+			t.Fatalf("fail at %d: %v", failAt, err)
+		}
+		for i, f := range opened {
+			if err := f.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Errorf("fail at %d: pipe end %d was left open", failAt, i)
+			}
+		}
+	}
 	for _, tc := range []struct{ cmd, end string }{{hupTrap, "killed"}, {hupChild, "killed"}, {hupSlow, "killed"}, {hupTrap, "pid reused"}} {
 		cmd := tc.cmd
-		r, w, err := os.Pipe()
+		o, err := startOwner(os.Pipe, (*exec.Cmd).Start)
 		if err != nil {
 			t.Fatal(err)
 		}
-		// The owner holds the writer as fd 3 and blocks reading its stdin, forking nothing. On
-		// TERM it closes the writer and execs another program under its pid, as a reused pid
-		// would; it says ready, then replaced, on its stdout.
-		owner := exec.Command("sh", "-c", `trap 'exec 3>&-; exec sh -c "echo replaced; read x"' TERM; echo ready; read x`)
-		stdin, hold, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		said, stdout, err := os.Pipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		owner.Stdin, owner.Stdout, owner.ExtraFiles = stdin, stdout, []*os.File{w}
-		if err := owner.Start(); err != nil {
-			t.Fatal(err)
-		}
-		w.Close()
-		stdin.Close()
-		stdout.Close()
-		t.Cleanup(func() { owner.Process.Kill(); owner.Wait(); hold.Close(); said.Close(); r.Close() })
+		t.Cleanup(o.close)
+		owner, r := o.cmd, o.r
 		lines := make(chan string)
 		go func() {
-			s := bufio.NewScanner(said)
+			s := bufio.NewScanner(o.said)
 			for s.Scan() {
 				lines <- s.Text()
 			}
