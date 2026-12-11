@@ -140,7 +140,10 @@ func (w *watcher) sidebar(ts []*task.Task, ps *pass) {
 	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 && len(w.needs) == 0 {
-		data, _ := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
+		data, err := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once("", key{"watch.needs read", ""}, fmt.Sprintf("%v; a host it names keeps its count of seats that need you", err))
+		}
 		w.noted = string(data)
 		names = strings.Fields(w.noted)
 	}

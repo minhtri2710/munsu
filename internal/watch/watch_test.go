@@ -3495,10 +3495,12 @@ func TestSidebar(t *testing.T) {
 		name, needs string
 		want        []string
 		noSidebar   bool // the host has no sidebar, and seat t1/soldier-1 needs you
+		logs        int
 	}{
-		{"a restarted watcher with no watch.needs calls no host", "", nil, false},
-		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}, false},
-		{"a restarted watcher calls a host with no sidebar in watch.needs never", "fake\n", nil, true},
+		{"a restarted watcher with no watch.needs calls no host", "", nil, false, 0},
+		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}, false, 0},
+		{"a restarted watcher calls a host with no sidebar in watch.needs never", "fake\n", nil, true, 0},
+		{"a restarted watcher logs a watch.needs it cannot read once", "/", nil, false, 1},
 	} {
 		g := newFixture(t)
 		if g.host.noSidebar = tc.noSidebar; tc.noSidebar {
@@ -3509,7 +3511,13 @@ func TestSidebar(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if tc.needs != "" {
+		switch tc.needs {
+		case "":
+		case "/":
+			if err := os.Mkdir(g.e.Home.WatchNeeds(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		default:
 			if err := os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -3520,6 +3528,9 @@ func TestSidebar(t *testing.T) {
 			if data, _ := os.ReadFile(g.e.Home.WatchNeeds()); !slices.Equal(g.host.reports, want) || len(data) != 0 {
 				t.Fatalf("%s: reports %q, want %q; watch.needs %q", tc.name, g.host.reports, want, data)
 			}
+		}
+		if n := len(slices.DeleteFunc(slices.Clone(g.logs), func(l string) bool { return !strings.Contains(l, "keeps its count of seats that need you") })); n != tc.logs {
+			t.Fatalf("%s: logs %q", tc.name, g.logs)
 		}
 	}
 	f := newFixture(t)
@@ -4690,6 +4701,66 @@ func TestBusyHold(t *testing.T) {
 				t.Fatalf("lead %v", f.inbox("t1", "lead"))
 			}
 			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.sd("t1", tc.seat).Inbox() + "/: " + mail[0] + " from lead."}, nil)
+		})
+	}
+}
+
+// TestPollUnreadable: a seat's file a poll reads that cannot be read is logged once, never taken
+// for one that is missing.
+func TestPollUnreadable(t *testing.T) {
+	t.Parallel()
+	as := func(dir bool, p func(sd taskdir.SeatDir) string) func(f *fixture) {
+		return func(f *fixture) {
+			p := p(f.sd("t1", "soldier-1"))
+			err := os.RemoveAll(p)
+			if dir {
+				err = errors.Join(err, os.Mkdir(p, 0o700))
+			} else {
+				err = errors.Join(err, os.WriteFile(p, nil, 0o600))
+			}
+			if err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	missing := func(p func(sd taskdir.SeatDir) string) func(f *fixture) {
+		return func(f *fixture) {
+			if err := os.RemoveAll(p(f.sd("t1", "soldier-1"))); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	gone := func(f *fixture) { f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"} }
+	for _, tc := range []struct {
+		name  string
+		setup []func(f *fixture)
+		want  string
+	}{
+		{"a live seat with no hook state or acks", []func(f *fixture){missing(taskdir.SeatDir.Busy), missing(taskdir.SeatDir.Ack)}, ""},
+		{"its hook state", []func(f *fixture){as(true, taskdir.SeatDir.Busy)}, "read the hook state of t1/soldier-1: "},
+		{"its acks", []func(f *fixture){missing(taskdir.SeatDir.Busy), as(false, taskdir.SeatDir.Ack)}, "read the acks of t1/soldier-1: "},
+		{"a gone pane with no saved screen", []func(f *fixture){missing(taskdir.SeatDir.Screen), gone}, ""},
+		{"a gone pane's saved screen", []func(f *fixture){as(true, taskdir.SeatDir.Screen), gone}, "read the saved screen of t1/soldier-1: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			for _, s := range tc.setup {
+				s(f)
+			}
+			f.files()
+			f.panes()
+			f.panes()
+			var got []string
+			for _, l := range f.logs {
+				if strings.HasPrefix(l, "read the hook state of ") || strings.HasPrefix(l, "read the acks of ") || strings.HasPrefix(l, "read the saved screen of ") {
+					got = append(got, l)
+				}
+			}
+			if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || !strings.HasPrefix(got[0], tc.want)) {
+				t.Fatalf("logs %q, want one %q", f.logs, tc.want)
+			}
 		})
 	}
 }

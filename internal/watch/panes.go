@@ -259,8 +259,11 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	w.kept(t, s, a, sn, rd)
 	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
-	fi, _ := os.Lstat(w.seatDir(t, s).Busy())
-	data, _ := w.seatDir(t, s).ReadBusy()
+	fi, ferr := os.Lstat(w.seatDir(t, s).Busy())
+	data, err := w.seatDir(t, s).ReadBusy()
+	if err := cmp.Or(err, ferr); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once(t.ID, key{"busy", tag}, fmt.Sprintf("read the hook state of %s: %v; its screen alone tells its turns", tag, err))
+	}
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen.
@@ -355,7 +358,10 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
-		data, _ := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
+		data, err := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("read the saved screen of %s: %v; its exit notice shows no last screen", seatTag(t, s), err))
+		}
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
@@ -511,7 +517,10 @@ func screenHash(screen []string) string {
 // acked reports an ack written since the seat's process started, so an earlier
 // generation's acks never close this one's window.
 func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
-	ents, _ := os.ReadDir(w.seatDir(t, s).Ack())
+	ents, err := os.ReadDir(w.seatDir(t, s).Ack())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once(t.ID, key{"ack", seatTag(t, s)}, fmt.Sprintf("read the acks of %s: %v; no ack closes its window", seatTag(t, s), err))
+	}
 	for _, d := range ents {
 		if fi, err := d.Info(); err == nil && !fi.ModTime().Before(since) {
 			return true
