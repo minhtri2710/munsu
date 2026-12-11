@@ -62,9 +62,10 @@ func (e *Ends) Bytes() []byte {
 // that exited 0, and c's own output is whole; what a child writes after the drain is dropped.
 // A c.Stdin that is no file is fed through a pipe of Run's own too, which Run closes once c
 // exits, so a child holding stdin cannot hold Run on a write c never read.
-func Run(c *exec.Cmd, grace time.Duration) error {
+func Run(c *exec.Cmd, grace time.Duration) (err error) {
 	var in *os.File
 	var fed chan struct{}
+	var inErr error
 	if src := c.Stdin; src != nil {
 		if _, ok := src.(*os.File); !ok {
 			r, w, err := os.Pipe()
@@ -73,7 +74,8 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 			}
 			c.Stdin, in, fed = r, w, make(chan struct{})
 			defer r.Close()
-			go func() { io.Copy(w, src); w.Close(); close(fed) }()
+			// A write c did not take is not an error; a read of src that fails is.
+			go func() { io.Copy(w, &readErr{r: src, err: &inErr}); w.Close(); close(fed) }()
 		}
 	}
 	var rs, ws []*os.File
@@ -101,15 +103,15 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 			r.Close()
 		}
 	}()
-	err := c.Start()
+	err = c.Start()
 	for _, w := range ws {
 		w.Close()
 	}
 	if in != nil {
 		c.Stdin.(*os.File).Close()
-		// c has exited or never started: what it did not read is no one's, so a write still
-		// blocked on a pipe a child holds stops here.
-		defer func() { in.SetWriteDeadline(time.Unix(1, 0)); <-fed }()
+		// On return c has exited or never started and its output is copied: what it did not read
+		// is no one's, so a write still blocked on a pipe a child holds stops then.
+		defer func() { in.SetWriteDeadline(time.Unix(1, 0)); <-fed; err = cmp.Or(err, inErr) }()
 	}
 	if err != nil {
 		return err
@@ -118,11 +120,16 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 	// blocking on a pipe no one reads; Run returns that error when c's own end does not fail.
 	var wg sync.WaitGroup
 	errs := make([]error, len(rs))
+	outs := make([]*writeErr, len(rs))
 	for i, r := range rs {
+		outs[i] = &writeErr{w: dsts[i]}
 		wg.Go(func() {
-			if _, err := io.Copy(dsts[i], r); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-				errs[i] = err
+			_, err := io.Copy(outs[i], r)
+			if outs[i].err != nil {
+				errs[i] = outs[i].err
 				r.Close()
+			} else if !errors.Is(err, os.ErrDeadlineExceeded) {
+				errs[i] = err
 			}
 		})
 	}
@@ -138,7 +145,8 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 		<-copied
 		for i, r := range rs {
 			if errs[i] == nil {
-				errs[i] = drain(r, dsts[i])
+				drain(r, outs[i])
+				errs[i] = outs[i].err
 			}
 		}
 	}
@@ -151,19 +159,19 @@ func Run(c *exec.Cmd, grace time.Duration) error {
 const maxDrain = 1 << 20
 
 // drain copies to w what r holds now, reading without blocking until it is empty or at EOF; it
-// returns w's first error, at which it stops.
-func drain(r *os.File, w io.Writer) (werr error) {
+// stops at w's first error.
+func drain(r *os.File, w *writeErr) {
 	r.SetReadDeadline(time.Time{})
 	rc, err := r.SyscallConn()
 	if err != nil {
-		return nil
+		return
 	}
 	p := make([]byte, 32<<10)
 	rc.Read(func(fd uintptr) bool {
 		for n := 0; n < maxDrain; {
 			k, err := syscall.Read(int(fd), p)
 			if k > 0 {
-				if _, werr = w.Write(p[:k]); werr != nil {
+				if _, err := w.Write(p[:k]); err != nil {
 					break
 				}
 				n += k
@@ -175,7 +183,39 @@ func drain(r *os.File, w io.Writer) (werr error) {
 		}
 		return true
 	})
-	return werr
+}
+
+// writeErr is w that keeps its first error, a short write being io.ErrShortWrite, so a
+// destination's error is told from a read's, whatever it wraps. It has no ReadFrom, so every byte
+// goes through Write.
+type writeErr struct {
+	w   io.Writer
+	err error
+}
+
+func (e *writeErr) Write(p []byte) (int, error) {
+	n, err := e.w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
+	if e.err == nil {
+		e.err = err
+	}
+	return n, err
+}
+
+// readErr is r that keeps its first error other than EOF in *err.
+type readErr struct {
+	r   io.Reader
+	err *error
+}
+
+func (e *readErr) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if err != nil && err != io.EOF && *e.err == nil {
+		*e.err = err
+	}
+	return n, err
 }
 
 // same is whether a and b are one writer, which exec gives one pipe so their order holds; a

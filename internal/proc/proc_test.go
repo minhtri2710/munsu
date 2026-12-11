@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -295,10 +296,20 @@ func (s *slow) Write(p []byte) (int, error) {
 
 var errFailing = errors.New("disk full")
 
-// failing is a writer that fails every write.
-type failing struct{}
+// failing is a writer whose every write fails with err, or with no err writes one byte short.
+type failing struct{ err error }
 
-func (failing) Write([]byte) (int, error) { return 0, errFailing }
+func (f failing) Write(p []byte) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
+	return len(p) - 1, nil
+}
+
+// badReader is a reader that fails at once.
+type badReader struct{}
+
+func (badReader) Read([]byte) (int, error) { return 0, errFailing }
 
 // TestRun: a command that exited 0 has all its own output, however late the copy reads it, and
 // Run returns about grace after it though a child holds the pipe; what the child writes later
@@ -315,15 +326,30 @@ func TestRun(t *testing.T) {
 	}
 
 	// A writer that fails ends the copy and Run returns its error, though the command still
-	// writes: its pipe is closed, so it gets EPIPE instead of blocking, and exits 0 here.
+	// writes: its pipe is closed, so it gets EPIPE instead of blocking, and exits 0 here. An
+	// error that wraps a deadline is the writer's too, and a short write is one.
 	// The context only ends a command that blocks, so a Run that does not close fails, not hangs.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	c = exec.CommandContext(ctx, "/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
-	c.Stdout = failing{}
-	start = time.Now()
-	if err := Run(c, 30*time.Second); !errors.Is(err, errFailing) || time.Since(start) > 3*time.Second {
-		t.Fatalf("Run with a failing writer = %v after %s, want %v at once", err, time.Since(start), errFailing)
+	for _, f := range []failing{{errFailing}, {fmt.Errorf("upload: %w", os.ErrDeadlineExceeded)}, {}} {
+		want := f.err
+		if want == nil {
+			want = io.ErrShortWrite
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		c = exec.CommandContext(ctx, "/bin/sh", "-c", "trap '' PIPE; /usr/bin/head -c 4194304 /dev/zero; exit 0")
+		c.Stdout = f
+		start = time.Now()
+		err := Run(c, 30*time.Second)
+		cancel()
+		if !errors.Is(err, want) || time.Since(start) > 3*time.Second {
+			t.Fatalf("Run with a writer failing %v = %v after %s, want it at once", want, err, time.Since(start))
+		}
+	}
+
+	// A stdin that fails to read is Run's error, as exec's is.
+	c = exec.Command("/bin/sh", "-c", "/bin/cat >/dev/null")
+	c.Stdin = badReader{}
+	if err := Run(c, 500*time.Millisecond); !errors.Is(err, errFailing) {
+		t.Fatalf("Run with a failing stdin = %v, want %v", err, errFailing)
 	}
 
 	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
