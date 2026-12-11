@@ -64,6 +64,8 @@ func TestConfigRefusals(t *testing.T) {
 		{"file names a valid user layout", "", "", "", map[string]string{"layouts/mine.yaml": mineYAML, "$HOME/cand.yaml": "defaults: {layout: mine}\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "layout: mine", ""},
 		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", settingsIn(builtins, false, pane.Tmux, worktree.GitWorktree, "solo"), "",
 			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", ""},
+		{"form with plugins a file", "", settingsIn(builtins, false, pane.Tmux, worktree.GitWorktree, "solo"), "", map[string]string{"plugins": ""}, nil,
+			"the plugins to offer: open $HOME/.munsu/plugins: not a directory; make $HOME/.munsu/plugins a readable dir", "", ""},
 		{"form with a config that does not parse", "projects: [\n", "", "", nil, nil,
 			"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"editor fixes a config that does not parse", "projects: [\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", ""},
