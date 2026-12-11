@@ -8,11 +8,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func tempDir(t *testing.T) string {
@@ -106,8 +107,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 
 	// A git that exited 0 has succeeded with what it wrote, and Run returns a second after it with no
-	// deadline on ctx, though a child of git holds its stdout and writes 5s later.
-	late := "#!/bin/sh\necho out\n(while kill -0 $$ 2>/dev/null; do /bin/sleep 0.05; done; /bin/sleep 5; echo late) &\n"
+	// deadline on ctx, though a child of git holds its stdout and writes later.
+	late := "#!/bin/sh\n" + testwait.NewHold(t, "echo late").Sh + "echo out\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +124,8 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// cutAt ends a ctx of its own once ready exists, and tells when.
+	// The fake marks when it is ready, and the cut waits for that, so it lands where a row means it
+	// to and not on the fake shell's own start, which load can stretch.
 	cutAt := func(ready string) (context.Context, <-chan time.Time) {
 		ctx, cancel := context.WithCancel(context.Background())
 		t.Cleanup(cancel)
@@ -152,19 +154,12 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 
 	// A git deaf to TERM is killed a second after ctx's end, and Run returns then, though a child of
-	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them. The
-	// child ends by itself in 5s, and the test kills it sooner.
-	deaf := "#!/bin/sh\ntrap '' TERM\n/bin/sleep 5 &\necho $! > \"$FAKE_OUT/deaf.tmp\"; /bin/mv \"$FAKE_OUT/deaf.tmp\" \"$FAKE_OUT/deaf\"\nwait\n"
+	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them.
+	h := testwait.NewHold(t, "")
+	deaf := "#!/bin/sh\ntrap '' TERM\n" + h.Sh + ": > \"$FAKE_OUT/deaf\"\n" + h.Block + "\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		if pid, err := os.ReadFile(filepath.Join(out, "deaf")); err == nil {
-			if n, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
-				syscall.Kill(n, syscall.SIGKILL)
-			}
-		}
-	})
 	ctx, cut = cutAt(filepath.Join(out, "deaf"))
 	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
 		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 1.5s of ctx's end", err)

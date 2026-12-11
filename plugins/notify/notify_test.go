@@ -18,6 +18,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 type fake struct {
@@ -119,8 +120,9 @@ func TestDesktop(t *testing.T) {
 		t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
 	}
 	// A desktop tool that exited 0 has notified, though a child of it holds its output.
+	held := testwait.NewHold(t, "").Sh
 	desktopArgv = func(string, string, bool) ([]string, error) {
-		return []string{"/bin/sh", "-c", "echo out; echo err >&2; /bin/sleep 5 &"}, nil
+		return []string{"/bin/sh", "-c", held + "echo out; echo err >&2"}, nil
 	}
 	run = prodRun
 	start := time.Now()

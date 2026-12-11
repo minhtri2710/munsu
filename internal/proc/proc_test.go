@@ -11,10 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 func put(t *testing.T, root, name, data string) {
@@ -261,7 +264,7 @@ func TestLoadAvgReadsHost(t *testing.T) {
 	}
 	// A sysctl that exited 0 has answered, though a child of it holds its stdout 5s more.
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "sysctl"), []byte("#!/bin/sh\necho '{ 1.50 1.20 1.00 }'\n/bin/sleep 5 &\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "sysctl"), []byte("#!/bin/sh\n"+testwait.NewHold(t, "").Sh+"echo '{ 1.50 1.20 1.00 }'\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
@@ -317,7 +320,7 @@ func (badReader) Read([]byte) (int, error) { return 0, errFailing }
 func TestRun(t *testing.T) {
 	const size = 200 << 10
 	want := strings.Repeat("abcdefg\n", size/8)
-	c := exec.Command("/bin/sh", "-c", "/usr/bin/yes abcdefg | /usr/bin/head -c 204800; (/bin/sleep 5; echo late) &")
+	c := exec.Command("/bin/sh", "-c", testwait.NewHold(t, "echo late").Sh+"/usr/bin/yes abcdefg | /usr/bin/head -c 204800")
 	out := &slow{want: size, tail: 8 << 10, stall: 2 * time.Second}
 	c.Stdout = out
 	start := time.Now()
@@ -362,28 +365,39 @@ func TestRun(t *testing.T) {
 	}
 
 	// A command its context stops keeps the grace, counted from the stop, for what a child that
-	// holds its pipe writes, as exec's WaitDelay does.
+	// holds its pipe writes, as exec's WaitDelay does. The child writes only once the command is
+	// reaped, so Run is past its Wait and holds the pipe for the grace alone.
+	h := testwait.NewHold(t, "echo late")
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	ready := filepath.Join(t.TempDir(), "ready")
-	c = exec.CommandContext(ctx, "/bin/sh", "-c", "(/bin/sleep 0.2; echo late) & : > \"$0\"; /bin/sleep 30", ready)
+	c = exec.CommandContext(ctx, "/bin/sh", "-c", h.Sh+"echo $$ > \"$0.tmp\"; /bin/mv \"$0.tmp\" \"$0\"; "+h.Block, ready)
 	var held bytes.Buffer
 	c.Stdout = &held
 	go func() {
-		for range 500 {
-			if _, err := os.Stat(ready); err == nil {
-				break
+		// Run reaps the command in its Wait; until then its pid names it or its zombie. A wait that
+		// runs out lets the holder go anyway, and the row fails on the output.
+		defer h.Release()
+		pid := 0
+		for i := 0; i < 1000 && pid == 0; i++ {
+			b, _ := os.ReadFile(ready)
+			if pid, _ = strconv.Atoi(strings.TrimSpace(string(b))); pid == 0 {
+				time.Sleep(10 * time.Millisecond)
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
 		cancel()
+		for i := 0; i < 500 && pid > 0 && syscall.Kill(pid, 0) == nil; i++ {
+			time.Sleep(10 * time.Millisecond)
+		}
 	}()
 	if err := Run(c, time.Second); err == nil || held.String() != "late\n" {
 		t.Fatalf("Run stopped = %v with %q, want an error and the child's late output", err, held.String())
 	}
 
 	// A command that exits without reading a stdin larger than a pipe, whose child holds its
-	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
-	c = exec.Command("/bin/sh", "-c", "exec 3<&0; /bin/sleep 5 <&3 & exit 0")
+	// stdin, ends Run in about grace, not when the child lets the write go.
+	// A background job of sh reads /dev/null as its stdin, so the holder keeps the pipe as fd 3.
+	c = exec.Command("/bin/sh", "-c", "exec 3<&0; "+testwait.NewHold(t, "").Sh+"exit 0")
 	c.Stdin = bytes.NewReader(make([]byte, 1<<20))
 	start = time.Now()
 	if err := Run(c, 500*time.Millisecond); err != nil || time.Since(start) > 3*time.Second {
