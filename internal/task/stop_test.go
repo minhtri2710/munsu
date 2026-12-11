@@ -1932,8 +1932,9 @@ const (
 	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
 
-// seatGroup is a seat's shell running cmd in a group of its own, whose loops run while owner
-// lives.
+// seatGroup runs cmd as a seat whose loops end with owner: only the test's cleanup kills the
+// group, and a killed test runs none, so the loops watch owner to die with it. A pid reused
+// after owner dies keeps them up until that process ends too.
 func seatGroup(owner int, cmd string, args ...string) *exec.Cmd {
 	c := exec.Command("sh", append([]string{"-c", cmd}, args...)...)
 	c.Env = append(os.Environ(), "MUNSU_TEST_PID="+strconv.Itoa(owner))
@@ -1949,6 +1950,7 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 		if err := owner.Start(); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { owner.Process.Kill(); owner.Wait() })
 		c := seatGroup(owner.Process.Pid, cmd, filepath.Join(t.TempDir(), "exited"))
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
@@ -1960,7 +1962,7 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pgid || strings.HasSuffix(p.Program, "<defunct>") })
+			maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pgid || p.Defunct })
 			return len(ps)
 		}
 		testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool { return group() > 0 }, "%s never started", cmd)
