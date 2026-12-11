@@ -1446,7 +1446,10 @@ func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, d
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
 	for _, s := range w.seatsOf(t.ID) {
-		ents, _ := os.ReadDir(w.seatDir(t, s).Req())
+		ents, err := os.ReadDir(w.seatDir(t, s).Req())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once(t.ID, key{"leftovers", seatTag(t, s)}, fmt.Sprintf("%s/%s: its consumed requests are not recovered: %v", t.ID, s, err))
+		}
 		for _, d := range ents {
 			p := filepath.Join(w.seatDir(t, s).Req(), d.Name())
 			var c consumed
@@ -1473,13 +1476,23 @@ func (w *watcher) leftovers(t *task.Task) {
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ents, _ := os.ReadDir(w.e.Home.Done())
-	ts, _ := w.tasks()
+	ents, err := os.ReadDir(w.e.Home.Done())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.log(fmt.Sprintf("%v; the notice hooks and stop applies of stopped tasks wait for the next watcher start", err))
+	}
+	ts, ok := w.tasks()
+	if !ok {
+		w.log("the notice hooks of live tasks wait for the next watcher start")
+	}
 	for _, d := range ents {
 		if _, _, ok := taskdir.ParseRecord(d.Name()); !ok || !d.IsDir() {
 			continue
 		}
-		if ms, _ := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks()); len(ms) == 0 {
+		ms, err := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", d.Name(), err))
+		}
+		if len(ms) == 0 {
 			continue
 		}
 		if t, err := task.LoadRecord(w.e, d.Name()); err != nil {
@@ -1489,7 +1502,10 @@ func (w *watcher) recover() {
 		}
 	}
 	for _, t := range ts {
-		ents, _ := os.ReadDir(t.Dir().Hooks())
+		ents, err := os.ReadDir(t.Dir().Hooks())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("task %s: its notice hooks wait for the next watcher start: %v", t.ID, err))
+		}
 		for _, d := range ents {
 			// A marker write a crash cut short left its temp file.
 			if taskdir.IsTemp(d.Name()) {

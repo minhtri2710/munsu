@@ -1496,6 +1496,61 @@ func TestDoneHookFailureLog(t *testing.T) {
 	}
 }
 
+// TestRecoverUnreadable: a dir crash recovery reads that cannot be read is logged, never taken
+// for one with nothing to recover.
+func TestRecoverUnreadable(t *testing.T) {
+	t.Parallel()
+	file := func(p func(f *fixture) string) func(f *fixture) {
+		return func(f *fixture) {
+			if err := errors.Join(os.RemoveAll(p(f)), os.MkdirAll(filepath.Dir(p(f)), 0o700), os.WriteFile(p(f), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	// want is the line logged; a tasks/ that is a file hides tasks/.done too, which logs its own.
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture)
+		want  string
+		n     int
+	}{
+		{"a seat with no consumed requests and a record with no hooks", func(f *fixture) {
+			if err := errors.Join(os.RemoveAll(f.sd("t1", "soldier-1").Req()), os.MkdirAll(f.e.Home.Done("t0.1700000000"), 0o700)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "", 0},
+		{"a seat's consumed requests", file(func(f *fixture) string { return f.sd("t1", "soldier-1").Req() }), "t1/soldier-1: its consumed requests are not recovered: ", 1},
+		{"the stopped tasks", file(func(f *fixture) string { return f.e.Home.Done() }), "the notice hooks and stop applies of stopped tasks wait for the next watcher start", 1},
+		{"a stopped task's hooks", file(func(f *fixture) string { return taskdir.Dir(f.e.Home.Done("t0.1700000000")).Hooks() }), "record t0.1700000000: its notice hooks wait for the next watcher start: ", 1},
+		{"a live task's hooks", file(func(f *fixture) string { return f.dir("t1").Hooks() }), "task t1: its notice hooks wait for the next watcher start: ", 1},
+		{"the live tasks", func(f *fixture) {
+			if err := errors.Join(os.Rename(f.e.Home.Tasks(), f.e.Home.Tasks()+".aside"), os.WriteFile(f.e.Home.Tasks(), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "the notice hooks of live tasks wait for the next watcher start", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			f.w.log = func(s string) { f.logs = append(f.logs, s) }
+			f.w.recover()
+			f.w.jobs.Wait()
+			f.files()
+			n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool {
+				return !strings.Contains(l, "wait for the next watcher start") && !strings.Contains(l, "are not recovered")
+			}))
+			if n != tc.n || tc.want != "" && !slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, tc.want) }) {
+				t.Fatalf("logs %q, want %d with %q", f.logs, tc.n, tc.want)
+			}
+		})
+	}
+}
+
 func TestRecoverStopApply(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
