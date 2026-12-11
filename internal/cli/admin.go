@@ -108,8 +108,9 @@ func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) u
 	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows, short), w, h, k...) }
 }
 
-func source(k asset.Kind, name, dir string) string {
-	if _, builtin, _ := k.Load(dir, name); builtin {
+// source is where asset name of kind k loaded from; builtin is what its Load said.
+func source(k asset.Kind, name string, builtin bool) string {
+	if builtin {
 		return asset.BuiltIn
 	}
 	if slices.Contains(k.Builtins(), name) {
@@ -128,11 +129,12 @@ func list[S ~string](s []S) string {
 
 // listed is the --json of a list command: each asset's name, source, and the error load gives
 // it, if any, as "invalid".
-func listed(k asset.Kind, names []string, dir string, load func(name, dir string) error) []map[string]string {
+func listed(k asset.Kind, names []string, load func(name string) (builtin bool, err error)) []map[string]string {
 	out := make([]map[string]string, len(names))
 	for i, n := range names {
-		out[i] = map[string]string{"name": n, "source": source(k, n, dir)}
-		if err := load(n, dir); err != nil {
+		builtin, err := load(n)
+		out[i] = map[string]string{"name": n, "source": source(k, n, builtin)}
+		if err != nil {
 			out[i]["invalid"] = err.Error()
 		}
 	}
@@ -155,7 +157,7 @@ munsu layout new mine --from squad`,
 				l, err := task.LoadChecked(a.e, n)
 				checked[n] = checkedLayout{l, err}
 			}
-			a.emit(listed(layout.Layouts, names, dir(), func(n, _ string) error { return checked[n].err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir(), checked)) })
+			a.emit(listed(layout.Layouts, names, func(n string) (bool, error) { return checked[n].builtin(), checked[n].err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, checked)) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
@@ -170,7 +172,7 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 				}
 				return err
 			}
-			from, errs := source(layout.Layouts, as[0], dir()), a.layoutErrors(as[0], dir(), l)
+			from, errs := source(layout.Layouts, as[0], l.Builtin), a.layoutErrors(l)
 			var v any = l
 			if len(errs) > 0 && !raw {
 				v = struct {
@@ -186,10 +188,10 @@ munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error
 	return c
 }
 
-// layoutErrors are the errors munsu check reports for layout name, none for a built-in; check
+// layoutErrors are the errors munsu check reports for layout l, none for a built-in; check
 // validates one only when a file in the layouts dir, even a dangling link, shares its name.
-func (a *app) layoutErrors(name, dir string, l *layout.Layout) []string {
-	if source(layout.Layouts, name, dir) == asset.BuiltIn {
+func (a *app) layoutErrors(l *layout.Layout) []string {
+	if l.Builtin {
 		return []string{}
 	}
 	return task.LayoutErrors(a.e, l)
@@ -201,12 +203,15 @@ type checkedLayout struct {
 	err error
 }
 
-func (a *app) layoutTable(names []string, dir string, checked map[string]checkedLayout) string {
+// builtin is a layout that loaded from the built-ins; one that failed was the user's.
+func (c checkedLayout) builtin() bool { return c.l != nil && c.l.Builtin }
+
+func (a *app) layoutTable(names []string, checked map[string]checkedLayout) string {
 	r := a.r()
 	var rows [][]string
 	var notes []string
 	for _, n := range names {
-		src := source(layout.Layouts, n, dir)
+		src := source(layout.Layouts, n, checked[n].builtin())
 		l, err := checked[n].l, checked[n].err
 		if err != nil {
 			rows = append(rows, []string{ui.Bold(esc.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
@@ -409,13 +414,12 @@ munsu harness verify claude --project app`,
 					needs[n], needErr = task.Needs(a.e, ad)
 				}
 			}
-			a.emit(listed(harness.Adapters, names, dir(), func(n, d string) error { _, err := harness.Load(n, d); return err }), func(w io.Writer) {
+			a.emit(listed(harness.Adapters, names, func(n string) (bool, error) { ad, err := harness.Load(n, dir()); return err == nil && ad.Builtin, err }), func(w io.Writer) {
 				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
 					wg.Go(func() {
 						hs[i] = harnessLine(n, dir(), v, needs[n])
-						hs[i].source = source(harness.Adapters, n, dir())
 					})
 				}
 				wg.Wait()
@@ -440,7 +444,7 @@ munsu harness verify claude --project app`,
 				out["failed"] = failed
 			}
 			return a.show(out, raw, func(w io.Writer) {
-				fmt.Fprintln(w, a.harnessView(ad, source(harness.Adapters, as[0], dir()), rows, failed))
+				fmt.Fprintln(w, a.harnessView(ad, source(harness.Adapters, as[0], ad.Builtin), rows, failed))
 			})
 		}}, &raw),
 		a.verifyCmd())
@@ -467,6 +471,7 @@ type harnessRow struct {
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
 	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}, failedAt: map[string]bool{}}
 	ad, err := harness.Load(n, dir)
+	h.source = source(harness.Adapters, n, err == nil && ad.Builtin)
 	if err != nil {
 		h.version, h.failed = "invalid", true
 		h.notes, h.steps = []string{esc.Strip(err.Error())}, []string{"fix " + h.name + "'s adapter file, then run munsu check"}

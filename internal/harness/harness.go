@@ -93,6 +93,8 @@ type Adapter struct {
 	// QuietIgnore are RE2 patterns for the lines that tick while a turn runs, which the silent
 	// hash leaves out.
 	QuietIgnore []string `yaml:"quiet_ignore,omitempty"`
+	// Builtin is an adapter Load read from the built-ins, not the user's harnesses dir.
+	Builtin bool `yaml:"-"`
 
 	assets fs.FS
 	quiet  []*regexp.Regexp
@@ -129,7 +131,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	if isBuiltin {
 		at = "built-in harness " + name
 	}
-	a := &Adapter{}
+	a := &Adapter{Builtin: isBuiltin}
 	if err := store.DecodeYAML(data, a); err != nil {
 		return nil, fmt.Errorf("%s: %w", at, store.PlaceKeys(err, places))
 	}

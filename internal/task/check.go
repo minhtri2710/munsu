@@ -371,7 +371,7 @@ func LoadChecked(e Env, name string) (*layout.Layout, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, builtin, _ := layout.Source(name, dir); builtin {
+	if l.Builtin {
 		return l, nil
 	}
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
