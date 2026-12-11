@@ -306,6 +306,15 @@ func TestRun(t *testing.T) {
 		t.Fatalf("Run = %v after %s with %d of %d bytes, equal %v", err, time.Since(start), out.Len(), size, out.String() == want)
 	}
 
+	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
+	c = exec.Command("/bin/sh", "-c", "echo HEAD >&2; /usr/bin/yes x | /usr/bin/head -c 4194304 >&2; echo TAIL >&2; exit 3")
+	_, err := Output(c, 500*time.Millisecond)
+	ee := &exec.ExitError{}
+	if !errors.As(err, &ee) || len(ee.Stderr) > 70<<10 || !bytes.HasPrefix(ee.Stderr, []byte("HEAD\n")) ||
+		!bytes.HasSuffix(ee.Stderr, []byte("TAIL\n")) || !bytes.Contains(ee.Stderr, []byte("\n... omitting ")) {
+		t.Fatalf("Output = %v with %d bytes of stderr, want its ends", err, len(ee.Stderr))
+	}
+
 	// A command that exits without reading a stdin larger than a pipe, whose child holds its
 	// stdin 5s more, ends Run in about grace, not when the child lets the write go.
 	c = exec.Command("/bin/sh", "-c", "/bin/sleep 5 & exit 0")

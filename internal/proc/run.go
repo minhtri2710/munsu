@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -11,20 +12,45 @@ import (
 	"time"
 )
 
-// Output runs c as c.Output does, through Run: it returns stdout, and a failed c's stderr is in
-// its ExitError unless c.Stderr takes it.
+// Output runs c as c.Output does, through Run: it returns stdout, and a failed c's stderr, its
+// first and last 32 KiB as exec keeps them, is in its ExitError unless c.Stderr takes it.
 func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
-	var out, stderr bytes.Buffer
+	var out bytes.Buffer
+	stderr := &Ends{N: 32 << 10}
 	c.Stdout = &out
 	kept := c.Stderr == nil
 	if kept {
-		c.Stderr = &stderr
+		c.Stderr = stderr
 	}
 	err := Run(c, grace)
 	if ee := (*exec.ExitError)(nil); kept && errors.As(err, &ee) {
 		ee.Stderr = stderr.Bytes()
 	}
 	return out.Bytes(), err
+}
+
+// Ends keeps the first and the last N bytes written to it, as exec.Cmd.Output keeps a failed
+// command's stderr, so a command that writes without end holds at most 2N.
+type Ends struct {
+	N          int
+	head, tail []byte
+	skipped    int64
+}
+
+func (e *Ends) Write(p []byte) (int, error) {
+	k := min(len(p), e.N-len(e.head))
+	e.head, e.tail = append(e.head, p[:k]...), append(e.tail, p[k:]...)
+	if over := len(e.tail) - e.N; over > 0 {
+		e.tail, e.skipped = append(e.tail[:0], e.tail[over:]...), e.skipped+int64(over)
+	}
+	return len(p), nil
+}
+
+func (e *Ends) Bytes() []byte {
+	if e.skipped == 0 {
+		return append(e.head, e.tail...)
+	}
+	return fmt.Appendf(nil, "%s\n... omitting %d bytes ...\n%s", e.head, e.skipped, e.tail)
 }
 
 // Run runs c as c.Run does, copying what it writes to c.Stdout and c.Stderr through pipes of its

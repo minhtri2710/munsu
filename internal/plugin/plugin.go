@@ -749,7 +749,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Outp
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
-	out, stderr := &capped{max: maxOutput}, &ends{n: 32 << 10}
+	out, stderr := &capped{max: maxOutput}, &proc.Ends{N: 32 << 10}
 	cmd.Stdout, cmd.Stderr = out, stderr
 	// A child the plugin left can hold its pipes past its exit; only ctx's end kills the group.
 	err = proc.Run(cmd, time.Second)
@@ -870,30 +870,6 @@ type capped struct {
 func (c *capped) Write(p []byte) (int, error) {
 	c.b = append(c.b, p[:min(len(p), c.max+1-len(c.b))]...)
 	return len(p), nil
-}
-
-// ends keeps the first and the last n bytes written to it, as exec.Cmd.Output keeps a failed
-// command's stderr.
-type ends struct {
-	n          int
-	head, tail []byte
-	skipped    int64
-}
-
-func (e *ends) Write(p []byte) (int, error) {
-	k := min(len(p), e.n-len(e.head))
-	e.head, e.tail = append(e.head, p[:k]...), append(e.tail, p[k:]...)
-	if over := len(e.tail) - e.n; over > 0 {
-		e.tail, e.skipped = append(e.tail[:0], e.tail[over:]...), e.skipped+int64(over)
-	}
-	return len(p), nil
-}
-
-func (e *ends) Bytes() []byte {
-	if e.skipped == 0 {
-		return append(e.head, e.tail...)
-	}
-	return fmt.Appendf(nil, "%s\n... omitting %d bytes ...\n%s", e.head, e.skipped, e.tail)
 }
 
 // jsonWord names a Go kind, or the JSON type an UnmarshalTypeError saw, in JSON's words; the rest
