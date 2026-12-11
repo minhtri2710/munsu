@@ -1235,7 +1235,7 @@ func TestCallWait(t *testing.T) {
 	for _, r := range []struct{ name, script, out, err, stderr string }{
 		{"hung host", "echo boom >&2; sleep 30", "", "herdr pane read p1 did not answer within 2s", ""},
 		{"host that answers", "echo screen", "screen\n", "", ""},
-		{"host whose child holds its stdout", "echo screen; sleep 30 &", "screen\n", "", ""},
+		{"host whose child holds its stdout", "echo screen; sleep 5 &", "screen\n", "", ""},
 		{"host that fails", "echo out; echo ' boom ' >&2; exit 3", "out\n", "herdr pane: exit status 3: boom", "boom"},
 	} {
 		t.Run(r.name, func(t *testing.T) {

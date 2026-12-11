@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -122,19 +123,24 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	cut := make(chan time.Time, 1)
-	go func() {
-		for range 1000 {
-			if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
-				break
+	// cutAt ends a ctx of its own once ready exists, and tells when.
+	cutAt := func(ready string) (context.Context, <-chan time.Time) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		cut := make(chan time.Time, 1)
+		go func() {
+			for range 1000 {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
 			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		cut <- time.Now()
-		cancel()
-	}()
+			cancel()
+			cut <- time.Now()
+		}()
+		return ctx, cut
+	}
+	ctx, cut := cutAt(filepath.Join(out, "lock"))
 	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
 		t.Fatalf("Run = %v, want an error within 1.5s of ctx's end", err)
 	}
@@ -146,23 +152,20 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 
 	// A git deaf to TERM is killed a second after ctx's end, and Run returns then, though a child of
-	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them.
-	deaf := "#!/bin/sh\ntrap '' TERM\n: > \"$FAKE_OUT/deaf\"\n/bin/sleep 30 & wait\n"
+	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them. The
+	// child ends by itself in 5s, and the test kills it sooner.
+	deaf := "#!/bin/sh\ntrap '' TERM\n/bin/sleep 5 &\necho $! > \"$FAKE_OUT/deaf.tmp\"; /bin/mv \"$FAKE_OUT/deaf.tmp\" \"$FAKE_OUT/deaf\"\nwait\n"
 	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel = context.WithCancel(context.Background())
-	defer cancel()
-	go func() {
-		for range 1000 {
-			if _, err := os.Stat(filepath.Join(out, "deaf")); err == nil {
-				break
+	t.Cleanup(func() {
+		if pid, err := os.ReadFile(filepath.Join(out, "deaf")); err == nil {
+			if n, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+				syscall.Kill(n, syscall.SIGKILL)
 			}
-			time.Sleep(10 * time.Millisecond)
 		}
-		cut <- time.Now()
-		cancel()
-	}()
+	})
+	ctx, cut = cutAt(filepath.Join(out, "deaf"))
 	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
 		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 1.5s of ctx's end", err)
 	}

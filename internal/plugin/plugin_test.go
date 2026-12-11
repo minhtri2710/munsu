@@ -31,7 +31,7 @@ pwd -P > "$0.cwd"
 env > "$0.env"
 echo "$@" > "$0.args"
 if [ -f "$0.hang" ]; then sleep 30 & echo $! > "$0.pid"; wait; fi
-if [ -f "$0.held" ]; then sleep 30 & fi
+if [ -f "$0.held" ]; then sleep 5 & fi
 cat "$0.out" 2>/dev/null
 cat "$0.err" >&2 2>/dev/null
 exit $(cat "$0.exit" 2>/dev/null || echo 0)
