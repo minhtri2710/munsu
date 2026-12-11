@@ -231,6 +231,14 @@ func TestDiagnose(t *testing.T) {
 		{"dot file in tasks", beat.WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", beat.WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
+		{"seat exited, why it stopped unreadable", beat.WatcherReady, false, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = proc.Dead
+			tk, _ := Load(f.e, "t1")
+			if err := os.Mkdir(tk.SeatDir("soldier-1").Exit(), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_exit: why seat t1/soldier-1 stopped cannot be read: %h/tasks/t1/seats/soldier-1/exit is not a regular file; replace it with a regular file -> fix or remove %h/tasks/t1/seats/soldier-1/exit, then run munsu doctor",
+			"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, its stop did not finish", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")

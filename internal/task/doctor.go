@@ -163,7 +163,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 			if st.Attention == "" && verr != nil && nerr != nil {
 				what := "exited"
-				if e.deadWhy(t, s, st.Gen, id) == taskdir.RunsOther {
+				why, werr := e.deadWhy(t, s, st.Gen, id)
+				if werr != nil {
+					add("unreadable_exit", "fix or remove "+t.SeatDir(s).Exit()+", then run munsu doctor", "why seat %s stopped cannot be read: %s", t.tag(s), esc.OneLine(werr.Error()))
+				}
+				if why == taskdir.RunsOther {
 					what = "runs another program, not the adapter's command,"
 				}
 				unreported = append(unreported, [2]string{s, what})

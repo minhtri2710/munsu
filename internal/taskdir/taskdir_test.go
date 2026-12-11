@@ -192,8 +192,10 @@ func TestFormats(t *testing.T) {
 	if got := read(t, s.Exit()); got != "3 "+ExitedOwn+"\n" {
 		t.Errorf("exit file %q", got)
 	}
-	if s.ExitWhy(3) != ExitedOwn || s.ExitWhy(2) != "" {
-		t.Errorf("ExitWhy(3) %q, ExitWhy(2) %q", s.ExitWhy(3), s.ExitWhy(2))
+	w3, err3 := s.ExitWhy(3)
+	w2, err2 := s.ExitWhy(2)
+	if w3 != ExitedOwn || err3 != nil || w2 != "" || err2 != nil {
+		t.Errorf("ExitWhy(3) %q %v, ExitWhy(2) %q %v", w3, err3, w2, err2)
 	}
 
 	for _, tc := range []struct {

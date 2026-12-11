@@ -147,7 +147,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 	var r *paneRead
 	if err == nil && herr == nil && !st.Retired && !k.ReaderFinal(s, st) {
 		r = &paneRead{gen: st.Gen, id: id}
-		known, gone, probe, sleep, now, ctx := k.SeatDir(s).ExitWhy(st.Gen), w.seenOf(k, s, st.Gen).gone, w.sys.probe, w.sys.sleep, w.sys.now, w.ctx
+		// A reason that cannot be read is logged; the read decides, and exited keeps nothing.
+		known, _ := w.exitWhy(k, s, st.Gen)
+		gone, probe, sleep, now, ctx := w.seenOf(k, s, st.Gen).gone, w.sys.probe, w.sys.sleep, w.sys.now, w.ctx
 		w.off(func() {
 			r.state = host.Alive(at, id)
 			// A seat exiting in its pane is read once the pane no longer holds its pid, as tmux's
@@ -330,12 +332,12 @@ func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 // still gives the one the lead was told. A reason that could not be kept leaves the pane open,
 // so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Adapter, r *paneRead) (kill bool) {
-	why, kept := t.SeatDir(s).ExitWhy(st.Gen), true
+	why, kept := w.exitWhy(t, s, st.Gen)
 	rd, err, other := r.rd, r.err, r.other
 	last := rd.Shown()
 	if why == "" {
 		why = r.why
-		kept = w.keep(t, s, st.Gen, why)
+		kept = kept && w.keep(t, s, st.Gen, why)
 	}
 	head, next := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s), fmt.Sprintf("Restart it with munsu restart %s/%s", t.ID, s)
 	switch why {
@@ -781,8 +783,9 @@ func ended(b box, st *taskdir.Seat) string {
 // flock, for a task stopped or replaced, and for a seat retired or run again since the caller
 // read it, as a stop that killed its pane retires it.
 func (w *watcher) gone(b box, gen int) (string, bool) {
-	if why := b.t.SeatDir(b.seat).ExitWhy(gen); why != "" {
-		return why, true
+	kept, readable := w.exitWhy(b.t, b.seat, gen)
+	if kept != "" {
+		return kept, true
 	}
 	_, id, _ := w.seatDir(b.t, b.seat).ReadSeat()
 	host, err := w.e.Host(b.t.Host)
@@ -796,10 +799,23 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	ok := w.try(b.t, func(t *task.Task) {
 		if st, _, _ := w.seatDir(t, b.seat).ReadSeat(); !st.Retired && st.Gen == gen {
 			stale = false
-			w.keep(t, b.seat, gen, why)
+			if readable {
+				w.keep(t, b.seat, gen, why)
+			}
 		}
 	})
 	return why, ok && !stale
+}
+
+// exitWhy is the reason kept for seat s of t in generation gen, "" before one. A reason that
+// cannot be read is logged once and gives "" with readable false: what it holds is unknown, so
+// the caller keeps no other over it.
+func (w *watcher) exitWhy(t *task.Task, s string, gen int) (why string, readable bool) {
+	why, err := t.SeatDir(s).ExitWhy(gen)
+	if err != nil {
+		w.once(t.ID, key{"exitread", seatTag(t, s)}, fmt.Sprintf("read why %s/%s stopped: %v", t.ID, s, err))
+	}
+	return why, err == nil
 }
 
 // The caller holds the flock.

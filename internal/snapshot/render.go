@@ -127,6 +127,9 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 	if s.NextUnreadable != "" {
 		lines = append(lines, ui.Mark(ui.Failed, s.NextUnreadable))
 	}
+	if s.ExitUnreadable != "" {
+		lines = append(lines, ui.Mark(ui.Failed, s.ExitUnreadable))
+	}
 	if s.HandinWaitsUnreadable != "" {
 		lines = append(lines, ui.Mark(ui.Failed, s.HandinWaitsUnreadable))
 	}

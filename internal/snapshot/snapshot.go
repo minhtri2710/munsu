@@ -191,17 +191,19 @@ type Seat struct {
 	Dynamic    bool   `json:"dynamic"`
 	Hold       bool   `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
-	Tree        string               `json:"tree,omitempty"`
-	Branch      string               `json:"branch,omitempty"`
-	Held        int                  `json:"held"` // its messages the mail cap holds
-	Exit        string               `json:"exit,omitempty"`
-	DeadStep    string               `json:"dead_step,omitempty"`
-	EndStep     string               `json:"-"`
-	Status      string               `json:"status,omitempty"`
-	Percent     *int                 `json:"percent,omitempty"`
-	Next        []string             `json:"next,omitempty"`
-	Unreadable  string               `json:"unreadable,omitempty"`
-	HandinWaits []taskdir.HandinWait `json:"handin_waits,omitempty"`
+	Tree   string `json:"tree,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Held   int    `json:"held"` // its messages the mail cap holds
+	Exit   string `json:"exit,omitempty"`
+	// ExitUnreadable is why the seat's kept exit reason cannot be read, which leaves Exit empty.
+	ExitUnreadable string               `json:"exit_unreadable,omitempty"`
+	DeadStep       string               `json:"dead_step,omitempty"`
+	EndStep        string               `json:"-"`
+	Status         string               `json:"status,omitempty"`
+	Percent        *int                 `json:"percent,omitempty"`
+	Next           []string             `json:"next,omitempty"`
+	Unreadable     string               `json:"unreadable,omitempty"`
+	HandinWaits    []taskdir.HandinWait `json:"handin_waits,omitempty"`
 	// HandinWaitsUnreadable is why the seat's hand-ins or their waits cannot be read, which may
 	// leave HandinWaits short.
 	HandinWaitsUnreadable string `json:"handin_waits_unreadable,omitempty"`
@@ -441,7 +443,11 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 		st := ss.Seat
 		mail, merr := t.UnackedMail(name)
 		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
-			Unacked: len(mail), InboxError: inboxError(merr), Exit: t.SeatDir(name).ExitWhy(st.Gen)}
+			Unacked: len(mail), InboxError: inboxError(merr)}
+		var xerr error
+		if sv.Exit, xerr = t.SeatDir(name).ExitWhy(st.Gen); xerr != nil {
+			sv.ExitUnreadable = esc.Strip("why it stopped: " + esc.OneLine(xerr.Error()))
+		}
 		_, sv.Dynamic = t.Dynamic[name]
 		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
 		more(&sv, ss, sd)

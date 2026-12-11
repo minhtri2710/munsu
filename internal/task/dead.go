@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -88,8 +89,13 @@ func (e Env) DeadSeat(t *Task, seat string, h pane.Host, at pane.Addr, ss taskdi
 		}
 	}
 	why := "its process exited or its pane was closed"
-	if ss.SeatErr == nil && e.deadWhy(t, seat, ss.Seat.Gen, ss.Ident) == taskdir.RunsOther {
-		why = taskdir.RunsOther
+	if ss.SeatErr == nil {
+		switch kept, err := e.deadWhy(t, seat, ss.Seat.Gen, ss.Ident); {
+		case err != nil:
+			why += ", and why it stopped cannot be read: " + esc.OneLine(err.Error())
+		case kept == taskdir.RunsOther:
+			why = taskdir.RunsOther
+		}
 	}
 	if err := ready(); err != nil {
 		return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
