@@ -406,6 +406,7 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
 Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `munsu schedule run` fires now, even when paused, with the same overlap check.
+`munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done` and `munsu_status`; a reader seat the same without `munsu_done`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send` and `munsu_review`. A tool outside the role is neither listed nor callable.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 
 {{commands}}

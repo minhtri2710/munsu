@@ -30,6 +30,8 @@ var layers = map[string][]string{
 	"internal/desktop":     {},
 	"internal/plugin/hook": {},
 	"internal/testwait":    {},
+	// mcp speaks the protocol and enforces each role's tool scope; the CLI binds the tools' work.
+	"internal/mcp": {},
 	// proc owns processes: identity, the process table, running and exec'ing commands.
 	"internal/proc":     {},
 	"internal/store":    {"internal/refusal"},
@@ -60,7 +62,7 @@ var layers = map[string][]string{
 		"internal/task", "internal/taskdir", "internal/worktree"},
 	// The CLI is the composition root.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/esc",
-		"internal/formula", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
+		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plugin",
 		"internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot", "internal/store",
 		"internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/worktree"},
 }

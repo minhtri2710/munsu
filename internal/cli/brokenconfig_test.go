@@ -225,7 +225,7 @@ func TestOpenModes(t *testing.T) {
 	walk(newRig(t, false).a.root())
 	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu dashboard": openReport, "munsu doctor": openReport, "munsu done": openWarn,
 		"munsu formula list": openHome, "munsu formula show": openHome, "munsu formula status": openHome,
-		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu send": openWarn, "munsu serve": openHome, "munsu skill": openNone,
+		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu mcp serve": openWarn, "munsu send": openWarn, "munsu serve": openHome, "munsu skill": openNone,
 		"munsu status": openWarn, "munsu watch": openReport}
 	if !maps.Equal(got, want) {
 		t.Errorf("open modes %v, want %v", got, want)

@@ -1,0 +1,172 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/mcp"
+	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/spf13/cobra"
+)
+
+func (a *app) mcpCmd() *cobra.Command {
+	c := &cobra.Command{Use: "mcp", Short: "Serve munsu's tools to an MCP client", GroupID: "admin",
+		Example: `munsu mcp serve`}
+	var id, seat string
+	serve := &cobra.Command{Use: "serve", Short: "Serve the tools of this seat's role, or the lead's, over MCP on stdio", Args: args(0, 0),
+		Long: "Serve the tools of this seat's role over the Model Context Protocol on stdin and stdout until stdin ends. A writer seat gets " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Done + " and " + mcp.Status +
+			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + " and " + mcp.Review +
+			". A tool outside the role is neither listed nor callable. The seat is MUNSU_TASK and MUNSU_SEAT; outside a seat, --task and --seat bind one.",
+		Example: `# in an MCP client's config, run from a seat's pane or the lead's
+munsu mcp serve
+# the tools of one seat, from outside it
+munsu mcp serve --task fix.login --seat reviewer-1.r1`,
+		Annotations: opens(openWarn),
+		RunE: func(c *cobra.Command, _ []string) error {
+			role, err := a.mcpRole(id, seat)
+			if err != nil {
+				return err
+			}
+			s, err := mcp.New(role, version(buildVersion, buildCommit), a.mcpTools(role))
+			if err != nil {
+				return err
+			}
+			return s.Serve(c.Context(), a.in, a.out)
+		}}
+	serve.Flags().StringVar(&id, "task", "", "with --seat, serve that seat's tools; in a seat, only its own task")
+	serve.Flags().StringVar(&seat, "seat", "", "with --task, serve that seat's tools; in a seat, only itself")
+	c.AddCommand(serve)
+	return c
+}
+
+// mcpRole binds the seat id and seat name, when given, and returns its role; with no seat bound
+// it is the lead's. A seat can bind only itself, so its tools never widen.
+func (a *app) mcpRole(id, seat string) (mcp.Role, error) {
+	switch {
+	case (id == "") != (seat == ""):
+		return "", errors.New("--task and --seat go together; give both to bind a seat, or neither")
+	case a.e.Seat != "" && id != "" && (id != a.e.Task || seat != a.e.Seat):
+		return "", fmt.Errorf("this is seat %s/%s, which serves only its own tools; run munsu mcp serve without --task and --seat", a.e.Task, a.e.Seat)
+	case id != "":
+		a.caller.task, a.caller.seat = id, seat
+		a.e.Task, a.e.Seat = id, seat
+	}
+	if a.e.Seat == "" {
+		return mcp.Lead, nil
+	}
+	t, err := task.Load(a.e, a.e.Task)
+	if err != nil {
+		return "", err
+	}
+	name, err := t.Layout.SeatRole(a.e.Seat)
+	if err == nil {
+		_, err = t.SeatDir(a.e.Seat).Seat()
+	}
+	if err != nil {
+		return "", fmt.Errorf("%s/%s is not a seat of the task: %w", a.e.Task, a.e.Seat, err)
+	}
+	switch t.Layout.Roles[name].Access {
+	case layout.AccessWrite:
+		return mcp.Writer, nil
+	case layout.AccessRead, layout.AccessNone:
+		return mcp.Reader, nil
+	}
+	return "", fmt.Errorf("seat %s/%s has no role access munsu mcp serve knows", a.e.Task, a.e.Seat)
+}
+
+// mcpTools are the handlers of role's tools; each does what its command does, with its result
+// the command's --json.
+func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
+	hs := map[string]mcp.Handler{
+		mcp.Inbox: func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				ID  string `json:"id"`
+				All bool   `json:"all"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			msgs, err := task.Inbox(a.e, p.ID, p.All)
+			if err != nil && len(msgs) == 0 {
+				return nil, err
+			}
+			// Printed messages are acked, so they go out with any error that came after them.
+			res := struct {
+				Messages []task.Message `json:"messages"`
+				Error    string         `json:"error,omitempty"`
+			}{Messages: append([]task.Message{}, msgs...)}
+			if err != nil {
+				res.Error = err.Error()
+			}
+			return res, nil
+		},
+		mcp.Send: func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct{ To, Text string }
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			why, err := task.Send(a.e, p.To, []byte(p.Text), false, false)
+			if err != nil {
+				return nil, err
+			}
+			return sendResult{To: p.To, Route: why, Sent: true, Note: a.e.DeadNote(p.To), OnHold: a.e.HoldNote(p.To) != ""}, nil
+		},
+	}
+	if role == mcp.Lead {
+		hs[mcp.Ls] = func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			return a.snapshot(p.ID, "", snapshot.In{})
+		}
+		hs[mcp.Review] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			if a.cfgErr != nil {
+				return nil, fmt.Errorf("config.yaml does not load, so munsu opens no round; %s", a.configStep())
+			}
+			if err := a.ready(); err != nil {
+				return nil, err
+			}
+			n, sup, err := task.Review(ctx, a.e, p.ID, "")
+			if err != nil {
+				return nil, err
+			}
+			return reviewResult{Task: p.ID, Round: n, Superseded: sup.N}, nil
+		}
+		return hs
+	}
+	hs[mcp.Status] = func(_ context.Context, raw json.RawMessage) (any, error) {
+		var p struct {
+			Message string `json:"message"`
+			Percent *int   `json:"percent"`
+		}
+		if err := mcp.Decode(raw, &p); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"status": true}, task.Status(a.e, p.Message, p.Percent)
+	}
+	if role == mcp.Writer {
+		hs[mcp.Done] = func(ctx context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				Message string `json:"message"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			return map[string]bool{"done": true}, task.Done(ctx, a.e, "", []byte(p.Message))
+		}
+	}
+	return hs
+}

@@ -54,6 +54,7 @@
     init [--flags]                      Write config, project, host, provider,
                                         layout and plugins; idempotent
     layout [command] [--flags]          Layouts
+    mcp [command] [--flags]             Serve munsu's tools to an MCP client
     plugin [command] [--flags]          Plugins
     schedule [command] [--flags]        Cron scheduled automations
     serve [--flags]                     Serve the local HTTP API and outbound

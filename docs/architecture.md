@@ -1,6 +1,6 @@
 # Architecture
 
-munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages, handles asynchronous requests, reviews, pane polling, and recovery, and starts tasks from due cron schedules. Task operations and the watcher run executable plugins on lifecycle hooks. The opt-in `munsu serve` puts a local HTTP API in front of the same task operations and posts signed webhooks for task lifecycle changes it observes in the home.
+munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages, handles asynchronous requests, reviews, pane polling, and recovery, and starts tasks from due cron schedules. Task operations and the watcher run executable plugins on lifecycle hooks. The opt-in `munsu serve` puts a local HTTP API in front of the same task operations and posts signed webhooks for task lifecycle changes it observes in the home. `munsu mcp serve` offers an MCP client the coordination commands of the role it runs as.
 
 ```mermaid
 flowchart LR
@@ -43,6 +43,7 @@ Run one watcher per home: use `munsu service install` for the OS user service (s
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
 | [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
+| [`internal/mcp`](../internal/mcp) | MCP stdio server (`munsu mcp serve`) whose tools are scoped to the caller's role: a writer seat, a reader seat, or the lead. |
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
 | [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |
