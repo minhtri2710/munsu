@@ -578,16 +578,17 @@ func TestReapDeadTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var root string
 	wait := func(what string, d time.Duration, ok func() bool) {
 		t.Helper()
 		for end := time.Now().Add(d); !ok(); time.Sleep(200 * time.Millisecond) {
 			if time.Now().After(end) {
-				t.Fatalf("no %s within %s; the child's log:\n%s", what, d, read(filepath.Join(out, "log")))
+				t.Fatalf("no %s within %s; the child's log:\n%s\nthe reaper's log:\n%s", what, d, read(filepath.Join(out, "log")), read(root+".reap"))
 			}
 		}
 	}
 	wait("child in step 1", 2*time.Minute, func() bool { return read(filepath.Join(out, "root")) != "" })
-	root := read(filepath.Join(out, "root"))
+	root = read(filepath.Join(out, "root"))
 	// Whatever the reaper leaves, the next run's sweep would end; this test ends it itself, once
 	// the child is gone and only when the child's file names a run dir the child made.
 	t.Cleanup(func() {
@@ -627,26 +628,32 @@ func TestReapDeadTest(t *testing.T) {
 	}
 }
 
-// TestReapRoot: the reaper ends a root only when it is a resolved root of a run dir directly in
-// /tmp whose owner record names the root's owner, and that owner is gone; any other root it
-// reports and leaves.
+// TestReapRoot: the reaper ends a root only when its owner record names the reaper's launcher,
+// it is a resolved root of a run dir directly in /tmp whose owner record names the same, and that
+// launcher is gone; any other root, even another dead test's valid one, it reports and leaves.
 func TestReapRoot(t *testing.T) {
-	// gone starts a process, records it at each path, then ends it, so each record names a gone owner.
-	gone := func(paths ...string) {
+	// gone starts a process, records it at each path, then ends it, so each record names a gone
+	// owner, whose ident it returns. The process is killed and reaped on any return.
+	gone := func(paths ...string) proc.Ident {
 		c := exec.Command("sleep", "60")
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
+		stop := sync.OnceFunc(func() { c.Process.Kill(); c.Wait() })
+		defer stop()
+		id, err := probe(c.Process.Pid)
 		for _, p := range paths {
-			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-				t.Fatal(err)
+			if err == nil {
+				err = os.MkdirAll(filepath.Dir(p), 0o700)
 			}
-			if err := record(p, c.Process.Pid); err != nil {
-				t.Fatal(err)
+			if err == nil {
+				err = record(p, c.Process.Pid)
 			}
 		}
-		c.Process.Kill()
-		c.Wait()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
 	tmp, err := filepath.EvalSymlinks("/tmp")
 	if err != nil {
@@ -663,12 +670,13 @@ func TestReapRoot(t *testing.T) {
 		t.Cleanup(func() { os.RemoveAll(d) })
 		return d
 	}
-	// owned is a root of a run dir in dir whose records both name one gone owner.
-	owned := func(dir string) string {
+	// owned is a root of a run dir in dir whose records both name one gone owner, and that owner.
+	owned := func(dir string) (string, proc.Ident) {
 		d := run(dir)
-		gone(filepath.Join(d, "owner"), filepath.Join(d, "r", "owner"))
-		return filepath.Join(d, "r")
+		return filepath.Join(d, "r"), gone(filepath.Join(d, "owner"), filepath.Join(d, "r", "owner"))
 	}
+	ok, okID := owned(tmp)
+	other, _ := owned(tmp)
 	ended := run(tmp)
 	if err := os.Mkdir(filepath.Join(ended, "r"), 0o700); err != nil {
 		t.Fatal(err)
@@ -679,30 +687,66 @@ func TestReapRoot(t *testing.T) {
 			t.Fatal("cannot record this process", err)
 		}
 	}
-	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(filepath.Dir(owned(tmp)), link); err != nil {
+	self, err := probe(os.Getpid())
+	if err != nil {
 		t.Fatal(err)
 	}
+	linked, linkedID := owned(tmp)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(filepath.Dir(linked), link); err != nil {
+		t.Fatal(err)
+	}
+	outside, outsideID := owned(t.TempDir())
+	// reused is the launcher a reused pid would be: ok's owner pid, started at another time.
+	reused := okID
+	reused.Start, reused.Ticks = reused.Start.Add(time.Second), reused.Ticks+1
 	foreign := run(tmp)
 	gone(filepath.Join(foreign, "owner"))
-	gone(filepath.Join(foreign, "r", "owner"))
+	foreignID := gone(filepath.Join(foreign, "r", "owner"))
 	for _, tc := range []struct {
-		name, root string
-		parent     int
-		kept       bool
-		err        string
+		name, root  string
+		launcher    proc.Ident
+		ended, kept bool
+		err         string
 	}{
-		{"a gone owner's root of its run dir in /tmp", owned(tmp), 0, false, ""},
-		{"a root its test ended", filepath.Join(ended, "r"), 0, false, ""},
-		{"a root its live test failed to end", filepath.Join(live, "r"), os.Getpid(), true, "is left after its test's end"},
-		{"a root reached through a link", filepath.Join(link, "r"), 0, true, "not a resolved path"},
-		{"a root of a run dir outside /tmp", owned(t.TempDir()), 0, true, "not a resolved run dir"},
-		{"a root of another owner's run dir", filepath.Join(foreign, "r"), 0, true, "not pid"},
+		{"a root of its launcher's pid, started at another time", ok, reused, false, true, "not the reaper's launcher"},
+		{"its gone launcher's root of its run dir in /tmp", ok, okID, false, false, ""},
+		{"a root its test ended", filepath.Join(ended, "r"), okID, true, false, ""},
+		{"another gone test's valid root", other, okID, false, true, "not the reaper's launcher"},
+		{"a root its live launcher failed to end", filepath.Join(live, "r"), self, true, true, "is left after its test's end"},
+		{"a root reached through a link", filepath.Join(link, "r"), linkedID, false, true, "not a resolved path"},
+		{"a root of a run dir outside /tmp", outside, outsideID, false, true, "not a resolved run dir"},
+		{"a root of another owner's run dir", filepath.Join(foreign, "r"), foreignID, false, true, "not pid"},
 	} {
-		err := reapRoot(tc.root, tc.parent)
+		err := reapRoot(tc.root, tc.launcher, tc.ended)
 		_, lerr := os.Lstat(filepath.Join(tc.root, "owner"))
 		if kept := lerr == nil; kept != tc.kept || tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: kept %v, err %v; want kept %v, err %q", tc.name, kept, err, tc.kept, tc.err)
+		}
+	}
+	// A reaper of this live test hears that its end ran: it reports a root left after that end at
+	// once, rather than wait a minute for this test to die, and passes a root that end removed.
+	for _, tc := range []struct {
+		name string
+		left bool
+	}{{"a root left after its live test's end", true}, {"a root its live test ended", false}} {
+		root := filepath.Join(run(tmp), "r")
+		for _, p := range []string{filepath.Join(filepath.Dir(root), "owner"), filepath.Join(root, "owner")} {
+			if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil || record(p, os.Getpid()) != nil {
+				t.Fatal("cannot record this process", err)
+			}
+		}
+		done, err := startReaper(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !tc.left {
+			os.Remove(filepath.Join(root, "owner"))
+		}
+		start := time.Now()
+		err = done()
+		if took := time.Since(start); (err != nil) != tc.left || tc.left && !strings.Contains(err.Error(), "is left after its test's end") || took > 30*time.Second {
+			t.Errorf("%s: reaper %v after %s; want left reported %v, within 30s", tc.name, err, took, tc.left)
 		}
 	}
 }
