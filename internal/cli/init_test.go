@@ -68,6 +68,7 @@ func TestInitProjectRefusals(t *testing.T) {
 		{"repository name recorded at the repository", true, false, "$dir", nil, nil, "", ""},
 		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo"},
 		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh"},
+		{"form name free, layout given", true, false, "", []string{"demo"}, []string{"--layout", "solo"}, "", "fresh"},
 		{"project layout that names no layout", true, false, "", nil, []string{"--project", "web", "--layout", "nosuch"},
 			`projects.web.layout \"nosuch\" names no built-in or user layout`, ""},
 		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
@@ -113,6 +114,15 @@ func TestInitProjectRefusals(t *testing.T) {
 			after, _ := os.ReadFile(path)
 			if c.refusal != "" && !bytes.Equal(before, after) {
 				t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
+			}
+			// A form that asks the layout names each layout it leaves out, and only those.
+			if c.typed != "" && refusal == "" {
+				asked := !slices.Contains(c.args, "--layout")
+				for n, out := range map[string]bool{"fails": asked, "broken": asked, "mine": false} {
+					if strings.Contains(got, "layout "+n+" is not offered") != out {
+						t.Errorf("layout %s named as not offered: %v, want %v, in %s", n, !out, out, got)
+					}
+				}
 			}
 		})
 	}

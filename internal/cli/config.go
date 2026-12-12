@@ -665,7 +665,18 @@ func (a *app) settingsForm(s settings) error {
 	if err != nil {
 		return err
 	}
-	offered := slices.DeleteFunc(lnames, task.LayoutRefused(a.e))
+	// A layout start refuses is not offered, and the warning says why, so none goes missing unseen.
+	var offered []string
+	for _, n := range lnames {
+		if s.layout == nil {
+			break
+		}
+		if _, err := task.LoadChecked(a.e, n); err != nil {
+			a.warn(fmt.Sprintf("layout %s is not offered: %s; fix it, then run munsu check", esc.Strip(n), esc.Strip(err.Error())))
+			continue
+		}
+		offered = append(offered, n)
+	}
 	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", offered...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
