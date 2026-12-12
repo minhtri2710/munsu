@@ -3,6 +3,7 @@ package scripts
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -443,7 +444,7 @@ func TestDarwin(t *testing.T) {
 // a copy of lanes/ inside a throwaway repo. The stub colima keeps the profile's state in
 // $HOME/ci.state (no file: no profile; start waits while $HOME/hold.start exists, stop while
 // $HOME/hold.stop does, or until fd 9, the read end of a pipe only the test writes, closes, as
-// when the test dies; it refuses to hold with no fd 9); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
+// when the test dies, in one process that signals none; it refuses to hold with no fd 9); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
 // `ps -a`, and keeps the lane script of `run` in $HOME/lane.sh with rc STUB_RUN; the stub ps answers
 // from $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
 // lstart unless they are C and UTC0; the stub sleep, while $HOME/nap exists, runs it instead of
@@ -496,7 +497,7 @@ func TestLinux(t *testing.T) {
 				at, hold, nap string
 			}{
 				"term":     {"; waiting", "", ""},
-				"release":  {"(last holder)", "stop", ""},
+				"release":  {"holding hold.stop", "stop", ""},
 				"start":    {"colima start ci", "start", ""},
 				"orphan":   {"colima start ci", "start", ""},
 				"lockwait": {"", "", `rm -rf "$HOME/.cache/munsu-lanes/locks/colima-ci"`},
@@ -515,10 +516,10 @@ func TestLinux(t *testing.T) {
 				filepath.Join(bin, "colima"): `#!/bin/sh
 hold() {
   [ -f "$1" ] || return 0
-  { : <&9; } 2>/dev/null || { echo "colima stub: no owner pipe on fd 9"; exit 9; }
-  while [ -f "$1" ]; do sleep 0.1; done 9<&- & w=$!
-  ( read -r _ <&9; kill $w 2>/dev/null ) & r=$!
-  wait $w; kill $r 2>/dev/null
+  echo "colima stub: holding ${1##*/}"
+  perl -e 'open(my $p, "<&=", 9) or exit 9; my $r = ""; vec($r, 9, 1) = 1;
+    while (-f $ARGV[0]) { my $x = $r; next unless select($x, undef, undef, 0.1) > 0; last unless sysread($p, my $b, 1) }' "$1" ||
+    { echo "colima stub: no owner pipe on fd 9"; exit 9; }
 }
 case $1 in
 list) [ -f "$HOME/ci.state" ] && echo "ci $(cat "$HOME/ci.state") aarch64";;
@@ -590,8 +591,15 @@ esac
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { pw.Close(); pr.Close() })
+			// fd 8 is the write end of a pipe the test reads: EOF on it once the run exits proves no
+			// process of the run, such as a held stub, is left.
+			lr, lw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lr.Close()
 			// fd 9: linux.sh takes fd 3 for itself.
-			c.Env, c.ExtraFiles = env, []*os.File{nil, nil, nil, nil, nil, nil, pr}
+			c.Env, c.ExtraFiles = env, []*os.File{nil, nil, nil, nil, nil, lw, pr}
 			var out []byte
 			if kind.at != "" {
 				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -604,6 +612,7 @@ esac
 				c.Stdout, c.Stderr = of, of
 				err = c.Start()
 				pr.Close()
+				lw.Close()
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -624,9 +633,25 @@ esac
 				}, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
 				out, _ = os.ReadFile(of.Name())
 			} else {
-				out, err = c.CombinedOutput()
+				of, ferr := os.Create(filepath.Join(home, "out"))
+				if ferr != nil {
+					t.Fatal(ferr)
+				}
+				defer of.Close()
+				c.Stdout, c.Stderr = of, of
+				err = c.Start()
+				pr.Close()
+				lw.Close()
+				if err == nil {
+					err = c.Wait()
+				}
+				out, _ = os.ReadFile(of.Name())
 			}
 			code := exitCode(t, err)
+			lr.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if n, rerr := lr.Read(make([]byte, 1)); n != 0 || !errors.Is(rerr, io.EOF) {
+				t.Errorf("a process of the run still holds fd 8 after it exited: read %d, %v", n, rerr)
+			}
 			data, _ := os.ReadFile(log)
 			i := strings.LastIndex(string(data), start)
 			last := string(data)[max(i, 0):]
