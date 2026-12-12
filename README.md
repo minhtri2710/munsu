@@ -165,7 +165,9 @@ name. `munsu config show` prints the config as munsu reads it, `munsu config edi
   `clone` are built in.
 - **Plugins.** An executable with a `plugin.yaml` manifest under `~/.munsu/plugins/<name>/`, enabled
   with `munsu plugin enable <name>`; `munsu plugin --help` documents the hook protocol. The
-  first-party `notify` plugin sends notices to the desktop or an ntfy topic.
+  built-in `github-delivery` plugin pushes a reviewed commit, opens a PR and tracks its checks
+  (see [GitHub delivery](docs/configuration.md#github-delivery)); the first-party `notify` plugin
+  sends notices to the desktop or an ntfy topic.
 
 ## Uninstall
 
@@ -185,6 +187,7 @@ rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 - [State on disk](docs/state.md): what lives in `~/.munsu` and which process writes it.
 - [Runtime flows](docs/flows.md): starting tasks, delivering mail, review rounds and status.
 - [Configuration](docs/configuration.md): projects, hosts, harnesses, layouts and providers.
+- [HTTP API and webhooks](docs/api.md): local task control and signed outbound lifecycle events.
 - [Deployment](docs/deployment.md): filesystem, supervising the watcher, backups and stuck tasks.
 - [Development](docs/development.md): test prerequisites, test isolation and platform lanes.
 - [Lead guide](internal/cli/skill.md) (printed by `munsu skill`) and the
