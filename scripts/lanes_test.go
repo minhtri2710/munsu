@@ -591,13 +591,16 @@ esac
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { pw.Close(); pr.Close() })
-			// fd 8 is the write end of a pipe the test reads: EOF on it once the run exits proves no
-			// process of the run, such as a held stub, is left.
+			// fd 8 is the write end of a pipe the test reads: EOF on it once the run exits proves that
+			// no process still holds fd 8, so the held stub, which keeps it open until it exits, is
+			// gone; it says nothing of a process that closed fd 8 first. Both ends close on any
+			// return; the test closes lw itself right after Start, so the EOF can come.
 			lr, lw, err := os.Pipe()
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer lr.Close()
+			defer lw.Close()
 			// fd 9: linux.sh takes fd 3 for itself.
 			c.Env, c.ExtraFiles = env, []*os.File{nil, nil, nil, nil, nil, lw, pr}
 			var out []byte
