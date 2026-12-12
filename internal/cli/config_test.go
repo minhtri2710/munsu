@@ -648,3 +648,46 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 		t.Fatalf("config edit --file exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }
+
+// TestFormRefusedLayout: config edit's form names each layout start refuses, with its own cause. One
+// it leaves out is "not offered"; the preselected value, which it keeps selectable, is named as
+// such, and can be kept.
+func TestFormRefusedLayout(t *testing.T) {
+	builtins := layout.Layouts.Builtins()
+	for _, c := range []struct {
+		name, current, pick, kept, other string
+	}{
+		{"current layout refused", "fails", "fails", "fails", "broken"},
+		{"current layout valid", "solo", "solo", "", "fails"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			write(t, r.h.Config(), []byte("defaults: {layout: "+c.current+"}\n"))
+			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
+			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
+			opts := builtins
+			if c.current == "fails" {
+				opts = append(slices.Clone(builtins), "fails")
+			}
+			in := settingsIn(opts, false, pane.Tmux, worktree.GitWorktree, c.pick)
+			r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
+			code := r.run("config", "edit")
+			got, _ := os.ReadFile(r.h.Config())
+			errOut := r.err.String()
+			if code != 0 || !strings.Contains(string(got), "layout: "+c.pick) {
+				t.Fatalf("exit %d, want 0 and layout %s kept:\n%s\n%s", code, c.pick, got, errOut)
+			}
+			cause := map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:"}
+			for _, w := range []struct{ n, how string }{{c.kept, "preselected"}, {c.other, "not offered"}} {
+				_, line, named := strings.Cut(errOut, "layout "+w.n+" is ")
+				line, _, _ = strings.Cut(line, "\n")
+				if w.n != "" && (!named || !strings.Contains(line, w.how) || !strings.Contains(line, cause[w.n])) {
+					t.Errorf("want layout %s named %s with %q in %s", w.n, w.how, cause[w.n], errOut)
+				}
+			}
+			if strings.Contains(errOut, "layout "+c.current+" is not offered") {
+				t.Errorf("the current layout %s is named as not offered, though it is: %s", c.current, errOut)
+			}
+		})
+	}
+}
