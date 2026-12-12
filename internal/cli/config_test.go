@@ -651,34 +651,43 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 
 // TestFormRefusedLayout: config edit's form names each layout start refuses, with its own cause. One
 // it leaves out is "not offered"; the preselected value, which it keeps selectable, is named as
-// such, and can be kept.
+// such, and can be kept. A project's inherited default stays reachable as "default (...)", so that
+// option and its warning name the refusal and its cause.
 func TestFormRefusedLayout(t *testing.T) {
 	builtins := layout.Layouts.Builtins()
 	for _, c := range []struct {
-		name, current, pick, kept, other string
+		name, current, pick, kept, how, other string
+		project                               bool
 	}{
-		{"current layout refused", "fails", "fails", "fails", "broken"},
-		{"current layout valid", "solo", "solo", "", "fails"},
+		{"current layout refused", "fails", "fails", "fails", "preselected", "broken", false},
+		{"current layout valid", "solo", "solo", "", "", "fails", false},
+		{"inherited default refused", "fails", "", "fails", "inherited default", "broken", true},
+		{"inherited default missing", "nosuch", "", "nosuch", "inherited default", "fails", true},
+		{"inherited default valid", "solo", "", "", "", "fails", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			write(t, r.h.Config(), []byte("defaults: {layout: "+c.current+"}\n"))
+			cfg, args := "defaults: {layout: "+c.current+"}\n", []string{"config", "edit"}
+			if c.project {
+				cfg, args = cfg+"projects: {app: {path: /src/app}}\n", append(args, "--project", "app")
+			}
+			write(t, r.h.Config(), []byte(cfg))
 			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
 			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
 			opts := builtins
-			if c.current == "fails" {
+			if c.current == "fails" && !c.project {
 				opts = append(slices.Clone(builtins), "fails")
 			}
-			in := settingsIn(opts, false, pane.Tmux, worktree.GitWorktree, c.pick)
+			in := settingsIn(opts, c.project, pane.Tmux, worktree.GitWorktree, c.pick)
 			r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
-			code := r.run("config", "edit")
+			code := r.run(args...)
 			got, _ := os.ReadFile(r.h.Config())
 			errOut := r.err.String()
 			if code != 0 || !strings.Contains(string(got), "layout: "+c.pick) {
 				t.Fatalf("exit %d, want 0 and layout %s kept:\n%s\n%s", code, c.pick, got, errOut)
 			}
-			cause := map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:"}
-			for _, w := range []struct{ n, how string }{{c.kept, "preselected"}, {c.other, "not offered"}} {
+			cause := map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:", "nosuch": `no layout "nosuch"`}
+			for _, w := range []struct{ n, how string }{{c.kept, c.how}, {c.other, "not offered"}} {
 				_, line, named := strings.Cut(errOut, "layout "+w.n+" is ")
 				line, _, _ = strings.Cut(line, "\n")
 				if w.n != "" && (!named || !strings.Contains(line, w.how) || !strings.Contains(line, cause[w.n])) {
@@ -687,6 +696,13 @@ func TestFormRefusedLayout(t *testing.T) {
 			}
 			if strings.Contains(errOut, "layout "+c.current+" is not offered") {
 				t.Errorf("the current layout %s is named as not offered, though it is: %s", c.current, errOut)
+			}
+			if c.project {
+				_, opt, _ := strings.Cut(r.out.String(), "default ("+c.current)
+				opt, _, _ = strings.Cut(opt, "\n")
+				if refused := strings.Contains(opt, "refused"); refused != (c.kept != "") || (refused && !strings.Contains(opt, cause[c.kept])) {
+					t.Errorf("default option for %s, want refused %v with %q: %q", c.current, c.kept != "", cause[c.kept], opt)
+				}
 			}
 		})
 	}

@@ -667,23 +667,45 @@ func (a *app) settingsForm(s settings) error {
 	}
 	// A layout start refuses is left out of the choices, and a warning says why, so none goes
 	// missing unseen. sel keeps the preselected value selectable, config edit's recorded layout or
-	// init's proposed one, so its warning says that instead.
+	// init's proposed one, so its warning says that instead. A project's inherited default stays
+	// reachable as "default (...)", so that option and its warning name the refusal and its cause.
+	dl := ""
+	if s.inherit != nil {
+		dl = d.Defaults.Layout
+	}
 	var offered []string
+	var dErr error
+	refused := func(n, what string, err error) {
+		a.warn(fmt.Sprintf("layout %s %s: %s; fix it, then run munsu check", esc.Strip(n), what, esc.Strip(err.Error())))
+	}
+	inherited := "is the inherited default and stays selectable as default (" + esc.Strip(dl) + "), though start refuses it"
 	for _, n := range lnames {
 		if s.layout == nil {
 			break
 		}
 		if _, err := task.LoadChecked(a.e, n); err != nil {
 			what := "is not offered"
+			if n == dl {
+				what, dErr = inherited, err
+			}
 			if n == *s.layout {
 				what = "is preselected and stays selectable, though start refuses it"
 			}
-			a.warn(fmt.Sprintf("layout %s %s: %s; fix it, then run munsu check", esc.Strip(n), what, esc.Strip(err.Error())))
+			refused(n, what, err)
 			continue
 		}
 		offered = append(offered, n)
 	}
-	sel("Layout", s.layout, "default ("+cmp.Or(d.Defaults.Layout, "unset")+")", offered...)
+	if s.layout != nil && dl != "" && !slices.Contains(lnames, dl) {
+		if _, dErr = task.LoadChecked(a.e, dl); dErr != nil && dl != *s.layout {
+			refused(dl, inherited, dErr)
+		}
+	}
+	unset := "default (" + cmp.Or(d.Defaults.Layout, "unset") + ")"
+	if dErr != nil {
+		unset = "default (" + esc.Strip(dl) + ", refused: " + esc.Strip(dErr.Error()) + ")"
+	}
+	sel("Layout", s.layout, unset, offered...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))
