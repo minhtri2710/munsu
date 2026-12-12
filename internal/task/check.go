@@ -238,7 +238,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles(config.ProjectRoles(p), c.Projects[p].Roles)
 	}
-	ps := plugin.List(h, c)
+	ps := plugin.Configured(h, c)
 	for _, s := range ps {
 		if s.State == plugin.Quarantined {
 			bad("plugin "+s.Name, fmt.Errorf("%s; %s", s.Cause, plugin.EnableStep(s.Name)))
@@ -370,7 +370,7 @@ func LoadChecked(e Env, name string) (*layout.Layout, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, builtin, _ := layout.Source(name, dir); builtin {
+	if l.Builtin {
 		return l, nil
 	}
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
@@ -448,7 +448,7 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 	}
 	var bad []string
 	for _, ln := range slices.Sorted(maps.Keys(broken)) {
-		if slices.ContainsFunc(ps, func(p string) bool { _, ok := uses(e, broken[ln], ln, p, h); return ok }) {
+		if slices.ContainsFunc(ps, func(p string) bool { _, ok := uses(e, broken[ln], ln, p, a); return ok }) {
 			bad = append(bad, ln)
 		}
 	}
@@ -470,7 +470,7 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 	h := a.Name
 	ps := slices.Sorted(maps.Keys(e.Config.Projects))
 	uncovered := func(p, ln string) (harness.Key, bool) {
-		t, ok := uses(e, loaded[ln], ln, p, h)
+		t, ok := uses(e, loaded[ln], ln, p, a)
 		if !ok {
 			return harness.Key{}, false
 		}
@@ -515,13 +515,13 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 	return VerifyCmd(a.Name, "", "")
 }
 
-func uses(e Env, l *layout.Layout, ln, p, h string) (*Task, bool) {
+func uses(e Env, l *layout.Layout, ln, p string, a *harness.Adapter) (*Task, bool) {
 	if l == nil {
 		return nil, false
 	}
 	c := l.Apply(e.Config, p)
 	return &Task{Project: p, Layout: c}, slices.ContainsFunc(slices.Collect(maps.Values(c.Roles)), func(r layout.Role) bool {
-		return ln == e.Config.Layout(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
+		return ln == e.Config.Layout(p) && runs(r, a) || slices.Contains(r.Harness, a.Name)
 	})
 }
 
@@ -592,10 +592,22 @@ func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 // LayoutErrors are the errors munsu check reports for the user layout l, one per line and
 // without the layout's path.
 func LayoutErrors(e Env, l *layout.Layout) []string {
-	errs := []error{l.Validate(&facts{e: e})}
+	f := &facts{e: e}
+	errs := []error{l.Validate(f)}
 	perrs, _ := roleProblems(e, l)
+	errs = append(errs, perrs...)
+	// start refuses a harness that exists but does not load (Task.verify). Name it here, so that
+	// layout show and list, the init and config pickers and LoadChecked refuse the layout as start
+	// does, instead of offering it as valid; roleProblems names only a harness that does not exist.
+	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		for _, hn := range l.Roles[rn].Harness {
+			if _, err := f.load(hn); err != nil && !errors.Is(err, harness.ErrNoHarness) {
+				errs = append(errs, fmt.Errorf("role %s: %w", rn, err))
+			}
+		}
+	}
 	var out []string
-	for _, err := range append(errs, perrs...) {
+	for _, err := range errs {
 		if err != nil {
 			out = append(out, strings.Split(err.Error(), "\n")...)
 		}

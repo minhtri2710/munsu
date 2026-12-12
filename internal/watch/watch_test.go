@@ -667,6 +667,15 @@ func (f *fixture) unacked(id, seat string) []string {
 	return mail
 }
 
+func (f *fixture) waits(id, seat string) []taskdir.HandinWait {
+	f.t.Helper()
+	ws, err := f.load(id).HandinWaits(seat)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ws
+}
+
 func (f *fixture) load(id string) *task.Task {
 	f.t.Helper()
 	tk, err := task.Load(f.e, id)

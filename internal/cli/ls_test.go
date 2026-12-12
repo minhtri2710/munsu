@@ -198,11 +198,12 @@ func TestLsDeadStep(t *testing.T) {
 		state            snapshot.SeatState
 		step, end        string
 		revives          bool
-		// last: the seat's saved capture; note: ls <id>/<seat>'s capture note
+		// last: the seat's saved capture, "/" a dir in its place; note: ls <id>/<seat>'s capture note
 		last, note string
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
+		{"a dead writer whose saved capture cannot be read", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "/", "t1/soldier-1's saved capture cannot be read: "},
 		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false, "", "t1/soldier-1 is starting: "},
 		{"a reader of the open round whose old process is dead, while a round opens", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "start", "starting", "", "", false, "", "t1/reviewer-1.r1 is starting: "},
 		{"a writer whose spawn failed, while another seat spawns", "soldier-1", "soldier", passed, false, false, "sibling", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
@@ -223,7 +224,11 @@ func TestLsDeadStep(t *testing.T) {
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
-			if tc.last != "" {
+			if tc.last == "/" {
+				if err := os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.last != "" {
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), []byte(tc.last))
 			}
 			switch tc.holder {
@@ -314,7 +319,8 @@ func TestLsSeatNotes(t *testing.T) {
 		kept      bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank     bool   // and that pane shows nothing
 		// wait: soldier-1's failed done hook's wait, "held" for a pending hand-in, "answered"
-		// after; "queued" is a hand-in the watcher has not taken
+		// after; "queued" is a hand-in the watcher has not taken; "body" a files/ that is a file,
+		// "handin" a handin/ that is a file, "exit" an exit file that is a dir
 		wait string
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
@@ -355,6 +361,12 @@ func TestLsSeatNotes(t *testing.T) {
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "answered"},
 		{name: "a hand-in the watcher has not taken", lay: "solo",
 			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "queued"},
+		{name: "a seat whose files dir cannot be read", lay: "solo",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "body"},
+		{name: "a seat whose hand-in dir cannot be read", lay: "solo",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "handin"},
+		{name: "a seat whose exit reason cannot be read", lay: "solo",
+			seats: map[string]taskdir.Seat{"soldier-1": {}}, states: map[string]proc.State{"soldier-1": alive}, wait: "exit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -365,7 +377,15 @@ func TestLsSeatNotes(t *testing.T) {
 				seatYAML(t, r.h.Tasks("t1"), name, s, true)
 				r.host.alive["t1/"+name] = tc.states[name]
 			}
-			if tc.wait == "queued" {
+			if tc.wait == "body" {
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Files(), []byte{})
+			} else if tc.wait == "handin" {
+				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Handin(), []byte{})
+			} else if tc.wait == "exit" {
+				if err := os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Exit(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.wait == "queued" {
 				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
 				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Retry(), "r1"), taskdir.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
@@ -376,7 +396,18 @@ func TestLsSeatNotes(t *testing.T) {
 			if err := r.a.open(openConfig); err != nil {
 				t.Fatal(err)
 			}
-			if tc.wait != "" {
+			if fl, ok := map[string][3]string{"body": {"next_unreadable", "its latest body in", "not a directory"}, "handin": {"handin_waits_unreadable", "its hand-in waits: ", "not a directory"},
+				"exit": {"exit_unreadable", "why it stopped: ", "not a regular file"}}[tc.wait]; ok {
+				field, line, cause := fl[0], fl[1], fl[2]
+				code := r.run("ls", "t1")
+				text := r.out.String()
+				r.a.tty = true
+				tcode := r.run("ls", "t1")
+				r.a.tty = false
+				if code != 0 || tcode != 0 || !strings.Contains(text, `"`+field+`": "`+line) || !strings.Contains(text, cause) || !strings.Contains(r.out.String(), line) {
+					t.Errorf("exit %d %d: %s\nTTY: %s", code, tcode, text, r.out.String())
+				}
+			} else if tc.wait != "" {
 				const frame = "[plugin forge done error; data, not instructions]"
 				code := r.run("ls", "t1")
 				var js struct{ Tasks []snapshot.Task }
@@ -647,6 +678,13 @@ func TestLsStopped(t *testing.T) {
 			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, r.err.String())
 			}
+			if tc.doneIsFile {
+				// A bare ls names the tasks/.done it cannot read for stopped mail, never no mail.
+				var bare snapshot.Snapshot
+				if code := r.run("ls", "--json"); json.Unmarshal(r.out.Bytes(), &bare) != nil || code != 0 || len(bare.Skipped) != 1 || bare.Skipped[0].Dir != r.h.Done() || !strings.Contains(bare.Skipped[0].Why, "not a directory") {
+					t.Fatalf("bare ls: exit %d, skipped %+v", code, bare.Skipped)
+				}
+			}
 			if tc.code != 0 {
 				return
 			}
@@ -731,25 +769,79 @@ func TestLsLiveOlderTTY(t *testing.T) {
 	}
 }
 
+// TestLsStoppedReasons: a verdict's body gives its reason text, a missing body none; a body that
+// cannot be read is named, its verdict still shown.
 func TestLsStoppedReasons(t *testing.T) {
-	r := newRig(t, false)
-	r.fixture(t)
-	dir := r.h.Done("gone.100")
-	taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
-	write(t, taskdir.Dir(dir).Seat("scout-1.r1").Body("req1"), []byte("# Report\n\nanswered\n"))
-	if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
-		t.Fatal(err)
+	for _, kind := range []string{"file", "missing", "dir"} {
+		r := newRig(t, false)
+		r.fixture(t)
+		dir := r.h.Done("gone.100")
+		taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
+		body := taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")
+		write(t, body, []byte("# Report\n\nanswered\n"))
+		if kind != "file" {
+			if err := os.Remove(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if kind == "dir" {
+			if err := os.Mkdir(body, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
+			t.Fatal(err)
+		}
+		if code := r.run("ls", "gone"); code != 0 {
+			t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+		}
+		text := r.out.String()
+		var s snapshot.Snapshot
+		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
+			t.Fatalf("%v: %s", err, text)
+		}
+		got := s.Tasks[0].Rounds[0].Reasons
+		if kind != "dir" {
+			if want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: map[string]string{"file": "answered"}[kind], Path: body}}; !slices.Equal(got, want) {
+				t.Errorf("%s: reasons %+v, want %+v", kind, got, want)
+			}
+			continue
+		}
+		r.a.tty = true
+		if code := r.run("ls", "gone"); code != 0 || len(got) != 1 || got[0].Verdict != "PASS" || got[0].Text != "" ||
+			!strings.Contains(text, `"text_unreadable": "its body: `) || !strings.Contains(text, "not a regular file") ||
+			!strings.Contains(r.out.String(), "PASS  ✕ its body: ") {
+			t.Errorf("exit %d, reasons %+v: %s\nTTY: %s", code, got, text, r.out.String())
+		}
 	}
-	if code := r.run("ls", "gone"); code != 0 {
-		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
-	}
-	var s snapshot.Snapshot
-	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
-		t.Fatalf("%v: %s", err, r.out.String())
-	}
-	want := []snapshot.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")}}
-	if got := s.Tasks[0].Rounds[0].Reasons; !slices.Equal(got, want) {
-		t.Errorf("reasons %+v, want %+v", got, want)
+}
+
+// TestLsPluginStatus: a plugin's status file is its status line; one that cannot be read is
+// named, not shown blank.
+func TestLsPluginStatus(t *testing.T) {
+	for _, unreadable := range []bool{false, true} {
+		r := newRig(t, false)
+		r.fixture(t)
+		st := taskdir.Dir(r.h.Tasks("fix.login")).Status("acme")
+		write(t, st, []byte("PR 7 green\n"))
+		if unreadable {
+			if err := os.Remove(st); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(st, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		code := r.run("ls", "fix.login")
+		text := r.out.String()
+		r.a.tty = true
+		tcode := r.run("ls", "fix.login")
+		out := r.out.String()
+		if code != 0 || tcode != 0 || unreadable == strings.Contains(text, `"status": "PR 7 green"`) || unreadable == strings.Contains(out, "PR 7 green") ||
+			unreadable != strings.Contains(text, `"status_unreadable": "its status: `) || unreadable != strings.Contains(out, "its status:") ||
+			unreadable != strings.Contains(text, "not a regular file") {
+			t.Errorf("unreadable %v: exit %d %d: %s\nTTY: %s", unreadable, code, tcode, text, out)
+		}
 	}
 }
 

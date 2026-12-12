@@ -31,12 +31,20 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err != nil {
 		return err
 	}
+	var iso bool
+	if harn != "" && r.Access != layout.AccessWrite && slices.Contains(r.Harness, harn) {
+		a, err := harness.Load(harn, e.Home.Harnesses())
+		if err != nil {
+			return err
+		}
+		iso = isolates(a)
+	}
 	switch {
 	case harn != "" && len(r.Harness) == 1 && r.Harness[0] != harn:
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v: this task runs that role on %s alone, the harness its layout or its start gave it, and a task keeps its layout", harn, roleName, []string(r.Harness), r.Harness[0]), Step: fmt.Sprintf("to switch, list both in role %s's harness with %s", roleName, t.layoutEdit())}
 	case harn != "" && !slices.Contains(r.Harness, harn):
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v", harn, roleName, []string(r.Harness)), Step: "pick one of them"}
-	case harn != "" && r.Access != layout.AccessWrite && !isolates(e, harn):
+	case harn != "" && r.Access != layout.AccessWrite && !iso:
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s cannot isolate, which %s seat %s needs", harn, r.Access, name), Step: fmt.Sprintf("pick an isolate harness from %v", []string(r.Harness))}
 	}
 	if err := t.restartable(name); err != nil {

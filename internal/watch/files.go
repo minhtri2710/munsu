@@ -140,7 +140,10 @@ func (w *watcher) sidebar(ts []*task.Task, ps *pass) {
 	hosts, needs, sends := map[string]pane.Caps{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 && len(w.needs) == 0 {
-		data, _ := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
+		data, err := store.ReadNoFollow(w.e.Home.WatchNeeds(), 4<<10)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once("", key{"watch.needs read", ""}, fmt.Sprintf("%v; a host it names keeps its count of seats that need you", err))
+		}
 		w.noted = string(data)
 		names = strings.Fields(w.noted)
 	}
@@ -683,7 +686,11 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 func (w *watcher) preview(t *task.Task, s, req string) string {
 	p := w.seatDir(t, s).Body(req)
 	rel, _ := filepath.Rel(string(w.taskDir(t.ID)), p)
-	body, cut := w.body(t, s, req), ""
+	body, err := w.body(t, s, req)
+	if err != nil {
+		return fmt.Sprintf("[%s/%s's text cannot be read: %s]", t.ID, s, esc.Strip(esc.OneLine(err.Error())))
+	}
+	cut := ""
 	if len(body) > task.Preview {
 		cut = task.CutAt(task.Preview)
 	}
@@ -743,9 +750,12 @@ func (w *watcher) tail(t *task.Task, s string, r *paneRead) string {
 
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches
 // only the lead, through remember.
-func (w *watcher) body(t *task.Task, s, req string) string {
-	b, _ := store.ReadNoFollow(w.seatDir(t, s).Body(req), taskdir.MaxBody)
-	return task.Shared(string(b))
+func (w *watcher) body(t *task.Task, s, req string) (string, error) {
+	b, err := store.ReadNoFollow(w.seatDir(t, s).Body(req), taskdir.MaxBody)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	return task.Shared(string(b)), nil
 }
 
 // remember frames the `## Remember` section of a seat's body for the lead, capped like a
@@ -754,7 +764,10 @@ func (w *watcher) body(t *task.Task, s, req string) string {
 func (w *watcher) remember(t *task.Task, s, req string) string {
 	p := w.seatDir(t, s).Body(req)
 	rel, _ := filepath.Rel(string(w.taskDir(t.ID)), p)
-	body, _ := store.ReadNoFollow(p, taskdir.MaxBody)
+	body, err := store.ReadNoFollow(p, taskdir.MaxBody)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Sprintf("\n[%s/%s's ## %s cannot be read: %s]", t.ID, s, task.RememberSection, esc.Strip(esc.OneLine(err.Error())))
+	}
 	r, end := task.Remember(string(body)), "]"
 	if len(r) > task.Preview {
 		end = ", " + strings.TrimPrefix(task.Whole(task.CutAt(task.Preview), p, t.ID, rel), "[")
@@ -767,11 +780,12 @@ func (w *watcher) remember(t *task.Task, s, req string) string {
 		t.ID, s, task.RememberSection, r, t.ID, s, task.RememberSection, end)
 }
 
-func (w *watcher) remembers(t *task.Task, readers []string) string {
+// remembers is the ## Remember section of each reader's verdict in verdicts, which votes read.
+func (w *watcher) remembers(t *task.Task, readers []string, verdicts []taskdir.Mark) string {
 	var out string
-	for _, r := range readers {
-		if m, _ := w.seatDir(t, r).ReadMark(); m.Rest != "" && m.Verdict != taskdir.VerdictAbsent {
-			out += w.remember(t, r, m.Rest)
+	for i, m := range verdicts {
+		if m.Rest != "" && m.Verdict != taskdir.VerdictAbsent {
+			out += w.remember(t, readers[i], m.Rest)
 		}
 	}
 	return out
@@ -1026,12 +1040,17 @@ type consumed struct {
 	Result  string `yaml:"result"`
 }
 
+// request is the text of consumed request p, which its callers hold in req/, as acted on once
+// its action began; one that cannot be read is named by its error, never recorded as empty.
 func request(p string) string {
 	var c consumed
 	if store.ReadYAML(p, 1<<20, &c) == nil && c.Acting {
 		return c.Request
 	}
-	data, _ := store.ReadNoFollow(p, taskdir.MaxRequest)
+	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
+	if err != nil {
+		return "[the request cannot be read: " + esc.OneLine(err.Error()) + "]"
+	}
 	return string(data)
 }
 
@@ -1430,7 +1449,10 @@ func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, d
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
 	for _, s := range w.seatsOf(t.ID) {
-		ents, _ := os.ReadDir(w.seatDir(t, s).Req())
+		ents, err := os.ReadDir(w.seatDir(t, s).Req())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once(t.ID, key{"leftovers", seatTag(t, s)}, fmt.Sprintf("%s/%s: its consumed requests are not recovered: %v", t.ID, s, err))
+		}
 		for _, d := range ents {
 			p := filepath.Join(w.seatDir(t, s).Req(), d.Name())
 			var c consumed
@@ -1457,13 +1479,23 @@ func (w *watcher) leftovers(t *task.Task) {
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	ents, _ := os.ReadDir(w.e.Home.Done())
-	ts, _ := w.tasks()
+	ents, err := os.ReadDir(w.e.Home.Done())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.log(fmt.Sprintf("%v; the notice hooks and stop applies of stopped tasks wait for the next watcher start", err))
+	}
+	ts, ok := w.tasks()
+	if !ok {
+		w.log("the notice hooks of live tasks wait for the next watcher start")
+	}
 	for _, d := range ents {
 		if _, _, ok := taskdir.ParseRecord(d.Name()); !ok || !d.IsDir() {
 			continue
 		}
-		if ms, _ := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks()); len(ms) == 0 {
+		ms, err := os.ReadDir(taskdir.Dir(w.e.Home.Done(d.Name())).Hooks())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", d.Name(), err))
+		}
+		if len(ms) == 0 {
 			continue
 		}
 		if t, err := task.LoadRecord(w.e, d.Name()); err != nil {
@@ -1473,7 +1505,10 @@ func (w *watcher) recover() {
 		}
 	}
 	for _, t := range ts {
-		ents, _ := os.ReadDir(t.Dir().Hooks())
+		ents, err := os.ReadDir(t.Dir().Hooks())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("task %s: its notice hooks wait for the next watcher start: %v", t.ID, err))
+		}
 		for _, d := range ents {
 			// A marker write a crash cut short left its temp file.
 			if taskdir.IsTemp(d.Name()) {

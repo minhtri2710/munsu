@@ -46,6 +46,13 @@ func TestDeadStep(t *testing.T) {
 		{"a writer", "", "soldier-1", false, nil, "revive it with munsu restart t1/soldier-1", true},
 		{"a writer whose pid runs another program", "", "soldier-1", true, nil, "revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again", true},
 		{"a writer whose pid runs another program, its pane gone", "", "soldier-1", true, gone, "the seat's pid PID now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill PID, then revive it with munsu restart t1/soldier-1", true},
+		{"a writer whose pid runs another program, why it stopped unreadable", "", "soldier-1", true, func(f *fixture, tk *Task) {
+			os.Mkdir(tk.SeatDir("soldier-1").Exit(), 0o700)
+		}, "revive it with munsu restart t1/soldier-1", true},
+		{"a writer whose pid runs another program, its pane gone, why it stopped unreadable", "", "soldier-1", true, func(f *fixture, tk *Task) {
+			gone(f, tk)
+			os.Mkdir(tk.SeatDir("soldier-1").Exit(), 0o700)
+		}, "revive it with munsu restart t1/soldier-1", true},
 		{"a writer whose pid ran another program, gone with its pane", "", "soldier-1", false, goneKept, "revive it with munsu restart t1/soldier-1", true},
 		{"a reader of the open round", "", "reviewer-1.r2", false, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
 		{"a reader of the open round that voted", "", "reviewer-1.r1", false, verdict("reviewer-1.r1", taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "ok"}), "its verdict counts in round 1, so wait for the round with munsu inbox t1 --wait, or revive it with munsu restart t1/reviewer-1.r1 if you need it again", true},

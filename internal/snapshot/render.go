@@ -124,6 +124,15 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 			lines = append(lines, l)
 		}
 	}
+	if s.NextUnreadable != "" {
+		lines = append(lines, ui.Mark(ui.Failed, s.NextUnreadable))
+	}
+	if s.ExitUnreadable != "" {
+		lines = append(lines, ui.Mark(ui.Failed, s.ExitUnreadable))
+	}
+	if s.HandinWaitsUnreadable != "" {
+		lines = append(lines, ui.Mark(ui.Failed, s.HandinWaitsUnreadable))
+	}
 	if s.HandinQueued {
 		lines = append(lines, ui.Badge(ui.Held, "HAND-IN QUEUED")+" "+ui.Dim("munsu done ran, and the watcher has not taken it yet"))
 	}
@@ -171,7 +180,11 @@ func reasonLine(r Reason) string {
 	if r.Unreadable != "" {
 		return ui.Dim(r.Seat) + "  " + ui.Mark(ui.Failed, r.Unreadable)
 	}
-	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))+"  "+r.Text, " ")
+	line := ui.Dim(r.Seat) + "  " + ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))
+	if r.TextUnreadable != "" {
+		return line + "  " + ui.Mark(ui.Failed, r.TextUnreadable)
+	}
+	return strings.TrimRight(line+"  "+r.Text, " ")
 }
 
 func pluginLine(p Plugin) string {
@@ -183,6 +196,9 @@ func pluginLine(p Plugin) string {
 	}
 	if p.Status != "" {
 		line += "  " + p.Status
+	}
+	if p.StatusUnreadable != "" {
+		line += "  " + ui.Mark(ui.Failed, p.StatusUnreadable)
 	}
 	return line
 }

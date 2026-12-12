@@ -143,9 +143,19 @@ func TestPluginListInstalled(t *testing.T) {
 	}{
 		{"fresh home", "[" + delivery + "," + notify + "]"},
 		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + delivery + "," + notify + "]"},
+		{"plugin dir that cannot be read", ""},
 	} {
 		if c.name == "plugin dir" {
 			r.plugin(t)
+		}
+		if c.want == "" {
+			os.Chmod(r.h.Plugins(), 0)
+			code := r.run("plugin", "list")
+			os.Chmod(r.h.Plugins(), 0o700)
+			if code == 0 || !strings.Contains(r.err.String(), r.h.Plugins()) || !strings.Contains(r.err.String(), "permission denied") {
+				t.Errorf("%s: exit %d: %s%s", c.name, code, r.out.String(), r.err.String())
+			}
+			continue
 		}
 		var got, want any
 		code := r.run("plugin", "list")
@@ -463,6 +473,7 @@ func TestListSource(t *testing.T) {
 
 func TestLayoutShowErrors(t *testing.T) {
 	const cycle = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"
+	const reader = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {harness: pi, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, c := range []struct {
 		name, body string
 		args       []string
@@ -474,12 +485,24 @@ func TestLayoutShowErrors(t *testing.T) {
 		{"broken layout on a TTY", cycle, []string{"layout", "show", "cyc"}, true, []string{"Errors", "role w: reports_to forms a cycle", "fix them, then run munsu check"}},
 		{"broken layout as YAML", cycle, []string{"layout", "show", "cyc", "--yaml"}, false, nil},
 		{"built-in layout", "", []string{"layout", "show", "solo"}, false, nil},
+		{"a reader's harness that cannot be read", reader, []string{"layout", "show", "cyc"}, false, []string{"pi.yaml: permission denied"}},
+		{"a reader's harness that can be read", reader, []string{"layout", "show", "cyc"}, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			write(t, r.h.Config(), config.Config{})
 			if c.body != "" {
 				write(t, r.h.Layouts("cyc.yaml"), []byte(c.body))
+			}
+			if c.body == reader {
+				b, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				write(t, r.h.Harnesses("pi.yaml"), b)
+				if strings.Contains(c.name, "cannot") {
+					os.Chmod(r.h.Harnesses("pi.yaml"), 0)
+				}
 			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
@@ -501,9 +524,10 @@ func TestLayoutShowErrors(t *testing.T) {
 			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
+			// Each error once: a harness that does not exist is not named again as one that does not load.
 			for _, w := range c.want {
-				if !slices.ContainsFunc(got.Errors, func(e string) bool { return strings.Contains(e, w) }) {
-					t.Errorf("no %q in %q", w, got.Errors)
+				if n := len(slices.DeleteFunc(slices.Clone(got.Errors), func(e string) bool { return !strings.Contains(e, w) })); n != 1 {
+					t.Errorf("%q %d times in %q, want once", w, n, got.Errors)
 				}
 			}
 		})

@@ -87,9 +87,9 @@ func Open(h store.Home, c *config.Config, environ []string, r *Runner) *Host {
 	return &Host{h: h, c: c, path: store.FilteredPATH(path, h.SeatRoots()), environ: environ, self: os.Executable, cache: map[string]cachedSum{}, r: r}
 }
 
-// List is for a caller that runs no hook.
-func List(h store.Home, c *config.Config) []Status {
-	return (&Host{h: h, c: c, self: os.Executable, cache: map[string]cachedSum{}}).List()
+// Configured is Host.Configured for a caller that runs no hook.
+func Configured(h store.Home, c *config.Config) []Status {
+	return (&Host{h: h, c: c, self: os.Executable, cache: map[string]cachedSum{}}).Configured()
 }
 
 func Unreadable(h store.Home, name string) error {
@@ -430,7 +430,9 @@ const (
 	Broken      State = "broken"
 )
 
-func (p *Host) List() []Status {
+// Configured is the status of each plugin config.yaml enables or disables, for the defaults and
+// each project; it reads no plugins dir listing.
+func (p *Host) Configured() []Status {
 	var out []Status
 	list := func(project string, names []string, state State) {
 		for _, n := range names {
@@ -449,8 +451,20 @@ func (p *Host) List() []Status {
 		list(name, p.c.Projects[name].Plugins, Enabled)
 		list(name, p.c.Projects[name].DisabledPlugins, Disabled)
 	}
+	return out
+}
+
+// List is Configured and then each plugin installed and not configured: those in the plugins dir,
+// then the built-ins. err is a plugins dir that exists and cannot be read, whose plugins it
+// cannot list.
+func (p *Host) List() ([]Status, error) {
+	out := p.Configured()
 	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
-	for _, d := range Entries(p.h) {
+	ents, err := Entries(p.h)
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range ents {
 		n := d.Name()
 		if _, err := os.Stat(p.h.Plugins(n, "plugin.yaml")); err != nil || !asset.Plain(n) || listed(n) {
 			continue
@@ -470,14 +484,17 @@ func (p *Host) List() []Status {
 			out = append(out, Status{Name: n, Source: asset.BuiltIn, State: Installed, Commands: m.Commands})
 		}
 	}
-	return out
+	return out, nil
 }
 
 // Entries is the plugins dir's entries but those with a built-in's name, which enable takes for
-// the built-in; a dir it cannot read has none.
-func Entries(h store.Home) []fs.DirEntry {
-	ents, _ := os.ReadDir(h.Plugins())
-	return slices.DeleteFunc(ents, func(d fs.DirEntry) bool { return IsBuiltin(d.Name()) })
+// the built-in; a dir that does not exist has none, and err is one that cannot be read.
+func Entries(h store.Home) ([]fs.DirEntry, error) {
+	ents, err := os.ReadDir(h.Plugins())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return slices.DeleteFunc(ents, func(d fs.DirEntry) bool { return IsBuiltin(d.Name()) }), nil
 }
 
 func source(name string) string {

@@ -415,9 +415,13 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 	if ierr != nil || herr != nil || serr != nil {
 		return step
 	}
+	why, werr := e.deadWhy(t, seat, st.Gen, id)
+	if werr != nil {
+		return step
+	}
 	left, open := e.left(t, host, seat, id)
 	switch {
-	case open && e.deadWhy(t, seat, st.Gen, id) == taskdir.RunsOther:
+	case open && why == taskdir.RunsOther:
 		return step + ", " + RestartCloses
 	case left != "":
 		s := left + ", then " + strings.ToLower(step[:1]) + step[1:]
@@ -443,11 +447,15 @@ func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, 
 	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
 }
 
-func (e Env) deadWhy(t *Task, seat string, gen int, id proc.Ident) string {
-	if why := t.SeatDir(seat).ExitWhy(gen); why != "" || proc.Replaced(id, e.Sys.probe) == "" {
-		return why
+// deadWhy is why seat stopped in generation gen: the reason kept, else RunsOther while its pid
+// runs another program, else "". A kept reason that cannot be read wins over the pid, so it is
+// "" with err.
+func (e Env) deadWhy(t *Task, seat string, gen int, id proc.Ident) (string, error) {
+	why, err := t.SeatDir(seat).ExitWhy(gen)
+	if why != "" || err != nil || proc.Replaced(id, e.Sys.probe) == "" {
+		return why, err
 	}
-	return taskdir.RunsOther
+	return taskdir.RunsOther, nil
 }
 
 func (t *Task) role(seat string) (string, layout.Role, error) {

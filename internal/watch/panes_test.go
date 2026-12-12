@@ -279,6 +279,9 @@ func TestExitReason(t *testing.T) {
 		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false, false},
 		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false, false},
 		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.sd("t1", "soldier-1").Exit(), 0o700) }, nil, true, true},
+		{"reason kept cannot be read", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) {
+			os.WriteFile(f.sd("t1", "soldier-1").Exit(), []byte("1 "+taskdir.PaneGone+"\n"), 0)
+		}, nil, true, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -288,6 +291,7 @@ func TestExitReason(t *testing.T) {
 			if tc.before != nil {
 				tc.before(f)
 			}
+			exit, _ := os.Lstat(f.sd("t1", "soldier-1").Exit())
 			os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1"+"/"+"soldier-1", false, []byte("x")), 0o600)
 			f.files()
 			if tc.after != nil {
@@ -300,7 +304,9 @@ func TestExitReason(t *testing.T) {
 				}
 				return
 			}
-			unkept := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") })
+			unkept := slices.ContainsFunc(f.logs, func(l string) bool {
+				return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") || strings.HasPrefix(l, "read why t1/soldier-1 stopped: ")
+			})
 			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != tc.unkept {
 				t.Fatalf("pane open %v, logs %q", open, f.logs)
 			}
@@ -326,6 +332,9 @@ func TestExitReason(t *testing.T) {
 				t.Fatalf("after a watcher restart: new in lead %v", n)
 			}
 			f.notice("t1", n[0], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
+			if fi, err := os.Lstat(f.sd("t1", "soldier-1").Exit()); tc.unkept && (err != nil || fi.Mode() != exit.Mode()) {
+				t.Fatalf("an exit reason that could not be kept or read was replaced: %v %v", fi, err)
+			}
 			f.host.readFail = ""
 			if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				t.Fatal(err)

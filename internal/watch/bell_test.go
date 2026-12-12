@@ -823,6 +823,66 @@ func TestBusyHold(t *testing.T) {
 	}
 }
 
+// TestPollUnreadable: a seat's file a poll reads that cannot be read is logged once, never taken
+// for one that is missing.
+func TestPollUnreadable(t *testing.T) {
+	t.Parallel()
+	as := func(dir bool, p func(sd taskdir.SeatDir) string) func(f *fixture) {
+		return func(f *fixture) {
+			p := p(f.sd("t1", "soldier-1"))
+			err := os.RemoveAll(p)
+			if dir {
+				err = errors.Join(err, os.Mkdir(p, 0o700))
+			} else {
+				err = errors.Join(err, os.WriteFile(p, nil, 0o600))
+			}
+			if err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	missing := func(p func(sd taskdir.SeatDir) string) func(f *fixture) {
+		return func(f *fixture) {
+			if err := os.RemoveAll(p(f.sd("t1", "soldier-1"))); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	gone := func(f *fixture) { f.host.state["t1/soldier-1"], f.host.gone = proc.Dead, []string{"t1/soldier-1"} }
+	for _, tc := range []struct {
+		name  string
+		setup []func(f *fixture)
+		want  string
+	}{
+		{"a live seat with no hook state or acks", []func(f *fixture){missing(taskdir.SeatDir.Busy), missing(taskdir.SeatDir.Ack)}, ""},
+		{"its hook state", []func(f *fixture){as(true, taskdir.SeatDir.Busy)}, "read the hook state of t1/soldier-1: "},
+		{"its acks", []func(f *fixture){missing(taskdir.SeatDir.Busy), as(false, taskdir.SeatDir.Ack)}, "read the acks of t1/soldier-1: "},
+		{"a gone pane with no saved screen", []func(f *fixture){missing(taskdir.SeatDir.Screen), gone}, ""},
+		{"a gone pane's saved screen", []func(f *fixture){as(true, taskdir.SeatDir.Screen), gone}, "read the saved screen of t1/soldier-1: "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			for _, s := range tc.setup {
+				s(f)
+			}
+			f.files()
+			f.panes()
+			f.panes()
+			var got []string
+			for _, l := range f.logs {
+				if strings.HasPrefix(l, "read the hook state of ") || strings.HasPrefix(l, "read the acks of ") || strings.HasPrefix(l, "read the saved screen of ") {
+					got = append(got, l)
+				}
+			}
+			if tc.want == "" && len(got) != 0 || tc.want != "" && (len(got) != 1 || !strings.HasPrefix(got[0], tc.want)) {
+				t.Fatalf("logs %q, want one %q", f.logs, tc.want)
+			}
+		})
+	}
+}
+
 func TestDeadStepMail(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

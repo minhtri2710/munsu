@@ -92,7 +92,11 @@ munsu init --plugin notify`,
 			}
 			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, a.e.Config.Worktree("")), cmp.Or(dl, was.Layout, layout.Solo)
 			if a.prompt {
-				s := settings{offer: a.offer("")}
+				offer, err := a.offer("")
+				if err != nil {
+					return err
+				}
+				s := settings{offer: offer}
 				if project == "" {
 					if add {
 						s.name = &name
@@ -378,7 +382,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	}
 	var listed []plugin.Status
 	if a.e.Plugins != nil {
-		listed = a.e.Plugins.List()
+		listed = a.e.Plugins.Configured()
 	}
 	for _, s := range listed {
 		if s.State == plugin.Quarantined && (only == "" || s.Name == only) {

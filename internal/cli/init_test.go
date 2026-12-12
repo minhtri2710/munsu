@@ -45,8 +45,8 @@ func TestInitProjectRefusals(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		git  bool
-		// plugin installs the plugin p, not enabled.
-		plugin bool
+		// plugins installs that plugin, not enabled, or for "file" makes plugins/ a file.
+		plugins string
 		// recorded is the cwd repository's own project; others are recorded elsewhere. $dir names
 		// the repository directory, the name init gives a new project.
 		recorded string
@@ -57,29 +57,32 @@ func TestInitProjectRefusals(t *testing.T) {
 		// layout.
 		typed string
 	}{
-		{"project unrecorded outside a repository", false, false, "", nil, []string{"--project", "web"},
+		{"project unrecorded outside a repository", false, "", "", nil, []string{"--project", "web"},
 			"project web is not recorded and this directory is not a git repository; run munsu init --project web inside its repository", ""},
-		{"project recorded outside a repository", false, false, "", []string{"web"}, []string{"--project", "web"}, "", ""},
-		{"project unrecorded in another project's repository", true, false, "app", nil, []string{"--project", "web"},
+		{"project recorded outside a repository", false, "", "", []string{"web"}, []string{"--project", "web"}, "", ""},
+		{"project unrecorded in another project's repository", true, "", "app", nil, []string{"--project", "web"},
 			"this repository is already project app; run munsu init --project app to change it", ""},
-		{"project unrecorded in an unrecorded repository", true, false, "", nil, []string{"--project", "web"}, "", ""},
-		{"repository name taken by another path", true, false, "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
-		{"repository name taken by another path with a plugin to enable", true, true, "", []string{"$dir"}, []string{"--plugin", "p"}, "already records /src/$dir; pass --project with another name", ""},
-		{"repository name recorded at the repository", true, false, "$dir", nil, nil, "", ""},
-		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo"},
-		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh"},
-		{"form name free, layout given", true, false, "", []string{"demo"}, []string{"--layout", "solo"}, "", "fresh"},
-		{"project layout that names no layout", true, false, "", nil, []string{"--project", "web", "--layout", "nosuch"},
+		{"project unrecorded in an unrecorded repository", true, "", "", nil, []string{"--project", "web"}, "", ""},
+		{"repository name taken by another path", true, "", "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
+		{"repository name taken by another path with a plugin to enable", true, "p", "", []string{"$dir"}, []string{"--plugin", "p"}, "already records /src/$dir; pass --project with another name", ""},
+		{"repository name recorded at the repository", true, "", "$dir", nil, nil, "", ""},
+		{"form name taken by another path", true, "", "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo"},
+		{"form name free", true, "", "", []string{"demo"}, nil, "", "fresh"},
+		{"form name free, layout given", true, "", "", []string{"demo"}, []string{"--layout", "solo"}, "", "fresh"},
+		{"form with plugins a file", true, "file", "", nil, nil, "the plugins to offer: open $HOME/.munsu/plugins: not a directory; make $HOME/.munsu/plugins a readable dir", "fresh"},
+		{"project layout that names no layout", true, "", "", nil, []string{"--project", "web", "--layout", "nosuch"},
 			`projects.web.layout \"nosuch\" names no built-in or user layout`, ""},
-		{"defaults layout that names no layout", true, false, "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
-		{"defaults layout that fails validation", true, false, "", nil, []string{"--layout", "fails"}, `defaults.layout \"fails\" names a layout that does not load or fails validation`, ""},
-		{"project layout that does not parse", true, false, "", nil, []string{"--project", "web", "--layout", "broken"}, `projects.web.layout \"broken\" names a layout that does not load or fails validation`, ""},
-		{"project's own layout names no layout, set again", true, false, "", []string{"web=nosuch"}, []string{"--project", "web", "--layout", "nosuch"}, `projects.web.layout \"nosuch\"`, ""},
-		{"project's own layout fails validation, set again", true, false, "", []string{"web=fails"}, []string{"--project", "web", "--layout", "fails"}, `projects.web.layout \"fails\"`, ""},
-		{"other project's layout fails validation, none recorded", true, false, "", []string{"old=fails"}, []string{"--project", "web"}, "", ""},
-		{"project layout a built-in", true, false, "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
-		{"project layout a user layout", true, false, "", nil, []string{"--project", "web", "--layout", "mine"}, "", ""},
-		{"defaults layout a user layout", true, false, "", nil, []string{"--layout", "mine"}, "", ""},
+		{"defaults layout that names no layout", true, "", "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
+		{"defaults layout that fails validation", true, "", "", nil, []string{"--layout", "fails"}, `defaults.layout \"fails\" names a layout that does not load or fails validation`, ""},
+		{"defaults layout whose harness cannot be read", true, "", "", nil, []string{"--layout", "lost"}, `defaults.layout \"lost\" names a layout that does not load or fails validation`, ""},
+		{"defaults layout whose harness can be read", true, "", "", nil, []string{"--layout", "kept"}, "", ""},
+		{"project layout that does not parse", true, "", "", nil, []string{"--project", "web", "--layout", "broken"}, `projects.web.layout \"broken\" names a layout that does not load or fails validation`, ""},
+		{"project's own layout names no layout, set again", true, "", "", []string{"web=nosuch"}, []string{"--project", "web", "--layout", "nosuch"}, `projects.web.layout \"nosuch\"`, ""},
+		{"project's own layout fails validation, set again", true, "", "", []string{"web=fails"}, []string{"--project", "web", "--layout", "fails"}, `projects.web.layout \"fails\"`, ""},
+		{"other project's layout fails validation, none recorded", true, "", "", []string{"old=fails"}, []string{"--project", "web"}, "", ""},
+		{"project layout a built-in", true, "", "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
+		{"project layout a user layout", true, "", "", nil, []string{"--project", "web", "--layout", "mine"}, "", ""},
+		{"defaults layout a user layout", true, "", "", nil, []string{"--layout", "mine"}, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.typed != "")
@@ -93,21 +96,38 @@ func TestInitProjectRefusals(t *testing.T) {
 				o, ly, _ := strings.Cut(o, "=")
 				cfg.Projects[dir(o)] = config.Project{Path: "/src/" + dir(o), Layout: ly}
 			}
-			if c.plugin {
-				r.installPlugin(t, "p", "")
+			switch c.plugins {
+			case "":
+			case "file":
+				write(t, r.h.Plugins(), []byte(""))
+			default:
+				r.installPlugin(t, c.plugins, "")
 			}
 			path := r.h.Config()
 			write(t, path, cfg)
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
 			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
+			// lost and kept each have a reader on its own copy of pi; lost's copy cannot be read.
+			pi, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"lost", "kept"} {
+				write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  r: {harness: "+n+", count: 1, access: read, prompt: reviewer.md}\n"))
+				write(t, r.h.Harnesses(n+".yaml"), bytes.Replace(pi, []byte("name: pi\n"), []byte("name: "+n+"\n"), 1))
+			}
+			if err := os.Chmod(r.h.Harnesses("lost.yaml"), 0); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
-				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layoutNames(t, r.h), func(n string) bool { return n == "fails" || n == "broken" }), false, pane.Tmux, worktree.Direct, "solo")
+				// The form offers no layout init refuses; one more option would move the pick off solo.
+				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layoutNames(t, r.h), func(n string) bool { return n == "fails" || n == "broken" || n == "lost" }), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			}
 			code := r.run(append([]string{"init"}, c.args...)...)
-			got, refusal := r.err.String(), dir(c.refusal)
+			got, refusal := strings.ReplaceAll(r.err.String(), r.home, "$HOME"), dir(c.refusal)
 			if refusal == "" && code != 0 || refusal != "" && (code != 1 || !strings.Contains(got, refusal)) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, refusal, got)
 			}
@@ -119,12 +139,15 @@ func TestInitProjectRefusals(t *testing.T) {
 			// and only those.
 			if c.typed != "" && refusal == "" {
 				asked := !slices.Contains(c.args, "--layout")
-				for n, cause := range map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:", "mine": ""} {
+				for n, cause := range map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:", "lost": "permission denied", "mine": "", "kept": ""} {
 					_, why, named := strings.Cut(got, "layout "+n+" is not offered: ")
 					if why, _, _ = strings.Cut(why, "\n"); named != (asked && cause != "") || named && !strings.Contains(why, cause) {
 						t.Errorf("layout %s named as not offered: %v, want %v with %q, in %s", n, named, asked && cause != "", cause, got)
 					}
 				}
+			}
+			if c.typed != "" && refusal == "" && !bytes.Contains(after, []byte("layout: solo")) {
+				t.Errorf("the form picked another layout than solo:\n%s", after)
 			}
 		})
 	}

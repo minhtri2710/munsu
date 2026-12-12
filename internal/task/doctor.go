@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -110,9 +111,13 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				}
 			}
 		}
-		if s := t.HandinSeat(); s != "" {
-			for _, hw := range t.HandinWaits(s) {
+		if s := t.HandinSeat(); s != "" && serr == nil {
+			ws, werr := t.HandinWaits(s)
+			for _, hw := range ws {
 				notes = append(notes, hw.Line(t.tag(s)))
+			}
+			if werr != nil {
+				add("unreadable_handin", "fix or remove what it names, then run munsu doctor", "the hand-in waits of seat %s are not checked: %s", t.tag(s), esc.OneLine(werr.Error()))
 			}
 		}
 		inbox := t.SeatDir(taskdir.Lead).Inbox()
@@ -158,7 +163,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 			if st.Attention == "" && verr != nil && nerr != nil {
 				what := "exited"
-				if e.deadWhy(t, s, st.Gen, id) == taskdir.RunsOther {
+				why, werr := e.deadWhy(t, s, st.Gen, id)
+				if werr != nil {
+					add("unreadable_exit", "fix or remove "+t.SeatDir(s).Exit()+", then run munsu doctor", "why seat %s stopped cannot be read: %s", t.tag(s), esc.OneLine(werr.Error()))
+				}
+				if why == taskdir.RunsOther {
 					what = "runs another program, not the adapter's command,"
 				}
 				unreported = append(unreported, [2]string{s, what})
@@ -227,14 +236,14 @@ func countFiles(dir string) int {
 	return len(slices.DeleteFunc(m, func(p string) bool { return taskdir.IsTemp(filepath.Base(p)) }))
 }
 
-// OutboxWaiting counts the messages in t's outboxes, which only a watcher routes into inboxes.
-func (t *Task) OutboxWaiting() int {
-	n := 0
-	names, _ := t.dir.SeatNames()
+// OutboxWaiting counts the messages in t's outboxes, which only a watcher routes into inboxes;
+// err is a seats dir it cannot read, whose seats' outboxes it does not count.
+func (t *Task) OutboxWaiting() (n int, err error) {
+	names, err := t.dir.SeatNames()
 	for _, o := range t.Outboxes(names) {
 		n += countFiles(o.Dir)
 	}
-	return n
+	return n, err
 }
 
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, verdicts, outbox
@@ -242,8 +251,12 @@ func (t *Task) OutboxWaiting() int {
 // when there are none.
 func waitingOnWatcher(ts []*Task) string {
 	var handins, verdicts, outbox, reqs int
+	var unread []string
 	for _, t := range ts {
-		names, _ := t.dir.AllSeatNames()
+		names, err := t.dir.AllSeatNames()
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("maybe more in task %s's seats, which cannot be read: %v", t.ID, err))
+		}
 		for _, s := range names {
 			d := t.SeatDir(s)
 			if _, err := os.Lstat(d.Done()); err == nil {
@@ -271,6 +284,7 @@ func waitingOnWatcher(ts []*Task) string {
 			parts = append(parts, Count(c.n, c.what))
 		}
 	}
+	parts = append(parts, unread...)
 	if len(parts) == 0 {
 		return ""
 	}

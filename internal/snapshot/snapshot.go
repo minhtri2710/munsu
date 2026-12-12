@@ -30,8 +30,8 @@ type Snapshot struct {
 	// StoppedMail is each tasks/.done record that holds unacked lead mail, of any age and whether
 	// or not its id is live again; only a snapshot of no id has it.
 	StoppedMail []task.Gone `json:"stopped_mail,omitempty"`
-	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out; only a
-	// snapshot of no id has it.
+	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out, and a
+	// tasks/.done StoppedMail cannot read; only a snapshot of no id has it.
 	Skipped []Skipped `json:"skipped,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
@@ -191,18 +191,25 @@ type Seat struct {
 	Dynamic    bool   `json:"dynamic"`
 	Hold       bool   `json:"hold"`
 	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
-	Tree         string               `json:"tree,omitempty"`
-	Branch       string               `json:"branch,omitempty"`
-	Held         int                  `json:"held"` // its messages the mail cap holds
-	Exit         string               `json:"exit,omitempty"`
-	DeadStep     string               `json:"dead_step,omitempty"`
-	EndStep      string               `json:"-"`
-	Status       string               `json:"status,omitempty"`
-	Percent      *int                 `json:"percent,omitempty"`
-	Next         []string             `json:"next,omitempty"`
-	Unreadable   string               `json:"unreadable,omitempty"`
-	HandinWaits  []taskdir.HandinWait `json:"handin_waits,omitempty"`
-	HandinQueued bool                 `json:"handin_queued,omitempty"`
+	Tree   string `json:"tree,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Held   int    `json:"held"` // its messages the mail cap holds
+	Exit   string `json:"exit,omitempty"`
+	// ExitUnreadable is why the seat's kept exit reason cannot be read, which leaves Exit empty.
+	ExitUnreadable string               `json:"exit_unreadable,omitempty"`
+	DeadStep       string               `json:"dead_step,omitempty"`
+	EndStep        string               `json:"-"`
+	Status         string               `json:"status,omitempty"`
+	Percent        *int                 `json:"percent,omitempty"`
+	Next           []string             `json:"next,omitempty"`
+	Unreadable     string               `json:"unreadable,omitempty"`
+	HandinWaits    []taskdir.HandinWait `json:"handin_waits,omitempty"`
+	// HandinWaitsUnreadable is why the seat's hand-ins or their waits cannot be read, which may
+	// leave HandinWaits short.
+	HandinWaitsUnreadable string `json:"handin_waits_unreadable,omitempty"`
+	HandinQueued          bool   `json:"handin_queued,omitempty"`
+	// NextUnreadable is why the seat's latest body cannot be read, which leaves Next empty.
+	NextUnreadable string `json:"next_unreadable,omitempty"`
 	// Busy: the seat is alive and its hook state reads busy.
 	Busy bool `json:"-"`
 	// Revives: DeadStep brings the seat back, so a message to it is read.
@@ -227,6 +234,8 @@ type Reason struct {
 	Path    string          `json:"path,omitempty"`
 	// Unreadable is why the seat's verdict file cannot be read, which leaves Verdict empty.
 	Unreadable string `json:"unreadable,omitempty"`
+	// TextUnreadable is why the verdict's body cannot be read, which leaves Text empty.
+	TextUnreadable string `json:"text_unreadable,omitempty"`
 }
 
 type Plugin struct {
@@ -235,6 +244,8 @@ type Plugin struct {
 	Cause  string       `json:"cause,omitempty"`
 	Drift  string       `json:"drift,omitempty"`
 	Status string       `json:"status,omitempty"`
+	// StatusUnreadable is why the plugin's status file cannot be read, which leaves Status empty.
+	StatusUnreadable string `json:"status_unreadable,omitempty"`
 }
 
 const ConfigDoesNotLoad = "config.yaml does not load"
@@ -269,9 +280,12 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	}
 	capture := func(tag string, sv Seat, d taskdir.SeatDir, host pane.Host) {
 		var kept bool
-		s.Capture, kept = Screen(d, pane.SeatAddr(tag), sv.State, host)
+		var lerr error
+		s.Capture, kept, lerr = Screen(d, pane.SeatAddr(tag), sv.State, host)
 		switch {
 		case sv.State == SeatAlive || sv.State == SeatUnknown || len(s.Capture) > 0:
+		case lerr != nil:
+			s.CaptureNote = fmt.Sprintf("%s's saved capture cannot be read: %s", tag, esc.OneLine(lerr.Error()))
 		case sv.State == SeatStarting:
 			s.CaptureNote = fmt.Sprintf("%s is starting: munsu is spawning it, so it has no capture", tag)
 		case sv.Exit != "":
@@ -296,7 +310,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	if in.CfgErr != nil {
 		s.ConfigError, s.ConfigStep = esc.Strip(in.CfgErr.Error()), in.ConfigStep
 	} else {
-		statuses = e.Plugins.List()
+		statuses = e.Plugins.Configured()
 	}
 	children := map[string][]string{}
 	for _, t := range ts {
@@ -336,9 +350,12 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		s.Tasks = append(s.Tasks, v)
 	}
 	if id == "" {
-		s.StoppedMail = task.StoppedMail(e)
 		for _, b := range bad {
 			s.Skipped = append(s.Skipped, Skipped{b.Dir, b.Why(), b.Step()})
+		}
+		var merr error
+		if s.StoppedMail, merr = task.StoppedMail(e); merr != nil {
+			s.Skipped = append(s.Skipped, Skipped{e.Home.Done(), esc.OneLine(merr.Error()) + ", so its stopped tasks' unacked lead mail is not named", "make it a readable dir"})
 		}
 	}
 	switch {
@@ -426,7 +443,11 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 		st := ss.Seat
 		mail, merr := t.UnackedMail(name)
 		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
-			Unacked: len(mail), InboxError: inboxError(merr), Exit: t.SeatDir(name).ExitWhy(st.Gen)}
+			Unacked: len(mail), InboxError: inboxError(merr)}
+		var xerr error
+		if sv.Exit, xerr = t.SeatDir(name).ExitWhy(st.Gen); xerr != nil {
+			sv.ExitUnreadable = esc.Strip("why it stopped: " + esc.OneLine(xerr.Error()))
+		}
 		_, sv.Dynamic = t.Dynamic[name]
 		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
 		more(&sv, ss, sd)
@@ -450,8 +471,9 @@ func unreadable(id, name string, d taskdir.SeatDir, err error) Seat {
 func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, pane.Host) {
 	dir := t.Dir()
 	mail, merr := t.UnackedMail("lead")
+	queued, qerr := t.OutboxWaiting()
 	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
-		Unacked: len(mail), InboxError: inboxError(merr), Queued: t.OutboxWaiting(), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
+		Unacked: len(mail), InboxError: inboxError(merr), Queued: queued, Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)
 	}
@@ -467,8 +489,15 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
-		sv.Next = task.NextLines(task.LatestBody(sd))
-		sv.HandinWaits = t.HandinWaits(sv.Name)
+		body, berr := task.LatestBody(sd)
+		sv.Next = task.NextLines(body)
+		if berr != nil {
+			sv.NextUnreadable = esc.Strip(fmt.Sprintf("its latest body in %s: %s", sd.Files(), esc.OneLine(berr.Error())))
+		}
+		var werr error
+		if sv.HandinWaits, werr = t.HandinWaits(sv.Name); werr != nil {
+			sv.HandinWaitsUnreadable = esc.Strip("its hand-in waits: " + esc.OneLine(werr.Error()))
+		}
 		sv.HandinQueued = ss.Done && t.Layout.Roles[st.Role].Access != layout.AccessRead
 		switch {
 		case st.Retired:
@@ -500,7 +529,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
 		}
 	})
-	v.SeatsUnreadable = seatsUnreadable(dir, serr)
+	v.SeatsUnreadable = seatsUnreadable(dir, cmp.Or(serr, qerr))
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
@@ -517,7 +546,9 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
-			v.Plugins = append(v.Plugins, Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad, Status: pluginStatus(dir, n)})
+			pv := Plugin{Name: n, State: PluginUnknown, Cause: ConfigDoesNotLoad}
+			pv.Status, pv.StatusUnreadable = pluginStatus(dir, n)
+			v.Plugins = append(v.Plugins, pv)
 		}
 		return v, host
 	}
@@ -535,16 +566,20 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		case !slices.Contains(active, n):
 			pv.Drift = "not active now; the snapshot still runs it"
 		}
-		pv.Status = pluginStatus(dir, n)
+		pv.Status, pv.StatusUnreadable = pluginStatus(dir, n)
 		v.Plugins = append(v.Plugins, pv)
 	}
 	return v, host
 }
 
-// pluginStatus is plugin n's status line in dir, "" when it has none or it cannot be read.
-func pluginStatus(dir taskdir.Dir, n string) string {
-	b, _ := store.ReadNoFollow(dir.Status(n), 1<<10)
-	return strings.TrimSpace(esc.Strip(string(b)))
+// pluginStatus is plugin n's status line in dir, "" when it has none; unreadable is why its
+// status file cannot be read.
+func pluginStatus(dir taskdir.Dir, n string) (status, unreadable string) {
+	b, err := store.ReadNoFollow(dir.Status(n), 1<<10)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", esc.Strip("its status: " + esc.OneLine(err.Error()))
+	}
+	return strings.TrimSpace(esc.Strip(string(b))), ""
 }
 
 func reasons(t *task.Task, n int) []Reason {
@@ -561,8 +596,12 @@ func reasons(t *task.Task, n int) []Reason {
 		rsn := Reason{Seat: rd, Verdict: m.Verdict, Text: m.Rest}
 		if rsn.Verdict != taskdir.VerdictAbsent && m.Rest != "" {
 			rsn.Path = t.SeatDir(rd).Body(m.Rest)
-			body, _ := store.ReadNoFollow(rsn.Path, taskdir.MaxBody)
-			rsn.Text = reason(esc.Strip(string(body)))
+			body, err := store.ReadNoFollow(rsn.Path, taskdir.MaxBody)
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				rsn.Text, rsn.TextUnreadable = "", esc.Strip("its body: "+esc.OneLine(err.Error()))
+			} else {
+				rsn.Text = reason(esc.Strip(string(body)))
+			}
 		}
 		out = append(out, rsn)
 	}
@@ -579,7 +618,10 @@ func reason(body string) string {
 	return ""
 }
 
-func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool) {
+// Screen is the seat's screen: its pane's while alive, else its saved capture, else a dead
+// seat's open pane's, with kept set when that pane was read; lerr is a saved capture that
+// cannot be read.
+func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (lines []string, kept bool, lerr error) {
 	var id proc.Ident
 	if host != nil {
 		id, _ = d.ReadIdent()
@@ -589,7 +631,7 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		lines = s.Lines
 	}
 	if lines == nil {
-		lines = task.LastScreen(d)
+		lines, lerr = task.LastScreen(d)
 	}
 	// A dead seat's pane stays open until the watcher saves last.txt.
 	if lines == nil && state == SeatDead && host != nil {
@@ -597,11 +639,11 @@ func Screen(d taskdir.SeatDir, at pane.Addr, state SeatState, host pane.Host) (l
 		lines, kept = s.Lines, err == nil
 	}
 	if !task.Shown(lines) {
-		return []string{}, kept
+		return []string{}, kept, lerr
 	}
 	lines = slices.Clone(lines)
 	for i := range lines {
 		lines[i] = esc.Strip(lines[i])
 	}
-	return lines, kept
+	return lines, kept, lerr
 }

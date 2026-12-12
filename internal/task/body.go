@@ -1,6 +1,8 @@
 package task
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,9 +70,14 @@ func NextLines(body string) []string {
 	return out
 }
 
-func LatestBody(d taskdir.SeatDir) string {
+// LatestBody is the seat's newest body in files/, "" when it has none; err is a files/ or body
+// that cannot be read.
+func LatestBody(d taskdir.SeatDir) (string, error) {
 	dir := d.Files()
-	ents, _ := os.ReadDir(dir)
+	ents, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	var newest os.FileInfo
 	for _, d := range ents {
 		if fi, err := d.Info(); err == nil && fi.Mode().IsRegular() && (newest == nil || fi.ModTime().After(newest.ModTime())) {
@@ -78,8 +85,11 @@ func LatestBody(d taskdir.SeatDir) string {
 		}
 	}
 	if newest == nil {
-		return ""
+		return "", nil
 	}
-	b, _ := store.ReadNoFollow(filepath.Join(dir, newest.Name()), taskdir.MaxBody)
-	return string(b)
+	b, err := store.ReadNoFollow(filepath.Join(dir, newest.Name()), taskdir.MaxBody)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	return string(b), err
 }

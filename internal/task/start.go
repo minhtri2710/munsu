@@ -480,19 +480,23 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 }
 
 // unstarted is the error of a written task whose seats did not all start: each such seat with
-// its cause and, for a reader of the open round, when that round counts it absent.
+// its cause and, for a reader of the open round, when that round counts it absent. A round
+// that cannot be read is named too, never read as no open round.
 func (t *Task) unstarted(err error) error {
-	r, open, _ := t.CurrentRound()
-	due, derr := t.RoundDue()
+	r, open, rerr := t.CurrentRound()
+	var due time.Time
+	if open {
+		due, rerr = t.RoundDue()
+	}
 	var errs []error
 	for _, f := range SpawnFailures(err) {
 		at := ""
-		if open && derr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
+		if open && rerr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
 			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, due.UTC().Format(time.RFC3339))
 		}
 		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
 	}
-	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(errs, Unspawned(err)...)...), t.ID)
+	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(append(errs, rerr), Unspawned(err)...)...), t.ID)
 }
 
 // written writes a new task and removes its dir on failure. A direct one or a child writes,
@@ -995,40 +999,38 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 	return nil
 }
 
-// facts answers layout validation, loading each harness once; one that fails to load is nil,
-// and every fact holds for it (layout.Facts).
+// facts answers layout validation, loading each harness once; every fact holds for one that
+// fails to load, whose error LayoutErrors reports (layout.Facts).
 type facts struct {
-	e  Env
-	as map[string]*harness.Adapter
+	e    Env
+	as   map[string]*harness.Adapter
+	errs map[string]error
 }
 
-func (f *facts) load(h string) *harness.Adapter {
+func (f *facts) load(h string) (*harness.Adapter, error) {
 	a, ok := f.as[h]
 	if !ok {
-		a, _ = harness.Load(h, f.e.Home.Harnesses())
+		var err error
+		a, err = harness.Load(h, f.e.Home.Harnesses())
 		if f.as == nil {
-			f.as = map[string]*harness.Adapter{}
+			f.as, f.errs = map[string]*harness.Adapter{}, map[string]error{}
 		}
-		f.as[h] = a
+		f.as[h], f.errs[h] = a, err
 	}
-	return a
+	return a, f.errs[h]
 }
 
 func (f *facts) Isolates(h string) bool {
-	a := f.load(h)
-	return a == nil || len(a.Isolate.Argv) > 0
+	a, err := f.load(h)
+	return err != nil || len(a.Isolate.Argv) > 0
 }
 
-// isolates is the isolate rule for a harness name, which restart and verify share; one that
-// does not load cannot isolate.
-func isolates(e Env, h string) bool {
-	a, _ := harness.Load(h, e.Home.Harnesses())
-	return a != nil && len(a.Isolate.Argv) > 0
-}
+// isolates is the isolate rule for a loaded harness, which restart and verify share.
+func isolates(a *harness.Adapter) bool { return len(a.Isolate.Argv) > 0 }
 
 func (f *facts) Takes(h, key string) bool {
-	a := f.load(h)
-	return a == nil || a.Takes(key)
+	a, err := f.load(h)
+	return err != nil || a.Takes(key)
 }
 
 func refusePending(e Env, id string) error {

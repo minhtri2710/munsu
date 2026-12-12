@@ -57,11 +57,15 @@ const StaleAfter = 3 * Interval
 // ServiceEnv names the service that runs a watcher, set in its env by that service.
 const ServiceEnv = "MUNSU_SERVICE"
 
-// Holder is the pid in watch.pid, which names the watcher that holds watch.lock.
-func Holder(h store.Home) (int, bool) {
-	b, _ := store.ReadNoFollow(h.WatchPID(), 64)
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	return pid, err == nil
+// Holder is the pid in watch.pid, which names the watcher that holds watch.lock; ok is false
+// when it names none. err is a watch.pid that exists and cannot be read.
+func Holder(h store.Home) (pid int, ok bool, err error) {
+	b, err := store.ReadNoFollow(h.WatchPID(), 64)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+	return pid, perr == nil, err
 }
 
 const (

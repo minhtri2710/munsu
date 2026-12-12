@@ -33,6 +33,8 @@ type Layout struct {
 	Watch    Watch           `yaml:",omitempty"`
 	Council  bool            `yaml:",omitempty"`
 	Children *Children       `yaml:",omitempty"`
+	// Builtin is a layout Load read from the built-ins, not the user's layouts dir.
+	Builtin bool `yaml:"-"`
 }
 
 type Role struct {
@@ -192,6 +194,7 @@ func Load(name, userDir string) (*Layout, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Join(userDir, name+".yaml"), err)
 	}
+	l.Builtin = isBuiltin
 	return l, nil
 }
 

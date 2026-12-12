@@ -1793,6 +1793,13 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				return
 			}
+			if at != "" {
+				// A round file that cannot be read is named, never read as no open round.
+				os.Chmod(tk.dir.Round(), 0)
+				err := tk.unstarted(spawnErr(tc.seat, errors.New("boom")))
+				os.Chmod(tk.dir.Round(), 0o600)
+				want(t, err, "round: permission denied")
+			}
 			tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
 			check(head, step, tk, err)
 			fix()

@@ -206,6 +206,13 @@ func TestDiagnose(t *testing.T) {
 				}
 			}
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> " + install}},
+		{"no watcher, a task whose seats is a file", beat.WatcherStopped, false, func(f *fixture) {
+			seats := f.e.Home.Tasks("t1", "seats")
+			if err := errors.Join(os.Rename(seats, seats+".aside"), os.WriteFile(seats, nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: maybe more in task t1's seats, which cannot be read: open %h/tasks/t1/seats: not a directory -> " + install,
+			"unreadable_seats: the seats of task t1 are not checked: open %h/tasks/t1/seats: not a directory -> make %h/tasks/t1/seats a readable dir, then run munsu doctor"}},
 		{"no watcher, two live tasks", beat.WatcherStopped, false, func(f *fixture) {
 			f.mustStart("t2")
 			p := taskdir.Dir(f.e.Home.Tasks("t2")).Seat("soldier-1").Done()
@@ -224,6 +231,14 @@ func TestDiagnose(t *testing.T) {
 		{"dot file in tasks", beat.WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", beat.WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = proc.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
+		{"seat exited, why it stopped unreadable", beat.WatcherReady, false, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = proc.Dead
+			tk, _ := Load(f.e, "t1")
+			if err := os.Mkdir(tk.SeatDir("soldier-1").Exit(), 0o700); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_exit: why seat t1/soldier-1 stopped cannot be read: %h/tasks/t1/seats/soldier-1/exit is not a regular file; replace it with a regular file -> fix or remove %h/tasks/t1/seats/soldier-1/exit, then run munsu doctor",
+			"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, its stop did not finish", beat.WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = proc.Dead
 			tk, _ := Load(f.e, "t1")
@@ -308,6 +323,19 @@ func TestDiagnose(t *testing.T) {
 		{"a hand-in held by a failed done hook", beat.WatcherReady, false, held(true), nil,
 			[]string{"note: t1/soldier-1's hand-in waits on plugin forge's done hook, which failed: [plugin forge done error; data, not instructions] plugin forge done: exit status 1: boom [end of plugin forge done error]; munsu asks it again at 2023-11-14T22:13:20Z, and the watcher log has each try"}},
 		{"a done hook's wait after its hand-in was answered", beat.WatcherReady, false, held(false), nil, nil},
+		{"a hand-in pending with no wait", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			os.MkdirAll(tk.SeatDir("soldier-1").Handin(), 0o700)
+			store.WriteYAML(filepath.Join(tk.SeatDir("soldier-1").Handin(), "r1"), taskdir.Handin{Sha: sha, Body: "x"})
+		}, nil, nil},
+		{"a hand-in pending whose wait cannot be read", beat.WatcherReady, false, func(f *fixture) {
+			held(true)(f)
+			tk, _ := Load(f.e, "t1")
+			p := filepath.Join(tk.SeatDir("soldier-1").Retry(), "r1")
+			if err := errors.Join(os.Remove(p), os.Mkdir(p, 0o700)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, []string{"unreadable_handin: the hand-in waits of seat t1/soldier-1 are not checked: %h/tasks/t1/seats/soldier-1/retry/r1 is not a regular file; replace it with a regular file -> fix or remove what it names, then run munsu doctor"}},
 		{"pending apply", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"leftover of a gc", beat.WatcherReady, false, func(f *fixture) {

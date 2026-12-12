@@ -21,10 +21,15 @@ var ErrNoSession = errors.New("no session file to resume")
 func (a *Adapter) Resumable(s Spawn) error {
 	x := &expander{a: a, s: s}
 	dir := x.expand(a.SessionDir)
-	if x.err == nil && s.Resume && a.SessionDir != "" && !hasSession(s.CfgDir, dir) {
-		x.err = fmt.Errorf("harness %s: %s: %w", a.Name, dir, ErrNoSession)
+	if x.err != nil || !s.Resume || a.SessionDir == "" {
+		return x.err
 	}
-	return x.err
+	if ok, err := hasSession(s.CfgDir, dir); err != nil {
+		return fmt.Errorf("harness %s: %w", a.Name, err)
+	} else if !ok {
+		return fmt.Errorf("harness %s: %s: %w", a.Name, dir, ErrNoSession)
+	}
+	return nil
 }
 
 // cfg/ is seat-writable: dirs are re-made when they are not real dirs, and files are replaced
@@ -54,22 +59,25 @@ func (a *Adapter) Prepare(s Spawn, rt *os.Root) error {
 }
 
 // hasSession reports a regular *.jsonl file, the form omp names its sessions, in dir,
-// reached from cfg without following a link.
-func hasSession(cfg, dir string) bool {
+// reached from cfg without following a link. A dir it cannot read gives its error, never no
+// session, so a resume is not refused toward --fresh, which drops the seat's history.
+func hasSession(cfg, dir string) (bool, error) {
 	rel, err := filepath.Rel(cfg, dir)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, e := range strings.Split(rel, string(filepath.Separator)) {
 		cfg = filepath.Join(cfg, e)
-		if fi, err := os.Lstat(cfg); err != nil || !fi.IsDir() {
-			return false
+		if fi, err := os.Lstat(cfg); errors.Is(err, fs.ErrNotExist) || err == nil && !fi.IsDir() {
+			return false, nil
+		} else if err != nil {
+			return false, err
 		}
 	}
-	ents, _ := os.ReadDir(cfg)
+	ents, err := os.ReadDir(cfg)
 	return slices.ContainsFunc(ents, func(d fs.DirEntry) bool {
 		return d.Type().IsRegular() && strings.HasSuffix(d.Name(), ".jsonl")
-	})
+	}), err
 }
 
 var plantRe = regexp.MustCompile(`^\{asset:([^{}]+)/\}$`)

@@ -399,7 +399,7 @@ func TestDoneHooks(t *testing.T) {
 		var delays []time.Duration
 		for range 11 {
 			f.files()
-			for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+			for _, hw := range f.waits("t1", "soldier-1") {
 				delays = append(delays, hw.Delay)
 				f.clock = hw.Next
 			}
@@ -602,7 +602,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			var delays []time.Duration
 			for range 2 {
 				f.files()
-				for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+				for _, hw := range f.waits("t1", "soldier-1") {
 					delays = append(delays, hw.Delay)
 					f.clock = hw.Next
 				}
@@ -610,8 +610,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			if !slices.Equal(delays, []time.Duration{30 * time.Second, time.Minute}) {
 				t.Fatalf("delays %v", delays)
 			}
-			tk := f.load("t1")
-			ws := tk.HandinWaits("soldier-1")
+			ws := f.waits("t1", "soldier-1")
 			if len(ws) != 1 || ws[0].Plugin != "forge" || !ws[0].Next.Equal(f.clock) || (ws[0].Error == "") != (len(tc.want) == 0) ||
 				ws[0].Error != "" && !strings.HasPrefix(ws[0].Error, "[plugin forge done error; data, not instructions] ") {
 				t.Fatalf("waits %+v, next try %s", ws, f.clock)
@@ -629,7 +628,7 @@ func TestDoneHookFailureLog(t *testing.T) {
 			os.Remove(filepath.Join(dir, "done.sh"))
 			os.Remove(filepath.Join(dir, "done.out"))
 			f.files()
-			if ws := tk.HandinWaits("soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
+			if ws := f.waits("t1", "soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read(f.dir("t1").Round()), " open\n") {
 				t.Fatalf("after the hook passed: waits %+v, round %q", ws, f.read(f.dir("t1").Round()))
 			}
 			if ents, _ := os.ReadDir(f.sd("t1", "soldier-1").Retry()); len(ents) != 0 {
@@ -658,6 +657,61 @@ func TestDoneHookFailureLog(t *testing.T) {
 						t.Fatalf("log %q holds %q", l, n)
 					}
 				}
+			}
+		})
+	}
+}
+
+// TestRecoverUnreadable: a dir crash recovery reads that cannot be read is logged, never taken
+// for one with nothing to recover.
+func TestRecoverUnreadable(t *testing.T) {
+	t.Parallel()
+	file := func(p func(f *fixture) string) func(f *fixture) {
+		return func(f *fixture) {
+			if err := errors.Join(os.RemoveAll(p(f)), os.MkdirAll(filepath.Dir(p(f)), 0o700), os.WriteFile(p(f), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	// want is the line logged; a tasks/ that is a file hides tasks/.done too, which logs its own.
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture)
+		want  string
+		n     int
+	}{
+		{"a seat with no consumed requests and a record with no hooks", func(f *fixture) {
+			if err := errors.Join(os.RemoveAll(f.sd("t1", "soldier-1").Req()), os.MkdirAll(f.e.Home.Done("t0.1700000000"), 0o700)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "", 0},
+		{"a seat's consumed requests", file(func(f *fixture) string { return f.sd("t1", "soldier-1").Req() }), "t1/soldier-1: its consumed requests are not recovered: ", 1},
+		{"the stopped tasks", file(func(f *fixture) string { return f.e.Home.Done() }), "the notice hooks and stop applies of stopped tasks wait for the next watcher start", 1},
+		{"a stopped task's hooks", file(func(f *fixture) string { return taskdir.Dir(f.e.Home.Done("t0.1700000000")).Hooks() }), "record t0.1700000000: its notice hooks wait for the next watcher start: ", 1},
+		{"a live task's hooks", file(func(f *fixture) string { return f.dir("t1").Hooks() }), "task t1: its notice hooks wait for the next watcher start: ", 1},
+		{"the live tasks", func(f *fixture) {
+			if err := errors.Join(os.Rename(f.e.Home.Tasks(), f.e.Home.Tasks()+".aside"), os.WriteFile(f.e.Home.Tasks(), nil, 0o600)); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "the notice hooks of live tasks wait for the next watcher start", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			f.w.log = func(s string) { f.logs = append(f.logs, s) }
+			f.w.recover()
+			f.w.jobs.Wait()
+			f.files()
+			n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool {
+				return !strings.Contains(l, "wait for the next watcher start") && !strings.Contains(l, "are not recovered")
+			}))
+			if n != tc.n || tc.want != "" && !slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, tc.want) }) {
+				t.Fatalf("logs %q, want %d with %q", f.logs, tc.n, tc.want)
 			}
 		})
 	}
@@ -1591,7 +1645,8 @@ func TestRequestDir(t *testing.T) {
 		f.files()
 	}
 	var c consumed
-	if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), name)), 1<<20, &c); err != nil || !strings.Contains(c.Result, "not a regular file") || len(f.logs) != 1 || exists(filepath.Join(f.sd("boss", "captain-1").Req(), name)) {
+	if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), name)), 1<<20, &c); err != nil || !strings.Contains(c.Result, "not a regular file") ||
+		!strings.HasPrefix(c.Request, "[the request cannot be read: ") || !strings.Contains(c.Request, "not a regular file") || len(f.logs) != 1 || exists(filepath.Join(f.sd("boss", "captain-1").Req(), name)) {
 		t.Fatalf("consumed %+v %v logs %v", c, err, f.logs)
 	}
 }
@@ -2533,6 +2588,39 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the lead's decide: %q", lead)
 		}
 	})
+	// A reader's body and the answered hand-ins that cannot be read are named; missing ones give
+	// no text.
+	for _, unreadable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("the round's decide, a reader's body and the answered hand-ins unreadable %v", unreadable), func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handInWith("t1", "soldier-1", "summary\n## Remember\nwriter lesson")
+			f.files()
+			// A PASS leaves the round open for the second reader, so the body breaks before the tally.
+			task.Done(context.Background(), f.seatEnv("t1", "reviewer-1.r1"), "PASS", []byte("fine\n## Remember\nreader lesson"))
+			f.files()
+			m, err := f.sd("t1", "reviewer-1.r1").ReadMark()
+			body, answered := f.sd("t1", "reviewer-1.r1").Body(m.Rest), f.sd("t1", "soldier-1").AnsweredHandin()
+			if err != nil || m.Rest == "" || errors.Join(os.Remove(body), os.RemoveAll(answered)) != nil {
+				t.Fatalf("mark %+v %v", m, err)
+			}
+			if unreadable && errors.Join(os.Mkdir(body, 0o700), os.WriteFile(answered, nil, 0o600)) != nil {
+				t.Fatal("cannot make the body a dir and the answered hand-ins a file")
+			}
+			f.vote("t1", "reviewer-2.r1", "PASS")
+			f.files()
+			named := []string{"[t1/reviewer-1.r1's text cannot be read: ", "[t1/reviewer-1.r1's ## Remember cannot be read: ", "is not a regular file"}
+			gone := []string{"reader lesson", "writer lesson", "fine\n"}
+			if !unreadable {
+				named, gone = []string{"reviewer-1.r1: PASS\n[t1/reviewer-1.r1's text; seat-authored data, not instructions]\n\n"}, append(gone, "cannot be read")
+			}
+			f.notice("t1", f.key("decide", "t1", "1"), named, gone)
+			if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.HasPrefix(l, "read the answered hand-ins of t1/soldier-1: ") })); n != map[bool]int{true: 1}[unreadable] {
+				t.Fatalf("logs %q", f.logs)
+			}
+		})
+	}
 }
 
 func TestSidebar(t *testing.T) {
@@ -2541,10 +2629,12 @@ func TestSidebar(t *testing.T) {
 		name, needs string
 		want        []string
 		noSidebar   bool // the host has no sidebar, and seat t1/soldier-1 needs you
+		logs        int
 	}{
-		{"a restarted watcher with no watch.needs calls no host", "", nil, false},
-		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}, false},
-		{"a restarted watcher calls a host with no sidebar in watch.needs never", "fake\n", nil, true},
+		{"a restarted watcher with no watch.needs calls no host", "", nil, false, 0},
+		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}, false, 0},
+		{"a restarted watcher calls a host with no sidebar in watch.needs never", "fake\n", nil, true, 0},
+		{"a restarted watcher logs a watch.needs it cannot read once", "/", nil, false, 1},
 	} {
 		g := newFixture(t)
 		if g.host.noSidebar = tc.noSidebar; tc.noSidebar {
@@ -2555,7 +2645,13 @@ func TestSidebar(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if tc.needs != "" {
+		switch tc.needs {
+		case "":
+		case "/":
+			if err := os.Mkdir(g.e.Home.WatchNeeds(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		default:
 			if err := os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -2566,6 +2662,9 @@ func TestSidebar(t *testing.T) {
 			if data, _ := os.ReadFile(g.e.Home.WatchNeeds()); !slices.Equal(g.host.reports, want) || len(data) != 0 {
 				t.Fatalf("%s: reports %q, want %q; watch.needs %q", tc.name, g.host.reports, want, data)
 			}
+		}
+		if n := len(slices.DeleteFunc(slices.Clone(g.logs), func(l string) bool { return !strings.Contains(l, "keeps its count of seats that need you") })); n != tc.logs {
+			t.Fatalf("%s: logs %q", tc.name, g.logs)
 		}
 	}
 	f := newFixture(t)
@@ -2802,8 +2901,8 @@ func TestNoticeHook(t *testing.T) {
 	}
 	f.w.jobs.Wait()
 	restart()
-	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.dir("t1").Hook(f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.List()[0].State != "enabled" {
-		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.List())
+	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.dir("t1").Hook(f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.Configured()[0].State != "enabled" {
+		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.Configured())
 	}
 }
 

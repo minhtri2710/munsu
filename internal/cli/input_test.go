@@ -186,22 +186,35 @@ func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct{ name, pid string }{
 		{"no watch.pid", ""},
 		{"watch.pid names the holder", "4242\n"},
+		{"watch.pid cannot be read", "dir"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
-			if tc.pid != "" {
+			if tc.pid == "dir" {
+				if err := os.MkdirAll(r.h.WatchPID(), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.pid != "" {
 				write(t, r.h.WatchPID(), []byte(tc.pid))
 			}
 			if code := r.run("watch", "--once"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
 			want := map[string]any{"ran": false, "note": "another watcher holds " + r.h.WatchLock() + ", so no pass ran"}
-			if tc.pid != "" {
+			if tc.pid == "4242\n" {
 				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+r.h.WatchLock()+", so no pass ran"
 			}
 			var got map[string]any
-			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+			err := json.Unmarshal(r.out.Bytes(), &got)
+			if tc.pid == "dir" {
+				note, _ := got["note"].(string)
+				if _, pid := got["pid"]; err != nil || pid || !strings.Contains(note, "so no pass ran; its pid is unknown: "+r.h.WatchPID()) {
+					t.Errorf("out %q (%v), want the note to name watch.pid's error", r.out.String(), err)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, want) {
 				t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
 			}
 			if b, _ := os.ReadFile(r.h.WatchPID()); string(b) != tc.pid {

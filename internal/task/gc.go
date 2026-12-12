@@ -189,7 +189,7 @@ func refused(p string) (at string) {
 			at = q
 			return fs.SkipAll
 		}
-		if es, _ := os.ReadDir(q); len(es) == 0 {
+		if es, err := os.ReadDir(q); err != nil || len(es) == 0 {
 			at = q
 			return fs.SkipAll
 		}
@@ -234,9 +234,16 @@ func readRecord(e Env, id, p string) (t Task, ok bool) {
 // StoppedMail is each tasks/.done record that holds unacked lead mail, or whose lead inbox
 // cannot be read, of any age and whether or not its id is live again. A record whose task.yaml
 // cannot be read, as gc reads it, is left out: munsu ls <id> names its error. Lead mail reads
-// nothing of task.yaml, so only a record that may hold some has its task.yaml read.
-func StoppedMail(e Env) (out []Gone) {
-	ents, _ := os.ReadDir(e.Home.Done())
+// nothing of task.yaml, so only a record that may hold some has its task.yaml read. A
+// tasks/.done that cannot be read is its error, never no records.
+func StoppedMail(e Env) (out []Gone, err error) {
+	ents, err := os.ReadDir(e.Home.Done())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	for _, d := range ents {
 		id, _, ok := doneName(d.Name())
 		if !ok || !d.IsDir() {
@@ -257,7 +264,7 @@ func StoppedMail(e Env) (out []Gone) {
 			out = append(out, g)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func records(names []string, unacked map[string]*int, note, left map[string]string) []Removed {

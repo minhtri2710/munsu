@@ -1,7 +1,9 @@
 package taskdir
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -246,14 +248,20 @@ const (
 )
 
 // ExitWhy is the reason the watcher's first read of d's dead pane kept for generation gen in
-// exit, "" before one.
-func (d SeatDir) ExitWhy(gen int) string {
-	data, _ := store.ReadNoFollow(d.Exit(), 256)
+// exit, "" before one; err is why exit cannot be read.
+func (d SeatDir) ExitWhy(gen int) (string, error) {
+	data, err := store.ReadNoFollow(d.Exit(), 256)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
 	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
 	if g != strconv.Itoa(gen) || why != PaneGone && why != ExitedOwn && why != RunsOther {
-		return ""
+		return "", nil
 	}
-	return why
+	return why, nil
 }
 
 func (d SeatDir) KeepExit(gen int, why string) error {

@@ -90,8 +90,18 @@ func TestAttach(t *testing.T) {
 			id.Program = "claude"
 			write(t, taskdir.Dir(dir).Seat("soldier-2").Ident(), id)
 		}, "dead: " + taskdir.RunsOther},
+		{"a dead seat whose exit reason cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
+			if err := os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Exit(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed, and why it stopped cannot be read: "},
 		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			write(t, taskdir.Dir(dir).Seat("soldier-2").Last(), []byte("cannot run ghostbin\n"))
+		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a dead seat whose saved screen cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
+			if err := os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Last(), 0o700); err != nil {
+				t.Fatal(err)
+			}
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			holdStart(t, h, "fix.login", "soldier-2")
