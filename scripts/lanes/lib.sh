@@ -25,6 +25,13 @@ exit $c'
 # installs it in the image, so a script is checked by the same rules on both.
 # shellcheck disable=SC2034
 SCV=0.12.0
+# STV is the staticcheck release lane 1 runs and STM its honnef.co/go/tools module version; the two
+# together are what `staticcheck -version` prints. darwin.sh refuses any other on PATH and linux.sh
+# installs STM in the image.
+# shellcheck disable=SC2034
+STV=2026.2.2
+# shellcheck disable=SC2034
+STM=v0.8.2
 
 # nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay
 # to 1 s.

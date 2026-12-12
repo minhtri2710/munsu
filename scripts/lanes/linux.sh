@@ -17,8 +17,9 @@
 # within 1 s of the runner's death, and under the lock each run removes each munsu-linux-*-<pid>
 # container no slot records by that pid and its ps lstart. A dead last holder leaves ci up until the
 # next run or `linux.sh --sweep`, which stops ci when no live holder is left.
-# Needs colima, docker, git and perl on this host; the image brings go, tmux, lsof and shellcheck
-# lib.sh SCV, pinned by checksum: bookworm's apt 0.9.0 reports SC2317 where later ones say SC2329.
+# Needs colima, docker, git and perl on this host; the image brings go, tmux, lsof, shellcheck
+# lib.sh SCV, pinned by checksum: bookworm's apt 0.9.0 reports SC2317 where later ones say SC2329,
+# and staticcheck lib.sh STM, which go install checks against the Go checksum database.
 # A run touches only colima profile ci, the colima-ci lock, the munsu-linux-slots and containers
 # named munsu-linux-*; never colima default, the global docker context, another project's files,
 # containers or processes, or a server it did not start. It signals only processes it recorded,
@@ -43,7 +44,7 @@ else
   case ${2:-} in ('') ;; (e2e) MODE=$2;; (*) echo "usage: linux.sh <sha> [e2e] | --sweep"; exit 2;; esac
 fi
 # shellcheck disable=SC2016
-L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && shellcheck scripts/*.sh scripts/lanes/*.sh && echo LANE1 OK'
+L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id && go version && tmux -V && command -v lsof && go build ./... && go vet ./... && test -z "$(gofmt -l .)" && shellcheck scripts/*.sh scripts/lanes/*.sh && staticcheck ./... && echo LANE1 OK'
 if [ "$MODE" = e2e ]; then
   # shellcheck disable=SC1091
   . "$H/e2e-select.sh"
@@ -56,8 +57,9 @@ else
   RUN="$L1 && go test -race -count=1 -p 2 -timeout 20m \$(go list ./... | grep -v /e2e)"
 fi
 RUN=$(printf '%s\n' "$RUN" | base64 | tr -d '\n')
-# The tag names SCV, so a new SCV builds a new image rather than reusing one with the old shellcheck.
-IMG=munsu-linux:go1.27.4-sc$SCV-b5
+# The tag names SCV and STV, so a new one builds a new image rather than reusing one with the old
+# checker.
+IMG=munsu-linux:go1.27.4-sc$SCV-st$STV-b6
 D="docker --context colima-ci"
 # say writes the log and the script's own stdout, kept as fd 3: a trap can run inside an
 # `R ... >>"$LOG"` call, whose stdout is the log.
@@ -193,10 +195,10 @@ interrupted() {
 }
 trap 'runner || exit 143; interrupted' TERM INT HUP
 # shellcheck disable=SC2016
-R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof xz-utils >/dev/null && rm -rf /var/lib/apt/lists/* && a=$(uname -m) && case $a in aarch64) h=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491;; x86_64) h=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754;; *) exit 1;; esac && curl -fsSL -o /tmp/sc.txz https://github.com/koalaman/shellcheck/releases/download/v%s/shellcheck-v%s.linux.$a.tar.xz && echo "$h  /tmp/sc.txz" | sha256sum -c - && tar -xJf /tmp/sc.txz -C /usr/local/bin --strip-components=1 shellcheck-v%s/shellcheck && rm /tmp/sc.txz && useradd -m -u 1000 runner\nUSER runner\n' "$SCV" "$SCV" "$SCV" | $D build -q -t "$IMG" - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
+R "$D image inspect $IMG >/dev/null 2>&1" || printf 'FROM golang:1.27.4-bookworm\nRUN apt-get update -qq && apt-get install -y -qq tmux lsof xz-utils >/dev/null && rm -rf /var/lib/apt/lists/* && a=$(uname -m) && case $a in aarch64) h=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491;; x86_64) h=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754;; *) exit 1;; esac && curl -fsSL -o /tmp/sc.txz https://github.com/koalaman/shellcheck/releases/download/v%s/shellcheck-v%s.linux.$a.tar.xz && echo "$h  /tmp/sc.txz" | sha256sum -c - && tar -xJf /tmp/sc.txz -C /usr/local/bin --strip-components=1 shellcheck-v%s/shellcheck && rm /tmp/sc.txz && GOTOOLCHAIN=local GOBIN=/usr/local/bin go install honnef.co/go/tools/cmd/staticcheck@%s && go clean -cache -modcache && useradd -m -u 1000 runner\nUSER runner\n' "$SCV" "$SCV" "$SCV" "$STM" | $D build -q -t "$IMG" - >>"$LOG" 2>&1 || { say "ABORT: image build failed"; release; quit 3; }
 say "run (bound 1800s)"
 # shellcheck disable=SC2086
-( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
+( git -C "$M" archive "$SHA" | perl -e "$GUARD" $$ 1800 $D run --rm -i --name "$NAME" -e GOPATH=/tmp/go -e GOCACHE=/tmp/gc -e GOTOOLCHAIN=local "$IMG" sh -c "echo $RUN | base64 -d > /tmp/lane.sh && sh /tmp/lane.sh" ) >>"$LOG" 2>&1 &
 P=$!
 # A trapped signal interrupts wait, so the trap runs while the run is still going.
 wait $P

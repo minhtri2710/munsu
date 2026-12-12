@@ -351,6 +351,9 @@ func descends(pid, ancestor int) bool {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		out, err := exec.CommandContext(ctx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
 		cancel()
+		if err != nil {
+			return false
+		}
 		if pid, err = strconv.Atoi(strings.TrimSpace(string(out))); err != nil {
 			return false
 		}
