@@ -36,9 +36,11 @@ func view(t *task.Task, state string) taskView {
 }
 
 type server struct {
-	home store.Home
-	load func() (task.Env, error)
-	log  *log.Logger
+	home     store.Home
+	load     func() (task.Env, error)
+	log      *log.Logger
+	now      func() time.Time
+	receipts *ledger
 }
 
 // Keys are serve's credentials: the API token, and the webhook signing secret when any
@@ -60,19 +62,22 @@ func (c *Creds) Store(k Keys) { c.p.Store(&k) }
 
 // Handler loads the current config before each mutation so plugin trust changes take effect.
 func Handler(home store.Home, creds *Creds, load func() (task.Env, error), log *log.Logger) http.Handler {
-	s := &server{home: home, load: load, log: log}
+	return handler(&server{home: home, load: load, log: log, now: time.Now, receipts: &ledger{home: home, running: map[string]bool{}}}, creds)
+}
+
+func handler(s *server, creds *Creds) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", route(http.MethodGet, s.health))
-	list := route(http.MethodGet, s.list, http.MethodPost)
+	list, start := route(http.MethodGet, s.list, http.MethodPost), s.idempotent(s.start)
 	mux.HandleFunc("/v1/tasks", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
-			s.start(w, r)
+			start(w, r)
 			return
 		}
 		list(w, r)
 	})
 	mux.HandleFunc("/v1/tasks/{id}", route(http.MethodGet, s.get))
-	mux.HandleFunc("/v1/tasks/{id}/stop", route(http.MethodPost, s.stop))
+	mux.HandleFunc("/v1/tasks/{id}/stop", route(http.MethodPost, s.idempotent(s.stop)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusNotFound, "route not found", nil)
 	})
@@ -143,13 +148,12 @@ func (s *server) taskError(w http.ResponseWriter, err error, t *taskView) {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
-	const limit = 64 << 10
 	contentType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if contentType != "application/json" {
 		fail(w, http.StatusUnsupportedMediaType, "Content-Type must be application/json", nil)
 		return false
 	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, bodyLimit))
 	d.DisallowUnknownFields()
 	err := d.Decode(dst)
 	if err == nil {
@@ -158,7 +162,7 @@ func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
 			return true
 		}
 	}
-	if r.ContentLength > limit || errors.As(err, new(*http.MaxBytesError)) {
+	if r.ContentLength > bodyLimit || errors.As(err, new(*http.MaxBytesError)) {
 		fail(w, http.StatusRequestEntityTooLarge, "JSON body exceeds 64 KiB", nil)
 	} else {
 		fail(w, http.StatusBadRequest, "expected one JSON object with the documented fields", nil)
@@ -253,6 +257,7 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "watcher is "+state+"; run munsu watch or install the watcher service", nil)
 		return
 	}
+	ran(w)
 	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, Project: in.Project, Brief: in.Brief, Layout: in.Layout, Harness: in.Harness, BriefGiven: true})
 	switch {
 	case err == nil && t.Queued != nil:
@@ -293,6 +298,7 @@ func (s *server) stop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	ran(w)
 	result, err := task.Stop(r.Context(), e, id, task.StopOpts{UUID: in.UUID})
 	switch {
 	case result.Moved != nil:

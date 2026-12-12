@@ -354,7 +354,7 @@ func TestPath(t *testing.T) {
 		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"},
 		{h.Done("a.1"), "tasks/.done/a.1"}, {h.Trees("a"), "trees/a"}, {h.Tmp("a"), "t/a"}, {h.Cache("a"), "cache/a"},
 		{h.Verify("a"), "verify/a"}, {h.Layouts("a"), "layouts/a"}, {h.Harnesses("a"), "harnesses/a"}, {h.Plugins("a"), "plugins/a"},
-		{h.Prompts("a"), "prompts/a"}, {h.Secrets("a"), "secrets/a"}, {h.Edits("a"), "edits/a"},
+		{h.Prompts("a"), "prompts/a"}, {h.Secrets("a"), "secrets/a"}, {h.Edits("a"), "edits/a"}, {h.APIReceipts(), "api-receipts.yaml"}, {h.APILock(), "api.lock"},
 		{strings.Join(h.SeatRoots(), ":"), "tasks:/x/.munsu/trees:/x/.munsu/t:/x/.munsu/cache:/x/.munsu/verify"},
 	} {
 		if tc[0] != "/x/.munsu/"+tc[1] {

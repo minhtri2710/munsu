@@ -48,6 +48,8 @@ func (h Home) join(elem ...string) string {
 
 func (h Home) Config() string      { return h.join("config.yaml") }
 func (h Home) Verified() string    { return h.join("verified.yaml") }
+func (h Home) APIReceipts() string { return h.join("api-receipts.yaml") }
+func (h Home) APILock() string     { return h.join("api.lock") }
 func (h Home) TmuxSock() string    { return h.join("tmux.sock") }
 func (h Home) HerdrRecord() string { return h.join("herdr.yaml") }
 func (h Home) RexRecord() string   { return h.join("rex.yaml") }

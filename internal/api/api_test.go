@@ -4,13 +4,18 @@ import (
 	"errors"
 	"io"
 	"log"
+	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -112,5 +117,99 @@ func TestTaskReadAndGuards(t *testing.T) {
 				t.Fatalf("%d %s; want %d and %q", w.Code, w.Body.String(), c.code, c.want)
 			}
 		})
+	}
+}
+
+// deadHost reports every seat dead, so a stop has no pane to end.
+type deadHost struct{ pane.Host }
+
+func (deadHost) Alive(pane.Addr, proc.Ident) proc.State { return proc.Dead }
+func (deadHost) Kill(pane.Addr, proc.Ident) error       { return nil }
+
+func TestIdempotencyKey(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	ly, _, err := layout.Source("solo", h.Layouts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"one", "two", "three", "four"} {
+		d := taskdir.Dir(h.Tasks(id))
+		if err := os.MkdirAll(string(d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.LayoutYAML(), ly, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}}
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	serve := func() http.Handler {
+		return handler(&server{home: h, log: log.New(io.Discard, "", 0), now: func() time.Time { return now }, receipts: &ledger{home: h, running: map[string]bool{}},
+			load: func() (task.Env, error) {
+				return task.Env{Home: h, Config: cfg, Sys: task.OS(), Host: func(string) (pane.Host, error) { return deadHost{}, nil }}, nil
+			}}, NewCreds(Keys{Token: "operator-token"}))
+	}
+	hd := serve()
+	for _, c := range []struct {
+		name, path, key, body string
+		code                  int
+		want                  string
+		replayed              bool
+		then                  func()
+	}{
+		{"a key with a space is refused", "/v1/tasks/one/stop", "a b", `{"uuid":"u-one"}`, 400, "Idempotency-Key", false, nil},
+		{"a key over 255 characters is refused", "/v1/tasks/one/stop", strings.Repeat("k", 256), `{"uuid":"u-one"}`, 400, "Idempotency-Key", false, nil},
+		{"a key of 255 characters runs", "/v1/tasks/one/stop", strings.Repeat("k", 255), `{"uuid":"u-one"}`, 200, `"state":"stopped"`, false, nil},
+		{"its retry replays, though the task is gone", "/v1/tasks/one/stop", strings.Repeat("k", 255), `{ "uuid": "u-one" }`, 200, `"state":"stopped"`, true, nil},
+		{"no key runs again", "/v1/tasks/one/stop", "", `{"uuid":"u-one"}`, 404, "task not found", false, nil},
+		{"the key with another request is refused", "/v1/tasks/two/stop", strings.Repeat("k", 255), `{"uuid":"u-two"}`, 409, "different request", false, nil},
+		{"a refusal before the stop keeps no receipt", "/v1/tasks/two/stop", "k2", `{"uuid":"stale"}`, 409, "UUID has changed", false, nil},
+		{"so its key then runs another request", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 200, `"state":"stopped"`, false, func() { hd = serve() }},
+		{"a restarted serve replays it", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 200, `"state":"stopped"`, true, func() { now = now.Add(receiptTTL - time.Second) }},
+		{"until its last second", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 200, `"state":"stopped"`, true, func() { now = now.Add(time.Second) }},
+		{"an expired receipt is dropped and the request runs", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 404, "task not found", false, nil},
+		{"a start with a key runs", "/v1/tasks", "s1", `{"id":"new","project":"app","brief":"work"}`, 503, "watcher is stopped", false, nil},
+	} {
+		req := httptest.NewRequest("POST", c.path, strings.NewReader(c.body))
+		req.Header.Set("Authorization", "Bearer operator-token")
+		req.Header.Set("Content-Type", "application/json")
+		if c.key != "" {
+			req.Header.Set("Idempotency-Key", c.key)
+		}
+		w := httptest.NewRecorder()
+		hd.ServeHTTP(w, req)
+		if w.Code != c.code || !strings.Contains(w.Body.String(), c.want) || (w.Header().Get("Idempotent-Replayed") == "true") != c.replayed {
+			t.Fatalf("%s: %d %v %s; want %d and %q, replayed %v", c.name, w.Code, w.Header(), w.Body.String(), c.code, c.want, c.replayed)
+		}
+		if c.then != nil {
+			c.then()
+		}
+	}
+	if kept, err := (&ledger{home: h}).read(now); err != nil || len(kept) != 0 {
+		t.Fatalf("expired receipts kept: %+v: %v", kept, err)
+	}
+	// A key whose request runs is refused to a second request until the first settles.
+	l := &ledger{home: h, running: map[string]bool{}}
+	if _, running, err := l.claim("k3", now); running || err != nil {
+		t.Fatalf("first claim: running %v: %v", running, err)
+	}
+	if _, running, _ := l.claim("k3", now); !running {
+		t.Fatal("a second claim while k3 runs was not refused")
+	}
+	if err := l.settle("k3", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, running, _ := l.claim("k3", now); running {
+		t.Fatal("k3 still runs after it settled")
+	}
+	var rs []receipt
+	for i := range receiptCap + 1 {
+		rs = append(rs, receipt{Key: strconv.Itoa(i), At: now.Add(time.Duration(i) * time.Second)})
+	}
+	if got := prune(rs, now.Add(receiptCap*time.Second)); len(got) != receiptCap || got[0].Key != "1" {
+		t.Fatalf("prune kept %d receipts from %s", len(got), got[0].Key)
 	}
 }

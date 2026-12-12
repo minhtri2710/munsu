@@ -55,6 +55,27 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
   curl -fsS -H @- http://127.0.0.1:7373/v1/tasks
 ```
 
+### Idempotent retries
+
+Both `POST` routes take an optional `Idempotency-Key` header: 1 to 255 visible ASCII characters
+(for example a UUID), one value; any other key gets `400`. Send a new key for each mutation you
+mean, and the same key when you retry it after a lost response or a timeout. A request without
+the header behaves as described above.
+
+- The first request with a key runs. Once its start or stop has run, its status and JSON body are
+  kept as the key's receipt: a success (`200`, `201` or `202`) or a `500`.
+- A retry with the same key, method, path and body (compared as JSON, so key order and whitespace
+  do not matter) gets the receipt again, with `Idempotent-Replayed: true` and the original
+  `Location`, without starting or stopping anything.
+- The same key with a different request gets `409`. So does a retry while the first request with
+  that key is still running in the same serve.
+- A request refused before or by the mutation (`4xx`, or `503`) changed nothing and keeps no
+  receipt, so a retry with that key runs again.
+
+Receipts are kept in `~/.munsu/api-receipts.yaml` (owner-only), so they survive a restart of serve.
+A receipt expires 24 hours after it was written, and only the newest 512 are kept. A retry after
+that runs the request again, so a client that retries later should read the task first.
+
 ## Webhooks
 
 Create a separate signing secret and pass one `--webhook URL` per receiver:

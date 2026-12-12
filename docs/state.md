@@ -32,6 +32,8 @@ Representative paths are shown below; not every host, seat or task creates every
   herdr.yaml                     # herdr workspace ownership record
   rex.yaml                       # Rex session ownership record
   verified.yaml                  # harness verification results
+  api-receipts.yaml              # munsu serve's Idempotency-Key receipts, 24 hours, newest 512
+  api.lock
   verify/                        # harness verification tasks
   trees/                         # managed work trees
   cache/                         # per-seat cache_env directories
