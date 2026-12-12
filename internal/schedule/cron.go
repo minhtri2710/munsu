@@ -115,7 +115,8 @@ func (c *Cron) domFits() bool {
 
 func (c *Cron) Next(after time.Time) time.Time {
 	t := after.In(time.Local).Truncate(time.Minute).Add(time.Minute)
-	limit := t.AddDate(8, 0, 0)
+	// The Gregorian calendar repeats every 400 years, a whole number of weeks.
+	limit := t.AddDate(400, 0, 0)
 	for t.Before(limit) {
 		if !c.fields[3][int(t.Month())] {
 			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, t.Location())
@@ -128,6 +129,15 @@ func (c *Cron) Next(after time.Time) time.Time {
 		}
 		if day && c.fields[1][t.Hour()] && c.fields[0][t.Minute()] {
 			return t
+		}
+		if !day || !c.fields[1][t.Hour()] {
+			// Skip to the next hour; across an offset change, walk minutes instead.
+			next := t.Add(time.Hour - time.Duration(t.Minute())*time.Minute)
+			_, from := t.Zone()
+			if _, to := next.Zone(); from == to {
+				t = next
+				continue
+			}
 		}
 		t = t.Add(time.Minute)
 	}

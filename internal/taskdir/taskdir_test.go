@@ -196,17 +196,7 @@ func TestFormats(t *testing.T) {
 		t.Errorf("ExitWhy(3) %q, ExitWhy(2) %q", s.ExitWhy(3), s.ExitWhy(2))
 	}
 
-	for _, tc := range []struct {
-		s    string
-		want Name
-		ok   bool
-	}{
-		{"reviewer-1.r2", Name{"reviewer", 1, 2}, true},
-		{"soldier-12", Name{"soldier", 12, 0}, true},
-		{Lead, Name{}, false},
-		{"soldier-0", Name{}, false},
-		{"Soldier-1", Name{}, false},
-	} {
+	for _, tc := range nameCases {
 		if n, ok := ParseName(tc.s); n != tc.want || ok != tc.ok || ok && n.String() != tc.s {
 			t.Errorf("ParseName(%q) = %+v %v", tc.s, n, ok)
 		}
@@ -230,4 +220,31 @@ func TestFormats(t *testing.T) {
 		!slices.Equal(NoticeParts(got), []string{"exit", "t1", "soldier-2", "1"}) {
 		t.Errorf("NoticeName = %q", got)
 	}
+}
+
+var nameCases = []struct {
+	s    string
+	want Name
+	ok   bool
+}{
+	{"reviewer-1.r2", Name{"reviewer", 1, 2}, true},
+	{"soldier-12", Name{"soldier", 12, 0}, true},
+	{Lead, Name{}, false},
+	{"soldier-0", Name{}, false},
+	{"Soldier-1", Name{}, false},
+}
+
+func FuzzParseName(f *testing.F) {
+	for _, tc := range nameCases {
+		f.Add(tc.s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		n, ok := ParseName(s)
+		if !ok {
+			return
+		}
+		if again, ok := ParseName(n.String()); !ok || again != n {
+			t.Fatalf("ParseName(%q) = %+v, ParseName(%q) = %+v %v", s, n, n.String(), again, ok)
+		}
+	})
 }
