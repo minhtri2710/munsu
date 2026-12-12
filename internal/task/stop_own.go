@@ -167,7 +167,7 @@ func cwdFree(e Env, trees []string, again string) error {
 		return nil
 	}
 	var hits []string
-	err := waitFor(e.Sys.cwdWait, e.Sys.cwdTick, func() (bool, error) {
+	err := e.Sys.waitFor(e.Sys.cwdWait, e.Sys.cwdTick, func() (bool, error) {
 		bin, err := store.LookPath("lsof", e.getenv("PATH"))
 		var cwds []proc.Cwd
 		if err == nil {
