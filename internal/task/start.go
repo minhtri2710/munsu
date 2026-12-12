@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -457,9 +456,8 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 			return t.gone(e, err)
 		}
 	}
-	// rev-parse --verify -q exits 1 with no message when the ref names no commit.
 	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "-q", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		if ee := (*exec.ExitError)(nil); !errors.As(err, &ee) || ee.ExitCode() != 1 {
+		if !worktree.NoRef(err) {
 			return t.gone(e, err)
 		}
 		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}

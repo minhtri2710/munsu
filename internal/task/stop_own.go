@@ -7,12 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -169,20 +169,17 @@ func cwdFree(e Env, trees []string, again string) error {
 	var hits []string
 	err := waitFor(e.Sys.cwdWait, e.Sys.cwdTick, func() (bool, error) {
 		bin, err := store.LookPath("lsof", e.getenv("PATH"))
-		var out []byte
+		var cwds []proc.Cwd
 		if err == nil {
-			out, err = exec.Command(bin, "-n", "-d", "cwd", "-Fpn").Output()
+			cwds, err = proc.Cwds(bin)
 		}
-		if err != nil && len(out) == 0 {
+		if err != nil {
 			return false, stepped{&refusal.Refusal{Why: fmt.Sprintf("lsof could not list process cwds (%v), so no tree is proven free", err), Step: fmt.Sprintf("install or fix lsof, then run %s again", again)}}
 		}
-		var pid string
 		hits = nil
-		for _, l := range strings.Split(string(out), "\n") {
-			if p, ok := strings.CutPrefix(l, "p"); ok {
-				pid = p
-			} else if n, ok := strings.CutPrefix(l, "n"); ok && store.Under(n, trees) {
-				hits = append(hits, "pid "+pid+" in "+n)
+		for _, c := range cwds {
+			if store.Under(c.Dir, trees) {
+				hits = append(hits, "pid "+c.PID+" in "+c.Dir)
 			}
 		}
 		return len(hits) == 0, nil

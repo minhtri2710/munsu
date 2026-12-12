@@ -38,10 +38,6 @@ func taskEvent(kind string, t taskView, now time.Time) event {
 	return event{Version: 1, ID: t.UUID + ":" + kind, Type: kind, Time: now.UTC(), Subject: "task/" + t.UUID, Data: t}
 }
 
-// racy is how old a file's ctime must be before its stat is remembered: two writes inside the
-// same filesystem timestamp tick can share a Stamp, matching watch/memo.go.
-const racy = 2 * time.Second
-
 type observer struct {
 	env      task.Env
 	clock    func() time.Time
@@ -59,10 +55,6 @@ type loaded struct {
 	t       *task.Task
 	stamp   store.Stamp
 	settled bool
-}
-
-func settled(at store.Stamp, now time.Time) bool {
-	return at != (store.Stamp{}) && now.Sub(at.Ctime()) >= racy
 }
 
 func unchanged(was, is store.Stamp) bool {
@@ -130,7 +122,7 @@ func (o *observer) scan() ([]loaded, error) {
 				continue
 			}
 			if t, lerr := task.Load(o.env, name); lerr == nil {
-				ls = append(ls, loaded{t, at, settled(at, now)})
+				ls = append(ls, loaded{t, at, at.Settled(now)})
 			}
 		}
 	}
@@ -157,7 +149,7 @@ func (o *observer) pollQueue(now time.Time, emit func(event)) error {
 	if err != nil {
 		return err
 	}
-	if settled(at, t0) {
+	if at.Settled(t0) {
 		o.queue = at
 	} else {
 		o.queue = store.Stamp{}

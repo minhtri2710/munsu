@@ -131,7 +131,7 @@ func movedClock(t *testing.T, p string, mode os.FileMode) func() time.Time {
 	if err != nil {
 		t.Fatal(err)
 	}
-	now, moved := store.StampOf(fi).Ctime().Add(racy), false
+	now, moved := store.StampOf(fi).Ctime().Add(store.Racy), false
 	return func() time.Time {
 		if !moved {
 			moved = true

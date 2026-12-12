@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -57,7 +56,7 @@ func NoLeadHarness(e Env, c *config.Config) []string {
 		if err != nil {
 			continue
 		}
-		if _, err := exec.LookPath(a.VersionCmd[0]); err != nil {
+		if err := a.Installed(); err != nil {
 			for _, rn := range bare {
 				warns = append(warns, fmt.Sprintf("project %s: role %s has no harness, so it runs %s (from %s): %s: %v; set harness: on the role in layout %s, or pass --harness H", p, rn, h, from, strings.Join(a.VersionCmd, " "), err, l.Name))
 			}

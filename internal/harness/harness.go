@@ -429,6 +429,12 @@ var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
 // dottedRe is a min_version older can compare.
 var dottedRe = regexp.MustCompile(`^\d+(\.\d+)*$`)
 
+// Installed is whether version_cmd's program is on PATH, or why not.
+func (a *Adapter) Installed() error {
+	_, err := exec.LookPath(a.VersionCmd[0])
+	return err
+}
+
 // What version_cmd printed by a second after a successful exit counts, though a child of it
 // still holds stdout.
 func (a *Adapter) Version() (string, error) {

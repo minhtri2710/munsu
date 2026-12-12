@@ -13,10 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// racy is how old a file's or dir's ctime must be before a read of it is remembered: a change
-// inside the same timestamp tick would leave its Stamp as it was.
-const racy = 2 * time.Second
-
 // memo remembers, by the Stamp taken before the read, each dir whose last listing was empty,
 // each decoded seat.yaml and ident, each task loaded from its task.yaml and layout.yaml, and each
 // inbox's unacked mail by the Stamps of the inbox and its ack dir, so a pass that finds one
@@ -60,10 +56,6 @@ func newMemo() *memo {
 	return &memo{clock: time.Now, empty: map[string]store.Stamp{}, files: map[string]memoFile{}, tasks: map[string]memoTask{}, mail: map[string]memoMail{}, used: map[string]bool{}}
 }
 
-// settled reports whether a read made under at, with the clock read as now before the stat, can
-// be remembered: any change after now gets a later ctime than at's.
-func settled(at store.Stamp, now time.Time) bool { return now.Sub(at.Ctime()) >= racy }
-
 // list is read(dir), or nil when dir is a real dir that was empty and has not changed since. A
 // dir that cannot be stat'ed or is a link is read as it always was, and never remembered.
 func (m *memo) list(dir string, read func(string) ([]os.DirEntry, error)) ([]os.DirEntry, error) {
@@ -79,7 +71,7 @@ func (m *memo) list(dir string, read func(string) ([]os.DirEntry, error)) ([]os.
 		return nil, nil
 	}
 	ents, err := read(dir)
-	if err == nil && len(ents) == 0 && settled(at, now) {
+	if err == nil && len(ents) == 0 && at.Settled(now) {
 		m.empty[dir] = at
 	} else {
 		delete(m.empty, dir)
@@ -116,7 +108,7 @@ func readFile[T any](m *memo, path string, read func() (T, error)) (T, error) {
 		return old.v.(T), nil
 	}
 	v, err := read()
-	if err == nil && settled(at, now) {
+	if err == nil && at.Settled(now) {
 		m.files[path] = memoFile{at, v}
 	} else {
 		delete(m.files, path)
@@ -145,7 +137,7 @@ func (m *memo) load(e task.Env, id string) (*task.Task, error) {
 		return old.t.Clone(), nil
 	}
 	t, err := task.Load(e, id)
-	if err == nil && settled(at[0], now) && settled(at[1], now) {
+	if err == nil && at[0].Settled(now) && at[1].Settled(now) {
 		m.tasks[k] = memoTask{at, t.Clone()}
 	} else {
 		delete(m.tasks, k)
@@ -179,7 +171,7 @@ func (m *memo) unacked(t *task.Task, seat string, d taskdir.SeatDir) ([]string, 
 		return slices.Clone(old.names), nil
 	}
 	names, err := m.unread(t, seat, in)
-	if err == nil && len(names) > 0 && settled(at[0], now) && (at[1] == store.Stamp{} || settled(at[1], now)) {
+	if err == nil && len(names) > 0 && at[0].Settled(now) && (at[1] == store.Stamp{} || at[1].Settled(now)) {
 		m.mail[in] = memoMail{at, ended, slices.Clone(names)}
 	} else {
 		delete(m.mail, in)

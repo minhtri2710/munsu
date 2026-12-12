@@ -162,6 +162,13 @@ func (g Git) symbolic(ctx context.Context, args ...string) (string, bool, error)
 	return out, false, err
 }
 
+// NoRef reports whether err is git rev-parse --verify -q exiting 1, which it does with no message
+// when the ref names no commit.
+func NoRef(err error) bool {
+	ee := (*exec.ExitError)(nil)
+	return errors.As(err, &ee) && ee.ExitCode() == 1
+}
+
 func (g Git) Changes(ctx context.Context) (string, error) {
 	return g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 }

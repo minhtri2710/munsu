@@ -20,3 +20,12 @@ func StampOf(fi fs.FileInfo) Stamp {
 
 // Ctime is when the state last changed, by the kernel's clock.
 func (s Stamp) Ctime() time.Time { return time.Unix(0, s[4]) }
+
+// Racy is how old a Stamp's ctime must be before a read under it can be remembered: two changes
+// inside one timestamp tick can share a Stamp.
+const Racy = 2 * time.Second
+
+// Settled reports whether a read made under s, with the clock read as now before the stat, can be
+// remembered: any change after now gets a later ctime than s's. The zero Stamp, a file not
+// stat'ed, never settles.
+func (s Stamp) Settled(now time.Time) bool { return s != Stamp{} && now.Sub(s.Ctime()) >= Racy }

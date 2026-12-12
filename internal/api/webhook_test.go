@@ -78,7 +78,7 @@ func TestObserver(t *testing.T) {
 	if ls, err := ob.scan(); err != nil || len(ls) != 1 || ls[0].t.ID != "a" || ob.queue != (store.Stamp{}) {
 		t.Fatalf("unsettled baseline files were remembered: %d tasks re-read, queue %v: %v", len(ls), ob.queue, err)
 	}
-	ob.clock = func() time.Time { return time.Now().Add(racy + time.Second) }
+	ob.clock = func() time.Time { return time.Now().Add(store.Racy + time.Second) }
 	check := func(ids ...string) {
 		t.Helper()
 		var got []string

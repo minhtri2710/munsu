@@ -75,7 +75,7 @@ func call[T any](h *herdr, args ...string) (T, error) {
 // workspace returns this server's recorded workspace, or "" when there is none or the server
 // no longer lists it. A workspace's label never makes it munsu's.
 func (h *herdr) workspace() (string, error) {
-	ws, err := h.record.lookup(h.env("HERDR_SOCKET_PATH"))
+	ws, err := h.record.lookup(h.env(herdrServer))
 	if err != nil || ws == "" {
 		return "", err
 	}
@@ -241,7 +241,7 @@ func (h *herdr) Spawn(a Addr, cwd, _ string, argv []string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if err := h.record.own(h.env("HERDR_SOCKET_PATH"), r.RootPane.WorkspaceID); err != nil {
+		if err := h.record.own(h.env(herdrServer), r.RootPane.WorkspaceID); err != nil {
 			h.hr("workspace", "close", r.RootPane.WorkspaceID)
 			return 0, err
 		}

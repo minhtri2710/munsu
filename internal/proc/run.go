@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -29,6 +30,31 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 		ee.Stderr = stderr.Bytes()
 	}
 	return out.Bytes(), err
+}
+
+// Exec replaces the calling process with bin, as execve(2) does; it returns only on failure.
+func Exec(bin string, argv, env []string) error { return syscall.Exec(bin, argv, env) }
+
+// Cwd is a process's current working directory as lsof lists it.
+type Cwd struct{ PID, Dir string }
+
+// Cwds lists every process's cwd with the lsof at bin. lsof can fail on some processes and still
+// list the rest, so err is returned only when it listed none.
+func Cwds(bin string) ([]Cwd, error) {
+	out, err := exec.Command(bin, "-n", "-d", "cwd", "-Fpn").Output()
+	if err != nil && len(out) == 0 {
+		return nil, err
+	}
+	var cs []Cwd
+	var pid string
+	for _, l := range strings.Split(string(out), "\n") {
+		if p, ok := strings.CutPrefix(l, "p"); ok {
+			pid = p
+		} else if n, ok := strings.CutPrefix(l, "n"); ok {
+			cs = append(cs, Cwd{pid, n})
+		}
+	}
+	return cs, nil
 }
 
 // Ends keeps the first and the last N bytes written to it, as exec.Cmd.Output keeps a failed

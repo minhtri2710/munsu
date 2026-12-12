@@ -99,7 +99,7 @@ const (
 )
 
 func OS() *Sys {
-	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: syscall.Exec, killGroup: killGroup, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
+	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: proc.Exec, killGroup: killGroup, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
 		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
 		hook: func(point) {}}
 }
@@ -449,6 +449,8 @@ func (t *Task) role(seat string) (string, layout.Role, error) {
 	name, err := t.Layout.SeatRole(seat)
 	return name, t.Layout.Roles[name], err
 }
+
+func (t *Task) SeatDir(seat string) taskdir.SeatDir { return t.dir.Seat(seat) }
 
 func (t *Task) seat(name string) (*taskdir.Seat, error) { return t.SeatDir(name).Seat() }
 

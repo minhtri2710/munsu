@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -120,7 +121,7 @@ func (s *Service) unit(h store.Home, environ []string) (unit, error) {
 	u := unit{Label: Label(s.uid, root), Home: store.Home{Root: root}, Argv: []string{exe, "watch"}}
 	for _, kv := range environ {
 		k, _, _ := strings.Cut(kv, "=")
-		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || slices.Contains(serverKeys, k) {
+		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || slices.Contains(pane.ServerEnvKeys(), k) {
 			v, _ := store.LookupEnv(environ, k)
 			u.Env = append(u.Env, [2]string{k, v})
 		}
@@ -140,8 +141,8 @@ func canonical(p string) (string, error) {
 }
 
 // Diff is a part of a registration that differs from what install would write now: argv, an env
-// key, or registration for a file that is not munsu's own. A key of serverKeys carries both
-// values, empty when absent; no other part does.
+// key, or registration for a file that is not munsu's own. A key of pane.ServerEnvKeys carries
+// both values, empty when absent; no other part does.
 type Diff struct {
 	Key        string `json:"key"`
 	Registered string `json:"registered,omitempty"`
@@ -217,9 +218,6 @@ func (s Step) Clause() string {
 	return "install its service with " + s.String()
 }
 
-// serverKeys are the env keys that name the herdr or Rex server the watcher reaches.
-var serverKeys = []string{"HERDR_SOCKET_PATH", "REX_SERVER"}
-
 func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
 	r, err := s.m.parse(old)
 	if err != nil || !bytes.Equal(s.m.render(r), old) {
@@ -241,17 +239,17 @@ func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		rv, rok := reg[k]
 		cv, cok := now[k]
-		if slices.Contains(serverKeys, k) {
+		if slices.Contains(pane.ServerEnvKeys(), k) {
 			rok, cok = rok && rv != "", cok && cv != ""
 		}
 		if rok && cok && rv == cv {
 			continue
 		}
 		d := Diff{Key: k}
-		if slices.Contains(serverKeys, k) {
+		if slices.Contains(pane.ServerEnvKeys(), k) {
 			d.Registered, d.Caller = rv, cv
 		}
-		drops = drops && slices.Contains(serverKeys, k) && rok && !cok
+		drops = drops && slices.Contains(pane.ServerEnvKeys(), k) && rok && !cok
 		ds = append(ds, d)
 	}
 	if len(ds) == 0 {

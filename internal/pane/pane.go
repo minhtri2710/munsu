@@ -75,9 +75,18 @@ func RingsLead(name string) bool { return name == Herdr }
 // Fence is the env that keeps a seat whose temp dir is tmp off every host's server: tmux's
 // default socket dir, herdr's socket and rex's server and its fallback.
 func Fence(tmp string) map[string]string {
-	return map[string]string{"TMUX_TMPDIR": tmp, "HERDR_SOCKET_PATH": filepath.Join(tmp, "herdr.sock"),
-		"REX_SERVER": noRex, "REX_HOME": noRex, "REX_RUNTIME_DIR": "/dev/null/rex"}
+	return map[string]string{"TMUX_TMPDIR": tmp, herdrServer: filepath.Join(tmp, "herdr.sock"),
+		rexServer: noRex, "REX_HOME": noRex, "REX_RUNTIME_DIR": "/dev/null/rex"}
 }
+
+// herdrServer and rexServer are the env keys that name the herdr or Rex server a host reaches.
+const (
+	herdrServer = "HERDR_SOCKET_PATH"
+	rexServer   = "REX_SERVER"
+)
+
+// ServerEnvKeys are the env keys that name the herdr or Rex server munsu reaches.
+func ServerEnvKeys() []string { return []string{herdrServer, rexServer} }
 
 // noRex is a Rex endpoint under /dev/null, where no server can listen. rex falls back from an
 // unreachable REX_SERVER to the server under REX_RUNTIME_DIR.
@@ -176,7 +185,7 @@ func New(name string, h store.Home) (Host, error) {
 		}
 		return &tmux{deps: d, bin: bin, sock: sock}, nil
 	case Rex:
-		srv := d.env("REX_SERVER")
+		srv := d.env(rexServer)
 		if srv == "" {
 			return nil, &refusal.Refusal{Why: "pane host rex needs REX_SERVER, the Rex server its seats run on", Step: "run munsu from a Rex terminal"}
 		}
