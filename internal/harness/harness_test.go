@@ -132,6 +132,17 @@ func TestArgvGolden(t *testing.T) {
 			}
 		})
 	}
+	// A headless run takes the headless args in place of the session flags, a resume's too.
+	for name, want := range map[string][]string{
+		"claude": claude([]string{"-p", "--output-format", "stream-json", "--verbose", "--session-id", sid}, true),
+		"codex":  slices.Concat([]string{"codex", "exec", "--json", "--skip-git-repo-check"}, codex()[1:]),
+		"pi":     nil,
+	} {
+		got, err := load(t, name).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF", CfgDir: cfg, Resume: true, Isolate: name == "claude", Headless: true})
+		if !slices.Equal(got, want) || (want == nil) != (err != nil) || err != nil && !strings.Contains(err.Error(), "harness pi has no headless block") {
+			t.Errorf("%s headless argv %q, %v; want %q", name, got, err, want)
+		}
+	}
 }
 
 func TestPlaceholderErrors(t *testing.T) {
@@ -215,6 +226,8 @@ func TestLoad(t *testing.T) {
 		{"min_version a dotted number", "fake", base + "min_version: \"2\"\n", ""},
 		{"quiet_ignore that compiles", "fake", base + "quiet_ignore: ['^\\($']\n", ""},
 		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml…quiet_ignore "^($"…error parsing regexp`},
+		{"headless format in the set", "fake", base + "headless: {args: [-p, \"{session}\"], format: codex-jsonl}\n", ""},
+		{"headless format outside the set", "fake", base + "headless: {format: text}\n", `fake.yaml: headless format "text" is not one of`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

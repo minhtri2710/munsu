@@ -210,6 +210,8 @@ type Seat struct {
 	HandinQueued          bool   `json:"handin_queued,omitempty"`
 	// NextUnreadable is why the seat's latest body cannot be read, which leaves Next empty.
 	NextUnreadable string `json:"next_unreadable,omitempty"`
+	// Usage is what a headless seat's last run spent.
+	Usage *taskdir.Usage `json:"usage,omitempty"`
 	// Busy: the seat is alive and its hook state reads busy.
 	Busy bool `json:"-"`
 	// Revives: DeadStep brings the seat back, so a message to it is read.
@@ -449,7 +451,7 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 			sv.ExitUnreadable = esc.Strip("why it stopped: " + esc.OneLine(xerr.Error()))
 		}
 		_, sv.Dynamic = t.Dynamic[name]
-		sv.Status, sv.Percent = ss.Status.Text, ss.Status.Percent
+		sv.Status, sv.Percent, sv.Usage = ss.Status.Text, ss.Status.Percent, st.Usage
 		more(&sv, ss, sd)
 		out = append(out, sv)
 	}
@@ -502,11 +504,14 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		switch {
 		case st.Retired:
 			sv.State = SeatRetired
+		case errors.Is(ss.IdentErr, fs.ErrNotExist) && t.Headless(sv.Name) && !t.ReaderFinal(sv.Name, &st):
+			// The watcher starts a headless run once its ident is gone.
+			sv.State = SeatStarting
 		case ss.IdentErr != nil:
 		case herr != nil:
 			sv.State = SeatUnknown
 		default:
-			read[sv.Name] = host.Alive(pane.SeatAddr(t.ID+"/"+sv.Name), ss.Ident)
+			read[sv.Name] = t.SeatAlive(e, host, sv.Name, ss.Ident)
 			sv.State = map[proc.State]SeatState{proc.Alive: SeatAlive, proc.Dead: SeatDead, proc.Unknown: SeatUnknown}[read[sv.Name]]
 		}
 		if sv.State == SeatDead {

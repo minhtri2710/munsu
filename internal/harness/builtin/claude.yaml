@@ -4,6 +4,10 @@ min_version: "2.1.300"
 command: [claude]
 session_new: [--session-id, "{session}"]
 session_resume: [--resume, "{session}"]
+# One turn with no pane: stream-json needs --verbose under -p, and its last line is the result.
+headless:
+  args: [-p, --output-format, stream-json, --verbose, --session-id, "{session}"]
+  format: claude-stream-json
 approval: [--permission-mode, bypassPermissions]
 deny_tools: [--disallowedTools, AskUserQuestion, Agent, SendMessage, CronCreate,
              ScheduleWakeup, Monitor, RemoteTrigger, EnterWorktree, ExitWorktree,

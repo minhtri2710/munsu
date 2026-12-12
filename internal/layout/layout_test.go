@@ -20,6 +20,7 @@ type facts struct{}
 
 func (facts) Isolates(h string) bool   { return h != "noiso" }
 func (facts) Takes(h, key string) bool { return h != "bare" && (h != "nothink" || key == "model") }
+func (facts) Headless(h string) bool   { return h != "nohead" }
 
 const (
 	w  = "w: {harness: a, count: 1, access: write, hand_in: true}\n"
@@ -58,6 +59,10 @@ func TestValidateRefusals(t *testing.T) {
 		{"count 1", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
 		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness…empty adapter"},
 		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), ""},
+		{"headless writer", roles("w: {harness: a, count: 1, access: write, hand_in: true, headless: true}\n", rd), "role w: headless needs access read"},
+		{"headless reader", roles(w, "r: {harness: a, count: 1, access: read, headless: true}\n"), ""},
+		{"headless harness without the mode", roles(w, "r: {harness: [a, nohead], count: 1, access: read, headless: true}\n"), "role r: harness nohead has no headless block"},
+		{"harness without the mode, not headless", roles(w, "r: {harness: [a, nohead], count: 1, access: read}\n"), ""},
 		{"dangling reports_to", roles(w, "x: {harness: a, count: 1, access: write, reports_to: nobody}\n", rd), "role x: reports_to nobody…neither lead nor a role"},
 		{"reports_to lead", roles(w, "x: {harness: a, count: 1, access: write, reports_to: lead}\n", rd), ""},
 		{"writer reports_to a reader", roles(w, "x: {harness: a, count: 1, access: write, reports_to: r}\n", rd), "role x: reports_to r…read role"},

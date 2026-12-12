@@ -107,6 +107,9 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 	if s.Unacked > 0 {
 		rest = append(rest, ui.Warn(fmt.Sprintf("%d unacked", s.Unacked)))
 	}
+	if u := s.Usage; u != nil {
+		rest = append(rest, ui.Dim(fmt.Sprintf("%d in · %d out tokens", u.InputTokens, u.OutputTokens)+map[bool]string{true: fmt.Sprintf(" · $%.4f", u.CostUSD)}[u.CostUSD > 0]))
+	}
 	var progress string
 	switch {
 	case s.Percent != nil:

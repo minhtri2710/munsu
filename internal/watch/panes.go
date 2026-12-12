@@ -113,6 +113,9 @@ func (w *watcher) panes() {
 // an exit within 30s at once, and a full one of a seat whose needs_input flag its screen may
 // clear, so the flag clears ScreenClear after its dialog leaves the screen.
 func (w *watcher) young(t *task.Task, s string, ps *pass) {
+	if t.Headless(s) {
+		return
+	}
 	r := w.readSeat(ps, t, s)
 	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != ""
 	if r.err == nil && (full || w.sys.now().Sub(r.id.Start) < quick) {
@@ -140,6 +143,10 @@ func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
 // on what they found under the flock, which a pass would take, and the pane polled kept is closed.
 func (w *watcher) poll(k *task.Task, s string, full bool) {
+	// A headless seat has no pane: the file pass runs it (headless).
+	if k.Headless(s) {
+		return
+	}
 	tag := seatTag(k, s)
 	at := pane.SeatAddr(tag)
 	st, id, err := w.seatDir(k, s).ReadSeat()
@@ -623,8 +630,11 @@ func (w *watcher) doorbells(t *task.Task, ps *pass) {
 	if t.Parent == "" {
 		boxes = append(boxes, box{t, taskdir.Lead})
 	}
+	// A headless seat reads no mail: it runs one turn with no pane to ring.
 	for _, s := range w.seatNames(ps, t.ID) {
-		boxes = append(boxes, box{t, s})
+		if !t.Headless(s) {
+			boxes = append(boxes, box{t, s})
+		}
 	}
 	for _, b := range boxes {
 		switch {

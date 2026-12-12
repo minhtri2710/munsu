@@ -61,7 +61,7 @@ An adapter describes how to find and launch a harness, start or resume a session
 | [`internal/layout/builtin/layouts/`](../internal/layout/builtin/layouts) | Embedded fallback: `advisor`, `council`, `council-review`, `fleet`, `scout`, `solo`, `squad`. |
 | `~/.munsu/prompts/` and [`internal/layout/builtin/prompts/`](../internal/layout/builtin/prompts) | User and embedded role prompts, looked up by file name. |
 
-A layout groups roles with a `count`, `access` (`write`, `read`, or `none`), a prompt, and optional settings such as `reports_to`, `hand_in`, and delegated permissions. It can also set seat limits and watcher timings. See the [`solo.yaml` example](../internal/layout/builtin/layouts/solo.yaml) and [`layout.Layout`](../internal/layout/layout.go). Use `munsu layout list` and `munsu layout show <name>` to inspect definitions.
+A layout groups roles with a `count`, `access` (`write`, `read`, or `none`), a prompt, and optional settings such as `reports_to`, `hand_in`, `headless` (a read role run with no pane; see [architecture](architecture.md#headless-readers)), and delegated permissions. It can also set seat limits and watcher timings. See the [`solo.yaml` example](../internal/layout/builtin/layouts/solo.yaml) and [`layout.Layout`](../internal/layout/layout.go). Use `munsu layout list` and `munsu layout show <name>` to inspect definitions.
 
 A missing user asset falls back to its embedded counterpart, but an invalid user file does not silently fall back. The lookup is in [`asset.Kind.Load`](../internal/asset/asset.go).
 

@@ -27,6 +27,10 @@ flowchart LR
 
 Run one watcher per home: use `munsu service install` for the OS user service (systemd on Linux, launchd on macOS), or `munsu watch` in the foreground in a sandbox. `watch.lock` prevents concurrent watchers for that home. A foreground watcher logs to stderr; the service logs to `~/.munsu/watch.log`.
 
+## Headless readers
+
+A read role may set `headless: true` when every harness it lists has a `headless` block (`claude` and `codex` ship one). Its seats get no pane: the spawn prepares the seat and writes `seat.yaml` with no ident, and the watcher's file pass starts the harness's headless mode once, in its own process group, with stdout in `seats/<seat>/headless.out`. Once that process is gone, whichever watcher started it, the pass parses the output with stdlib `encoding/json` ([`harness.ParseHeadless`](../internal/harness/headless.go)), records the token usage in `seat.yaml` (shown by `munsu ls`), and hands in the verdict the run gave through `munsu done`, else the one its reply opens with. A run with neither ends as an exit the lead is told of, and a run past `review_timeout` is absent, as a pane reader is. Pane polling, doorbells and attach skip headless seats. A harness verify checks the pane mode only: a headless run rides the pane pass of its harness, as `ArgsKey` does not cover the `headless` block.
+
 ## Names used in code
 
 - A **task** is a globally named unit of work within a munsu home. It records a UUID, project, brief, layout, seats, and Git base.

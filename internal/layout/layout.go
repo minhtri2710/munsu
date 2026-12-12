@@ -51,6 +51,9 @@ type Role struct {
 	Model, Effort string       `yaml:",omitempty"`
 	Worktree      string       `yaml:",omitempty"`
 	ProjectConfig bool         `yaml:"project_config,omitempty"`
+	// Headless runs each seat of a read role with no pane: the watcher runs its harness's
+	// headless mode once and records the reply and its token usage.
+	Headless bool `yaml:",omitempty"`
 
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
 }
@@ -226,6 +229,7 @@ var ErrNoLayout = errors.New("no such layout")
 type Facts interface {
 	Isolates(harness string) bool
 	Takes(harness, key string) bool
+	Headless(harness string) bool
 }
 
 func (l *Layout) Validate(f Facts) error {
@@ -263,6 +267,14 @@ func (l *Layout) Validate(f Facts) error {
 		}
 		if r.ProjectConfig && r.Access != AccessWrite {
 			bad("role %s: project_config needs access write", name)
+		}
+		if r.Headless && r.Access != AccessRead {
+			bad("role %s: headless needs access read", name)
+		}
+		for _, h := range r.Harness {
+			if r.Headless && !f.Headless(h) {
+				bad("role %s: harness %s has no headless block, which headless needs", name, h)
+			}
 		}
 		if r.ReportsTo != "" && r.ReportsTo != lead {
 			if t, ok := l.Roles[r.ReportsTo]; !ok {

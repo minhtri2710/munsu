@@ -264,6 +264,7 @@ session_new: [--session, "{session}"]
 session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
+headless: {args: [--print, --session, "{session}"], format: claude-stream-json}
 ready: [READY]
 attention:
   trust_gate: ["TRUST?"]

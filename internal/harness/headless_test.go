@@ -1,0 +1,43 @@
+package harness
+
+import (
+	"strings"
+	"testing"
+)
+
+// The fixtures are trimmed from real runs: claude -p --output-format stream-json --verbose and
+// codex exec --json.
+const (
+	claudeRun = `{"type":"system","subtype":"init","session_id":"s1","tools":[]}
+{"type":"assistant","message":{"content":[{"type":"text","text":"looking"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"PASS the diff is sound","total_cost_usd":0.0123,"usage":{"input_tokens":10,"cache_creation_input_tokens":200,"cache_read_input_tokens":3000,"output_tokens":42}}
+`
+	codexRun = `{"type":"thread.started","thread_id":"t1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"thinking"}}
+{"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"FAIL a test is missing"}}
+{"type":"turn.completed","usage":{"input_tokens":1500,"cached_input_tokens":1000,"output_tokens":77}}
+`
+)
+
+func TestParseHeadless(t *testing.T) {
+	for _, tc := range []struct {
+		name, format, out, text, err string
+		usage                        Usage
+	}{
+		{"claude result", FormatClaude, "banner\n" + claudeRun, "PASS the diff is sound", "", Usage{3210, 42, 0.0123}},
+		{"claude error result", FormatClaude, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}`, "", "error_max_turns", Usage{}},
+		{"claude cut before its result", FormatClaude, strings.Split(claudeRun, "\n{\"type\":\"result\"")[0], "", "no result line", Usage{}},
+		{"codex turn", FormatCodex, codexRun, "FAIL a test is missing", "", Usage{1500, 77, 0}},
+		{"codex failed turn", FormatCodex, `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
+		{"codex cut before its turn ends", FormatCodex, strings.Split(codexRun, "\n{\"type\":\"turn.completed\"")[0], "", "no result line", Usage{}},
+		{"claude output read as codex", FormatCodex, claudeRun, "", "no result line", Usage{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, err := ParseHeadless(tc.format, []byte(tc.out))
+			if r.Text != tc.text || r.Usage != tc.usage || (tc.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Fatalf("ParseHeadless = %+v, %v; want %q %+v %q", r, err, tc.text, tc.usage, tc.err)
+			}
+		})
+	}
+}

@@ -1028,6 +1028,11 @@ func (f *facts) Isolates(h string) bool {
 // isolates is the isolate rule for a loaded harness, which restart and verify share.
 func isolates(a *harness.Adapter) bool { return len(a.Isolate.Argv) > 0 }
 
+func (f *facts) Headless(h string) bool {
+	a, err := f.load(h)
+	return err != nil || a.Headless != nil
+}
+
 func (f *facts) Takes(h, key string) bool {
 	a, err := f.load(h)
 	return err != nil || a.Takes(key)

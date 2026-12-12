@@ -65,7 +65,8 @@ func Relaunch(code, name string) string {
 }
 
 var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
-	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"}}
+	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"},
+	{T: reflect.TypeFor[Headless](), Where: "under headless"}}
 
 type Adapter struct {
 	Name          string   `yaml:",omitempty"`
@@ -93,6 +94,9 @@ type Adapter struct {
 	// QuietIgnore are RE2 patterns for the lines that tick while a turn runs, which the silent
 	// hash leaves out.
 	QuietIgnore []string `yaml:"quiet_ignore,omitempty"`
+	// Headless runs the harness without a pane for a role that sets headless; nil is an
+	// adapter that has no such mode.
+	Headless *Headless `yaml:",omitempty"`
 	// Builtin is an adapter Load read from the built-ins, not the user's harnesses dir.
 	Builtin bool `yaml:"-"`
 
@@ -104,6 +108,14 @@ type Isolate struct {
 	Argv  []string          `yaml:",omitempty"`
 	Plant string            `yaml:",omitempty"`
 	Env   map[string]string `yaml:",omitempty"`
+}
+
+// Headless is how a harness runs one turn with no pane: Args follow command in place of the
+// session flags, and the run prints its answer and token usage on stdout in Format, which
+// ParseHeadless reads.
+type Headless struct {
+	Args   []string `yaml:",omitempty"`
+	Format string   `yaml:",omitempty"`
 }
 
 // Composer is where a harness takes typed text. HerdrEmpty and Busy prove a lead's composer
@@ -149,6 +161,9 @@ func Load(name, userDir string) (*Adapter, error) {
 			return nil, fmt.Errorf("%s: unknown attention code %q", at, code)
 		}
 	}
+	if a.Headless != nil && !slices.Contains(Formats, a.Headless.Format) {
+		return nil, fmt.Errorf("%s: headless format %q is not one of %s", at, a.Headless.Format, strings.Join(Formats, ", "))
+	}
 	for _, p := range a.QuietIgnore {
 		re, err := regexp.Compile(p)
 		if err != nil {
@@ -169,7 +184,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"approval", a.Approval},
 		{"args", a.Args}, {"model", a.Model}, {"effort", a.Effort}, {"deny_tools", a.DenyTools}, {"isolate.argv", a.Isolate.Argv},
 		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
-		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}} {
+		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}, {"headless.args", a.headlessArgs()}} {
 		x := &expander{a: a, s: everyValue, key: k.key}
 		if x.all(k.tmpls); x.err != nil {
 			return nil, fmt.Errorf("%s: %w", at, x.err)
@@ -184,11 +199,20 @@ var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: 
 
 var ErrNoHarness = errors.New("no such harness")
 
+// Spawn is one run of a seat. A Headless run takes the adapter's headless args in place of its
+// session flags: it is one turn, never resumed.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
 	Model, Effort                string
-	Resume, Isolate              bool
+	Resume, Isolate, Headless    bool
 	RoleArgs                     []string
+}
+
+func (a *Adapter) headlessArgs() []string {
+	if a.Headless == nil {
+		return nil
+	}
+	return a.Headless.Args
 }
 
 var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
@@ -253,6 +277,9 @@ func (x *expander) all(tmpls []string) []string {
 // Role args are taken literally, and deny_tools and isolate.argv come after them, so no role
 // flag overrides theirs.
 func (a *Adapter) Argv(s Spawn) ([]string, error) {
+	if s.Headless && a.Headless == nil {
+		return nil, fmt.Errorf("harness %s has no headless block, which a headless role needs; pick a harness that has one, or drop headless from the role", a.Name)
+	}
 	x := &expander{a: a, s: s}
 	return x.argv(), x.err
 }
@@ -260,7 +287,10 @@ func (a *Adapter) Argv(s Spawn) ([]string, error) {
 func (x *expander) argv() []string {
 	a := x.a
 	session := a.SessionNew
-	if x.s.Resume {
+	switch {
+	case x.s.Headless:
+		session = a.Headless.Args
+	case x.s.Resume:
 		session = a.SessionResume
 	}
 	var iso []string

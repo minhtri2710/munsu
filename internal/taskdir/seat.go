@@ -85,6 +85,9 @@ func (d SeatDir) Retry() string      { return d.at("retry") }
 func (d SeatDir) Files() string      { return d.at("files") }
 func (d SeatDir) Verdict() string    { return d.at("verdict") }
 
+// HeadlessOut is a headless seat's stdout and stderr, its run's output.
+func (d SeatDir) HeadlessOut() string { return d.at("headless.out") }
+
 // Body is files/<req>.md, the body of the seat's hand-in or verdict req.
 func (d SeatDir) Body(req string) string { return d.at("files", req+".md") }
 
@@ -138,6 +141,15 @@ type Seat struct {
 	// Ran is whether Session has run: a spawn saw its ident, which it then deletes, so a spawn
 	// that fails before the next ident still resumes it.
 	Ran bool `yaml:"ran,omitempty"`
+	// Usage is what a headless seat's last run spent, once that run ended with a result.
+	Usage *Usage `yaml:"usage,omitempty"`
+}
+
+// Usage is what one headless run spent; CostUSD is 0 from a harness that prints no cost.
+type Usage struct {
+	InputTokens  int64   `yaml:"input_tokens" json:"input_tokens"`
+	OutputTokens int64   `yaml:"output_tokens" json:"output_tokens"`
+	CostUSD      float64 `yaml:"cost_usd,omitempty" json:"cost_usd,omitempty"`
 }
 
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }

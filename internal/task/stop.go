@@ -324,7 +324,7 @@ func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tre
 			return nil, nil
 		}
 		id, err := t.ident(name)
-		if err == nil && host.Alive(t.addr(name), id) == proc.Unknown {
+		if err == nil && t.SeatAlive(e, host, name, id) == proc.Unknown {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -886,7 +886,8 @@ func (t *Task) backUp(host pane.Host, except string) bool {
 		if err != nil {
 			return false
 		}
-		if name == except || t.resumeSkips(name, s) {
+		// The watcher runs a headless seat; no resume does.
+		if name == except || t.resumeSkips(name, s) || t.Headless(name) {
 			continue
 		}
 		if id, err := t.ident(name); err != nil || host.Alive(t.addr(name), id) != proc.Alive {

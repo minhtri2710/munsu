@@ -266,7 +266,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return refusal.Lead(fmt.Sprintf("seat %s/%s: ", t.ID, name), err, "not respawned")
 	}
 	if err == nil {
-		switch host.Alive(t.addr(name), id) {
+		switch t.SeatAlive(e, host, name, id) {
 		case proc.Alive:
 			return nil
 		case proc.Unknown:
@@ -304,7 +304,8 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := cmp.Or(os.MkdirAll(e.Home.Tmp(), 0o700), taskdir.MkdirIn(e.Home.Tmp(), s.Tmp)); err != nil {
 		return err
 	}
-	if s.Resume = ran && s.Session != ""; !s.Resume {
+	// A headless run is one turn: each takes a fresh session.
+	if s.Resume = ran && s.Session != "" && !r.Headless; !s.Resume {
 		s.Session = NewUUID()
 	}
 	s.Ran = s.Resume
@@ -339,10 +340,14 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return err
 	}
 	// The saved screen belongs to the run that wrote it.
-	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen()} {
+	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut()} {
 		if err := t.dir.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+	}
+	// A headless seat has no pane: the watcher runs it once its ident is gone.
+	if r.Headless {
+		return nil
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
@@ -494,9 +499,20 @@ func clearLocks(e Env, gitDir string) error {
 
 func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 	_, r, _ := t.role(name)
-	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: s.Prompt,
-		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume, Isolate: r.Access != layout.AccessWrite || !r.ProjectConfig, RoleArgs: r.Args,
-		Model: r.Model, Effort: r.Effort}
+	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: t.prompt(name, s),
+		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume && !r.Headless, Isolate: r.Access != layout.AccessWrite || !r.ProjectConfig, RoleArgs: r.Args,
+		Model: r.Model, Effort: r.Effort, Headless: r.Headless}
+}
+
+// headlessLine tells a headless reader how its run ends, as it has no pane to be rung in.
+const headlessLine = " You run headless, one turn with no pane: end with munsu done PASS|FAIL|BLOCKED -m reasons, or open your final reply with PASS, FAIL or BLOCKED and your reasons."
+
+// prompt is s's prompt for name: a headless seat's takes headlessLine.
+func (t *Task) prompt(name string, s *taskdir.Seat) string {
+	if t.Headless(name) {
+		return s.Prompt + headlessLine
+	}
+	return s.Prompt
 }
 
 func (t *Task) resumeErr(name string, err error) error {
@@ -820,9 +836,11 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 			err = refusal.Lead("seat "+t.tag(name)+": ", gerr, "")
 			break
 		}
-		foreign, cerr := t.closePane(e, host, name, id)
-		if err = cerr; err != nil {
-			break
+		var foreign bool
+		if !t.Headless(name) {
+			if foreign, err = t.closePane(e, host, name, id); err != nil {
+				break
+			}
 		}
 		gs = append(gs, &ending{name: name, program: id.Program, group: group, foreign: foreign})
 	}
@@ -843,7 +861,7 @@ func (t *Task) proof(e Env, host pane.Host, name string) (proc.Ident, bool, erro
 		return rec, false, err
 	}
 	id, s := proc.Now(rec, e.Sys.probe)
-	if id.Program != rec.Program && host.Alive(t.addr(name), id) != proc.Alive {
+	if id.Program != rec.Program && t.SeatAlive(e, host, name, id) != proc.Alive {
 		return rec, false, nil
 	}
 	return id, s == proc.Alive, nil

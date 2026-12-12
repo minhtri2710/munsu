@@ -33,6 +33,18 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 	return out.Bytes(), err
 }
 
+// Start starts argv in a process group of its own, in dir with env, stdin empty and its stdout
+// and stderr to out, and returns its pid and the wait that reaps it.
+func Start(argv, env []string, dir string, out *os.File) (int, func() error, error) {
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Env, c.Dir, c.Stdout, c.Stderr = env, dir, out, out
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		return 0, nil, err
+	}
+	return c.Process.Pid, c.Wait, nil
+}
+
 // ErrNotFound is the error, under errors.Is, of a program not on PATH.
 var ErrNotFound = exec.ErrNotFound
 

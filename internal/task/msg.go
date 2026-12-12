@@ -217,7 +217,7 @@ func (e Env) DeadNote(to string) string {
 	}
 	ident, ierr := t.ident(seat)
 	host, herr := e.Host(t.Host)
-	if ierr != nil || herr != nil || host.Alive(t.addr(seat), ident) != proc.Dead {
+	if ierr != nil || herr != nil || t.SeatAlive(e, host, seat, ident) != proc.Dead {
 		return ""
 	}
 	step, revives := e.DeadStep(t, seat)

@@ -155,7 +155,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				continue
 			}
 			husks(host, t.tag(s), id)
-			if read[s] = host.Alive(t.addr(s), id); read[s] != proc.Dead {
+			if read[s] = t.SeatAlive(e, host, s, id); read[s] != proc.Dead {
 				continue
 			}
 			if left, _ := e.left(t, host, s, id); left != "" {
@@ -181,7 +181,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			st, err := t.seat(s)
 			id, ierr := t.ident(s)
 			if err == nil && ierr == nil && !st.Retired {
-				read[s] = host.Alive(t.addr(s), id)
+				read[s] = t.SeatAlive(e, host, s, id)
 			}
 		}
 		if dead := t.AllDead(read); dead != nil {

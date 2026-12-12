@@ -56,6 +56,7 @@ func (w *watcher) files() {
 				w.heldNotice(t, s)
 				w.requests(t, s, ps)
 				w.handins(t, s)
+				w.headless(t, s)
 				w.young(t, s, ps)
 			}
 			w.exchanges(t)
@@ -166,7 +167,7 @@ func (w *watcher) sidebar(ts []*task.Task, ps *pass) {
 		for _, s := range w.seatNames(ps, t.ID) {
 			r := w.readSeat(ps, t, s)
 			st, id := r.st, r.id
-			if r.err != nil || st.Retired {
+			if r.err != nil || st.Retired || t.Headless(s) {
 				continue
 			}
 			status, tag, progress := w.seatDir(t, s).ReadStatus(), seatTag(t, s), ""
@@ -704,7 +705,7 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 func (w *watcher) glance(t *task.Task, s string) func() *paneRead {
 	st, id, err := w.seatDir(t, s).ReadSeat()
 	host, herr := w.e.Host(t.Host)
-	if err != nil || herr != nil || st.Retired {
+	if err != nil || herr != nil || st.Retired || t.Headless(s) {
 		return nil
 	}
 	at := pane.SeatAddr(seatTag(t, s))

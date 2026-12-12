@@ -1,6 +1,10 @@
 name: codex
 version_cmd: [codex, --version]
 command: [codex]
+# codex has no isolate block, so no read role runs it until one is added.
+headless:
+  args: [exec, --json, --skip-git-repo-check]
+  format: codex-jsonl
 approval: [--dangerously-bypass-approvals-and-sandbox]
 deny_tools: [-c, features.goals=false, -c, features.apps=false, -c, agents.enabled=false]
 args: [--disable, hooks, -c, check_for_update_on_startup=false,
