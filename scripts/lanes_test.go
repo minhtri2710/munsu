@@ -229,7 +229,8 @@ const rexApp = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/M
 // read end of a pipe only the test writes, as a lane run started by a test would: a test that dies
 // during the body closes it, and the run ends on its own, the held stub with it. darwin.sh also
 // gets fd 4, the write end of a pipe the test reads: EOF on it once the run exits proves that no
-// process of the run, such as a held stub, is left. An e2e root whose owner
+// process still holds fd 4, so the held stub, which keeps it open until it exits, is gone; it says
+// nothing of a process that closed fd 4 first. An e2e root whose owner
 // record names this run's TMPDIR has its servers killed and the e2e suite's sweep run; one another
 // process made is left alone.
 func TestDarwin(t *testing.T) {
@@ -418,7 +419,8 @@ func TestDarwin(t *testing.T) {
 					os.RemoveAll(rest)
 				}
 			}
-			// The GUARD's KILL comes 3 s after its TERM; 10 s bounds a hang, not a race.
+			// darwin.sh has exited, so its GUARD's TERM and KILL are already sent; 10 s bounds how long
+			// a holder of fd 4 may hang after that, and is not tied to the GUARD's grace.
 			lr.SetReadDeadline(time.Now().Add(10 * time.Second))
 			if n, err := lr.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
 				t.Errorf("a process of the run still holds fd 4 after it exited: read %d, %v", n, err)
