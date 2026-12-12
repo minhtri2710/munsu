@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -40,6 +42,12 @@ var built, herdrEnv string
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && (os.Args[1] == "hook" || os.Args[1] == "command") {
 		os.Exit(fakePlugin())
+	}
+	if len(os.Args) == 3 && os.Args[1] == "reap" {
+		os.Exit(reap(os.Args[2]))
+	}
+	if len(os.Args) == 3 && os.Args[1] == "reap-launch" {
+		os.Exit(reapLaunch(os.Args[2]))
 	}
 	herdrEnv = os.Getenv("HERDR_ENV")
 	code, err := run(m)
@@ -597,12 +605,186 @@ func newRoot(t *testing.T) string {
 	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
+	reaper(t, root)
 	t.Cleanup(func() {
 		if err := end(root); err != nil {
 			t.Errorf("end %s: %v", root, err)
 		}
 	})
 	return root
+}
+
+// reaper starts reap for root: this test binary again, in its own process group so a ^C to the
+// test's group leaves it running, holding on fd 3 the read end of a pipe whose only writer is
+// this process. The pipe closes at the test's cleanup, after root's end, or when the test dies.
+func reaper(t *testing.T, root string) {
+	done, _, err := startReaper(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := done(); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// startReaper starts the reaper of root and returns once the reaper has read who its launcher is,
+// so a test that dies at any point after it returns is the one the reaper names: until then this
+// process waits for it, alive, as its parent. done, called once the test ran its own end, writes
+// the byte that tells the reaper so, which a test that died never writes, closes the pipe and
+// returns the reaper's failure with its log. pid is the reaper's.
+func startReaper(root string) (done func() error, pid int, err error) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return nil, 0, err
+	}
+	defer pr.Close()
+	rr, rw, err := os.Pipe()
+	if err != nil {
+		pw.Close()
+		return nil, 0, err
+	}
+	defer rr.Close()
+	defer rw.Close()
+	log, err := os.Create(root + ".reap")
+	if err != nil {
+		pw.Close()
+		return nil, 0, err
+	}
+	defer log.Close()
+	c := exec.Command(os.Args[0], "reap", root)
+	c.ExtraFiles, c.Stdout, c.Stderr = []*os.File{pr, rw}, log, log
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		pw.Close()
+		return nil, 0, err
+	}
+	rw.Close()
+	rr.SetReadDeadline(time.Now().Add(time.Minute))
+	if n, err := rr.Read(make([]byte, 1)); n != 1 {
+		// Not yet waited for, the reaper's pid is still its own.
+		pw.Close()
+		c.Process.Kill()
+		c.Wait()
+		return nil, 0, fmt.Errorf("reaper of %s did not read its launcher: %v: %s", root, err, read(root+".reap"))
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- c.Wait() }()
+	return func() error {
+		pw.Write([]byte{1})
+		pw.Close()
+		if err := <-exited; err != nil {
+			return fmt.Errorf("reaper of %s: %v: %s", root, err, read(root+".reap"))
+		}
+		return nil
+	}, c.Process.Pid, nil
+}
+
+// reap ends root once its owner pipe on fd 3 closes, through reapRoot. Its launcher is the test
+// that started it, which waits in startReaper until a byte on fd 4 says reap has probed it, so it
+// is alive and the parent when probed, from the kernel's parent pid, not from argv or any file.
+// E2E_REAP_DELAY holds the probe back, as a reaper not yet scheduled would be. A byte on fd 3
+// says the launcher ran its own end; the parent pid cannot say it, since a killed launcher's fds
+// close before its children are given another parent.
+func reap(root string) int {
+	if d, _ := time.ParseDuration(os.Getenv("E2E_REAP_DELAY")); d > 0 {
+		time.Sleep(d)
+	}
+	launcher, err := probe(os.Getppid())
+	ready := os.NewFile(4, "ready pipe")
+	if err == nil {
+		_, err = ready.Write([]byte{1})
+	}
+	ready.Close()
+	var n int64
+	if err == nil {
+		n, err = io.Copy(io.Discard, os.NewFile(3, "owner pipe"))
+	}
+	if err == nil {
+		err = reapRoot(root, launcher, n > 0)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e reap:", err)
+		return 1
+	}
+	return 0
+}
+
+// reapLaunch starts a reaper for a root it makes in run, then exits at once without its end, as a
+// test that dies right after it starts its fixture.
+func reapLaunch(run string) int {
+	root := filepath.Join(run, "r")
+	err := os.Mkdir(root, 0o700)
+	for _, p := range []string{filepath.Join(run, "owner"), filepath.Join(root, "owner")} {
+		if err == nil {
+			err = record(p, os.Getpid())
+		}
+	}
+	pid := 0
+	if err == nil {
+		_, pid, err = startReaper(root)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e reap-launch:", err)
+		return 1
+	}
+	fmt.Println(pid)
+	return 0
+}
+
+// reapRoot ends root when launcher, the test that started the reaper, died without ending it. A
+// root with no owner record was ended by its test. Root, taken from argv, is ended only when its
+// owner record names launcher, by pid and start, and it is a resolved root of a run dir launcher
+// made (runDir), so no root of another test process is ended. Among one launcher's roots argv
+// alone picks; all of them belong to the same dead test. When launcher says it ran its
+// own end (ended), that end failed, which it reports. Otherwise it waits until
+// launcher is proven gone, which end requires: a dead test stays a zombie until go test reaps it.
+// The run dir is left to the next run's sweep.
+func reapRoot(root string, launcher proc.Ident, ended bool) error {
+	owner, err := readIdent(filepath.Join(root, "owner"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if owner.PID != launcher.PID || !owner.SameStart(launcher) {
+		return fmt.Errorf("%s names owner pid %d, not the reaper's launcher pid %d, so it is not ended", root, owner.PID, launcher.PID)
+	}
+	if ended {
+		return fmt.Errorf("%s is left after its test's end", root)
+	}
+	if res, err := filepath.EvalSymlinks(root); err != nil || res != root {
+		return fmt.Errorf("%s is not a resolved path (%s, %v), so it is not ended", root, res, err)
+	}
+	if err := runDir(filepath.Dir(root), launcher); err != nil {
+		return err
+	}
+	for until := time.Now().Add(time.Minute); state(launcher) != proc.Dead; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			return fmt.Errorf("launcher pid %d is not proven gone a minute after its pipe closed", launcher.PID)
+		}
+	}
+	return end(root)
+}
+
+// runDir proves dir is a run dir as newRun makes it for owner: a resolved path directly in the
+// resolved /tmp, named runPrefix*, whose owner record names owner. A root or run dir taken from
+// argv or a file is checked with it before anything in it is ended.
+func runDir(dir string, owner proc.Ident) error {
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		return err
+	}
+	if res, err := filepath.EvalSymlinks(dir); err != nil || res != dir || filepath.Dir(dir) != tmp || !strings.HasPrefix(filepath.Base(dir), runPrefix) {
+		return fmt.Errorf("%s is not a resolved run dir directly in %s (%v), so it is not ended", dir, tmp, err)
+	}
+	got, err := readIdent(filepath.Join(dir, "owner"))
+	if err == nil && (got.PID != owner.PID || !got.SameStart(owner)) {
+		err = fmt.Errorf("%s belongs to pid %d, not pid %d, so it is not ended", dir, got.PID, owner.PID)
+	}
+	return err
 }
 
 func hostRig(t *testing.T, host string) *rig {
