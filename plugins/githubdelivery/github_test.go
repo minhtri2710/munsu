@@ -65,7 +65,7 @@ case "$1:$2" in
 esac
 `)
 	var req call
-	req.Context.Task, req.Context.Base, req.Context.Primary = "fix", "main", root
+	req.Context.Task, req.Context.BaseBranch, req.Context.Primary = "fix", "main", root
 	req.Context.Live = true
 	req.Context.UUID = "12345678-1234-4234-8123-123456789abc"
 	req.Context.SHA = strings.Repeat("a", 40)

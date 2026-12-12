@@ -661,8 +661,8 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
-		Context: map[string]any{"task": k.ID, "project": about.Project, "seat": seat, "kind": k.Kind.String(), "key": k.String(), "needs_human": k.Kind.NeedsHuman(),
-			"seat_text": esc.Strip(text)}}
+		Context: hook.NoticeContext{Task: k.ID, Project: about.Project, Seat: seat, Kind: k.Kind.String(), Key: k.String(), NeedsHuman: k.Kind.NeedsHuman(),
+			SeatText: esc.Strip(text)}}
 	err = cmp.Or(t.Dir().Mkdir(t.Dir().Hooks()), t.Dir().WriteFile(mark, []byte(text), 0o600))
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: a restart does not run its hooks again: %v", k, err))

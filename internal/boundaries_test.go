@@ -78,7 +78,6 @@ var execAllowed = []string{
 	"internal/service",  // launchctl and systemctl
 	"internal/plugin",   // plugin executables
 	"internal/store",    // LookPath only
-	"internal/cli",      // editors, ssh to machines, init and doctor probes
 	"plugins/githubdelivery",
 	"plugins/notify",
 }

@@ -50,14 +50,10 @@ type config struct {
 }
 
 // call reads only names and needs_human from the context: the notice text under seat_text never
-// leaves the machine.
+// leaves the machine, and only a notice that needs the Human makes a sound.
 type call struct {
-	Context struct {
-		Task, Project, Seat, Key string
-		// NeedsHuman marks a notice only the Human can clear; only these make a sound.
-		NeedsHuman bool `json:"needs_human"`
-	} `json:"context"`
-	Config config `json:"config"`
+	Context hook.NoticeContext `json:"context"`
+	Config  config             `json:"config"`
 }
 
 func Main(h hook.Hook, in io.Reader, out io.Writer) error {
@@ -72,19 +68,19 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", c.Context.NeedsHuman)
 	if h == hook.Doctor {
 		if err != nil {
-			return json.NewEncoder(out).Encode(map[string]any{"refuse": refusal(err)})
+			return json.NewEncoder(out).Encode(hook.Response{Refuse: refusal(err)})
 		}
 		checks := []string{"each configured channel is usable; nothing was sent"}
 		if c.Config.Mute {
 			checks = append(checks, "muted: notices send nothing")
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"ok": true, "checks": checks})
+		return json.NewEncoder(out).Encode(hook.Response{OK: true, Checks: checks})
 	}
 	if err != nil {
 		return err
 	}
 	if c.Config.Mute {
-		return json.NewEncoder(out).Encode(map[string]any{"ok": true})
+		return json.NewEncoder(out).Encode(hook.Response{OK: true})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
@@ -98,7 +94,7 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(map[string]any{"ok": true})
+	return json.NewEncoder(out).Encode(hook.Response{OK: true})
 }
 
 type ownFix struct{ error }

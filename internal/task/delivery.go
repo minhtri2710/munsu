@@ -158,8 +158,8 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	}
 	rslt := e.Plugins.Run(ctx, []string{name}, plugin.Call{Hook: hook.Delivery,
 		Event: hook.Delivery.Event(t.UUID, "poll"), Project: t.Project,
-		Context: map[string]any{"task": t.ID, "uuid": t.UUID, "sha": state.SHA, "base_branch": t.BaseBranch,
-			"primary": e.Config.Projects[t.Project].Path, "live": live}})
+		Context: hook.DeliveryContext{Task: t.ID, UUID: t.UUID, SHA: state.SHA, BaseBranch: t.BaseBranch,
+			Primary: e.Config.Projects[t.Project].Path, Live: live}})
 	if ctx.Err() != nil || len(rslt) == 0 {
 		return nil
 	}

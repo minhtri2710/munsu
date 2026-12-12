@@ -161,7 +161,7 @@ func (a *app) run(args []string) int {
 	if xerr != nil {
 		var forwarded forwardedExit
 		if errors.As(xerr, &forwarded) {
-			return forwarded.ExitCode()
+			return forwarded.code
 		}
 		a.fail(c, xerr)
 		var x exitError

@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -482,7 +482,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 	h.version = ver
 	var pe *fs.PathError
 	switch {
-	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, proc.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		h.version, h.failed = "not installed", true
 		if len(needs) > 0 {
 			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, esc.Strip(needs[0].Project)))

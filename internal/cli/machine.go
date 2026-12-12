@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 )
@@ -17,7 +17,10 @@ var machineAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 
 var machineCommands = []string{"start", "ls", "queue", "inbox", "send", "stop"}
 
-type forwardedExit struct{ *exec.ExitError }
+// forwardedExit is the remote command's own exit status, which munsu exits with unreported.
+type forwardedExit struct{ code int }
+
+func (f forwardedExit) Error() string { return fmt.Sprintf("exit status %d", f.code) }
 
 func (a *app) machineCmd() *cobra.Command {
 	return &cobra.Command{
@@ -63,14 +66,12 @@ munsu machine builder -- ls fix.login --json`,
 			}
 			defer in.Close()
 			defer hold.Close()
-			cmd := exec.CommandContext(c.Context(), "ssh", "-T",
+			err = proc.Attached(c.Context(), []string{"ssh", "-T",
 				"-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=10",
 				"-o", "ClearAllForwardings=yes", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
-				"--", host, remote)
-			cmd.Env, cmd.Stdin, cmd.Stdout, cmd.Stderr = a.environ, in, a.out, a.err
-			var exit *exec.ExitError
-			if err := cmd.Run(); errors.As(err, &exit) && exit.ExitCode() > 0 {
-				return forwardedExit{exit}
+				"--", host, remote}, a.environ, in, a.out, a.err)
+			if code, ok := proc.ExitCode(err); ok && code > 0 {
+				return forwardedExit{code}
 			} else if err != nil {
 				return fmt.Errorf("run SSH for machine %q: %w", name, err)
 			}

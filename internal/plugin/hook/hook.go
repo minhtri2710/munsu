@@ -125,6 +125,41 @@ func (h Hook) Call(event string, subject bool) string {
 	return c
 }
 
+// DeliveryContext is a delivery call's context. Its fields are in key order, as a map of them
+// marshals.
+type DeliveryContext struct {
+	BaseBranch string `json:"base_branch"`
+	Live       bool   `json:"live"`
+	Primary    string `json:"primary"`
+	SHA        string `json:"sha"`
+	Task       string `json:"task"`
+	UUID       string `json:"uuid"`
+}
+
+// NoticeContext is a notice call's context, in key order. SeatText is the notice's text, which
+// a plugin that sends notices off the machine leaves unread.
+type NoticeContext struct {
+	Key        string `json:"key"`
+	Kind       string `json:"kind"`
+	NeedsHuman bool   `json:"needs_human"`
+	Project    string `json:"project"`
+	Seat       string `json:"seat"`
+	SeatText   string `json:"seat_text"`
+	Task       string `json:"task"`
+}
+
+// Response is the answer fields a plugin prints, in key order, each omitted when unset, as a
+// hook allows only some of them.
+type Response struct {
+	Checks   []string `json:"checks,omitempty"`
+	Complete bool     `json:"complete,omitempty"`
+	OK       bool     `json:"ok,omitempty"`
+	Refuse   string   `json:"refuse,omitempty"`
+	Retry    bool     `json:"retry,omitempty"`
+	Status   string   `json:"status,omitempty"`
+	Then     string   `json:"then,omitempty"`
+}
+
 // Repeats reports whether the hook's event changes on every call, as tick's time does, so it
 // tells no two notices apart.
 func (h Hook) Repeats() bool { return h.rule().repeats }

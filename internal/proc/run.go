@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,31 @@ func Output(c *exec.Cmd, grace time.Duration) ([]byte, error) {
 		ee.Stderr = stderr.Bytes()
 	}
 	return out.Bytes(), err
+}
+
+// ErrNotFound is the error, under errors.Is, of a program not on PATH.
+var ErrNotFound = exec.ErrNotFound
+
+// LookPath is where name is on PATH, as exec.LookPath finds it.
+func LookPath(name string) (string, error) { return exec.LookPath(name) }
+
+// Attached runs argv on the stdio given, as exec.Cmd.Run does: a file among them, such as a
+// terminal, is the program's own, so an editor drives the terminal it is given. A nil env is
+// munsu's own.
+func Attached(ctx context.Context, argv, env []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	c.Env, c.Stdin, c.Stdout, c.Stderr = env, stdin, stdout, stderr
+	return c.Run()
+}
+
+// ExitCode is the status err carries of a program that exited, and whether it carries one; a
+// program a signal killed carries -1.
+func ExitCode(err error) (int, bool) {
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		return ee.ExitCode(), true
+	}
+	return 0, false
 }
 
 // Exec replaces the calling process with bin, as execve(2) does; it returns only on failure.

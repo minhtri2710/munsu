@@ -541,14 +541,8 @@ type Notice struct {
 }
 
 type Output struct {
-	OK       bool     `json:"ok"`
-	Refuse   string   `json:"refuse"`
-	Retry    bool     `json:"retry"`
-	Notices  []Notice `json:"notices"`
-	Status   string   `json:"status"`
-	Complete bool     `json:"complete"`
-	Then     string   `json:"then"`
-	Checks   []string `json:"checks"`
+	hook.Response
+	Notices []Notice `json:"notices"`
 	worktree.Tree
 }
 

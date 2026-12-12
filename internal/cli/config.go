@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -10,7 +11,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -25,6 +25,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -487,14 +488,13 @@ func (a *app) editFile(file string, argv []string, path string, read func() ([]b
 	}
 	drop := func() { store.RemoveAll(a.e.Home.Edits(), kept) }
 	if file == "" {
-		c := exec.Command(argv[0], append(argv[1:], kept)...)
-		c.Stdin, c.Stdout, c.Stderr = a.in, a.out, a.err
+		stdout := a.out
 		if !a.tty {
-			c.Stdout = a.err
+			stdout = a.err
 		}
-		if err := c.Run(); err != nil {
+		if err := proc.Attached(context.Background(), append(slices.Clone(argv), kept), nil, a.in, stdout, a.err); err != nil {
 			drop()
-			if errors.Is(err, exec.ErrNotFound) {
+			if errors.Is(err, proc.ErrNotFound) {
 				return false, nil, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
 			}
 			return false, nil, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, name, again)

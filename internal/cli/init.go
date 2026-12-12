@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -303,7 +302,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	skipped := ""
 	if !pluginsOnly {
 		for _, tool := range []string{"git", "ps", "lsof"} {
-			_, err := exec.LookPath(tool)
+			_, err := proc.LookPath(tool)
 			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: groupTools, label: tool})
 		}
 		if a.cfgErr != nil {

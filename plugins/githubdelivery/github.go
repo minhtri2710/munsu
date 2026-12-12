@@ -32,18 +32,8 @@ var (
 )
 
 type call struct {
-	Context struct {
-		Task, UUID, Primary, SHA string
-		Base                     string `json:"base_branch"`
-		Live                     bool
-	}
-	Config struct{ Repository string }
-}
-
-type output struct {
-	OK       bool   `json:"ok"`
-	Status   string `json:"status"`
-	Complete bool   `json:"complete,omitempty"`
+	Context hook.DeliveryContext
+	Config  struct{ Repository string }
 }
 
 type check struct {
@@ -65,7 +55,7 @@ func Main(_ hook.Hook, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	status, complete := req.deliver(ctx)
-	return json.NewEncoder(out).Encode(output{OK: true, Status: status, Complete: complete})
+	return json.NewEncoder(out).Encode(hook.Response{OK: true, Status: status, Complete: complete})
 }
 
 func (req call) deliver(ctx context.Context) (string, bool) {
@@ -74,7 +64,7 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 	if !repositoryName.MatchString(repo) || name == "." || name == ".." {
 		return "set plugin_keys.github-delivery.repository to a GitHub OWNER/REPO", false
 	}
-	if !taskUUID.MatchString(c.UUID) || !commitSHA.MatchString(c.SHA) || c.Primary == "" || c.Base == "" {
+	if !taskUUID.MatchString(c.UUID) || !commitSHA.MatchString(c.SHA) || c.Primary == "" || c.BaseBranch == "" {
 		return "no valid reviewed commit or project base to publish", true
 	}
 	branch := "munsu/pr-" + c.UUID
@@ -104,7 +94,7 @@ func (req call) deliver(ctx context.Context) (string, bool) {
 		if err := push(ctx, c.Primary, remote+".git", c.SHA+":refs/heads/"+branch); err != nil {
 			return failed("cannot push the reviewed commit; check stored gh credentials and repository write access", err), false
 		}
-		if _, err := gh("pr", "create", "--head", branch, "--base", c.Base, "--title", "munsu: "+c.Task, "--body", ""); err != nil {
+		if _, err := gh("pr", "create", "--head", branch, "--base", c.BaseBranch, "--title", "munsu: "+c.Task, "--body", ""); err != nil {
 			return failed("cannot open GitHub PR; check that the reviewed commit differs from the PR base", err), false
 		}
 		prs, err = list()
