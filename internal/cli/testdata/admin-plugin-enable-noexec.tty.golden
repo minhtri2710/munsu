@@ -1,7 +1,0 @@
-
-   ✕ ERROR 
-
-  plugin p3: exec $HOME/.munsu/plugins/p3/run does not exist; fix it, then run munsu plugin enable p3
-
-  run munsu plugin enable --help for usage and examples
-

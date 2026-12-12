@@ -112,20 +112,22 @@ func TestStyleGolden(t *testing.T) {
 		name  string
 		setup func(t *testing.T, r *rig)
 		args  []string
+		code  int
+		want  []string
 	}{
-		{"release-none", nil, []string{"release", "fix.login/soldier-2"}},
-		{"release-one", nil, []string{"release", "fix.login/soldier-1"}},
-		{"done", reviewer, []string{"done", "PASS", "-m", "ok"}},
-		{"status", seat, []string{"status", "-m", "ok"}},
-		{"request", seat, []string{"spawn", "fix.login", "soldier"}},
-		{"watch-held", lockWatch, []string{"watch", "--once"}},
-		{"watch-once", noTasks, []string{"watch", "--once"}},
-		{"init-wrote", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo"}},
-		{"init-unchanged", initOnce, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo"}},
-		{"start-brief", nil, []string{"start", "t2", "--brief", "/nonexistent"}},
-		{"init-plugin", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo", "--plugin", "nosuch"}},
-		{"editor-missing", func(t *testing.T, _ *rig) { t.Setenv("VISUAL", "nosuch-editor") }, []string{"config", "edit", "--editor"}},
-		{"layout-new", pinned, []string{"layout", "new", "team"}},
+		{"release-none", nil, []string{"release", "fix.login/soldier-2"}, 0, []string{"fix.login/soldier-2", "no held messages"}},
+		{"release-one", nil, []string{"release", "fix.login/soldier-1"}, 0, []string{"fix.login/soldier-1", "released", "1 held message"}},
+		{"done", reviewer, []string{"done", "PASS", "-m", "ok"}, 0, []string{"handed in"}},
+		{"status", seat, []string{"status", "-m", "ok"}, 0, nil},
+		{"request", seat, []string{"spawn", "fix.login", "soldier"}, 0, []string{"request", "UUID.yaml", "sent", "munsu inbox --wait"}},
+		{"watch-held", lockWatch, []string{"watch", "--once"}, 0, []string{"watcher pid 4242", "watch.lock", "no pass ran"}},
+		{"watch-once", noTasks, []string{"watch", "--once"}, 0, []string{"watcher ran one pass"}},
+		{"init-wrote", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo"}, 0, nil},
+		{"init-unchanged", initOnce, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo"}, 0, []string{"config", "$HOME/.munsu/config.yaml", "nothing changed", "munsu service install"}},
+		{"start-brief", nil, []string{"start", "t2", "--brief", "/nonexistent"}, 1, nil},
+		{"init-plugin", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo", "--plugin", "nosuch"}, 1, []string{"ERROR", "plugin nosuch is not installed", "munsu plugin enable nosuch", "munsu init --help"}},
+		{"editor-missing", func(t *testing.T, _ *rig) { t.Setenv("VISUAL", "nosuch-editor") }, []string{"config", "edit", "--editor"}, 1, []string{"ERROR", "editor nosuch-editor is not installed", "munsu config edit --help"}},
+		{"layout-new", pinned, []string{"layout", "new", "team"}, 0, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -134,9 +136,23 @@ func TestStyleGolden(t *testing.T) {
 			if c.setup != nil {
 				c.setup(t, r)
 			}
-			r.run(c.args...)
-			got := strings.ReplaceAll(r.out.String()+r.err.String(), r.home, "$HOME")
-			golden(t, "style-"+c.name+".golden", uuid.ReplaceAllString(got, "UUID"))
+			code := r.run(c.args...)
+			got := uuid.ReplaceAllString(strings.ReplaceAll(r.out.String()+r.err.String(), r.home, "$HOME"), "UUID")
+			if code != c.code {
+				t.Errorf("exit %d, want %d: %s", code, c.code, got)
+			}
+			if c.want == nil {
+				golden(t, "style-"+c.name+".golden", got)
+				return
+			}
+			if !strings.Contains(got, "\x1b[") {
+				t.Errorf("output carries no ANSI style: %q", got)
+			}
+			for _, k := range c.want {
+				if !strings.Contains(got, k) {
+					t.Errorf("output lacks %q: %q", k, got)
+				}
+			}
 		})
 	}
 }

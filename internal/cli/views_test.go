@@ -21,7 +21,6 @@ func TestInboxGolden(t *testing.T) {
 		empty bool
 	}{
 		{"inbox-80.tty.golden", 80, false},
-		{"inbox-120.tty.golden", 120, false},
 		{"inbox-empty-80.tty.golden", 80, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {

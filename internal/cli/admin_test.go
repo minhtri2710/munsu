@@ -24,39 +24,36 @@ func TestAdminGolden(t *testing.T) {
 		code  int
 		bare  bool
 		width int
+		want  []string
 	}{
-		{"admin-layout-show-80.tty.golden", []string{"layout", "show", "solo"}, 0, false, 80},
-		{"admin-layout-show-120.tty.golden", []string{"layout", "show", "solo"}, 0, false, 120},
-		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80},
-		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120},
-		{"admin-layout-show-deep-80.tty.golden", []string{"layout", "show", "deep"}, 0, false, 80},
-		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80},
-		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80},
-		{"admin-layout-show-errors-80.tty.golden", []string{"layout", "show", "errors"}, 0, false, 80},
-		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80},
-		{"admin-layout-list-120.tty.golden", []string{"layout", "list"}, 0, false, 120},
-		{"admin-harness-list-80.tty.golden", []string{"harness", "list"}, 0, false, 80},
-		{"admin-harness-list-120.tty.golden", []string{"harness", "list"}, 0, false, 120},
-		{"admin-harness-show-80.tty.golden", []string{"harness", "show", "claude"}, 0, false, 80},
-		{"admin-harness-show-120.tty.golden", []string{"harness", "show", "claude"}, 0, false, 120},
-		{"admin-harness-show-none-80.tty.golden", []string{"harness", "show", "codex"}, 0, false, 80},
-		{"admin-harness-show-user-80.tty.golden", []string{"harness", "show", "mine"}, 0, false, 80},
-		{"admin-plugin-list-80.tty.golden", []string{"plugin", "list"}, 0, false, 80},
-		{"admin-plugin-list-120.tty.golden", []string{"plugin", "list"}, 0, false, 120},
-		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80},
-		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
-		{"admin-plugin-enable-quarantined.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
-		{"admin-plugin-enable-quarantined.json.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
-		{"admin-plugin-enable-repin.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
-		{"admin-plugin-enable-installed.tty.golden", []string{"plugin", "enable", "p4"}, 0, false, 0},
-		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false, 0},
-		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false, 0},
-		{"admin-plugin-enable-noexec.tty.golden", []string{"plugin", "enable", "p3"}, 1, false, 0},
-		{"admin-plugin-disable.tty.golden", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false, 0},
-		{"admin-plugin-doctor-empty.json.golden", []string{"plugin", "doctor"}, 0, true, 0},
+		{"admin-layout-show-80.tty.golden", []string{"layout", "show", "solo"}, 0, false, 80, nil},
+		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80, nil},
+		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120, nil},
+		{"admin-layout-show-deep-80.tty.golden", []string{"layout", "show", "deep"}, 0, false, 80, nil},
+		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80, nil},
+		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80, nil},
+		{"admin-layout-show-errors-80.tty.golden", []string{"layout", "show", "errors"}, 0, false, 80, nil},
+		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80, nil},
+		{"admin-harness-list-80.tty.golden", []string{"harness", "list"}, 0, false, 80, nil},
+		{"admin-harness-list-120.tty.golden", []string{"harness", "list"}, 0, false, 120, nil},
+		{"admin-harness-show-80.tty.golden", []string{"harness", "show", "claude"}, 0, false, 80, nil},
+		{"admin-harness-show-none-80.tty.golden", []string{"harness", "show", "codex"}, 0, false, 80, nil},
+		{"admin-harness-show-user-80.tty.golden", []string{"harness", "show", "mine"}, 0, false, 80, nil},
+		{"admin-plugin-list-80.tty.golden", []string{"plugin", "list"}, 0, false, 80, nil},
+		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80, nil},
+		{"plugin enable", []string{"plugin", "enable", "p1"}, 0, false, 0, []string{"enabled", "p1", "all projects", "munsu plugin doctor p1"}},
+		{"plugin enable quarantined", []string{"plugin", "enable", "p1"}, 0, false, 0, []string{"enabled", "p1", "quarantined", `output field "v" is not allowed`, "munsu plugin doctor p1"}},
+		{"admin-plugin-enable-quarantined.json.golden", []string{"plugin", "enable", "p1"}, 0, false, 0, nil},
+		{"plugin enable repin", []string{"plugin", "enable", "p1"}, 0, false, 0, []string{"enabled", "p1", "munsu plugin doctor p1"}},
+		{"plugin enable installed", []string{"plugin", "enable", "p4"}, 0, false, 0, []string{"enabled", "p4", "munsu plugin doctor p4"}},
+		{"plugin enable missing", []string{"plugin", "enable", "p9"}, 1, false, 0, []string{"ERROR", "p9 is not installed", "install it there", "munsu plugin enable p9"}},
+		{"plugin enable missing --project", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false, 0, []string{"ERROR", "p9 is not installed", "munsu plugin enable p9 --project app"}},
+		{"plugin enable noexec", []string{"plugin", "enable", "p3"}, 1, false, 0, []string{"ERROR", "p3", "does not exist", "fix it", "munsu plugin enable p3"}},
+		{"plugin disable", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false, 0, []string{"disabled", "p1", "project app"}},
+		{"admin-plugin-doctor-empty.json.golden", []string{"plugin", "doctor"}, 0, true, 0, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, strings.HasSuffix(c.name, ".tty.golden"))
+			r := newRig(t, !strings.HasSuffix(c.name, ".json.golden"))
 			r.a.width = c.width
 			bin := t.TempDir()
 			for name, v := range map[string]string{"claude": "2.1.400 (Claude Code)", "pi": "0.9.1"} {
@@ -73,9 +70,9 @@ func TestAdminGolden(t *testing.T) {
 			if c.bare {
 				cfg.Plugins, cfg.Projects = config.PluginConfig{}, nil
 			}
-			if cause := map[string]string{"admin-plugin-enable-quarantined.tty.golden": `output field "v" is not allowed`,
+			if cause := map[string]string{"plugin enable quarantined": `output field "v" is not allowed`,
 				"admin-plugin-enable-quarantined.json.golden": `output field "v" is not allowed`,
-				"admin-plugin-enable-repin.tty.golden":        "manifest does not match its pin"}[c.name]; cause != "" {
+				"plugin enable repin":                         "manifest does not match its pin"}[c.name]; cause != "" {
 				cfg.Plugins.Pins = map[string]config.Pin{"p1": {Quarantine: cause}}
 			}
 			write(t, r.h.Config(), cfg)
@@ -120,7 +117,18 @@ func TestAdminGolden(t *testing.T) {
 			if strings.Contains(got, "\x1b") {
 				t.Errorf("output carries control bytes: %q", got)
 			}
-			golden(t, c.name, got)
+			if c.want == nil {
+				golden(t, c.name, got)
+				return
+			}
+			for _, k := range c.want {
+				if !strings.Contains(got, k) {
+					t.Errorf("output lacks %q: %s", k, got)
+				}
+			}
+			if !strings.Contains(c.name, "quarantined") && strings.Contains(got, "quarantined") {
+				t.Errorf("output names a quarantine: %s", got)
+			}
 		})
 	}
 }

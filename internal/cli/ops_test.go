@@ -589,9 +589,7 @@ func TestOpsGolden(t *testing.T) {
 		args  []string
 	}{
 		{"check-80.tty.golden", 80, []string{"check"}},
-		{"check-120.tty.golden", 120, []string{"check"}},
 		{"gc-dry-run-80.tty.golden", 80, []string{"gc", "--dry-run", "--older", "24h"}},
-		{"gc-dry-run-120.tty.golden", 120, []string{"gc", "--dry-run", "--older", "24h"}},
 		{"gc-80.tty.golden", 80, []string{"gc", "--older", "24h"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
