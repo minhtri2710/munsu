@@ -3,6 +3,7 @@ package e2e
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -526,5 +527,88 @@ func TestEndRun(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(partRun, "b")); err == nil {
 		t.Error("the sweep left root b, which it could end")
+	}
+}
+
+// TestReapDeadTest: a test killed mid-task with its process group, as by ^C or a timeout, runs
+// no cleanup. Its reaper then ends the root: the seat, its process group, the pane server and the
+// root itself, before any later run's sweep.
+func TestReapDeadTest(t *testing.T) {
+	if out := os.Getenv("E2E_REAP_CHILD"); out != "" {
+		r := newRig(t, "tmux")
+		r.must("start", "p1", "-m", `soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`)
+		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("p1", "soldier-1", "log")), " step 1 begin") })
+		seat, err := r.seatDir("p1", "soldier-1").ReadIdent()
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := strconv.Atoi(strings.TrimSpace(r.seats("display-message", "-p", "#{pid}")))
+		for _, err := range []error{err, record(filepath.Join(out, "seat"), seat.PID), record(filepath.Join(out, "server"), server),
+			os.WriteFile(filepath.Join(out, "root"), []byte(r.root), 0o600)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		time.Sleep(time.Hour)
+	}
+	present(t, "tmux")
+	out := t.TempDir()
+	log, err := os.Create(filepath.Join(out, "log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	c := exec.Command(os.Args[0], "-test.run=^TestReapDeadTest$", "-test.v", "-test.timeout=5m")
+	c.Env, c.Stdout, c.Stderr = append(os.Environ(), "E2E_REAP_CHILD="+out, "E2E_HOSTS=tmux"), log, log
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL); c.Wait() })
+	wait := func(what string, d time.Duration, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(d); !ok(); time.Sleep(200 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("no %s within %s; the child's log:\n%s", what, d, read(filepath.Join(out, "log")))
+			}
+		}
+	}
+	wait("child in step 1", 2*time.Minute, func() bool { return read(filepath.Join(out, "root")) != "" })
+	root := read(filepath.Join(out, "root"))
+	// Whatever the reaper leaves, the next run's sweep would end; this test ends it itself.
+	t.Cleanup(func() {
+		if err := endRun(filepath.Dir(root), true); err != nil {
+			t.Errorf("end the child's run %s: %v", filepath.Dir(root), err)
+		}
+	})
+	var ids []proc.Ident
+	for _, f := range []string{"seat", "server"} {
+		id, err := readIdent(filepath.Join(out, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := syscall.Kill(-c.Process.Pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	// Left unreaped a while, as go test may leave a killed test binary, the owner is a zombie
+	// that end refuses to call gone; the reaper must wait it out, not give up.
+	time.Sleep(2 * time.Second)
+	c.Wait()
+	wait("root ended by the reaper", time.Minute, func() bool {
+		_, err := os.Lstat(root)
+		return errors.Is(err, fs.ErrNotExist)
+	})
+	for i, what := range []string{"seat", "pane server"} {
+		if st := state(ids[i]); st != proc.Dead {
+			t.Errorf("the %s, pid %d, is %v after the reaper ended its root", what, ids[i].PID, st)
+		}
+	}
+	if grouped(ids[0].PID) {
+		t.Errorf("the seat's process group %d still runs after the reaper ended its root", ids[0].PID)
+	}
+	if got := read(root + ".reap"); got != "" {
+		t.Errorf("the reaper wrote %s", got)
 	}
 }

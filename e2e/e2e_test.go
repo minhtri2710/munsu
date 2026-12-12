@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"maps"
 	"net"
 	"os"
@@ -40,6 +42,9 @@ var built, herdrEnv string
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && (os.Args[1] == "hook" || os.Args[1] == "command") {
 		os.Exit(fakePlugin())
+	}
+	if len(os.Args) == 3 && os.Args[1] == "reap" {
+		os.Exit(reap(os.Args[2]))
 	}
 	herdrEnv = os.Getenv("HERDR_ENV")
 	code, err := run(m)
@@ -597,12 +602,72 @@ func newRoot(t *testing.T) string {
 	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
+	reaper(t, root)
 	t.Cleanup(func() {
 		if err := end(root); err != nil {
 			t.Errorf("end %s: %v", root, err)
 		}
 	})
 	return root
+}
+
+// reaper starts reap for root: this test binary again, in its own process group so a ^C to the
+// test's group leaves it running, holding on fd 3 the read end of a pipe whose only writer is
+// this process. The pipe closes at the test's cleanup, after root's end, or when the test dies.
+func reaper(t *testing.T, root string) {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pr.Close()
+	log, err := os.Create(root + ".reap")
+	if err != nil {
+		pw.Close()
+		t.Fatal(err)
+	}
+	defer log.Close()
+	c := exec.Command(os.Args[0], "reap", root)
+	c.ExtraFiles, c.Stdout, c.Stderr = []*os.File{pr}, log, log
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := c.Start(); err != nil {
+		pw.Close()
+		t.Fatal(err)
+	}
+	exited := make(chan error, 1)
+	go func() { exited <- c.Wait() }()
+	t.Cleanup(func() {
+		pw.Close()
+		if err := <-exited; err != nil {
+			t.Errorf("reaper of %s: %v: %s", root, err, read(root+".reap"))
+		}
+	})
+}
+
+// reap ends root once its owner pipe on fd 3 closes and root is still there: the test that made
+// it died without ending it. It waits until the owner is proven gone, which end requires: a dead
+// test stays a zombie until go test reaps it. It leaves the run dir to the next run's sweep.
+func reap(root string) int {
+	if _, err := io.Copy(io.Discard, os.NewFile(3, "owner pipe")); err != nil {
+		fmt.Fprintln(os.Stderr, "e2e reap: fd 3:", err)
+		return 1
+	}
+	owner, err := readIdent(filepath.Join(root, "owner"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	for until := time.Now().Add(time.Minute); err == nil && state(owner) != proc.Dead; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			err = fmt.Errorf("owner pid %d is not proven gone a minute after its pipe closed", owner.PID)
+		}
+	}
+	if err == nil {
+		err = end(root)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "e2e reap:", err)
+		return 1
+	}
+	return 0
 }
 
 func hostRig(t *testing.T, host string) *rig {
