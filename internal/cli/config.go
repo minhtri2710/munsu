@@ -666,7 +666,8 @@ func (a *app) settingsForm(s settings) error {
 		return err
 	}
 	// A layout start refuses is left out of the choices, and a warning says why, so none goes
-	// missing unseen. sel keeps the current value selectable, so its warning says that instead.
+	// missing unseen. sel keeps the preselected value selectable, config edit's recorded layout or
+	// init's proposed one, so its warning says that instead.
 	var offered []string
 	for _, n := range lnames {
 		if s.layout == nil {
@@ -675,7 +676,7 @@ func (a *app) settingsForm(s settings) error {
 		if _, err := task.LoadChecked(a.e, n); err != nil {
 			what := "is not offered"
 			if n == *s.layout {
-				what = "is the current layout and stays selectable, though start refuses it"
+				what = "is preselected and stays selectable, though start refuses it"
 			}
 			a.warn(fmt.Sprintf("layout %s %s: %s; fix it, then run munsu check", esc.Strip(n), what, esc.Strip(err.Error())))
 			continue

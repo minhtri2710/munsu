@@ -614,15 +614,16 @@ func TestRepoProjectSymlink(t *testing.T) {
 	}
 }
 
-// TestFormRefusedLayout: config edit's form names each layout start refuses. One it leaves out is
-// "not offered"; the current value, which it keeps selectable, is named as such, and can be kept.
+// TestFormRefusedLayout: config edit's form names each layout start refuses, with its own cause. One
+// it leaves out is "not offered"; the preselected value, which it keeps selectable, is named as
+// such, and can be kept.
 func TestFormRefusedLayout(t *testing.T) {
 	builtins := layout.Layouts.Builtins()
 	for _, c := range []struct {
 		name, current, pick, kept, other string
 	}{
-		{"current layout refused", "fails", "fails", "layout fails is the current layout and stays selectable, though start refuses it: ", "layout broken is not offered: "},
-		{"current layout valid", "solo", "solo", "", "layout fails is not offered: "},
+		{"current layout refused", "fails", "fails", "fails", "broken"},
+		{"current layout valid", "solo", "solo", "", "fails"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -641,9 +642,12 @@ func TestFormRefusedLayout(t *testing.T) {
 			if code != 0 || !strings.Contains(string(got), "layout: "+c.pick) {
 				t.Fatalf("exit %d, want 0 and layout %s kept:\n%s\n%s", code, c.pick, got, errOut)
 			}
-			for _, w := range []string{c.kept, c.other} {
-				if w != "" && !strings.Contains(errOut, w) {
-					t.Errorf("want %q in %s", w, errOut)
+			cause := map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:"}
+			for _, w := range []struct{ n, how string }{{c.kept, "preselected"}, {c.other, "not offered"}} {
+				_, line, named := strings.Cut(errOut, "layout "+w.n+" is ")
+				line, _, _ = strings.Cut(line, "\n")
+				if w.n != "" && (!named || !strings.Contains(line, w.how) || !strings.Contains(line, cause[w.n])) {
+					t.Errorf("want layout %s named %s with %q in %s", w.n, w.how, cause[w.n], errOut)
 				}
 			}
 			if strings.Contains(errOut, "layout "+c.current+" is not offered") {
