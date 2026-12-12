@@ -1,0 +1,80 @@
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/ui"
+	"github.com/spf13/cobra"
+)
+
+type exchangeResult struct {
+	ID       string    `json:"id"`
+	To       []string  `json:"to"`
+	Return   string    `json:"return"`
+	Deadline time.Time `json:"deadline,omitzero"`
+	// Error is why some legs were not asked, each settled lost; the exchange is still open.
+	Error string `json:"error,omitempty"`
+}
+
+// openExchange opens an exchange; res is nil when none was recorded, else it holds any error
+// of a leg settled lost on the way.
+func (a *app) openExchange(o task.ExchangeOpts) (*exchangeResult, error) {
+	x, err := task.OpenExchange(a.e, o)
+	if x.ID == "" {
+		return nil, err
+	}
+	res := &exchangeResult{ID: x.ID, To: o.To, Return: string(x.Return), Deadline: x.Deadline}
+	if err != nil {
+		res.Error = err.Error()
+	}
+	return res, err
+}
+
+func (a *app) exchangeCmd() *cobra.Command {
+	c := &cobra.Command{Use: "exchange", Short: "Ask seats for one reply each, and collect them", GroupID: "seat",
+		Example: `munsu exchange open fix.login/soldier-1 fix.login/helper-1 -m "which config file wins?" --return all --within 10m
+munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"`}
+	var text, ret string
+	var within time.Duration
+	open := &cobra.Command{Use: "open <seat>... -m TEXT", Short: "Ask 1 to 8 seats of one task for one reply each", Args: args(1, taskdir.MaxLegs), Annotations: opens(openWarn),
+		Long: "Ask 1 to 8 seats of one task for one reply each, routed as munsu send routes. Each seat replies once with munsu exchange reply. With --within, a leg with no reply by then is expired; a leg whose seat ends first is lost. --return each tells you of each leg as it settles; --return all tells you once, with every leg, when the last settles.",
+		Example: `munsu exchange open fix.login/soldier-1 fix.login/helper-1 -m "which config file wins?" --return all --within 10m
+# inside a seat: ask the seats that report to you
+munsu exchange open helper-1 -m "is the cache warm?"`,
+		RunE: func(_ *cobra.Command, as []string) error {
+			res, err := a.openExchange(task.ExchangeOpts{To: as, Text: text, Return: taskdir.Return(ret), Within: within})
+			if res == nil {
+				return err
+			}
+			a.queued("the exchange waits")
+			a.emit(res, func(w io.Writer) {
+				fmt.Fprintf(w, "%s exchange %s to %s\n", ui.Good("opened"), ui.Bold(res.ID), strings.Join(as, ", "))
+			})
+			return err
+		}}
+	open.Flags().StringVarP(&text, "message", "m", "", "the question each seat answers")
+	open.Flags().StringVar(&ret, "return", string(taskdir.ReturnEach), "each: a notice per settled leg; all: one notice once every leg settles")
+	open.Flags().DurationVar(&within, "within", 0, "how long the seats have to reply, a Go duration such as 10m; none waits until each replies or ends")
+	var reply string
+	rep := &cobra.Command{Use: "reply <id> -m TEXT", Short: "Answer an exchange that asked your seat, once", Args: args(1, 1), Annotations: opens(openWarn),
+		Example: `# inside a seat, with the id from the ask's first line
+munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"`,
+		RunE: func(_ *cobra.Command, as []string) error {
+			if err := task.ReplyExchange(a.e, as[0], reply); err != nil {
+				return err
+			}
+			a.queued("the requester's notice waits")
+			a.emit(map[string]any{"exchange": as[0], "replied": true}, func(w io.Writer) {
+				fmt.Fprintln(w, ui.Good("replied")+ui.Dim("; the watcher tells the requester"))
+			})
+			return nil
+		}}
+	rep.Flags().StringVarP(&reply, "message", "m", "", "your one reply")
+	c.AddCommand(open, rep)
+	return c
+}

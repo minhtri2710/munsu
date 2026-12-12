@@ -11,7 +11,7 @@ import (
 
 func handlers(called *[]string) map[string]Handler {
 	hs := map[string]Handler{}
-	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review} {
+	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review, ExchangeOpen, ExchangeReply} {
 		hs[name] = func(_ context.Context, args json.RawMessage) (any, error) {
 			*called = append(*called, name)
 			var p struct {
@@ -55,9 +55,9 @@ func call(t *testing.T, s *Server, msg string) answer {
 // handler runs; each refusal row is followed by the nearest call the role may make.
 func TestScope(t *testing.T) {
 	for role, want := range map[Role][]string{
-		Writer: {Done, Inbox, Send, Status},
-		Reader: {Inbox, Send, Status},
-		Lead:   {Inbox, Ls, Review, Send},
+		Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
+		Reader: {ExchangeReply, Inbox, Send, Status},
+		Lead:   {ExchangeOpen, Inbox, Ls, Review, Send},
 	} {
 		s, err := New(role, "v0", handlers(new([]string)))
 		if err != nil {
@@ -84,6 +84,10 @@ func TestScope(t *testing.T) {
 		{"the lead hands in", Lead, Done, "tool munsu_done is not in a lead's scope"},
 		{"the lead sets a seat's status", Lead, Status, "tool munsu_status is not in a lead's scope"},
 		{"the lead opens a round", Lead, Review, ""},
+		{"a reader opens an exchange", Reader, ExchangeOpen, "tool munsu_exchange_open is not in a reader's scope"},
+		{"a reader replies to an exchange", Reader, ExchangeReply, ""},
+		{"the lead replies to an exchange", Lead, ExchangeReply, "tool munsu_exchange_reply is not in a lead's scope"},
+		{"the lead opens an exchange", Lead, ExchangeOpen, ""},
 		{"an unknown tool", Lead, "munsu_stop", "no tool munsu_stop"},
 		{"a known tool", Lead, Ls, ""},
 	} {
@@ -153,7 +157,7 @@ func TestServe(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	for i, want := range []string{
-		`"id":1,"result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"munsu coordination tools for a writer: munsu_done, munsu_inbox, munsu_send, munsu_status.","protocolVersion":"2025-03-26","serverInfo":{"name":"munsu","version":"v9"}}`,
+		`"id":1,"result":{"capabilities":{"tools":{"listChanged":false}},"instructions":"munsu coordination tools for a writer: munsu_done, munsu_exchange_open, munsu_exchange_reply, munsu_inbox, munsu_send, munsu_status.","protocolVersion":"2025-03-26","serverInfo":{"name":"munsu","version":"v9"}}`,
 		`"id":2,"result":{"content":[{"type":"text","text":"refused by the tool"}],"isError":true}`,
 		`"id":3,"result":{"content":[{"type":"text","text":"arguments: json: unknown field`,
 		`"id":4,"error":{"code":-32601`,

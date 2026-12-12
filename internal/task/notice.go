@@ -74,6 +74,10 @@ var (
 	NoticeSpawned = declare(NoticeKind{word: "spawned", seated: true})
 	NoticeStarted = declare(NoticeKind{word: "started", seated: true})
 	NoticeManaged = declare(NoticeKind{word: "managed", seated: true})
+	// NoticeExchange is one settled leg of an exchange, keyed by the leg's seat and the exchange;
+	// NoticeExchangeAll is an all exchange's every leg, keyed by its requester.
+	NoticeExchange    = declare(NoticeKind{word: "exchange", seated: true})
+	NoticeExchangeAll = declare(NoticeKind{word: "exchange", seated: true, part: "all", at: 1})
 )
 
 // HookKinds are the kinds that run the notice hooks.

@@ -58,6 +58,7 @@ func (w *watcher) files() {
 				w.handins(t, s)
 				w.young(t, s, ps)
 			}
+			w.exchanges(t)
 			if rd, open, err := t.CurrentRound(); err != nil {
 				w.unread(t, err)
 			} else if open {

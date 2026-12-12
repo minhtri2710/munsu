@@ -1,15 +1,18 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/mcp"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/spf13/cobra"
 )
 
@@ -18,8 +21,8 @@ func (a *app) mcpCmd() *cobra.Command {
 		Example: `munsu mcp serve`}
 	var id, seat string
 	serve := &cobra.Command{Use: "serve", Short: "Serve the tools of this seat's role, or the lead's, over MCP on stdio", Args: args(0, 0),
-		Long: "Serve the tools of this seat's role over the Model Context Protocol on stdin and stdout until stdin ends. A writer seat gets " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Done + " and " + mcp.Status +
-			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + " and " + mcp.Review +
+		Long: "Serve the tools of this seat's role over the Model Context Protocol on stdin and stdout until stdin ends. A writer seat gets " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Done + ", " + mcp.Status + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeReply +
+			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + " and " + mcp.ExchangeOpen + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Review + " and " + mcp.ExchangeOpen +
 			". A tool outside the role is neither listed nor callable. The seat is MUNSU_TASK and MUNSU_SEAT; outside a seat, --task and --seat bind one.",
 		Example: `# in an MCP client's config, run from a seat's pane or the lead's
 munsu mcp serve
@@ -115,6 +118,41 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 			}
 			return sendResult{To: p.To, Route: why, Sent: true, Note: a.e.DeadNote(p.To), OnHold: a.e.HoldNote(p.To) != ""}, nil
 		},
+	}
+	if role != mcp.Reader {
+		hs[mcp.ExchangeOpen] = func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				To     []string `json:"to"`
+				Text   string   `json:"text"`
+				Return string   `json:"return"`
+				Within string   `json:"within"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			var within time.Duration
+			if p.Within != "" {
+				var err error
+				if within, err = time.ParseDuration(p.Within); err != nil {
+					return nil, fmt.Errorf("within %q is not a Go duration such as 10m", p.Within)
+				}
+			}
+			// An exchange opened with some legs lost goes out with its error, as inbox's does.
+			res, err := a.openExchange(task.ExchangeOpts{To: p.To, Text: p.Text, Return: taskdir.Return(cmp.Or(p.Return, string(taskdir.ReturnEach))), Within: within})
+			if res == nil {
+				return nil, err
+			}
+			return res, nil
+		}
+	}
+	if role != mcp.Lead {
+		hs[mcp.ExchangeReply] = func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct{ ID, Text string }
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			return map[string]any{"exchange": p.ID, "replied": true}, task.ReplyExchange(a.e, p.ID, p.Text)
+		}
 	}
 	if role == mcp.Lead {
 		hs[mcp.Ls] = func(_ context.Context, raw json.RawMessage) (any, error) {

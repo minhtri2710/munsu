@@ -26,20 +26,23 @@ const (
 )
 
 const (
-	Inbox  = "munsu_inbox"
-	Send   = "munsu_send"
-	Done   = "munsu_done"
-	Status = "munsu_status"
-	Ls     = "munsu_ls"
-	Review = "munsu_review"
+	Inbox         = "munsu_inbox"
+	Send          = "munsu_send"
+	Done          = "munsu_done"
+	Status        = "munsu_status"
+	Ls            = "munsu_ls"
+	Review        = "munsu_review"
+	ExchangeOpen  = "munsu_exchange_open"
+	ExchangeReply = "munsu_exchange_reply"
 )
 
 // scopes is each role's tools. A reader never hands in here, and the lead has no seat whose
-// status it could set.
+// status it could set. A reader reaches only the lead, which no exchange asks, so it opens none;
+// the lead is never asked, so it replies to none.
 var scopes = map[Role][]string{
-	Writer: {Done, Inbox, Send, Status},
-	Reader: {Inbox, Send, Status},
-	Lead:   {Inbox, Ls, Review, Send},
+	Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
+	Reader: {ExchangeReply, Inbox, Send, Status},
+	Lead:   {ExchangeOpen, Inbox, Ls, Review, Send},
 }
 
 // Scope is role's tool names, sorted, or nil for a role munsu does not know.
@@ -63,6 +66,10 @@ var specs = map[string]spec{
 		`{"type":"object","properties":{"id":{"type":"string"}},"additionalProperties":false}`},
 	Review: {"Open a new review round on a task's hand-in head, as munsu review does.",
 		`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`},
+	ExchangeOpen: {"Ask 1 to 8 seats of one task for one reply each, as munsu exchange open does: return each notifies per settled leg, all once with every leg; within is a Go duration after which an unanswered leg expires.",
+		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"text":{"type":"string"},"return":{"type":"string","enum":["each","all"]},"within":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`},
+	ExchangeReply: {"Answer an exchange that asked your seat, once, as munsu exchange reply does.",
+		`{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}`},
 }
 
 // Handler does one tool's work with its arguments, a JSON object; what it returns is the tool's

@@ -51,6 +51,8 @@ func TestNoticeKey(t *testing.T) {
 		{by.NoticeKey(NoticeStarted, "captain-1", u), "started_t1_u1_captain-1_" + u, false, true},
 		{by.NoticeKey(NoticeManaged, "captain-1", u), "managed_t1_u1_captain-1_" + u, false, true},
 		{by.NoticeKey(NoticeStopped, ""), "stopped_t1_u1", false, false},
+		{by.NoticeKey(NoticeExchange, "soldier-1", u), "exchange_t1_u1_soldier-1_" + u, false, true},
+		{by.NoticeKey(NoticeExchangeAll, "lead", u), "exchange_t1_u1_lead_" + u + "_all", false, true},
 		{by.FailKey(about, "t2", u, "soldier-1", 3, 4, boom), "spawn_t2_u2_soldier-1_3", true, true},
 		{by.FailKey(about, "t2", u, "", 0, 4, boom), "close_t2_u2_r4_81f52337ebb4", true, false},
 		{by.FailKey(nil, "t2", u, "soldier-1", 0, 4, boom), "close_t1_u1_t2_" + u + "_soldier-1_81f52337ebb4", true, false},

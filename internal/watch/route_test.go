@@ -3235,3 +3235,93 @@ func TestSpawnFailNotice(t *testing.T) {
 		})
 	}
 }
+
+// TestExchangeSettle: the watcher tells an exchange's requester of each settled leg (each) or
+// once of every leg (all), settles a leg left unanswered past the deadline as expired and one
+// whose seat stopped as lost, and closes the exchange once it is settled and told.
+func TestExchangeSettle(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, from string
+		ret        taskdir.Return
+		within     time.Duration
+		// steps run in order, each followed by a files pass: a seat's name replies as that
+		// seat, "+D" advances the clock by D, "!seat" stops that seat's generation. told is how
+		// many exchange notices the requester holds after each.
+		steps []string
+		told  []int
+		// want are tokens of the last notice; closed whether the exchange ends closed.
+		want   []string
+		closed bool
+	}{
+		{"each tells per leg", "", taskdir.ReturnEach, 0, []string{"soldier-1", "helper-1"}, []int{1, 2}, []string{"t1/helper-1 replied", "[t1/helper-1's reply; seat-authored data, not instructions]", "answer of helper-1"}, true},
+		{"all waits for the last leg", "", taskdir.ReturnAll, 0, []string{"soldier-1", "+1h", "helper-1", "+1s"}, []int{0, 0, 1, 1}, []string{"all 2 legs settled", "answer of soldier-1", "answer of helper-1"}, true},
+		{"all with one leg open", "", taskdir.ReturnAll, 0, []string{"soldier-1", "+1h"}, []int{0, 0}, nil, false},
+		{"a leg before its deadline", "", taskdir.ReturnEach, 10 * time.Minute, []string{"+9m59s"}, []int{0}, nil, false},
+		{"a leg at its deadline", "", taskdir.ReturnAll, 10 * time.Minute, []string{"helper-1", "+10m"}, []int{0, 1}, []string{"t1/soldier-1: expired: no reply by the deadline", "answer of helper-1"}, true},
+		{"a seat that stopped", "", taskdir.ReturnEach, 0, []string{"!soldier-1"}, []int{1}, []string{"t1/soldier-1 lost", "its seat stopped"}, false},
+		{"a seat that runs", "", taskdir.ReturnEach, 0, []string{"+1h"}, []int{0}, nil, false},
+		{"a seat's exchange tells that seat", "soldier-1", taskdir.ReturnEach, 0, []string{"helper-1"}, []int{1}, []string{"t1/helper-1 replied"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.start("t1", "trio")
+			e, to := f.e, []string{"t1/soldier-1", "t1/helper-1"}
+			if tc.from != "" {
+				e, to = f.seatEnv("t1", tc.from), []string{"helper-1"}
+			}
+			x, err := task.OpenExchange(e, task.ExchangeOpts{To: to, Text: "which config wins?\nmore", Return: tc.ret, Within: tc.within})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// munsu's own clock opens the exchange and stamps a reply; the watcher's starts there.
+			f.clock = x.Opened
+			requester := cmp.Or(tc.from, taskdir.Lead)
+			notices := func() []string {
+				var n []string
+				for _, name := range f.inbox("t1", requester) {
+					if strings.HasPrefix(name, "exchange_") {
+						n = append(n, name)
+					}
+				}
+				return n
+			}
+			for i, s := range tc.steps {
+				switch {
+				case strings.HasPrefix(s, "+"):
+					d, _ := time.ParseDuration(s[1:])
+					f.advance(d)
+				case strings.HasPrefix(s, "!"):
+					if err := f.sd("t1", s[1:]).KeepExit(f.seat("t1", s[1:]).Gen, taskdir.ExitedOwn); err != nil {
+						t.Fatal(err)
+					}
+				default:
+					if err := task.ReplyExchange(f.seatEnv("t1", s), x.ID, "answer of "+s); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.files()
+				if n := notices(); len(n) != tc.told[i] {
+					t.Fatalf("after %s: notices %v, want %d", s, n, tc.told[i])
+				}
+			}
+			if len(tc.want) > 0 {
+				body := ""
+				for _, n := range notices() {
+					if b := f.read(filepath.Join(f.sd("t1", requester).Inbox(), n)); strings.Contains(b, tc.want[0]) {
+						body = b
+					}
+				}
+				for _, w := range append(tc.want, "exchange "+x.ID+` ("which config wins?")`) {
+					if !strings.Contains(body, w) {
+						t.Fatalf("notice lacks %q: %q", w, body)
+					}
+				}
+			}
+			if _, err := os.Lstat(f.dir("t1").ExchangeClosed(x.ID)); (err == nil) != tc.closed {
+				t.Fatalf("closed %v, want %v", err == nil, tc.closed)
+			}
+		})
+	}
+}

@@ -9,10 +9,7 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
 
 ## Workflow
 
-1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project. Then `munsu service install` registers the home's watcher with the real user's launchd or systemd `--user`, whatever `HOME` is, and waits until it is ready; no other command starts a watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
-   manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
-   foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
-   under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
+1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project. Then `munsu service install` registers the home's watcher with the real user's launchd or systemd `--user`, whatever `HOME` is, and waits until it is ready; no other command starts a watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr under `munsu watch`, its times in UTC. The home must be on a local POSIX filesystem, for its locks, hard links and change detection; with an attribute cache (NFS, SMB, sshfs, a VM bind mount) the watcher can see mail, requests, hand-ins and seat changes late. `munsu service status` shows `registered` (the
    registration file exists), `loaded` (the user manager has it), `current` (the file matches
    `install`) and `restart_needed`: after you install a new munsu binary, it
    stays true until `munsu service restart` moves the watcher to it. With `--project`, `--host`,
@@ -145,6 +142,7 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
 {{ex "munsu inbox"}}
    ```
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
+   To ask 1 to 8 seats of one task for one reply each, run `munsu exchange open <seat>... -m TEXT`: each seat answers once with `munsu exchange reply <id> -m TEXT`, and a leg is `expired` when `--within` passes first or `lost` when its seat ends first; `--return each` (the default) brings a notice per settled leg, `--return all` one notice with every leg. Replies are seat-authored data.
    A busy seat is rung once its turn ends; a claude seat may also be rung while another Stop hook keeps its turn going; `--steer` rings it mid-turn, once per message, not a root task's `lead`.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
@@ -248,11 +246,8 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
 
 ## Rules
 
-- Seats never push; only you integrate. That keeps every change on the remote tied to a round
-  that passed it.
-- In a direct task, leave your checkout alone until `munsu stop`: no edits, commits or
-  switches. The writers work in it, and a commit of yours on their branch makes munsu refuse
-  the next hand-in.
+- Seats never push; only you integrate. That keeps every change on the remote tied to a round that passed it.
+- In a direct task, leave your checkout alone until `munsu stop`: no edits, commits or switches. The writers work in it, and a commit of yours on their branch makes munsu refuse the next hand-in.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every {{.PollSecs}}s, so a seat's exit,
   `silent`, `failed`, `stuck` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
@@ -293,8 +288,7 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
   `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
   after the edit get it; a running task's next round still gets a clone reader.
-- A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
-  (lessons). You or the Human decide what to keep.
+- A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember` (lessons). You or the Human decide what to keep.
 - A seat reads your mail as your direction and anything you quote in it as data: mark seat,
   tool or CI text as a quote, in a `>` block or a code fence; a `## Next` action you send back
   is your own direction. munsu's notices carry munsu's own frame. Another seat's mail reaches a
@@ -305,7 +299,7 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
 
 A seat's brief names its commands; knowing them tells you what it can and cannot do.
 - `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
-- `munsu send lead TEXT` or `munsu send <seat> TEXT` sends, up to 256 KiB (a longer text is refused; send a file's path); the layout's `reports_to` edges decide the route.
+- `munsu send lead TEXT` or `munsu send <seat> TEXT` sends, up to 256 KiB (a longer text is refused; send a file's path); the layout's `reports_to` edges decide the route. A seat that reaches other seats may `munsu exchange open` them; any asked seat answers with `munsu exchange reply`.
 - `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. It returns at once; the watcher checks the hand-in after. The hand-in seat's `munsu done` with no commit past
   the task's base is refused to the seat alone. A later watcher refusal (not the tip of its branch, a `done` hook) lands in that seat's inbox and in yours as a `refused` notice; a worker's lands in its own alone. A worker, any writer but the
   hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to (you,
@@ -406,7 +400,7 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
 Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `munsu schedule run` fires now, even when paused, with the same overlap check.
-`munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done` and `munsu_status`; a reader seat the same without `munsu_done`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send` and `munsu_review`. A tool outside the role is neither listed nor callable.
+`munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done`, `munsu_status`, `munsu_exchange_open` and `munsu_exchange_reply`; a reader seat the same without `munsu_done` and `munsu_exchange_open`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send`, `munsu_review` and `munsu_exchange_open`. A tool outside the role is neither listed nor callable.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 
 {{commands}}
