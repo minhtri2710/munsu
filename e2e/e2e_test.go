@@ -500,7 +500,11 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 	}
 }
 
+// present is the gate of every live test, so -short skips each one here.
 func present(t *testing.T, h string) {
+	if testing.Short() {
+		t.Skip("skipping live e2e test in -short mode")
+	}
 	_, err := exec.LookPath(h)
 	why, fail := verdict(h, err == nil, os.Getenv("E2E_HOSTS"), herdrEnv)
 	if fail {
