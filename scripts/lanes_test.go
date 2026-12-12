@@ -3,6 +3,7 @@ package scripts
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,7 +173,9 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 // STUB_GATE by its E2E_HOSTS. STUB_ROOT makes the tmux selection leave an e2e root with an owner
 // record (golden $STUB_GOLDEN with /TMPDIR set to this run's TMPDIR, or for "other" to
 // /tmp/elsewhere), a socket per server and TestRexLive's rex wrapper, which logs its call, for
-// "link" a symlink to it, or for "binlink" in a symlinked bin; STUB_HOLD makes it wait for a TERM.
+// "link" a symlink to it, or for "binlink" in a symlinked bin; STUB_HOLD makes it ignore TERM and,
+// as one process that leaves nothing behind, poll TMPDIR until fd 3, the test's pipe, closes or
+// its group is killed, then exit STUB_TMUX. It refuses to hold with no fd 3.
 const stubGo = `#!/bin/sh
 case $1 in
 env) echo "/stub/$2"; exit 0;;
@@ -199,8 +202,12 @@ tmux)
     sed "s|/TMPDIR|$d|" "$STUB_GOLDEN" > "$r/owner"
   fi
   if [ -n "${STUB_HOLD-}" ]; then
-    trap '' TERM; echo "held $$" >> "$STUB_LOG"
-    while :; do [ -d "$TMPDIR" ] || echo "tmpdir gone while running" >> "$STUB_LOG"; sleep 0.1; done
+    trap '' TERM; echo held >> "$STUB_LOG"
+    exec perl -e 'sub note { open(my $l, ">>", $ENV{STUB_LOG}); print $l "$_[0]\n" }
+      open(my $p, "<&=", 3) or do { note("no owner pipe"); exit 9 }; my $r = ""; vec($r, 3, 1) = 1;
+      while (1) { -d $ENV{TMPDIR} or note("tmpdir gone while running"); my $x = $r;
+        next unless select($x, undef, undef, 0.1) > 0; last unless sysread($p, my $b, 1) }
+      exit($ENV{STUB_TMUX} // 0)'
   fi
   exit ${STUB_TMUX:-0};;
 herdr) exit ${STUB_HERDR:-0};;
@@ -218,7 +225,12 @@ const rexApp = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/M
 // fails makes it exit 1; no row runs rex; the body sees none of the four set and a HOME in the run
 // dir; the run dir and TMPDIR are gone after every exit. The lock: a live holder (a sleep) makes
 // the run wait and a TERM there leaves the holder, the lock and the first run's runner.log alone; a
-// gone holder is reclaimed. A TERM during the body ends its process group. An e2e root whose owner
+// gone holder is reclaimed. A TERM during the body ends its process group. darwin.sh gets fd 3, the
+// read end of a pipe only the test writes, as a lane run started by a test would: a test that dies
+// during the body closes it, and the run ends on its own, the held stub with it. darwin.sh also
+// gets fd 4, the write end of a pipe the test reads: EOF on it once the run exits proves that no
+// process still holds fd 4, so the held stub, which keeps it open until it exits, is gone; it says
+// nothing of a process that closed fd 4 first. An e2e root whose owner
 // record names this run's TMPDIR has its servers killed and the e2e suite's sweep run; one another
 // process made is left alone.
 func TestDarwin(t *testing.T) {
@@ -268,6 +280,7 @@ func TestDarwin(t *testing.T) {
 		{"live lock holder, TERM while waiting", "@ all t", "", "livelock", 143, []string{"lock held by", "DARWIN EXIT=143"}, "reclaiming"},
 		{"gone lock holder", "@ all t", "", "gonelock", 0, append([]string{"reclaiming", "sweeping"}, green...), "lock held by"},
 		{"TERM during the body", "@ all t", "STUB_HOLD=1", "hold", 143, []string{"INTERRUPTED", "DARWIN EXIT=143"}, "gone while running"},
+		{"the test dies during the body", "@ all t", "STUB_HOLD=1", "orphan", 0, []string{"TMUX EXIT=0", "DARWIN EXIT=0"}, "INTERRUPTED"},
 		{"e2e root of the run", "@ all t", "STUB_ROOT=run", "root", 0, []string{"/a/tmux/lead kill-server", "/a/h/.config/herdr/herdr.sock server stop", "/a/s.sock --autostart=false server stop", "e2e sweep of", "no e2e root left"}, ""},
 		{"e2e sweep fails", "@ all t", "STUB_ROOT=fail", "root", 0, []string{"e2e sweep of", "rc=7", "no e2e root left"}, ""},
 		{"rex wrapper that is a symlink", "@ all t", "STUB_ROOT=link", "root", 0, []string{"/a/s.sock: no wrapper of this user", "not stopped here", "no e2e root left"}, "rexwrap"},
@@ -364,18 +377,35 @@ func TestDarwin(t *testing.T) {
 			}
 			defer f.Close()
 			c := exec.Command("sh", append([]string{filepath.Join(repo, "scripts", "lanes", "darwin.sh")}, strings.Fields(strings.ReplaceAll(r.args, "@", sha))...)...)
-			c.Env, c.Stdout, c.Stderr = env, f, f
-			if err := c.Start(); err != nil {
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pw.Close() })
+			lr, lw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lr.Close()
+			c.Env, c.Stdout, c.Stderr, c.ExtraFiles = env, f, f, []*os.File{pr, lw}
+			err = c.Start()
+			pr.Close()
+			lw.Close()
+			if err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
-			at := map[string]string{"livelock": "; waiting", "hold": "held "}[r.kind]
+			at := map[string]string{"livelock": "; waiting", "hold": "held\n", "orphan": "held\n"}[r.kind]
+			term := func() error { return c.Process.Signal(syscall.SIGTERM) }
+			if r.kind == "orphan" {
+				term = pw.Close
+			}
 			err = waitTerm(t, done, func() (string, bool) {
 				data, _ := os.ReadFile(f.Name())
 				log, _ := os.ReadFile(calls)
 				return fmt.Sprintf("output %q, calls %q", data, log), at != "" && strings.Contains(string(data)+string(log), at)
-			}, func() error { return c.Process.Signal(syscall.SIGTERM) }, func() { c.Process.Kill() })
+			}, term, func() { c.Process.Kill() })
 			data, _ := os.ReadFile(f.Name())
 			log, _ := os.ReadFile(calls)
 			got := string(data) + string(log)
@@ -388,16 +418,12 @@ func TestDarwin(t *testing.T) {
 				if rest, ok := strings.CutPrefix(l, "root "); ok {
 					os.RemoveAll(rest)
 				}
-				if rest, ok := strings.CutPrefix(l, "held "); ok {
-					pid, _ := strconv.Atoi(rest)
-					// A killed process is a zombie until init reaps it.
-					for i := 0; i < 40 && syscall.Kill(pid, 0) == nil; i++ {
-						time.Sleep(50 * time.Millisecond)
-					}
-					if syscall.Kill(pid, 0) == nil {
-						t.Errorf("the body's process %d still runs after the TERM", pid)
-					}
-				}
+			}
+			// darwin.sh has exited, so its GUARD's TERM and KILL are already sent; 10 s bounds how long
+			// a holder of fd 4 may hang after that, and is not tied to the GUARD's grace.
+			lr.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if n, err := lr.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
+				t.Errorf("a process of the run still holds fd 4 after it exited: read %d, %v", n, err)
 			}
 			for _, d := range []string{filepath.Join(home, ".cache", "munsu-lanes", sha[:7]+"-"+strconv.Itoa(c.Process.Pid)), ut + "m." + strconv.Itoa(c.Process.Pid)} {
 				if _, err := os.Lstat(d); r.want != 2 && err == nil {
