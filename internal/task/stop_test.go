@@ -2015,7 +2015,8 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 			opened = append(opened, r, w)
 			return r, w, err
 		}
-		// start never starts the owner, so this loop runs no process whatever startOwner does.
+		// startOwner runs its command only through the start it is given, and this start always
+		// fails, so this loop runs no process.
 		start := func(*exec.Cmd) error { return startFails }
 		if _, err := startOwner(pipe, start); err != map[bool]error{true: startFails, false: pipeFails}[failAt == 4] {
 			t.Fatalf("fail at %d: %v", failAt, err)
