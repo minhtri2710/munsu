@@ -1,0 +1,260 @@
+// Package internal holds munsu's architecture gate: a default-deny dependency table for every Go
+// package of the module and the allowlist of packages that may start processes. A new package
+// fails TestPackageLayers until it is placed in the table, so every boundary is a reviewed choice.
+package internal
+
+import (
+	"bufio"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// layers maps each package, module-relative ("." is the module root), to the module packages it
+// may import. Standard library and third-party imports are governed by deps_test.go and the
+// process rules below.
+var layers = map[string][]string{
+	".": {"internal/cli"},
+	// Leaves: they know nothing of the module.
+	"internal/refusal":     {},
+	"internal/esc":         {},
+	"internal/asset":       {},
+	"internal/ui":          {},
+	"internal/desktop":     {},
+	"internal/plugin/hook": {},
+	"internal/testwait":    {},
+	// proc owns processes: identity, the process table, running and exec'ing commands.
+	"internal/proc":     {},
+	"internal/store":    {"internal/refusal"},
+	"internal/beat":     {"internal/proc", "internal/store"},
+	"internal/worktree": {"internal/proc", "internal/refusal", "internal/store"},
+	"internal/config":   {"internal/refusal", "internal/store", "internal/worktree"},
+	"internal/taskdir":  {"internal/esc", "internal/proc", "internal/store", "internal/worktree"},
+	"internal/harness":  {"internal/asset", "internal/proc", "internal/refusal", "internal/store"},
+	"internal/layout":   {"internal/asset", "internal/config", "internal/refusal", "internal/store", "internal/taskdir", "internal/worktree"},
+	"internal/pane":     {"internal/desktop", "internal/harness", "internal/proc", "internal/refusal", "internal/store"},
+	"internal/service":  {"internal/beat", "internal/pane", "internal/proc", "internal/store"},
+	// First-party plugins see only the hook protocol and low-level helpers, never tasks.
+	"plugins/githubdelivery": {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree"},
+	"plugins/notify":         {"internal/desktop", "internal/plugin/hook", "internal/proc", "internal/store"},
+	"internal/plugin": {"internal/asset", "internal/config", "internal/esc", "internal/plugin/hook", "internal/proc", "internal/refusal",
+		"internal/store", "internal/worktree", "plugins/githubdelivery", "plugins/notify"},
+	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
+		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/store",
+		"internal/taskdir", "internal/worktree"},
+	"internal/schedule": {"internal/store", "internal/task"},
+	"internal/formula":  {"internal/store", "internal/task"},
+	"internal/api":      {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
+	"internal/snapshot": {"internal/beat", "internal/esc", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
+		"internal/proc", "internal/store", "internal/task", "internal/taskdir", "internal/ui"},
+	"internal/dashboard": {"internal/esc", "internal/plugin", "internal/snapshot", "internal/store", "internal/task", "internal/ui"},
+	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout", "internal/pane",
+		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
+		"internal/task", "internal/taskdir", "internal/worktree"},
+	// The CLI is the composition root.
+	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/esc",
+		"internal/formula", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
+		"internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot", "internal/store",
+		"internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/worktree"},
+}
+
+// execAllowed may import os/exec or call procCalls. internal/task is not among them: it reaches
+// processes only through proc, harness, pane and worktree.
+var execAllowed = []string{
+	"internal/proc",     // commands, lsof, ps, exec of a seat
+	"internal/worktree", // git
+	"internal/harness",  // version_cmd and its PATH lookup
+	"internal/pane",     // tmux, herdr and rex
+	"internal/desktop",  // the OS notifier and opener
+	"internal/service",  // launchctl and systemctl
+	"internal/plugin",   // plugin executables
+	"internal/store",    // LookPath only
+	"internal/cli",      // editors, ssh to machines, init and doctor probes
+	"plugins/githubdelivery",
+	"plugins/notify",
+}
+
+// procCalls start a process without os/exec; they are held to execAllowed too.
+var procCalls = map[string][]string{
+	"os":      {"StartProcess"},
+	"syscall": {"StartProcess", "ForkExec", "Exec"},
+}
+
+func allowed(patterns []string, pkg string) bool { return slices.Contains(patterns, pkg) }
+
+type goFile struct {
+	pkg, path string // pkg is module-relative
+	ast       *ast.File
+}
+
+// sources parses every non-test Go file of the module, skipping dot, underscore and testdata
+// dirs as the go tool does.
+func sources(t *testing.T) (string, []goFile) {
+	t.Helper()
+	root, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mod := ""
+	f, err := os.Open(filepath.Join(root, "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	for sc := bufio.NewScanner(f); sc.Scan(); {
+		if m, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
+			mod = strings.TrimSpace(m)
+			break
+		}
+	}
+	if mod == "" {
+		t.Fatal("go.mod has no module line")
+	}
+	var files []goFile
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if p != root && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			return nil
+		}
+		af, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(root, filepath.Dir(p))
+		files = append(files, goFile{filepath.ToSlash(rel), p, af})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no Go sources found")
+	}
+	return mod, files
+}
+
+// imports maps each file-local import name to its path.
+func imports(f *ast.File) map[string]string {
+	out := map[string]string{}
+	for _, imp := range f.Imports {
+		path, _ := strconv.Unquote(imp.Path.Value)
+		name := path[strings.LastIndex(path, "/")+1:]
+		if imp.Name != nil {
+			name = imp.Name.Name
+		}
+		out[name] = path
+	}
+	return out
+}
+
+// layerViolations is every import of a module package f's row does not allow, or f's package
+// when it has no row.
+func layerViolations(mod string, f goFile) []string {
+	deps, known := layers[f.pkg]
+	if !known {
+		return []string{f.pkg + ": package is not in the boundary table (internal/boundaries_test.go); place it deliberately"}
+	}
+	var vs []string
+	for _, path := range imports(f.ast) {
+		if dep, ok := strings.CutPrefix(path, mod+"/"); ok && !allowed(deps, dep) {
+			vs = append(vs, f.path+": "+f.pkg+" may not import "+dep)
+		}
+	}
+	return vs
+}
+
+// execViolations is every os/exec import and procCalls use in f when its package may not start
+// processes.
+func execViolations(f goFile) []string {
+	if allowed(execAllowed, f.pkg) {
+		return nil
+	}
+	imps := imports(f.ast)
+	var vs []string
+	for _, path := range imps {
+		if path == "os/exec" {
+			vs = append(vs, f.path+": imports os/exec; only "+strings.Join(execAllowed, ", ")+" may start processes")
+		}
+	}
+	ast.Inspect(f.ast, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && slices.Contains(procCalls[imps[id.Name]], sel.Sel.Name) {
+				vs = append(vs, f.path+": "+id.Name+"."+sel.Sel.Name+" starts a process; only "+strings.Join(execAllowed, ", ")+" may")
+			}
+		}
+		return true
+	})
+	return vs
+}
+
+func TestBoundaries(t *testing.T) {
+	mod, files := sources(t)
+	var vs []string
+	seen := map[string]bool{}
+	for _, f := range files {
+		seen[f.pkg] = true
+		for _, v := range layerViolations(mod, f) {
+			if !slices.Contains(vs, v) {
+				vs = append(vs, v)
+			}
+		}
+		vs = append(vs, execViolations(f)...)
+	}
+	for pkg := range layers {
+		if !seen[pkg] {
+			vs = append(vs, pkg+": in the boundary table but has no Go source; drop its row")
+		}
+	}
+	slices.Sort(vs)
+	for _, v := range vs {
+		t.Error(v)
+	}
+
+	// The gate is live: each rule blocks a synthetic file, and its nearest valid case passes.
+	const m = "example.com/m"
+	parse := func(pkg, src string) goFile {
+		af, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return goFile{pkg, "x.go", af}
+	}
+	for _, c := range []struct {
+		name, pkg, src string
+		layer, exec    bool
+	}{
+		{"an unlisted package", "internal/brandnew", "package x\n", true, false},
+		{"a listed package", "internal/refusal", "package x\n", false, false},
+		{"a plugin reaching tasks", "plugins/notify", "package x\nimport _ \"" + m + "/internal/task\"\n", true, false},
+		{"a plugin reaching the hook protocol", "plugins/notify", "package x\nimport _ \"" + m + "/internal/plugin/hook\"\n", false, false},
+		{"task importing os/exec", "internal/task", "package x\nimport _ \"os/exec\"\n", false, true},
+		{"task calling an aliased syscall.Exec", "internal/task", "package x\nimport sc \"syscall\"\nvar _ = sc.Exec\n", false, true},
+		{"task exec'ing through proc", "internal/task", "package x\nimport \"" + m + "/internal/proc\"\nimport \"syscall\"\nvar _, _ = proc.Exec, syscall.Getpgid\n", false, false},
+		{"proc importing os/exec", "internal/proc", "package x\nimport _ \"os/exec\"\n", false, false},
+	} {
+		f := parse(c.pkg, c.src)
+		if got := len(layerViolations(m, f)) > 0; got != c.layer {
+			t.Errorf("%s: layer violation %v, want %v", c.name, got, c.layer)
+		}
+		if got := len(execViolations(f)) > 0; got != c.exec {
+			t.Errorf("%s: process violation %v, want %v", c.name, got, c.exec)
+		}
+	}
+}

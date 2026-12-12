@@ -49,3 +49,5 @@ Run one watcher per home: use `munsu service install` for the OS user service (s
 | [`internal/plugin`](../internal/plugin), [`internal/plugin/hook`](../internal/plugin/hook), [`plugins/notify`](../plugins/notify), [`plugins/githubdelivery`](../plugins/githubdelivery) | Executable plugin protocol, its hook names, and first-party notification and GitHub PR delivery plugins. |
 | [`internal/desktop`](../internal/desktop), [`internal/ui`](../internal/ui), [`internal/esc`](../internal/esc), [`internal/refusal`](../internal/refusal) | Desktop notifications, terminal formatting and escape handling, and errors with suggested next steps. |
 | [`internal/testwait`](../internal/testwait) | Polling helper for tests. |
+
+[`internal/boundaries_test.go`](../internal/boundaries_test.go) is the architecture gate: every package has a row of the module packages it may import, a new package fails until it has one, and only the packages it lists may start processes.
