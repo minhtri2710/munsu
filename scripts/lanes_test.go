@@ -468,7 +468,8 @@ func TestDarwin(t *testing.T) {
 // TestLinux runs linux.sh with stub colima, docker, ps and sleep first on PATH under a temp HOME, from
 // a copy of lanes/ inside a throwaway repo. The stub colima keeps the profile's state in
 // $HOME/ci.state (no file: no profile; start waits while $HOME/hold.start exists, stop while
-// $HOME/hold.stop does); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
+// $HOME/hold.stop does, or until fd 9, the read end of a pipe only the test writes, closes, as
+// when the test dies, in one process that signals none; it refuses to hold with no fd 9); the stub docker insists on `--context colima-ci`, lists $HOME/containers for
 // `ps -a`, and keeps the lane script of `run` in $HOME/lane.sh with rc STUB_RUN; the stub ps answers
 // from $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
 // lstart unless they are C and UTC0; the stub sleep, while $HOME/nap exists, runs it instead of
@@ -505,6 +506,7 @@ func TestLinux(t *testing.T) {
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
 		{"TERM during the final release", "", "", "", "", "release", 0, []string{"colima stopped", "LINUX EXIT=0"}, "INTERRUPTED"},
 		{"TERM during colima start", "", "", "", "", "start", 143, []string{"colima start ci", "LINUX EXIT=143"}, "run (bound"},
+		{"the test dies during colima start", "", "", "", "", "orphan", 0, []string{"colima start ci", "LINUX EXIT=0"}, "INTERRUPTED"},
 		{"colima lock of another owner, then freed", "", "", "", "", "lockwait", 0, []string{"lock held by: stuck: x; waiting", create, "LINUX EXIT=0"}, "ABORT"},
 		{"holder whose runner lives", "4100002", "", "4100002 lstart= " + st + "\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder whose pid has another start", "4100002", "", "4100002 lstart= " + st2 + "\n", "", "", 0, []string{"colima stopped"}, "live holders"},
@@ -520,8 +522,9 @@ func TestLinux(t *testing.T) {
 				at, hold, nap string
 			}{
 				"term":     {"; waiting", "", ""},
-				"release":  {"(last holder)", "stop", ""},
+				"release":  {"holding hold.stop", "stop", ""},
 				"start":    {"colima start ci", "start", ""},
+				"orphan":   {"colima start ci", "start", ""},
 				"lockwait": {"", "", `rm -rf "$HOME/.cache/munsu-lanes/locks/colima-ci"`},
 				"psfail":   {"\x00 never logged", "", ""},
 			}[r.run]
@@ -536,10 +539,17 @@ func TestLinux(t *testing.T) {
 				filepath.Join(bin, "uptime"): "#!/bin/sh\necho stub-uptime\n",
 				filepath.Join(bin, "sleep"):  "#!/bin/sh\n[ -f \"$HOME/nap\" ] || exec " + real["sleep"] + " \"$@\"\n. \"$HOME/nap\"\n",
 				filepath.Join(bin, "colima"): `#!/bin/sh
+hold() {
+  [ -f "$1" ] || return 0
+  echo "colima stub: holding ${1##*/}"
+  perl -e 'open(my $p, "<&=", 9) or exit 9; my $r = ""; vec($r, 9, 1) = 1;
+    while (-f $ARGV[0]) { my $x = $r; next unless select($x, undef, undef, 0.1) > 0; last unless sysread($p, my $b, 1) }' "$1" ||
+    { echo "colima stub: no owner pipe on fd 9"; exit 9; }
+}
 case $1 in
 list) [ -f "$HOME/ci.state" ] && echo "ci $(cat "$HOME/ci.state") aarch64";;
-start) echo "colima $*"; while [ -f "$HOME/hold.start" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Running > "$HOME/ci.state";;
-stop) while [ -f "$HOME/hold.stop" ] && kill -0 "$STUB_TEST"; do sleep 0.1; done; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
+start) echo "colima $*"; hold "$HOME/hold.start"; echo Running > "$HOME/ci.state";;
+stop) hold "$HOME/hold.stop"; echo Stopped > "$HOME/ci.state"; echo 'colima stopped';;
 esac
 `,
 				filepath.Join(bin, "docker"): `#!/bin/sh
@@ -589,7 +599,7 @@ esac
 			if _, err := strconv.Atoi(r.run); err == nil {
 				run = r.run
 			}
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "STUB_TEST="+strconv.Itoa(os.Getpid()), "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN="+run, "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
 			repo, sha := laneRepo(t, env)
 			lanes := filepath.Join(repo, "scripts", "lanes")
 			c := exec.Command("sh", filepath.Join(lanes, "linux.sh"), "--sweep")
@@ -601,9 +611,24 @@ esac
 				c = exec.Command("sh", filepath.Join(lanes, "linux.sh"), sha)
 				log = filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", sha[:7]+".log")
 			}
-			c.Env = env
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { pw.Close(); pr.Close() })
+			// fd 8 is the write end of a pipe the test reads: EOF on it once the run exits proves that
+			// no process still holds fd 8, so the held stub, which keeps it open until it exits, is
+			// gone; it says nothing of a process that closed fd 8 first. Both ends close on any
+			// return; the test closes lw itself right after Start, so the EOF can come.
+			lr, lw, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lr.Close()
+			defer lw.Close()
+			// fd 9: linux.sh takes fd 3 for itself.
+			c.Env, c.ExtraFiles = env, []*os.File{nil, nil, nil, nil, nil, lw, pr}
 			var out []byte
-			var err error
 			if kind.at != "" {
 				c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 				// A file, not a pipe, so the wait never hangs on a lane child holding it open.
@@ -613,7 +638,10 @@ esac
 				}
 				defer of.Close()
 				c.Stdout, c.Stderr = of, of
-				if err := c.Start(); err != nil {
+				err = c.Start()
+				pr.Close()
+				lw.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
 				done := make(chan error, 1)
@@ -622,6 +650,9 @@ esac
 					data, _ := os.ReadFile(log)
 					return fmt.Sprintf("log %q", data), strings.Contains(string(data), kind.at)
 				}, func() error {
+					if r.run == "orphan" {
+						return pw.Close()
+					}
 					err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM)
 					if err == nil {
 						os.Remove(filepath.Join(home, "hold."+kind.hold))
@@ -630,9 +661,25 @@ esac
 				}, func() { syscall.Kill(-c.Process.Pid, syscall.SIGKILL) })
 				out, _ = os.ReadFile(of.Name())
 			} else {
-				out, err = c.CombinedOutput()
+				of, ferr := os.Create(filepath.Join(home, "out"))
+				if ferr != nil {
+					t.Fatal(ferr)
+				}
+				defer of.Close()
+				c.Stdout, c.Stderr = of, of
+				err = c.Start()
+				pr.Close()
+				lw.Close()
+				if err == nil {
+					err = c.Wait()
+				}
+				out, _ = os.ReadFile(of.Name())
 			}
 			code := exitCode(t, err)
+			lr.SetReadDeadline(time.Now().Add(10 * time.Second))
+			if n, rerr := lr.Read(make([]byte, 1)); n != 0 || !errors.Is(rerr, io.EOF) {
+				t.Errorf("a process of the run still holds fd 8 after it exited: read %d, %v", n, rerr)
+			}
 			data, _ := os.ReadFile(log)
 			i := strings.LastIndex(string(data), start)
 			last := string(data)[max(i, 0):]
