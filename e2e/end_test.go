@@ -736,7 +736,7 @@ func TestReapRoot(t *testing.T) {
 				t.Fatal("cannot record this process", err)
 			}
 		}
-		done, err := startReaper(root)
+		done, _, err := startReaper(root)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -748,5 +748,36 @@ func TestReapRoot(t *testing.T) {
 		if took := time.Since(start); (err != nil) != tc.left || tc.left && !strings.Contains(err.Error(), "is left after its test's end") || took > 30*time.Second {
 			t.Errorf("%s: reaper %v after %s; want left reported %v, within 30s", tc.name, err, took, tc.left)
 		}
+	}
+	// A test that dies right after it starts its reaper, while the reaper is held back from probing
+	// it as an unscheduled one would be, is still the one its reaper names: the launch waits for the
+	// probe, and the reaper then ends the dead test's root and exits.
+	const delay = 2 * time.Second
+	dead := run(tmp)
+	c := exec.Command(os.Args[0], "reap-launch", dead)
+	c.Env = append(os.Environ(), "E2E_REAP_DELAY="+delay.String())
+	start := time.Now()
+	out, err := c.CombinedOutput()
+	took := time.Since(start)
+	pid, perr := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil || perr != nil || took < delay {
+		t.Fatalf("launch: %v, %q after %s; want a reaper pid after at least %s", err, out, took, delay)
+	}
+	reaperID, err := probe(pid)
+	reaped := errors.Is(err, proc.ErrNoProcess)
+	if err != nil && !reaped {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		_, lerr := os.Lstat(filepath.Join(dead, "r"))
+		if errors.Is(lerr, fs.ErrNotExist) && (reaped || state(reaperID) == proc.Dead) {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("the reaper of a test that died at once left its root (%v) or still runs; its log:\n%s", lerr, read(filepath.Join(dead, "r.reap")))
+		}
+	}
+	if got := read(filepath.Join(dead, "r.reap")); got != "" {
+		t.Errorf("the reaper wrote %s", got)
 	}
 }
