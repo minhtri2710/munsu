@@ -665,14 +665,19 @@ func (a *app) settingsForm(s settings) error {
 	if err != nil {
 		return err
 	}
-	// A layout start refuses is not offered, and the warning says why, so none goes missing unseen.
+	// A layout start refuses is left out of the choices, and a warning says why, so none goes
+	// missing unseen. sel keeps the current value selectable, so its warning says that instead.
 	var offered []string
 	for _, n := range lnames {
 		if s.layout == nil {
 			break
 		}
 		if _, err := task.LoadChecked(a.e, n); err != nil {
-			a.warn(fmt.Sprintf("layout %s is not offered: %s; fix it, then run munsu check", esc.Strip(n), esc.Strip(err.Error())))
+			what := "is not offered"
+			if n == *s.layout {
+				what = "is the current layout and stays selectable, though start refuses it"
+			}
+			a.warn(fmt.Sprintf("layout %s %s: %s; fix it, then run munsu check", esc.Strip(n), what, esc.Strip(err.Error())))
 			continue
 		}
 		offered = append(offered, n)

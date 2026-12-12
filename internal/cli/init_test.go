@@ -115,12 +115,14 @@ func TestInitProjectRefusals(t *testing.T) {
 			if c.refusal != "" && !bytes.Equal(before, after) {
 				t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
 			}
-			// A form that asks the layout names each layout it leaves out, and only those.
+			// A form that asks the layout names each layout it leaves out, with its own load error,
+			// and only those.
 			if c.typed != "" && refusal == "" {
 				asked := !slices.Contains(c.args, "--layout")
-				for n, out := range map[string]bool{"fails": asked, "broken": asked, "mine": false} {
-					if strings.Contains(got, "layout "+n+" is not offered") != out {
-						t.Errorf("layout %s named as not offered: %v, want %v, in %s", n, !out, out, got)
+				for n, cause := range map[string]string{"fails": `unknown harness "nosuch"`, "broken": "yaml:", "mine": ""} {
+					_, why, named := strings.Cut(got, "layout "+n+" is not offered: ")
+					if why, _, _ = strings.Cut(why, "\n"); named != (asked && cause != "") || named && !strings.Contains(why, cause) {
+						t.Errorf("layout %s named as not offered: %v, want %v with %q, in %s", n, named, asked && cause != "", cause, got)
 					}
 				}
 			}

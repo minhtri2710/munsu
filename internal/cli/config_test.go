@@ -613,3 +613,42 @@ func TestRepoProjectSymlink(t *testing.T) {
 		}
 	}
 }
+
+// TestFormRefusedLayout: config edit's form names each layout start refuses. One it leaves out is
+// "not offered"; the current value, which it keeps selectable, is named as such, and can be kept.
+func TestFormRefusedLayout(t *testing.T) {
+	builtins := layout.Layouts.Builtins()
+	for _, c := range []struct {
+		name, current, pick, kept, other string
+	}{
+		{"current layout refused", "fails", "fails", "layout fails is the current layout and stays selectable, though start refuses it: ", "layout broken is not offered: "},
+		{"current layout valid", "solo", "solo", "", "layout fails is not offered: "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			write(t, r.h.Config(), []byte("defaults: {layout: "+c.current+"}\n"))
+			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
+			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
+			opts := builtins
+			if c.current == "fails" {
+				opts = append(slices.Clone(builtins), "fails")
+			}
+			in := settingsIn(opts, false, pane.Tmux, worktree.GitWorktree, c.pick)
+			r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
+			code := r.run("config", "edit")
+			got, _ := os.ReadFile(r.h.Config())
+			errOut := r.err.String()
+			if code != 0 || !strings.Contains(string(got), "layout: "+c.pick) {
+				t.Fatalf("exit %d, want 0 and layout %s kept:\n%s\n%s", code, c.pick, got, errOut)
+			}
+			for _, w := range []string{c.kept, c.other} {
+				if w != "" && !strings.Contains(errOut, w) {
+					t.Errorf("want %q in %s", w, errOut)
+				}
+			}
+			if strings.Contains(errOut, "layout "+c.current+" is not offered") {
+				t.Errorf("the current layout %s is named as not offered, though it is: %s", c.current, errOut)
+			}
+		})
+	}
+}
