@@ -643,31 +643,66 @@ func reaper(t *testing.T, root string) {
 	})
 }
 
-// reap ends root once its owner pipe on fd 3 closes and root is still there: the test that made
-// it died without ending it. It waits until the owner is proven gone, which end requires: a dead
-// test stays a zombie until go test reaps it. It leaves the run dir to the next run's sweep.
+// reap ends root once its owner pipe on fd 3 closes, through reapRoot.
 func reap(root string) int {
-	if _, err := io.Copy(io.Discard, os.NewFile(3, "owner pipe")); err != nil {
-		fmt.Fprintln(os.Stderr, "e2e reap: fd 3:", err)
-		return 1
-	}
-	owner, err := readIdent(filepath.Join(root, "owner"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return 0
-	}
-	for until := time.Now().Add(time.Minute); err == nil && state(owner) != proc.Dead; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(until) {
-			err = fmt.Errorf("owner pid %d is not proven gone a minute after its pipe closed", owner.PID)
-		}
-	}
+	_, err := io.Copy(io.Discard, os.NewFile(3, "owner pipe"))
 	if err == nil {
-		err = end(root)
+		err = reapRoot(root, os.Getppid())
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e reap:", err)
 		return 1
 	}
 	return 0
+}
+
+// reapRoot ends root when its test died without ending it. A root with no owner record was ended
+// by its test. A root whose owner is parent, the reaper's parent, belongs to a test that still
+// runs and whose own end failed, which it reports. Otherwise root, taken from argv, must be a
+// resolved root of a run dir its owner made (runDir), and the owner proven gone, which end
+// requires: a dead test stays a zombie until go test reaps it. The run dir is left to the next
+// run's sweep.
+func reapRoot(root string, parent int) error {
+	owner, err := readIdent(filepath.Join(root, "owner"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if owner.PID == parent {
+		return fmt.Errorf("%s is left after its test's end", root)
+	}
+	if res, err := filepath.EvalSymlinks(root); err != nil || res != root {
+		return fmt.Errorf("%s is not a resolved path (%s, %v), so it is not ended", root, res, err)
+	}
+	if err := runDir(filepath.Dir(root), owner); err != nil {
+		return err
+	}
+	for until := time.Now().Add(time.Minute); state(owner) != proc.Dead; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(until) {
+			return fmt.Errorf("owner pid %d is not proven gone a minute after its pipe closed", owner.PID)
+		}
+	}
+	return end(root)
+}
+
+// runDir proves dir is a run dir as newRun makes it for owner: a resolved path directly in the
+// resolved /tmp, named runPrefix*, whose owner record names owner. A root or run dir taken from
+// argv or a file is checked with it before anything in it is ended.
+func runDir(dir string, owner proc.Ident) error {
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		return err
+	}
+	if res, err := filepath.EvalSymlinks(dir); err != nil || res != dir || filepath.Dir(dir) != tmp || !strings.HasPrefix(filepath.Base(dir), runPrefix) {
+		return fmt.Errorf("%s is not a resolved run dir directly in %s (%v), so it is not ended", dir, tmp, err)
+	}
+	got, err := readIdent(filepath.Join(dir, "owner"))
+	if err == nil && (got.PID != owner.PID || !got.SameStart(owner)) {
+		err = fmt.Errorf("%s belongs to pid %d, not pid %d, so it is not ended", dir, got.PID, owner.PID)
+	}
+	return err
 }
 
 func hostRig(t *testing.T, host string) *rig {
