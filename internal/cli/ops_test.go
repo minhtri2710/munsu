@@ -372,7 +372,6 @@ func TestDoctorPrompts(t *testing.T) {
 	}{
 		{"prompts file missing", map[string]string{}, "", 1, "rules.md is not in "},
 		{"prompts file missing, for the lead", map[string]string{}, "", 1, "add the file to prompts/ or drop the entry with munsu config edit --file"},
-		{"prompts file missing, fix in the json", map[string]string{}, "", 1, `"fix": "add the file to prompts/ or drop the entry with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu check"`},
 		{"prompts file missing, in a seat", map[string]string{}, "soldier-1", 1, "tell the lead with munsu send lead TEXT"},
 		{"prompts file present", map[string]string{"prompts/rules.md": "rules"}, "", 0, ""},
 	} {
@@ -392,7 +391,8 @@ func TestDoctorPrompts(t *testing.T) {
 				args = args[:1]
 			}
 			code := r.run(args...)
-			if code != tc.code || !strings.Contains(r.out.String(), tc.out) || tc.out == "" && strings.Contains(r.out.String(), "prompts[0]") || strings.Contains(r.out.String(), "add it there") || tc.code == 0 && strings.Contains(r.out.String(), `"fix"`) {
+			if code != tc.code || !strings.Contains(r.out.String(), tc.out) || tc.out == "" && strings.Contains(r.out.String(), "prompts[0]") || strings.Contains(r.out.String(), "add it there") || tc.code == 0 && strings.Contains(r.out.String(), `"fix"`) ||
+				tc.code != 0 && !tty && !strings.Contains(r.out.String(), `"fix": "add the file to prompts/`) {
 				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.out, r.out.String(), r.err.String())
 			}
 		})

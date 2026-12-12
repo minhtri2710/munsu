@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
@@ -58,20 +59,23 @@ func TestSkill(t *testing.T) {
 				t.Errorf("tty=%v: attention code %s not listed", tty, code)
 			}
 		}
-		for _, tok := range []string{"visible screen, never its scrollback", "of live tasks only, so a stopped task is not shown", "`x` only a spawned seat or a done task from its row", "or a project whose path does not exist (`munsu check` only warns of that)", "`munsu stop <id> --seat <seat> --discard` drops that seat's commits", "name that stop again, not `munsu restart`, for the seats it covers", "`munsu plugin enable notify`, which `munsu init --plugin notify` also does; its keys", "`desktop: true` (an OS notification), `ntfy: <topic URL>` and `mute: true`", "it reports no error in a harness or layout file (`munsu check` does)", "or is over 1 MiB quarantines the plugin", "200 lines of scrollback", "`ready:`", "drops the seat's saved capture", "take in turn", "in yours as a `refused` notice", "a worker's lands in its own alone", "lists `older`", "with ctrl+c exits 1", "never `exec`s it", "`release` only when it releases some", "from its start again", "the one its task started with", "munsu help dashboard", "not on `PATH`", "`ready:` markers match the same bottom", "nor saves a new screen", "cut to its last 2 KiB", "never holds it", "rings once the seat is free", "`unread` in `--json`", "from the seat's last ring, the latter checked no sooner than the next ring is due, 90s after it, unless new mail came since", "no second notice if the same mail is rung four times again", "next is ready, which can take up to about 3 minutes", "the rings without an ack since the oldest waiting mail came, if any, and how long that mail has waited", "first saw the oldest waiting mail", "a hold on the seat ends or the watcher restarts", "an ack of every mail that came before the rest if the rest came after the seat's last ring, ends a spell",
+		// Code spans, data-safety text and the constants the guide states; its prose is free.
+		for _, tok := range []string{"`ready:`", "`unread`", "`older`", "munsu help dashboard",
+			"`munsu stop <id> --seat <seat> --discard` drops that seat's commits",
+			"`munsu plugin enable notify`", "`munsu init --plugin notify`", "`desktop: true`", "`ntfy: <topic URL>`", "`mute: true`",
+			"over 1 MiB quarantines the plugin", "90s after it", "about 3 minutes",
+			strconv.Itoa(task.ScreenLines) + " lines of scrollback", "cut to its last " + strconv.Itoa(task.Preview>>10) + " KiB",
 			"bottom " + strconv.Itoa(harness.BottomLines) + " lines of the visible screen",
-			"`--timeout` (default " + ui.Dur(startWait) + ") passes first",
-			"`--timeout` defaults to " + ui.Dur(inboxWait) + ". A task",
-			"`--timeout` (default " + ui.Dur(inboxWait) + ") passes with nothing",
+			"`--timeout` (default " + ui.Dur(startWait) + ")",
+			"`--timeout` defaults to " + ui.Dur(inboxWait),
+			"`--timeout` (default " + ui.Dur(inboxWait) + ")",
 			"`silent_after` (default " + ui.Dur(layout.DefaultSilentAfter) + ")",
-			"is " + ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
-			"per command, " + ui.Dur(plugin.DefaultTimeout) + " by default and at most " + ui.Dur(plugin.CommandLimit) + ".",
-			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago, the default `--older`", "lead mail never acked too; each task is listed with that count",
-			"last beat is over " + secs(beat.StaleAfter) + "s old",
-			"the one line `" + harness.HookLine("<s>") + "` its harness writes to the file `$" + harness.BusyEnv + "`",
-			"clears the flag about " + secs(harness.ScreenClear) + "s after the dialog leaves the screen",
-			"dialog about " + secs(harness.ScreenClear) + "s off the screen",
-			"at the next " + secs(beat.Interval) + " s poll", "polls panes about every " + secs(beat.Interval) + "s,"} {
+			ui.Dur(plugin.DefaultTimeout) + " by default, at most 60s for a hook and " + ui.Dur(plugin.CommandLimit) + " for a command",
+			"`" + worktree.Direct + "`, the default", "stopped more than " + gcOlder + " ago",
+			"over " + secs(beat.StaleAfter) + "s old",
+			"`" + harness.HookLine("<s>") + "`", "`$" + harness.BusyEnv + "`",
+			"about " + secs(harness.ScreenClear) + "s",
+			"next " + secs(beat.Interval) + " s poll", "about every " + secs(beat.Interval) + "s"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}

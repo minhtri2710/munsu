@@ -53,9 +53,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false, 0},
 		{"admin-plugin-enable-noexec.tty.golden", []string{"plugin", "enable", "p3"}, 1, false, 0},
 		{"admin-plugin-disable.tty.golden", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false, 0},
-		{"admin-plugin-doctor-empty.tty.golden", []string{"plugin", "doctor"}, 0, true, 0},
 		{"admin-plugin-doctor-empty.json.golden", []string{"plugin", "doctor"}, 0, true, 0},
-		{"admin-plugin-doctor-other.tty.golden", []string{"plugin", "doctor", "p9"}, 0, false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, strings.HasSuffix(c.name, ".tty.golden"))

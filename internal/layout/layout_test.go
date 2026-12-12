@@ -235,7 +235,39 @@ func TestBuiltins(t *testing.T) {
 			}
 		}
 	}
-	for name, readers := range map[string]int{"solo": 1, "council-review": 3} {
+	writer := func(readers int) func(*Layout) bool {
+		return func(l *Layout) bool {
+			n := 0
+			for _, r := range l.Roles {
+				if r.Access == AccessRead {
+					n += r.Count
+				}
+			}
+			s := l.Seats()
+			return n == readers && len(s) == 1 && strings.HasSuffix(s[0], "-1")
+		}
+	}
+	council := func(readers int) func(*Layout) bool {
+		return func(l *Layout) bool {
+			return l.Council && l.Slots() == readers && l.Limits.MaxSeats == readers && len(l.Seats()) == 0
+		}
+	}
+	for name, ok := range map[string]func(*Layout) bool{
+		"solo":           writer(1),
+		"council-review": writer(3),
+		"squad": func(l *Layout) bool {
+			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{8, 1}) &&
+				l.Roles["sergeant"].HandIn && l.Roles["soldier"].Worktree == ""
+		},
+		"fleet": func(l *Layout) bool {
+			c, ch := l.Roles["captain"], l.Children
+			return l.Standing && len(l.Roles) == 1 && c.Access == AccessNone && c.CanStart && c.ReportsTo == "lead" && slices.Equal(c.CanManage, []Verb{"review", "restart", "stop"}) &&
+				ch != nil && slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) && ch.Max == 4 && ch.Depth == 1
+		},
+		"council": council(3),
+		"scout":   council(1),
+		"advisor": council(1),
+	} {
 		l, err := Load(name, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -243,17 +275,8 @@ func TestBuiltins(t *testing.T) {
 		if err := l.Validate(facts{}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		n := 0
-		for _, r := range l.Roles {
-			if r.Access == AccessRead {
-				n += r.Count
-			}
-		}
-		if n != readers {
-			t.Errorf("%s: %d readers, want %d", name, n, readers)
-		}
-		if s := l.Seats(); len(s) != 1 || !strings.HasSuffix(s[0], "-1") {
-			t.Errorf("%s: seats %v, want one writer seat", name, s)
+		if !ok(l) {
+			t.Errorf("%s: %+v roles %+v children %+v, seats %v, %d slots", name, *l, l.Roles, l.Children, l.Seats(), l.Slots())
 		}
 	}
 }
@@ -313,37 +336,6 @@ func TestValueSource(t *testing.T) {
 				t.Fatalf("want refusal %q, got %v", c.want, err)
 			}
 		})
-	}
-}
-
-func TestSquad(t *testing.T) {
-	l, err := Load("squad", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Validate(facts{}); err != nil {
-		t.Fatal(err)
-	}
-	if s := l.Seats(); !slices.Equal(s, []string{"sergeant-1", "soldier-1"}) || l.Slots() != 5 || l.Limits != (Limits{8, 1}) {
-		t.Fatalf("seats %v slots %d limits %+v", s, l.Slots(), l.Limits)
-	}
-	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "" {
-		t.Fatalf("roles %+v", l.Roles)
-	}
-}
-
-func TestFleet(t *testing.T) {
-	l, err := Load("fleet", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Validate(facts{}); err != nil {
-		t.Fatal(err)
-	}
-	c, ch := l.Roles["captain"], l.Children
-	if !l.Standing || len(l.Roles) != 1 || c.Access != AccessNone || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []Verb{"review", "restart", "stop"}) ||
-		ch == nil || !slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) || ch.Max != 4 || ch.Depth != 1 {
-		t.Fatalf("fleet %+v children %+v", l, ch)
 	}
 }
 
@@ -434,24 +426,6 @@ func TestSeats(t *testing.T) {
 	}
 	if got, want := l.Seats(), []string{"w-1", "n-1", "x-1", "x-2"}; !slices.Equal(got, want) {
 		t.Fatalf("Seats() = %v, want %v", got, want)
-	}
-}
-
-func TestCouncilBuiltins(t *testing.T) {
-	for _, c := range []struct {
-		name    string
-		readers int
-	}{{"council", 3}, {"scout", 1}, {"advisor", 1}} {
-		l, err := Load(c.name, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := l.Validate(facts{}); err != nil {
-			t.Fatalf("%s: %v", c.name, err)
-		}
-		if !l.Council || l.Slots() != c.readers || l.Limits.MaxSeats != c.readers || len(l.Seats()) != 0 {
-			t.Errorf("%s: council %v, %d slots, max_seats %d, seats %v", c.name, l.Council, l.Slots(), l.Limits.MaxSeats, l.Seats())
-		}
 	}
 }
 

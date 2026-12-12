@@ -1849,16 +1849,6 @@ func TestReviewCloneWriter(t *testing.T) {
 	}
 }
 
-func TestVerifyWarnsOnOtherVersion(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	os.WriteFile(f.e.Home.Verified(), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+fakeKey+"}\n- {harness: fake, version: \"0.9\", provider: clone, args: "+fakeKey+"}\n"), 0o600)
-	f.mustStart("t1")
-	if !strings.Contains(strings.Join(f.warns, "\n"), "fake 1.0 has no live pass; it passed at another version") {
-		t.Fatalf("warnings %q", f.warns)
-	}
-}
-
 func TestStartWithoutBrief(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

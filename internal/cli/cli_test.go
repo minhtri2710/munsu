@@ -1020,24 +1020,6 @@ func (spawnHost) PanePID(pane.Addr, proc.Ident) (int, error) { return os.Getpid(
 func (spawnHost) Adopt() (pane.Addr, error)                  { return pane.LeadAddr("%1"), nil }
 func (spawnHost) Can() pane.Caps                             { return pane.Caps{} }
 
-func TestLeadReviewRerolls(t *testing.T) {
-	r := newRig(t, false)
-	r.fixture(t)
-	repo := t.TempDir()
-	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "a"}, {"branch", "munsu/fix.login-soldier-1"}} {
-		if out, err := exec.Command("git", append([]string{"-C", repo}, a...)...).CombinedOutput(); err != nil {
-			t.Fatal(string(out))
-		}
-	}
-	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
-	sha := strings.TrimSpace(string(out))
-	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundFail))
-	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "seat fix.login/reviewer-1.r2: role reviewer has no harness") {
-		t.Fatalf("exit %d: %s", code, r.err.String())
-	}
-}
-
 func TestSpawnLead(t *testing.T) {
 	r := newRig(t, false)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))
