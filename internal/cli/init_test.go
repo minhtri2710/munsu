@@ -73,6 +73,8 @@ func TestInitProjectRefusals(t *testing.T) {
 			`projects.web.layout \"nosuch\" names no built-in or user layout`, ""},
 		{"defaults layout that names no layout", true, "", "", nil, []string{"--layout", "nosuch"}, `defaults.layout \"nosuch\" names no built-in or user layout`, ""},
 		{"defaults layout that fails validation", true, "", "", nil, []string{"--layout", "fails"}, `defaults.layout \"fails\" names a layout that does not load or fails validation`, ""},
+		{"defaults layout whose harness cannot be read", true, "", "", nil, []string{"--layout", "lost"}, `defaults.layout \"lost\" names a layout that does not load or fails validation`, ""},
+		{"defaults layout whose harness can be read", true, "", "", nil, []string{"--layout", "kept"}, "", ""},
 		{"project layout that does not parse", true, "", "", nil, []string{"--project", "web", "--layout", "broken"}, `projects.web.layout \"broken\" names a layout that does not load or fails validation`, ""},
 		{"project's own layout names no layout, set again", true, "", "", []string{"web=nosuch"}, []string{"--project", "web", "--layout", "nosuch"}, `projects.web.layout \"nosuch\"`, ""},
 		{"project's own layout fails validation, set again", true, "", "", []string{"web=fails"}, []string{"--project", "web", "--layout", "fails"}, `projects.web.layout \"fails\"`, ""},
@@ -105,9 +107,22 @@ func TestInitProjectRefusals(t *testing.T) {
 			write(t, r.h.Layouts("mine.yaml"), []byte(mineYAML))
 			write(t, r.h.Layouts("fails.yaml"), []byte(failsYAML))
 			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
+			// lost and kept each have a reader on its own copy of pi; lost's copy cannot be read.
+			pi, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []string{"lost", "kept"} {
+				write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  r: {harness: "+n+", count: 1, access: read, prompt: reviewer.md}\n"))
+				write(t, r.h.Harnesses(n+".yaml"), bytes.Replace(pi, []byte("name: pi\n"), []byte("name: "+n+"\n"), 1))
+			}
+			if err := os.Chmod(r.h.Harnesses("lost.yaml"), 0); err != nil {
+				t.Fatal(err)
+			}
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
-				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layoutNames(t, r.h), func(n string) bool { return n == "fails" || n == "broken" }), false, pane.Tmux, worktree.Direct, "solo")
+				// The form offers no layout init refuses; one more option would move the pick off solo.
+				in := c.typed + "\n" + settingsIn(slices.DeleteFunc(layoutNames(t, r.h), func(n string) bool { return n == "fails" || n == "broken" || n == "lost" }), false, pane.Tmux, worktree.Direct, "solo")
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(in)), true, true
 			}
 			code := r.run(append([]string{"init"}, c.args...)...)
@@ -118,6 +133,9 @@ func TestInitProjectRefusals(t *testing.T) {
 			after, _ := os.ReadFile(path)
 			if c.refusal != "" && !bytes.Equal(before, after) {
 				t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
+			}
+			if c.typed != "" && refusal == "" && !bytes.Contains(after, []byte("layout: solo")) {
+				t.Errorf("the form picked another layout than solo:\n%s", after)
 			}
 		})
 	}

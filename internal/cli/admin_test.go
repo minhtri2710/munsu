@@ -518,9 +518,10 @@ func TestLayoutShowErrors(t *testing.T) {
 			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
+			// Each error once: a harness that does not exist is not named again as one that does not load.
 			for _, w := range c.want {
-				if !slices.ContainsFunc(got.Errors, func(e string) bool { return strings.Contains(e, w) }) {
-					t.Errorf("no %q in %q", w, got.Errors)
+				if n := len(slices.DeleteFunc(slices.Clone(got.Errors), func(e string) bool { return !strings.Contains(e, w) })); n != 1 {
+					t.Errorf("%q %d times in %q, want once", w, n, got.Errors)
 				}
 			}
 		})
