@@ -186,11 +186,22 @@ func exchangeLine(x Exchange) string {
 	return line + "  " + ui.Warn(wait)
 }
 
-// usageText is u in one line: its tokens, then its cost when the harness printed one.
+// usageText is u in one line: its tokens and cost, then what it leaves out, so an incomplete
+// total reads as one.
 func usageText(u taskdir.Usage) string {
-	s := fmt.Sprintf("%d in · %d out tokens", u.InputTokens, u.OutputTokens)
-	if u.CostUSD > 0 {
-		s += fmt.Sprintf(" · $%.4f", u.CostUSD)
+	s := fmt.Sprintf("%d in · %d out tokens · $%.4f", u.InputTokens, u.OutputTokens, u.CostUSD)
+	var missing []string
+	if u.TokensUnreported > 0 {
+		missing = append(missing, fmt.Sprintf("%d without tokens", u.TokensUnreported))
+	}
+	if u.CostUnreported > 0 {
+		missing = append(missing, fmt.Sprintf("%d without cost", u.CostUnreported))
+	}
+	if u.Uncollected > 0 {
+		missing = append(missing, fmt.Sprintf("%d not yet counted", u.Uncollected))
+	}
+	if len(missing) > 0 {
+		s += " · incomplete: " + strings.Join(missing, ", ")
 	}
 	return s
 }

@@ -280,6 +280,24 @@ func TestFormats(t *testing.T) {
 		t.Errorf("pages read %v", seqs)
 	}
 
+	// Spent counts a headless seat's run not yet collected, and nothing for a pane seat or a
+	// generation collected.
+	for _, tc := range []struct {
+		st            Seat
+		headless, ran bool
+		runs, unknown int
+	}{
+		{Seat{Gen: 2, Collected: 1, Usage: &Usage{Runs: 1}}, true, true, 1, 1},
+		{Seat{Gen: 2, Collected: 1, Usage: &Usage{Runs: 1}}, true, false, 1, 0},
+		{Seat{Gen: 2, Collected: 2, Usage: &Usage{Runs: 2}}, true, true, 2, 0},
+		{Seat{Gen: 2}, false, true, 0, 0},
+	} {
+		u := tc.st.Spent(tc.headless, tc.ran)
+		if (u == nil) != (tc.runs == 0) || u != nil && (u.Runs != tc.runs || u.Uncollected != tc.unknown) {
+			t.Errorf("Spent(%+v, %v, %v) = %+v", tc.st, tc.headless, tc.ran, u)
+		}
+	}
+
 	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) ||
 		!slices.Equal(NoticeParts(got), []string{"exit", "t1", "soldier-2", "1"}) {
 		t.Errorf("NoticeName = %q", got)

@@ -28,10 +28,14 @@ const (
 
 var Formats = []string{FormatClaude, FormatCodex, FormatPi, FormatACP}
 
-// Usage is what one headless run spent; CostUSD is 0 from a harness that prints no cost.
+// Usage is what one headless run reported it spent. Tokens and Cost are whether it reported its
+// tokens and its cost at all, so an explicit 0 is told from none.
 type Usage struct {
-	InputTokens, OutputTokens int64
-	CostUSD                   float64
+	InputTokens  int64   `json:"input_tokens"`
+	OutputTokens int64   `json:"output_tokens"`
+	CostUSD      float64 `json:"cost_usd"`
+	Tokens       bool    `json:"tokens_reported"`
+	Cost         bool    `json:"cost_reported"`
 }
 
 // Result is a finished headless run: its last reply and its usage.
@@ -54,7 +58,7 @@ type piMessage struct {
 		Output     int64 `json:"output"`
 		CacheRead  int64 `json:"cacheRead"`
 		CacheWrite int64 `json:"cacheWrite"`
-		Cost       struct {
+		Cost       *struct {
 			Total float64 `json:"total"`
 		} `json:"cost"`
 	} `json:"usage"`
@@ -74,9 +78,18 @@ func (m piMessage) text() string {
 }
 
 // ParseHeadless reads out, a headless run's stdout in format. A run that printed no result,
-// as one killed mid-turn, or that reports its turn failed, is an error; lines that are not
-// JSON objects are skipped, as a harness may print a banner.
+// as one killed mid-turn, or that reports its turn failed, is an error, whose Result still holds
+// the usage the run reported before it; lines that are not JSON objects are skipped, as a
+// harness may print a banner.
 func ParseHeadless(format string, out []byte) (Result, error) {
+	r, err := parseHeadless(format, out)
+	if err != nil {
+		r.Text = ""
+	}
+	return r, err
+}
+
+func parseHeadless(format string, out []byte) (Result, error) {
 	var r Result
 	found := false
 	// piErr is why pi's last assistant message failed; a later reply clears it.
@@ -85,11 +98,11 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 	sc.Buffer(nil, len(out)+1)
 	for sc.Scan() {
 		var l struct {
-			Type    string  `json:"type"`
-			Subtype string  `json:"subtype"`
-			IsError bool    `json:"is_error"`
-			Result  string  `json:"result"`
-			Cost    float64 `json:"total_cost_usd"`
+			Type    string   `json:"type"`
+			Subtype string   `json:"subtype"`
+			IsError bool     `json:"is_error"`
+			Result  string   `json:"result"`
+			Cost    *float64 `json:"total_cost_usd"`
 			Usage   *struct {
 				Input       int64 `json:"input_tokens"`
 				CacheCreate int64 `json:"cache_creation_input_tokens"`
@@ -112,35 +125,36 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 			continue
 		}
 		switch {
-		case format == FormatClaude && l.Type == "result":
-			if l.IsError || l.Subtype != "success" {
-				return Result{}, fmt.Errorf("the run ended with %s: %s", l.Subtype, l.Result)
+		case format == FormatClaude && l.Type == "result", format == FormatACP && l.Type == acpResult:
+			if c := l.Cost; c != nil {
+				r.Usage.CostUSD, r.Usage.Cost = *c, true
 			}
-			r.Text, r.Usage.CostUSD, found = l.Result, l.Cost, true
 			if u := l.Usage; u != nil {
-				r.Usage.InputTokens, r.Usage.OutputTokens = u.Input+u.CacheCreate+u.CacheRead, u.Output
+				r.Usage.InputTokens, r.Usage.OutputTokens, r.Usage.Tokens = u.Input+u.CacheCreate+u.CacheRead, u.Output, true
 			}
-		case format == FormatACP && l.Type == acpResult:
-			if l.IsError {
-				return Result{}, fmt.Errorf("the run failed: %s", l.Result)
+			switch {
+			case format == FormatACP && l.IsError:
+				return r, fmt.Errorf("the run failed: %s", l.Result)
+			case format == FormatClaude && (l.IsError || l.Subtype != "success"):
+				return r, fmt.Errorf("the run ended with %s: %s", l.Subtype, l.Result)
 			}
-			r.Text, r.Usage.CostUSD, found = l.Result, l.Cost, true
-			if u := l.Usage; u != nil {
-				r.Usage.InputTokens, r.Usage.OutputTokens = u.Input, u.Output
-			}
+			r.Text, found = l.Result, true
 		case format == FormatCodex && l.Type == "item.completed" && l.Item.Type == "agent_message":
 			r.Text = l.Item.Text
 		case format == FormatCodex && l.Type == "turn.completed" && l.Usage != nil:
 			r.Usage.InputTokens += l.Usage.Input
 			r.Usage.OutputTokens += l.Usage.Output
-			found = true
+			r.Usage.Tokens, found = true, true
 		case format == FormatCodex && (l.Type == "turn.failed" || l.Type == "error"):
-			return Result{}, fmt.Errorf("the run failed: %s", l.Error.Message)
+			return r, fmt.Errorf("the run failed: %s", l.Error.Message)
 		case format == FormatPi && l.Type == "message_end" && l.Message.Role == "assistant":
 			m := l.Message
 			r.Usage.InputTokens += m.Usage.Input + m.Usage.CacheRead + m.Usage.CacheWrite
 			r.Usage.OutputTokens += m.Usage.Output
-			r.Usage.CostUSD += m.Usage.Cost.Total
+			r.Usage.Tokens = true
+			if c := m.Usage.Cost; c != nil {
+				r.Usage.CostUSD, r.Usage.Cost = r.Usage.CostUSD+c.Total, true
+			}
 			if m.StopReason == "error" || m.StopReason == "aborted" {
 				piErr = fmt.Errorf("the run ended with %s: %s", m.StopReason, m.ErrorMessage)
 				continue
@@ -153,19 +167,19 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 			piErr = fmt.Errorf("the run failed: %s", l.FinalErr)
 		case format == FormatPi && l.Type == "agent_settled":
 			if l.Aborted {
-				return Result{}, errors.New("the run was aborted")
+				return r, errors.New("the run was aborted")
 			}
 			if piErr != nil {
-				return Result{}, piErr
+				return r, piErr
 			}
 			found = true
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return Result{}, err
+		return r, err
 	}
 	if !found {
-		return Result{}, errNoResult
+		return r, errNoResult
 	}
 	return r, nil
 }

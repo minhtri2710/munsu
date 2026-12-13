@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
 )
@@ -18,16 +20,25 @@ import (
 // TestHeadlessReader: a headless reader runs once, with no pane, when its round opens; its
 // reply's verdict is its hand-in and its usage lands in seat.yaml, and a reply that opens with
 // no verdict ends it as an exit the lead is told of. An ACP harness's run is the same turn,
-// spoken over the protocol with munsu its client.
+// spoken over the protocol with munsu its client. A run that hands in with munsu done before it
+// ends keeps that first verdict, and its run is left to end, even across a watcher restart, so
+// its usage is collected once; one that then hangs is ended once it has run review_timeout and
+// counted as a run that reported nothing. A restart counts the run it replaces before the
+// watcher did, and the next run adds to it.
 func TestHeadlessReader(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, reply, verdict, exit string
-		acp                        bool
+		name, reply, verdict, exit, done string
+		acp, hang, restart               bool
 	}{
-		{"a reply that opens with a verdict", "**PASS**: sound", "PASS ", "", false},
-		{"a reply that opens with no verdict", "looks fine", "", "ended with no verdict: its reply opens with no verdict", false},
-		{"an ACP reply that opens with a verdict", "**PASS**: sound", "PASS ", "", true},
+		{"a reply that opens with a verdict", "**PASS**: sound", "PASS ", "", "", false, false, false},
+		{"a reply that opens with no verdict", "looks fine", "", "ended with no verdict: its reply opens with no verdict", "", false, false, false},
+		{"a restart before the watcher collects", "looks fine", "", "ended with no verdict: its reply opens with no verdict", "", false, false, true},
+		{"an ACP reply that opens with a verdict", "**PASS**: sound", "PASS ", "", "", true, false, false},
+		{"a munsu done before the run ends", "FAIL: later", "PASS ", "", "PASS", false, false, false},
+		{"an ACP munsu done before the run ends", "FAIL: later", "PASS ", "", "PASS", true, false, false},
+		{"a munsu done, then a run that hangs", "FAIL: later", "PASS ", "", "PASS", false, true, false},
+		{"an ACP turn that hangs, deaf to its cancel, past its deadline", "looking", "", "its output cannot be read", "", true, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -36,9 +47,14 @@ func TestHeadlessReader(t *testing.T) {
 			result := `{"type":"result","subtype":"success","is_error":false,"result":"` + tc.reply + `","total_cost_usd":0.5,"usage":{"input_tokens":7,"output_tokens":3}}`
 			noErr(t, os.MkdirAll(bin, 0o700))
 			// fakeagent prints a stream-json run and records its argv; fakeacp records its argv
-			// and the client's messages, and answers them as an ACP agent whose turn ends.
+			// and the client's messages, and answers them as an ACP agent whose turn ends. A run
+			// that hands in first ends its turn once the test writes go, or never.
+			gate := map[bool]string{false: "", true: "until [ -f \"$d/go\" ]; do sleep 0.02; done\n"}[tc.done != ""]
+			if tc.hang {
+				gate = "while :; do sleep 1; done\n"
+			}
 			files := map[string]string{
-				filepath.Join(bin, "fakeagent"): "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$(dirname \"$0\")/argv\"\ncat \"$(dirname \"$0\")/out\"\n",
+				filepath.Join(bin, "fakeagent"): "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\n" + gate + "cat \"$d/out\"\n",
 				filepath.Join(bin, "out"):       "{\"type\":\"system\"}\n" + result + "\n",
 				f.e.Home.Layouts("head.yaml"):   "name: head\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n",
 			}
@@ -55,13 +71,17 @@ func TestHeadlessReader(t *testing.T) {
 				files[f.e.Home.Harnesses("fakeacp.yaml")] = acp
 				files[f.e.Home.Verified()] = string(v) + "- {harness: fakeacp, version: \"1.0\", provider: git-worktree, args: " + a.ArgsKey("", "", nil) + "}\n"
 				files[f.e.Home.Layouts("head.yaml")] = strings.Replace(files[f.e.Home.Layouts("head.yaml")], "reviewer: {harness: fake,", "reviewer: {harness: fakeacp,", 1)
+				if tc.hang && tc.done == "" {
+					// The turn's deadline is its run's start, to the second, plus review_timeout by the wall clock.
+					files[f.e.Home.Layouts("head.yaml")] += "watch: {review_timeout: 3s}\n"
+				}
 				files[filepath.Join(bin, "fakeacp")] = "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\n" +
 					"read -r l; echo \"$l\" > \"$d/sent\"; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}'\n" +
 					"read -r l; echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'\n" +
 					"read -r l; echo \"$l\" >> \"$d/sent\"\n" +
 					"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"" + tc.reply + "\"}}}}'\n" +
 					"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"usage_update\",\"cost\":{\"amount\":0.5,\"currency\":\"USD\"}}}}'\n" +
-					"echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}}'\n" +
+					gate + "echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}}'\n" +
 					"echo 'agent log' >&2\nwhile read -r l; do :; done\n"
 			}
 			for p, body := range files {
@@ -82,10 +102,39 @@ func TestHeadlessReader(t *testing.T) {
 			}
 			f.files()
 			id, err := r.ReadIdent()
-			if err != nil {
-				t.Fatal(err)
+			noErr(t, err)
+			if tc.done != "" {
+				// The run hands in while it lives; the round closes on that verdict, a restarted
+				// watcher included, and leaves the run to end its turn.
+				noErr(t, task.Done(context.Background(), f.seatEnv("t1", "reviewer-1.r1"), tc.done, []byte("sound")))
+				f.files()
+				f.w = newWatcher(context.Background(), f.e, f.sys)
+				f.files()
+				if state, v := proc.Running(id, proc.Probe), f.read(r.Verdict()); state != proc.Alive || !strings.HasPrefix(v, tc.verdict) {
+					t.Fatalf("run %v, verdict %q after an early hand-in", state, v)
+				}
+				if tc.hang {
+					// The run is ended review_timeout after its own start, the clock it is read on.
+					f.cmu.Lock()
+					f.clock = id.Start.Add(46 * time.Minute)
+					f.cmu.Unlock()
+				} else {
+					os.WriteFile(filepath.Join(bin, "go"), nil, 0o600)
+				}
+				f.files()
 			}
 			testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return proc.Running(id, proc.Probe) == proc.Dead }, "the headless run never ended")
+			runs := 1
+			if tc.restart {
+				noErr(t, task.Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""))
+				f.files()
+				if id, err = r.ReadIdent(); err != nil {
+					t.Fatal(err)
+				}
+				testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return proc.Running(id, proc.Probe) == proc.Dead }, "the second run never ended")
+				runs = 2
+			}
+			f.files()
 			f.files()
 			argv := f.read(filepath.Join(bin, "argv"))
 			st := f.seat("t1", "reviewer-1.r1")
@@ -96,8 +145,17 @@ func TestHeadlessReader(t *testing.T) {
 			if !strings.HasPrefix(argv, map[bool]string{false: "--print --session ", true: "acp --isolate\n"}[tc.acp]) || !strings.Contains(prompt, "You run headless") || len(f.host.spawned) != 1 {
 				t.Fatalf("argv %q, prompt %q, panes %v", argv, prompt, f.host.spawned)
 			}
-			if st.Usage == nil || *st.Usage != (taskdir.Usage{InputTokens: 7, OutputTokens: 3, CostUSD: 0.5}) || f.read(r.Last()) != tc.reply+"\n" {
-				t.Fatalf("usage %+v, last %q", st.Usage, f.read(r.Last()))
+			// Each run adds once; one ended before its turn did reported nothing.
+			n := int64(runs)
+			usage, last := taskdir.Usage{InputTokens: 7 * n, OutputTokens: 3 * n, CostUSD: 0.5 * float64(n), Runs: runs}, tc.reply+"\n"
+			if tc.hang {
+				usage, last = taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUnreported: 1}, ""
+			}
+			if tc.hang && tc.acp {
+				usage = taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUSD: 0.5}
+			}
+			if st.Usage == nil || *st.Usage != usage || f.read(r.Last()) != last || st.Collected != st.Gen || st.Gen != runs || st.Collecting != nil {
+				t.Fatalf("usage %+v, last %q, collected %d of gen %d", st.Usage, f.read(r.Last()), st.Collected, st.Gen)
 			}
 			if v := f.read(r.Verdict()); !strings.HasPrefix(v, tc.verdict) || (v == "") != (tc.verdict == "") {
 				t.Fatalf("verdict %q, want %q", v, tc.verdict)
@@ -106,8 +164,22 @@ func TestHeadlessReader(t *testing.T) {
 			if (tc.exit == "") != (exit == "") || !strings.Contains(exit, tc.exit) {
 				t.Fatalf("exit notice %q, want %q", exit, tc.exit)
 			}
+			// A collect a crash cut after its event, before seat.yaml took the count, counts the
+			// run once more on the next pass and appends no second event.
+			if !tc.hang {
+				st.Collected, st.Collecting = st.Gen-1, &taskdir.Collecting{Gen: st.Gen}
+				if st.Usage.Runs == 1 {
+					st.Usage = nil
+				} else {
+					st.Usage = &taskdir.Usage{InputTokens: 7, OutputTokens: 3, CostUSD: 0.5, Runs: 1}
+				}
+				noErr(t, store.WriteYAML(r.SeatYAML(), st))
+			}
 			// The ended run is not run again.
 			f.files()
+			if st := f.seat("t1", "reviewer-1.r1"); *st.Usage != usage || st.Collected != st.Gen {
+				t.Fatalf("usage %+v after a cut collect, want %+v", st.Usage, usage)
+			}
 			if again, err := r.ReadIdent(); err != nil || again != id {
 				t.Fatalf("ident %+v %v after a later pass, want %+v", again, err, id)
 			}
@@ -123,9 +195,20 @@ func TestHeadlessReader(t *testing.T) {
 				}
 				kinds = append(kinds, ev.Kind+" "+ev.Seat+ev.Detail)
 			}
-			wantKinds := []string{"task.started ", "round.opened " + rd[0].Sha, "headless.completed reviewer-1.r1input_tokens=7 output_tokens=3 cost_usd=0.5"}
-			if tc.verdict != "" {
-				wantKinds = append(wantKinds, "round.closed PASS")
+			wantKinds, completed := []string{"task.started ", "round.opened " + rd[0].Sha}, "headless.completed reviewer-1.r1gen=1 input_tokens=7 output_tokens=3 cost_usd=0.5"
+			switch {
+			case tc.restart:
+				wantKinds = append(wantKinds, completed, strings.Replace(completed, "gen=1", "gen=2", 1))
+			case tc.hang && tc.done == "":
+				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1gen=1 tokens=unreported cost_usd=0.5 failed")
+			case tc.hang:
+				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1gen=1 tokens=unreported cost=unreported failed")
+			case tc.done != "":
+				wantKinds = append(wantKinds, "round.closed PASS", completed)
+			case tc.verdict != "":
+				wantKinds = append(wantKinds, completed, "round.closed PASS")
+			default:
+				wantKinds = append(wantKinds, completed)
 			}
 			if err != nil || !slices.Equal(kinds, wantKinds) {
 				t.Fatalf("events %q, want %q: %v", kinds, wantKinds, err)

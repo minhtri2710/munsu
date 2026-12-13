@@ -21,6 +21,31 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// headlessSpent makes t1's readers headless under max_tokens 100, each with no run yet, as the
+// watcher had not started one, and its usage collected: reviewer-1.r1's at tokens.
+func headlessSpent(tokens int64) func(*fixture, *Task) {
+	return func(f *fixture, tk *Task) {
+		r := tk.Layout.Roles["reviewer"]
+		r.Headless = true
+		tk.Layout.Roles["reviewer"], tk.Layout.Limits.MaxTokens = r, 100
+		ly, _ := yaml.Marshal(tk.Layout)
+		errs := []error{os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600), os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"headless: {args: [-p], format: claude-stream-json}\n"), 0o600)}
+		for i, name := range []string{"reviewer-1.r1", "reviewer-2.r1"} {
+			s, _ := tk.seat(name)
+			s.Collected, s.Usage = s.Gen, &taskdir.Usage{InputTokens: tokens * int64(1-i), Runs: 1, CostUnreported: 1}
+			errs = append(errs, store.WriteYAML(tk.SeatDir(name).SeatYAML(), s), os.Remove(tk.SeatDir(name).Ident()))
+		}
+		if err := errors.Join(errs...); err != nil {
+			f.t.Fatal(err)
+		}
+		nt, err := Load(f.e, tk.ID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		*tk = *nt
+	}
+}
+
 func TestRestartRefusals(t *testing.T) {
 	t.Parallel()
 	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
@@ -70,6 +95,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass})
 		}, ""},
+		{"headless reader at its task's max_tokens", "reviewer-1.r1", "", headlessSpent(100), "task t1 has spent 100 of its max_tokens 100, so seat t1/reviewer-1.r1 does not restart"},
+		{"headless reader under its task's max_tokens", "reviewer-1.r1", "", headlessSpent(99), ""},
 		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
 			if err := os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600); err != nil {
 				f.t.Fatal(err)
@@ -159,6 +186,13 @@ func TestRestartRefusals(t *testing.T) {
 				return
 			}
 			s, _ := tk.seat(tc.seat)
+			// A headless seat has no pane to close or spawn: the watcher starts its next run.
+			if tk.Headless(tc.seat) {
+				if len(f.host.killed)+len(f.host.spawned) != 0 || s.Gen != before.Gen+1 || s.Usage.InputTokens != 99 {
+					t.Fatalf("headless restart killed %v spawned %v, seat %+v", f.host.killed, f.host.spawned, s)
+				}
+				return
+			}
 			if ran != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
 				t.Fatalf("ran %v, killed %v", ran, f.host.killed)
 			}

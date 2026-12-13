@@ -1315,11 +1315,16 @@ func TestReviewRounds(t *testing.T) {
 // spent commits work on t1's hand-in seat and gives it a usage of cost and tokens, split
 // between input and output.
 func spent(cost float64, tokens int64) func(*fixture, *Task) {
+	return spentAs(taskdir.Usage{InputTokens: tokens - tokens/2, OutputTokens: tokens / 2, CostUSD: cost, Runs: 1})
+}
+
+// spentAs is spent with usage u.
+func spentAs(u taskdir.Usage) func(*fixture, *Task) {
 	return func(f *fixture, tk *Task) {
 		f.work(tk)
 		s, err := tk.seat("soldier-1")
 		if err == nil {
-			s.Usage = &taskdir.Usage{InputTokens: tokens - tokens/2, OutputTokens: tokens / 2, CostUSD: cost}
+			s.Usage = &u
 			err = store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
 		}
 		if err != nil {
@@ -1350,6 +1355,10 @@ func TestReviewRefusals(t *testing.T) {
 		{"cost under max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.4999, 0), ""},
 		{"tokens at max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 100), "task t1 has spent 100 of its max_tokens 100"},
 		{"tokens under max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 99), ""},
+		{"unreported cost with max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spentAs(taskdir.Usage{Runs: 2, CostUnreported: 1, CostUSD: 0.1}), "max_cost_usd $0.5000, and 1 headless run reported no cost, so its spend is unknown, so no new review round opens"},
+		{"unreported cost with only max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, CostUnreported: 1, InputTokens: 10}), ""},
+		{"unreported tokens with max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, TokensUnreported: 1}), "max_tokens 100, and 1 headless run reported no tokens"},
+		{"unreported tokens with no budget", duoBoard, spentAs(taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUnreported: 1}), ""},
 		{"unreadable usage with a budget", duoBoard + "limits: {max_tokens: 100}\n", func(f *fixture, tk *Task) {
 			f.work(tk)
 			os.MkdirAll(string(tk.SeatDir("helper-1")), 0o700)

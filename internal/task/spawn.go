@@ -287,6 +287,13 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		n, _ := taskdir.ParseName(name)
 		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
 	}
+	// The run of a headless seat that ran and is not yet counted is counted before its output
+	// goes, so a restart keeps what it spent.
+	if id.PID != 0 && r.Headless && s.Collected < s.Gen {
+		if _, _, _, err := t.Collect(e, name, s); err != nil {
+			return fmt.Errorf("seat %s: count what its last run spent: %w", t.tag(name), err)
+		}
+	}
 	if s.Tmp == "" {
 		s.Tmp = e.Home.Tmp(seatTmp())
 	}

@@ -246,7 +246,7 @@ type Seat struct {
 	HandinQueued          bool   `json:"handin_queued,omitempty"`
 	// NextUnreadable is why the seat's latest body cannot be read, which leaves Next empty.
 	NextUnreadable string `json:"next_unreadable,omitempty"`
-	// Usage is what a headless seat's last run spent.
+	// Usage is what a headless seat's runs spent, as taskdir.Seat.Spent reads it.
 	Usage *taskdir.Usage `json:"usage,omitempty"`
 	// Busy: the seat is alive and its hook state reads busy.
 	Busy bool `json:"-"`
@@ -451,17 +451,13 @@ func stoppedView(r *task.Record) Task {
 // usage sums the usage of v's seats, of only those named in names when names is not nil; nil
 // when none has any.
 func usage(v Task, names []string) *taskdir.Usage {
-	var sum taskdir.Usage
-	found := false
+	var sum *taskdir.Usage
 	for _, s := range v.Seats {
-		if s.Usage != nil && (names == nil || slices.Contains(names, s.Name)) {
-			sum, found = sum.Add(*s.Usage), true
+		if names == nil || slices.Contains(names, s.Name) {
+			sum = taskdir.Sum(sum, s.Usage)
 		}
 	}
-	if !found {
-		return nil
-	}
-	return &sum
+	return sum
 }
 
 func roundsUnreadable(dir taskdir.Dir, err error) string {
@@ -506,7 +502,7 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 			sv.ExitUnreadable = esc.Strip("why it stopped: " + esc.OneLine(xerr.Error()))
 		}
 		_, sv.Dynamic = t.Dynamic[name]
-		sv.Status, sv.Percent, sv.Usage = ss.Status.Text, ss.Status.Percent, st.Usage
+		sv.Status, sv.Percent, sv.Usage = ss.Status.Text, ss.Status.Percent, st.Spent(t.Headless(name), ss.IdentErr == nil)
 		more(&sv, ss, sd)
 		out = append(out, sv)
 	}

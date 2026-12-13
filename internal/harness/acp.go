@@ -2,12 +2,15 @@ package harness
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // acpVersion is the Agent Client Protocol version RunACP speaks.
@@ -30,15 +33,18 @@ type acpMsg struct {
 }
 
 type acpClient struct {
-	sc *bufio.Scanner
-	w  io.Writer
-	id int
+	ctx context.Context
+	sc  *bufio.Scanner
+	w   *os.File
+	id  int
+	// mu holds a write to the agent, and session, which a cancel reads.
+	mu sync.Mutex
 
 	session, msgID string
 	text           strings.Builder
 	// fresh is a tool call since the last reply chunk: the next chunk starts a new reply.
 	fresh bool
-	cost  float64
+	cost  *float64
 }
 
 // RunACP runs one prompt turn of an Agent Client Protocol agent whose stdout is r and stdin w,
@@ -48,10 +54,15 @@ type acpClient struct {
 // reports and the USD cost the last usage_update reports. Every permission request is
 // rejected and every other request the agent makes is refused, so the agent writes nothing
 // through munsu. A turn that ends other than end_turn, an error answer, a malformed message or
-// output that ends early is an error.
-func RunACP(r io.Reader, w io.Writer, cwd, prompt string) (Result, error) {
-	c := &acpClient{sc: bufio.NewScanner(r), w: w}
+// output that ends early is an error. Once ctx ends, a prompt in flight is sent session/cancel and
+// gets grace to end its turn; then, or at once with none in flight, every read and write of the
+// agent stops, so a hung agent holds RunACP no longer.
+func RunACP(ctx context.Context, r, w *os.File, cwd, prompt string, grace time.Duration) (Result, error) {
+	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w}
 	c.sc.Buffer(nil, 8<<20)
+	returned := make(chan struct{})
+	defer close(returned)
+	defer context.AfterFunc(ctx, func() { c.cancel(r, grace, returned) })()
 	var init struct {
 		ProtocolVersion int `json:"protocolVersion"`
 	}
@@ -71,7 +82,9 @@ func RunACP(r io.Reader, w io.Writer, cwd, prompt string) (Result, error) {
 	if sess.SessionID == "" {
 		return Result{}, errors.New("session/new gave no sessionId")
 	}
+	c.mu.Lock()
 	c.session = sess.SessionID
+	c.mu.Unlock()
 	var done struct {
 		StopReason string `json:"stopReason"`
 		Usage      *struct {
@@ -82,22 +95,55 @@ func RunACP(r io.Reader, w io.Writer, cwd, prompt string) (Result, error) {
 		} `json:"usage"`
 	}
 	text := []map[string]string{{"type": "text", "text": prompt}}
-	if err := c.call("session/prompt", map[string]any{"sessionId": c.session, "prompt": text}, &done); err != nil {
-		return Result{}, err
+	err := c.call("session/prompt", map[string]any{"sessionId": c.session, "prompt": text}, &done)
+	// A turn that fails still reports the cost its updates gave before.
+	var res Result
+	if c.cost != nil {
+		res.Usage.CostUSD, res.Usage.Cost = *c.cost, true
 	}
-	if done.StopReason != "end_turn" {
-		return Result{}, fmt.Errorf("the turn ended with %s", done.StopReason)
+	if u := done.Usage; err == nil && u != nil {
+		res.Usage.InputTokens, res.Usage.OutputTokens, res.Usage.Tokens = u.Input+u.CachedRead+u.CachedWrite, u.Output, true
 	}
-	res := Result{Text: c.text.String(), Usage: Usage{CostUSD: c.cost}}
-	if u := done.Usage; u != nil {
-		res.Usage.InputTokens, res.Usage.OutputTokens = u.Input+u.CachedRead+u.CachedWrite, u.Output
+	if err == nil && done.StopReason != "end_turn" {
+		err = fmt.Errorf("the turn ended with %s", done.StopReason)
 	}
+	if err != nil {
+		return res, err
+	}
+	res.Text = c.text.String()
 	return res, nil
+}
+
+// cancel asks the agent to end the turn in flight, then stops every read and write of it once
+// grace passes or at once when it cannot ask, unless RunACP returns first.
+func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}) {
+	if c.mu.TryLock() {
+		session := c.session
+		if session != "" {
+			c.w.SetWriteDeadline(time.Now().Add(grace))
+			c.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}})
+		}
+		c.mu.Unlock()
+		if session != "" {
+			select {
+			case <-done:
+				return
+			case <-time.After(grace):
+			}
+		}
+	}
+	r.SetReadDeadline(time.Unix(1, 0))
+	c.w.SetWriteDeadline(time.Unix(1, 0))
 }
 
 // call sends request method and reads the agent's messages until its answer, which it decodes
 // into result, taking the agent's updates and answering its requests on the way.
-func (c *acpClient) call(method string, params, result any) error {
+func (c *acpClient) call(method string, params, result any) (err error) {
+	defer func() {
+		if err != nil && c.ctx.Err() != nil {
+			err = fmt.Errorf("the agent did not answer %s before its deadline: %w", method, context.Cause(c.ctx))
+		}
+	}()
 	c.id++
 	if err := c.send(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params}); err != nil {
 		return fmt.Errorf("send %s: %w", method, err)
@@ -134,6 +180,13 @@ func (c *acpClient) call(method string, params, result any) error {
 }
 
 func (c *acpClient) send(m map[string]any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.write(m)
+}
+
+// write sends m; the caller holds mu.
+func (c *acpClient) write(m map[string]any) error {
 	b, err := json.Marshal(m)
 	if err != nil {
 		return err
@@ -202,7 +255,7 @@ func (c *acpClient) update(m acpMsg) {
 		c.fresh = true
 	case "usage_update":
 		if u.Cost != nil && u.Cost.Currency == "USD" {
-			c.cost = u.Cost.Amount
+			c.cost = &u.Cost.Amount
 		}
 	}
 }
@@ -216,12 +269,18 @@ func ACPLine(res Result, err error) []byte {
 		Output int64 `json:"output_tokens"`
 	}
 	l := struct {
-		Type    string  `json:"type"`
-		IsError bool    `json:"is_error,omitempty"`
-		Result  string  `json:"result"`
-		Cost    float64 `json:"total_cost_usd"`
-		Usage   usage   `json:"usage"`
-	}{Type: acpResult, Result: res.Text, Cost: res.Usage.CostUSD, Usage: usage{res.Usage.InputTokens, res.Usage.OutputTokens}}
+		Type    string   `json:"type"`
+		IsError bool     `json:"is_error,omitempty"`
+		Result  string   `json:"result"`
+		Cost    *float64 `json:"total_cost_usd,omitempty"`
+		Usage   *usage   `json:"usage,omitempty"`
+	}{Type: acpResult, Result: res.Text}
+	if u := res.Usage; u.Cost {
+		l.Cost = &u.CostUSD
+	}
+	if u := res.Usage; u.Tokens {
+		l.Usage = &usage{u.InputTokens, u.OutputTokens}
+	}
 	if err != nil {
 		l.IsError, l.Result = true, err.Error()
 	}

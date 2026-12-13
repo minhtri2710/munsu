@@ -176,9 +176,14 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 		return
 	}
 	e := w.e
-	for _, s := range readers {
+	for i, s := range readers {
 		if !w.same(t) {
 			return
+		}
+		// A headless reader that handed in is left to end its turn, so the file pass collects
+		// its run; it lingers no longer than review_timeout.
+		if v := verdicts[i].Verdict; v != "" && v != taskdir.VerdictAbsent && t.Headless(s) {
+			continue
 		}
 		w.off(func() { err = t.Kill(e, host, s) })
 		if err != nil {

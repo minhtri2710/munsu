@@ -2,11 +2,13 @@ package harness
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestRunACP runs RunACP against a fake agent that answers each of the client's messages with
@@ -32,18 +34,24 @@ func TestRunACP(t *testing.T) {
 		err   string
 		// sent are tokens the client's messages to the agent hold.
 		sent []string
+		// hang keeps the agent's output open after its turns, and the turn gets 50ms.
+		hang bool
 	}{
 		{"a turn that ends with a verdict", [][]string{{init}, {sess}, {say("looking"), tool, perm, say("PASS the diff "), say("is sound"), other, cost, ended}},
-			"PASS the diff is sound", Usage{100, 4, 0.25}, "", []string{`"id":"p1"`, `"optionId":"no"`}},
+			"PASS the diff is sound", Usage{100, 4, 0.25, true, true}, "", []string{`"id":"p1"`, `"optionId":"no"`}, false},
 		{"a permission request with no reject option", [][]string{{init}, {sess}, {strings.Replace(perm, `"reject_once"`, `"allow_always"`, 1), say("PASS ok"), ended}},
-			"PASS ok", Usage{100, 4, 0}, "", []string{`"outcome":"cancelled"`}},
+			"PASS ok", Usage{100, 4, 0, true, false}, "", []string{`"outcome":"cancelled"`}, false},
 		{"a request the client offers no answer to", [][]string{{init}, {sess}, {`{"jsonrpc":"2.0","id":9,"method":"fs/write_text_file","params":{"sessionId":"s1","path":"/x","content":"y"}}`, say("PASS ok"), ended}},
-			"PASS ok", Usage{100, 4, 0}, "", []string{`"id":9`, `"code":-32601`}},
-		{"a turn the agent cancels", [][]string{{init}, {sess}, {say("looking"), `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`}}, "", Usage{}, "ended with cancelled", nil},
-		{"a prompt the agent fails", [][]string{{init}, {sess}, {`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"overloaded"}}`}}, "", Usage{}, "session/prompt failed: overloaded", nil},
-		{"a malformed message", [][]string{{init}, {sess}, {say("looking"), "{not json"}}, "", Usage{}, "malformed message", nil},
-		{"an agent that exits mid-turn", [][]string{{init}, {sess}, {say("looking")}}, "", Usage{}, "ended before it answered session/prompt", nil},
-		{"an agent of another protocol version", [][]string{{strings.Replace(init, `"protocolVersion":1`, `"protocolVersion":2`, 1)}}, "", Usage{}, "ACP version 2", nil},
+			"PASS ok", Usage{100, 4, 0, true, false}, "", []string{`"id":9`, `"code":-32601`}, false},
+		{"a turn the agent cancels", [][]string{{init}, {sess}, {say("looking"), cost, `{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`}}, "", Usage{CostUSD: 0.25, Cost: true}, "ended with cancelled", nil, false},
+		{"a prompt the agent fails", [][]string{{init}, {sess}, {`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"overloaded"}}`}}, "", Usage{}, "session/prompt failed: overloaded", nil, false},
+		{"a malformed message", [][]string{{init}, {sess}, {say("looking"), "{not json"}}, "", Usage{}, "malformed message", nil, false},
+		{"an agent that exits mid-turn", [][]string{{init}, {sess}, {say("looking")}}, "", Usage{}, "ended before it answered session/prompt", nil, false},
+		{"an agent of another protocol version", [][]string{{strings.Replace(init, `"protocolVersion":1`, `"protocolVersion":2`, 1)}}, "", Usage{}, "ACP version 2", nil, false},
+		{"a turn past its deadline that the agent cancels", [][]string{{init}, {sess}, {say("looking"), cost}, {`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}`}},
+			"", Usage{CostUSD: 0.25, Cost: true}, "ended with cancelled", []string{`"method":"session/cancel"`, `"sessionId":"s1"`}, true},
+		{"an agent deaf to its cancel", [][]string{{init}, {sess}, {say("looking"), cost}}, "", Usage{CostUSD: 0.25, Cost: true}, "did not answer session/prompt before its deadline", []string{`"method":"session/cancel"`}, true},
+		{"an agent that hangs before its session", [][]string{{init}}, "", Usage{}, "did not answer session/new before its deadline", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// OS pipes buffer, as a real agent's stdio does, so a client's answer never waits on
@@ -68,12 +76,24 @@ func TestRunACP(t *testing.T) {
 						io.WriteString(toClient, l+"\n")
 					}
 				}
-				toClient.Close()
+				if !tc.hang {
+					toClient.Close()
+				}
 				for sc.Scan() {
 					sent = append(sent, sc.Text())
 				}
+				toClient.Close()
 			}()
-			r, err := RunACP(fromAgent, fromClient, "/tree", "read the diff")
+			ctx, cancel := context.WithCancel(t.Context())
+			if tc.hang {
+				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+			}
+			defer cancel()
+			began := time.Now()
+			r, err := RunACP(ctx, fromAgent, fromClient, "/tree", "read the diff", 100*time.Millisecond)
+			if took := time.Since(began); took > 5*time.Second {
+				t.Fatalf("RunACP took %v", took)
+			}
 			fromClient.Close()
 			<-done
 			if r.Text != tc.text || r.Usage != tc.usage || (tc.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.err) {

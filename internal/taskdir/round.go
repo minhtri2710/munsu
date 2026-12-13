@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -91,6 +92,17 @@ const (
 
 // Verdicts are the verdicts a reader ends with.
 var Verdicts = []Verdict{VerdictPass, VerdictFail, VerdictBlocked}
+
+// Opening is the verdict a headless reply opens with, its first word past markdown marks and
+// punctuation.
+func Opening(text string) (Verdict, bool) {
+	f := strings.Fields(strings.TrimLeft(text, "#*_` \t\n"))
+	if len(f) == 0 {
+		return "", false
+	}
+	v := Verdict(strings.TrimRight(f[0], "*_`:.,;-"))
+	return v, slices.Contains(Verdicts, v)
+}
 
 // Mark is a reader's verdict file, one line: its Verdict, then Rest, the request id of the
 // hand-in a munsu done verdict came in, or why an ABSENT reader is absent. A zero Mark is none.

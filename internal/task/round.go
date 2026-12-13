@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -201,28 +202,35 @@ func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 	return fmt.Errorf("hand-in %s: commits %s were not committed by %s, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again", sha, strings.Join(odd, ", "), t.tag(seat))
 }
 
-// Usage sums what t's seats spent, each its seat.yaml's usage: its headless run's last, so a
-// rerun's replaces the one before. err joins each seat.yaml that cannot be read.
+// Usage sums what t's seats spent, each as Seat.Spent reads it. err joins each seat.yaml or
+// ident that cannot be read.
 func (t *Task) Usage() (taskdir.Usage, error) {
 	names, err := t.dir.SeatNames()
 	errs := []error{err}
 	var u taskdir.Usage
 	for _, s := range names {
 		st, err := t.seat(s)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		_, ierr := os.Lstat(t.SeatDir(s).Ident())
+		if err == nil && ierr != nil && !errors.Is(ierr, fs.ErrNotExist) {
+			err = ierr
+		}
+		if err != nil {
 			errs = append(errs, err)
-		case st.Usage != nil:
-			u = u.Add(*st.Usage)
+		} else if sp := st.Spent(t.Headless(s), ierr == nil); sp != nil {
+			u = u.Add(*sp)
 		}
 	}
 	return u, errors.Join(errs...)
 }
 
-// overBudget refuses a new round once t has spent its layout's max_cost_usd or max_tokens; a
-// usage that cannot be read refuses too while a cap is set.
-func (t *Task) overBudget() error {
+// overBudget refuses what would charge t more, with what the clause that says what is refused, once t has spent its layout's
+// max_cost_usd or max_tokens. While a cap is set, a spend it cannot count refuses too: a usage
+// that cannot be read, a run not yet counted, or a run that reported none of what the cap
+// counts, as unmetered spend is not free. With no cap it refuses nothing.
+func (t *Task) overBudget(what string) error {
 	lim := t.Layout.Limits
 	if lim.MaxCostUSD == 0 && lim.MaxTokens == 0 {
 		return nil
@@ -237,10 +245,17 @@ func (t *Task) overBudget() error {
 		why = fmt.Sprintf("task %s has spent $%.4f of its max_cost_usd $%.4f", t.ID, u.CostUSD, lim.MaxCostUSD)
 	case lim.MaxTokens > 0 && tokens >= lim.MaxTokens:
 		why = fmt.Sprintf("task %s has spent %d of its max_tokens %d", t.ID, tokens, lim.MaxTokens)
+	case u.Uncollected > 0:
+		return &refusal.Refusal{Why: fmt.Sprintf("task %s has a budget, and %s not yet counted, so %s", t.ID, Plural(u.Uncollected, "1 headless run is", fmt.Sprintf("%d headless runs are", u.Uncollected)), what),
+			Step: "the watcher counts a run once it ends; check with munsu ls " + t.ID + ", then try again"}
+	case lim.MaxCostUSD > 0 && u.CostUnreported > 0:
+		why = fmt.Sprintf("task %s has max_cost_usd $%.4f, and %s reported no cost, so its spend is unknown", t.ID, lim.MaxCostUSD, Count(u.CostUnreported, "headless run"))
+	case lim.MaxTokens > 0 && u.TokensUnreported > 0:
+		why = fmt.Sprintf("task %s has max_tokens %d, and %s reported no tokens, so its spend is unknown", t.ID, lim.MaxTokens, Count(u.TokensUnreported, "headless run"))
 	default:
 		return nil
 	}
-	return &refusal.Refusal{Why: why + ", so no new review round opens", Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit())}
+	return &refusal.Refusal{Why: why + ", so " + what, Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit())}
 }
 
 // convene opens a council's one round on the base sha, once.
@@ -260,7 +275,7 @@ func (t *Task) convene(ctx context.Context, e Env) error {
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
 // superseded. A task at its budget opens none (overBudget). The caller holds the task flock.
 func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded taskdir.Round, err error) {
-	if err := t.overBudget(); err != nil {
+	if err := t.overBudget("no new review round opens"); err != nil {
 		return 0, taskdir.Round{}, err
 	}
 	host, err := e.Host(t.Host)

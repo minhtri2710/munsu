@@ -141,20 +141,65 @@ type Seat struct {
 	// Ran is whether Session has run: a spawn saw its ident, which it then deletes, so a spawn
 	// that fails before the next ident still resumes it.
 	Ran bool `yaml:"ran,omitempty"`
-	// Usage is what a headless seat's last run spent, once that run ended with a result.
+	// Usage is what every collected run of a headless seat spent, each generation's once.
 	Usage *Usage `yaml:"usage,omitempty"`
+	// Collected is the last generation whose headless run is counted in Usage, whether or not
+	// it gave the seat's verdict.
+	Collected int `yaml:"collected,omitempty"`
+	// Collecting is set while generation Gen's collect has not yet counted it: its
+	// headless.completed event, if one was appended, lies past byte Offset of the journal.
+	Collecting *Collecting `yaml:"collecting,omitempty"`
 }
 
-// Usage is what one headless run spent; CostUSD is 0 from a harness that prints no cost.
+type Collecting struct {
+	Gen    int   `yaml:"gen"`
+	Offset int64 `yaml:"offset"`
+}
+
+// Usage is what headless runs spent: Runs collected runs, of which TokensUnreported reported
+// no tokens and CostUnreported no cost, so the sums leave out what those spent; Uncollected,
+// never stored, counts runs started and not yet collected, whose spend is unknown. A usage with
+// any of the three is incomplete.
 type Usage struct {
-	InputTokens  int64   `yaml:"input_tokens" json:"input_tokens"`
-	OutputTokens int64   `yaml:"output_tokens" json:"output_tokens"`
-	CostUSD      float64 `yaml:"cost_usd,omitempty" json:"cost_usd,omitempty"`
+	InputTokens      int64   `yaml:"input_tokens" json:"input_tokens"`
+	OutputTokens     int64   `yaml:"output_tokens" json:"output_tokens"`
+	CostUSD          float64 `yaml:"cost_usd" json:"cost_usd"`
+	Runs             int     `yaml:"runs" json:"runs"`
+	TokensUnreported int     `yaml:"tokens_unreported,omitempty" json:"tokens_unreported,omitempty"`
+	CostUnreported   int     `yaml:"cost_unreported,omitempty" json:"cost_unreported,omitempty"`
+	Uncollected      int     `yaml:"-" json:"uncollected,omitempty"`
 }
 
-// Add is u with v's spend added.
+// Add is u with v's spend and runs added.
 func (u Usage) Add(v Usage) Usage {
-	return Usage{InputTokens: u.InputTokens + v.InputTokens, OutputTokens: u.OutputTokens + v.OutputTokens, CostUSD: u.CostUSD + v.CostUSD}
+	return Usage{InputTokens: u.InputTokens + v.InputTokens, OutputTokens: u.OutputTokens + v.OutputTokens, CostUSD: u.CostUSD + v.CostUSD,
+		Runs: u.Runs + v.Runs, TokensUnreported: u.TokensUnreported + v.TokensUnreported, CostUnreported: u.CostUnreported + v.CostUnreported,
+		Uncollected: u.Uncollected + v.Uncollected}
+}
+
+// Sum adds up us, nil ones left out; nil when all are.
+func Sum(us ...*Usage) *Usage {
+	var sum *Usage
+	for _, u := range us {
+		if u != nil {
+			s := *u
+			if sum != nil {
+				s = sum.Add(*u)
+			}
+			sum = &s
+		}
+	}
+	return sum
+}
+
+// Spent is what seat s spent, the one reading of it that seat, round, task, ls and a budget
+// share: its collected runs, and its run not yet collected, when it is headless and ran, an
+// ident of its generation on disk, past Collected. nil for none.
+func (s *Seat) Spent(headless, ran bool) *Usage {
+	if !headless || !ran || s.Collected >= s.Gen {
+		return Sum(s.Usage)
+	}
+	return Sum(s.Usage, &Usage{Uncollected: 1})
 }
 
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
