@@ -36,7 +36,10 @@ func (t *Task) SeatAlive(e Env, host pane.Host, name string, id proc.Ident) proc
 
 // StartHeadless runs headless seat name's harness once, its own process group, in the seat's
 // tree with the seat's env, its stdout and stderr to the seat's headless.out, and writes its
-// ident. The caller holds the task's flock and reaps the run with wait.
+// ident. An ACP harness's stdin and stdout are the protocol instead: wait runs the turn as its
+// client and adds the turn's end to headless.out while the run lives, so a pass that finds the
+// run gone reads it, then closes the run's stdin and ends its group, as the turn is all it
+// runs for. The caller holds the task's flock and reaps the run with wait.
 func StartHeadless(e Env, t *Task, name string) (wait func() error, err error) {
 	s, err := t.seat(name)
 	if err != nil {
@@ -62,13 +65,34 @@ func StartHeadless(e Env, t *Task, name string) (wait func() error, err error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
 	var list []string
 	for k, v := range env {
 		list = append(list, k+"="+v)
 	}
-	pid, wait, err := proc.Start(argv, list, sp.Cwd, f)
+	acp := a.Headless.Format == harness.FormatACP
+	// pipes are the run's stdin and stdout ends, then munsu's: written, read.
+	var pipes [4]*os.File
+	closeAll := func() {
+		for _, p := range append(pipes[:], f) {
+			if p != nil {
+				p.Close()
+			}
+		}
+	}
+	stdin, stdout := (*os.File)(nil), f
+	if acp {
+		if pipes[0], pipes[2], err = os.Pipe(); err == nil {
+			pipes[3], pipes[1], err = os.Pipe()
+		}
+		if err != nil {
+			closeAll()
+			return nil, err
+		}
+		stdin, stdout = pipes[0], pipes[1]
+	}
+	pid, reap, err := proc.Start(argv, list, sp.Cwd, stdin, stdout, f)
 	if err != nil {
+		closeAll()
 		return nil, err
 	}
 	id, err := e.Sys.probe(pid)
@@ -78,8 +102,23 @@ func StartHeadless(e Env, t *Task, name string) (wait func() error, err error) {
 	}
 	if err != nil {
 		e.Sys.kill(-pid, syscall.SIGKILL)
-		wait()
+		closeAll()
+		reap()
 		return nil, err
 	}
-	return wait, nil
+	if !acp {
+		f.Close()
+		return reap, nil
+	}
+	pipes[0].Close()
+	pipes[1].Close()
+	return func() error {
+		defer f.Close()
+		res, err := harness.RunACP(pipes[3], pipes[2], sp.Cwd, sp.Prompt)
+		f.Write(harness.ACPLine(res, err))
+		pipes[2].Close()
+		pipes[3].Close()
+		e.Sys.kill(-pid, syscall.SIGTERM)
+		return reap()
+	}, nil
 }

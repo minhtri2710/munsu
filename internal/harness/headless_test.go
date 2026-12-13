@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -50,6 +51,9 @@ func TestParseHeadless(t *testing.T) {
 {"type":"agent_settled","aborted":false}`, "", "the run failed: overloaded", Usage{}},
 		{"pi error then a retry that answers", FormatPi, piFailed + strings.SplitN(piRun, "\n", 7)[6], "PASS the diff is sound", "", Usage{1060, 30, 0.0025}},
 		{"pi aborted", FormatPi, `{"type":"agent_settled","aborted":true}`, "", "aborted", Usage{}},
+		{"acp turn", FormatACP, "agent stderr" + string(ACPLine(Result{"PASS the diff is sound", Usage{100, 4, 0.25}}, nil)), "PASS the diff is sound", "", Usage{100, 4, 0.25}},
+		{"acp turn that failed", FormatACP, string(ACPLine(Result{}, errors.New("session/prompt failed: overloaded"))), "", "the run failed: session/prompt failed: overloaded", Usage{}},
+		{"acp run that never ended its turn", FormatACP, "agent stderr\n", "", "no result line", Usage{}},
 		{"pi cut before it settles", FormatPi, strings.Split(piRun, "\n{\"type\":\"agent_settled\"")[0], "", "no result line", Usage{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -112,7 +112,8 @@ type Isolate struct {
 
 // Headless is how a harness runs one turn with no pane: Args follow command in place of the
 // session flags, and the run prints its answer and token usage on stdout in Format, which
-// ParseHeadless reads.
+// ParseHeadless reads. A FormatACP run speaks the Agent Client Protocol on stdio instead, with
+// munsu its client, and takes no prompt_arg.
 type Headless struct {
 	Args   []string `yaml:",omitempty"`
 	Format string   `yaml:",omitempty"`
@@ -300,7 +301,12 @@ func (x *expander) argv() []string {
 	out := x.all(slices.Concat(a.Command, session, a.Approval, a.Args,
 		x.role("model", x.s.Model, a.Model), x.role("effort", x.s.Effort, a.Effort)))
 	out = append(out, x.s.RoleArgs...)
-	return append(out, x.all(slices.Concat(a.DenyTools, iso, a.PromptArg))...)
+	prompt := a.PromptArg
+	if x.s.Headless && a.Headless.Format == FormatACP {
+		// An ACP run takes its prompt through the protocol.
+		prompt = nil
+	}
+	return append(out, x.all(slices.Concat(a.DenyTools, iso, prompt))...)
 }
 
 func (x *expander) role(key, val string, tmpl []string) []string {

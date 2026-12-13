@@ -20,9 +20,13 @@ const (
 	// FormatPi is pi -p --mode json: each assistant message_end is a reply with its usage and
 	// cost, and agent_settled ends the run.
 	FormatPi = "pi-jsonl"
+	// FormatACP is an Agent Client Protocol agent on stdio: munsu is its client (RunACP), so its
+	// stdout is the protocol, and the client adds one line to the run's output when the turn
+	// ends (ACPLine).
+	FormatACP = "acp"
 )
 
-var Formats = []string{FormatClaude, FormatCodex, FormatPi}
+var Formats = []string{FormatClaude, FormatCodex, FormatPi, FormatACP}
 
 // Usage is what one headless run spent; CostUSD is 0 from a harness that prints no cost.
 type Usage struct {
@@ -115,6 +119,14 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 			r.Text, r.Usage.CostUSD, found = l.Result, l.Cost, true
 			if u := l.Usage; u != nil {
 				r.Usage.InputTokens, r.Usage.OutputTokens = u.Input+u.CacheCreate+u.CacheRead, u.Output
+			}
+		case format == FormatACP && l.Type == acpResult:
+			if l.IsError {
+				return Result{}, fmt.Errorf("the run failed: %s", l.Result)
+			}
+			r.Text, r.Usage.CostUSD, found = l.Result, l.Cost, true
+			if u := l.Usage; u != nil {
+				r.Usage.InputTokens, r.Usage.OutputTokens = u.Input, u.Output
 			}
 		case format == FormatCodex && l.Type == "item.completed" && l.Item.Type == "agent_message":
 			r.Text = l.Item.Text

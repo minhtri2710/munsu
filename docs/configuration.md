@@ -53,6 +53,8 @@ survives spec edits. `schedule rm` removes both files, not any tasks already sta
 
 An adapter describes how to find and launch a harness, start or resume a session, set arguments and environment, and detect readiness or attention in its pane. It can describe isolation and approval behavior. Installing munsu does not install these harness programs. Use `munsu harness list`, `munsu harness show <name>`, or `munsu harness verify <name> --project <project>` to inspect or check one. The schema is [`harness.Adapter`](../internal/harness/harness.go).
 
+The optional `headless` block lets a read role run without a pane. `args` replace the session flags, and `format` is one of `claude-stream-json`, `codex-jsonl`, `pi-jsonl` or `acp`. Use `acp` for any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio. munsu is its read-only client and sends the prompt over the protocol rather than through `prompt_arg` (see [architecture](architecture.md#headless-readers)). For example, `headless: {args: [acp], format: acp}` runs `<command> acp`.
+
 ## Layouts and prompts
 
 | Location | Source |
