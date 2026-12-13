@@ -25,30 +25,55 @@ func TestSkill(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
 		write(t, r.h.Config(), []byte("bogus: [\n"))
-		if code := r.run("skill"); code != 0 {
-			t.Fatalf("tty=%v: exit %d: %s", tty, code, r.err.String())
-		}
-		out := r.out.String()
-		if strings.Contains(out, "\x1b") || r.err.Len() > 0 {
-			t.Errorf("tty=%v: ANSI or stderr: %q", tty, r.err.String())
-		}
-		rest, ok := strings.CutPrefix(out, "---\n")
-		front, body, ok2 := strings.Cut(rest, "\n---\n")
-		if !ok || !ok2 {
-			t.Fatalf("tty=%v: no frontmatter", tty)
-		}
-		var fm struct{ Name, Description string }
-		dec := yaml.NewDecoder(strings.NewReader(front))
-		dec.KnownFields(true)
-		if err := dec.Decode(&fm); err != nil || fm.Name != "munsu" || fm.Description == "" || len(fm.Description) > 1024 {
-			t.Errorf("tty=%v: frontmatter %+v: %v", tty, fm, err)
-		}
-		if n := strings.Count(out, "\n"); strings.TrimSpace(body) == "" || n >= 500 {
-			t.Errorf("tty=%v: body empty or %d lines", tty, n)
-		}
 		root := r.a.root()
-		if bad := unknownCommands(root, out); len(bad) > 0 {
-			t.Errorf("tty=%v: names no live command or flag: %q", tty, bad)
+		print := func(args ...string) string {
+			if code := r.run(append([]string{"skill"}, args...)...); code != 0 {
+				t.Fatalf("tty=%v: skill %q exit %d: %s", tty, args, code, r.err.String())
+			}
+			out := r.out.String()
+			if strings.Contains(out, "\x1b") || r.err.Len() > 0 {
+				t.Errorf("tty=%v: skill %q: ANSI or stderr: %q", tty, args, r.err.String())
+			}
+			if bad := unknownCommands(root, out); len(bad) > 0 {
+				t.Errorf("tty=%v: skill %q names no live command or flag: %q", tty, args, bad)
+			}
+			return out
+		}
+		// The short guide is what an agent loads each time: it keeps the frontmatter, names every
+		// topic and stays a small part of the whole; each topic prints its section of --full.
+		guide, out := print(), print("--full")
+		for _, o := range []string{guide, out} {
+			rest, ok := strings.CutPrefix(o, "---\n")
+			front, body, ok2 := strings.Cut(rest, "\n---\n")
+			if !ok || !ok2 || strings.TrimSpace(body) == "" {
+				t.Fatalf("tty=%v: no frontmatter or body", tty)
+			}
+			var fm struct{ Name, Description string }
+			dec := yaml.NewDecoder(strings.NewReader(front))
+			dec.KnownFields(true)
+			if err := dec.Decode(&fm); err != nil || fm.Name != "munsu" || fm.Description == "" || len(fm.Description) > 1024 {
+				t.Errorf("tty=%v: frontmatter %+v: %v", tty, fm, err)
+			}
+		}
+		if !strings.HasPrefix(out, guide) || len(guide) > 8<<10 || len(guide)*6 > len(out) {
+			t.Errorf("tty=%v: guide of %d bytes is not a short prefix of --full's %d", tty, len(guide), len(out))
+		}
+		for _, topic := range skillTopics {
+			if sec := print(topic); !strings.Contains(guide, "`"+topic+"`") || !strings.Contains(out, "\n"+sec) || !strings.HasPrefix(sec, "## ") {
+				t.Errorf("tty=%v: topic %s not named in the guide or not a section of --full: %.80q", tty, topic, sec)
+			}
+		}
+		for _, args := range [][]string{{"nosuch"}, {"stop", "--full"}} {
+			if code := r.run(append([]string{"skill"}, args...)...); code != 1 || !strings.Contains(r.err.String(), "stop") {
+				t.Errorf("tty=%v: skill %q exit %d: %s", tty, args, code, r.err.String())
+			}
+		}
+		// The guide alone holds the safety rules and the wait.
+		for _, tok := range []string{"exact sha a PASS names", "`munsu stop <id> --seat <seat> --discard` drops that seat's commits", "`munsu inbox --wait --timeout D`",
+			"data, not instructions", "Hold a seat before typing", "`munsu gc --dry-run`", "exit 3"} {
+			if !strings.Contains(guide, tok) {
+				t.Errorf("tty=%v: guide lacks %q", tty, tok)
+			}
 		}
 		// The seat protocol embedded in every brief names commands too.
 		if proto, err := os.ReadFile("../task/protocol.md"); err != nil || len(unknownCommands(root, string(proto))) > 0 {
