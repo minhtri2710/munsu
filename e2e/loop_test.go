@@ -244,3 +244,102 @@ func TestRepoMunsuIgnored(t *testing.T) {
 		}
 	})
 }
+
+// TestReviewChain runs the review paths a lead leans on, through the built CLI on tmux. A dry
+// run previews the seats a start then spawns. The hand-in seat fans an exchange out to two
+// helpers within a budget of three legs, and one asks on through a child to its aide; it peeks
+// the fan-in, then acks each message twice, the second an ack already taken. The round's
+// headless reader reviews from the context in its brief and is metered, and a compact cursor
+// names what changed since the start.
+func TestReviewChain(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	r := newRig(t, "tmux")
+	r.write(munsuOf(r.home).Layouts("chain.yaml"), "name: chain\nroles:\n"+
+		"  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n"+
+		"  helper: {harness: fake, count: 2, access: write, reports_to: soldier, prompt: soldier.md}\n"+
+		"  aide: {harness: fake, count: 1, access: write, reports_to: helper, prompt: soldier.md}\n"+
+		"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n"+
+		"limits: {max_seats: 5}\n")
+	r.must("harness", "verify", "fake", "--project", "app", "--layout", "chain", "--headless")
+	// A seat's munsu inbox prints JSON to its file, so its ask's id is read from the text there.
+	const ask = `x=$(sed -n 's/.*\[exchange \([0-9a-f-]*\); reply once.*/\1/p' "$FAKE_DIR/inbox" | head -1)`
+	brief := strings.Join([]string{
+		`soldier: printf 'x\n' > x.txt && git add x.txt && git commit -qm x && munsu exchange open helper-1 helper-2 -m count --return all --budget 3`,
+		`soldier: until munsu inbox --peek | grep -q 'all 2 legs settled'; do sleep 0.2; done; munsu inbox --peek > "$FAKE_DIR/peek"`,
+		`soldier: for id in $(sed -n 's/^ *"id": "\([^"]*\)".*/\1/p' "$FAKE_DIR/peek"); do munsu inbox --ack "$id"; munsu inbox --ack "$id"; done > "$FAKE_DIR/acked"; munsu done -m chained`,
+		"helper-bell: [ -s \"$FAKE_DIR/asked\" ] || { " + ask + "; [ -z \"$x\" ] || echo \"$x\" > \"$FAKE_DIR/asked\"; }",
+		`helper-bell: x=$(cat "$FAKE_DIR/asked" 2>/dev/null); [ -n "$x" ] || exit 0; if [ "$MUNSU_SEAT" = helper-2 ]; then munsu exchange reply "$x" -m two; elif [ ! -e "$FAKE_DIR/child" ]; then munsu exchange open aide-1 -m deeper --parent "$x" > "$FAKE_DIR/child"; elif grep -q 'aide-1: replied' "$FAKE_DIR/inbox"; then munsu exchange reply "$x" -m "one via aide"; fi`,
+		"aide-bell: " + ask + "; [ -z \"$x\" ] || munsu exchange reply \"$x\" -m 'aide says 42'",
+		`reviewer: if grep -q '# Review context' "$MUNSU_BRIEF" && grep -q x.txt "$MUNSU_BRIEF"; then echo 'PASS context seen'; else echo 'FAIL no context'; fi > "$FAKE_DIR/reply"`,
+	}, "\n")
+	var dry struct {
+		Plan struct {
+			Roles []struct {
+				Role  string
+				Count int
+			}
+			RoundReaders int `json:"round_readers"`
+			Metered      int `json:"metered_readers"`
+		}
+	}
+	noErr(t, json.Unmarshal([]byte(r.must("start", "chain1", "--layout", "chain", "-m", brief, "--dry-run")), &dry))
+	planned := 0
+	for _, p := range dry.Plan.Roles {
+		if p.Role != "reviewer" {
+			planned += p.Count
+		}
+	}
+	if _, ok := r.task("chain1"); ok || dry.Plan.RoundReaders != 1 || dry.Plan.Metered != 1 {
+		t.Fatalf("dry run %+v, task listed %v", dry.Plan, ok)
+	}
+	var started struct{ Seats []string }
+	noErr(t, json.Unmarshal([]byte(r.must("start", "chain1", "--layout", "chain", "-m", brief)), &started))
+	if len(started.Seats) != planned || planned != 4 {
+		t.Fatalf("started %v, the dry run planned %d writers", started.Seats, planned)
+	}
+	var before struct{ Cursor string }
+	noErr(t, json.Unmarshal([]byte(r.must("ls", "chain1", "--compact")), &before))
+	if o, _ := r.outcome("chain1", 1); o != "PASS" {
+		t.Fatalf("round 1 %s\n%s", o, r.evidence())
+	}
+	peek, acked := read(r.fake("chain1", "soldier-1", "peek")), read(r.fake("chain1", "soldier-1", "acked"))
+	if n := strings.Count(peek, `"id":`); n == 0 || !strings.Contains(peek, "one via aide") || !strings.Contains(peek, "two") ||
+		strings.Count(acked, `"id":`) != 2*n || strings.Count(acked, `"before": true`) != n {
+		t.Fatalf("peek:\n%s\nacks:\n%s\n%s", peek, acked, r.evidence())
+	}
+	var tr struct {
+		Exchanges []struct {
+			ID, Parent string
+			Depth      int
+			Left       *int
+			Legs       []struct{ Seat, State string }
+		}
+	}
+	noErr(t, json.Unmarshal([]byte(r.must("exchange", "trace", "chain1")), &tr))
+	xs := tr.Exchanges
+	if len(xs) != 2 || xs[1].Parent != xs[0].ID || xs[1].Depth != 1 || xs[0].Left == nil || *xs[0].Left != 0 ||
+		len(xs[0].Legs) != 2 || len(xs[1].Legs) != 1 || xs[1].Legs[0].State != "replied" {
+		t.Fatalf("exchanges %+v", xs)
+	}
+	var sp struct {
+		Total   struct{ Runs int }
+		ByRound map[string]struct {
+			InputTokens int `json:"input_tokens"`
+		} `json:"by_round"`
+		Runs []struct{ Seat, Harness string }
+	}
+	r.waitFor("the reader's run metered", time.Minute, func() bool {
+		noErr(t, json.Unmarshal([]byte(r.must("ls", "chain1", "--spend")), &sp))
+		return sp.Total.Runs == 1
+	})
+	if len(sp.Runs) != 1 || sp.Runs[0].Seat != "reviewer-1.r1" || sp.Runs[0].Harness != "fake" || sp.ByRound["1"].InputTokens != 5 {
+		t.Fatalf("spend %+v", sp)
+	}
+	var since struct{ Changed []string }
+	noErr(t, json.Unmarshal([]byte(r.must("ls", "chain1", "--since", before.Cursor)), &since))
+	if !slices.Contains(since.Changed, "round") {
+		t.Fatalf("changed since the start: %v", since.Changed)
+	}
+	r.must("stop", "chain1", "--discard")
+}

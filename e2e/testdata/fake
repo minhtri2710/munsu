@@ -6,7 +6,10 @@
 # A new soldier whose brief has "attn: TEXT" first prints TEXT and reads a line, then clears
 # its screen and goes on, or prints "fake: bye" and exits 2 when the line is exit. One whose brief
 # has "need: TEXT" prints TEXT once its steps are done and it is idle, reads a line, then clears
-# its screen and goes on, writing no hook state for it.
+# its screen and goes on, writing no hook state for it. On each doorbell it runs the brief's
+# "<role>-bell: <command>" lines after reading its inbox into FAKE_DIR/inbox. With --headless it
+# runs its role's lines once, then prints a stream-json result whose reply is FAKE_DIR/reply, or
+# PASS, with fixed usage, and exits.
 if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
@@ -16,6 +19,7 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--session-id) mode=new s=$2; shift ;;
 	--resume) mode=resume s=$2; shift ;;
+	--headless) mode=headless ;;
 	--die) echo "fake: $2"; exit 1 ;;
 	--) break ;;
 	esac
@@ -27,6 +31,16 @@ log() { echo "$s $*" >> "$FAKE_DIR/log"; }
 busy() { printf 'gen=%s state=%s\n' "$MUNSU_GEN" "$1" > "$MUNSU_BUSY"; }
 log start $mode
 role=${MUNSU_SEAT%%-*}
+if [ "$mode" = headless ]; then
+	grep "^$role: " "$MUNSU_BRIEF" | sed "s/^$role: //" | while IFS= read -r cmd; do
+		sh -c "$cmd" < /dev/null >> "$FAKE_DIR/out" 2>&1
+	done
+	r=PASS
+	[ -s "$FAKE_DIR/reply" ] && r=$(cat "$FAKE_DIR/reply")
+	echo '{"type":"system"}'
+	printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.25,"usage":{"input_tokens":5,"output_tokens":2}}\n' "$r"
+	exit 0
+fi
 m=$(sed -n 's/^attn: //p' "$MUNSU_BRIEF" | head -1)
 if [ "$mode" = new ] && [ "$role" = soldier ] && [ -n "$m" ]; then
 	echo "$m"
@@ -61,6 +75,9 @@ while IFS= read -r line; do
 		[ -e "$FAKE_DIR/deaf" ] && continue
 		busy busy
 		munsu inbox > "$FAKE_DIR/inbox" 2>&1
+		grep "^$role-bell: " "$MUNSU_BRIEF" | sed "s/^$role-bell: //" | while IFS= read -r cmd; do
+			sh -c "$cmd" < /dev/null >> "$FAKE_DIR/out" 2>&1
+		done
 		if grep -q "touch munsu-verify" "$FAKE_DIR/inbox"; then
 			touch munsu-verify && munsu send lead done
 		fi
