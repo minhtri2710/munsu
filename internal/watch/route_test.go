@@ -3176,19 +3176,25 @@ func TestExchangeSettle(t *testing.T) {
 		{"a seat that stopped", "", taskdir.ReturnEach, 0, []string{"!soldier-1"}, []int{1}, []string{"t1/soldier-1 lost", "its seat stopped"}, false},
 		{"a seat that runs", "", taskdir.ReturnEach, 0, []string{"+1h"}, []int{0}, nil, false},
 		{"a seat's exchange tells that seat", "soldier-1", taskdir.ReturnEach, 0, []string{"helper-1"}, []int{1}, []string{"t1/helper-1 replied"}, true},
+		{"a child's notice names its parent, whose deadline it keeps", "soldier-1>", taskdir.ReturnEach, time.Hour, []string{"+10m"}, []int{1}, []string{"t1/helper-1: expired", "a child of exchange"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "trio")
 			e, to := f.e, []string{"t1/soldier-1", "t1/helper-1"}
+			// A from ending in > opens its exchange as a child of the lead's, which asked it by 10m.
+			parent := ""
+			if from, ok := strings.CutSuffix(tc.from, ">"); ok {
+				p, err := task.OpenExchange(e, task.ExchangeOpts{To: []string{"t1/" + from}, Text: "root", Return: taskdir.ReturnEach, Within: 10 * time.Minute, Budget: 2})
+				noErr(t, err)
+				tc.from, parent = from, p.ID
+			}
 			if tc.from != "" {
 				e, to = f.seatEnv("t1", tc.from), []string{"helper-1"}
 			}
-			x, err := task.OpenExchange(e, task.ExchangeOpts{To: to, Text: "which config wins?\nmore", Return: tc.ret, Within: tc.within})
-			if err != nil {
-				t.Fatal(err)
-			}
+			x, err := task.OpenExchange(e, task.ExchangeOpts{To: to, Text: "which config wins?\nmore", Return: tc.ret, Within: tc.within, Parent: parent})
+			noErr(t, err)
 			// munsu's own clock opens the exchange and stamps a reply; the watcher's starts there.
 			f.clock = x.Opened
 			requester := cmp.Or(tc.from, taskdir.Lead)

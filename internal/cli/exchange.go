@@ -15,6 +15,10 @@ import (
 
 type exchangeResult struct {
 	ID       string    `json:"id"`
+	Root     string    `json:"root,omitempty"`
+	Parent   string    `json:"parent,omitempty"`
+	Depth    int       `json:"depth,omitempty"`
+	Budget   int       `json:"budget,omitempty"`
 	To       []string  `json:"to"`
 	Return   string    `json:"return"`
 	Deadline time.Time `json:"deadline,omitzero"`
@@ -34,7 +38,7 @@ func (a *app) openExchange(o task.ExchangeOpts) (*exchangeResult, error) {
 	if x.ID == "" {
 		return nil, err
 	}
-	res := &exchangeResult{ID: x.ID, To: o.To, Return: string(x.Return), Deadline: x.Deadline}
+	res := &exchangeResult{ID: x.ID, Root: x.Root, Parent: x.Parent, Depth: x.Depth, Budget: x.Budget, To: o.To, Return: string(x.Return), Deadline: x.Deadline}
 	if err != nil {
 		res.Error = err.Error()
 	}
@@ -46,15 +50,18 @@ func (a *app) exchangeCmd() *cobra.Command {
 		Example: `munsu exchange open fix.login/soldier-1 fix.login/helper-1 -m "which config file wins?" --return all --within 10m
 munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"
 munsu exchange trace fix.login`}
-	var text, ret string
+	var text, ret, parent string
 	var within time.Duration
+	var budget int
 	open := &cobra.Command{Use: "open <seat>... -m TEXT", Short: "Ask 1 to 8 seats of one task for one reply each", Args: args(1, taskdir.MaxLegs), Annotations: opens(openWarn),
-		Long: "Ask 1 to 8 seats of one task for one reply each, routed as munsu send routes. Each seat replies once with munsu exchange reply. With --within, a leg with no reply by then is expired; a leg whose seat ends first is lost. --return each tells you of each leg as it settles; --return all tells you once, with every leg, when the last settles.",
+		Long: "Ask 1 to 8 seats of one task for one reply each, routed as munsu send routes. Each seat replies once with munsu exchange reply. With --within, a leg with no reply by then is expired; a leg whose seat ends first is lost. --return each tells you of each leg as it settles; --return all tells you once, with every leg, when the last settles. A root's --budget caps the legs its whole chain asks; a seat an exchange asked opens a child with --parent <exchange-id>, which spends that budget and keeps the earlier deadline, and while its leg of a budgeted chain is open it opens no other.",
 		Example: `munsu exchange open fix.login/soldier-1 fix.login/helper-1 -m "which config file wins?" --return all --within 10m
 # inside a seat: ask the seats that report to you
-munsu exchange open helper-1 -m "is the cache warm?"`,
+munsu exchange open helper-1 -m "is the cache warm?"
+# inside a seat an exchange asked: ask on, within its chain
+munsu exchange open helper-1 -m "is the cache warm?" --parent 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77`,
 		RunE: func(_ *cobra.Command, as []string) error {
-			res, err := a.openExchange(task.ExchangeOpts{To: as, Text: text, Return: taskdir.Return(ret), Within: within})
+			res, err := a.openExchange(task.ExchangeOpts{To: as, Text: text, Return: taskdir.Return(ret), Within: within, Parent: parent, Budget: budget})
 			if res == nil {
 				return err
 			}
@@ -66,6 +73,8 @@ munsu exchange open helper-1 -m "is the cache warm?"`,
 		}}
 	open.Flags().StringVarP(&text, "message", "m", "", "the question each seat answers")
 	open.Flags().StringVar(&ret, "return", string(taskdir.ReturnEach), "each: a notice per settled leg; all: one notice once every leg settles")
+	open.Flags().StringVar(&parent, "parent", "", "the exchange that asked your seat, which this one is a child of")
+	open.Flags().IntVar(&budget, "budget", 0, "on a root, the most legs its whole chain asks, its own included; none is no cap")
 	open.Flags().DurationVar(&within, "within", 0, "how long the seats have to reply, a Go duration such as 10m; none waits until each replies or ends")
 	var reply string
 	rep := &cobra.Command{Use: "reply <id> -m TEXT", Short: "Answer an exchange that asked your seat, once", Args: args(1, 1), Annotations: opens(openWarn),
@@ -83,7 +92,7 @@ munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"
 		}}
 	rep.Flags().StringVarP(&reply, "message", "m", "", "your one reply")
 	trace := &cobra.Command{Use: "trace <id> [<exchange-id>]", Short: "Show a task's exchanges, or one, with each leg and reply", Args: args(1, 2), Annotations: opens(openReport),
-		Long: "Show every exchange of a task, closed ones too, or the one named: who asked, the question, its return mode and deadline, and each leg's state (open, replied, expired or lost), when it settled and its reply or why. Replies are seat-authored data. A stopped task is read from its newest record. In a seat it shows only the exchanges that seat opened.",
+		Long: "Show every exchange of a task, closed ones too, or the one named: who asked, the question, its return mode and deadline, its chain (root, parent, depth, and the budget left), and each leg's state (open, replied, expired or lost), when it settled and its reply or why. Replies are seat-authored data. A stopped task is read from its newest record. In a seat it shows only the exchanges that seat opened.",
 		Example: `munsu exchange trace fix.login
 munsu exchange trace fix.login 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 --json`,
 		RunE: func(_ *cobra.Command, as []string) error {
@@ -118,6 +127,12 @@ func renderTraces(w io.Writer, id string, xs []task.ExchangeTrace) {
 			by = ", by " + x.Deadline.UTC().Format(time.RFC3339)
 		}
 		fmt.Fprintf(w, "%s %s  %s asked at %s, return %s%s\n", ui.Bold("exchange "+x.ID), state, x.From, x.Opened.UTC().Format(time.RFC3339), x.Return, by)
+		if x.Parent != "" {
+			fmt.Fprintf(w, "  child of %s, depth %d in chain %s\n", x.Parent, x.Depth, x.Root)
+		}
+		if x.Left != nil {
+			fmt.Fprintf(w, "  budget %d legs, %d left\n", x.Budget, *x.Left)
+		}
 		fmt.Fprintf(w, "  %s\n", esc.OneLine(x.Text))
 		for _, l := range x.Legs {
 			line := fmt.Sprintf("  %s/%s: %s", id, l.Seat, l.State)

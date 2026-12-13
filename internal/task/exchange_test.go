@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -23,22 +24,39 @@ func TestExchange(t *testing.T) {
 		to              []string
 		within          time.Duration
 		err             string
+		// root, when not -1, is the budget of an exchange the lead opens first, asking t4/soldier-1
+		// within 10m; child opens this one as its child; budget is this one's; tamper moves the
+		// root to another task's uuid; race opens it twice at once, of which one may succeed.
+		root, budget        int
+		child, tamper, race bool
 	}{
-		{"no seat", "", "each", "q", nil, 0, "asks 1 to 8 seats, not 0"},
-		{"one seat", "", "each", "q", []string{"t4/soldier-1"}, 0, ""},
-		{"nine seats", "", "each", "q", make([]string, 9), 0, "asks 1 to 8 seats, not 9"},
-		{"a seat twice", "", "each", "q", []string{"t4/soldier-1", "t4/soldier-1"}, 0, "t4/soldier-1 is asked twice"},
-		{"two seats", "", "all", "q", []string{"t4/soldier-1", "t4/helper-1"}, 0, ""},
-		{"an unknown return", "", "some", "q", []string{"t4/soldier-1"}, 0, `--return is "some"; give each or all`},
-		{"a negative deadline", "", "each", "q", []string{"t4/soldier-1"}, -time.Minute, "--within is -1m0s; give a positive duration"},
-		{"a deadline", "", "each", "q", []string{"t4/soldier-1"}, time.Minute, ""},
-		{"an empty question", "", "each", " \n", []string{"t4/soldier-1"}, 0, "the exchange asks nothing"},
-		{"a question over the cap", "", "each", strings.Repeat("x", taskdir.ExchangeText+1), []string{"t4/soldier-1"}, 0, "over the 4 KiB cap"},
-		{"a question at the cap", "", "each", strings.Repeat("x", taskdir.ExchangeText), []string{"t4/soldier-1"}, 0, ""},
-		{"a lead", "", "each", "q", []string{"t4/lead"}, 0, "t4/lead is a lead; send it a message with munsu send t4/lead TEXT"},
-		{"seats of two tasks", "", "each", "q", []string{"t4/soldier-1", "t1/soldier-1"}, 0, "t1/soldier-1 is not of task t4; open one exchange per task"},
-		{"a writer to a reader", "soldier-1", "each", "q", []string{"reviewer-1.r1"}, 0, "reviewer-1.r1 is a reader; only lead reaches it"},
-		{"a writer to its worker", "soldier-1", "each", "q", []string{"helper-1"}, 0, ""},
+		{"no seat", "", "each", "q", nil, 0, "asks 1 to 8 seats, not 0", -1, 0, false, false, false},
+		{"one seat", "", "each", "q", []string{"t4/soldier-1"}, 0, "", -1, 0, false, false, false},
+		{"nine seats", "", "each", "q", make([]string, 9), 0, "asks 1 to 8 seats, not 9", -1, 0, false, false, false},
+		{"a seat twice", "", "each", "q", []string{"t4/soldier-1", "t4/soldier-1"}, 0, "t4/soldier-1 is asked twice", -1, 0, false, false, false},
+		{"two seats", "", "all", "q", []string{"t4/soldier-1", "t4/helper-1"}, 0, "", -1, 0, false, false, false},
+		{"an unknown return", "", "some", "q", []string{"t4/soldier-1"}, 0, `--return is "some"; give each or all`, -1, 0, false, false, false},
+		{"a negative deadline", "", "each", "q", []string{"t4/soldier-1"}, -time.Minute, "--within is -1m0s; give a positive duration", -1, 0, false, false, false},
+		{"a deadline", "", "each", "q", []string{"t4/soldier-1"}, time.Minute, "", -1, 0, false, false, false},
+		{"an empty question", "", "each", " \n", []string{"t4/soldier-1"}, 0, "the exchange asks nothing", -1, 0, false, false, false},
+		{"a question over the cap", "", "each", strings.Repeat("x", taskdir.ExchangeText+1), []string{"t4/soldier-1"}, 0, "over the 4 KiB cap", -1, 0, false, false, false},
+		{"a question at the cap", "", "each", strings.Repeat("x", taskdir.ExchangeText), []string{"t4/soldier-1"}, 0, "", -1, 0, false, false, false},
+		{"a lead", "", "each", "q", []string{"t4/lead"}, 0, "t4/lead is a lead; send it a message with munsu send t4/lead TEXT", -1, 0, false, false, false},
+		{"seats of two tasks", "", "each", "q", []string{"t4/soldier-1", "t1/soldier-1"}, 0, "t1/soldier-1 is not of task t4; open one exchange per task", -1, 0, false, false, false},
+		{"a writer to a reader", "soldier-1", "each", "q", []string{"reviewer-1.r1"}, 0, "reviewer-1.r1 is a reader; only lead reaches it", -1, 0, false, false, false},
+		{"a writer to its worker", "soldier-1", "each", "q", []string{"helper-1"}, 0, "", -1, 0, false, false, false},
+		{"a budget under its legs", "", "each", "q", []string{"t4/soldier-1", "t4/helper-1"}, 0, "--budget is 1; give at least the 2 legs", -1, 1, false, false, false},
+		{"a budget at its legs", "", "each", "q", []string{"t4/soldier-1", "t4/helper-1"}, 0, "", -1, 2, false, false, false},
+		{"a child that sets a budget", "soldier-1", "each", "q", []string{"helper-1"}, 0, "drop --budget", 3, 1, true, false, false},
+		{"a child of the lead", "", "each", "q", []string{"t4/helper-1"}, 0, "the lead is asked by none", 3, 0, true, false, false},
+		{"a child by a seat its parent did not ask", "helper-1", "each", "q", []string{"soldier-1"}, 0, "did not ask helper-1", 3, 0, true, false, false},
+		{"a child of a parent of another task", "soldier-1", "each", "q", []string{"helper-1"}, 0, "task t4 has no exchange", 3, 0, true, true, false},
+		{"a child past its chain's budget", "soldier-1", "each", "q", []string{"helper-1"}, 0, "its chain has 0 legs of budget left, and it asks 1", 1, 0, true, false, false},
+		{"a child within its chain's budget, keeping the earlier deadline", "soldier-1", "each", "q", []string{"helper-1"}, time.Hour, "", 2, 0, true, false, false},
+		{"a child of an unbudgeted chain", "soldier-1", "each", "q", []string{"helper-1"}, 0, "", 0, 0, true, false, false},
+		{"two children racing for the last leg", "soldier-1", "each", "q", []string{"helper-1"}, 0, "its chain has 0 legs of budget left", 2, 0, true, false, true},
+		{"an unlinked exchange inside a budgeted chain", "soldier-1", "each", "q", []string{"helper-1"}, 0, "open it as its child with --parent", 3, 0, false, false, false},
+		{"an unlinked exchange inside an unbudgeted one", "soldier-1", "each", "q", []string{"helper-1"}, 0, "", 0, 0, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -54,23 +72,74 @@ func TestExchange(t *testing.T) {
 				}
 			}
 			f.e.Sys.now = func() time.Time { return opened }
+			var root taskdir.Exchange
+			if tc.root >= 0 {
+				if root, err = OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "r", Return: taskdir.ReturnEach, Within: 10 * time.Minute, Budget: tc.root}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.tamper {
+				root.Task = NewUUID()
+				noErr(t, tk.dir.WriteYAML(tk.dir.Exchange(root.ID), root))
+			}
 			e := f.e
 			if tc.from != "" {
 				e.Task, e.Seat = "t4", tc.from
 			}
-			x, err := OpenExchange(e, ExchangeOpts{To: tc.to, Text: tc.text, Return: taskdir.Return(tc.ret), Within: tc.within})
+			o := ExchangeOpts{To: tc.to, Text: tc.text, Return: taskdir.Return(tc.ret), Within: tc.within, Budget: tc.budget}
+			if tc.child {
+				o.Parent = root.ID
+			}
+			var x taskdir.Exchange
+			if tc.race {
+				// Only one of two siblings opened at once gets the chain's last leg.
+				res := make(chan error, 2)
+				for range 2 {
+					go func() { _, err := OpenExchange(e, o); res <- err }()
+				}
+				err = errors.Join(<-res, <-res)
+			} else {
+				x, err = OpenExchange(e, o)
+			}
 			want(t, err, tc.err)
 			ids, _ := tk.dir.ExchangeIDs(false)
+			ids = slices.DeleteFunc(ids, func(id string) bool { return id == root.ID })
+			if tc.race {
+				xs, err := TraceExchange(f.e, "t4", root.ID)
+				if len(ids) != 1 || err != nil || *xs[0].Left != 0 {
+					t.Fatalf("racing children recorded %v, root %+v %v", ids, xs, err)
+				}
+				return
+			}
 			if tc.err != "" {
 				if x.ID != "" || len(ids) != 0 {
 					t.Fatalf("a refused open recorded exchange %q, dir holds %v", x.ID, ids)
 				}
+				if tc.root > 0 {
+					if s, err := tk.dir.Spent(root.ID); s != 0 || err != nil {
+						t.Fatalf("a refused child spent %d (%v)", s, err)
+					}
+				}
 				return
+			}
+			deadline := opened.Add(tc.within)
+			if tc.within == 0 {
+				deadline = time.Time{}
+			}
+			if tc.child && (deadline.IsZero() || root.Deadline.Before(deadline)) {
+				deadline = root.Deadline
 			}
 			rec, err := tk.dir.ReadExchange(x.ID)
 			if err != nil || len(ids) != 1 || ids[0] != x.ID || rec.From != cmp.Or(tc.from, taskdir.Lead) || len(rec.To) != len(tc.to) || !rec.Opened.Equal(opened) ||
-				rec.Deadline.IsZero() != (tc.within == 0) || tc.within > 0 && rec.Deadline.Sub(opened) != tc.within {
+				!rec.Deadline.Equal(deadline) || rec.Task != tk.UUID || rec.Budget != tc.budget {
 				t.Fatalf("record from %s to %v opened %v deadline %v (%v), ids %v", rec.From, rec.To, rec.Opened, rec.Deadline, err, ids)
+			}
+			if tc.child != (rec.Parent == root.ID && rec.Root == root.ID && rec.Depth == 1) {
+				t.Fatalf("chain parent %q root %q depth %d, want child of %s", rec.Parent, rec.Root, rec.Depth, root.ID)
+			}
+			// The trace shows the chain, and what a budgeted root has left once its child spends.
+			if xs, err := TraceExchange(f.e, "t4", cmp.Or(root.ID, x.ID)); tc.root > 0 && (err != nil || xs[0].Left == nil || *xs[0].Left != tc.root-2) {
+				t.Fatalf("root trace %+v: %v", xs, err)
 			}
 		})
 	}

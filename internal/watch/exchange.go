@@ -128,6 +128,9 @@ func exchangeText(t *task.Task, x taskdir.Exchange, seats []string, legs map[str
 	} else {
 		fmt.Fprintf(&b, "%s/%s %s", t.ID, seats[0], legs[seats[0]].State)
 	}
+	if x.Parent != "" {
+		fmt.Fprintf(&b, "; a child of exchange %s, which you answer with munsu exchange reply %[1]s -m TEXT", x.Parent)
+	}
 	for _, s := range seats {
 		l := legs[s]
 		fmt.Fprintf(&b, "\n%s/%s: %s", t.ID, s, l.State)

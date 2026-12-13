@@ -126,6 +126,8 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				Text   string   `json:"text"`
 				Return string   `json:"return"`
 				Within string   `json:"within"`
+				Parent string   `json:"parent"`
+				Budget int      `json:"budget"`
 			}
 			if err := mcp.Decode(raw, &p); err != nil {
 				return nil, err
@@ -138,7 +140,7 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				}
 			}
 			// An exchange opened with some legs lost goes out with its error, as inbox's does.
-			res, err := a.openExchange(task.ExchangeOpts{To: p.To, Text: p.Text, Return: taskdir.Return(cmp.Or(p.Return, string(taskdir.ReturnEach))), Within: within})
+			res, err := a.openExchange(task.ExchangeOpts{To: p.To, Text: p.Text, Return: taskdir.Return(cmp.Or(p.Return, string(taskdir.ReturnEach))), Within: within, Parent: p.Parent, Budget: p.Budget})
 			if res == nil {
 				return nil, err
 			}

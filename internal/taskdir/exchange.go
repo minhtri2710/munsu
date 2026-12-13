@@ -2,6 +2,7 @@ package taskdir
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"slices"
@@ -40,9 +41,16 @@ const (
 )
 
 // Exchange is exchanges/<id>/exchange.yaml, written once by its opener's munsu: From, lead or a
-// seat of the task, asks each seat of To for one reply.
+// seat of the task, asks each seat of To for one reply. Task is the uuid of the task it was
+// opened in. A child, opened by a seat its Parent asked, carries its chain's Root and its Depth
+// below it; a root with a Budget caps the legs its whole chain asks, its own included.
 type Exchange struct {
 	ID       string    `yaml:"id"`
+	Task     string    `yaml:"task"`
+	Root     string    `yaml:"root,omitempty"`
+	Parent   string    `yaml:"parent,omitempty"`
+	Depth    int       `yaml:"depth,omitempty"`
+	Budget   int       `yaml:"budget,omitempty"`
 	From     string    `yaml:"from"`
 	To       []string  `yaml:"to"`
 	Return   Return    `yaml:"return"`
@@ -65,6 +73,63 @@ func (d Dir) Exchange(id string) string       { return d.at("exchanges", id, "ex
 func (d Dir) Leg(id, seat string) string      { return d.at("exchanges", id, "legs", seat+".yaml") }
 func (d Dir) ExchangeClosed(id string) string { return d.at("exchanges", id, "closed") }
 func (d Dir) exchangeLegs(id string) string   { return d.at("exchanges", id, "legs") }
+
+// ChainSpent is exchanges/<root>/spent.yaml, the legs root's children have taken of its budget.
+func (d Dir) ChainSpent(root string) string { return d.at("exchanges", root, "spent.yaml") }
+
+type spent struct {
+	Legs int `yaml:"legs"`
+}
+
+// Spent is the legs root's children have taken of its budget; none is 0.
+func (d Dir) Spent(root string) (int, error) {
+	var s spent
+	err := store.ReadYAML(d.ChainSpent(root), 4<<10, &s)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return 0, nil
+	case err == nil && s.Legs < 0:
+		err = fmt.Errorf("%s: legs %d is under 0", d.ChainSpent(root), s.Legs)
+	}
+	return s.Legs, err
+}
+
+// Left is the legs of budget root's chain has left: its budget less its own legs and those its
+// children took.
+func (d Dir) Left(root Exchange) (int, error) {
+	s, err := d.Spent(root.ID)
+	return root.Budget - len(root.To) - s, err
+}
+
+// BudgetError is a child refused for asking more legs than its chain has left.
+type BudgetError struct{ Left, Want int }
+
+func (b *BudgetError) Error() string {
+	return fmt.Sprintf("its chain has %d legs of budget left, and it asks %d", b.Left, b.Want)
+}
+
+// Spend takes n legs of root's budget for a child about to be recorded, under the flock of
+// root's dir, so siblings opened at once never take more than it holds. The take is written
+// before the child is, so a crash between them leaves the legs spent: the chain fails closed.
+func (d Dir) Spend(root Exchange, n int) error {
+	l, err := store.LockDir(d.at("exchanges", root.ID))
+	if err != nil {
+		return err
+	}
+	defer l.Unlock()
+	left, err := d.Left(root)
+	if err != nil {
+		return err
+	}
+	if n > left {
+		return &BudgetError{Left: left, Want: n}
+	}
+	s, err := d.Spent(root.ID)
+	if err != nil {
+		return err
+	}
+	return d.WriteYAML(d.ChainSpent(root.ID), spent{Legs: s + n})
+}
 
 // OpenExchange writes x's exchange.yaml once; an id already open is fs.ErrExist.
 func (d Dir) OpenExchange(x Exchange) error {

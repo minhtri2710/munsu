@@ -16,12 +16,16 @@ import (
 )
 
 // ExchangeOpts is an exchange to open: To are 1 to taskdir.MaxLegs seats of one task, each
-// asked Text once; Within, when set, is how long they have to reply.
+// asked Text once; Within, when set, is how long they have to reply. Parent, when set, is an
+// exchange of the opener's task that asked the opener, which the new one is a child of. Budget,
+// on a root only, caps the legs its whole chain asks.
 type ExchangeOpts struct {
 	To     []string
 	Text   string
 	Return taskdir.Return
 	Within time.Duration
+	Parent string
+	Budget int
 }
 
 // OpenExchange asks each seat of o.To for one reply, routed as munsu send routes a message, and
@@ -41,6 +45,10 @@ func OpenExchange(e Env, o ExchangeOpts) (taskdir.Exchange, error) {
 		return taskdir.Exchange{}, errors.New("the exchange asks nothing; give its question with -m")
 	case len(o.Text) > taskdir.ExchangeText:
 		return taskdir.Exchange{}, fmt.Errorf("the question is over the %d KiB cap; write it to a file and ask about its path", taskdir.ExchangeText>>10)
+	case o.Budget < 0 || o.Budget > 0 && o.Budget < len(o.To):
+		return taskdir.Exchange{}, fmt.Errorf("--budget is %d; give at least the %d legs this exchange asks, or none for no cap", o.Budget, len(o.To))
+	case o.Budget > 0 && o.Parent != "":
+		return taskdir.Exchange{}, fmt.Errorf("a child exchange spends its root's budget and sets none; drop --budget")
 	}
 	x := taskdir.Exchange{ID: NewUUID(), Return: o.Return, Text: o.Text}
 	id := ""
@@ -65,6 +73,7 @@ func OpenExchange(e Env, o ExchangeOpts) (taskdir.Exchange, error) {
 	if err != nil {
 		return taskdir.Exchange{}, e.sendGone(id, err)
 	}
+	x.Task, x.Budget = t.UUID, o.Budget
 	x.From = taskdir.Lead
 	if e.Seat != "" && e.Task == id {
 		x.From = e.Seat
@@ -73,13 +82,34 @@ func OpenExchange(e Env, o ExchangeOpts) (taskdir.Exchange, error) {
 	if o.Within > 0 {
 		x.Deadline = x.Opened.Add(o.Within)
 	}
+	if o.Parent == "" && x.From != taskdir.Lead {
+		if err := unbudgeted(e, t, x.From); err != nil {
+			return taskdir.Exchange{}, err
+		}
+	}
+	budgeted := x.Budget > 0
+	if o.Parent != "" {
+		root, err := chain(e, t, &x, o.Parent)
+		if err != nil {
+			return taskdir.Exchange{}, err
+		}
+		if budgeted = root.Budget > 0; budgeted {
+			var be *taskdir.BudgetError
+			if err := t.dir.Spend(root, len(x.To)); errors.As(err, &be) {
+				return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("exchange %s's chain was given a budget of %d legs; %v", root.ID, root.Budget, be),
+					Step: "ask fewer seats, or reply to exchange " + x.Parent + " with what you have"}
+			} else if err != nil {
+				return taskdir.Exchange{}, err
+			}
+		}
+	}
 	if err := t.dir.OpenExchange(x); err != nil {
 		return taskdir.Exchange{}, err
 	}
 	e.event(t.dir, taskdir.Event{Kind: taskdir.EventExchangeOpened, Seat: x.From, Exchange: x.ID, Detail: strings.Join(x.To, " ")})
 	var errs []error
 	for _, s := range x.To {
-		if _, err := Send(e, id+"/"+s, []byte(exchangeAsk(x)), false, false); err != nil {
+		if _, err := Send(e, id+"/"+s, []byte(exchangeAsk(x, budgeted)), false, false); err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", id, s, err))
 			if serr := t.dir.Settle(x.ID, s, taskdir.Leg{State: taskdir.LegLost, At: x.Opened, Why: "its ask was not sent: " + esc.OneLine(err.Error())}); serr != nil {
 				errs = append(errs, serr)
@@ -91,13 +121,90 @@ func OpenExchange(e Env, o ExchangeOpts) (taskdir.Exchange, error) {
 	return x, errors.Join(errs...)
 }
 
-// exchangeAsk is the message each leg's seat gets: the exchange's line, then the question.
-func exchangeAsk(x taskdir.Exchange) string {
+// chain makes x a child of exchange parent of t and returns its chain's root. Only a seat parent
+// asked opens one, in parent's own task, while its leg is unsettled and parent's deadline is
+// ahead; x keeps the earlier of its own deadline and parent's.
+func chain(e Env, t *Task, x *taskdir.Exchange, parent string) (taskdir.Exchange, error) {
+	switch {
+	case e.Seat == "":
+		return taskdir.Exchange{}, &refusal.Refusal{Why: "a child exchange is opened by a seat its parent asked, and the lead is asked by none", Step: "open it with no --parent"}
+	case e.Task != t.ID:
+		return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("a child exchange asks seats of its parent's task %s, not of task %s", e.Task, t.ID), Step: "open it with no --parent"}
+	}
+	p, err := taskdir.Exchange{}, fs.ErrNotExist
+	if taskdir.IsMail(parent) {
+		p, err = t.dir.ReadExchange(parent)
+	}
+	if errors.Is(err, fs.ErrNotExist) || err == nil && (p.ID != parent || p.Task != t.UUID) {
+		return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("task %s has no exchange %s", t.ID, parent), Step: "name the exchange id in the ask's first line"}
+	} else if err != nil {
+		return taskdir.Exchange{}, err
+	}
+	now := e.Sys.now().UTC()
+	switch _, lerr := t.dir.ReadLeg(parent, x.From); {
+	case !slices.Contains(p.To, x.From):
+		return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("exchange %s did not ask %s, so it has no child of its", parent, x.From), Step: "open it with no --parent"}
+	case lerr == nil:
+		return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("your leg of exchange %s is settled, so it takes no child", parent), Step: "open it with no --parent"}
+	case !errors.Is(lerr, fs.ErrNotExist):
+		return taskdir.Exchange{}, lerr
+	case p.Expired(now):
+		return taskdir.Exchange{}, &refusal.Refusal{Why: fmt.Sprintf("exchange %s's deadline passed at %s", parent, p.Deadline.Format(time.RFC3339)), Step: "open it with no --parent"}
+	}
+	x.Parent, x.Root, x.Depth = p.ID, cmp.Or(p.Root, p.ID), p.Depth+1
+	if !p.Deadline.IsZero() && (x.Deadline.IsZero() || p.Deadline.Before(x.Deadline)) {
+		x.Deadline = p.Deadline
+	}
+	root := p
+	if p.Root != "" {
+		if root, err = t.dir.ReadExchange(p.Root); err != nil {
+			return taskdir.Exchange{}, fmt.Errorf("exchange %s's root %s: %w", parent, p.Root, err)
+		}
+	}
+	return root, nil
+}
+
+// unbudgeted refuses seat an exchange outside a budgeted chain while it holds an open leg of
+// one, so no seat a chain asked spends past its budget by leaving --parent off.
+func unbudgeted(e Env, t *Task, seat string) error {
+	ids, err := t.dir.ExchangeIDs(false)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		p, err := t.dir.ReadExchange(id)
+		if err != nil || !slices.Contains(p.To, seat) || p.Expired(e.Sys.now()) {
+			continue
+		}
+		if _, err := t.dir.ReadLeg(id, seat); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		root := p
+		if p.Root != "" {
+			if root, err = t.dir.ReadExchange(p.Root); err != nil {
+				return fmt.Errorf("exchange %s's root %s: %w", id, p.Root, err)
+			}
+		}
+		if root.Budget > 0 {
+			return &refusal.Refusal{Why: fmt.Sprintf("exchange %s asked you within a budget of %d legs, and your leg is open", id, root.Budget),
+				Step: "open it as its child with --parent " + id}
+		}
+	}
+	return nil
+}
+
+// exchangeAsk is the message each leg's seat gets: the exchange's line, then the question. A
+// budgeted chain's ask says how to ask further seats within it.
+func exchangeAsk(x taskdir.Exchange, budget bool) string {
 	by := "no deadline"
 	if !x.Deadline.IsZero() {
 		by = "by " + x.Deadline.Format(time.RFC3339)
 	}
-	return fmt.Sprintf("[exchange %s; reply once, %s, with munsu exchange reply %[1]s -m TEXT]\n%s\n", x.ID, by, x.Text)
+	child := ""
+	if budget {
+		child = "; to ask other seats for it, add --parent " + x.ID + " to munsu exchange open, within its budget"
+	}
+	return fmt.Sprintf("[exchange %s; reply once, %s, with munsu exchange reply %[1]s -m TEXT%s]\n%s\n", x.ID, by, child, x.Text)
 }
 
 // ReplyExchange fills the caller's leg of exchange id with text, once. It refuses a caller that
@@ -156,7 +263,14 @@ const LegOpen = "open"
 // ExchangeTrace is an exchange as munsu exchange trace shows it. Text and each Reply are
 // seat-authored.
 type ExchangeTrace struct {
-	ID       string         `json:"id"`
+	ID string `json:"id"`
+	// Root, Parent and Depth place a child in its chain; Budget is its chain's, set by the root,
+	// and Left what the chain has left of it.
+	Root     string         `json:"root,omitempty"`
+	Parent   string         `json:"parent,omitempty"`
+	Depth    int            `json:"depth,omitempty"`
+	Budget   int            `json:"budget,omitempty"`
+	Left     *int           `json:"left,omitempty"`
 	From     string         `json:"from"`
 	Return   taskdir.Return `json:"return"`
 	Opened   time.Time      `json:"opened"`
@@ -249,10 +363,20 @@ func Traces(dir taskdir.Dir, ids []string) ([]ExchangeTrace, error) {
 		if err == nil {
 			closed, err = dir.IsClosed(id)
 		}
+		root := x
+		if err == nil && x.Root != "" {
+			root, err = dir.ReadExchange(x.Root)
+		}
+		var left *int
+		if err == nil && root.Budget > 0 {
+			left = new(int)
+			*left, err = dir.Left(root)
+		}
 		if err != nil {
 			return out, err
 		}
-		xt := ExchangeTrace{ID: x.ID, From: x.From, Return: x.Return, Opened: x.Opened, Deadline: x.Deadline, Closed: closed, Text: x.Text, Legs: []LegTrace{}}
+		xt := ExchangeTrace{ID: x.ID, Root: x.Root, Parent: x.Parent, Depth: x.Depth, Budget: root.Budget, Left: left,
+			From: x.From, Return: x.Return, Opened: x.Opened, Deadline: x.Deadline, Closed: closed, Text: x.Text, Legs: []LegTrace{}}
 		for _, s := range x.To {
 			lt := LegTrace{Seat: s, State: LegOpen}
 			if l, ok := legs[s]; ok {
