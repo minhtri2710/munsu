@@ -554,11 +554,11 @@ func TestStopRefusals(t *testing.T) {
 			tk, _ := Load(f.e, "t1")
 			restart := func(seat string) error { return Restart(context.Background(), f.e, "t1", seat, false, "", "") }
 			// A failed respawn, and a restart of another seat, leave the stop.
-			f.host.silent = true
+			f.host.silent, f.e.Sys.identWait = true, 200*time.Millisecond
 			if restart("worker-2") == nil {
 				f.t.Fatal("a restart whose seat never ran exec-seat did not fail")
 			}
-			f.host.silent = false
+			f.host.silent, f.e.Sys.identWait = false, OS().identWait
 			if err := restart("worker-1"); err != nil {
 				f.t.Fatal(err)
 			}

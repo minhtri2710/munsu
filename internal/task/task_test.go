@@ -2304,6 +2304,7 @@ func TestQueueCycle(t *testing.T) {
 }
 
 func TestQueueDispatchReplay(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	live := f.mustStart("t1")
 	q := []queuedStart{{ID: live.ID, UUID: live.UUID, Starting: true}, {ID: "t2", UUID: "u2"}}
@@ -2319,6 +2320,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 	}
 	for _, source := range []string{"ancestor", "pick"} {
 		t.Run(source, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			ctx := context.Background()
 			f.mustStart("t1")
@@ -2348,6 +2350,7 @@ func TestQueueDispatchReplay(t *testing.T) {
 		})
 	}
 	t.Run("load rises after dispatch claims the entry", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		ctx := context.Background()
 		f.mustStart("t1")

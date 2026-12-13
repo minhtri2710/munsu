@@ -186,15 +186,13 @@ func TestRestartSession(t *testing.T) {
 		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
 		noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w))
 		if c.failed {
-			f.host.silent = true
+			f.host.silent, f.e.Sys.identWait = true, 200*time.Millisecond
 			if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err == nil {
 				t.Fatal("a restart whose seat never ran exec-seat did not fail")
 			}
-			f.host.silent, f.host.killed = false, nil
+			f.host.silent, f.host.killed, f.e.Sys.identWait = false, nil, OS().identWait
 		}
-		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""))
 		s, _ := tk.seat("soldier-1")
 		wantArgv := []string{"fakeagent", "--resume", w.Session, "--isolate", restartLine}
 		if fresh {

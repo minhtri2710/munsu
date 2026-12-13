@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -563,12 +564,20 @@ func TestGroupSim(t *testing.T) {
 		t.Parallel()
 		w := newSimWorld(t)
 		r := rand.New(rand.NewPCG(1, 2))
-		for range 3000 {
+		cs := make([]simCase, 3000)
+		for i := range cs {
 			c := simCase{kinds: [2]simKind{kinds[r.IntN(len(kinds))], kinds[r.IntN(len(kinds))]}, members: [2]int{1 + r.IntN(3), 1 + r.IntN(3)}, failRead: r.IntN(8), failKill: r.IntN(6)}
 			for range r.IntN(5) {
 				c.evs = append(c.evs, simEv{1 + r.IntN(4), simEvent(r.IntN(len(simEventNames))), []int{100, 101, 102, 200, 201, 202, 300, 301}[r.IntN(8)]})
 			}
 			slices.SortStableFunc(c.evs, func(x, y simEv) int { return x.tick - y.tick })
+			cs[i] = c
+		}
+		// Cases run grouped by the idents they record, so each group writes them once.
+		slices.SortStableFunc(cs, func(x, y simCase) int {
+			return cmp.Compare(x.ident(0).PID*2+x.ident(1).PID, y.ident(0).PID*2+y.ident(1).PID)
+		})
+		for _, c := range cs {
 			check(t, w, c)
 		}
 	})
