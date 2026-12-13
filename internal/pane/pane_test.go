@@ -1233,11 +1233,17 @@ func TestDetect(t *testing.T) {
 }
 
 func TestCallWait(t *testing.T) {
-	for _, r := range []struct{ name, script, out, err, stderr string }{
-		{"hung host", "BLOCK echo boom >&2", "", "herdr pane read p1 did not answer within 2s", ""},
-		{"host that answers", "echo screen", "screen\n", "", ""},
-		{"host whose child holds its stdout", "HOLD echo screen", "screen\n", "", ""},
-		{"host that fails", "echo out; echo ' boom ' >&2; exit 3", "out\n", "herdr pane: exit status 3: boom", "boom"},
+	// Only the hung host waits out a short deadline; the others run under callWait, as every
+	// host call does, since the deadline also covers starting the host, which a loaded machine
+	// can take most of 2s to do.
+	for _, r := range []struct {
+		name, script, out, err, stderr string
+		wait                           time.Duration
+	}{
+		{"hung host", "BLOCK echo boom >&2", "", "herdr pane read p1 did not answer within 2s", "", 2 * time.Second},
+		{"host that answers", "echo screen", "screen\n", "", "", callWait},
+		{"host whose child holds its stdout", "HOLD echo screen", "screen\n", "", "", callWait},
+		{"host that fails", "echo out; echo ' boom ' >&2; exit 3", "out\n", "herdr pane: exit status 3: boom", "boom", callWait},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			dir, script := t.TempDir(), r.script
@@ -1251,7 +1257,7 @@ func TestCallWait(t *testing.T) {
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 			start := time.Now()
-			out, err := execRun(2*time.Second)(false, "herdr", "pane", "read", "p1")
+			out, err := execRun(r.wait)(false, "herdr", "pane", "read", "p1")
 			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || stderr(err) != r.stderr || time.Since(start) > 5*time.Second {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}
