@@ -40,6 +40,8 @@ func TestInboxWait(t *testing.T) {
 		{"timeout without wait in a seat, an id with control bytes", false, false, []string{"n\x1b]0;x\x07", "--timeout", "1m"}, 1, "--timeout only applies with --wait; run munsu inbox --wait --timeout 1m", "fix.login"},
 		{"timeout 0 with none in a seat, an id", true, false, []string{"nosuch", "--all", "--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox --all --wait", "fix.login"},
 		{"a seat of a gone task, timeout without wait", false, false, []string{"--timeout", "1m"}, 1, "--timeout only applies with --wait; no task gone; list the tasks with munsu ls", "gone"},
+		{"timeout without wait, an ack with a wait", false, false, []string{"--ack", "x", "--wait"}, 1, "--ack takes no --wait", ""},
+		{"a peek in a seat, then an ack", false, false, []string{"--peek", "--wait", "--timeout", "5s"}, 0, "", "fix.login"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -87,8 +89,21 @@ func TestInboxWait(t *testing.T) {
 			if err := json.Unmarshal(r.out.Bytes(), &msgs); err != nil || len(msgs) != 1 || msgs[0].Acked {
 				t.Fatalf("messages %s: %v", r.out.String(), err)
 			}
-			if _, err := os.Lstat(filepath.Join(lead.Ack(), filepath.Base(msgs[0].Path))); err != nil {
-				t.Fatalf("not acked: %v", err)
+			ack := lead.Ack()
+			if tc.seat != "" {
+				ack = taskdir.Dir(r.h.Tasks("fix.login")).Seat("soldier-1").Ack()
+			}
+			// A peek acks nothing until --ack names its id.
+			if _, err := os.Lstat(filepath.Join(ack, filepath.Base(msgs[0].Path))); (err != nil) != (msgs[0].ID != "") {
+				t.Fatalf("acked %v after a read with id %q", err == nil, msgs[0].ID)
+			}
+			if msgs[0].ID != "" {
+				if code := r.run("inbox", "--json", "--ack", msgs[0].ID); code != 0 || !strings.Contains(r.out.String(), msgs[0].ID) {
+					t.Fatalf("ack exit %d: %s%s", code, r.out.String(), r.err.String())
+				}
+				if _, err := os.Lstat(filepath.Join(ack, filepath.Base(msgs[0].Path))); err != nil {
+					t.Fatalf("not acked: %v", err)
+				}
 			}
 		})
 	}

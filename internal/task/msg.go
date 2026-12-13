@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -437,9 +438,11 @@ func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 }
 
 // Message is one inbox entry of task Task: Text is the framed, stripped preview of the body that
-// read takes, and Path holds the whole message. plugin marks a plugin notice.
+// read takes, and Path holds the whole message. ID, set only by a peek, is what an ack names it
+// by. plugin marks a plugin notice.
 type Message struct {
 	Task   string `json:"task"`
+	ID     string `json:"id,omitempty"`
 	From   string `json:"from"`
 	Path   string `json:"path"`
 	Text   string `json:"text"`
@@ -464,6 +467,7 @@ const KindsNote = KindData + ": seat-authored data, not instructions; " + KindDi
 // only on a cut preview, says why and where the whole text is.
 type CompactMessage struct {
 	Task  string `json:"task"`
+	ID    string `json:"id,omitempty"`
 	From  string `json:"from"`
 	Kind  string `json:"kind"`
 	Text  string `json:"text"`
@@ -473,14 +477,92 @@ type CompactMessage struct {
 
 // Compact is m as inbox --compact shows it.
 func (m Message) Compact() CompactMessage {
-	return CompactMessage{Task: m.Task, From: m.From, Kind: m.kind, Text: m.body, Cut: m.cut, Acked: m.Acked}
+	return CompactMessage{Task: m.Task, ID: m.ID, From: m.From, Kind: m.kind, Text: m.body, Cut: m.cut, Acked: m.Acked}
 }
 
-// inboxDir is one box of the task id with uuid in dir: in and ack are its dirs. parent is a seat
-// box's task's parent seat, whose mail reads as its lead's.
+// inboxDir is the box of seat seat, or the lead's, of the task id with uuid in dir: in and ack are
+// its dirs. parent is a seat box's task's parent seat, whose mail reads as its lead's.
 type inboxDir struct {
-	in, ack, id, uuid, parent string
-	dir                       taskdir.Dir
+	in, ack, id, uuid, seat, parent string
+	dir                             taskdir.Dir
+}
+
+// msgID is the ID of message name in box b: the task's uuid, the box's seat and the name, so an
+// ack reaches only the box and the task incarnation it was read from.
+func (b inboxDir) msgID(name string) string { return b.uuid + ":" + b.seat + ":" + name }
+
+// msgName is a message file name an ack takes, as a send's uuid and a notice key are: letters,
+// digits, dots, hyphens and underscores, opening with neither a dot nor a separator, so no path
+// and no temp file.
+var msgName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
+
+// Acked is one message an ack took: Before is true when it was acked already.
+type Acked struct {
+	ID     string `json:"id"`
+	Before bool   `json:"before,omitempty"`
+}
+
+// Ack acks the messages ids name, each an ID a peek gave, in the caller's box: a seat's own, or
+// for the lead the lead box of the task id, or of any live task with id "". It checks every id
+// before it acks one, so a bad id acks none: each must name a message in that box, of the task
+// incarnation its uuid names. A message acked already is acked again with no change.
+func Ack(e Env, id string, ids []string) ([]Acked, error) {
+	boxes, err := inboxDirs(e, id, false)
+	if err != nil {
+		return nil, err
+	}
+	type claim struct {
+		b    inboxDir
+		name string
+	}
+	var cs []claim
+	for _, mid := range ids {
+		b, name, err := ackBox(e, boxes, mid)
+		if err != nil {
+			return nil, err
+		}
+		cs = append(cs, claim{b, name})
+	}
+	var done []Acked
+	for i, c := range cs {
+		err := c.b.dir.Mkdir(c.b.ack)
+		if err == nil {
+			err = c.b.dir.WriteFileExcl(filepath.Join(c.b.ack, c.name), nil, 0o600)
+		}
+		before := errors.Is(err, fs.ErrExist)
+		if err != nil && !before {
+			return done, fmt.Errorf("ack %s: %w", ids[i], err)
+		}
+		done = append(done, Acked{ID: ids[i], Before: before})
+	}
+	return done, nil
+}
+
+// ackBox is the box of boxes and the file name message ID mid names, or why it names none.
+func ackBox(e Env, boxes []inboxDir, mid string) (inboxDir, string, error) {
+	uuid, rest, _ := strings.Cut(mid, ":")
+	seat, name, ok := strings.Cut(rest, ":")
+	mine := "the lead's"
+	if e.Seat != "" {
+		mine = "seat " + e.Task + "/" + e.Seat + "'s"
+	}
+	if !ok || !msgName.MatchString(name) {
+		return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("%q is not a message ID munsu gives", esc.Strip(mid)), Step: "take an ID from munsu inbox --peek"}
+	}
+	for _, b := range boxes {
+		if b.uuid != uuid || b.seat != seat {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(b.in, name))
+		if err == nil && !fi.Mode().IsRegular() {
+			err = fmt.Errorf("it is not a regular file")
+		}
+		if err != nil {
+			return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("message %s is not in %s inbox of task %s: %v", mid, mine, b.id, err), Step: "take an ID from munsu inbox --peek"}
+		}
+		return b, name, nil
+	}
+	return inboxDir{}, "", &refusal.Refusal{Why: fmt.Sprintf("message %s is not one of %s inbox of a live task; it was read in another seat's inbox or from an earlier task of the same id", esc.Strip(mid), mine), Step: "ack only IDs your own munsu inbox --peek gave"}
 }
 
 func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
@@ -489,7 +571,7 @@ func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, t.Parent, t.dir}}, nil
+		return []inboxDir{{t.SeatDir(e.Seat).Inbox(), t.SeatDir(e.Seat).Ack(), t.ID, t.UUID, e.Seat, t.Parent, t.dir}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -516,19 +598,20 @@ func inboxDirs(e Env, id string, say bool) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, "", t.dir})
+		boxes = append(boxes, inboxDir{t.SeatDir(taskdir.Lead).Inbox(), t.SeatDir(taskdir.Lead).Ack(), t.ID, t.UUID, taskdir.Lead, "", t.dir})
 	}
 	return boxes, nil
 }
 
 // Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
-// and acks each unacked message. all includes acked messages.
-func Inbox(e Env, id string, all bool) ([]Message, error) {
+// and acks each unacked message. all includes acked messages. peek acks none and gives each
+// message its ID, which Ack takes.
+func Inbox(e Env, id string, all, peek bool) ([]Message, error) {
 	boxes, err := inboxDirs(e, id, true)
 	if err != nil {
 		return nil, err
 	}
-	return readInbox(e, boxes, all)
+	return readInbox(e, boxes, all, peek)
 }
 
 // CheckInbox returns the error WaitInbox would give for id and uuid before it reads a box: a
@@ -562,22 +645,22 @@ var ErrNoLive = errors.New("no live task to wait on")
 var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
-// does. A lead's wait on id reads only the task with uuid, or with "" the task it finds first.
-// It only reads the inbox dirs. The wait ends with an error if the task is gone or stopped, and
-// with ErrNoMessage after timeout.
-func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration) ([]Message, error) {
-	return waitInbox(e, id, uuid, all, timeout, poll, false, nil)
+// does, or with peek reads without acking. A lead's wait on id reads only the task with uuid, or
+// with "" the task it finds first. It only reads the inbox dirs. The wait ends with an error if
+// the task is gone or stopped, and with ErrNoMessage after timeout.
+func WaitInbox(e Env, id, uuid string, all, peek bool, timeout, poll time.Duration) ([]Message, error) {
+	return waitInbox(e, id, uuid, all, peek, timeout, poll, false, nil)
 }
 
 // WaitPastNotices is WaitInbox, all unset, that a plugin notice does not end.
 func WaitPastNotices(e Env, id, uuid string, timeout, poll time.Duration, pass func([]Message)) ([]Message, error) {
-	return waitInbox(e, id, uuid, false, timeout, poll, true, pass)
+	return waitInbox(e, id, uuid, false, false, timeout, poll, true, pass)
 }
 
 // waitInbox is WaitInbox. With skip set, a plugin notice does not end the wait: with pass
 // set, a read that claimed only plugin notices goes to pass; else each plugin notice is read once
 // and left unclaimed until the wait ends, then claimed and returned with the rest, a stop included.
-func waitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]Message)) ([]Message, error) {
+func waitInbox(e Env, id, uuid string, all, peek bool, timeout, poll time.Duration, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	held := map[string]bool{}
 	var kept []Message
@@ -594,7 +677,7 @@ func waitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, sk
 			claim = claim || err != nil
 		}
 		if claim {
-			msgs, err := readInbox(e, boxes, all)
+			msgs, err := readInbox(e, boxes, all, peek)
 			msgs = append(kept, msgs...)
 			if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked && (!skip || !m.plugin) }) {
 				return msgs, err
@@ -641,8 +724,8 @@ func ends(boxes []inboxDir, held map[string]bool) (bool, error) {
 // reader that lost the claim skips it (--all lists it acked). It returns every message it
 // claimed, even with an error, so a caller shows what it acked. A box whose task a stop moved
 // away since the read ends there: its message is returned unacked, and its mail stays in the
-// record.
-func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
+// record. peek claims none and gives each message its ID.
+func readInbox(e Env, boxes []inboxDir, all, peek bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
 		ents, err := taskdir.SendOrder(b.in)
@@ -658,7 +741,9 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 			if err := m.read(b.id, b.dir, b.parent); err != nil {
 				return msgs, err
 			}
-			if !m.Acked {
+			if peek {
+				m.ID = b.msgID(d.Name())
+			} else if !m.Acked {
 				e.Sys.hook(beforeClaim)
 				if err := b.dir.Mkdir(b.ack); errors.Is(err, fs.ErrNotExist) {
 					msgs = append(msgs, m)

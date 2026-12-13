@@ -55,8 +55,8 @@ type spec struct {
 }
 
 var specs = map[string]spec{
-	Inbox: {"Print and ack your unacked messages, as munsu inbox does. The lead may name a task id; all includes acked messages; compact gives each text whole with its frame as a kind and a path only for a cut preview.",
-		`{"type":"object","properties":{"id":{"type":"string"},"all":{"type":"boolean"},"compact":{"type":"boolean"}},"additionalProperties":false}`},
+	Inbox: {"Print and ack your unacked messages, as munsu inbox does. The lead may name a task id; all includes acked messages; compact gives each text whole with its frame as a kind and a path only for a cut preview; peek acks none and gives each message an id; ack, alone, acks the messages those ids name once you have handled them, and an id acked already is no error.",
+		`{"type":"object","properties":{"id":{"type":"string"},"all":{"type":"boolean"},"compact":{"type":"boolean"},"peek":{"type":"boolean"},"ack":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":64}},"additionalProperties":false}`},
 	Send: {"Send a message, as munsu send does: to is lead, a seat, or <id>/<seat>; the layout's reports_to edges decide the route.",
 		`{"type":"object","properties":{"to":{"type":"string"},"text":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`},
 	Done: {"Hand in your committed work with a summary, as munsu done -m does in a writer seat.",

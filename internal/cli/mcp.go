@@ -87,14 +87,33 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 	hs := map[string]mcp.Handler{
 		mcp.Inbox: func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
-				ID      string `json:"id"`
-				All     bool   `json:"all"`
-				Compact bool   `json:"compact"`
+				ID      string   `json:"id"`
+				All     bool     `json:"all"`
+				Compact bool     `json:"compact"`
+				Peek    bool     `json:"peek"`
+				Ack     []string `json:"ack"`
 			}
 			if err := mcp.Decode(raw, &p); err != nil {
 				return nil, err
 			}
-			msgs, err := task.Inbox(a.e, p.ID, p.All)
+			if p.Ack != nil {
+				if p.All || p.Compact || p.Peek || len(p.Ack) == 0 {
+					return nil, errors.New("ack takes one or more message ids and no all, compact or peek")
+				}
+				done, err := task.Ack(a.e, p.ID, p.Ack)
+				if err != nil && len(done) == 0 {
+					return nil, err
+				}
+				res := struct {
+					Acked []task.Acked `json:"acked"`
+					Error string       `json:"error,omitempty"`
+				}{Acked: done}
+				if err != nil {
+					res.Error = err.Error()
+				}
+				return res, nil
+			}
+			msgs, err := task.Inbox(a.e, p.ID, p.All, p.Peek)
 			if err != nil && len(msgs) == 0 {
 				return nil, err
 			}

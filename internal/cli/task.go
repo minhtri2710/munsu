@@ -554,7 +554,8 @@ func noMessage(timeout time.Duration, keep string) error {
 }
 
 func (a *app) inboxCmd() *cobra.Command {
-	var all, wait, compact bool
+	var all, wait, compact, peek bool
+	var ack []string
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
@@ -562,9 +563,29 @@ munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
 munsu inbox --wait --timeout 5m
 # each message's text whole, its frame as one word and no path unless it is cut
-munsu inbox --wait --compact`,
+munsu inbox --wait --compact
+# read without acking, then ack by the ids it printed once the messages are handled
+munsu inbox --wait --peek --compact
+munsu inbox --ack ID --ack ID`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id := strings.Join(as, "")
+			if c.Flags().Changed("ack") {
+				for _, f := range []string{"peek", "all", "wait", "timeout", "compact"} {
+					if c.Flags().Changed(f) {
+						return fmt.Errorf("--ack takes no --%s; run munsu inbox --ack ID, one --ack per message", f)
+					}
+				}
+				done, err := task.Ack(a.e, id, ack)
+				if err != nil && len(done) == 0 {
+					return err
+				}
+				a.emit(done, func(w io.Writer) {
+					for _, d := range done {
+						fmt.Fprintln(w, map[bool]string{false: "acked ", true: "acked before "}[d.Before]+d.ID)
+					}
+				})
+				return err
+			}
 			// A seat's inbox ignores the id, so its steps never echo one.
 			again := "munsu inbox"
 			if id != "" && a.e.Seat == "" {
@@ -594,12 +615,12 @@ munsu inbox --wait --compact`,
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
 					a.queued("hand-ins and seat mail wait")
 				}
-				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll)
+				msgs, err = task.WaitInbox(a.e, id, "", all, peek, timeout, a.inboxPoll)
 				if errors.Is(err, task.ErrNoMessage) {
 					return noMessage(timeout, again+" --wait")
 				}
 			} else {
-				msgs, err = task.Inbox(a.e, id, all)
+				msgs, err = task.Inbox(a.e, id, all, peek)
 			}
 			if err != nil && len(msgs) == 0 {
 				return err
@@ -619,6 +640,8 @@ munsu inbox --wait --compact`,
 	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
 	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.Flags().BoolVar(&compact, "compact", false, "print each message's text whole with its frame as one word, and a path only for a cut preview")
+	c.Flags().BoolVar(&peek, "peek", false, "print without acking, each message with the id --ack takes")
+	c.Flags().StringArrayVar(&ack, "ack", nil, "ack the message with this id from --peek; repeat for more, and an id acked already is no error")
 	return c
 }
 
@@ -647,6 +670,9 @@ func compactInboxView(w io.Writer, c compactInboxResult) {
 	}
 	for _, m := range c.Messages {
 		head := "── " + m.Kind + " from " + m.From + ", task " + m.Task
+		if m.ID != "" {
+			head += ", id " + m.ID
+		}
 		if m.Acked {
 			head += ", acked before"
 		}
@@ -682,6 +708,9 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 		title := "from " + esc.Strip(m.From)
 		if tasks {
 			title += ", task " + m.Task
+		}
+		if m.ID != "" {
+			title += ", id " + m.ID
 		}
 		rows := strings.Split(r.Panel(title, strings.Join(lines, "\n"), r.W, 0), "\n")
 		for j, wl := range wide {

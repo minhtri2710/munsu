@@ -203,7 +203,7 @@ func TestRingGuards(t *testing.T) {
 			if len(f.host.rings) != 2 || lh.reads != 4 {
 				t.Fatalf("new mail: rings %v, %d reads; want one more ring after two more reads 10s apart", f.host.rings, lh.reads)
 			}
-			if msgs, err := task.Inbox(f.e, "t1", false); err != nil || len(msgs) != 2 || msgs[0].Acked || msgs[1].Acked {
+			if msgs, err := task.Inbox(f.e, "t1", false, false); err != nil || len(msgs) != 2 || msgs[0].Acked || msgs[1].Acked {
 				t.Fatalf("inbox after the claims: %+v, %v; want m1 and m2 unacked: a claim is no ack", msgs, err)
 			}
 		})

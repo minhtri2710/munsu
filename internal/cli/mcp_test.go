@@ -35,6 +35,9 @@ func TestMCPServe(t *testing.T) {
 		{"the lead's since of every task", "", "", nil, 0, []string{"since reads one task", `"isError":true`}, nil, call("munsu_ls", `{"since":"x"}`)},
 		{"the lead's since of one task", "", "", nil, 0, []string{`\"reset\":\"the cursor is not one munsu`, `\"cursor\":`}, []string{"since reads one task"}, call("munsu_ls", `{"id":"fix.login","since":"x"}`)},
 		{"a reader's compact inbox", "fix.login", "reviewer-1.r1", nil, 0, []string{`\"messages\":[]`}, []string{"munsu_ls is not"}, call("munsu_inbox", `{"compact":true}`)},
+		{"the lead's peek", "", "", nil, 0, []string{`\"id\":\"u1:lead:`, `\"text\":\"hi\"`}, []string{`"isError":true`}, call("munsu_inbox", `{"peek":true,"compact":true}`)},
+		{"the lead's ack with peek", "", "", nil, 0, []string{"ack takes one or more message ids and no all, compact or peek", `"isError":true`}, nil, call("munsu_inbox", `{"peek":true,"ack":["x"]}`)},
+		{"a reader's ack of the lead's id", "fix.login", "reviewer-1.r1", nil, 0, []string{"is not one of seat fix.login/reviewer-1.r1's inbox", `"isError":true`}, nil, call("munsu_inbox", `{"ack":["u1:lead:0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"]}`)},
 		{"a reader's compact ls", "fix.login", "reviewer-1.r1", nil, 0, []string{"tool munsu_ls is not in a reader's scope"}, []string{`\"uuid\"`}, call("munsu_ls", `{"compact":true}`)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
