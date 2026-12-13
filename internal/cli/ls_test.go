@@ -30,18 +30,14 @@ const sha = "0123456789abcdef0123456789abcdef01234567"
 func mustLayout(t *testing.T, name string) *layout.Layout {
 	t.Helper()
 	l, err := layout.Load(name, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return l
 }
 
 func taskDir(t *testing.T, dir, id, lay string, rounds []taskdir.Round) {
 	t.Helper()
 	l, err := layout.Load(lay, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	write(t, taskdir.Dir(dir).TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Plugins: []string{}})
 	write(t, taskdir.Dir(dir).LayoutYAML(), l)
 	if rounds != nil {
@@ -95,17 +91,13 @@ func TestLsDone(t *testing.T) {
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			dir := r.h.Tasks("t1")
 			taskDir(t, dir, "t1", "solo", tc.rounds)
-			if err := os.MkdirAll(string(taskdir.Dir(dir).Seat("lead")), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(string(taskdir.Dir(dir).Seat("lead")), 0o700))
 			for name, s := range tc.seats {
 				seatYAML(t, dir, name, s, name == tc.unknown)
 			}
 			for p, text := range tc.raw {
 				if p == "" {
-					if err := os.RemoveAll(taskdir.Dir(dir).Seats()); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.RemoveAll(taskdir.Dir(dir).Seats()))
 					write(t, taskdir.Dir(dir).Seats(), []byte(text))
 				} else if !strings.HasSuffix(p, "/") {
 					write(t, filepath.Join(taskdir.Dir(dir).Seats(), p), []byte(text))
@@ -173,12 +165,8 @@ func TestLsDone(t *testing.T) {
 			}
 			ls("live")
 			if tc.raw != nil {
-				if err := os.MkdirAll(r.h.Done(), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Rename(dir, r.h.Done("t1.100")); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(r.h.Done(), 0o700))
+				noErr(t, os.Rename(dir, r.h.Done("t1.100")))
 				ls("stopped")
 			}
 		})
@@ -225,9 +213,7 @@ func TestLsDeadStep(t *testing.T) {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
 			}
 			if tc.last == "/" {
-				if err := os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), 0o700))
 			} else if tc.last != "" {
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat(tc.seat).Last(), []byte(tc.last))
 			}
@@ -239,21 +225,15 @@ func TestLsDeadStep(t *testing.T) {
 			case "probe":
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), []byte{})
 				f, err := os.OpenFile(taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), os.O_RDWR, 0o600)
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				defer f.Close()
-				if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB))
 			case "killed":
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Spawning(tc.seat), []byte{})
 				fallthrough
 			case "other":
 				lk, err := store.LockTasks(r.h, []string{"t1"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				defer lk.Unlock()
 			}
 			if code := r.run("ls"); code != 0 {
@@ -286,21 +266,13 @@ func TestLsDeadStep(t *testing.T) {
 func holdStart(t *testing.T, h store.Home, id, seat string) {
 	t.Helper()
 	lk, err := store.LockTasks(h, []string{id})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(lk.Unlock)
-	if err := os.MkdirAll(filepath.Dir(taskdir.Dir(h.Tasks(id)).Spawning(seat)), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(filepath.Dir(taskdir.Dir(h.Tasks(id)).Spawning(seat)), 0o700))
 	f, err := os.OpenFile(taskdir.Dir(h.Tasks(id)).Spawning(seat), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() { f.Close() })
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX))
 }
 
 func TestLsSeatNotes(t *testing.T) {
@@ -382,9 +354,7 @@ func TestLsSeatNotes(t *testing.T) {
 			} else if tc.wait == "handin" {
 				write(t, taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Handin(), []byte{})
 			} else if tc.wait == "exit" {
-				if err := os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Exit(), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Exit(), 0o700))
 			} else if tc.wait == "queued" {
 				write(t, filepath.Join(r.h.Tasks("t1"), "seats", "soldier-1", "rw", "done"), taskdir.Handin{Sha: sha, Body: "x"})
 			} else if tc.wait != "" {
@@ -393,9 +363,7 @@ func TestLsSeatNotes(t *testing.T) {
 			if tc.wait == "held" {
 				write(t, filepath.Join(taskdir.Dir(r.h.Tasks("t1")).Seat("soldier-1").Handin(), "r1"), taskdir.Handin{Sha: sha, Body: "x"})
 			}
-			if err := r.a.open(openConfig); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, r.a.open(openConfig))
 			if fl, ok := map[string][3]string{"body": {"next_unreadable", "its latest body in", "not a directory"}, "handin": {"handin_waits_unreadable", "its hand-in waits: ", "not a directory"},
 				"exit": {"exit_unreadable", "why it stopped: ", "not a regular file"}}[tc.wait]; ok {
 				field, line, cause := fl[0], fl[1], fl[2]
@@ -780,18 +748,12 @@ func TestLsStoppedReasons(t *testing.T) {
 		body := taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")
 		write(t, body, []byte("# Report\n\nanswered\n"))
 		if kind != "file" {
-			if err := os.Remove(body); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Remove(body))
 		}
 		if kind == "dir" {
-			if err := os.Mkdir(body, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Mkdir(body, 0o700))
 		}
-		if err := taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, taskdir.Dir(dir).Seat("scout-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}))
 		if code := r.run("ls", "gone"); code != 0 {
 			t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 		}
@@ -825,12 +787,8 @@ func TestLsPluginStatus(t *testing.T) {
 		st := taskdir.Dir(r.h.Tasks("fix.login")).Status("acme")
 		write(t, st, []byte("PR 7 green\n"))
 		if unreadable {
-			if err := os.Remove(st); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(st, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Remove(st))
+			noErr(t, os.Mkdir(st, 0o700))
 		}
 		code := r.run("ls", "fix.login")
 		text := r.out.String()
@@ -980,9 +938,7 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 				}
 			}
 		}
-		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, json.Unmarshal(r.out.Bytes(), &s))
 		for _, sv := range s.Tasks[0].Seats {
 			if sv.Name == "reviewer-1.r1" {
 				return sv.Unacked
@@ -1110,9 +1066,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 					}
 				}
 			}
-			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &s))
 			states := map[string]string{}
 			steps := map[string]string{}
 			for _, sv := range s.Tasks[0].Seats {
@@ -1133,9 +1087,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 				Findings []finding
 				Notes    []string
 			}
-			if err := json.Unmarshal(r.out.Bytes(), &d); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &d))
 			dead := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "dead_seat" })
 			orphan := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "orphan_pane" })
 			skipped := slices.Contains(d.Notes, "pane checks skipped: a seat cannot reach munsu's pane server")

@@ -116,9 +116,7 @@ func TestDoctorConfigMode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			if err := os.Chmod(r.h.Config(), tc.mode); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chmod(r.h.Config(), tc.mode))
 			var out struct{ Notes []string }
 			if code := r.run("doctor", "--json"); code != 0 || json.Unmarshal(r.out.Bytes(), &out) != nil {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -135,14 +133,10 @@ func TestDoctorExit(t *testing.T) {
 	some, all := t.TempDir(), t.TempDir()
 	for _, tool := range []string{"git", "ps", "lsof"} {
 		p, err := exec.LookPath(tool)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		for _, dir := range []string{some, all} {
 			if dir == all || tool != "lsof" {
-				if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Symlink(p, filepath.Join(dir, tool)))
 			}
 		}
 	}
@@ -190,9 +184,7 @@ func TestDoctorExit(t *testing.T) {
 			"pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
 		{"host home too long for a tmux socket", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){func(t *testing.T, r *rig) {
 			bin := t.TempDir()
-			if err := os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(bin, "tmux"), []byte("#!/bin/sh\n"), 0o755))
 			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 			r.a.host = func(name string, _ store.Home) (pane.Host, error) {
 				return pane.New(name, store.Home{Root: "/" + strings.Repeat("h", 200)})

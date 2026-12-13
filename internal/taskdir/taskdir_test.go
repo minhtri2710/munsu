@@ -17,9 +17,7 @@ import (
 func read(t *testing.T, p string) string {
 	t.Helper()
 	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return string(data)
 }
 
@@ -81,12 +79,8 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		}, func(d string) error { return write(filepath.Join(filepath.Dir(d), ".done", "rec")) }, "escapes"},
 	} {
 		d, outside := filepath.Join(t.TempDir(), "task"), t.TempDir()
-		if err := errors.Join(os.MkdirAll(d, 0o700), Dir(d).Mkdir(filepath.Join(d, "seats/a/outbox")), Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox"))); err != nil {
-			t.Fatal(err)
-		}
-		if err := errors.Join(os.WriteFile(filepath.Join(d, "seats/a/outbox/m"), []byte("m"), 0o600), tc.plant(d, outside)); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.MkdirAll(d, 0o700), Dir(d).Mkdir(filepath.Join(d, "seats/a/outbox")), Dir(d).Mkdir(filepath.Join(d, "seats/b/inbox"))))
+		noErr(t, errors.Join(os.WriteFile(filepath.Join(d, "seats/a/outbox/m"), []byte("m"), 0o600), tc.plant(d, outside)))
 		err := tc.op(d)
 		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
@@ -107,9 +101,7 @@ func TestWritesStayInTaskDir(t *testing.T) {
 func TestFormats(t *testing.T) {
 	d := Dir(t.TempDir())
 	s := d.Seat("reviewer-1.r2")
-	if err := os.MkdirAll(string(s), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(string(s), 0o700))
 
 	for _, tc := range []struct {
 		steer bool
@@ -150,18 +142,12 @@ func TestFormats(t *testing.T) {
 		}
 	}
 
-	if err := d.AppendRounds(Round{N: 1, Sha: "aa", Outcome: RoundOpen}); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.AppendRounds(Round{N: 1, Sha: "aa", Outcome: RoundFail}, Round{N: 2, Sha: "bb", Outcome: RoundOpen}); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, d.AppendRounds(Round{N: 1, Sha: "aa", Outcome: RoundOpen}))
+	noErr(t, d.AppendRounds(Round{N: 1, Sha: "aa", Outcome: RoundFail}, Round{N: 2, Sha: "bb", Outcome: RoundOpen}))
 	if got, want := read(t, d.Round()), "1 aa open\n1 aa FAIL\n2 bb open\n"; got != want {
 		t.Errorf("round file %q, want %q", got, want)
 	}
-	if err := os.WriteFile(d.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(d.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600))
 	if rs, _ := d.Rounds(); !slices.Equal(rs, []Round{{1, "aa", RoundFail}, {2, "bb", RoundStalled}, {3, "cc", RoundOpen}}) {
 		t.Errorf("Rounds = %+v", rs)
 	}
@@ -173,9 +159,7 @@ func TestFormats(t *testing.T) {
 		{Mark{VerdictPass, "0b6e2f4a"}, "PASS 0b6e2f4a\n"},
 		{SupersededBy(2), "ABSENT superseded by round 2\n"},
 	} {
-		if err := s.WriteMark(tc.m); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, s.WriteMark(tc.m))
 		if got := read(t, s.Verdict()); got != tc.want {
 			t.Errorf("verdict file %q, want %q", got, tc.want)
 		}
@@ -187,9 +171,7 @@ func TestFormats(t *testing.T) {
 		t.Error("SupersededBy(2) is not round 1's superseded mark alone")
 	}
 
-	if err := s.KeepExit(3, ExitedOwn); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, s.KeepExit(3, ExitedOwn))
 	if got := read(t, s.Exit()); got != "3 "+ExitedOwn+"\n" {
 		t.Errorf("exit file %q", got)
 	}
@@ -285,4 +267,11 @@ func FuzzParseName(f *testing.F) {
 			t.Fatalf("ParseName(%q) = %+v, ParseName(%q) = %+v %v", s, n, n.String(), again, ok)
 		}
 	})
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

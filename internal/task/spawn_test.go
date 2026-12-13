@@ -196,12 +196,8 @@ func TestSpawnedSeat(t *testing.T) {
 	if b := f.execs["worker-3"].env["MUNSU_BRIEF"]; b != tk.SeatDir("worker-3").Brief() {
 		t.Fatalf("half-spawned worker-3 runs with brief %s", b)
 	}
-	if err := os.MkdirAll(string(tk.SeatDir("worker-4")), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(tk.SeatDir("worker-4").Brief(), []byte("stale\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(string(tk.SeatDir("worker-4")), 0o700))
+	noErr(t, os.WriteFile(tk.SeatDir("worker-4").Brief(), []byte("stale\n"), 0o600))
 	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != tk.dir.Brief() {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
@@ -248,9 +244,7 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
 	a, err := harness.Load(s.Harness, f.e.Home.Harnesses())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	os.RemoveAll(string(tk.SeatDir("soldier-1")))
 	os.WriteFile(string(tk.SeatDir("soldier-1")), nil, 0o600)
 	_, err = tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
@@ -273,9 +267,7 @@ func TestTreeReaderRound(t *testing.T) {
 			}
 		}
 		s, err := tk.seat(tc.seat)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		want(t, tk.tree(context.Background(), f.e, tc.seat, s), tc.err)
 	}
 }

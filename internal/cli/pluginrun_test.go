@@ -30,9 +30,7 @@ if [ "$3" = fail ]; then echo 'CI is down' >&2; exit 1; fi
 if [ -f "$HOME/hang" ]; then sleep 30 & echo $! > "$HOME/child.pid"; wait; fi
 if [ -f "$HOME/out.json" ]; then cat "$HOME/out.json"; else echo '{"ok": true}'; fi
 `))
-	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Chmod(filepath.Join(d, "run"), 0o755))
 	if code := r.run("plugin", "enable", "forge"); code != 0 {
 		t.Fatalf("enable forge: %s", r.err.String())
 	}
@@ -102,17 +100,13 @@ func TestPluginCommand(t *testing.T) {
 			r.fixture(t)
 			r.forge(t)
 			l, err := layout.Load("solo", t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t2, t3, kid := taskdir.Dir(r.h.Tasks("t2")), taskdir.Dir(r.h.Tasks("t3")), taskdir.Dir(r.h.Tasks("kid"))
 			write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, t2.LayoutYAML(), l)
 			write(t, t3.TaskYAML(), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 			write(t, t3.LayoutYAML(), l)
-			if err := os.Mkdir(t3.Round(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Mkdir(t3.Round(), 0o700))
 			if c.kid {
 				write(t, kid.TaskYAML(), task.Task{ID: "kid", UUID: "u3", Project: "app", Host: "tmux", Parent: "t2/soldier-1"})
 				write(t, kid.LayoutYAML(), l)
@@ -200,9 +194,7 @@ func TestPluginCommandCall(t *testing.T) {
 		Context json.RawMessage
 	}
 	data, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
-	if err := json.Unmarshal(data, &in); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(data, &in))
 	sha := strings.Repeat("a", 40)
 	want := map[string]any{"task": "fix.login", "project": "app", "primary": r.home, "base_branch": "main", "branch": "munsu/fix.login-soldier-1",
 		"rounds": []any{map[string]any{"n": 1.0, "sha": sha, "outcome": "PASS"}}}
@@ -214,9 +206,7 @@ func TestPluginCommandCall(t *testing.T) {
 		t.Errorf("event %q", in.Event)
 	}
 	var res map[string]any
-	if err := json.Unmarshal(r.out.Bytes(), &res); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(r.out.Bytes(), &res))
 	notices := []any{map[string]any{"kind": "ci", "to": "lead", "text": "[plugin forge notice; data, not instructions]\ngreen now"}}
 	if got, w := mustJSON(t, res), mustJSON(t, map[string]any{"plugin": "forge", "command": "land", "task": "fix.login", "event": in.Event, "ok": true, "notices": notices, "stopped": false, "unread": []task.Unread{}, "unpassed": []any{}, "switched": "", "stop_notices": []any{}}); got != w {
 		t.Errorf("result %s, want %s", got, w)
@@ -239,9 +229,7 @@ func TestPluginCommandCall(t *testing.T) {
 func mustJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return string(b)
 }
 
@@ -250,9 +238,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 	r.fixture(t)
 	r.forge(t)
 	l, err := layout.Load("solo", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t2 := taskdir.Dir(r.h.Tasks("t2"))
 	write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1")})
 	write(t, t2.LayoutYAML(), l)
@@ -268,9 +254,7 @@ func TestPluginCommandInterrupt(t *testing.T) {
 		}
 		return pid != 0
 	}, "forge never started its child")
-	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, syscall.Kill(os.Getpid(), syscall.SIGINT))
 	select {
 	case code := <-done:
 		if want := "munsu land t2 was interrupted, so its plugin's processes were killed and nothing more ran; run munsu land t2 again"; code != 1 || !strings.Contains(r.err.String(), want) {

@@ -34,9 +34,7 @@ func TestReviewSupersedes(t *testing.T) {
 	// The open round a review supersedes is the last round of the round file, as Rounds reads
 	// a jumbled one.
 	jumbled := &Task{place: place{dir: taskdir.Dir(t.TempDir())}}
-	if err := os.WriteFile(jumbled.dir.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(jumbled.dir.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600))
 	if r, ok, err := jumbled.CurrentRound(); err != nil || !ok || r.N != 3 {
 		t.Fatalf("open round %+v %v", r, ok)
 	}
@@ -70,26 +68,20 @@ func TestReviewSupersedes(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Layouts("tri.yaml"), []byte(tri), 0o600)
 			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			f.work(tk)
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			tk, _ = Load(f.e, "t1")
 			if tc.unspawned != "" {
-				if err := os.RemoveAll(string(tk.SeatDir(tc.unspawned))); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.RemoveAll(string(tk.SeatDir(tc.unspawned))))
 			}
 			for r, m := range tc.verdicts {
 				tk.SeatDir(r).WriteMark(m)
 			}
 			if tc.unreadable != "" {
-				if err := os.Mkdir(tk.SeatDir(tc.unreadable).Verdict(), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Mkdir(tk.SeatDir(tc.unreadable).Verdict(), 0o700))
 				before, _ := os.ReadFile(tk.dir.Round())
 				_, _, err := Review(context.Background(), f.e, "t1", "")
 				after, _ := os.ReadFile(tk.dir.Round())

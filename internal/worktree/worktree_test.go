@@ -18,9 +18,7 @@ import (
 
 func tempDir(t *testing.T) string {
 	d, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return d
 }
 
@@ -45,9 +43,7 @@ func primary(t *testing.T) (dir, first, second string) {
 	dir = filepath.Join(tempDir(t), "primary")
 	git(t, tempDir(t), "init", "-q", "-b", "main", dir)
 	for _, body := range []string{"one\n", "two\n"} {
-		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte(body), 0o644))
 		git(t, dir, "add", "a.txt")
 		git(t, dir, "commit", "-q", "-m", body)
 		first, second = second, git(t, dir, "rev-parse", "HEAD")
@@ -57,15 +53,11 @@ func primary(t *testing.T) (dir, first, second string) {
 
 func hostGit(t *testing.T) (Git, string) {
 	real, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	dir := tempDir(t)
 	log := filepath.Join(dir, "calls")
 	script := "#!/bin/sh\necho \"$*\" >> " + log + "\nexec " + real + " \"$@\"\n"
-	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755))
 	t.Cleanup(func() {
 		calls, _ := os.ReadFile(log)
 		for _, c := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
@@ -81,9 +73,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	out := tempDir(t)
 	good, cwd := tempDir(t), tempDir(t)
 	fake := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$FAKE_OUT/argv\"\n/usr/bin/env > \"$FAKE_OUT/env\"\n"
-	if err := os.WriteFile(filepath.Join(good, "git"), []byte(fake), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(good, "git"), []byte(fake), 0o755))
 	t.Setenv("FAKE_OUT", out)
 	t.Setenv("GOCACHE", "/human/gocache")
 	t.Setenv("LC_ALL", "vi_VN.UTF-8")
@@ -109,9 +99,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	// A git that exited 0 has succeeded with what it wrote, and Run returns a second after it with no
 	// deadline on ctx, though a child of git holds its stdout and writes later.
 	late := "#!/bin/sh\n" + testwait.NewHold(t, "echo late").Sh + "echo out\n"
-	if err := os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(good, "git"), []byte(late), 0o755))
 	start := time.Now()
 	if out, err := g.Run(context.Background(), "worktree", "remove"); err != nil || out != "out" || time.Since(start) > 3*time.Second {
 		t.Fatalf("Run = %q, %v after %s, want out and no error within 3s", out, err, time.Since(start))
@@ -121,9 +109,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	// does. ctx ends once the fake has its trap set, as its lock file shows; its loop sleeps in the
 	// foreground, so the trap runs within one sleep, which a TERM just before a wait can miss.
 	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\ni=0; while [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done\n"
-	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755))
 	// The fake marks when it is ready, and the cut waits for that, so it lands where a row means it
 	// to and not on the fake shell's own start, which load can stretch.
 	cutAt := func(ready string) (context.Context, <-chan time.Time) {
@@ -157,9 +143,7 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	// it holds its pipes: within 1.5s of ctx's end, as on main, where the kill closed them.
 	h := testwait.NewHold(t, "")
 	deaf := "#!/bin/sh\ntrap '' TERM\n" + h.Sh + ": > \"$FAKE_OUT/deaf\"\n" + h.Block + "\n"
-	if err := os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(good, "git"), []byte(deaf), 0o755))
 	ctx, cut = cutAt(filepath.Join(out, "deaf"))
 	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(<-cut) > 1500*time.Millisecond {
 		t.Fatalf("Run on a git deaf to TERM = %v, want an error within 1.5s of ctx's end", err)
@@ -223,9 +207,7 @@ func TestRunLookGit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := tempDir(t)
-			if err := tt.make(filepath.Join(dir, "git")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, tt.make(filepath.Join(dir, "git")))
 			g := Git{Env: []string{"PATH=" + dir}}
 			if tt.nilEnv {
 				g = Git{}
@@ -389,9 +371,7 @@ func TestDirect(t *testing.T) {
 	if want := (Tree{Path: prim, GitDir: filepath.Join(prim, ".git"), CommonDir: filepath.Join(prim, ".git")}); err != nil || tree != want {
 		t.Fatalf("Acquire = %+v, %v; want %+v", tree, err, want)
 	}
-	if err := p.Release(ctx, tree); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, p.Release(ctx, tree))
 	if b := git(t, prim, "branch", "--format=%(refname:short)"); b != "main" || git(t, prim, "status", "--porcelain") != "" {
 		t.Errorf("primary changed: branches %q", b)
 	}
@@ -432,9 +412,7 @@ func TestAdopt(t *testing.T) {
 	ctx := context.Background()
 	head := func(ref string) func(*testing.T, string, string) {
 		return func(t *testing.T, prim, _ string) {
-			if err := os.WriteFile(filepath.Join(prim, ".git", "worktrees", "tree", "HEAD"), []byte("ref: "+ref+"\n"), 0o644); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(prim, ".git", "worktrees", "tree", "HEAD"), []byte("ref: "+ref+"\n"), 0o644))
 		}
 	}
 	for _, tc := range []struct {
@@ -444,9 +422,7 @@ func TestAdopt(t *testing.T) {
 	}{
 		{"corrupted object store", func(t *testing.T, prim, first string) {
 			blob := git(t, prim, "rev-parse", first+":a.txt")
-			if err := os.Remove(filepath.Join(prim, ".git", "objects", blob[:2], blob[2:])); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Remove(filepath.Join(prim, ".git", "objects", blob[:2], blob[2:])))
 		}, "git fsck --connectivity-only"},
 		{"clean object store", func(*testing.T, string, string) {}, ""},
 		{"HEAD names a missing branch", head("refs/heads/missing"), "git rev-parse --verify HEAD"},
@@ -471,18 +447,12 @@ func TestContainmentRoot(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)
 	root, outside := tempDir(t), filepath.Join(tempDir(t), "escape")
-	if err := os.MkdirAll(outside, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(outside, 0o700))
 	keep := filepath.Join(outside, "keep")
-	if err := os.WriteFile(keep, []byte("ok"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(keep, []byte("ok"), 0o600))
 	missingParent := filepath.Join(tempDir(t), "no-such-parent", "escape")
 	outsideLink := filepath.Join(tempDir(t), "escape-link")
-	if err := os.Symlink(outside, outsideLink); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Symlink(outside, outsideLink))
 	g, _ := hostGit(t)
 	for _, name := range []string{GitWorktree, Clone} {
 		p, _ := Core(name, g, root)
@@ -502,9 +472,7 @@ func TestContainmentRoot(t *testing.T) {
 		}
 		// A leftover leaf symlink inside root is unlinked without following it to outside.
 		insideLink := filepath.Join(root, "seat-"+name)
-		if err := os.Symlink(outside, insideLink); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Symlink(outside, insideLink))
 		tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: insideLink, Sha: second, Reader: true})
 		if err != nil {
 			t.Fatalf("%s Acquire over inside symlink: %v", name, err)
@@ -527,5 +495,12 @@ func TestContainmentRoot(t *testing.T) {
 		if _, err := os.Stat(registered); err != nil {
 			t.Fatalf("%s Release removed outside dir: %v", name, err)
 		}
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

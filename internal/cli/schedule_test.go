@@ -112,9 +112,7 @@ func TestSchedule(t *testing.T) {
 		t.Fatalf("ls with unloadable schedules: exit=%d %s %s", code, r.out.String(), r.err.String())
 	}
 	r.a.tty, r.a.width = false, 0
-	if err := os.Remove(r.h.Schedules("bad\nname.yaml")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Remove(r.h.Schedules("bad\nname.yaml")))
 	if code := r.run("schedule", "rm", "feb31"); code != 0 {
 		t.Fatalf("rm of an unloadable schedule: exit=%d %s", code, r.err.String())
 	}

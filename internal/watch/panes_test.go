@@ -135,9 +135,7 @@ p=$(v path)
 [ "$(v op)" = acquire ] && p=$(v dest) && git -C "$(v primary)" worktree add -q -b "$(v branch)" "$p" "$(v base)" >/dev/null 2>&1
 echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text":"merge it"}]}'
 `), 0o700)
-				if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, f.e.Plugins.Enable("tree", "", nil))
 				f.start("t1", "sqt")
 				for _, m := range []string{"0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f", "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"} {
 					os.WriteFile(filepath.Join(f.sd("t1", "sergeant-1").ReqIn(), m+".yaml"), []byte("kind: spawn\nid: t1\nrole: soldier\n"), 0o600)
@@ -336,9 +334,7 @@ func TestExitReason(t *testing.T) {
 				t.Fatalf("an exit reason that could not be kept or read was replaced: %v %v", fi, err)
 			}
 			f.host.readFail = ""
-			if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
 			f.host.screen["t1/soldier-1"] = []string{"READY"}
 			f.files()
 			if !slices.Equal(f.host.rings, []string{"t1/soldier-1"}) {
@@ -697,9 +693,7 @@ func TestPanes(t *testing.T) {
 				os.WriteFile(f.sd("t1", tc.seat).Verdict(), []byte(tc.verdict), 0o600)
 			}
 			os.Remove(f.sd("t1", tc.seat).Ident())
-			if err := os.Chtimes(f.dir("t1").Round(), f.clock, f.clock); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(f.dir("t1").Round(), f.clock, f.clock))
 			f.clock = f.clock.Add(2 * time.Hour)
 			// The other readers stay alive and would stall the round, so only this seat is polled.
 			tk := f.load("t1")
@@ -1080,9 +1074,7 @@ func TestPanes(t *testing.T) {
 			f := newFixture(t)
 			if tc.quiet {
 				a, err := harness.Load("claude", t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				q, _ := json.Marshal(a.QuietIgnore)
 				os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"quiet_ignore: "+string(q)+"\n"), 0o600)
 			}
@@ -1092,14 +1084,10 @@ func TestPanes(t *testing.T) {
 			for _, p := range tc.polls {
 				f.clock = start.Add(p.at)
 				if p.hook == "ack" {
-					if err := os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1"), nil, 0o600); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1"), nil, 0o600))
 				} else if p.hook != "" {
 					if !strings.HasPrefix(p.hook, fmt.Sprintf("gen=%d ", f.seat("t1", "soldier-1").Gen)) {
-						if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
-							t.Fatal(err)
-						}
+						noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
 					}
 					hookAt(f, "soldier-1", p.hook)
 				}
@@ -1133,9 +1121,7 @@ func TestPanes(t *testing.T) {
 			if l := f.read(f.sd("t1", "soldier-1").Last()); l != strings.Join(tc.polls[tc.saved].screen, "\n")+"\n" {
 				t.Fatalf("last.txt %q", l)
 			}
-			if err := os.WriteFile(f.sd("t1", "soldier-1").Busy(), fmt.Appendf(nil, "gen=%d state=idle", f.seat("t1", "soldier-1").Gen), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(f.sd("t1", "soldier-1").Busy(), fmt.Appendf(nil, "gen=%d state=idle", f.seat("t1", "soldier-1").Gen), 0o600))
 			f.clock = f.clock.Add(time.Hour)
 			f.panes()
 			if len(f.inbox("t1", "lead")) != len(n)+len(tc.failed)+len(tc.stuck) {
@@ -1213,15 +1199,11 @@ func TestTick(t *testing.T) {
 		}
 		f.files()
 		tk, err := task.LoadAs(f.e, pending.ID, pending.UUID)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		sha := strings.Repeat("a", 40)
 		round := func(n int, outcome taskdir.Outcome) {
 			t.Helper()
-			if err := tk.Dir().AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: outcome}); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: outcome}))
 		}
 		calls := filepath.Join(dir, "delivery.all")
 		round(1, taskdir.RoundOpen)
@@ -1239,9 +1221,7 @@ func TestTick(t *testing.T) {
 			t.Fatalf("wrong pinned delivery state: %s, %v", got, tk.DeliveryStatus())
 		}
 		f.stopped(tk.ID)
-		if err := os.WriteFile(filepath.Join(dir, "delivery.out"), []byte(`{"ok":true,"status":"merged","complete":true}`), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(dir, "delivery.out"), []byte(`{"ok":true,"status":"merged","complete":true}`), 0o600))
 		f.w = newWatcher(context.Background(), f.e, f.sys)
 		for range 2 {
 			f.advance(time.Minute)

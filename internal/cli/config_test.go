@@ -229,9 +229,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 				json.Unmarshal(r.err.Bytes(), &out)
 				err = errors.New(out.Error)
 			} else {
-				if err := r.a.open(openConfig); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, r.a.open(openConfig))
 				during()
 				cmd := r.a.pluginCmd()
 				cmd.SetArgs(c.args)
@@ -250,9 +248,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 func layoutNames(t *testing.T, h store.Home) []string {
 	t.Helper()
 	names, err := layout.Layouts.List(h.Layouts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return names
 }
 
@@ -303,9 +299,7 @@ func TestOffer(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
 	got, err := config.Load(r.h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if !slices.Equal(got.Plugins.Enabled, []string{"p1"}) {
 		t.Errorf("enabled %v, want [p1]", got.Plugins.Enabled)
 	}
@@ -406,13 +400,9 @@ func TestConfigEditEditsDir(t *testing.T) {
 			write(t, filepath.Join(out, "keep.txt"), []byte("out of the home\n"))
 			target := map[string]string{"in": "prompts", "out": out, "file": filepath.Join(out, "keep.txt"), "dangling": filepath.Join(out, "gone")}[c.link]
 			if c.link == "fifo" {
-				if err := syscall.Mkfifo(edits, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, syscall.Mkfifo(edits, 0o600))
 			} else if c.link != "" {
-				if err := os.Symlink(target, edits); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Symlink(target, edits))
 			}
 			before := map[string]map[string]string{"prompts": readDir(t, r.h.Prompts()), "out": readDir(t, out)}
 			args := []string{"config", "edit"}
@@ -500,9 +490,7 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 				r.a.in = strings.NewReader("")
 			}
 			lk, err := config.Lock(r.h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			done := make(chan int)
 			go func() { done <- r.run(c.args...) }()
 			select {
@@ -592,23 +580,17 @@ func TestRepoProjectSymlink(t *testing.T) {
 	for _, link := range []bool{true, false} {
 		r := newRig(t, false)
 		repo, err := filepath.EvalSymlinks(t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 			t.Fatalf("%s %v", out, err)
 		}
 		path := repo
 		if link {
 			path = filepath.Join(t.TempDir(), "link")
-			if err := os.Symlink(repo, path); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Symlink(repo, path))
 		}
 		write(t, r.h.Config(), []byte("defaults: {host: tmux, worktree: direct, layout: solo}\nlabels: {lead: general}\nprojects: {app: {path: "+path+"}}\n"))
-		if err := os.Mkdir(filepath.Join(repo, "sub"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Mkdir(filepath.Join(repo, "sub"), 0o700))
 		r.a.cwd = filepath.Join(path, "sub")
 		if code := r.run("init"); code != 0 || !strings.Contains(r.out.String(), `"project": "app"`) || !strings.Contains(r.out.String(), `"changed": false`) {
 			t.Errorf("link %v: exit %d\n%s%s", link, code, r.out.String(), r.err.String())
@@ -637,9 +619,7 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 		t.Fatalf("check exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	var c struct{ Errors, Warnings []string }
-	if err := json.Unmarshal(r.out.Bytes(), &c); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(r.out.Bytes(), &c))
 	if w := strings.Join(c.Warnings, "\n"); len(c.Errors) != 0 || !strings.Contains(w, "role captain") || !strings.Contains(w, "harness bare") || !strings.Contains(w, `effort "high"`) || !strings.Contains(w, "defaults.roles.captain") {
 		t.Errorf("errors %q, warnings %q", c.Errors, c.Warnings)
 	}

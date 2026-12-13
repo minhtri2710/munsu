@@ -19,9 +19,7 @@ import (
 func (r *rig) cwd(t *testing.T, git bool) string {
 	t.Helper()
 	d, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if git {
 		if out, err := exec.Command("git", "init", "-q", d).CombinedOutput(); err != nil {
 			t.Fatalf("%s %v", out, err)
@@ -36,9 +34,7 @@ func (r *rig) installPlugin(t *testing.T, name, extra string) {
 	d := r.h.Plugins(name)
 	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\n"+extra+"platforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
-	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Chmod(filepath.Join(d, "run"), 0o755))
 }
 
 func TestInitProjectRefusals(t *testing.T) {
@@ -110,16 +106,12 @@ func TestInitProjectRefusals(t *testing.T) {
 			write(t, r.h.Layouts("broken.yaml"), []byte(brokenYAML))
 			// lost and kept each have a reader on its own copy of pi; lost's copy cannot be read.
 			pi, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			for _, n := range []string{"lost", "kept"} {
 				write(t, r.h.Layouts(n+".yaml"), []byte("name: "+n+"\nroles:\n  r: {harness: "+n+", count: 1, access: read, prompt: reviewer.md}\n"))
 				write(t, r.h.Harnesses(n+".yaml"), bytes.Replace(pi, []byte("name: pi\n"), []byte("name: "+n+"\n"), 1))
 			}
-			if err := os.Chmod(r.h.Harnesses("lost.yaml"), 0); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chmod(r.h.Harnesses("lost.yaml"), 0))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
 				// The form offers no layout init refuses; one more option would move the pick off solo.
@@ -169,9 +161,7 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	got, err := config.Load(r.h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if !slices.Equal(got.Plugins.Enabled, []string{"forge2"}) {
 		t.Errorf("enabled %v", got.Plugins.Enabled)
 	}
@@ -249,9 +239,7 @@ func TestInitProjectFlags(t *testing.T) {
 				Notes   []string
 				Plugins []string
 			}
-			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &out))
 			if out.Plugins == nil {
 				t.Errorf("plugins is null, want []: %s", r.out.String())
 			}
@@ -266,9 +254,7 @@ func TestInitProjectFlags(t *testing.T) {
 				t.Errorf("config.yaml holds a key init was not given:\n%s", data)
 			}
 			got, err := config.Load(r.h)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			c.check(t, got, repo)
 			s, _ := r.a.svc()
 			reg, err := s.Registration(r.a.e.Home, r.a.e.Environ)
@@ -297,9 +283,7 @@ func TestInitProjectNeverAsks(t *testing.T) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	got, err := config.Load(r.h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if got.Projects["web"].Layout != "fleet" || got.Defaults.Layout != "solo" {
 		t.Errorf("projects %+v defaults %+v", got.Projects, got.Defaults)
 	}

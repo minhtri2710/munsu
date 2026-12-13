@@ -39,9 +39,7 @@ func TestCommitMsg(t *testing.T) {
 				t.Fatalf("%v: %s", err, out)
 			}
 			script, err := filepath.Abs("commit-msg.sh")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			out, err := sh(`sh "$1" HEAD~1..HEAD`, script)
 			if got := exitCode(t, err); got != c.want || !strings.Contains(out, c.token) {
 				t.Errorf("exit %d, want %d with %q: %s", got, c.want, c.token, out)

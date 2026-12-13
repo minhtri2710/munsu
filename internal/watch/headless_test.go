@@ -34,9 +34,7 @@ func TestHeadlessReader(t *testing.T) {
 			f := newFixture(t)
 			bin := filepath.Join(filepath.Dir(f.primary), "bin")
 			result := `{"type":"result","subtype":"success","is_error":false,"result":"` + tc.reply + `","total_cost_usd":0.5,"usage":{"input_tokens":7,"output_tokens":3}}`
-			if err := os.MkdirAll(bin, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(bin, 0o700))
 			// fakeagent prints a stream-json run and records its argv; fakeacp records its argv
 			// and the client's messages, and answers them as an ACP agent whose turn ends.
 			files := map[string]string{
@@ -67,9 +65,7 @@ func TestHeadlessReader(t *testing.T) {
 					"echo 'agent log' >&2\nwhile read -r l; do :; done\n"
 			}
 			for p, body := range files {
-				if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(p, []byte(body), 0o700))
 			}
 			for i, kv := range f.e.Environ {
 				if v, ok := strings.CutPrefix(kv, "PATH="); ok {

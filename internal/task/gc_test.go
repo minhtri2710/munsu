@@ -44,12 +44,8 @@ func TestGC(t *testing.T) {
 	t.Parallel()
 	t.Run(".done is a file", func(t *testing.T) {
 		f := newFixture(t)
-		if err := os.MkdirAll(f.e.Home.Tasks(), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f.e.Home.Done(), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(f.e.Home.Tasks(), 0o700))
+		noErr(t, os.WriteFile(f.e.Home.Done(), nil, 0o600))
 		for _, dry := range []bool{false, true} {
 			gone, skipped, err := GC(f.e, 0, dry)
 			if !errors.Is(err, syscall.ENOTDIR) || len(gone) != 0 || len(skipped) != 0 {
@@ -91,23 +87,17 @@ func TestGC(t *testing.T) {
 			f.stoppedDir("lost.1700000000.gc", "lost")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
 			lf, err := lockFile(taskdir.Dir(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml")).PendingApply())
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer store.Unflock(lf)
 			f.stoppedDir("acc1", "acc1")
 			f.stoppedDir("dbl1", "")
 			f.stoppedDir("other.1700000000", "else")
 			outside := t.TempDir()
 			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
-			if err := store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"}); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"}))
 			os.Symlink(outside, f.e.Home.Done("link.1700000000"))
 			old := time.Unix(1700000000, 0)
-			if err := os.Chtimes(f.e.Home.Done("acc1"), old, old); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(f.e.Home.Done("acc1"), old, old))
 			// gc counts old.1700000000's lead mail from its task.yaml alone, and so does stopped mail.
 			if m, err := StoppedMail(f.e); err != nil || len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 || m[0].Unreadable != "" {
 				t.Errorf("stopped mail %+v, want old.1700000000 with 1 unacked", m)

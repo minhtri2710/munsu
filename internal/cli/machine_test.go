@@ -34,9 +34,7 @@ fi
 printf '<%s>\n' "$@"
 `,
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0o700))
 	}
 	write(t, r.h.Config(), config.Config{Machines: map[string]string{
 		"builder": "app-builder", "runner": "app-runner", "unsafe": "-option",
@@ -81,9 +79,7 @@ printf '<%s>\n' "$@"
 				}
 				return
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			for _, tok := range []string{"-T", "BatchMode=yes", "StrictHostKeyChecking=yes", "ClearAllForwardings=yes", "ForwardAgent=no", "ForwardX11=no", "--\n" + tc.host + "\nexec 3<&0; munsu "} {
 				if !strings.Contains(string(called), tok) {
 					t.Errorf("SSH arguments %q are missing %q", called, tok)

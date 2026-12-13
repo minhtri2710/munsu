@@ -22,12 +22,8 @@ func isClaimed(t *testing.T, h store.Home, name, seat string) bool {
 
 func TestStrays(t *testing.T) {
 	task := func(t *testing.T, h store.Home, n string) {
-		if err := os.MkdirAll(h.Tasks(n), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(h.Tasks(n, "task.yaml"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(h.Tasks(n), 0o700))
+		noErr(t, os.WriteFile(h.Tasks(n, "task.yaml"), nil, 0o600))
 	}
 	for _, tc := range []struct {
 		row           string
@@ -46,25 +42,17 @@ func TestStrays(t *testing.T) {
 		}, false, true},
 		{"a dir with no task.yaml", func(_ *testing.T, h store.Home) { os.MkdirAll(h.Tasks("x"), 0o700) }, false, true},
 		{"a dir with no task.yaml a start holds", func(t *testing.T, h store.Home) {
-			if err := os.MkdirAll(h.Tasks("x"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(h.Tasks("x"), 0o700))
 			lk, err := store.LockTasks(h, []string{"x"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(lk.Unlock)
 		}, false, false},
 		{"a task a start holds", func(t *testing.T, h store.Home) {
 			task(t, h, "x")
 			f, err := os.Open(h.Tasks("x"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(func() { f.Close() })
-			if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX))
 		}, true, false},
 		{"no tasks dir", func(*testing.T, store.Home) {}, false, false},
 	} {
@@ -104,9 +92,7 @@ func TestScanBad(t *testing.T) {
 			} else {
 				err = errors.Join(err, os.Rename(real, rec))
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			ts, bad, err := Scan(f.e)
 			if err != nil || len(ts) != 1 || ts[0].ID != "t1" || len(bad) != 1 || bad[0].Dir != f.e.Home.Tasks("crash") {
 				t.Fatalf("Scan = %d tasks, %+v, %v", len(ts), bad, err)

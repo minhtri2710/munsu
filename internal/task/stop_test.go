@@ -958,9 +958,7 @@ func TestStopRefusals(t *testing.T) {
 			clone := tc.on&onClone != 0
 			if tc.on&onSpace != 0 {
 				spaced := filepath.Join(filepath.Dir(f.primary), "re po")
-				if err := os.Rename(f.primary, spaced); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Rename(f.primary, spaced))
 				p := f.e.Config.Projects["p"]
 				f.primary, p.Path = spaced, spaced
 				f.e.Config.Projects["p"] = p
@@ -1280,9 +1278,7 @@ func TestStopContainment(t *testing.T) {
 			w, _ := tk.seat("soldier-1")
 			honest := *w
 			tc.forge(f, w, out)
-			if err := store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w))
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: tc.discard})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
 			for _, p := range []string{filepath.Join(out, "keep"), filepath.Join(f.e.Home.Root, "sentinel")} {
@@ -1522,9 +1518,7 @@ func TestReleaseNotices(t *testing.T) {
 			f.treePlugin(tree)
 			os.WriteFile(f.e.Home.Plugins("tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
 				"echo '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-'$op'\"}]}'\n"), 0o700)
-			if err := f.e.Plugins.Enable("tree", "", nil); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, f.e.Plugins.Enable("tree", "", nil))
 			if owner == "kid" {
 				f.boss("children: {layouts: [duo]}\n")
 				parent := "boss/captain-1"
@@ -1540,9 +1534,7 @@ func TestReleaseNotices(t *testing.T) {
 			}
 			f.warns = nil
 			r, err := Stop(context.Background(), f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: Children(tc.children), Requester: tc.requester, By: StopReason(tc.by)})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "MARK-release") })
 			held := slices.ContainsFunc(r.Notices, func(n plugin.Notice) bool { return strings.HasSuffix(n.Text, "\nMARK-release") })
 			var posted []string
@@ -1660,9 +1652,7 @@ func TestStopSeatRetires(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
-	if err := Hold(f.e, "t1/worker-2", true); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, Hold(f.e, "t1/worker-2", true))
 	if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1681,9 +1671,7 @@ func TestStopSeatRetires(t *testing.T) {
 	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
-	if err := Restart(context.Background(), f.e, "t1", "worker-2", false, "", ""); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, Restart(context.Background(), f.e, "t1", "worker-2", false, "", ""))
 	if got, _ := tk.seat("worker-2"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
 		t.Fatalf("restarted seat %+v, spawned %v", got, f.host.spawned)
 	}
@@ -1771,16 +1759,12 @@ func TestStopApplyRetry(t *testing.T) {
 	want(t, err, "run munsu plugin enable forge, then retry it with munsu stop t2")
 	// A plugin disabled since the stop keeps its pending apply, which still runs its hook: the failure
 	// says so and asks for no enable, and the retry passes once the hook is fixed while it stays disabled.
-	if err := f.e.Plugins.Enable("forge", "", nil); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, f.e.Plugins.Enable("forge", "", nil))
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"remote down"}`), 0o600)
 	f.mustStart("t3")
 	_, err = Stop(context.Background(), f.e, "t3", StopOpts{})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t3;")
-	if err := f.e.Plugins.Disable("forge", ""); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, f.e.Plugins.Disable("forge", ""))
 	_, err = Stop(context.Background(), f.e, "t3", StopOpts{})
 	want(t, err, "forge is disabled, but this stop's pending apply still runs its stop hook; fix what the hook error names, then run munsu stop t3 again;")
 	if strings.Contains(err.Error(), "plugin enable") {
@@ -1807,9 +1791,7 @@ func TestStopReusedID(t *testing.T) {
 		tk := f.mustStart("t1")
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
 		for s := range int64(2) {
-			if err := os.MkdirAll(f.e.Home.Done(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(f.e.Home.Done(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700))
 		}
 		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			t.Fatalf("stop %d: %v", i+1, err)
@@ -1950,9 +1932,7 @@ func seatGroup(owner *os.File, cmd string, args ...string) *exec.Cmd {
 // owned is the seatGroup owner for a test that stands for the owner process itself.
 func owned(t *testing.T) *os.File {
 	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() { w.Close(); r.Close() })
 	return r
 }
@@ -2035,9 +2015,7 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 	for _, tc := range []struct{ cmd, end string }{{hupTrap, "killed"}, {hupChild, "killed"}, {hupSlow, "killed"}, {hupTrap, "pid reused"}} {
 		cmd := tc.cmd
 		o, err := startOwner(os.Pipe, (*exec.Cmd).Start)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(o.close)
 		owner, r := o.cmd, o.r
 		lines := make(chan string)
@@ -2061,16 +2039,12 @@ func TestSeatGroupsEndWithTheirOwner(t *testing.T) {
 		}
 		says("ready")
 		seat := seatGroup(r, cmd, filepath.Join(t.TempDir(), "exited"))
-		if err := seat.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, seat.Start())
 		pgid := seat.Process.Pid
 		t.Cleanup(func() { syscall.Kill(-pgid, syscall.SIGKILL); seat.Wait() })
 		group := func() int {
 			ps, err := proc.Procs()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pgid || p.Defunct })
 			return len(ps)
 		}
@@ -2166,18 +2140,14 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			f := newFixture(t)
 			tk, seat, program := tc.setup(f)
 			cmd := seatGroup(owned(t), tc.cmd)
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, cmd.Start())
 			pid, exited := cmd.Process.Pid, make(chan struct{})
 			go func() { cmd.Wait(); close(exited) }()
 			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
 			// The seat's group, read from the real process table; nothing else is visible.
 			mine := func() map[int]proc.Proc {
 				ps, err := proc.Procs()
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				maps.DeleteFunc(ps, func(_ int, p proc.Proc) bool { return p.PGID != pid })
 				return ps
 			}
@@ -2190,18 +2160,14 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				var id proc.Ident
 				if store.ReadYAML(tk.SeatDir(d.Name()).Ident(), 1<<20, &id) == nil && d.Name() != seat {
 					id.Start = time.Unix(1, 0)
-					if err := store.WriteYAML(tk.SeatDir(d.Name()).Ident(), id); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, store.WriteYAML(tk.SeatDir(d.Name()).Ident(), id))
 				}
 			}
 			id, err := proc.Probe(pid)
 			if id.Program = program; err == nil {
 				err = store.WriteYAML(tk.SeatDir(seat).Ident(), id)
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			tag := tk.ID + "/" + seat
 			live := f.e.Sys.probe
 			f.e.Sys.probe = func(p int) (proc.Ident, error) {
@@ -2215,9 +2181,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			seen := map[int]proc.Proc{}
 			ours := func() map[int]proc.Proc {
 				ps, err := proc.Procs()
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				maps.DeleteFunc(ps, func(k int, p proc.Proc) bool {
 					was, ok := seen[k]
 					return p.PGID != pid && !(ok && was.SameStart(p.Ident))
@@ -2505,9 +2469,7 @@ func TestEndGroupGuard(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.e.Sys.pgid = func(int) (int, error) { return tc.pgid, tc.pgidErr }
-			if err := tc.g.end(f.e, "t1/soldier-1"); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, tc.g.end(f.e, "t1/soldier-1"))
 			if signalled := len(f.endedGroups) == 1; signalled != tc.signalled || tc.signalled && f.endedGroups[0] != 4242 {
 				t.Fatalf("signalled groups %v, want signalled %v", f.endedGroups, tc.signalled)
 			}

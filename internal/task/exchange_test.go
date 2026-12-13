@@ -46,9 +46,7 @@ func TestExchange(t *testing.T) {
 			f.mustStart("t1")
 			trioT4(f, nil)
 			tk, err := Load(f.e, "t4")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			if tc.from != "" {
 				f.work(tk)
 				if _, _, err := Review(t.Context(), f.e, "t4", ""); err != nil {
@@ -107,15 +105,11 @@ func TestReplyExchange(t *testing.T) {
 			trioT4(f, nil)
 			f.e.Sys.now = func() time.Time { return opened }
 			x, err := OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "which config wins?", Return: taskdir.ReturnEach, Within: 10 * time.Minute})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			e := f.e
 			e.Task, e.Seat = "t4", tc.seat
 			if tc.replied {
-				if err := ReplyExchange(e, x.ID, "a"); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, ReplyExchange(e, x.ID, "a"))
 			}
 			f.e.Sys.now = func() time.Time { return opened.Add(tc.at) }
 			err = ReplyExchange(e, cmp.Or(tc.id, x.ID), tc.text)
@@ -155,25 +149,17 @@ func TestTraceExchange(t *testing.T) {
 	f.mustStart("t1")
 	trioT4(f, nil)
 	tk, err := Load(f.e, "t4")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	opened := time.Now()
 	f.e.Sys.now = func() time.Time { return opened }
 	byLead, err := OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "which config wins?", Return: taskdir.ReturnEach})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	f.e.Sys.now = func() time.Time { return opened.Add(time.Second) }
 	seat := f.e
 	seat.Task, seat.Seat = "t4", "soldier-1"
 	bySeat, err := OpenExchange(seat, ExchangeOpts{To: []string{"helper-1"}, Text: "is the cache warm?", Return: taskdir.ReturnAll})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tk.dir.CloseExchange(byLead.ID); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
+	noErr(t, tk.dir.CloseExchange(byLead.ID))
 	for _, tc := range []struct {
 		name, seat, id, xid string
 		want                []string // the exchange ids traced, in order

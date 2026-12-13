@@ -184,9 +184,7 @@ func TestRestartSession(t *testing.T) {
 		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
-		if err := store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w))
 		if c.failed {
 			f.host.silent = true
 			if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err == nil {

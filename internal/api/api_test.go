@@ -71,21 +71,13 @@ func TestTaskReadAndGuards(t *testing.T) {
 	const bearer = "Bearer operator-token"
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	writeTask := func(dir, id, uuid string) {
 		t.Helper()
 		d := taskdir.Dir(dir)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app", Host: "tmux"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(d.LayoutYAML(), ly, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(dir, 0o700))
+		noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app", Host: "tmux"}))
+		noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
 	}
 	writeTask(h.Tasks("live-one"), "live-one", "u-live")
 	writeTask(h.Done("stopped-one.100"), "stopped-one", "u-stopped")
@@ -142,9 +134,7 @@ func (deadHost) Kill(pane.Addr, proc.Ident) error       { return nil }
 func TestIdempotencyKey(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	for _, id := range []string{"one", "two", "three", "four"} {
 		d := taskdir.Dir(h.Tasks(id))
 		if err := os.MkdirAll(string(d), 0o700); err != nil {
@@ -232,14 +222,10 @@ func TestIdempotencyKey(t *testing.T) {
 func TestEventStream(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	d := taskdir.Dir(h.Tasks("t1"))
-	if err := errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux"}),
-		os.WriteFile(d.LayoutYAML(), ly, 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux"}),
+		os.WriteFile(d.LayoutYAML(), ly, 0o600)))
 	for _, k := range []string{taskdir.EventTaskStarted, taskdir.EventRoundOpened} {
 		if _, err := d.AppendEvent(taskdir.Event{Kind: k}); err != nil {
 			t.Fatal(err)
@@ -249,15 +235,11 @@ func TestEventStream(t *testing.T) {
 	defer srv.Close()
 	get := func(last string) *http.Response {
 		req, err := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/v1/tasks/t1/events?follow=1", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		req.Header.Set("Authorization", "Bearer operator-token")
 		req.Header.Set("Last-Event-ID", last)
 		resp, err := srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		return resp
 	}
 	if resp := get("one"); resp.StatusCode != 400 {
@@ -294,9 +276,7 @@ func TestEventStream(t *testing.T) {
 	}
 	// A stop moves the dir into its record, then appends its event; the stream waits for it,
 	// sends it and ends.
-	if err := errors.Join(os.MkdirAll(h.Done(), 0o700), os.Rename(string(d), h.Done("t1.100"))); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, errors.Join(os.MkdirAll(h.Done(), 0o700), os.Rename(string(d), h.Done("t1.100"))))
 	time.Sleep(30 * time.Millisecond)
 	if _, err := taskdir.Dir(h.Done("t1.100")).AppendEvent(taskdir.Event{Kind: taskdir.EventTaskStopped}); err != nil {
 		t.Fatal(err)
@@ -306,5 +286,12 @@ func TestEventStream(t *testing.T) {
 	}
 	if rest, err := io.ReadAll(r); err != nil || strings.Contains(string(rest), "id:") {
 		t.Fatalf("after the stop: %q %v", rest, err)
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

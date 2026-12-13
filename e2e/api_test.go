@@ -27,9 +27,7 @@ func TestHTTPAPI(t *testing.T) {
 	const token = "test-api-token-00000000000000000000"
 	const secret = "test-webhook-secret-0000000000000000"
 	h := munsuOf(r.home)
-	if err := os.Remove(h.Layouts("solo.yaml")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Remove(h.Layouts("solo.yaml")))
 	r.write(h.Secrets("api-token"), token+"\n")
 	r.write(h.Secrets("webhook-secret"), secret+"\n")
 	r.write(h.Config(), read(h.Config())+"\nmax_tasks: 1\n")
@@ -61,16 +59,12 @@ func TestHTTPAPI(t *testing.T) {
 
 	logPath := r.path("serve.log")
 	logFile, err := os.Create(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	cmd := exec.Command(r.path("bin", "munsu"), "serve", "--listen", "127.0.0.1:0", "--webhook", receiver.URL)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr = r.repo, r.env, logFile, logFile
 	err = cmd.Start()
 	logFile.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	stop := sync.OnceFunc(func() {

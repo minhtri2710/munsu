@@ -17,12 +17,8 @@ func TestLoadListAndRender(t *testing.T) {
 	}
 	write := func(name, body string) {
 		t.Helper()
-		if err := os.MkdirAll(h.Formulas(), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(h.Formulas(), name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(h.Formulas(), 0o700))
+		noErr(t, os.WriteFile(filepath.Join(h.Formulas(), name), []byte(body), 0o600))
 	}
 	write("ship.yaml", `name: ship
 vars:
@@ -77,5 +73,12 @@ steps:
 	}
 	if _, err := Load(h, "BAD_NAME"); err == nil || !strings.Contains(err.Error(), "invalid formula name") {
 		t.Errorf("bad name: %v", err)
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

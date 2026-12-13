@@ -177,9 +177,7 @@ func TestValidateRefusals(t *testing.T) {
 
 func TestRoute(t *testing.T) {
 	l, err := Parse([]byte("name: t\n" + roles(w, "x: {harness: a, count: 2, access: write, reports_to: w}\n", "y: {harness: a, count: 1, access: write}\n", rd)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	cases := []struct {
 		from, to string
 		ok       bool
@@ -215,21 +213,15 @@ func TestBuiltins(t *testing.T) {
 	}
 	// A layouts path that is a file, not a dir, lists the built-ins and its error.
 	file := filepath.Join(t.TempDir(), "layouts")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(file, nil, 0o600))
 	if names, err := Layouts.List(file); err == nil || !slices.Equal(names, builtins) {
 		t.Errorf("List of a file = %v, %v; want the built-ins and an error", names, err)
 	}
 	for _, name := range builtins {
 		l, err := Load(name, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		dangling := t.TempDir()
-		if err := os.Symlink(filepath.Join(dangling, "gone"), filepath.Join(dangling, name+".yaml")); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Symlink(filepath.Join(dangling, "gone"), filepath.Join(dangling, name+".yaml")))
 		if _, isBuiltin, err := Source(name, dangling); err != nil || !isBuiltin {
 			t.Errorf("%s past a dangling user link: built-in %v, %v; want built-in", name, isBuiltin, err)
 		}
@@ -279,9 +271,7 @@ func TestBuiltins(t *testing.T) {
 		"advisor": council(1),
 	} {
 		l, err := Load(name, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		if err := l.Validate(facts{}); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -293,9 +283,7 @@ func TestBuiltins(t *testing.T) {
 
 func TestApply(t *testing.T) {
 	l, err := Parse([]byte(roles("w: {harness: a, count: 1, access: write, hand_in: true, model: own}\n", "r: {count: 1, access: read}\n", "x: {count: 1, access: read}\n")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	a := l.Apply(&config.Config{
 		Defaults: config.Defaults{Roles: map[string]config.Role{"w": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}, "r": {Harness: config.Names{"d"}, Model: "dm", Effort: "de"}}},
 		Projects: map[string]config.Project{"p": {Roles: map[string]config.Role{"r": {Harness: config.Names{"p", "q"}, Effort: "pe"}}}},
@@ -335,9 +323,7 @@ func TestValueSource(t *testing.T) {
 				own = ", model: own"
 			}
 			l, err := Parse([]byte("name: t\n" + roles(w, "r: {harness: "+c.harness+", count: 1, access: read"+own+"}\n")))
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			err = l.Apply(&c.cfg, "p").Validate(facts{})
 			if c.want == "" && err != nil {
 				t.Fatalf("refused the valid case: %v", err)
@@ -362,9 +348,7 @@ func TestLoadUserOverride(t *testing.T) {
 		{"no name", "watch: {silent_after: 7m}\n", ""},
 		{"another name", "name: mine\nwatch: {silent_after: 7m}\n", `solo.yaml names "mine"; set name: solo`},
 	} {
-		if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte(c.body), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte(c.body), 0o600))
 		l, err := Load("solo", dir)
 		switch {
 		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
@@ -384,9 +368,7 @@ func TestDefaults(t *testing.T) {
 		"children: {depth: 2}\n":                       {45, 20, 1, 4, 2},
 	} {
 		l, err := Parse([]byte(in))
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		got := [5]int{int(l.Watch.ReviewTimeout / time.Minute), int(l.Watch.SilentAfter / time.Minute), l.MaxDepth(), l.ChildMax(), l.ChildDepth()}
 		if got != want {
 			t.Errorf("Parse(%q): review, silent, max depth, child max, child depth %v, want %v", in, got, want)
@@ -399,9 +381,7 @@ func TestDefaults(t *testing.T) {
 
 func TestNotFound(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("roles: [\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("roles: [\n"), 0o600))
 	for _, c := range []struct {
 		kind, name, want string
 	}{
@@ -431,9 +411,7 @@ func TestNotFound(t *testing.T) {
 
 func TestSeats(t *testing.T) {
 	l, err := Parse([]byte(roles(w, "x: {harness: a, count: 2, access: write}\n", "n: {harness: a, count: 1, access: none}\n", rd)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if got, want := l.Seats(), []string{"w-1", "n-1", "x-1", "x-2"}; !slices.Equal(got, want) {
 		t.Fatalf("Seats() = %v, want %v", got, want)
 	}
@@ -458,9 +436,7 @@ children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 	docs := map[string][]byte{"full": []byte(full), "minimal": []byte(minimal)}
 	for _, n := range Layouts.Builtins() {
 		data, _, err := Source(n, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		docs[n] = data
 	}
 	for n, data := range docs {
@@ -469,12 +445,17 @@ children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 			t.Fatalf("%s: %v", n, err)
 		}
 		frozen, err := yaml.Marshal(l)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		back, err := Parse(frozen)
 		if err != nil || !reflect.DeepEqual(l, back) {
 			t.Errorf("%s: parsed back %+v, %v; want %+v\n%s", n, back, err, l, frozen)
 		}
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

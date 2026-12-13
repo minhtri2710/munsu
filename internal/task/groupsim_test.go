@@ -377,9 +377,7 @@ func newSimWorld(t *testing.T) *simWorld {
 	f := newFixture(t)
 	w := &simWorld{f: f, tk: f.mustStart("t1")}
 	for _, n := range simNames {
-		if err := os.MkdirAll(filepath.Dir(w.tk.SeatDir(n).Ident()), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(filepath.Dir(w.tk.SeatDir(n).Ident()), 0o700))
 	}
 	sys := f.e.Sys
 	sys.probe = func(pid int) (proc.Ident, error) { return w.s.probe(pid) }

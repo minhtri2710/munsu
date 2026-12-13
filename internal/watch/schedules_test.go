@@ -35,33 +35,23 @@ func TestSchedules(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			if err := os.MkdirAll(h.Schedules(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(h.Schedules(), 0o700))
 			now := time.Date(2026, 1, 2, 9, 0, 0, 0, time.Local)
 			spec := schedule.Spec{Name: "daily", Cron: "@daily", Project: "app", Brief: "review", Paused: tt.paused}
 			if tt.next {
 				spec.Cron = "* * * * *"
 			}
-			if err := store.WriteYAML(h.Schedules("daily.yaml"), spec); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.WriteYAML(h.Schedules("daily.yaml"), spec))
 			if !tt.first {
 				initial := schedule.State{FirstSeen: now.AddDate(0, 0, -10), LastTask: "previous"}
 				if tt.startingAge > 0 {
 					initial.Starting = now.Add(-tt.startingAge)
 				}
-				if err := store.WriteYAML(h.Schedules("daily.state.yaml"), initial); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, store.WriteYAML(h.Schedules("daily.state.yaml"), initial))
 			}
 			if tt.live {
-				if err := os.MkdirAll(h.Tasks("previous"), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := store.WriteYAML(h.Tasks("previous", "task.yaml"), task.Task{ID: "previous"}); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(h.Tasks("previous"), 0o700))
+				noErr(t, store.WriteYAML(h.Tasks("previous", "task.yaml"), task.Task{ID: "previous"}))
 			}
 			calls := 0
 			nowCalls := 0
@@ -136,9 +126,7 @@ func TestSchedules(t *testing.T) {
 					}
 					if tt.newer {
 						lock, err := store.LockDir(h.Schedules())
-						if err != nil {
-							t.Fatal(err)
-						}
+						noErr(t, err)
 						claimed.LastFire, claimed.LastError = now.Add(time.Minute), "newer outcome"
 						claimed.Starting = now.Add(time.Minute)
 						err = store.WriteYAML(h.Schedules("daily.state.yaml"), claimed)
@@ -163,9 +151,7 @@ func TestSchedules(t *testing.T) {
 				t.Fatalf("calls=%d want=%d", calls, tt.calls)
 			}
 			st, err := schedule.ReadState(h, "daily", now)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			wantLast := now
 			if tt.next {
 				wantLast = now.Add(time.Minute)
@@ -209,12 +195,8 @@ func TestSchedules(t *testing.T) {
 	})
 	t.Run("invalid", func(t *testing.T) {
 		h := store.Home{Root: t.TempDir()}
-		if err := os.MkdirAll(h.Schedules(), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteYAML(h.Schedules("bad.yaml"), schedule.Spec{Name: "bad", Cron: "wrong"}); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(h.Schedules(), 0o700))
+		noErr(t, store.WriteYAML(h.Schedules("bad.yaml"), schedule.Spec{Name: "bad", Cron: "wrong"}))
 		var logs []string
 		w := &watcher{ctx: context.Background(), e: task.Env{Home: h}, sys: &sys{now: time.Now}, log: func(s string) { logs = append(logs, s) }}
 		prepare(w)

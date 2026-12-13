@@ -47,13 +47,9 @@ func TestInboxGolden(t *testing.T) {
 
 func TestShowYAML(t *testing.T) {
 	solo, err := layout.Load("solo", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	want, err := yaml.Marshal(solo)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	for _, c := range []struct {
 		args []string
 		want func(string) bool

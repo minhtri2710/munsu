@@ -184,9 +184,7 @@ var rexName = regexp.MustCompile(`(?i)^(rex|com\.superlogical\.)`)
 
 func TestRexName(t *testing.T) {
 	dirs, err := humanRexDirs(rexProfile, map[string]string{"human": "/h", "darwin-cache": "/c", "darwin-temp": "/t"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	names := map[string]bool{"REX": true, "rex-4185865139": true, "com.superlogical.rex.4185865139": true,
 		"TestDoctorExit4185865139": false, "TestDoctorExitproject_layout_a_built-in4249899124": false,
 		"TestRexName123": false, "TestStopRefusalsunmerged_work3871414775": false, "go-build123": false}
@@ -232,23 +230,17 @@ func TestRexLive(t *testing.T) {
 		t.Fatalf("%s is missing: %v; no Rex process runs outside it", sandboxExec, err)
 	}
 	profile, err := filepath.Abs(rexProfile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	// Before any private TMPDIR: the profile's parameters come from the Human's own env.
 	bases, params, err := humanBases()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	human := bases["human"]
 	var define []string
 	for _, k := range slices.Sorted(maps.Keys(params)) {
 		define = append(define, "-D", k+"="+params[k])
 	}
 	dirs, err := humanRexDirs(profile, bases)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	token := "munsu-e2e-" + rand.Text()
 	tops := []string{bases["darwin-cache"], bases["darwin-temp"]}
 	topsBefore := map[string][]string{}
@@ -312,9 +304,7 @@ func TestRexLive(t *testing.T) {
 		permit, scratch := filepath.Join(t.TempDir(), "permit.sb"), t.TempDir()
 		kept := filepath.Join(scratch, "kept")
 		for _, err := range []error{os.WriteFile(permit, []byte("(version 1)(allow default)\n"), 0o600), os.WriteFile(kept, []byte("kept"), 0o600)} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 		}
 		writes, bare, err := rexWrites(func(argv ...string) ([]byte, error) {
 			return exec.Command(sandboxExec, slices.Concat([]string{"-f", permit}, argv)...).CombinedOutput()
@@ -340,9 +330,7 @@ func TestRexLive(t *testing.T) {
 		t.FailNow()
 	}
 	writes, bare, err := rexWrites(sandboxed, dirs, token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	for _, w := range writes {
 		if !w.refused {
 			t.Fatalf("the %s control on %s in %s under %s: not refused (%v): %s", w.control, w.path, w.dir, rexProfile, w.err, w.out)
@@ -358,9 +346,7 @@ func TestRexLive(t *testing.T) {
 		os.MkdirAll(filepath.Join(root, "bin"), 0o700), os.MkdirAll(filepath.Join(root, "tmp"), 0o700),
 		os.MkdirAll(filepath.Join(root, "run"), 0o700), os.MkdirAll(filepath.Join(root, "xdg"), 0o700),
 		os.WriteFile(filepath.Join(root, "empty.lua"), nil, 0o600)} {
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("USER"),
 		"SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(root, "tmp"),
@@ -376,9 +362,7 @@ func TestRexLive(t *testing.T) {
 		script += " " + shq(kv)
 	}
 	bin := filepath.Join(root, "bin", "rex")
-	if err := os.WriteFile(bin, []byte(script+" "+shq(rexBin)+" \"$@\"\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(bin, []byte(script+" "+shq(rexBin)+" \"$@\"\n"), 0o700))
 	t.Setenv("PATH", filepath.Dir(bin)+":"+os.Getenv("PATH"))
 	srv := "unix://" + filepath.Join(root, "s.sock")
 	rex := func(args ...string) ([]byte, error) {
@@ -396,9 +380,7 @@ func TestRexLive(t *testing.T) {
 		if err == nil {
 			err = json.Unmarshal(out, v)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 	}
 	until := func(what string, ok func() bool) {
 		t.Helper()
@@ -412,9 +394,7 @@ func TestRexLive(t *testing.T) {
 	c := exec.Command(bin, "server", "run", "--listen", srv, "--state-dir", filepath.Join(root, "state"), "--config", filepath.Join(root, "empty.lua"))
 	c.Env, c.Dir = env, home
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, c.Start())
 	exited := make(chan struct{})
 	go func() { c.Wait(); close(exited) }()
 	// Registered after end, so it runs first: a stopped server ends its blocks' processes. The
@@ -456,9 +436,7 @@ func TestRexLive(t *testing.T) {
 	// Recorded only now that the pid runs the Rex server, past the wrapper's execs: a later run's
 	// end can end a killed run's server only through a record that proof reads as Alive.
 	srvRecord := filepath.Join(root, "server")
-	if err := record(srvRecord, c.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, record(srvRecord, c.Process.Pid))
 	if id, err := readIdent(srvRecord); err != nil || state(id) != proc.Alive {
 		t.Fatalf("the server record %+v reads %v, not Alive: %v", id, state(id), err)
 	}
@@ -468,9 +446,7 @@ func TestRexLive(t *testing.T) {
 		t.Fatalf("the pane host would run %s, not the sandboxed %s", p, bin)
 	}
 	host, err := pane.New("rex", munsuOf(home))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	const a, b, d = "live/a", "live/b", "live/d"
 	type block struct {
 		BlockID string `json:"block_id"`
@@ -508,9 +484,7 @@ func TestRexLive(t *testing.T) {
 	spawn := func(tag, script string) proc.Ident {
 		t.Helper()
 		pid, err := host.Spawn(pane.SeatAddr(tag), root, "", []string{"sh", "-c", script + "; exec sleep 60"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		var id proc.Ident
 		until("block "+tag+" running sleep", func() bool {
 			p, err := host.PanePID(pane.SeatAddr(tag), proc.Ident{PID: pid})
@@ -558,9 +532,7 @@ func TestRexLive(t *testing.T) {
 	if err := host.Kill(pane.SeatAddr(a), other); !errors.Is(err, pane.ErrMismatch) {
 		t.Fatalf("Kill with another program: %v", err)
 	}
-	if err := host.Kill(pane.SeatAddr(a), id); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Kill(pane.SeatAddr(a), id))
 	if _, err := host.PanePID(pane.LeadAddr(ba), proc.Ident{}); !errors.Is(err, pane.ErrGone) {
 		t.Fatalf("closed block %s resolves: %v", ba, err)
 	}
@@ -573,9 +545,7 @@ func TestRexLive(t *testing.T) {
 		t.Fatalf("block %q after %s closed", bb, ba)
 	}
 	pid, err := host.Spawn(pane.SeatAddr(d), root, "", []string{"sh", "-c", "echo last words; exit 3"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	until("block "+d+" dead and kept", func() bool {
 		p, err := host.PanePID(pane.SeatAddr(d), proc.Ident{PID: pid})
 		return err == nil && p == 0
@@ -589,9 +559,7 @@ func TestRexLive(t *testing.T) {
 	if st := host.Alive(pane.SeatAddr(b), idb); st != proc.Alive {
 		t.Fatalf("seat %s reads %v after %s and %s were killed", b, st, a, d)
 	}
-	if err := host.Kill(pane.SeatAddr(b), idb); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Kill(pane.SeatAddr(b), idb))
 	if bs := blocks(decoy.SessionID); len(bs) != 1 || bs[0].BlockID != decoy.Windows[0].Blocks[0] || bs[0].Label != a {
 		t.Fatalf("the unrecorded munsu session %s was touched: %+v", decoy.SessionID, bs)
 	}

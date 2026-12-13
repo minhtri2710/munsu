@@ -58,9 +58,7 @@ func TestAdminGolden(t *testing.T) {
 			bin := t.TempDir()
 			for name, v := range map[string]string{"claude": "2.1.400 (Claude Code)", "pi": "0.9.1"} {
 				write(t, filepath.Join(bin, name), []byte("#!/bin/sh\necho '"+v+"'\n"))
-				if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Chmod(filepath.Join(bin, name), 0o755))
 			}
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
 			cfg := config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
@@ -98,9 +96,7 @@ func TestAdminGolden(t *testing.T) {
 			write(t, r.h.Layouts("council-review.yaml"), builtin)
 			key := func(h string) string {
 				a, err := harness.Load(h, r.h.Harnesses())
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				return a.ArgsKey("", "", nil)
 			}
 			write(t, r.h.Verified(), []byte("rows:\n"+
@@ -331,9 +327,7 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 				t.Fatalf("%s show %s: exit %d: %s", kind, n, code, r.err.String())
 			}
 			var got map[string]any
-			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &got))
 			if kind == "harness" {
 				delete(got, "verified")
 			}
@@ -349,9 +343,7 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 		Roles map[string]map[string]any
 		Watch map[string]any
 	}
-	if err := json.Unmarshal(r.out.Bytes(), &solo); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(r.out.Bytes(), &solo))
 	if want := map[string]any{"access": "read", "count": 1.0, "prompt": "reviewer.md"}; !reflect.DeepEqual(solo.Roles["reviewer"], want) {
 		t.Errorf("solo reviewer: got %v, want %v", solo.Roles["reviewer"], want)
 	}
@@ -365,9 +357,7 @@ func TestHarnessVersionReason(t *testing.T) {
 	write(t, r.h.Config(), config.Config{})
 	write(t, filepath.Join(dir, "noexec"), []byte("#!/bin/sh\necho 1.0.0\n"))
 	write(t, filepath.Join(dir, "exits"), []byte("#!/bin/sh\nexit 3\n"))
-	if err := os.Chmod(filepath.Join(dir, "exits"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Chmod(filepath.Join(dir, "exits"), 0o755))
 	for _, name := range []string{"noexec", "exits", "missing"} {
 		write(t, r.h.Harnesses(name+".yaml"), []byte("name: "+name+"\nversion_cmd: ["+filepath.Join(dir, name)+", --version]\ncommand: [x]\n"))
 	}
@@ -421,17 +411,13 @@ func TestListSource(t *testing.T) {
 				write(t, c.user(r.h, "broken.yaml"), brokenYAML)
 			}
 			for _, n := range []string{c.linked, "gone"} {
-				if err := os.Symlink(filepath.Join(r.h.Root, "nowhere"), c.user(r.h, n+".yaml")); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Symlink(filepath.Join(r.h.Root, "nowhere"), c.user(r.h, n+".yaml")))
 			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
 			var got []map[string]string
-			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &got))
 			have := map[string]string{}
 			for _, e := range got {
 				have[e["name"]] = e["source"]
@@ -496,9 +482,7 @@ func TestLayoutShowErrors(t *testing.T) {
 			}
 			if c.body == reader {
 				b, err := os.ReadFile(filepath.Join("..", "harness", "builtin", "pi.yaml"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				write(t, r.h.Harnesses("pi.yaml"), b)
 				if strings.Contains(c.name, "cannot") {
 					os.Chmod(r.h.Harnesses("pi.yaml"), 0)
@@ -521,9 +505,7 @@ func TestLayoutShowErrors(t *testing.T) {
 				return
 			}
 			var got struct{ Errors []string }
-			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, json.Unmarshal(r.out.Bytes(), &got))
 			// Each error once: a harness that does not exist is not named again as one that does not load.
 			for _, w := range c.want {
 				if n := len(slices.DeleteFunc(slices.Clone(got.Errors), func(e string) bool { return !strings.Contains(e, w) })); n != 1 {
@@ -603,9 +585,7 @@ while [ "$(ls "$MARKS" | wc -l)" -lt 4 ]; do
 done
 echo 1.0.0
 `))
-		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Chmod(filepath.Join(bin, name), 0o755))
 	}
 	t.Setenv("PATH", bin+":/usr/bin:/bin")
 	write(t, r.h.Config(), config.Config{})

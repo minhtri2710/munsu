@@ -32,9 +32,7 @@ func (r *rig) waiters(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, c := range []struct{ id, layout, msg, parent string }{{"sc1", "scout", "council_sc1_u-sc1_1", ""}, {"pc1", "scout", "council_pc1_u-pc1_1", "boss/captain"}, {"so1", "solo", "m1", ""}} {
 		l, err := layout.Load(c.layout, t.TempDir())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		d := taskdir.Dir(r.h.Tasks(c.id))
 		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: pane.LeadAddr("%1"), Parent: c.parent}
 		if c.parent != "" {
@@ -69,9 +67,7 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 		if out == "open" {
 			rounds = append(rounds, round(i+1, sha)...)
 			l, err := layout.Load("solo", t.TempDir())
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			tk := task.Task{Layout: l}
 			for _, seat := range tk.Readers(i + 1) {
 				write(t, d.Seat(seat).Ident(), proc.Ident{PID: 1, Program: "claude"})
@@ -215,9 +211,7 @@ func TestStartWait(t *testing.T) {
 				os.MkdirAll(filepath.Dir(done), 0o700)
 				// The task stops after start's last write and just before its wait reads.
 				r.a.waitInbox = func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error) {
-					if err := os.Rename(r.h.Tasks(tc.id), done); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.Rename(r.h.Tasks(tc.id), done))
 					return task.WaitPastNotices(e, id, uuid, timeout, poll, pass)
 				}
 			}
@@ -382,12 +376,8 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 			r.waiters(t)
 			inbox := taskdir.Dir(r.h.Tasks("sc1")).Seat("lead").Inbox()
 			now := time.Now()
-			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_u-sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(filepath.Join(inbox, "unreadable"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(filepath.Join(inbox, "council_sc1_u-sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)))
+			noErr(t, os.Mkdir(filepath.Join(inbox, "unreadable"), 0o700))
 			if code := r.run(append(args, "--json")...); code != 1 {
 				t.Fatalf("exit %d, want 1: %s%s", code, r.out.String(), r.err.String())
 			}

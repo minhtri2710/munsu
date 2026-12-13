@@ -49,13 +49,9 @@ func TestRunACP(t *testing.T) {
 			// OS pipes buffer, as a real agent's stdio does, so a client's answer never waits on
 			// the agent's next line.
 			toAgent, fromClient, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			fromAgent, toClient, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer toAgent.Close()
 			defer fromAgent.Close()
 			var sent []string

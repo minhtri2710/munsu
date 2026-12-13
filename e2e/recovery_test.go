@@ -102,18 +102,12 @@ roles:
 		// copies of the rig's passes stand in.
 		h := munsuOf(r.home)
 		v, err := harness.LoadVerified(h)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		a, err := harness.Load("fake", h.Harnesses())
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		for _, row := range slices.Clone(v.Rows) {
 			row.Args = a.ArgsKey("", "", []string{"--die", "unknown option --nope"})
-			if err := v.Record(h, row); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, v.Record(h, row))
 		}
 		r.must("start", "die1", "--layout", "dies", "-m", "soldier: true")
 		// herdr closes a pane with its process, so munsu cannot tell the exit from a close.
@@ -226,9 +220,7 @@ children: {layouts: [solo], max: 4, depth: 1}
 		r.waitFor("both restarts", time.Minute, func() bool {
 			return strings.Count(read(captain), " start ") == 2 && strings.Count(read(soldier), " start ") == 2
 		})
-		if err := os.WriteFile(r.fake("kid1", "soldier-1", "release"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(r.fake("kid1", "soldier-1", "release"), nil, 0o600))
 		o, sha := r.outcome("kid1", 1)
 		r.waitFor("the child's result in the captain's inbox", time.Minute, func() bool {
 			return strings.Contains(read(r.fake("fleet1", "captain-1", "inbox")), sha)

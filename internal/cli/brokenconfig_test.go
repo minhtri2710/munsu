@@ -89,14 +89,10 @@ func TestBrokenConfig(t *testing.T) {
 			}
 			d := r.h.Tasks("fix.login")
 			write(t, taskdir.Dir(d).Seat("reviewer-1.r2").SeatYAML(), taskdir.Seat{Role: "reviewer", Harness: "pi"})
-			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700))
 			if strings.HasSuffix(c.seat, "/helper-1") {
 				l, err := layout.Load("solo", t.TempDir())
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				l.Roles["helper"] = layout.Role{Harness: config.Names{"claude"}, Count: 1, Access: layout.AccessWrite, ReportsTo: "soldier", Prompt: "soldier.md"}
 				write(t, taskdir.Dir(d).LayoutYAML(), l)
 			}
@@ -146,9 +142,7 @@ func TestBrokenConfigViews(t *testing.T) {
 			Plugins []struct{ Name, State, Cause string }
 		}
 	}
-	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(r.out.Bytes(), &s))
 	if !strings.Contains(s.ConfigError, "cannot unmarshal") || strings.ContainsAny(s.ConfigError, "\x1b\x07") {
 		t.Errorf("config_error %q", s.ConfigError)
 	}

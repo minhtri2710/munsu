@@ -16,9 +16,7 @@ func TestFormulaDiamond(t *testing.T) {
 	present(t, "tmux")
 	r := newRig(t, "tmux")
 	data, err := os.ReadFile(filepath.Join("testdata", "diamond.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	r.write(munsuOf(r.home).Formulas("diamond.yaml"), string(data))
 	solo := read(munsuOf(r.home).Layouts("solo.yaml"))
 	bare := strings.NewReplacer("name: solo", "name: bare", "harness: fake, ", "").Replace(solo)

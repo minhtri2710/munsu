@@ -283,9 +283,7 @@ func TestPluginCommand(t *testing.T) {
 		} {
 			nomerge := munsuOf(r.home).Plugins("fake", "nomerge")
 			if tc.merge {
-				if err := os.Remove(nomerge); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Remove(nomerge))
 			} else {
 				r.write(nomerge, "")
 			}

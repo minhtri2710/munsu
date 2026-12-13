@@ -548,9 +548,7 @@ projects:
 `, host, r.repo, r.path("remote.git")))
 	for _, f := range []string{munsuOf(r.home).Layouts("solo.yaml"), munsuOf(r.home).Harnesses("fake.yaml")} {
 		data, err := os.ReadFile(filepath.Join("testdata", filepath.Base(f)))
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		r.write(f, string(data))
 	}
 	r.must("harness", "verify", "fake", "--project", "app")
@@ -602,13 +600,9 @@ func newRoot(t *testing.T) string {
 		// Resolved, so the repo path matches the git toplevel munsu compares it with.
 		root, err = filepath.EvalSymlinks(root)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	madeRoot(root)
-	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, record(filepath.Join(root, "owner"), os.Getpid()))
 	reaper(t, root)
 	t.Cleanup(func() {
 		if err := end(root); err != nil {
@@ -623,9 +617,7 @@ func newRoot(t *testing.T) string {
 // this process. The pipe closes at the test's cleanup, after root's end, or when the test dies.
 func reaper(t *testing.T, root string) {
 	done, _, err := startReaper(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() {
 		if err := done(); err != nil {
 			t.Error(err)
@@ -799,9 +791,7 @@ func hostRig(t *testing.T, host string) *rig {
 	fake, err := os.ReadFile("testdata/fake")
 	for _, err := range []error{err, os.MkdirAll(bin, 0o700), os.MkdirAll(r.home, 0o700), os.MkdirAll(r.repo, 0o700), os.Link(built, filepath.Join(bin, "munsu")),
 		os.WriteFile(filepath.Join(bin, "fake"), fake, 0o755), os.Symlink(hostBin, filepath.Join(bin, host))} {
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 	}
 	r.env = []string{"HOME=" + r.home, "PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"),
 		"LOGNAME=" + os.Getenv("USER"), "SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8"}
@@ -1084,4 +1074,11 @@ func (r *rig) evidence() string {
 		}
 	}
 	return b.String()
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

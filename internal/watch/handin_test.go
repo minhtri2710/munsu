@@ -70,9 +70,7 @@ func TestDoneDuplicateRace(t *testing.T) {
 	f.handIn("t1")
 	f.files()
 	f.clock = f.clock.Add(time.Second)
-	if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")))
 	f.files()
 	os.Remove(filepath.Join(dir, "done.out"))
 	f.clock = f.clock.Add(time.Hour)

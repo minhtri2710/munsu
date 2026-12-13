@@ -392,9 +392,7 @@ func TestSessionDiff(t *testing.T) {
 
 func TestE2EBinary(t *testing.T) {
 	other, err := newRun()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(other) })
 	for exe, want := range map[string]bool{
 		runs + "/abc/bin/munsu":             true,
@@ -413,21 +411,15 @@ func TestE2EBinary(t *testing.T) {
 // The program is this test binary as the fake plugin, which blocks reading its stdin.
 func TestStrays(t *testing.T) {
 	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	dir, err := os.MkdirTemp(runs, "stray")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	data, err := os.ReadFile(self)
 	if err == nil {
 		err = os.WriteFile(filepath.Join(dir, "plugin"), data, 0o755)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	for _, c := range []struct {
 		name, exe string
 		fail      bool
@@ -441,17 +433,13 @@ func TestStrays(t *testing.T) {
 			if err == nil {
 				err = p.Start()
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(func() { w.Close(); p.Wait() })
 			mine := fmt.Sprintf("pid %d runs the e2e binary ", p.Process.Pid)
 			found := false
 			for end := time.Now().Add(5 * time.Second); !found && time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 				fails, err := strays()
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				found = slices.ContainsFunc(fails, func(f string) bool { return strings.HasPrefix(f, mine) })
 				if !c.fail {
 					break
@@ -468,9 +456,7 @@ func TestSnapNotes(t *testing.T) {
 	dir := t.TempDir()
 	script := func(name, body string) string {
 		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755))
 		return p
 	}
 	sock := script("sock", "")

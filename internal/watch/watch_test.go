@@ -385,30 +385,20 @@ func TestMain(m *testing.M) {
 
 func newFixture(t *testing.T) *fixture {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	gc := filepath.Join(dir, "gitconfig")
-	if err := os.WriteFile(gc, []byte(fixtureGitconfig), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(gc, []byte(fixtureGitconfig), 0o600))
 	environ := slices.Concat(os.Environ(), []string{"HOME=" + dir, "GIT_CONFIG_GLOBAL=" + gc, "GIT_CONFIG_NOSYSTEM=1"})
 	primary := filepath.Join(dir, "repo")
-	if err := os.CopyFS(primary, os.DirFS(repoTemplate)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.CopyFS(primary, os.DirFS(repoTemplate)))
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{h.Harnesses("fake.yaml"): fakeHarness, h.Layouts("duo.yaml"): duo, h.Layouts("stand.yaml"): stand, h.Layouts("trio.yaml"): trio, h.Layouts("poll.yaml"): poll,
 		h.Verified(): "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
-		if err := errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, []byte(body), 0o600)); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.MkdirAll(filepath.Dir(f), 0o700), os.WriteFile(f, []byte(body), 0o600)))
 	}
 	c := &config.Config{MaxTasks: 16, Defaults: config.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
 		Projects: map[string]config.Project{"p": {Path: primary}}}
-	if err := store.WriteYAML(h.Config(), c); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, store.WriteYAML(h.Config(), c))
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]proc.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
 	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ, plugin.CallerRunner()), Environ: environ, Host: func(name string) (pane.Host, error) {
@@ -704,4 +694,11 @@ func (f *fixture) stale(before *config.Config) {
 // padded is good with a trailing comment that makes it n bytes.
 func padded(good []byte, n int) []byte {
 	return append(append(append(slices.Clip(good), '#'), bytes.Repeat([]byte("x"), n-len(good)-2)...), '\n')
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
 }

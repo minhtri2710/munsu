@@ -22,16 +22,10 @@ func TestDispatchDelivery(t *testing.T) {
 	record := func(name, taskYAML string, state *delivery) {
 		t.Helper()
 		d := f.stoppedDir(name, "")
-		if err := os.WriteFile(filepath.Join(d, "task.yaml"), []byte(taskYAML), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(d, "layout.yaml"), []byte(duo), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(d, "task.yaml"), []byte(taskYAML), 0o600))
+		noErr(t, os.WriteFile(filepath.Join(d, "layout.yaml"), []byte(duo), 0o600))
 		if state != nil {
-			if err := errors.Join(os.Mkdir(filepath.Join(d, "delivery"), 0o700), store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), state)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.Mkdir(filepath.Join(d, "delivery"), 0o700), store.WriteYAML(filepath.Join(d, "delivery", "deliverer.yaml"), state)))
 		}
 	}
 	valid := func(id string) string {
@@ -56,8 +50,6 @@ func TestDispatchDelivery(t *testing.T) {
 	if n := strings.Count(string(calls), `"event"`); n != 1 || !strings.Contains(string(calls), "u-due") {
 		t.Fatalf("polls %s", calls)
 	}
-	if err := os.WriteFile(live.dir.TaskYAML(), []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(live.dir.TaskYAML(), []byte("{"), 0o600))
 	want(t, DispatchDelivery(context.Background(), f.e, []*Task{live}, now), "task t1: …does not parse")
 }

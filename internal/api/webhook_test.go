@@ -35,21 +35,13 @@ func TestWebhookURL(t *testing.T) {
 func TestObserver(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	write := func(dir, id, uuid string) {
 		t.Helper()
 		d := taskdir.Dir(dir)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(d.LayoutYAML(), ly, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(dir, 0o700))
+		noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app"}))
+		noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
 	}
 	write(h.Done("old.1"), "old", "archived-before-serve")
 	write(h.Tasks("a"), "a", "live-before-serve")
@@ -59,21 +51,15 @@ func TestObserver(t *testing.T) {
 	}
 	writeQueue := func(entries ...map[string]string) {
 		t.Helper()
-		if err := store.WriteYAML(h.Queue(), entries); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, store.WriteYAML(h.Queue(), entries))
 	}
 	writeQueue(queued("old-failed", "failed-before-serve", "private error"))
 	// The clock reads as a's task.yaml was written, so neither it nor the later queue has settled.
 	fi, err := os.Stat(taskdir.Dir(h.Tasks("a")).TaskYAML())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	at := store.StampOf(fi).Ctime()
 	ob, err := baseline(h, func() time.Time { return at })
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	// Fresh files are re-read while inside the ctime settlement window, without duplicating events.
 	if ls, err := ob.scan(); err != nil || len(ls) != 1 || ls[0].t.ID != "a" || ob.queue != (store.Stamp{}) {
 		t.Fatalf("unsettled baseline files were remembered: %d tasks re-read, queue %v: %v", len(ls), ob.queue, err)
@@ -120,20 +106,14 @@ func TestObserver(t *testing.T) {
 	writeQueue(queued("follow", "failed-later", "another private error"))
 	check("failed-later:task.queue_failed")
 	check()
-	if err := os.Rename(h.Tasks("a"), h.Done("a.2")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Rename(h.Tasks("a"), h.Done("a.2")))
 	write(h.Tasks("a"), "a", "id-reused")
 	write(h.Done("quick.3"), "quick", "between-polls")
 	write(h.Tasks("rolling-back"), "rolling-back", "uncommitted")
 	lk, err := store.LockTasks(h, []string{"rolling-back"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	defer lk.Unlock()
 	check("live-before-serve:task.stopped", "between-polls:task.started", "between-polls:task.stopped", "id-reused:task.started")
-	if err := os.RemoveAll(h.Tasks("rolling-back")); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.RemoveAll(h.Tasks("rolling-back")))
 	check()
 }

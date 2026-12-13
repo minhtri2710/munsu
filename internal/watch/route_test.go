@@ -289,9 +289,7 @@ func TestDoneHooks(t *testing.T) {
 			if slow {
 				script = `i=0; while [ ! -e "$d/go" ] && [ $i -lt 6000 ]; do sleep 0.01; i=$((i+1)); done` + "\n" + script
 			}
-			if err := os.WriteFile(filepath.Join(dir, "done.sh"), []byte(script), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(dir, "done.sh"), []byte(script), 0o600))
 			f.start("boss", "stand")
 			f.start("t1", "")
 			f.start("t2", "")
@@ -312,9 +310,7 @@ func TestDoneHooks(t *testing.T) {
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
 				t.Fatal(err)
 			}
-			if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("again")))
 			f.w.files()
 			_, err = os.Stat(filepath.Join(dir, "ran"))
 			if len(f.inbox("t2", "soldier-1")) != 2 || slow && (err == nil || !exists(filepath.Join(rq, m2+".yaml"))) {
@@ -328,9 +324,7 @@ func TestDoneHooks(t *testing.T) {
 					t.Fatalf("%d held-flock lines in %q", n, f.logs)
 				}
 			}
-			if err := os.WriteFile(filepath.Join(dir, "go"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(dir, "go"), nil, 0o600))
 			f.w.jobs.Wait()
 			f.files()
 			for m, want := range map[string]string{m1: "started c2", m2: "spawned boss/captain-2"} {
@@ -349,9 +343,7 @@ func TestDoneHooks(t *testing.T) {
 				var h handin
 				store.ReadYAML(filepath.Join(f.sd("t1", "soldier-1").AnsweredHandin(), d.Name()), 1<<20, &h)
 				if h.Result == "ok" {
-					if err := store.WriteYAML(filepath.Join(f.sd("t1", "soldier-1").Handin(), d.Name()), h.Handin); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, store.WriteYAML(filepath.Join(f.sd("t1", "soldier-1").Handin(), d.Name()), h.Handin))
 				}
 			}
 			f.files()
@@ -473,12 +465,8 @@ func TestDoneNoticeRace(t *testing.T) {
 			f.handIn("t1")
 			if tc.twice {
 				data, err := os.ReadFile(f.sd("t1", "soldier-1").Done())
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := errors.Join(os.MkdirAll(f.sd("t1", "soldier-1").Handin(), 0o700), os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Handin(), task.NewUUID()), data, 0o600)); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
+				noErr(t, errors.Join(os.MkdirAll(f.sd("t1", "soldier-1").Handin(), 0o700), os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Handin(), task.NewUUID()), data, 0o600)))
 			}
 			f.files()
 			var posted []string
@@ -523,9 +511,7 @@ func TestRequestActRace(t *testing.T) {
 			now := time.Now()
 			for i, body := range []string{"kind: manage\nverb: stop\ntarget: gk\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n"} {
 				p := filepath.Join(rq, fmt.Sprintf("%db0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml", i))
-				if err := errors.Join(os.WriteFile(p, []byte(body), 0o600), os.Chtimes(p, now.Add(time.Duration(i-2)*time.Second), now.Add(time.Duration(i-2)*time.Second))); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, errors.Join(os.WriteFile(p, []byte(body), 0o600), os.Chtimes(p, now.Add(time.Duration(i-2)*time.Second), now.Add(time.Duration(i-2)*time.Second))))
 			}
 			boss := f.load("boss")
 			f.files()
@@ -728,14 +714,10 @@ func TestRecoverStopApply(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
 	// A tasks/.done dir whose name is no record name is no stop of task zz to retry.
 	bogus := taskdir.Dir(f.e.Home.Done("zz.b"))
-	if err := errors.Join(os.MkdirAll(string(bogus), 0o700), os.WriteFile(bogus.PendingApply(), []byte("plugins: []\n"), 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, errors.Join(os.MkdirAll(string(bogus), 0o700), os.WriteFile(bogus.PendingApply(), []byte("plugins: []\n"), 0o600)))
 	// A record gc moved aside and has not yet deleted is no record, and logs nothing.
 	gcd := taskdir.Dir(f.e.Home.Done("leftover.1700000000.gc"))
-	if err := errors.Join(os.MkdirAll(gcd.Hooks(), 0o700), os.WriteFile(gcd.Hook("k"), []byte("x"), 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, errors.Join(os.MkdirAll(gcd.Hooks(), 0o700), os.WriteFile(gcd.Hook("k"), []byte("x"), 0o600)))
 	// A job runs while the re-delivered stop's hook waits.
 	os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(`: > "$d/waiting"; until [ -e "$d/go" ]; do sleep 0.05; done`), 0o600)
 	recovered, ran := make(chan struct{}), make(chan struct{})
@@ -989,9 +971,7 @@ func TestRequestRefusals(t *testing.T) {
 			f.files()
 			f.files()
 			var c consumed
-			if err := store.ReadYAML(taskdir.Answered(filepath.Join(f.sd(id, s).Req(), tc.file)), 1<<20, &c); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.ReadYAML(taskdir.Answered(filepath.Join(f.sd(id, s).Req(), tc.file)), 1<<20, &c))
 			verb, target := "", ""
 			for _, l := range strings.Split(tc.body, "\n") {
 				if v, ok := strings.CutPrefix(l, "verb: "); ok {
@@ -1101,9 +1081,7 @@ func TestRequestOrder(t *testing.T) {
 				{m3, validReq},
 			} {
 				p := filepath.Join(dir, r.uuid+".yaml")
-				if err := errors.Join(os.WriteFile(p, []byte(r.body), 0o600), os.Chtimes(p, at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second))); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, errors.Join(os.WriteFile(p, []byte(r.body), 0o600), os.Chtimes(p, at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second))))
 			}
 			f.files()
 			ents, _ := taskdir.SendOrder(f.sd("boss", "captain-1").Inbox())
@@ -1579,19 +1557,15 @@ func TestRequestInterrupted(t *testing.T) {
 					<-f.host.crashed
 					// A crashed process holds no flock; the crashed job frees boss's in its defers.
 					lk, err := store.LockTasks(f.e.Home, []string{"boss"})
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 					lk.Unlock()
 					f.host.crash = ""
 				}
 				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
-			if err := errors.Join(os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700), os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml"), []byte(validReq), 0o600),
-				os.WriteFile(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), []byte("result: managed\n"), 0o600)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700), os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml"), []byte(validReq), 0o600),
+				os.WriteFile(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), []byte("result: managed\n"), 0o600)))
 			func() {
 				for range workers {
 					f.w.jobs.slots <- struct{}{}
@@ -1685,9 +1659,7 @@ func TestRoute(t *testing.T) {
 	}
 	tk := f.load("t1")
 	names, err := f.w.taskDir("t1").SeatNames()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	obs := tk.Outboxes(names)
 	f.w.deliver(tk, obs[slices.IndexFunc(obs, func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
 	mail := func(s string) []string {
@@ -1762,9 +1734,7 @@ func TestRoute(t *testing.T) {
 	// of its own message goes to the lead.
 	st := f.seat("t1", "soldier-1")
 	st.Retired = true
-	if err := store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st))
 	os.WriteFile(filepath.Join(f.sd("t1", "lead").Outbox(), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m2), []byte("to: t1/"+strings.Repeat("r", 3000)+"\n\nx"), 0o600)
 	f.files()
@@ -1850,9 +1820,7 @@ func TestSeatDirContainment(t *testing.T) {
 				os.Symlink(at, dir)
 			}
 			os.WriteFile(filepath.Join(at, "keep"), []byte("from: t1/soldier-1\nto: t1/lead\n\nx"), 0o600)
-			if err := os.MkdirAll(filepath.Join(at, "sub", "x"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(filepath.Join(at, "sub", "x"), 0o700))
 			f.files()
 			f.files()
 			_, kerr := os.Lstat(filepath.Join(at, "keep"))
@@ -1885,9 +1853,7 @@ func TestMailCap(t *testing.T) {
 	}
 	read := func() []string {
 		msgs, err := task.Inbox(f.e, "t1", false)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		var got []string
 		for _, m := range msgs {
 			_, body, _ := strings.Cut(m.Text, "\n")
@@ -1905,9 +1871,7 @@ func TestMailCap(t *testing.T) {
 	var names, sent []string
 	for i := 1; i <= MailCap+2; i++ {
 		p := filepath.Join(out, fmt.Sprintf("%08x-0000-4000-8000-000000000000", MailCap+2-i))
-		if err := errors.Join(os.WriteFile(p, fmt.Appendf(nil, "to: t1/lead\n\ncap%d", i), 0o600), os.Chtimes(p, at, at.Add(time.Duration(i)*time.Second))); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.WriteFile(p, fmt.Appendf(nil, "to: t1/lead\n\ncap%d", i), 0o600), os.Chtimes(p, at, at.Add(time.Duration(i)*time.Second))))
 		names, sent = append(names, filepath.Base(p)), append(sent, fmt.Sprintf("cap%d", i))
 	}
 	f.files()
@@ -1940,9 +1904,7 @@ func TestMailCap(t *testing.T) {
 	}
 	f.clock = f.clock.Add(time.Minute)
 	in := f.sd("t1", "lead").Inbox()
-	if err := errors.Join(os.Rename(in, in+".keep"), os.WriteFile(in, nil, 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, errors.Join(os.Rename(in, in+".keep"), os.WriteFile(in, nil, 0o600)))
 	send(soldier, "lead", 1)
 	for range MailCap {
 		f.files()
@@ -2017,9 +1979,7 @@ func TestLeadBoxParent(t *testing.T) {
 			f.child()
 			kid := f.load("kid")
 			kid.Parent = tc.parent
-			if err := store.WriteYAML(f.dir("kid").TaskYAML(), kid); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.WriteYAML(f.dir("kid").TaskYAML(), kid))
 			files := func() []string {
 				var fs []string
 				filepath.WalkDir(f.e.Home.Root, func(p string, d os.DirEntry, _ error) error {
@@ -2135,9 +2095,7 @@ func TestChildOutcome(t *testing.T) {
 				id = "c2"
 				project := "p"
 				if tc.child == "q" {
-					if err := os.CopyFS(q, os.DirFS(repoTemplate)); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.CopyFS(q, os.DirFS(repoTemplate)))
 					pq := f.e.Config.Projects["p"]
 					pq.Path, project = q, "q"
 					f.e.Config.Projects["q"] = pq
@@ -2208,9 +2166,7 @@ func TestReusedChildID(t *testing.T) {
 		f.vote("kid", "reviewer-2.r1", "PASS")
 		f.files()
 		ack := f.sd("boss", "captain-1").Ack()
-		if err := errors.Join(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)))
 		if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{Discard: true}); err != nil {
 			t.Fatal(err)
 		}
@@ -2245,14 +2201,10 @@ func TestHoldMode(t *testing.T) {
 			f.start("t1", "")
 			f.host.screen["t1/soldier-1"] = []string{"READY"}
 			if tc.steer {
-				if err := os.WriteFile(f.sd("t1", "soldier-1").Busy(), []byte("gen=1 state=busy"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(f.sd("t1", "soldier-1").Busy(), []byte("gen=1 state=busy"), 0o600))
 			}
 			os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m1"), taskdir.Message("lead", "t1/soldier-1", tc.steer, []byte("x")), 0o600)
-			if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, task.Hold(f.e, "t1/soldier-1", true))
 			tc.end(f)
 			if tc.undelivered != "" {
 				f.files()
@@ -2269,9 +2221,7 @@ func TestHoldMode(t *testing.T) {
 			if len(f.host.rings) != 0 || len(f.inbox("t1", "lead")) != 0 {
 				t.Fatalf("held: rings %v, lead %v", f.host.rings, f.inbox("t1", "lead"))
 			}
-			if err := task.Hold(f.e, "t1/soldier-1", false); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, task.Hold(f.e, "t1/soldier-1", false))
 			f.files()
 			if len(f.host.rings) != 1 {
 				t.Fatalf("unheld: rings %v", f.host.rings)
@@ -2641,20 +2591,14 @@ func TestSidebar(t *testing.T) {
 			g.start("t1", "")
 			st := g.seat("t1", "soldier-1")
 			st.Attention = "trust_gate"
-			if err := store.WriteYAML(g.sd("t1", "soldier-1").SeatYAML(), st); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, store.WriteYAML(g.sd("t1", "soldier-1").SeatYAML(), st))
 		}
 		switch tc.needs {
 		case "":
 		case "/":
-			if err := os.Mkdir(g.e.Home.WatchNeeds(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Mkdir(g.e.Home.WatchNeeds(), 0o700))
 		default:
-			if err := os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(g.e.Home.WatchNeeds(), []byte(tc.needs), 0o600))
 		}
 		for _, want := range [][]string{tc.want, nil} {
 			g.host.reports = nil
@@ -2674,14 +2618,10 @@ func TestSidebar(t *testing.T) {
 	edit := func(fn func(st *taskdir.Seat)) {
 		st := f.seat("t1", "soldier-1")
 		fn(st)
-		if err := store.WriteYAML(seat, st); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, store.WriteYAML(seat, st))
 	}
 	status := func(text string, pct int) {
-		if err := task.Status(f.seatEnv("t1", "soldier-1"), text, &pct); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, task.Status(f.seatEnv("t1", "soldier-1"), text, &pct))
 	}
 	for _, tc := range []struct {
 		name  string
@@ -2699,9 +2639,7 @@ func TestSidebar(t *testing.T) {
 			edit(func(st *taskdir.Seat) { st.AttentionAt = f.clock })
 			f.clock = f.clock.Add(time.Minute)
 			p := f.sd("t1", "soldier-1").Busy()
-			if err := errors.Join(os.WriteFile(p, []byte("gen=1 state=busy\n"), 0o600), os.Chtimes(p, f.clock, f.clock)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.WriteFile(p, []byte("gen=1 state=busy\n"), 0o600), os.Chtimes(p, f.clock, f.clock)))
 			f.panes()
 		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2, "fake\n"},
 		{"a failed value is not retried", func() {}, nil, 2, "fake\n"},
@@ -2713,15 +2651,11 @@ func TestSidebar(t *testing.T) {
 		{"the last task ends, the count clears", func() { f.stopped("t1") }, []string{"needs "}, 2, ""},
 		{"a cleared count is not sent again", func() {}, nil, 2, ""},
 		{"a task back at a gone id is shown again, as the watcher forgot it", func() {
-			if err := os.Rename(f.e.Home.Done(taskdir.RecordName("t1", 1700000000)), f.path("t1")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Rename(f.e.Home.Done(taskdir.RecordName("t1", 1700000000)), f.path("t1")))
 		}, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
 		{"a task whose flock is held keeps the host's count", func() {
 			lk, err := store.LockTasks(f.e.Home, []string{"t1"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(lk.Unlock)
 		}, nil, 2, "fake\n"},
 	} {
@@ -2802,9 +2736,7 @@ func TestNoticeHook(t *testing.T) {
 		}, 9},
 		{"a restart runs a notice posted into a stopped task's record, on the same event", func() {
 			rec, err := task.Stopped(f.e, "t3")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			k := rec.NoticeKey(task.NoticeUndeliveredStopped, "captain-1")
 			ended(box{rec.Task, "lead"}, k)
 			restart()
@@ -2814,9 +2746,7 @@ func TestNoticeHook(t *testing.T) {
 		}, 10},
 		{"a marker no active plugin runs is removed", func() {
 			ended(lead, f.nk(task.NoticeExit, "t1", "soldier-1", 3))
-			if err := f.e.Plugins.Disable("pager", ""); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, f.e.Plugins.Disable("pager", ""))
 			restart()
 			if err := f.e.Plugins.Enable("pager", "", nil); err != nil || exists(f.dir("t1").Hook(f.key("exit", "t1", "soldier-1", 3))) {
 				t.Fatalf("marker kept: %v", err)
@@ -2824,9 +2754,7 @@ func TestNoticeHook(t *testing.T) {
 		}, 10},
 		{"a temp file a cut marker write left is removed, unlogged", func() {
 			tmp := f.dir("t1").Hook(store.TempPrefix + "cut")
-			if err := os.WriteFile(tmp, []byte("x"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(tmp, []byte("x"), 0o600))
 			restart()
 			if exists(tmp) || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, store.TempPrefix+"cut") }) {
 				t.Fatalf("temp marker kept or logged: %q", f.logs)
@@ -2855,9 +2783,7 @@ func TestNoticeHook(t *testing.T) {
 			Event   string
 			Context map[string]any
 		}
-		if err := json.Unmarshal([]byte(calls()[i]), &in); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, json.Unmarshal([]byte(calls()[i]), &in))
 		if in.Event != tk.UUID+"/notice/"+want["key"].(string) || !maps.Equal(in.Context, want) {
 			t.Fatalf("event %q context %q", in.Event, in.Context)
 		}
@@ -2891,9 +2817,7 @@ func TestNoticeHook(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nsleep 1\nexit 3\n"), 0o700)
-	if err := f.e.Plugins.Enable("pager", "", nil); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, f.e.Plugins.Enable("pager", "", nil))
 	start := time.Now()
 	f.w.notice(lead, f.nk(task.NoticeAttention, "t1", "soldier-1", 2), "blocked")
 	if d := time.Since(start); d > 500*time.Millisecond || !slices.Contains(f.inbox("t1", "lead"), f.key("attention", "t1", "soldier-1", 2)) {
@@ -2921,9 +2845,7 @@ func TestNoticeHookHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, err := config.Lock(f.e.Home)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	f.w.notice(box{tk, "lead"}, f.nk(task.NoticeExit, "t1", "soldier-1", 1), "seat exited")
 	loaded, max := f.w.reload(), f.w.e.Config.MaxTasks
 	l.Unlock()
@@ -2997,17 +2919,13 @@ func TestStopUnread(t *testing.T) {
 					var tk task.Task
 					store.ReadYAML(f.dir("t1").TaskYAML(), 1<<20, &tk)
 					tk.Lead, tk.Parent = pane.Addr{}, "boss/captain-1"
-					if err := store.WriteYAML(f.dir("t1").TaskYAML(), &tk); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, store.WriteYAML(f.dir("t1").TaskYAML(), &tk))
 				}
 			} else {
 				f.child()
 			}
 			for _, s := range seats {
-				if err := os.WriteFile(filepath.Join(f.sd(id, s).Inbox(), m), taskdir.Message("lead", id+"/"+s, false, []byte("hi\n")), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(filepath.Join(f.sd(id, s).Inbox(), m), taskdir.Message("lead", id+"/"+s, false, []byte("hi\n")), 0o600))
 				if tc.acked {
 					os.WriteFile(filepath.Join(f.sd(id, s).Ack(), m), nil, 0o600)
 				}
@@ -3032,9 +2950,7 @@ func TestStopUnread(t *testing.T) {
 				if tc.kind == "notices" {
 					k, _ := task.Load(f.e, "t1")
 					r, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{})
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 					r.Notices = append(r.Notices, plugin.Notice{Plugin: "tree", Kind: "wt", Text: "MARK-release"})
 					// As the act of a request consumed before the signal runs it, after Run's ctx
 					// ended.
@@ -3078,9 +2994,7 @@ func TestStopUnread(t *testing.T) {
 					f.vote("t1", s, "PASS")
 				}
 				f.files()
-				if err := os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Ack(), f.key("council", "t1", "1")), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Ack(), f.key("council", "t1", "1")), nil, 0o600))
 				// lsof fails twice: the pass's stop of t1 and the request's both refuse after their
 				// kills, and the next pass's passes.
 				bin := t.TempDir()
@@ -3293,13 +3207,9 @@ func TestExchangeSettle(t *testing.T) {
 					d, _ := time.ParseDuration(s[1:])
 					f.advance(d)
 				case strings.HasPrefix(s, "!"):
-					if err := f.sd("t1", s[1:]).KeepExit(f.seat("t1", s[1:]).Gen, taskdir.ExitedOwn); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, f.sd("t1", s[1:]).KeepExit(f.seat("t1", s[1:]).Gen, taskdir.ExitedOwn))
 				default:
-					if err := task.ReplyExchange(f.seatEnv("t1", s), x.ID, "answer of "+s); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, task.ReplyExchange(f.seatEnv("t1", s), x.ID, "answer of "+s))
 				}
 				f.files()
 				if n := notices(); len(n) != tc.told[i] {

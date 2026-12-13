@@ -140,9 +140,7 @@ func TestRoundLifecycle(t *testing.T) {
 	// them in arrival order, mtime then name: the first, FAIL, named to sort after the later PASS,
 	// is the verdict, and the PASS is late.
 	r1 := f.sd("t1", "reviewer-1.r1")
-	if err := os.MkdirAll(r1.AnsweredHandin(), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(r1.AnsweredHandin(), 0o700))
 	os.Chmod(string(r1), 0o500)
 	f.files()
 	f.files()
@@ -159,9 +157,7 @@ func TestRoundLifecycle(t *testing.T) {
 		if h.Verdict == "FAIL" {
 			name, at = "b", f.clock
 		}
-		if err := errors.Join(os.Rename(filepath.Join(r1.Handin(), d.Name()), filepath.Join(r1.Handin(), name)), os.Chtimes(filepath.Join(r1.Handin(), name), at, at)); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.Rename(filepath.Join(r1.Handin(), d.Name()), filepath.Join(r1.Handin(), name)), os.Chtimes(filepath.Join(r1.Handin(), name), at, at)))
 	}
 	os.Chmod(string(r1), 0o700)
 	// A verdict that cannot be read skips the tally, logged once, and writes nothing.
@@ -285,9 +281,7 @@ func TestRoundEnds(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			f.asSeat("t1", "soldier-1", "add", "b.txt")
 			f.asSeat("t1", "soldier-1", "commit", "-q", "-m", "b")
-			if err := task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("x")))
 		} else {
 			f.handIn("t1")
 			tree = f.seat("t1", "soldier-1").Tree.Path
@@ -314,9 +308,7 @@ func TestRoundEnds(t *testing.T) {
 		}
 		if tc.crash {
 			f.files()
-			if err := os.WriteFile(filepath.Join(f.sd("t1", "reviewer-2.r1").Files(), "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(f.sd("t1", "reviewer-2.r1").Files(), "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600))
 			f.sd("t1", "reviewer-2.r1").WriteMark(taskdir.Mark{Verdict: taskdir.Verdict(tc.v2), Rest: "req2"})
 			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.files()
@@ -340,9 +332,7 @@ func TestRoundEnds(t *testing.T) {
 				bin := t.TempDir()
 				os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *'rev-parse --verify refs/heads/'*) exec sleep 30;; esac\nexec '%s' \"$@\"\n", real)), 0o700)
 				f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 			}
 			f.files()
 			if tc.move == "shutdown" {
@@ -437,9 +427,7 @@ func TestCouncilNoticeCap(t *testing.T) {
 	tk := f.start("t1", "crowd")
 	body := []byte(strings.Repeat("r", 3<<10) + "\n## Remember\n" + strings.Repeat("m", 3<<10))
 	for _, s := range tk.Readers(1) {
-		if err := task.Done(context.Background(), f.seatEnv("t1", s), "PASS", body); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, task.Done(context.Background(), f.seatEnv("t1", s), "PASS", body))
 	}
 	f.files()
 	data, err := os.ReadFile(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("council", "t1", "1")))
@@ -533,9 +521,7 @@ func TestCouncilRerun(t *testing.T) {
 				f.vote("t1", s, "PASS")
 			}
 			f.files()
-			if err := errors.Join(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)))
 			if seat {
 				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), name), []byte("kind: start\nid: t1\nlayout: poll\ntext: again\n"), 0o600)
 				f.files()

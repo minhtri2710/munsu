@@ -64,9 +64,7 @@ func TestEndProvesOwnership(t *testing.T) {
 	sleep := func(attr *syscall.SysProcAttr) (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
 		c.SysProcAttr = attr
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, c.Start())
 		exited := make(chan error, 1)
 		go func() { exited <- c.Wait() }()
 		t.Cleanup(func() { c.Process.Kill() })
@@ -74,18 +72,14 @@ func TestEndProvesOwnership(t *testing.T) {
 	}
 	rec := func(pid int) string {
 		p := filepath.Join(t.TempDir(), "rec")
-		if err := record(p, pid); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, record(p, pid))
 		return read(p)
 	}
 	// identOf is pid's ident, naming program when set, as a seat's ident names its harness, and
 	// passed through recycle when set.
 	identOf := func(pid int, program string, recycle func(proc.Ident) proc.Ident) proc.Ident {
 		id, err := proc.Probe(pid)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		if program != "" {
 			id.Program = program
 		}
@@ -97,13 +91,9 @@ func TestEndProvesOwnership(t *testing.T) {
 	recordAt := func(path string, v any) {
 		data, err := yaml.Marshal(v)
 		for _, err := range []error{err, os.MkdirAll(filepath.Dir(path), 0o700)} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 		}
-		if err := os.WriteFile(path, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(path, data, 0o600))
 	}
 	tmuxBin, tmuxErr := exec.LookPath("tmux")
 	if tmuxErr != nil {
@@ -137,9 +127,7 @@ func TestEndProvesOwnership(t *testing.T) {
 	} {
 		// Short, since a tmux socket path is capped near 104 bytes.
 		root, err := os.MkdirTemp("", "end")
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(func() { os.RemoveAll(root) })
 		var tmuxSrvs []proc.Ident
 		kill := !tc.kept && tc.recycle == nil
@@ -157,9 +145,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		recordAt(munsuOf(filepath.Join(root, "h")).WatchBeat(), beat.Beat{Ident: identOf(watcher.Process.Pid, "", tc.recycle)})
 		recordAt(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), identOf(seat.Process.Pid, "sleep", tc.recycle))
 		if tc.owner != "" {
-			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600))
 		}
 		end(root)
 		_, err = os.Lstat(root)
@@ -196,14 +182,10 @@ func tmuxSession(t *testing.T, tmuxBin, root, sock, name string) proc.Ident {
 	}
 	bin := filepath.Join(root, "bin", "tmux")
 	for _, err := range []error{os.MkdirAll(filepath.Dir(bin), 0o700), os.MkdirAll(filepath.Dir(sock), 0o700)} {
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 	}
 	if _, err := os.Lstat(bin); err != nil {
-		if err := os.Symlink(tmuxBin, bin); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Symlink(tmuxBin, bin))
 	}
 	if _, err := tm("-f", "/dev/null", "new-session", "-d", "-s", name, "sleep 60"); err != nil {
 		t.Fatal(err)
@@ -217,9 +199,7 @@ func tmuxSession(t *testing.T, tmuxBin, root, sock, name string) proc.Ident {
 			id, err = proc.Probe(n)
 		}
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return id
 }
 
@@ -234,9 +214,7 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		{"server gone, sockets stale", true},
 	} {
 		root, err := os.MkdirTemp("", "end")
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(func() { os.RemoveAll(root) })
 		lead := tmuxSession(t, tmuxBin, root, filepath.Join(root, "tmux", "lead"), leadSession(root))
 		seats := tmuxSession(t, tmuxBin, root, munsuOf(filepath.Join(root, "h")).TmuxSock(), "munsu")
@@ -247,17 +225,13 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 			}
 		}
 		srv := exec.Command("sleep", "60")
-		if err := srv.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, srv.Start())
 		t.Cleanup(func() { srv.Process.Kill() })
 		exited := make(chan struct{})
 		go func() { srv.Wait(); close(exited) }()
 		for _, err := range []error{record(filepath.Join(root, "owner"), os.Getpid()), record(filepath.Join(root, "server"), srv.Process.Pid),
 			os.RemoveAll(filepath.Join(root, "bin"))} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 		}
 		err = end(root)
 		_, lerr := os.Lstat(root)
@@ -288,9 +262,7 @@ func TestEndSignals(t *testing.T) {
 	sleepIn := func(dir, secs string, attr *syscall.SysProcAttr) int {
 		c := exec.Command("sleep", secs)
 		c.Dir, c.SysProcAttr = dir, attr
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, c.Start())
 		exited = make(chan error, 1)
 		go func(done chan error) { done <- c.Wait() }(exited)
 		t.Cleanup(func() { c.Process.Kill() })
@@ -299,25 +271,17 @@ func TestEndSignals(t *testing.T) {
 	sleep := func(attr *syscall.SysProcAttr) int { return sleepIn("", "60", attr) }
 	ident := func(pid int, program string) []byte {
 		id, err := proc.Probe(pid)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		if program != "" {
 			id.Program = program
 		}
 		data, err := yaml.Marshal(id)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		return data
 	}
 	write := func(path string, data []byte) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0o700); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		noErr(t, os.WriteFile(path, data, 0o700))
 	}
 	seat := func(root string, data []byte) {
 		write(taskdir.Dir(munsuOf(filepath.Join(root, "h")).Tasks("t1")).Seat("soldier-1").Ident(), data)
@@ -329,39 +293,29 @@ func TestEndSignals(t *testing.T) {
 	unprobed := sleep(nil)
 	fails := func(cmd, arg string) {
 		real, err := exec.LookPath(cmd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		dir := t.TempDir()
 		write(filepath.Join(dir, cmd), []byte("#!/bin/sh\nfor a; do [ \"$a\" = "+arg+" ] && { echo "+cmd+": injected >&2; exit 1; }; done\nexec "+real+" \"$@\"\n"))
 		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	}
 	newRoot := func() string {
 		root, err := os.MkdirTemp("", "end")
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(func() { os.RemoveAll(root) })
-		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, record(filepath.Join(root, "owner"), os.Getpid()))
 		return root
 	}
 	beatData := func(pid int) []byte {
 		id, err := proc.Probe(pid)
 		data, merr := yaml.Marshal(beat.Beat{Ident: id})
 		for _, err := range []error{err, merr} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 		}
 		return data
 	}
 	// A watcher in its startup window works in the root, recorded nowhere until its first beat.
 	starting := newRoot()
-	if err := os.Mkdir(filepath.Join(starting, "repo"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Mkdir(filepath.Join(starting, "repo"), 0o700))
 	startingWatcher := sleepIn(filepath.Join(starting, "repo"), "60", nil)
 	path := os.Getenv("PATH")
 	for _, tc := range []struct {
@@ -393,14 +347,10 @@ func TestEndSignals(t *testing.T) {
 		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, starting, func(root string) {
 			prep, dst := filepath.Join(root, "beat"), munsuOf(filepath.Join(root, "h")).WatchBeat()
 			write(prep, beatData(startingWatcher))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(filepath.Dir(dst), 0o700))
 			// The first working dirs read, after every records read before it, records the watcher.
 			real, err := exec.LookPath("lsof")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			dir := t.TempDir()
 			write(filepath.Join(dir, "lsof"), []byte("#!/bin/sh\nmv "+prep+" "+dst+" 2>/dev/null\nexec "+real+" \"$@\"\n"))
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
@@ -410,9 +360,7 @@ func TestEndSignals(t *testing.T) {
 			write(prep, beatData(watcher))
 			write(filepath.Join(root, "tmux", "lead"), nil)
 			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(filepath.Dir(dst), 0o700))
 		}},
 	} {
 		root := tc.root
@@ -459,33 +407,23 @@ func TestEndMerge(t *testing.T) {
 func TestEndRun(t *testing.T) {
 	sleep := func() *exec.Cmd {
 		c := exec.Command("sleep", "60")
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, c.Start())
 		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
 		return c
 	}
 	gone := sleep()
 	server := exec.Command("sleep", "60")
-	if err := server.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, server.Start())
 	t.Cleanup(func() { server.Process.Kill() })
 	exited := make(chan struct{})
 	go func() { server.Wait(); close(exited) }()
 	rec := func(path string, pid int) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := record(path, pid); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+		noErr(t, record(path, pid))
 	}
 	dir := func(owner int, child bool) string {
 		d, err := os.MkdirTemp("", "run")
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(func() { os.RemoveAll(d) })
 		rec(filepath.Join(d, "owner"), owner)
 		if child {
@@ -498,9 +436,7 @@ func TestEndRun(t *testing.T) {
 	partRun := dir(gone.Process.Pid, false)
 	rec(filepath.Join(partRun, "b", "owner"), gone.Process.Pid)
 	rec(filepath.Join(partRun, "b", "server"), server.Process.Pid)
-	if err := os.Mkdir(filepath.Join(partRun, "a"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Mkdir(filepath.Join(partRun, "a"), 0o700))
 	liveRun := dir(os.Getppid(), true)
 	gone.Process.Kill()
 	gone.Wait()
@@ -540,31 +476,23 @@ func TestReapDeadTest(t *testing.T) {
 		r.must("start", "p1", "-m", `soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`)
 		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("p1", "soldier-1", "log")), " step 1 begin") })
 		seat, err := r.seatDir("p1", "soldier-1").ReadIdent()
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		server, err := strconv.Atoi(strings.TrimSpace(r.seats("display-message", "-p", "#{pid}")))
 		for _, err := range []error{err, record(filepath.Join(out, "seat"), seat.PID), record(filepath.Join(out, "server"), server),
 			os.WriteFile(filepath.Join(out, "root"), []byte(r.root), 0o600)} {
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 		}
 		time.Sleep(time.Hour)
 	}
 	present(t, "tmux")
 	out := t.TempDir()
 	log, err := os.Create(filepath.Join(out, "log"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	defer log.Close()
 	c := exec.Command(os.Args[0], "-test.run=^TestReapDeadTest$", "-test.v", "-test.timeout=5m")
 	c.Env, c.Stdout, c.Stderr = append(os.Environ(), "E2E_REAP_CHILD="+out, "E2E_HOSTS=tmux"), log, log
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, c.Start())
 	child, err := probe(c.Process.Pid)
 	// stop is the only signal to the child's group, sent while its leader is not yet reaped, so the
 	// group id cannot name another group; it then reaps the leader, which is a zombie a while
@@ -575,9 +503,7 @@ func TestReapDeadTest(t *testing.T) {
 		c.Wait()
 	})
 	t.Cleanup(stop)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	var root string
 	wait := func(what string, d time.Duration, ok func() bool) {
 		t.Helper()
@@ -605,9 +531,7 @@ func TestReapDeadTest(t *testing.T) {
 	var ids []proc.Ident
 	for _, f := range []string{"seat", "server"} {
 		id, err := readIdent(filepath.Join(out, f))
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		ids = append(ids, id)
 	}
 	stop()
@@ -636,9 +560,7 @@ func TestReapRoot(t *testing.T) {
 	// owner, whose ident it returns. The process is killed and reaped on any return.
 	gone := func(paths ...string) proc.Ident {
 		c := exec.Command("sleep", "60")
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, c.Start())
 		stop := sync.OnceFunc(func() { c.Process.Kill(); c.Wait() })
 		defer stop()
 		id, err := probe(c.Process.Pid)
@@ -650,23 +572,17 @@ func TestReapRoot(t *testing.T) {
 				err = record(p, c.Process.Pid)
 			}
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		return id
 	}
 	tmp, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	run := func(dir string) string {
 		d, err := os.MkdirTemp(dir, runPrefix)
 		if err == nil {
 			d, err = filepath.EvalSymlinks(d)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		t.Cleanup(func() { os.RemoveAll(d) })
 		return d
 	}
@@ -678,9 +594,7 @@ func TestReapRoot(t *testing.T) {
 	ok, okID := owned(tmp)
 	other, _ := owned(tmp)
 	ended := run(tmp)
-	if err := os.Mkdir(filepath.Join(ended, "r"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Mkdir(filepath.Join(ended, "r"), 0o700))
 	live := run(tmp)
 	for _, p := range []string{filepath.Join(live, "owner"), filepath.Join(live, "r", "owner")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil || record(p, os.Getpid()) != nil {
@@ -688,14 +602,10 @@ func TestReapRoot(t *testing.T) {
 		}
 	}
 	self, err := probe(os.Getpid())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	linked, linkedID := owned(tmp)
 	link := filepath.Join(t.TempDir(), "link")
-	if err := os.Symlink(filepath.Dir(linked), link); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Symlink(filepath.Dir(linked), link))
 	outside, outsideID := owned(t.TempDir())
 	// reused is the launcher a reused pid would be: ok's owner pid, started at another time.
 	reused := okID
@@ -737,9 +647,7 @@ func TestReapRoot(t *testing.T) {
 			}
 		}
 		done, _, err := startReaper(root)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		if !tc.left {
 			os.Remove(filepath.Join(root, "owner"))
 		}

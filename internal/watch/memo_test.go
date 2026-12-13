@@ -30,9 +30,7 @@ func TestDirMemo(t *testing.T) {
 		{"mail with the mtime set back", func(*testing.T, string) func() time.Time { return later }, false, func(t *testing.T, dir string) {
 			fi, _ := os.Lstat(dir)
 			write(t, filepath.Join(dir, "m"))
-			if err := os.Chtimes(dir, fi.ModTime(), fi.ModTime()); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(dir, fi.ModTime(), fi.ModTime()))
 		}, true},
 		{"a clock call that moves the ctime", func(t *testing.T, dir string) func() time.Time { return movedClock(t, dir, 0o750) },
 			false, func(t *testing.T, dir string) { write(t, filepath.Join(dir, "m")) }, false},
@@ -44,20 +42,14 @@ func TestDirMemo(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), "d")
 			if tc.name == "a linked dir" {
-				if err := os.Mkdir(dir+".target", 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(dir+".target", dir); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Mkdir(dir+".target", 0o700))
+				noErr(t, os.Symlink(dir+".target", dir))
 			} else if err := os.Mkdir(dir, 0o700); err != nil {
 				t.Fatal(err)
 			}
 			if tc.back {
 				hourAgo := time.Now().Add(-time.Hour)
-				if err := os.Chtimes(dir, hourAgo, hourAgo); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Chtimes(dir, hourAgo, hourAgo))
 			}
 			reads := 0
 			read := func(p string) ([]os.DirEntry, error) { reads++; return os.ReadDir(p) }
@@ -75,9 +67,7 @@ func TestDirMemo(t *testing.T) {
 					t.Fatalf("prune forgot a dir this pass listed: %v", m.empty)
 				}
 				nextTick(t, dir)
-				if err := os.Chmod(dir, 0o750); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Chmod(dir, 0o750))
 				if m.list(dir, read); reads != 2 {
 					t.Fatalf("%d reads: a dir whose ctime alone moved must be read again", reads)
 				}
@@ -89,9 +79,7 @@ func TestDirMemo(t *testing.T) {
 					t.Fatalf("listed %v after mail landed, want it", ents)
 				}
 			}
-			if err := os.Remove(filepath.Join(dir, "m")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Remove(filepath.Join(dir, "m")))
 			m.list(dir, read)
 			m.prune()
 			m.prune()
@@ -107,9 +95,7 @@ func TestDirMemo(t *testing.T) {
 func nextTick(t *testing.T, p string) {
 	t.Helper()
 	fi, err := os.Lstat(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	at, probe := store.StampOf(fi).Ctime(), filepath.Join(filepath.Dir(p), "tick")
 	defer os.Remove(probe)
 	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(time.Millisecond) {
@@ -128,17 +114,13 @@ func nextTick(t *testing.T, p string) {
 // its stat sees a Stamp it can remember.
 func movedClock(t *testing.T, p string, mode os.FileMode) func() time.Time {
 	fi, err := os.Lstat(p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	now, moved := store.StampOf(fi).Ctime().Add(store.Racy), false
 	return func() time.Time {
 		if !moved {
 			moved = true
 			nextTick(t, p)
-			if err := os.Chmod(p, mode); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chmod(p, mode))
 		}
 		return now
 	}
@@ -146,9 +128,7 @@ func movedClock(t *testing.T, p string, mode os.FileMode) func() time.Time {
 
 func write(t *testing.T, p string) {
 	t.Helper()
-	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(p, []byte("x"), 0o600))
 }
 
 func TestFileMemo(t *testing.T) {
@@ -166,9 +146,7 @@ func TestFileMemo(t *testing.T) {
 		{"rewritten to the same size with the mtime set back", later, false, false, func(t *testing.T, p string) {
 			fi, _ := os.Lstat(p)
 			writeAs(t, p, "b")
-			if err := os.Chtimes(p, fi.ModTime(), fi.ModTime()); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(p, fi.ModTime(), fi.ModTime()))
 		}, true},
 		{"rewritten inside the guard window", func(_ *testing.T, p string) func() time.Time {
 			fi, _ := os.Lstat(p)
@@ -188,17 +166,11 @@ func TestFileMemo(t *testing.T) {
 			writeAs(t, p, "a")
 			if tc.back {
 				hourAgo := time.Now().Add(-time.Hour)
-				if err := os.Chtimes(p, hourAgo, hourAgo); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Chtimes(p, hourAgo, hourAgo))
 			}
 			if tc.link {
-				if err := os.Rename(p, p+".target"); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.Symlink(p+".target", p); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Rename(p, p+".target"))
+				noErr(t, os.Symlink(p+".target", p))
 			}
 			reads := 0
 			read := func() (string, error) { reads++; b, err := os.ReadFile(p); return string(b), err }
@@ -232,9 +204,7 @@ func TestFileMemo(t *testing.T) {
 
 func writeAs(t *testing.T, p, s string) {
 	t.Helper()
-	if err := os.WriteFile(p, []byte(s), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(p, []byte(s), 0o600))
 }
 
 // TestTaskMemo: a task's load and an inbox's unacked mail are remembered until a file under
@@ -256,9 +226,7 @@ func TestTaskMemo(t *testing.T) {
 	}
 	nextTick(t, f.dir("t1").TaskYAML())
 	again.Harness = "edited"
-	if err := f.dir("t1").WriteYAML(f.dir("t1").TaskYAML(), again); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, f.dir("t1").WriteYAML(f.dir("t1").TaskYAML(), again))
 	if tk, _ := m.load(f.e, "t1"); tk.Harness != "edited" {
 		t.Fatalf("a rewritten task.yaml read %q", tk.Harness)
 	}
@@ -268,9 +236,7 @@ func TestTaskMemo(t *testing.T) {
 	unacked := func() []string {
 		t.Helper()
 		names, err := m.unacked(tk, "soldier-1", sd)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		return names
 	}
 	if got := unacked(); len(got) != 1 || len(m.mail) != 1 {

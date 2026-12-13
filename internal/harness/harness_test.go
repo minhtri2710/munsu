@@ -24,9 +24,7 @@ const sid = "0b9f6c3e-1d2a-4c5b-8e7f-9a0b1c2d3e4f"
 func load(t *testing.T, name string) *Adapter {
 	t.Helper()
 	a, err := Load(name, t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return a
 }
 
@@ -34,12 +32,8 @@ func userAdapter(t *testing.T, name, body string) (*Adapter, error) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, name+".yaml")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+	noErr(t, os.WriteFile(path, []byte(body), 0o600))
 	return Load(name, dir)
 }
 
@@ -124,9 +118,7 @@ func TestArgvGolden(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := load(t, tt.harness).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF",
 				CfgDir: cfg, Resume: tt.resume, Isolate: tt.iso, RoleArgs: tt.role, Model: tt.model, Effort: tt.effort})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("argv\n got %q\nwant %q", got, tt.want)
 			}
@@ -154,9 +146,7 @@ session_new: ["{session}"]
 args: ["{asset:empty-mcp.json}", "{cfg}", '{"json":{"literal":1}}']
 prompt_arg: ["{prompt}"]
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	ok := Spawn{Session: sid, Cwd: "/tree", Prompt: "p", CfgDir: "/cfg"}
 	tests := []struct {
 		name  string
@@ -361,15 +351,11 @@ func TestBusyHooks(t *testing.T) {
 	}
 	var hooks struct{ Hooks map[string][]entry }
 	data, _ := fs.ReadFile(builtin, "builtin/assets/claude-busy.json")
-	if err := json.Unmarshal(data, &hooks); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal(data, &hooks))
 	codex := load(t, "codex")
 	notify := codex.Args[len(codex.Args)-1]
 	var argv []string
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(notify, "notify=")), &argv); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, json.Unmarshal([]byte(strings.TrimPrefix(notify, "notify=")), &argv))
 	ran, all := map[string]bool{}, 0
 	for _, h := range hooks.Hooks {
 		all += len(h)
@@ -390,9 +376,7 @@ func TestBusyHooks(t *testing.T) {
 	} {
 		busy := filepath.Join(t.TempDir(), "busy")
 		old := time.Now().Add(-time.Hour)
-		if err := errors.Join(os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600), os.Chtimes(busy, old, old)); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, errors.Join(os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600), os.Chtimes(busy, old, old)))
 		argvs := [][]string{tc.argv}
 		if tc.argv == nil {
 			argvs = nil
@@ -488,9 +472,7 @@ func TestParseBusy(t *testing.T) {
 
 func TestVersion(t *testing.T) {
 	a, err := userAdapter(t, "fake", "name: fake\nversion_cmd: [/bin/echo, \"2.1.303 (Claude Code)\"]\ncommand: [fake]\n")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if v, err := a.Version(); v != "2.1.303" || err != nil {
 		t.Fatalf("got %q %v", v, err)
 	}
@@ -555,14 +537,10 @@ func TestVerifiedRecord(t *testing.T) {
 	row := VerifiedRow{Harness: "pi", Version: "1.3.0", Provider: "clone", Date: "2026-10-18"}
 	other := VerifiedRow{Harness: "pi", Version: "1.3.0", Provider: "git-worktree", Date: "2026-10-18"}
 	for _, r := range []VerifiedRow{row, other, {Harness: "pi", Version: "1.3.0", Provider: "clone", Date: "2026-10-19"}} {
-		if err := v.Record(h, r); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, v.Record(h, r))
 	}
 	got, err := LoadVerified(h)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if len(got.Rows) != 2 || got.Rows[0].Date != "2026-10-19" || got.Rows[1] != other {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
@@ -582,9 +560,7 @@ func TestVerifiedRecord(t *testing.T) {
 		{func() error { return got.Record(h, other) }, []FailedRow{x2}},
 		{func() error { return got.Record(h, row) }, nil},
 	} {
-		if err := step.do(); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, step.do())
 		if re, err := LoadVerified(h); err != nil || len(re.Rows) != 2 || !slices.Equal(re.Failed, step.want) {
 			t.Fatalf("after a step: rows %+v failed %+v, want failed %+v: %v", re.Rows, re.Failed, step.want, err)
 		}
@@ -625,13 +601,9 @@ func TestPrepareStaysInRoot(t *testing.T) {
 		}, "escapes", false},
 	} {
 		task, outside := t.TempDir(), t.TempDir()
-		if err := tc.plant(task, outside); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, tc.plant(task, outside))
 		rt, err := os.OpenRoot(task)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		err = load(t, "claude").Prepare(Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: filepath.Join(task, "seats/s/cfg"), Isolate: true}, rt)
 		rt.Close()
 		if (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
@@ -666,14 +638,10 @@ func TestPrepare(t *testing.T) {
 			os.Mkdir(cfg, 0o700)
 			outside := t.TempDir()
 			os.WriteFile(filepath.Join(outside, "victim"), []byte("keep"), 0o600)
-			if err := os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, tc.assets[0])); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, tc.assets[0])))
 			a := load(t, tc.harness)
 			s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Isolate: true}
-			if err := prepare(a, s); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, prepare(a, s))
 			if got, _ := os.ReadFile(filepath.Join(outside, "victim")); string(got) != "keep" {
 				t.Fatal("a planted link in cfg/ was followed")
 			}
@@ -706,9 +674,7 @@ env: {FAKE_ENV: "{cwd}"}
 env_pass: [FAKE_PASS, FAKE_UNSET]
 isolate: {env: {FAKE_ISO: "{cwd}/iso"}}
 `)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	for _, tt := range []struct {
 		isolate bool
 		want    map[string]string
@@ -732,13 +698,9 @@ func TestPlant(t *testing.T) {
 	} {
 		dst := t.TempDir()
 		rt, err := os.OpenRoot(dst)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		defer rt.Close()
-		if err := load(t, name).Plant(rt); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, load(t, name).Plant(rt))
 		var got []string
 		err = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
 			if err == nil && d.Type().IsRegular() {
@@ -761,13 +723,9 @@ func TestResumeRefusal(t *testing.T) {
 	file := func(name string) func(t *testing.T, cfg string) {
 		return func(t *testing.T, cfg string) {
 			dir := filepath.Join(cfg, "sessions")
-			if err := os.MkdirAll(dir, 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(dir, 0o700))
 			if name != "" {
-				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(filepath.Join(dir, name), nil, 0o600))
 			}
 		}
 	}
@@ -784,25 +742,17 @@ func TestResumeRefusal(t *testing.T) {
 		{"session file a link", "omp", true, func(t *testing.T, cfg string) {
 			file("")(t, cfg)
 			real := filepath.Join(t.TempDir(), "s.jsonl")
-			if err := os.WriteFile(real, nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(real, nil, 0o600))
+			noErr(t, os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl")))
 		}, true, false},
 		{"session dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
 			other := t.TempDir()
 			file("s.jsonl")(t, other)
-			if err := os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions")); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions")))
 		}, true, false},
 		{"session dir unreadable", "omp", true, func(t *testing.T, cfg string) {
 			file("s.jsonl")(t, cfg)
-			if err := os.Chmod(filepath.Join(cfg, "sessions"), 0); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chmod(filepath.Join(cfg, "sessions"), 0))
 			t.Cleanup(func() { os.Chmod(filepath.Join(cfg, "sessions"), 0o700) })
 		}, false, true},
 		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false, false},
@@ -844,5 +794,12 @@ func TestModels(t *testing.T) {
 				t.Fatalf("Models() = %q after %s, want %q", got, time.Since(start), c.want)
 			}
 		})
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

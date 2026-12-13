@@ -31,9 +31,7 @@ func TestHerdrLive(t *testing.T) {
 	if err == nil {
 		err = os.MkdirAll(munsuOf(r.home).Root, 0o700)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	var decoy struct {
 		RootPane struct {
 			WorkspaceID string `json:"workspace_id"`
@@ -44,9 +42,7 @@ func TestHerdrLive(t *testing.T) {
 	spawn := func(tag, script string) proc.Ident {
 		t.Helper()
 		pid, err := host.Spawn(pane.SeatAddr(tag), r.root, "", []string{"sh", "-c", script + "; exec sleep 60"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		var id proc.Ident
 		r.waitFor("pane "+tag+" running sleep", 15*time.Second, func() bool {
 			p, err := host.PanePID(pane.SeatAddr(tag), proc.Ident{PID: pid})
@@ -78,9 +74,7 @@ func TestHerdrLive(t *testing.T) {
 	if st := host.Alive(pane.SeatAddr(a), other); st != proc.Dead {
 		t.Fatalf("another program reads %v", st)
 	}
-	if err := host.Can().Report(pane.SeatAddr(a), id, "k=v=w", ""); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Can().Report(pane.SeatAddr(a), id, "k=v=w", ""))
 	var tokens struct {
 		Panes []struct {
 			PaneID string `json:"pane_id"`
@@ -100,9 +94,7 @@ func TestHerdrLive(t *testing.T) {
 	if err := host.Kill(pane.SeatAddr(a), other); !errors.Is(err, pane.ErrMismatch) {
 		t.Fatalf("Kill with another program: %v", err)
 	}
-	if err := host.Kill(pane.SeatAddr(a), id); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Kill(pane.SeatAddr(a), id))
 	if _, err := host.PanePID(pane.LeadAddr(pa), proc.Ident{}); err == nil {
 		t.Fatalf("closed pane %s still resolves", pa)
 	}
@@ -167,15 +159,11 @@ func TestHerdrLive(t *testing.T) {
 		}
 		return active, ids
 	}
-	if err := host.Attach(pane.SeatAddr(c), idc); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Attach(pane.SeatAddr(c), idc))
 	if active, _ := tabs(); active != tc.TabID {
 		t.Fatalf("Attach %s: the focused tab is %q, want %s", c, active, tc.TabID)
 	}
-	if err := host.Kill(pane.SeatAddr(c), idc); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, host.Kill(pane.SeatAddr(c), idc))
 	if _, ids := tabs(); slices.Contains(ids, tc.TabID) || !slices.Contains(ids, tb.TabID) {
 		t.Fatalf("after Kill %s the tabs are %v, want %s gone and %s kept", c, ids, tc.TabID, tb.TabID)
 	}
@@ -212,9 +200,7 @@ func TestHerdrRestart(t *testing.T) {
 	r.waitFor("the seat ready", time.Minute, func() bool { return strings.Contains(shown(r.paneOf(tag)), "fake ready") })
 	husk := r.paneOf(tag)
 	old, err := readIdent(r.path("server"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	stop := exec.Command(r.path("bin", "herdr"), "server", "stop")
 	stop.Env = r.env
 	if out, err := stop.CombinedOutput(); err != nil {
@@ -236,9 +222,7 @@ func TestHerdrRestart(t *testing.T) {
 	// The restored husk's shell is no seat's, so it is recorded, each time its pid reads anew, for
 	// the root's end to signal; one gone before its record is waited past.
 	srv, err := readIdent(r.path("server"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	huskPID := 0
 	r.waitFor("the husk restored under "+husk, 15*time.Second, func() bool {
 		p, prev := shell(husk), []byte(nil)
@@ -252,9 +236,7 @@ func TestHerdrRestart(t *testing.T) {
 			// goes back to the last proven husk's, unprobed, or is dropped.
 			if state(srv) != proc.Alive || !descends(p, srv.PID) || shell(husk) != p {
 				if len(prev) == 0 || store.WriteFile(r.path("husk"), prev, 0o600) != nil {
-					if err := os.Remove(r.path("husk")); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.Remove(r.path("husk")))
 					huskPID = 0
 				}
 			} else {

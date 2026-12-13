@@ -191,9 +191,7 @@ func TestChildRefusals(t *testing.T) {
 				return
 			}
 			got, err := Load(f.e, "kid")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			if got.Parent != by || !got.Lead.IsZero() || got.Project != cmp.Or(tc.o.Project, "p") || !slices.Equal(f.host.spawned[n:], []string{"kid/soldier-1"}) {
 				t.Fatalf("child %+v spawned %v", got, f.host.spawned[n:])
 			}
@@ -508,9 +506,7 @@ func must[T any](v T, _ error) T { return v }
 func TestStopRaces(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	if err := os.MkdirAll(f.e.Home.Tasks("gone"), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(f.e.Home.Tasks("gone"), 0o700))
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
 	want(t, err, "parent task gone is gone")
 	if _, err := os.Lstat(f.e.Home.Tasks("kid")); err == nil {
@@ -537,9 +533,7 @@ func TestStopRaces(t *testing.T) {
 	}
 
 	lk, err := store.LockTasks(f.e.Home, []string{"boss"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	started := make(chan error, 1)
 	go func() {
 		_, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "k2", Brief: "x", Layout: "duo"})
@@ -565,9 +559,7 @@ func TestStopPlanMoved(t *testing.T) {
 	moved := func(t *testing.T, between func(h *fixture)) (*fixture, *Task) {
 		h := newFixture(t)
 		old, err := Start(context.Background(), h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		once(h.e.Sys, beforeStopLock, func() { between(h) })
 		return h, old
 	}
@@ -598,12 +590,8 @@ func TestStopPlanMoved(t *testing.T) {
 		t.Parallel()
 		h, _ := moved(t, func(h *fixture) {
 			os.MkdirAll(h.e.Home.Done(), 0o700)
-			if err := os.Rename(h.e.Home.Tasks("x"), h.e.Home.Done("x.1700000000")); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(h.e.Home.Tasks("x"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Rename(h.e.Home.Tasks("x"), h.e.Home.Done("x.1700000000")))
+			noErr(t, os.Mkdir(h.e.Home.Tasks("x"), 0o700))
 		})
 		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {
 			t.Fatalf("the stale stop over a create in flight: %+v, %v", r, err)
@@ -811,9 +799,7 @@ func TestManageLock(t *testing.T) {
 		f.kid("boss/captain-1", "kid", "post")
 		f.kid("kid/captain-1", "gk", "duo")
 		lk, err := store.LockTasks(f.e.Home, []string{"kid"})
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		done := make(chan error, 1)
 		go func() { done <- Restart(context.Background(), f.e, "gk", "soldier-1", false, "", "boss/captain-1") }()
 		select {
@@ -907,9 +893,7 @@ func TestCouncilChild(t *testing.T) {
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
 	for _, d := range []string{c.dir.Round(), c.dir.Seats(), f.e.Home.Trees("c1")} {
-		if err := os.RemoveAll(d); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.RemoveAll(d))
 	}
 	for tag := range f.host.state {
 		f.host.state[tag] = proc.Dead
@@ -941,19 +925,11 @@ func TestChildLeadHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			fake2 := strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)
-			if err := os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(fake2), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(fake2), 0o600))
+			noErr(t, os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700))
 			v, err := os.ReadFile(f.e.Home.Verified())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
+			noErr(t, os.WriteFile(f.e.Home.Verified(), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness, "", ""), argsKey(fake2, "", "")).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600))
 			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()

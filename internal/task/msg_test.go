@@ -372,9 +372,7 @@ func TestResolve(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			// A stopped task under tasks/.done is not live.
-			if err := os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700))
 			for _, id := range tc.tasks {
 				f.mustStart(id)
 			}
@@ -488,9 +486,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 			os.WriteFile(p, []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
 			os.WriteFile(q, []byte("from: munsu\n\nsilent\n"), 0o600)
 			old := time.Now().Add(-time.Minute)
-			if err := os.Chtimes(p, old, old); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chtimes(p, old, old))
 			claims := 0
 			at(f.e.Sys, beforeClaim, func() {
 				if claims++; claims != 2 {
@@ -550,9 +546,7 @@ func TestInboxClaim(t *testing.T) {
 			tmp := filepath.Join(in, store.TempPrefix+"m2")
 			if tc.race == "temp" {
 				later := time.Now().Add(time.Minute)
-				if err := cmp.Or(os.WriteFile(tmp, []byte("from: t1/x\n"), 0o600), os.Chtimes(tmp, later, later)); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, cmp.Or(os.WriteFile(tmp, []byte("from: t1/x\n"), 0o600), os.Chtimes(tmp, later, later)))
 			}
 			var rivalMsgs []Message
 			once(f.e.Sys, beforeClaim, func() {
@@ -619,9 +613,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			if tc.record {
 				done := f.e.Home.Done("t1.1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
-				if err := os.Rename(string(tk.dir), done); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Rename(string(tk.dir), done))
 				if tc.reason != "" {
 					os.WriteFile(taskdir.Dir(done).StopReason(), []byte(tc.reason+"\n"), 0o600)
 				}
@@ -665,12 +657,8 @@ func TestWaitInboxReplaced(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			in := tk.SeatDir("lead").Inbox()
-			if err := os.MkdirAll(in, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(in, "probe_t1_x_0123456789ab"), []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(in, 0o700))
+			noErr(t, os.WriteFile(filepath.Join(in, "probe_t1_x_0123456789ab"), []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600))
 			later := tk
 			replace := func() {
 				if later != tk {
@@ -679,9 +667,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 				if tc.replaced {
 					done := f.e.Home.Done("t1.1700000000")
 					os.MkdirAll(filepath.Dir(done), 0o700)
-					if err := os.Rename(string(tk.dir), done); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.Rename(string(tk.dir), done))
 					os.WriteFile(taskdir.Dir(done).StopReason(), []byte("stop\n"), 0o600)
 					later = &Task{dir: tk.dir}
 					os.MkdirAll(string(later.dir), 0o700)
@@ -689,18 +675,12 @@ func TestWaitInboxReplaced(t *testing.T) {
 					os.WriteFile(later.dir.LayoutYAML(), layout, 0o600)
 					next := *tk
 					next.dir, next.UUID = later.dir, "later-uuid"
-					if err := next.save(); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, next.save())
 				} else {
 					later = &Task{dir: tk.dir}
 				}
-				if err := os.MkdirAll(later.SeatDir("lead").Inbox(), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(filepath.Join(later.SeatDir("lead").Inbox(), "m2"), []byte("from: t1/x\n\nhi"), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(later.SeatDir("lead").Inbox(), 0o700))
+				noErr(t, os.WriteFile(filepath.Join(later.SeatDir("lead").Inbox(), "m2"), []byte("from: t1/x\n\nhi"), 0o600))
 			}
 			// The first read claims the notice and passes it on, and the task is replaced before
 			// the next poll.
@@ -730,13 +710,9 @@ func TestWaitInboxNoTasks(t *testing.T) {
 func leadInbox(t *testing.T, files ...string) (*Task, string) {
 	tk := &Task{ID: "t2", place: placeOf(store.Home{Root: t.TempDir()}, "t2")}
 	in := tk.SeatDir(taskdir.Lead).Inbox()
-	if err := os.MkdirAll(in, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(in, 0o700))
 	for i := 0; i+1 < len(files); i += 2 {
-		if err := os.WriteFile(filepath.Join(in, files[i]), taskdir.Message("munsu", "t2/lead", false, []byte(files[i+1])), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(filepath.Join(in, files[i]), taskdir.Message("munsu", "t2/lead", false, []byte(files[i+1])), 0o600))
 	}
 	return tk, in
 }
@@ -760,9 +736,7 @@ func TestNotices(t *testing.T) {
 			tk, in := leadInbox(t)
 			if tc.link {
 				os.WriteFile(filepath.Join(in, "target"), taskdir.Message("munsu", "t2/lead", false, []byte("text\n")), 0o600)
-				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Symlink("target", filepath.Join(in, tc.file)))
 			} else {
 				os.WriteFile(filepath.Join(in, tc.file), taskdir.Message("munsu", "t2/lead", false, []byte(tc.body)), 0o600)
 			}
@@ -783,13 +757,9 @@ func TestNotices(t *testing.T) {
 func TestNoticesSendOrder(t *testing.T) {
 	const m = "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"
 	tk, in := leadInbox(t, "exit_t2_a_1", "sent second\n", "exit_t2_b_1", "sent first\n", "exit_t2_c_1", "acked\n", m, "mail\n")
-	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)))
 	ack := tk.SeatDir(taskdir.Lead).Ack()
-	if err := cmp.Or(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, "exit_t2_c_1"), nil, 0o600)); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, cmp.Or(os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, "exit_t2_c_1"), nil, 0o600)))
 	if got := tk.LeadNotices(unacked(t, tk, "lead")); len(got) != 2 || got[0] != "sent first" || got[1] != "sent second" {
 		t.Errorf("notices %q, want sent first, then sent second", got)
 	}
@@ -798,8 +768,6 @@ func TestNoticesSendOrder(t *testing.T) {
 func unacked(t *testing.T, tk *Task, seat string) []string {
 	t.Helper()
 	mail, err := tk.UnackedMail(seat)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return mail
 }

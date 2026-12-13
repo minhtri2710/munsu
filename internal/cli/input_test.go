@@ -106,9 +106,7 @@ func TestServeSetup(t *testing.T) {
 			if c.token != "" {
 				p := r.h.Secrets("api-token")
 				write(t, p, []byte(c.token+"\n"))
-				if err := os.Chmod(p, c.mode); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.Chmod(p, c.mode))
 			}
 			if c.webhookSecret != "" {
 				write(t, r.h.Secrets("webhook-secret"), []byte(c.webhookSecret))
@@ -164,9 +162,7 @@ func TestServeReload(t *testing.T) {
 		os.Remove(r.h.Secrets("api-token"))
 		if c.token != "" {
 			write(t, r.h.Secrets("api-token"), []byte(c.token+"\n"))
-			if err := os.Chmod(r.h.Secrets("api-token"), c.mode); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Chmod(r.h.Secrets("api-token"), c.mode))
 		}
 		write(t, r.h.Secrets("webhook-secret"), []byte(c.secret))
 		logs.Reset()
@@ -192,9 +188,7 @@ func TestWatchHeld(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
 			if tc.pid == "dir" {
-				if err := os.MkdirAll(r.h.WatchPID(), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(r.h.WatchPID(), 0o700))
 			} else if tc.pid != "" {
 				write(t, r.h.WatchPID(), []byte(tc.pid))
 			}

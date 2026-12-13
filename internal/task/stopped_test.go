@@ -30,13 +30,9 @@ func TestCouncilNoticeParent(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, place: place{dir: taskdir.Dir(t.TempDir())}}
-			if err := tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("a", 40), Outcome: taskdir.RoundOpen}); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("a", 40), Outcome: taskdir.RoundOpen}))
 			name, inbox, ack, ok, err := tk.CouncilNotice(Env{Home: store.Home{Root: "/h"}})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			if tc.parent == "" {
 				tc.inbox, tc.ack = tk.SeatDir("lead").Inbox(), tk.SeatDir("lead").Ack()
 			}
@@ -84,9 +80,7 @@ func TestStopCorruptParent(t *testing.T) {
 				tk, _ = Load(f.e, id)
 			}
 			tk.Parent = tc.parent
-			if err := tk.save(); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, tk.save())
 			_, err := Stop(context.Background(), f.e, id, tc.o)
 			want(t, err, tc.err)
 			if tc.err != "" {

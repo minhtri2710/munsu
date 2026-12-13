@@ -73,9 +73,7 @@ func TestAttach(t *testing.T) {
 		{"a task with no lead recorded", "fix.login/lead", false, nil, func(t *testing.T, h store.Home, dir string) {
 			p := taskdir.Dir(dir).TaskYAML()
 			b, err := os.ReadFile(p)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
 		{"a dead seat that saved no screen", "fix.login/soldier-2", false, nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
@@ -84,24 +82,18 @@ func TestAttach(t *testing.T) {
 		}, "dead: " + taskdir.RunsOther},
 		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			id, err := proc.Probe(os.Getpid())
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			id.Program = "claude"
 			write(t, taskdir.Dir(dir).Seat("soldier-2").Ident(), id)
 		}, "dead: " + taskdir.RunsOther},
 		{"a dead seat whose exit reason cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			if err := os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Exit(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Exit(), 0o700))
 		}, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed, and why it stopped cannot be read: "},
 		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			write(t, taskdir.Dir(dir).Seat("soldier-2").Last(), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a dead seat whose saved screen cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			if err := os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Last(), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.MkdirAll(taskdir.Dir(dir).Seat("soldier-2").Last(), 0o700))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			holdStart(t, h, "fix.login", "soldier-2")
@@ -111,9 +103,7 @@ func TestAttach(t *testing.T) {
 		}, "seat fix.login/soldier-1 is starting: munsu is spawning it; attach once munsu ls fix.login/soldier-1 reads it alive"},
 		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
 			lk, err := store.LockTasks(h, []string{"fix.login"})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(lk.Unlock)
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
 		{"a dead seat whose state cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
@@ -123,9 +113,7 @@ func TestAttach(t *testing.T) {
 		{"a herdr seat with no ident whose label holds a pane", "fix.login/soldier-2", true, []string{"fix.login/soldier-2"}, nil, "seat fix.login/soldier-2" + dead},
 		{"a seat the task does not have", "fix.login/bogus", false, nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
 		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, h store.Home, dir string) {
-			if err := os.Remove(taskdir.Dir(dir).Seat("soldier-2").SeatYAML()); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.Remove(taskdir.Dir(dir).Seat("soldier-2").SeatYAML()))
 		}, "fix.login/soldier-2 never finished spawning; resume it with munsu start fix.login"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -311,9 +299,7 @@ func TestPickers(t *testing.T) {
 			if c.other {
 				other := taskdir.Dir(r.h.Tasks("fix.other"))
 				b, err := os.ReadFile(taskdir.Dir(r.h.Tasks("fix.login")).LayoutYAML())
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				write(t, other.LayoutYAML(), b)
 				write(t, other.TaskYAML(), task.Task{ID: "fix.other", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main"})
 				write(t, other.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
@@ -330,9 +316,7 @@ func TestPickers(t *testing.T) {
 			msgs, _ := filepath.Glob(filepath.Join(taskdir.Dir(r.h.Tasks("*")).Seat("lead").Outbox(), "*"))
 			for _, m := range msgs {
 				b, err := os.ReadFile(m)
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				got += string(b)
 			}
 			if !strings.Contains(got, c.want) {
@@ -355,9 +339,7 @@ func TestPickerRefusals(t *testing.T) {
 			r := newRig(t, true)
 			r.fixture(t)
 			if !c.tasks {
-				if err := os.RemoveAll(r.h.Tasks()); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.RemoveAll(r.h.Tasks()))
 			}
 			r.a.prompt, r.a.accessible, r.a.in = true, true, strings.NewReader("2\n")
 			code := r.run("hold")

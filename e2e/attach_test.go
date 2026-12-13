@@ -71,15 +71,11 @@ func TestAttachStdin(t *testing.T) {
 	c.Env, c.Dir = r.env, r.repo
 	// An open, silent stdin: an EOF would reach the attached seat as a keystroke.
 	in, hold, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	defer hold.Close()
 	var pty bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = in, &pty, &pty
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, c.Start())
 	in.Close()
 	exited := make(chan error, 1)
 	go func() { exited <- c.Wait() }()
@@ -142,9 +138,7 @@ func TestDashboardEndsHook(t *testing.T) {
 			// The soldier's tree comes from the fake's worktree hook, which the restart's
 			// adoption calls.
 			solo, err := os.ReadFile("testdata/solo.yaml")
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			r.write(munsuOf(r.home).Layouts("solo.yaml"), strings.Replace(string(solo), "prompt: soldier.md}", "prompt: soldier.md, worktree: fake}", 1))
 			r.must("harness", "verify", "fake", "--project", "app")
 			r.must("start", "dash1", "-m", "a seat to restart")
@@ -157,14 +151,10 @@ func TestDashboardEndsHook(t *testing.T) {
 			c = script("stty cols 120 rows 40; echo $$ > " + shq(r.path("dash.pid")) + "; exec " + shq(r.path("bin", "munsu")) + " dashboard")
 			c.Env, c.Dir = r.env, r.repo
 			in, keys, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer keys.Close()
 			screen, err := os.Create(r.path("dashboard.pty"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer screen.Close()
 			c.Stdin, c.Stdout, c.Stderr = in, screen, screen
 			// Caught here, SIGHUP starts at its default in munsu even when this run
@@ -172,9 +162,7 @@ func TestDashboardEndsHook(t *testing.T) {
 			hup := make(chan os.Signal, 1)
 			signal.Notify(hup, syscall.SIGHUP)
 			defer signal.Stop(hup)
-			if err := c.Start(); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, c.Start())
 			in.Close()
 			go c.Wait()
 			shows := func(what string) func() bool {

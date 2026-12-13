@@ -68,16 +68,12 @@ func TestLocalLoop(t *testing.T) {
 		if err == nil {
 			err = syscall.Kill(first.PID, syscall.SIGTERM)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		r.ready(first.PID)
 		if now := seatIdent(); now != seat || state(seat) != proc.Alive {
 			t.Fatalf("stopping watcher pid %d ended soldier-1 pid %d (ident now %+v)\n%s", first.PID, seat.PID, now, r.evidence())
 		}
-		if err := os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600))
 		const branch = "munsu/loop1-soldier-1"
 		o, sha := r.outcome("loop1", 1)
 		if tip := r.git(r.repo, "rev-parse", branch); o != "PASS" || sha != tip {
@@ -86,9 +82,7 @@ func TestLocalLoop(t *testing.T) {
 		// The decide notice lands after the outcome.
 		r.inbox("a lead notice naming "+sha, 30*time.Second, func(in string) bool { return strings.Contains(in, sha) })
 		wid, err := watcher(r.home)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		for _, tc := range []struct {
 			name           string
 			merge, refused bool
@@ -147,9 +141,7 @@ func TestResumeMidWork(t *testing.T) {
 
 		r.must("start", "resume1")
 		r.waitFor("the soldier's restart", time.Minute, func() bool { return strings.Count(read(log), " start ") == 2 })
-		if err := os.WriteFile(r.fake("resume1", "soldier-1", "release"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(r.fake("resume1", "soldier-1", "release"), nil, 0o600))
 		o, sha := r.outcome("resume1", 1)
 
 		lines := strings.Split(strings.TrimSpace(read(log)), "\n")
@@ -174,9 +166,7 @@ func TestDoorbellLadder(t *testing.T) {
 			r.must("start", id, "-m", "soldier: true")
 			r.waitFor(id+"'s step done", time.Minute, func() bool { return strings.Contains(read(r.fake(id, "soldier-1", "log")), " step 1 rc=0") })
 		}
-		if err := os.WriteFile(r.fake("deaf1", "soldier-1", "deaf"), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(r.fake("deaf1", "soldier-1", "deaf"), nil, 0o600))
 		attached := func() bool { return true }
 		if r.host == "tmux" {
 			c := exec.Command(r.path("bin", "tmux"), "-S", munsuOf(r.home).TmuxSock(), "-C", "attach", "-r", "-t", r.paneOf("deaf1/soldier-1"))
@@ -185,9 +175,7 @@ func TestDoorbellLadder(t *testing.T) {
 			if err == nil {
 				err = c.Start()
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			pid := strconv.Itoa(c.Process.Pid)
 			t.Cleanup(func() { c.Process.Signal(syscall.SIGTERM); c.Wait() })
 			attached = func() bool {
@@ -242,9 +230,7 @@ func TestRepoMunsuIgnored(t *testing.T) {
 		} {
 			r.write(r.path("repo/.munsu/"+f), body)
 		}
-		if err := os.Chmod(r.path("repo", ".munsu", "plugins", "fake", "run"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Chmod(r.path("repo", ".munsu", "plugins", "fake", "run"), 0o755))
 		r.git(r.repo, "add", ".munsu")
 		r.git(r.repo, "commit", "-qm", "plant .munsu")
 		r.must("start", "plant1", "-m", strings.Join([]string{

@@ -40,9 +40,7 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 	}
 	write(t, r.h.Config(), []byte(config))
 	claude, err := harness.Load("claude", r.h.Harnesses())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	write(t, r.h.Verified(), []byte("rows:\n"+
 		"- {harness: claude, version: \"1\", provider: direct, args: x, date: \"2026-10-23\"}\n"+
 		"- {harness: pi, version: \"1\", provider: clone, args: x, date: \"2026-10-23\"}\n"+
@@ -268,9 +266,7 @@ roles:
 		t.Errorf("mine.yaml after the form:\n%s\nwant\n%s", data, want)
 	}
 	builtin, err := layout.Prompt("soldier.md", t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
 		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
 	}

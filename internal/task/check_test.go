@@ -204,9 +204,7 @@ func TestCheckLeadHarness(t *testing.T) {
 			f := newFixture(t)
 			f.e.Sys.ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
 			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
-			if err := os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(f.e.Home.Layouts("open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600))
 			if _, err := config.Update(f.e.Home, func(c *config.Config) error {
 				p := c.Projects["p"]
 				p.Layout = "open"
@@ -216,9 +214,7 @@ func TestCheckLeadHarness(t *testing.T) {
 				t.Fatal(err)
 			}
 			c, err := config.Load(f.e.Home)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			warns := NoLeadHarness(f.e, c)
 			if len(warns) != min(len(tc.warn), 1) || slices.ContainsFunc(tc.warn, func(tok string) bool { return !strings.Contains(warns[0], tok) }) {
 				t.Fatalf("warnings %q, want one with %q", warns, tc.warn)
@@ -237,9 +233,7 @@ func TestCheckLayoutHarness(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			path := f.e.Home.Layouts("board.yaml")
-			if err := os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600))
 			errs, _ := CheckFiles(f.e)
 			var want []string
 			if tc.err != "" {
@@ -272,13 +266,9 @@ func TestCheckUnreadableDir(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			dir := tc.dir(f.e.Home)
-			if err := os.RemoveAll(dir); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, os.RemoveAll(dir))
 			if tc.file {
-				if err := os.WriteFile(dir, nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(dir, nil, 0o600))
 			}
 			errs, _ := CheckFiles(f.e)
 			named := slices.ContainsFunc(errs, func(e string) bool { return strings.HasPrefix(e, dir+": ") })

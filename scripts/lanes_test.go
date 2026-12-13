@@ -38,9 +38,7 @@ func waitTerm(t *testing.T, done <-chan error, read func() (evidence string, hit
 		}
 		if !termed && hit {
 			termed = true
-			if err := term(); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, term())
 		}
 		time.Sleep(pollEvery)
 	}
@@ -60,12 +58,8 @@ func exitCode(t *testing.T, err error) int {
 func put(t *testing.T, files map[string]string) {
 	t.Helper()
 	for f, body := range files {
-		if err := os.MkdirAll(filepath.Dir(f), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(filepath.Dir(f), 0o700))
+		noErr(t, os.WriteFile(f, []byte(body), 0o700))
 	}
 }
 
@@ -84,9 +78,7 @@ func TestE2ESelect(t *testing.T) {
 	tests, both, owner := map[string]bool{}, map[string]bool{}, map[string]string{}
 	for _, f := range src {
 		data, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		for _, fn := range strings.Split(string(data), "\nfunc ")[1:] {
 			fn, _, _ = strings.Cut(fn, "\n}\n")
 			if m := testFunc.FindStringSubmatch(fn); m != nil {
@@ -145,24 +137,18 @@ func laneRepo(t *testing.T, env []string) (repo, sha string) {
 	t.Helper()
 	repo = t.TempDir()
 	ents, err := os.ReadDir("lanes")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	files := map[string]string{filepath.Join(repo, "e2e", "x_test.go"): "package e2e\n"}
 	for _, e := range ents {
 		data, err := os.ReadFile(filepath.Join("lanes", e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		files[filepath.Join(repo, "scripts", "lanes", e.Name())] = string(data)
 	}
 	put(t, files)
 	git := exec.Command("sh", "-c", "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -q -m x && git rev-parse HEAD")
 	git.Dir, git.Env = repo, env
 	o, err := git.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return repo, strings.TrimSpace(string(o))
 }
 
@@ -238,14 +224,10 @@ func TestDarwin(t *testing.T) {
 		t.Skip("darwin.sh needs getconf DARWIN_USER_TEMP_DIR")
 	}
 	o, err := exec.Command("getconf", "DARWIN_USER_TEMP_DIR").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	ut := strings.TrimSpace(string(o))
 	golden, err := filepath.Abs(filepath.Join("testdata", "e2e-owner.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	green := []string{"LANE1 EXIT=0", "LANE2 EXIT=0", "TMUX EXIT=0", "HERDR EXIT=0", "GATE EXIT=0", "REX EXIT=0", "DARWIN EXIT=0"}
 	for _, r := range []struct {
 		name, args, stub, kind string
@@ -323,9 +305,7 @@ func TestDarwin(t *testing.T) {
 				git := exec.Command("sh", "-c", `sed -i.bak '/^	rex)/d' scripts/lanes/lib.sh && rm scripts/lanes/lib.sh.bak && git -c user.name=t -c user.email=t@t commit -qam norex && git rev-parse HEAD`)
 				git.Dir, git.Env = repo, env
 				o, err := git.Output()
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				sha = strings.TrimSpace(string(o))
 			}
 			run := filepath.Join(home, ".cache", "munsu-lanes", "reports", "darwin", sha[:7]+"-"+strings.Fields(r.args)[2])
@@ -335,9 +315,7 @@ func TestDarwin(t *testing.T) {
 				if r.kind == "gonelock" {
 					holder = exec.Command("true")
 				}
-				if err := holder.Start(); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, holder.Start())
 				pid := strconv.Itoa(holder.Process.Pid)
 				lstart := "Thu Jan  1 00:00:00 1970"
 				if r.kind == "livelock" {
@@ -345,9 +323,7 @@ func TestDarwin(t *testing.T) {
 					ps := exec.Command("ps", "-o", "lstart=", "-p", pid)
 					ps.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC0")
 					out, err := ps.Output()
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 					lstart = strings.TrimSuffix(string(out), "\n")
 				} else if err := holder.Wait(); err != nil {
 					t.Fatal(err)
@@ -360,44 +336,32 @@ func TestDarwin(t *testing.T) {
 					ps := exec.Command("ps", "-o", "lstart=", "-p", self)
 					ps.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC0")
 					out, err := ps.Output()
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 					left := map[string]string{"abcdef1-" + pid: lstart, "abcdef2-" + pid: "Fri Jan  2 00:00:00 1970", "abcdef3-" + self: strings.TrimSuffix(string(out), "\n")}
 					for name, ls := range left {
 						put(t, map[string]string{filepath.Join(home, ".cache", "munsu-lanes", name, ".holder"): name[8:] + "\t" + ls + "\n"})
 					}
 					swept = []string{filepath.Join(home, ".cache", "munsu-lanes", "abcdef1-"+pid), filepath.Join(home, ".cache", "munsu-lanes", "abcdef2-"+pid), ut + "m." + pid}
 					kept = filepath.Join(home, ".cache", "munsu-lanes", "abcdef3-"+self)
-					if err := os.MkdirAll(swept[2], 0o700); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.MkdirAll(swept[2], 0o700))
 					t.Cleanup(func() { os.RemoveAll(swept[2]) })
 				}
 			}
 			f, err := os.Create(filepath.Join(home, "out"))
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer f.Close()
 			c := exec.Command("sh", append([]string{filepath.Join(repo, "scripts", "lanes", "darwin.sh")}, strings.Fields(strings.ReplaceAll(r.args, "@", sha))...)...)
 			pr, pw, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(func() { pw.Close() })
 			lr, lw, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer lr.Close()
 			c.Env, c.Stdout, c.Stderr, c.ExtraFiles = env, f, f, []*os.File{pr, lw}
 			err = c.Start()
 			pr.Close()
 			lw.Close()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			done := make(chan error, 1)
 			go func() { done <- c.Wait() }()
 			at := map[string]string{"livelock": "; waiting", "hold": "held\n", "orphan": "held\n"}[r.kind]
@@ -616,18 +580,14 @@ esac
 				log = filepath.Join(home, ".cache", "munsu-lanes", "reports", "linux", sha[:7]+".log")
 			}
 			pr, pw, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			t.Cleanup(func() { pw.Close(); pr.Close() })
 			// fd 8 is the write end of a pipe the test reads: EOF on it once the run exits proves that
 			// no process still holds fd 8, so the held stub, which keeps it open until it exits, is
 			// gone; it says nothing of a process that closed fd 8 first. Both ends close on any
 			// return; the test closes lw itself right after Start, so the EOF can come.
 			lr, lw, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer lr.Close()
 			defer lw.Close()
 			// fd 9: linux.sh takes fd 3 for itself.
@@ -645,9 +605,7 @@ esac
 				err = c.Start()
 				pr.Close()
 				lw.Close()
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				done := make(chan error, 1)
 				go func() { done <- c.Wait() }()
 				err = waitTerm(t, done, func() (string, bool) {
@@ -730,5 +688,12 @@ esac
 				t.Fatalf("the container's lane script %q lacks the unset list or the tmux and gate lines", lane)
 			}
 		})
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }

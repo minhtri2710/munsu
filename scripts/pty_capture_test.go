@@ -195,33 +195,25 @@ func realHome(t *testing.T) string {
 func script(t *testing.T, name string) string {
 	t.Helper()
 	p, err := filepath.Abs(name)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	return p
 }
 
 func mkdir(t *testing.T, p string) string {
 	t.Helper()
-	if err := os.MkdirAll(p, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(p, 0o755))
 	return p
 }
 
 func write(t *testing.T, p, body string, mode os.FileMode) string {
 	t.Helper()
-	if err := os.WriteFile(p, []byte(body), mode); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(p, []byte(body), mode))
 	return p
 }
 
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Symlink(target, link))
 }
 
 // locked makes dir unreadable until the test ends.
@@ -230,9 +222,7 @@ func locked(t *testing.T, dir string) string {
 	if os.Geteuid() == 0 {
 		t.Fatalf("chmod 000 is no barrier for root; run the tests as a non-root user")
 	}
-	if err := os.Chmod(dir, 0); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Chmod(dir, 0))
 	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	return dir
 }
@@ -324,9 +314,7 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		return h
 	case "inner-fifo":
 		h := tempHome(t)
-		if err := syscall.Mkfifo(filepath.Join(h, "fifo"), 0o644); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, syscall.Mkfifo(filepath.Join(h, "fifo"), 0o644))
 		return h
 	}
 	return tempHome(t)
@@ -385,9 +373,7 @@ func decoy(t *testing.T) string {
 		t.Fatalf("tmux is required: %v", err)
 	}
 	dir, err := os.MkdirTemp("/tmp", "d")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	sock := filepath.Join(dir, "s")
 	tm := func(args ...string) ([]byte, error) {
 		c := exec.Command("env", append([]string{"-i", "HOME=" + dir, "PATH=/usr/bin:/bin", "TMUX_TMPDIR=" + dir, tmux, "-S", sock, "-f", "/dev/null"}, args...)...)
@@ -456,17 +442,13 @@ func TestPtyCapture(t *testing.T) {
 // resolved tmux-<uid>/default socket path pty-capture.sh checks is size bytes long.
 func shortTmp(t *testing.T, size int) string {
 	base, err := os.MkdirTemp("/tmp", "pc")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	t.Cleanup(func() { os.RemoveAll(base) })
 	if size == 0 {
 		return base
 	}
 	resolved, err := filepath.EvalSymlinks(base)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	tail := "/pty-capture.XXXXXX/tmux/tmux-" + strconv.Itoa(os.Getuid()) + "/default"
 	return mkdir(t, filepath.Join(base, strings.Repeat("d", size-len(resolved)-1-len(tail))))
 }
@@ -476,9 +458,7 @@ var munsu string
 
 func runScript(t *testing.T, r row, real string) (res result) {
 	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	marker := filepath.Join(t.TempDir(), "marker")
 	bin := write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o755)
 	symlink(t, munsu, filepath.Join(filepath.Dir(bin), "munsu"))
@@ -610,9 +590,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", res.code, r.wantCode, res.stdout, res.stderr)
 	}
 	raw, err := os.ReadFile(filepath.Join(out, "shot.raw"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	if !bytes.Contains(raw, []byte("\x1b[38;2;")) {
 		t.Fatalf("raw capture has no truecolor escape: %q", raw)
 	}
@@ -637,9 +615,7 @@ func runHup(t *testing.T, cmd *exec.Cmd, marker string) (stdout, stderr string, 
 	write(t, marker+".hold", "", 0o600)
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, cmd.Start())
 	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		if b, _ := os.ReadFile(marker + ".alive"); strings.Count(string(b), " up") == 3 {
 			break
@@ -661,9 +637,7 @@ func assertDetachedGone(t *testing.T, marker string, want int) {
 		t.Fatalf("perl is required to start a session leader: %v", err)
 	}
 	b, err := os.ReadFile(marker + ".pids")
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	pids := strings.Fields(string(b))
 	alive, _ := os.ReadFile(marker + ".alive")
 	if len(pids) != want || strings.Count(string(alive), " up") != want {
@@ -671,9 +645,7 @@ func assertDetachedGone(t *testing.T, marker string, want int) {
 	}
 	for _, f := range pids {
 		pid, err := strconv.Atoi(f)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		deadline := time.Now().Add(5 * time.Second)
 		for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
 			time.Sleep(50 * time.Millisecond)
@@ -729,9 +701,7 @@ func runWrapper(t *testing.T, r row) (res result) {
 	mkdir(t, filepath.Join(res.root, "libexec"))
 	mkdir(t, filepath.Join(res.root, "tmux"))
 	src, err := os.ReadFile(script(t, "pty-tmux.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	wrapper := write(t, filepath.Join(res.root, "bin", "tmux"), string(src), 0o755)
 	write(t, filepath.Join(res.root, "libexec", "tmux"), fakeTmux, 0o755)
 	res.ran = filepath.Join(res.root, "called")
@@ -761,9 +731,7 @@ func runWrapper(t *testing.T, r row) (res result) {
 func assertCleanEnv(t *testing.T, envFile, real, root, wantPath string) {
 	t.Helper()
 	b, err := os.ReadFile(envFile)
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	vars := map[string]string{}
 	for _, line := range strings.Split(string(b), "\n") {
 		k, v, _ := strings.Cut(line, "=")

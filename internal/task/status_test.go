@@ -32,9 +32,7 @@ func TestStatus(t *testing.T) {
 			p := tk.SeatDir("soldier-1").Status()
 			if tc.verify {
 				e.Task, p = "verify-0123abcd", taskdir.Dir(f.e.Home.Verify("task")).Seat("soldier-1").Status()
-				if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
 			}
 			want(t, Status(e, "working", nil), tc.err)
 			if _, err := os.Lstat(p); tc.err == "" && err != nil {

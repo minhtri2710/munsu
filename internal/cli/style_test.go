@@ -167,12 +167,8 @@ func seat(t *testing.T, _ *rig) {
 func reviewer(t *testing.T, r *rig) {
 	t.Setenv("MUNSU_TASK", "fix.login")
 	t.Setenv("MUNSU_SEAT", "reviewer-1.r1")
-	if err := os.MkdirAll(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(taskdir.Dir(r.h.Tasks("fix.login")).Seat("reviewer-1.r1").Verdict()); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(r.h.Tasks("fix.login", "seats", "reviewer-1.r1", "rw"), 0o700))
+	noErr(t, os.Remove(taskdir.Dir(r.h.Tasks("fix.login")).Seat("reviewer-1.r1").Verdict()))
 }
 
 func lockWatch(t *testing.T, r *rig) {
@@ -181,9 +177,7 @@ func lockWatch(t *testing.T, r *rig) {
 
 func noTasks(t *testing.T, r *rig) {
 	store.Unflock(r.lock)
-	if err := os.RemoveAll(r.h.Tasks()); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.RemoveAll(r.h.Tasks()))
 }
 
 func pinned(t *testing.T, r *rig) {

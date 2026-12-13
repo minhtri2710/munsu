@@ -59,9 +59,7 @@ func TestRunLogsWarnings(t *testing.T) {
 			if err == nil {
 				_, err = out.Write(bytes.Repeat([]byte("x"), size))
 			}
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			f.sys.log.SetOutput(out)
 			local := time.Local
 			time.Local = time.FixedZone("UTC+5", 5*3600)
@@ -202,9 +200,7 @@ func TestJobLock(t *testing.T) {
 			if tc.held {
 				var err error
 				lk, err = store.LockTasks(f.e.Home, []string{"t1"})
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 			}
 			defer lk.Unlock()
 			if tc.missing {
@@ -281,13 +277,9 @@ func TestRunLockHeld(t *testing.T) {
 		if held {
 			var err error
 			lk, err = os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			defer store.Unflock(lk)
-			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, syscall.Flock(int(lk.Fd()), syscall.LOCK_EX))
 			if tc.pidDir {
 				os.Mkdir(f.e.Home.WatchPID(), 0o700)
 			} else {
@@ -296,12 +288,8 @@ func TestRunLockHeld(t *testing.T) {
 		}
 		if tc.probe {
 			pr, err := os.OpenFile(f.e.Home.WatchLock(), os.O_CREATE|os.O_RDWR, 0o600)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := syscall.Flock(int(pr.Fd()), syscall.LOCK_SH); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
+			noErr(t, syscall.Flock(int(pr.Fd()), syscall.LOCK_SH))
 			if tc.wait {
 				defer store.Unflock(pr)
 			} else {
@@ -620,9 +608,7 @@ func TestRunSIGTERM(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestRunSIGTERM$", "-test.count=1")
 			cmd.Env = append(os.Environ(), "MUNSU_TEST_SIGTERM="+dir, "MUNSU_TEST_HOOK="+hook)
 			cmd.Stdout, cmd.Stderr = &out, &out
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, cmd.Start())
 			var werr error
 			exited := make(chan struct{})
 			go func() { werr = cmd.Wait(); close(exited) }()
@@ -646,9 +632,7 @@ func TestRunSIGTERM(t *testing.T) {
 					fail("the watcher never reached " + ready)
 				}
 			}
-			if err := cmd.Process.Signal(tc.sig); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, cmd.Process.Signal(tc.sig))
 			select {
 			case <-exited:
 			case <-time.After(5 * time.Second):
@@ -676,9 +660,7 @@ func TestRunIdleClears(t *testing.T) {
 	f.start("t1", "")
 	st := f.seat("t1", "soldier-1")
 	st.Attention = "trust_gate"
-	if err := store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, store.WriteYAML(f.sd("t1", "soldier-1").SeatYAML(), st))
 	f.host.onNeeds = func() { f.stopped("t1") }
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -734,9 +716,7 @@ func TestConfigReload(t *testing.T) {
 		if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "quarantined: no pin") || disk.Plugins.Pins["logp"].Quarantine != "no pin" {
 			t.Fatalf("results %v, disk pin %+v", rs, disk.Plugins.Pins["logp"])
 		}
-		if err := plugin.Open(f.e.Home, disk, f.e.Environ, f.sys.runner).Enable("logp", "", nil); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, plugin.Open(f.e.Home, disk, f.e.Environ, f.sys.runner).Enable("logp", "", nil))
 		f.clock = f.clock.Add(time.Minute)
 		f.handIn("t1")
 		f.pass()
@@ -789,9 +769,7 @@ func TestRunBadConfig(t *testing.T) {
 	}{
 		{"yaml that does not decode", func(t *testing.T, path string, _ []byte) { os.WriteFile(path, []byte("bogus: [\n"), 0o600) }, false, "config.yaml does not load"},
 		{"a fifo", func(t *testing.T, path string, _ []byte) {
-			if err := errors.Join(os.Remove(path), syscall.Mkfifo(path, 0o600)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.Remove(path), syscall.Mkfifo(path, 0o600)))
 		}, false, "not a regular file"},
 		{"a file over config.MaxSize", func(t *testing.T, path string, good []byte) {
 			os.WriteFile(path, padded(good, config.MaxSize+1), 0o600)
@@ -799,9 +777,7 @@ func TestRunBadConfig(t *testing.T) {
 		{"a file of config.MaxSize", func(t *testing.T, path string, good []byte) { os.WriteFile(path, padded(good, config.MaxSize), 0o600) }, true, ""},
 		{"a link to a regular file", func(t *testing.T, path string, good []byte) {
 			real := path + ".real"
-			if err := errors.Join(os.Remove(path), os.WriteFile(real, good, 0o600), os.Symlink(real, path)); err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, errors.Join(os.Remove(path), os.WriteFile(real, good, 0o600), os.Symlink(real, path)))
 		}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -850,9 +826,7 @@ func TestRunRecoversFirst(t *testing.T) {
 	}
 	f.handIn("t2")
 	good, _ := os.ReadFile(f.e.Home.Config())
-	if err := os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.WriteFile(f.e.Home.Config(), []byte("bogus: [\n"), 0o600))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sleeps := 0
@@ -883,9 +857,7 @@ func TestRunRecoversFirst(t *testing.T) {
 		submit := func(id string, after ...string) *task.Task {
 			t.Helper()
 			k, err := task.Start(ctx, f.e, task.StartOpts{ID: id, Project: "p", Brief: id, After: after})
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			return k
 		}
 		stop := func(id string, discard bool) {
@@ -918,16 +890,12 @@ func TestRunRecoversFirst(t *testing.T) {
 			t.Fatalf("prerequisite record: %v, %v", record, err)
 		}
 		apply := record.Dir().PendingApply()
-		if err := os.WriteFile(apply, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.WriteFile(apply, []byte("{}\n"), 0o600))
 		f.files()
 		if task.IsTask(f.e.Home, dependent.ID) {
 			t.Fatal("dependent started before the prerequisite's stop apply finished")
 		}
-		if err := os.Remove(apply); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.Remove(apply))
 		f.files()
 		if _, err := task.LoadAs(f.e, dependent.ID, dependent.UUID); err != nil {
 			t.Fatal(err)

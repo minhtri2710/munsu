@@ -33,16 +33,10 @@ const uid = 501
 func home(t *testing.T) (store.Home, []string) {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.WriteYAML(h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}}); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(h.Root, 0o700))
+	noErr(t, store.WriteYAML(h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}}))
 	return h, []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C",
 		"FOO_TOKEN=secret", "TMUX=/tmp/x,1,0", "MUNSU_SEAT=soldier-1", "PATH=/opt/bin:/usr/bin",
 		"HERDR_SOCKET_PATH=/tmp/h.sock", "REX_SERVER=unix:///tmp/a%20b/rex.sock", "REX_BLOCK=block:1", "REX_SESSION=session:1"}
@@ -139,9 +133,7 @@ func (w *watcher) down() {
 func child(t *testing.T) proc.Ident {
 	t.Helper()
 	c := exec.Command("sleep", "60")
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, c.Start())
 	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
 	var id proc.Ident
 	var err error
@@ -156,15 +148,11 @@ func TestIdentity(t *testing.T) {
 	t.Parallel()
 	h, environ := home(t)
 	link := filepath.Join(filepath.Dir(h.Root), "link")
-	if err := os.Symlink(h.Root, link); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.Symlink(h.Root, link))
 	other, _ := home(t)
 	label := func(uid int, h store.Home) string {
 		u, err := New("darwin", t.TempDir(), uid, nil).unit(h, environ)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		return u.Label
 	}
 	got := label(uid, h)
@@ -182,9 +170,7 @@ func TestIdentity(t *testing.T) {
 	if _, lerr := os.Lstat(fresh.Root); err != nil || !errors.Is(lerr, fs.ErrNotExist) {
 		t.Errorf("status of a home not created yet: %v; it made %s (%v)", err, fresh.Root, lerr)
 	}
-	if err := os.MkdirAll(fresh.Root, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, os.MkdirAll(fresh.Root, 0o700))
 	if label(uid, fresh) != st.Service {
 		t.Error("a home not created yet names another service than once created")
 	}
@@ -197,9 +183,7 @@ func TestRender(t *testing.T) {
 	for _, goos := range []string{"darwin", "linux"} {
 		s := New(goos, t.TempDir(), uid, nil)
 		u, err := s.unit(h, environ)
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		wantEnv := map[string]string{"HOME": filepath.Dir(odd), "PATH": "/opt/bin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C", "MUNSU_SERVICE": u.Label,
 			"HERDR_SOCKET_PATH": "/tmp/h.sock", "REX_SERVER": "unix:///tmp/a%20b/rex.sock"}
 		i := slices.IndexFunc(u.Env, func(kv [2]string) bool { return kv[0] == "HOME" })
@@ -278,9 +262,7 @@ func parse(t *testing.T, goos string, data []byte) file {
 		if err == io.EOF {
 			return f
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, err)
 		switch tk := tok.(type) {
 		case xml.StartElement:
 			path, text = append(path, tk.Name.Local), ""
@@ -374,20 +356,14 @@ func TestLifecycle(t *testing.T) {
 				if err == nil {
 					err = os.Rename(p, bin)
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 			}
 			put("v1", at, false)
 			s.exe = func() (string, error) { return bin, nil }
 			u, err := s.unit(h, environ)
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			self, err := proc.Probe(os.Getpid())
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			first := child(t)
 			L, P, N := u.Label, s.m.path(u.Label), "munsu-watch-"+strings.TrimPrefix(u.Label, "munsu.watch.")+".service"
 			darwin := goos == "darwin"
@@ -407,13 +383,9 @@ func TestLifecycle(t *testing.T) {
 			stops := pick([]string{"launchctl bootout gui/501/" + L}, []string{"systemctl --user disable --now " + N, "systemctl --user stop " + N})
 			keys := parse(t, goos, s.m.render(u)).keys
 			throttle, err := strconv.Atoi(keys[pick([]string{"ThrottleInterval"}, []string{"RestartSec"})[0]])
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			bound, err := strconv.Atoi(keys[pick([]string{"ExitTimeOut"}, []string{"TimeoutStopSec"})[0]])
-			if err != nil {
-				t.Fatal(err)
-			}
+			noErr(t, err)
 			w := &watcher{t: t, h: h, label: L, exe: bin, now: s.now}
 			restarted := func() {
 				b, err := beat.ReadBeat(h)
@@ -423,9 +395,7 @@ func TestLifecycle(t *testing.T) {
 				if err == nil {
 					err = store.WriteYAML(h.WatchBeat(), b)
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 			}
 			status := func(need bool) func() (any, error) {
 				return func() (any, error) {
@@ -498,9 +468,7 @@ func TestLifecycle(t *testing.T) {
 					m.linger = 2
 					for _, p := range kept[:2] {
 						os.MkdirAll(filepath.Dir(p), 0o700)
-						if err := os.WriteFile(p, nil, 0o600); err != nil {
-							t.Fatal(err)
-						}
+						noErr(t, os.WriteFile(p, nil, 0o600))
 					}
 				}, func() (any, error) { return s.Uninstall(h, environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L},
@@ -509,9 +477,7 @@ func TestLifecycle(t *testing.T) {
 				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(h, environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 				{"uninstall a file that never loaded", func() {
-					if err := os.WriteFile(P, nil, 0o600); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.WriteFile(P, nil, 0o600))
 				}, func() (any, error) { return s.Uninstall(h, environ) }, self,
 					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 			} {
@@ -565,9 +531,7 @@ func TestLifecycle(t *testing.T) {
 				if err == nil {
 					err = os.WriteFile(P, data, 0o600)
 				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 			}
 			for _, c := range []struct {
 				name                 string
@@ -593,16 +557,12 @@ func TestLifecycle(t *testing.T) {
 					if err == nil {
 						err = store.WriteYAML(h.WatchBeat(), b)
 					}
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 				}, "running", "starting", "munsu service restart"},
 				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service restart"},
 				{"a stopped watcher beside a registration with another munsu path", func() {
 					u, err := s.unit(h, environ)
-					if err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, err)
 					u.Argv[0] = "/other/munsu"
 					reg(s.m.render(u))
 				}, "failed", "stopped", "munsu service install; the registration differs: argv"},
@@ -652,9 +612,7 @@ func TestLifecycle(t *testing.T) {
 					ce = c.caller(base)
 				}
 				ru, err := s.unit(h, re)
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				if c.argv != "" {
 					ru.Argv[0] = c.argv
 				}
@@ -662,9 +620,7 @@ func TestLifecycle(t *testing.T) {
 				if c.file != nil {
 					data = c.file(data)
 				}
-				if err := os.WriteFile(P, data, 0o600); err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, os.WriteFile(P, data, 0o600))
 				fg.down()
 				state := "failed"
 				if !c.stopped {
@@ -719,14 +675,10 @@ func TestRefusals(t *testing.T) {
 					s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 				}
 				u, err := s.unit(h, environ)
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, err)
 				if tc.old {
 					os.MkdirAll(filepath.Dir(s.m.path(u.Label)), 0o700)
-					if err := os.WriteFile(s.m.path(u.Label), []byte("old"), 0o600); err != nil {
-						t.Fatal(err)
-					}
+					noErr(t, os.WriteFile(s.m.path(u.Label), []byte("old"), 0o600))
 					w := &watcher{t: t, h: h, label: u.Label, exe: u.Argv[0], now: s.now}
 					w.up(child(t))()
 					t.Cleanup(w.down)
@@ -768,5 +720,12 @@ func TestRefusals(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func noErr(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
 	}
 }
