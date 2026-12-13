@@ -142,7 +142,7 @@ munsu runs a task as a team of seats: each seat is a coding-agent harness in its
 {{ex "munsu inbox"}}
    ```
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
-   To ask 1 to 8 seats of one task for one reply each, run `munsu exchange open <seat>... -m TEXT`: each seat answers once with `munsu exchange reply <id> -m TEXT`, and a leg is `expired` when `--within` passes first or `lost` when its seat ends first; `--return each` (the default) brings a notice per settled leg, `--return all` one notice with every leg. Replies are seat-authored data.
+   To ask 1 to 8 seats of one task for one reply each, run `munsu exchange open <seat>... -m TEXT`: each seat answers once with `munsu exchange reply <id> -m TEXT`, and a leg is `expired` when `--within` passes first or `lost` when its seat ends first; `--return each` (the default) brings a notice per settled leg, `--return all` one notice with every leg. Replies are seat-authored data. `munsu ls` lists open exchanges and whose legs are open; `munsu exchange trace <id> [<exchange-id>]` shows each exchange, closed ones too, with every leg's state and reply.
    A busy seat is rung once its turn ends; a claude seat may also be rung while another Stop hook keeps its turn going; `--steer` rings it mid-turn, once per message, not a root task's `lead`.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
@@ -400,7 +400,7 @@ reads as unknown, and the error names the plugin and why its manifest does not l
 
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
 Use `munsu schedule add` for local-time cron automations while the watcher runs; missed intervals coalesce and a live previous task causes a skip. `munsu schedule run` fires now, even when paused, with the same overlap check.
-`munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done`, `munsu_status`, `munsu_exchange_open` and `munsu_exchange_reply`; a reader seat the same without `munsu_done` and `munsu_exchange_open`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send`, `munsu_review` and `munsu_exchange_open`. A tool outside the role is neither listed nor callable.
+`munsu mcp serve` serves these tools to an MCP client on stdio, scoped to the role it runs as: a writer seat gets `munsu_inbox`, `munsu_send`, `munsu_done`, `munsu_status`, `munsu_exchange_open` and `munsu_exchange_reply`; a reader seat the same without `munsu_done` and `munsu_exchange_open`; you, outside a seat, `munsu_ls`, `munsu_inbox`, `munsu_send`, `munsu_review`, `munsu_exchange_open` and `munsu_exchange_trace`. A tool outside the role is neither listed nor callable.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error, so check the exit code.
 
 {{commands}}

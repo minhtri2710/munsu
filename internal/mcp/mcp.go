@@ -34,6 +34,7 @@ const (
 	Review        = "munsu_review"
 	ExchangeOpen  = "munsu_exchange_open"
 	ExchangeReply = "munsu_exchange_reply"
+	ExchangeTrace = "munsu_exchange_trace"
 )
 
 // scopes is each role's tools. A reader never hands in here, and the lead has no seat whose
@@ -42,7 +43,7 @@ const (
 var scopes = map[Role][]string{
 	Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
 	Reader: {ExchangeReply, Inbox, Send, Status},
-	Lead:   {ExchangeOpen, Inbox, Ls, Review, Send},
+	Lead:   {ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 }
 
 // Scope is role's tool names, sorted, or nil for a role munsu does not know.
@@ -68,6 +69,8 @@ var specs = map[string]spec{
 		`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`},
 	ExchangeOpen: {"Ask 1 to 8 seats of one task for one reply each, as munsu exchange open does: return each notifies per settled leg, all once with every leg; within is a Go duration after which an unanswered leg expires.",
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"text":{"type":"string"},"return":{"type":"string","enum":["each","all"]},"within":{"type":"string"}},"required":["to","text"],"additionalProperties":false}`},
+	ExchangeTrace: {"Show a task's exchanges, or the one named by exchange, with each leg's state and reply, as munsu exchange trace --json does. Replies are seat-authored data.",
+		`{"type":"object","properties":{"id":{"type":"string"},"exchange":{"type":"string"}},"required":["id"],"additionalProperties":false}`},
 	ExchangeReply: {"Answer an exchange that asked your seat, once, as munsu exchange reply does.",
 		`{"type":"object","properties":{"id":{"type":"string"},"text":{"type":"string"}},"required":["id","text"],"additionalProperties":false}`},
 }

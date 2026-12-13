@@ -114,20 +114,32 @@ func (d Dir) Legs(x Exchange) (map[string]Leg, error) {
 	return out, nil
 }
 
-// ExchangeIDs lists the exchanges in d that are not closed, by id; a name that is no uuid is no
-// exchange.
-func (d Dir) ExchangeIDs() ([]string, error) {
+// ExchangeIDs lists the exchanges in d by id, the closed ones too when closed is set; a name
+// that is no uuid is no exchange.
+func (d Dir) ExchangeIDs(closed bool) ([]string, error) {
 	ents, err := os.ReadDir(d.Exchanges())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	var ids []string
 	for _, e := range ents {
-		if _, cerr := os.Lstat(d.ExchangeClosed(e.Name())); e.IsDir() && IsMail(e.Name()) && errors.Is(cerr, fs.ErrNotExist) {
+		if !e.IsDir() || !IsMail(e.Name()) {
+			continue
+		}
+		if _, cerr := os.Lstat(d.ExchangeClosed(e.Name())); closed || errors.Is(cerr, fs.ErrNotExist) {
 			ids = append(ids, e.Name())
 		}
 	}
 	return ids, err
+}
+
+// IsClosed is whether exchange id is closed.
+func (d Dir) IsClosed(id string) (bool, error) {
+	_, err := os.Lstat(d.ExchangeClosed(id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // CloseExchange marks exchange id done: every leg settled and the requester told.

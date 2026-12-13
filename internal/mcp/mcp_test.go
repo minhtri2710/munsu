@@ -11,7 +11,7 @@ import (
 
 func handlers(called *[]string) map[string]Handler {
 	hs := map[string]Handler{}
-	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review, ExchangeOpen, ExchangeReply} {
+	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review, ExchangeOpen, ExchangeReply, ExchangeTrace} {
 		hs[name] = func(_ context.Context, args json.RawMessage) (any, error) {
 			*called = append(*called, name)
 			var p struct {
@@ -57,7 +57,7 @@ func TestScope(t *testing.T) {
 	for role, want := range map[Role][]string{
 		Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
 		Reader: {ExchangeReply, Inbox, Send, Status},
-		Lead:   {ExchangeOpen, Inbox, Ls, Review, Send},
+		Lead:   {ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 	} {
 		s, err := New(role, "v0", handlers(new([]string)))
 		if err != nil {
@@ -88,6 +88,8 @@ func TestScope(t *testing.T) {
 		{"a reader replies to an exchange", Reader, ExchangeReply, ""},
 		{"the lead replies to an exchange", Lead, ExchangeReply, "tool munsu_exchange_reply is not in a lead's scope"},
 		{"the lead opens an exchange", Lead, ExchangeOpen, ""},
+		{"a writer traces an exchange", Writer, ExchangeTrace, "tool munsu_exchange_trace is not in a writer's scope"},
+		{"the lead traces an exchange", Lead, ExchangeTrace, ""},
 		{"an unknown tool", Lead, "munsu_stop", "no tool munsu_stop"},
 		{"a known tool", Lead, Ls, ""},
 	} {

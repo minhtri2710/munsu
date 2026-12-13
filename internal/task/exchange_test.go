@@ -3,6 +3,7 @@ package task
 import (
 	"cmp"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,7 +62,7 @@ func TestExchange(t *testing.T) {
 			}
 			x, err := OpenExchange(e, ExchangeOpts{To: tc.to, Text: tc.text, Return: taskdir.Return(tc.ret), Within: tc.within})
 			want(t, err, tc.err)
-			ids, _ := tk.dir.ExchangeIDs()
+			ids, _ := tk.dir.ExchangeIDs(false)
 			if tc.err != "" {
 				if x.ID != "" || len(ids) != 0 {
 					t.Fatalf("a refused open recorded exchange %q, dir holds %v", x.ID, ids)
@@ -132,6 +133,79 @@ func TestReplyExchange(t *testing.T) {
 				}
 			case l.State != taskdir.LegReplied || l.Text != tc.text:
 				t.Fatalf("leg %+v (%v)", l, lerr)
+			}
+			// The trace shows soldier-1's leg as the reply left it, else open.
+			xs, err := TraceExchange(f.e, "t4", x.ID)
+			wantLeg := LegTrace{Seat: "soldier-1", State: LegOpen}
+			if lerr == nil {
+				wantLeg = LegTrace{Seat: "soldier-1", State: string(l.State), At: l.At, Reply: l.Text}
+			}
+			if err != nil || len(xs) != 1 || xs[0].From != taskdir.Lead || xs[0].Closed || len(xs[0].Legs) != 1 || xs[0].Legs[0] != wantLeg {
+				t.Fatalf("trace %+v: %v", xs, err)
+			}
+		})
+	}
+}
+
+// TestTraceExchange holds one blocking row and its nearest valid row per refusal of munsu
+// exchange trace: t4's lead asked soldier-1, and soldier-1 asked helper-1.
+func TestTraceExchange(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.mustStart("t1")
+	trioT4(f, nil)
+	tk, err := Load(f.e, "t4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byLead, err := OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "which config wins?", Return: taskdir.ReturnEach})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seat := f.e
+	seat.Task, seat.Seat = "t4", "soldier-1"
+	bySeat, err := OpenExchange(seat, ExchangeOpts{To: []string{"helper-1"}, Text: "is the cache warm?", Return: taskdir.ReturnAll})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tk.dir.CloseExchange(byLead.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, seat, id, xid string
+		want                []string // the exchange ids traced, in order
+		err                 string
+	}{
+		{"an unknown task", "", "t9", "", nil, "no task t9"},
+		{"a live task", "", "t4", "", []string{byLead.ID, bySeat.ID}, ""},
+		{"an exchange the task has not", "", "t4", "11111111-1111-4111-8111-111111111111", nil, "task t4 has no exchange 11111111"},
+		{"an id that is no uuid", "", "t4", "../../seats", nil, "task t4 has no exchange ../../seats"},
+		{"a closed exchange", "", "t4", byLead.ID, []string{byLead.ID}, ""},
+		{"a seat tracing another task", "soldier-1", "t1", "", nil, "traces only the exchanges it opened in task t4"},
+		{"a seat tracing its task", "soldier-1", "t4", "", []string{bySeat.ID}, ""},
+		{"a seat tracing the lead's exchange", "soldier-1", "t4", byLead.ID, nil, "task t4 has no exchange " + byLead.ID},
+		{"a seat tracing its own exchange", "soldier-1", "t4", bySeat.ID, []string{bySeat.ID}, ""},
+		{"a stopped task", "", "t1", "", []string{}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.name == "a stopped task" {
+				toDone(f, "t1")
+			}
+			e := f.e
+			if tc.seat != "" {
+				e.Task, e.Seat = "t4", tc.seat
+			}
+			xs, err := TraceExchange(e, tc.id, tc.xid)
+			want(t, err, tc.err)
+			var got []string
+			for _, x := range xs {
+				got = append(got, x.ID)
+			}
+			if !slices.Equal(got, tc.want) || tc.err == "" && xs == nil {
+				t.Fatalf("traced %v, want %v", got, tc.want)
+			}
+			if tc.xid == byLead.ID && tc.err == "" && (!xs[0].Closed || xs[0].Text != "which config wins?" || xs[0].Legs[0].State != LegOpen) {
+				t.Fatalf("closed exchange %+v", xs[0])
 			}
 		})
 	}

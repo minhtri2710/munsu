@@ -10,6 +10,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -137,4 +138,129 @@ func ReplyExchange(e Env, id, text string) error {
 		e.event(dir, taskdir.Event{Kind: taskdir.EventExchangeSettled, Seat: e.Seat, Exchange: id, Detail: string(taskdir.LegReplied)})
 	}
 	return err
+}
+
+// LegTrace is one leg of a traced exchange: its seat, and how it settled, or open.
+type LegTrace struct {
+	Seat  string    `json:"seat"`
+	State string    `json:"state"`
+	At    time.Time `json:"at,omitzero"`
+	Reply string    `json:"reply,omitempty"`
+	Why   string    `json:"why,omitempty"`
+}
+
+// LegOpen is the state of a leg its seat has not settled.
+const LegOpen = "open"
+
+// ExchangeTrace is an exchange as munsu exchange trace shows it. Text and each Reply are
+// seat-authored.
+type ExchangeTrace struct {
+	ID       string         `json:"id"`
+	From     string         `json:"from"`
+	Return   taskdir.Return `json:"return"`
+	Opened   time.Time      `json:"opened"`
+	Deadline time.Time      `json:"deadline,omitzero"`
+	Closed   bool           `json:"closed"`
+	Text     string         `json:"text"`
+	Legs     []LegTrace     `json:"legs"`
+}
+
+// Pending are the seats of x whose legs are open.
+func (x ExchangeTrace) Pending() []string {
+	var out []string
+	for _, l := range x.Legs {
+		if l.State == LegOpen {
+			out = append(out, l.Seat)
+		}
+	}
+	return out
+}
+
+// TraceExchange traces exchange xid of task id, or with xid "" every exchange of it, closed
+// ones too, oldest first. A task that is not live is read from its newest stopped record. A
+// seat traces only the exchanges it opened, as only it hears their replies.
+func TraceExchange(e Env, id, xid string) ([]ExchangeTrace, error) {
+	if e.Seat != "" && id != e.Task {
+		return nil, &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s traces only the exchanges it opened in task %[1]s", e.Task, e.Seat), Step: "run munsu exchange trace " + e.Task}
+	}
+	dir, err := exchangeDir(e, id)
+	if err != nil {
+		return nil, err
+	}
+	ids := []string{xid}
+	if xid == "" {
+		if ids, err = dir.ExchangeIDs(true); err != nil {
+			return nil, err
+		}
+	} else if !taskdir.IsMail(xid) {
+		return nil, noExchange(id, xid)
+	}
+	xs, err := Traces(dir, ids)
+	if xid != "" && errors.Is(err, fs.ErrNotExist) {
+		return nil, noExchange(id, xid)
+	}
+	if e.Seat != "" {
+		xs = slices.DeleteFunc(xs, func(x ExchangeTrace) bool { return x.From != e.Seat })
+		if xid != "" && err == nil && len(xs) == 0 {
+			return nil, noExchange(id, xid)
+		}
+	}
+	return xs, err
+}
+
+func noExchange(id, xid string) error {
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s has no exchange %s", id, xid), Step: "list its exchanges with munsu exchange trace " + id}
+}
+
+// exchangeDir is the dir of task id's exchanges: the live task's, else its newest record's.
+func exchangeDir(e Env, id string) (taskdir.Dir, error) {
+	t, err := Load(e, id)
+	if err == nil {
+		return t.dir, nil
+	}
+	if !errors.As(err, new(*store.NoTask)) {
+		return "", err
+	}
+	rec, rerr := Stopped(e, id)
+	switch {
+	case rerr != nil:
+		return "", rerr
+	case rec == nil:
+		return "", err
+	}
+	return rec.dir, nil
+}
+
+// Traces reads exchanges ids of dir with their legs, oldest first; a missing one is
+// fs.ErrNotExist.
+func Traces(dir taskdir.Dir, ids []string) ([]ExchangeTrace, error) {
+	out := []ExchangeTrace{}
+	for _, id := range ids {
+		x, err := dir.ReadExchange(id)
+		if err == nil && x.ID != id {
+			err = fmt.Errorf("exchange %s: its id does not match its dir", id)
+		}
+		var legs map[string]taskdir.Leg
+		if err == nil {
+			legs, err = dir.Legs(x)
+		}
+		var closed bool
+		if err == nil {
+			closed, err = dir.IsClosed(id)
+		}
+		if err != nil {
+			return out, err
+		}
+		xt := ExchangeTrace{ID: x.ID, From: x.From, Return: x.Return, Opened: x.Opened, Deadline: x.Deadline, Closed: closed, Text: x.Text, Legs: []LegTrace{}}
+		for _, s := range x.To {
+			lt := LegTrace{Seat: s, State: LegOpen}
+			if l, ok := legs[s]; ok {
+				lt = LegTrace{Seat: s, State: string(l.State), At: l.At, Reply: l.Text, Why: l.Why}
+			}
+			xt.Legs = append(xt.Legs, lt)
+		}
+		out = append(out, xt)
+	}
+	slices.SortStableFunc(out, func(a, b ExchangeTrace) int { return a.Opened.Compare(b.Opened) })
+	return out, nil
 }

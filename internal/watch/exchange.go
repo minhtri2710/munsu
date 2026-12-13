@@ -18,7 +18,7 @@ import (
 // all exchange; then the exchange is closed. The caller holds the flock.
 func (w *watcher) exchanges(t *task.Task) {
 	dir := w.taskDir(t.ID)
-	ids, err := dir.ExchangeIDs()
+	ids, err := dir.ExchangeIDs(false)
 	if err != nil {
 		w.once(t.ID, key{"exchanges", t.ID}, fmt.Sprintf("task %s: read its exchanges: %v", t.ID, err))
 	}

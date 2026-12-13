@@ -6,6 +6,7 @@ import (
 	"io"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,6 +173,19 @@ func roundLine(r Round) string {
 	return line
 }
 
+// exchangeLine is an open exchange: its short id, asker and subject, then whose legs are open.
+func exchangeLine(x Exchange) string {
+	line := ui.Bold(x.ID[:min(len(x.ID), 8)]) + "  " + ui.Dim(x.From+" asks "+strconv.Quote(x.Subject))
+	wait := fmt.Sprintf("%d of %d open", len(x.Pending), x.Legs)
+	if len(x.Pending) > 0 {
+		wait += ": " + strings.Join(x.Pending, ", ")
+	}
+	if !x.Deadline.IsZero() {
+		wait += " · by " + x.Deadline.UTC().Format(time.RFC3339)
+	}
+	return line + "  " + ui.Warn(wait)
+}
+
 // usageText is u in one line: its tokens, then its cost when the harness printed one.
 func usageText(u taskdir.Usage) string {
 	s := fmt.Sprintf("%d in · %d out tokens", u.InputTokens, u.OutputTokens)
@@ -312,6 +326,16 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 		}
 		if t.Usage != nil {
 			tn.Child(node(ui.Bold("usage")+"  "+ui.Dim(usageText(*t.Usage)), depth+1))
+		}
+		if len(t.Exchanges) > 0 || t.ExchangesUnreadable != "" {
+			gn := node(ui.Bold("exchanges"), depth+1)
+			if t.ExchangesUnreadable != "" {
+				gn.Child(node(ui.Mark(ui.Failed, t.ExchangesUnreadable), depth+2))
+			}
+			for _, x := range t.Exchanges {
+				gn.Child(node(exchangeLine(x), depth+2))
+			}
+			tn.Child(gn)
 		}
 		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" {
 			gn := node(ui.Bold("review"), depth+1)

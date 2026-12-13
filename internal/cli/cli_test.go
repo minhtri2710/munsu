@@ -493,6 +493,8 @@ func TestRefusals(t *testing.T) {
 		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, "", nil},
 		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript", nil},
 		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file", nil},
+		{"exchange trace of an unknown task", "tmux", "", []string{"exchange", "trace", "fix.logout"}, "no task fix.logout…munsu ls", nil},
+		{"exchange trace of a task", "tmux", "", []string{"exchange", "trace", "fix.login"}, "", nil},
 		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "fix.login has no seat soldier-9…munsu ls fix.login", nil},
 		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, "", nil},
 		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "fix.login has no seat soldier-9", nil},

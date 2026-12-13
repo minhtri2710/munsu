@@ -76,6 +76,10 @@ type Task struct {
 	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
 	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
 	Queued int `json:"queued,omitempty"`
+	// Exchanges are the task's open exchanges, oldest first.
+	Exchanges []Exchange `json:"exchanges,omitempty"`
+	// ExchangesUnreadable is why its exchanges cannot be read.
+	ExchangesUnreadable string `json:"exchanges_unreadable,omitempty"`
 	// Usage sums what the seats' headless runs spent.
 	Usage  *taskdir.Usage `json:"usage,omitempty"`
 	Seats  []Seat         `json:"seats"`
@@ -97,6 +101,36 @@ type Task struct {
 	// task.
 	NoticeUnacked bool     `json:"-"`
 	Notices       []string `json:"-"`
+}
+
+// Exchange is an open exchange: who asked whom, by when, and the seats whose legs are open.
+// munsu exchange trace shows its question and replies.
+type Exchange struct {
+	ID       string         `json:"id"`
+	From     string         `json:"from"`
+	Return   taskdir.Return `json:"return"`
+	Subject  string         `json:"subject"`
+	Deadline time.Time      `json:"deadline,omitzero"`
+	Legs     int            `json:"legs"`
+	Pending  []string       `json:"pending"`
+}
+
+// exchanges are dir's open exchanges, and why they cannot be read.
+func exchanges(dir taskdir.Dir) ([]Exchange, string) {
+	ids, err := dir.ExchangeIDs(false)
+	var xs []task.ExchangeTrace
+	if err == nil {
+		xs, err = task.Traces(dir, ids)
+	}
+	var out []Exchange
+	for _, x := range xs {
+		out = append(out, Exchange{ID: x.ID, From: x.From, Return: x.Return, Subject: esc.OneLine(taskdir.Exchange{Text: x.Text}.Subject()),
+			Deadline: x.Deadline, Legs: len(x.Legs), Pending: append([]string{}, x.Pending()...)})
+	}
+	if err != nil {
+		return out, esc.Strip(fmt.Sprintf("exchanges in %s: %s", dir.Exchanges(), esc.OneLine(err.Error())))
+	}
+	return out, ""
 }
 
 type Stopped struct {
@@ -570,6 +604,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		v.Rounds = append(v.Rounds, rv)
 	}
 	v.Usage = usage(v, nil)
+	v.Exchanges, v.ExchangesUnreadable = exchanges(dir)
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {

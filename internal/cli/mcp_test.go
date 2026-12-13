@@ -17,7 +17,7 @@ func TestMCPServe(t *testing.T) {
 		code             int
 		want, not        []string
 	}{
-		{"the lead", "", "", nil, 0, []string{"munsu_ls", "munsu_review", "munsu_inbox", "munsu_send", "is not in a lead's scope"}, []string{`"name":"munsu_done"`, "munsu_status"}},
+		{"the lead", "", "", nil, 0, []string{"munsu_ls", "munsu_review", "munsu_inbox", "munsu_send", "munsu_exchange_trace", "is not in a lead's scope"}, []string{`"name":"munsu_done"`, "munsu_status"}},
 		{"a writer seat", "fix.login", "soldier-1", nil, 0, []string{`"name":"munsu_done"`, "munsu_status", "munsu_inbox", "munsu_send"}, []string{"munsu_ls", "munsu_review"}},
 		{"a reader seat", "fix.login", "reviewer-1.r1", nil, 0, []string{"munsu_status", "is not in a reader's scope"}, []string{"munsu_ls", "munsu_review", `"name":"munsu_done"`}},
 		{"--task without --seat", "", "", []string{"--task", "fix.login"}, 1, []string{"--task and --seat go together"}, nil},
