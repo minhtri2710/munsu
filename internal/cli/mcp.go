@@ -87,8 +87,9 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 	hs := map[string]mcp.Handler{
 		mcp.Inbox: func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
-				ID  string `json:"id"`
-				All bool   `json:"all"`
+				ID      string `json:"id"`
+				All     bool   `json:"all"`
+				Compact bool   `json:"compact"`
 			}
 			if err := mcp.Decode(raw, &p); err != nil {
 				return nil, err
@@ -96,6 +97,13 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 			msgs, err := task.Inbox(a.e, p.ID, p.All)
 			if err != nil && len(msgs) == 0 {
 				return nil, err
+			}
+			if p.Compact {
+				c := compactInbox(msgs)
+				if err != nil {
+					c.Error = err.Error()
+				}
+				return c, nil
 			}
 			// Printed messages are acked, so they go out with any error that came after them.
 			res := struct {
@@ -159,12 +167,24 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 	if role == mcp.Lead {
 		hs[mcp.Ls] = func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {
-				ID string `json:"id"`
+				ID      string  `json:"id"`
+				Compact bool    `json:"compact"`
+				Since   *string `json:"since"`
 			}
 			if err := mcp.Decode(raw, &p); err != nil {
 				return nil, err
 			}
-			return a.snapshot(p.ID, "", snapshot.In{})
+			if p.Since != nil && p.ID == "" {
+				return nil, errors.New("since reads one task; give its id, and compact for its cursor")
+			}
+			if !p.Compact && p.Since == nil {
+				return a.snapshot(p.ID, "", snapshot.In{})
+			}
+			c, err := a.compact(p.ID)
+			if err != nil || p.Since == nil {
+				return c, err
+			}
+			return snapshot.Since(c, *p.Since), nil
 		}
 		hs[mcp.ExchangeTrace] = func(_ context.Context, raw json.RawMessage) (any, error) {
 			var p struct {

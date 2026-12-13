@@ -22,6 +22,7 @@ func TestInboxGolden(t *testing.T) {
 	}{
 		{"inbox-80.tty.golden", 80, false},
 		{"inbox-empty-80.tty.golden", 80, true},
+		{"inbox-compact.tty.golden", 80, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -31,11 +32,15 @@ func TestInboxGolden(t *testing.T) {
 			} else {
 				r.fixture(t)
 			}
-			if code := r.run("inbox"); code != 0 {
+			args := []string{"inbox"}
+			if strings.Contains(c.name, "compact") {
+				args = append(args, "--compact")
+			}
+			if code := r.run(args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
-			golden(t, c.name, r.out.String())
-			if c.empty {
+			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
+			if c.empty || strings.Contains(c.name, "compact") {
 				return
 			}
 			if code := r.run("inbox", "fix.login", "--all"); code != 0 || !strings.Contains(r.out.String(), "from fix.login/soldier-1 ") {

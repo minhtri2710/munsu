@@ -321,6 +321,11 @@ func TestInboxPreview(t *testing.T) {
 			if want := frame + "\n" + tc.preview + "\n" + tc.end + msgs[0].Path + ";"; !strings.HasPrefix(msgs[0].Text, want) {
 				t.Fatalf("text %q, want prefix %q", msgs[0].Text, want)
 			}
+			// The compact view keeps the preview whole, and the whole text's path only when cut.
+			c, kind := msgs[0].Compact(), map[string]string{"lead": KindDirection, "munsu": KindNotice}[from]
+			if cut := strings.HasPrefix(tc.end, "[cut") || strings.HasPrefix(tc.end, "[header"); c.Text != tc.preview || c.Kind != kind || c.From != from || c.Task != "t1" || cut != strings.Contains(c.Cut, msgs[0].Path) || !cut && c.Cut != "" {
+				t.Fatalf("compact %+v", c)
+			}
 			if data, _ := os.ReadFile(msgs[0].Path); string(data) != string(msg) {
 				t.Fatalf("stored message changed: %q", data)
 			}

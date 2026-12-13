@@ -580,6 +580,7 @@ func TestLsStopped(t *testing.T) {
 			seats: []snapshot.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a transcript of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd/soldier-1", "--transcript"}, code: 1,
 			err: "seat verify-0123abcd/soldier-1 has no transcript"},
+		{name: "a compact read of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd", "--since", ""}, code: 1, err: "ls lists no task verify-0123abcd"},
 		{name: "a seat the record does not keep", records: []rec{ran}, args: []string{"ls", "gone/soldier-9"}, code: 1, err: "task gone has no seat soldier-9; list its seats with munsu ls gone"},
 		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
 		{name: "mail only in an older record", records: []rec{solo("gone.300"), ran}, args: []string{"ls", "gone"}, older: []int64{100}, at: time.Unix(300, 0), outcome: "PASS"},
@@ -1101,5 +1102,33 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 				t.Fatalf("host built %d times; only doctor's host check may build one", built)
 			}
 		})
+	}
+}
+
+// TestLsSince: ls <id> --compact prints a cursor, and --since with it prints only what changed.
+func TestLsSince(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	read := func(args ...string) map[string]any {
+		t.Helper()
+		if code := r.run(append([]string{"ls", "fix.login"}, args...)...); code != 0 {
+			t.Fatalf("ls %v: exit %d: %s", args, code, r.err.String())
+		}
+		var v map[string]any
+		noErr(t, json.Unmarshal(r.out.Bytes(), &v))
+		return v
+	}
+	cur := read("--compact")["cursor"].(string)
+	if v := read("--since", cur); v["unchanged"] != true || v["cursor"] != cur || v["task"] != nil {
+		t.Fatalf("an unchanged read: %v", v)
+	}
+	write(t, filepath.Join(r.h.Tasks("fix.login"), "seats", "soldier-1", "rw", "status"), []byte("text: green\npercent: 90\n"))
+	v := read("--since", cur)
+	seats, _ := v["task"].(map[string]any)["seats"].([]any)
+	if v["unchanged"] != nil || len(seats) != 1 || seats[0].(map[string]any)["status"] != "green" || fmt.Sprint(v["changed"]) != "[seat soldier-1]" {
+		t.Fatalf("one seat changed: %v", v)
+	}
+	if v = read("--since", v["cursor"].(string)); v["unchanged"] != true {
+		t.Fatalf("a read at the new cursor: %v", v)
 	}
 }

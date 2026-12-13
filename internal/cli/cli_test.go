@@ -251,6 +251,8 @@ func TestLsGolden(t *testing.T) {
 		{"ls-seat.json.golden", true, 0, false, []string{"ls", "fix.login/soldier-1", "--json"}},
 		{"ls-transcript.tty.golden", true, 80, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
 		{"ls-transcript.json.golden", false, 0, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
+		{"ls-compact.tty.golden", true, 80, false, []string{"ls", "--compact"}},
+		{"ls-compact.json.golden", false, 0, false, []string{"ls", "--compact"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.color {
@@ -449,6 +451,11 @@ func TestRefusals(t *testing.T) {
 		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, "", nil},
 		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat…munsu ls <id>/<seat> --transcript", nil},
 		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, "", nil},
+		{"ls compact of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--compact"}, "--compact shows tasks…munsu ls fix.login --compact", nil},
+		{"ls compact with a transcript", "tmux", "", []string{"ls", "fix.login", "--compact", "--transcript"}, "--compact shows tasks", nil},
+		{"ls compact of a task", "tmux", "", []string{"ls", "fix.login", "--compact"}, "", nil},
+		{"ls since of every task", "tmux", "", []string{"ls", "--since", "x"}, "--since reads one task…munsu ls <id> --compact", nil},
+		{"ls since of a task with a cursor it did not print", "tmux", "", []string{"ls", "fix.login", "--since", "x"}, "", nil},
 		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript", nil},
 		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file", nil},
 		{"exchange trace of an unknown task", "tmux", "", []string{"exchange", "trace", "fix.logout"}, "no task fix.logout…munsu ls", nil},

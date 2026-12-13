@@ -1,0 +1,57 @@
+{
+  "tasks": [
+    {
+      "id": "fix.login",
+      "uuid": "u1",
+      "state": "live",
+      "unacked": 1,
+      "rounds": 1,
+      "round": {
+        "n": 1,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "outcome": "PASS",
+        "reasons": [
+          {
+            "seat": "reviewer-1.r1",
+            "verdict": "PASS",
+            "text": "looks good",
+            "path": "$HOME/.munsu/tasks/fix.login/seats/reviewer-1.r1/files/req1.md"
+          }
+        ]
+      },
+      "seats": [
+        {
+          "name": "reviewer-1.r1",
+          "state": "ended"
+        },
+        {
+          "name": "soldier-1",
+          "state": "alive",
+          "status": "tests red",
+          "percent": 40,
+          "next": [
+            "Merge the PR",
+            "Fix lint"
+          ],
+          "held": 1
+        },
+        {
+          "name": "soldier-2",
+          "state": "dead",
+          "status": "waiting",
+          "hold": true,
+          "dead_step": "revive it with munsu restart fix.login/soldier-2"
+        }
+      ],
+      "errors": [
+        "plugin acme: not in config; not active now; the snapshot still runs it"
+      ]
+    }
+  ],
+  "watcher": "ready",
+  "steps": [
+    "fix.login/soldier-1 has 1 message held: munsu release fix.login/soldier-1",
+    "fix.login/soldier-2 is on hold: munsu hold --off fix.login/soldier-2",
+    "fix.login has 1 message unacked: munsu inbox fix.login"
+  ]
+}

@@ -59,6 +59,7 @@ func (k Skipped) Line() string {
 
 type Task struct {
 	ID      string `json:"id"`
+	UUID    string `json:"-"`
 	Project string `json:"project"`
 	Layout  string `json:"layout"`
 	Lead    string `json:"lead"`
@@ -426,7 +427,7 @@ func olderList(rs []task.DoneRecord) []Older {
 
 func stoppedView(r *task.Record) Task {
 	mail, merr := r.UnackedMail("lead")
-	v := Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
+	v := Task{ID: r.ID, UUID: r.UUID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead.String(), Parent: r.Parent, State: "stopped",
 		Unacked: len(mail), InboxError: inboxError(merr), Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
 		Stopped:  &Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: string(r.Task.Dir()), PendingApply: r.PendingApply()},
 		Delivery: r.DeliveryStatus(),
@@ -525,7 +526,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	dir := t.Dir()
 	mail, merr := t.UnackedMail("lead")
 	queued, qerr := t.OutboxWaiting()
-	v := Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
+	v := Task{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead.String(), Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(e),
 		Unacked: len(mail), InboxError: inboxError(merr), Queued: queued, Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{}, Delivery: t.DeliveryStatus()}
 	if in.Notices {
 		v.Notices = t.LeadNotices(mail)

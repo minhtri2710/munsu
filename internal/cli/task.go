@@ -554,13 +554,15 @@ func noMessage(timeout time.Duration, keep string) error {
 }
 
 func (a *app) inboxCmd() *cobra.Command {
-	var all, wait bool
+	var all, wait, compact bool
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
-munsu inbox --wait --timeout 5m`,
+munsu inbox --wait --timeout 5m
+# each message's text whole, its frame as one word and no path unless it is cut
+munsu inbox --wait --compact`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id := strings.Join(as, "")
 			// A seat's inbox ignores the id, so its steps never echo one.
@@ -605,13 +607,55 @@ munsu inbox --wait --timeout 5m`,
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
+			if compact {
+				c := compactInbox(msgs)
+				a.emit(c, func(w io.Writer) { compactInboxView(w, c) })
+				return err
+			}
 			a.emit(msgs, func(w io.Writer) { a.inboxView(w, msgs, a.e.Seat == "" && id == "") })
 			return err
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
 	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
 	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
+	c.Flags().BoolVar(&compact, "compact", false, "print each message's text whole with its frame as one word, and a path only for a cut preview")
 	return c
+}
+
+// compactInboxResult is inbox --compact: Kinds says once what each message's kind means.
+type compactInboxResult struct {
+	Kinds    string                `json:"kinds,omitempty"`
+	Messages []task.CompactMessage `json:"messages"`
+	Error    string                `json:"error,omitempty"`
+}
+
+func compactInbox(msgs []task.Message) compactInboxResult {
+	c := compactInboxResult{Messages: []task.CompactMessage{}}
+	for _, m := range msgs {
+		c.Messages = append(c.Messages, m.Compact())
+	}
+	if len(msgs) > 0 {
+		c.Kinds = task.KindsNote
+	}
+	return c
+}
+
+func compactInboxView(w io.Writer, c compactInboxResult) {
+	fmt.Fprintln(w, task.Count(len(c.Messages), "message"))
+	if c.Kinds != "" {
+		fmt.Fprintln(w, "kinds: "+c.Kinds)
+	}
+	for _, m := range c.Messages {
+		head := "── " + m.Kind + " from " + m.From + ", task " + m.Task
+		if m.Acked {
+			head += ", acked before"
+		}
+		fmt.Fprintln(w, head)
+		fmt.Fprintln(w, m.Text)
+		if m.Cut != "" {
+			fmt.Fprintln(w, ui.Tilde(m.Cut))
+		}
+	}
 }
 
 func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {

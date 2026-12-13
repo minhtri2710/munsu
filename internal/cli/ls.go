@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -14,16 +16,24 @@ import (
 )
 
 func (a *app) lsCmd() *cobra.Command {
-	var tr bool
+	var tr, compact bool
+	var since string
 	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu ls
 munsu ls fix.login
 # a seat's capture: up to ` + strconv.Itoa(task.ScreenLines) + ` lines of scrollback with the visible screen at the bottom; or its transcript. --json is the task's record cut to that seat, plus capture (transcript with --transcript)
 munsu ls fix.login/soldier-1
 munsu ls fix.login/soldier-1 --transcript
-munsu ls --json`,
-		RunE: func(_ *cobra.Command, as []string) error {
+munsu ls --json
+# state, seats, latest round, spend, errors and steps alone, for an agent's repeated reads
+munsu ls fix.login --compact
+# only what changed since the read that printed the cursor
+munsu ls fix.login --since <cursor>`,
+		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
+			if compact || c.Flags().Changed("since") {
+				return a.lsCompact(id, seat, tr, c.Flags().Changed("since"), since)
+			}
 			if tr && seat == "" && a.prompt && a.e.Seat == "" {
 				picked, err := a.target(nil, 1, "Read which seat's transcript?", true, id)
 				if err != nil {
@@ -61,7 +71,50 @@ munsu ls --json`,
 			return nil
 		}}
 	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's transcript instead of its capture")
+	c.Flags().BoolVar(&compact, "compact", false, "print state, seats, the latest round, spend, errors and steps alone; of one task, with a cursor for --since")
+	c.Flags().StringVar(&since, "since", "", "of one task, print only the compact sections that changed since the read that printed this cursor")
 	return c
+}
+
+// lsCompact is ls --compact of id, which reads no capture or transcript; with since set, only
+// what changed since cursor.
+func (a *app) lsCompact(id, seat string, tr, since bool, cursor string) error {
+	flag := map[bool]string{false: "--compact", true: "--since"}[since]
+	switch {
+	case seat != "" || tr:
+		return fmt.Errorf("%s shows tasks, not a seat's capture or transcript; run munsu ls %s --compact, or munsu ls %s/%s without it", flag, id, id, cmp.Or(seat, "<seat>"))
+	case since && id == "":
+		return errors.New("--since reads one task; run munsu ls <id> --compact for its cursor")
+	}
+	c, err := a.compact(id)
+	if err != nil {
+		return err
+	}
+	if since {
+		ch := snapshot.Since(c, cursor)
+		a.emit(ch, func(w io.Writer) { snapshot.RenderChanges(w, ch) })
+		return nil
+	}
+	a.emit(c, func(w io.Writer) { snapshot.RenderCompact(w, c) })
+	return nil
+}
+
+// compact is the compact view of id, or of every task; a view of one task has a cursor.
+func (a *app) compact(id string) (snapshot.Compact, error) {
+	s, err := a.snapshot(id, "", snapshot.In{})
+	if err != nil {
+		return snapshot.Compact{}, err
+	}
+	c := snapshot.Compacted(s)
+	if id != "" {
+		// Build can read no task for id while still loading it: a task munsu start is writing
+		// as ls scans, or a harness verify task, which ls does not list.
+		if len(c.Tasks) != 1 {
+			return snapshot.Compact{}, fmt.Errorf("ls lists no task %s; run munsu ls for the tasks it lists, and once a munsu start of %[1]s ends run the command again", id)
+		}
+		c.Cursor = snapshot.Cursor(c)
+	}
+	return c, nil
 }
 
 // snapshot builds the snapshot of id and seat, with in's Notices and Capture.

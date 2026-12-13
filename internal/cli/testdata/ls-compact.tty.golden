@@ -1,0 +1,10 @@
+watcher ready
+fix.login · live · 1 unacked
+  reviewer-1.r1 · ended
+  soldier-1 · alive · tests red · 40% · 1 held · next: Merge the PR; Fix lint
+  soldier-2 · dead · waiting · revive it with munsu restart fix.login/soldier-2 · on hold
+  round 1 of 1 · aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa · PASS · reviewer-1.r1 PASS looks good
+  ! plugin acme: not in config; not active now; the snapshot still runs it
+→ fix.login/soldier-1 has 1 message held: munsu release fix.login/soldier-1
+→ fix.login/soldier-2 is on hold: munsu hold --off fix.login/soldier-2
+→ fix.login has 1 message unacked: munsu inbox fix.login
