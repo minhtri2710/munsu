@@ -66,16 +66,18 @@ and grows by one per event of that run, so it orders events and resumes a read. 
 `headless.completed` and `task.stopped`; ignore kinds you do not know. A task started before the
 journal existed has no events.
 
-- Without `follow`, the response is JSON `{"events": [...]}`: every event with a seq past
-  `after` (default 0), oldest first.
+- Without `follow`, the response is one JSON page, `{"events": [...], "more", "uuid"}`: up to
+  `limit` events (1 to 1000, default 1000) with a seq past `after` (default 0), oldest first.
+  `more` says whether more follow; read the next page with `after` the last seq and `uuid` the
+  run's, so a reused id does not switch runs mid-read.
 - With `follow=1`, it is a `text/event-stream`: the same replay, then each new event as it is
   appended (read once a second), as `id: <seq>`, `event: <kind>` and `data: <event JSON>`, with a
   `: keep-alive` comment every 15 seconds while quiet. The stream ends after `task.stopped`
   once that run is in its record, or when the client disconnects. A browser `EventSource`
   reconnects with `Last-Event-ID`, which is read as `after` when `after` is not given.
 
-`after` or `Last-Event-ID` that is not a whole number of 0 or more, or `follow` other than `1`,
-gets `400`; an id with no live task or record gets `404`.
+`after` or `Last-Event-ID` that is not a whole number of 0 or more, `limit` outside 1 to 1000,
+or `follow` other than `1`, gets `400`; an id with no live task or record gets `404`.
 
 ### Idempotent retries
 
@@ -93,9 +95,15 @@ the header behaves as described above.
   that key is still running in the same serve.
 - A request refused before or by the mutation (`4xx`, or `503`) changed nothing and keeps no
   receipt, so a retry with that key runs again.
+- A key is claimed in the receipts file before its request runs. If serve ended or failed after
+  the mutation but before keeping its answer, a retry gets the outcome the task proves by its
+  uuid (live, queued or stopped), or `409` saying the outcome is indeterminate: read the task,
+  and send a new key for a new request. The key never runs again. Once 512 such claims are
+  unresolved, a new key gets `503` until their entries are removed.
 
 Receipts are kept in `~/.munsu/api-receipts.yaml` (owner-only), so they survive a restart of serve.
-A receipt expires 24 hours after it was written, and only the newest 512 are kept. A retry after
+A receipt expires 24 hours after it was written, and only the newest 512 are kept; an unresolved
+claim never expires. A retry after
 that runs the request again, so a client that retries later should read the task first.
 
 ## Webhooks

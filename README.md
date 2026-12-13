@@ -95,7 +95,9 @@ use `munsu queue` or `munsu queue --json` to check why it is waiting, or
 `munsu queue cancel <id>` to remove it before it starts.
 
 Messages go through files, not the pane: `munsu send <to> <text>` queues one, the watcher links it
-into the recipient's inbox and rings a doorbell in its pane, and `munsu inbox` prints and acks it.
+into the recipient's inbox and rings a doorbell in its pane, and `munsu inbox` prints and acks it;
+`munsu inbox --peek` prints without acking, with ids that `munsu inbox --ack ID` acks once handled.
+`munsu exchange open` asks several seats for one reply each and collects them as one notice.
 If the watcher stops, `send` and `done` still queue, and what they queue waits for it; they, and
 `status`, warn when the watcher is not ready, and `munsu ls` notes a stopped or stale watcher.
 
@@ -106,7 +108,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Group | Commands |
 | --- | --- |
 | Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dashboard`, `stop` |
-| Seats | `attach`, `send`, `inbox`, `hold`, `release`, `restart`, `status` |
+| Seats | `attach`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
