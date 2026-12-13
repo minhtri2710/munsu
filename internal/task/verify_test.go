@@ -730,11 +730,12 @@ func TestVerifyHeadless(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.cancel {
-				// The caller stops once the run has started, well within verifyWait.
+				// The caller stops once the run has recorded its whole argv, well within verifyWait:
+				// the shell creates the file before printf writes its line.
 				f.e.Sys.verifyWait = time.Minute
 				go func() {
 					for {
-						if _, err := os.Stat(filepath.Join(bin, "argv")); err == nil || ctx.Err() != nil {
+						if b, _ := os.ReadFile(filepath.Join(bin, "argv")); strings.HasSuffix(string(b), "\n") || ctx.Err() != nil {
 							cancel()
 							return
 						}
