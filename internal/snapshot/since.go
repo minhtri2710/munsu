@@ -15,17 +15,20 @@ import (
 
 // Changes is ls <id> --since: the sections of a task's compact view that changed since the read
 // that gave the cursor. Each section in Changed replaces the one the reader holds, so a field it
-// leaves out is empty now; a section not in it is as it was. Reset names why every section
-// follows instead; Unchanged is a read where nothing changed.
+// leaves out is empty now; a section not in it is as it was. Ended names the seats that ended
+// with nothing pending since, which the reader drops, as the task's ended count now holds them.
+// Reset names why every section follows instead; Unchanged is a read where nothing changed, which
+// leaves Cursor out: the reader keeps the one it gave.
 type Changes struct {
 	Unchanged   bool         `json:"unchanged,omitempty"`
 	Reset       string       `json:"reset,omitempty"`
 	Changed     []string     `json:"changed,omitempty"`
+	Ended       []string     `json:"ended,omitempty"`
 	Watcher     string       `json:"watcher,omitempty"`
 	ConfigError string       `json:"config_error,omitempty"`
 	Steps       []string     `json:"steps,omitempty"`
 	Task        *CompactTask `json:"task,omitempty"`
-	Cursor      string       `json:"cursor"`
+	Cursor      string       `json:"cursor,omitempty"`
 }
 
 // The sections of a compact task: head is the watcher, config error and steps; task is the rest
@@ -38,11 +41,14 @@ const (
 	secSeat      = "seat "
 )
 
-// A cursor is the hash of the task's uuid, then a key hash and a value hash per section, then a
-// checksum of the rest; it holds no state a reader could act on, only what tells a change.
+// A cursor is the hash of the task's uuid, then a key hash and a value hash per entry, then a
+// checksum of the rest; it holds no state a reader could act on, only what tells a change. An
+// entry is a section, but past maxSections sections those after the first maxSections-1 share
+// one entry, restKey, so the cursor stays bounded.
 const (
 	idLen, keyLen, valLen, sumLen = 6, 4, 6, 4
 	maxSections                   = 1024
+	restKey                       = "\x00rest"
 )
 
 // maxCursor bounds the --since text munsu decodes.
@@ -77,12 +83,29 @@ func sections(c Compact) map[string]string {
 	return out
 }
 
+// entries is the value hash of each entry of secs by its key.
+func entries(secs map[string]string) map[string]string {
+	keys := slices.Sorted(maps.Keys(secs))
+	out := map[string]string{}
+	if len(keys) > maxSections {
+		var rest []string
+		for _, k := range keys[maxSections-1:] {
+			rest = append(rest, k, secs[k])
+		}
+		out[restKey], keys = string(sum(valLen, rest...)), keys[:maxSections-1]
+	}
+	for _, k := range keys {
+		out[k] = string(sum(valLen, secs[k]))
+	}
+	return out
+}
+
 // Cursor is the cursor of c, a view of one task.
 func Cursor(c Compact) string {
-	secs := sections(c)
+	ents := entries(sections(c))
 	b := sum(idLen, c.Tasks[0].UUID)
-	for _, k := range slices.Sorted(maps.Keys(secs)) {
-		b = append(append(b, sum(keyLen, k)...), sum(valLen, secs[k])...)
+	for _, k := range slices.Sorted(maps.Keys(ents)) {
+		b = append(append(b, sum(keyLen, k)...), ents[k]...)
 	}
 	return base64.RawURLEncoding.EncodeToString(append(b, sum(sumLen, string(b))...))
 }
@@ -104,17 +127,30 @@ func Since(c Compact, cursor string) Changes {
 	case !bytes.Equal(held.id, sum(idLen, t.UUID)):
 		return full("the cursor is of another task, or of an earlier task with id " + t.ID)
 	}
-	byKey := map[string]string{}
-	for k := range secs {
-		byKey[string(sum(keyLen, k))] = k
+	ents := entries(secs)
+	known := map[string]bool{}
+	for k := range ents {
+		known[string(sum(keyLen, k))] = true
+	}
+	ended := map[string]string{}
+	for _, n := range t.ended {
+		ended[string(sum(keyLen, secSeat+n))] = n
 	}
 	for k := range held.vals {
-		if _, ok := byKey[k]; !ok {
+		switch n, ok := ended[k]; {
+		case known[k] || k == string(sum(keyLen, restKey)):
+		case ok:
+			ch.Ended = append(ch.Ended, n)
+		default:
 			return full("a section the cursor holds is gone, such as a seat")
 		}
 	}
-	for _, k := range slices.Sorted(maps.Keys(secs)) {
-		if v, ok := held.vals[string(sum(keyLen, k))]; ok && v == string(sum(valLen, secs[k])) {
+	slices.Sort(ch.Ended)
+	if v, ok := ents[restKey]; ok && held.vals[string(sum(keyLen, restKey))] != v {
+		return full(fmt.Sprintf("the task has over %d sections and one past the first %d changed", maxSections, maxSections-1))
+	}
+	for _, k := range slices.Sorted(maps.Keys(ents)) {
+		if v, ok := held.vals[string(sum(keyLen, k))]; k == restKey || ok && v == ents[k] {
 			continue
 		}
 		ch.Changed = append(ch.Changed, k)
@@ -134,8 +170,8 @@ func Since(c Compact, cursor string) Changes {
 			ch.Task.Seats = append(ch.Task.Seats, t.Seats[i])
 		}
 	}
-	if len(ch.Changed) == 0 {
-		ch.Unchanged, ch.Task = true, nil
+	if len(ch.Changed) == 0 && len(ch.Ended) == 0 {
+		ch.Unchanged, ch.Task, ch.Cursor = true, nil, ""
 	}
 	return ch
 }
@@ -176,6 +212,9 @@ func RenderChanges(w io.Writer, ch Changes) {
 	default:
 		fmt.Fprintln(w, "changed: "+strings.Join(ch.Changed, ", "))
 	}
+	if len(ch.Ended) > 0 {
+		fmt.Fprintln(w, "ended: "+strings.Join(ch.Ended, ", "))
+	}
 	if slices.Contains(ch.Changed, secHead) {
 		fmt.Fprintf(w, "watcher %s\n", ch.Watcher)
 		if ch.ConfigError != "" {
@@ -188,5 +227,7 @@ func RenderChanges(w io.Writer, ch Changes) {
 	if ch.Task != nil {
 		renderTask(w, *ch.Task)
 	}
-	fmt.Fprintln(w, "cursor "+ch.Cursor)
+	if ch.Cursor != "" {
+		fmt.Fprintln(w, "cursor "+ch.Cursor)
+	}
 }

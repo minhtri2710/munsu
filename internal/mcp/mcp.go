@@ -63,7 +63,7 @@ var specs = map[string]spec{
 		`{"type":"object","properties":{"message":{"type":"string"}},"additionalProperties":false}`},
 	Status: {"Report your seat's progress in one line, as munsu status does; an empty message clears it.",
 		`{"type":"object","properties":{"message":{"type":"string"},"percent":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}`},
-	Ls: {"Show tasks, seats and rounds as munsu ls --json does, or one task by id; compact keeps state, seats, the latest round, spend, errors and steps, with a cursor for one task; since, a cursor, returns only the sections changed since that read.",
+	Ls: {"Show tasks, seats and rounds as munsu ls --json does, or one task by id; compact keeps state, seats, the latest round, spend, errors and steps, with a cursor for one task; since, a cursor, returns only the sections changed since that read and the next cursor, or unchanged with no cursor, as the one given still holds.",
 		`{"type":"object","properties":{"id":{"type":"string"},"compact":{"type":"boolean"},"since":{"type":"string"}},"additionalProperties":false}`},
 	Review: {"Open a new review round on a task's hand-in head, as munsu review does.",
 		`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`},

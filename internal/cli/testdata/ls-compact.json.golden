@@ -6,6 +6,7 @@
       "state": "live",
       "unacked": 1,
       "rounds": 1,
+      "ended": 1,
       "round": {
         "n": 1,
         "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -20,10 +21,6 @@
         ]
       },
       "seats": [
-        {
-          "name": "reviewer-1.r1",
-          "state": "ended"
-        },
         {
           "name": "soldier-1",
           "state": "alive",

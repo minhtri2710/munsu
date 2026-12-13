@@ -1119,7 +1119,7 @@ func TestLsSince(t *testing.T) {
 		return v
 	}
 	cur := read("--compact")["cursor"].(string)
-	if v := read("--since", cur); v["unchanged"] != true || v["cursor"] != cur || v["task"] != nil {
+	if v := read("--since", cur); v["unchanged"] != true || v["cursor"] != nil || v["task"] != nil {
 		t.Fatalf("an unchanged read: %v", v)
 	}
 	write(t, filepath.Join(r.h.Tasks("fix.login"), "seats", "soldier-1", "rw", "status"), []byte("text: green\npercent: 90\n"))
@@ -1130,5 +1130,43 @@ func TestLsSince(t *testing.T) {
 	}
 	if v = read("--since", v["cursor"].(string)); v["unchanged"] != true {
 		t.Fatalf("a read at the new cursor: %v", v)
+	}
+}
+
+// BenchmarkLsCompact times ls <id> --compact and an unchanged --since on the fixture task with
+// rounds rounds, each with a reviewer that voted with a body, and reports the bytes each prints
+// and the cursor's.
+func BenchmarkLsCompact(b *testing.B) {
+	for _, rounds := range []int{1, 10, 50, 100} {
+		r := newRig(b, false)
+		r.fixture(b)
+		d := r.h.Tasks("fix.login")
+		var rs []taskdir.Round
+		for n := 1; n <= rounds; n++ {
+			rs = append(rs, round(n, strings.Repeat("a", 40), taskdir.RoundPass)...)
+			rv := taskdir.Dir(d).Seat(fmt.Sprintf("reviewer-1.r%d", n))
+			write(b, rv.SeatYAML(), taskdir.Seat{Role: "reviewer", Harness: "pi"})
+			noErr(b, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}))
+			write(b, rv.Body("req1"), []byte("# Review\n\n"+strings.Repeat("looks good\n", 200)))
+		}
+		writeRounds(b, d, rs)
+		if code := r.run("ls", "fix.login", "--compact"); code != 0 {
+			b.Fatalf("exit %d: %s", code, r.err.String())
+		}
+		var c struct{ Cursor string }
+		noErr(b, json.Unmarshal(r.out.Bytes(), &c))
+		b.Run(fmt.Sprintf("rounds=%d/compact", rounds), func(b *testing.B) {
+			for b.Loop() {
+				r.run("ls", "fix.login", "--compact")
+			}
+			b.ReportMetric(float64(r.out.Len()), "out-bytes")
+			b.ReportMetric(float64(len(c.Cursor)), "cursor-bytes")
+		})
+		b.Run(fmt.Sprintf("rounds=%d/since", rounds), func(b *testing.B) {
+			for b.Loop() {
+				r.run("ls", "fix.login", "--since", c.Cursor)
+			}
+			b.ReportMetric(float64(r.out.Len()), "out-bytes")
+		})
 	}
 }

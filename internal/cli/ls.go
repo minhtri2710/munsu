@@ -27,7 +27,7 @@ munsu ls fix.login/soldier-1 --transcript
 munsu ls --json
 # state, seats, latest round, spend, errors and steps alone, for an agent's repeated reads
 munsu ls fix.login --compact
-# only what changed since the read that printed the cursor
+# only what changed since the read that printed the cursor, with the next cursor; unchanged keeps it
 munsu ls fix.login --since <cursor>`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
@@ -101,7 +101,7 @@ func (a *app) lsCompact(id, seat string, tr, since bool, cursor string) error {
 
 // compact is the compact view of id, or of every task; a view of one task has a cursor.
 func (a *app) compact(id string) (snapshot.Compact, error) {
-	s, err := a.snapshot(id, "", snapshot.In{})
+	s, err := a.snapshot(id, "", snapshot.In{Compact: true})
 	if err != nil {
 		return snapshot.Compact{}, err
 	}

@@ -1,6 +1,5 @@
 watcher ready
-fix.login · live · 1 unacked
-  reviewer-1.r1 · ended
+fix.login · live · 1 unacked · 1 ended reader
   soldier-1 · alive · tests red · 40% · 1 held · next: Merge the PR; Fix lint
   soldier-2 · dead · waiting · revive it with munsu restart fix.login/soldier-2 · on hold
   round 1 of 1 · aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa · PASS · reviewer-1.r1 PASS looks good

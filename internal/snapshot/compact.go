@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
@@ -34,7 +35,10 @@ type CompactTask struct {
 	Unacked  int      `json:"unacked,omitempty"`
 	Queued   int      `json:"queued,omitempty"`
 	// Rounds counts the task's rounds; Round is the latest.
-	Rounds    int               `json:"rounds,omitempty"`
+	Rounds int `json:"rounds,omitempty"`
+	// Ended counts the readers of ended rounds left out of Seats, as they ended with nothing
+	// pending: no attention, mail, hold, error or spend not counted whole.
+	Ended     int               `json:"ended,omitempty"`
 	Round     *Round            `json:"round,omitempty"`
 	Usage     *taskdir.Usage    `json:"usage,omitempty"`
 	Exchanges []Exchange        `json:"exchanges,omitempty"`
@@ -46,6 +50,8 @@ type CompactTask struct {
 	// Errors is each part of the task that cannot be read, and each plugin that is not
 	// running as the task expects.
 	Errors []string `json:"errors,omitempty"`
+	// ended names the readers Ended counts.
+	ended []string
 }
 
 type CompactSeat struct {
@@ -93,6 +99,10 @@ func Compacted(s Snapshot) Compact {
 			ct.Round = &r
 		}
 		for _, sv := range t.Seats {
+			if quiet(sv) {
+				ct.Ended, ct.ended = ct.Ended+1, append(ct.ended, sv.Name)
+				continue
+			}
 			ct.Seats = append(ct.Seats, CompactSeat{Name: sv.Name, State: sv.State, Attention: sv.Attention, Status: sv.Status, Percent: sv.Percent, Next: sv.Next,
 				Unacked: sv.Unacked, Held: sv.Held, Hold: sv.Hold, Exit: sv.Exit, DeadStep: sv.DeadStep, HandinQueued: sv.HandinQueued, HandinWaits: sv.HandinWaits, Usage: sv.Usage})
 			errs(sv.Name+": ", sv.Unreadable, sv.ExitUnreadable, sv.NextUnreadable, sv.HandinWaitsUnreadable)
@@ -112,6 +122,14 @@ func Compacted(s Snapshot) Compact {
 		c.Tasks = append(c.Tasks, ct)
 	}
 	return c
+}
+
+// quiet reports whether sv is a reader of an ended round with nothing pending, which compact
+// counts rather than lists.
+func quiet(sv Seat) bool {
+	return sv.State == SeatEnded && sv.Attention == "" && sv.Unacked == 0 && sv.InboxError == "" && sv.Held == 0 && !sv.Hold &&
+		len(sv.HandinWaits) == 0 && !sv.HandinQueued && (sv.Usage == nil || !sv.Usage.Incomplete()) &&
+		sv.Unreadable == "" && sv.ExitUnreadable == "" && sv.NextUnreadable == "" && sv.HandinWaitsUnreadable == ""
 }
 
 func nonEmpty(ss ...string) []string {
@@ -155,6 +173,9 @@ func renderTask(w io.Writer, t CompactTask) {
 		}
 		if t.Queued > 0 {
 			line = append(line, fmt.Sprintf("%d queued", t.Queued))
+		}
+		if t.Ended > 0 {
+			line = append(line, task.Count(t.Ended, "ended reader"))
 		}
 		if t.Usage != nil {
 			line = append(line, usageText(*t.Usage))

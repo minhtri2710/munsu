@@ -31,16 +31,25 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 // are not waiting for it. An inbox that does not exist holds none; one that cannot be read
 // returns its error, with what of it was read.
 func (t *Task) UnackedMail(seat string) ([]string, error) {
+	return t.UnackedMailAs(seat, t.ReaderEnded(seat))
+}
+
+// UnackedMailAs is UnackedMail of a seat that is a reader of an ended round or not as ended says,
+// for a caller that read the round file once for many seats.
+func (t *Task) UnackedMailAs(seat string, ended bool) ([]string, error) {
 	ents, err := taskdir.SendOrder(t.SeatDir(seat).Inbox())
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	return t.UnackedIn(seat, ents), err
+	return t.unackedIn(seat, ents, ended), err
 }
 
 // UnackedIn is UnackedMail for ents, the seat's inbox as SendOrder lists it.
 func (t *Task) UnackedIn(seat string, ents []os.DirEntry) []string {
-	_, ended := t.EndedRound(seat)
+	return t.unackedIn(seat, ents, t.ReaderEnded(seat))
+}
+
+func (t *Task) unackedIn(seat string, ents []os.DirEntry, ended bool) []string {
 	var names []string
 	for _, d := range ents {
 		if !t.acked(seat, d.Name()) && (!ended || taskdir.IsMail(d.Name())) {

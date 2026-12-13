@@ -299,6 +299,9 @@ type In struct {
 	// Capture is the <id>/<seat> whose capture a snapshot of no id carries, as one of that
 	// seat would.
 	Capture string
+	// Compact reads only what ls --compact shows: the reasons of a task's latest round alone, no
+	// next lines of a reader of an earlier round, and no end step of an ended reader.
+	Compact bool
 }
 
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
@@ -436,9 +439,9 @@ func stoppedView(r *task.Record) Task {
 		v.UnackedNext = "its lead mail is in " + r.SeatDir("lead").Inbox() + "/"
 	}
 	var serr error
-	v.Seats, serr = seats(r.Task, r.Task.Dir(), SeatStopped, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
-	v.SeatsUnreadable = seatsUnreadable(r.Task.Dir(), serr)
 	rs, err := r.Task.Dir().Rounds()
+	v.Seats, serr = seats(r.Task, r.Task.Dir(), SeatStopped, rs, err, func(*Seat, taskdir.SeatState, taskdir.SeatDir) {})
+	v.SeatsUnreadable = seatsUnreadable(r.Task.Dir(), serr)
 	v.RoundsUnreadable = roundsUnreadable(r.Task.Dir(), err)
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N), Usage: usage(v, r.Readers(rd.N))})
@@ -459,6 +462,12 @@ func usage(v Task, names []string) *taskdir.Usage {
 		}
 	}
 	return sum
+}
+
+// earlier reports whether seat is a reader of a round before round latest.
+func earlier(seat string, latest int) bool {
+	n, ok := taskdir.ParseName(seat)
+	return ok && n.Round > 0 && n.Round < latest
 }
 
 func roundsUnreadable(dir taskdir.Dir, err error) string {
@@ -482,7 +491,8 @@ func seatsDone(v Task) bool {
 		})
 }
 
-func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) ([]Seat, error) {
+// seats reads each seat of t in dir once, with rs and rerr its round file as one read gave it.
+func seats(t *task.Task, dir taskdir.Dir, state SeatState, rs []taskdir.Round, rerr error, more func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir)) ([]Seat, error) {
 	out := []Seat{}
 	names, err := dir.SeatNames()
 	for _, name := range names {
@@ -495,7 +505,7 @@ func seats(t *task.Task, dir taskdir.Dir, state SeatState, more func(sv *Seat, s
 			continue
 		}
 		st := ss.Seat
-		mail, merr := t.UnackedMail(name)
+		mail, merr := t.UnackedMailAs(name, t.ReaderEndedIn(name, rs, rerr))
 		sv := Seat{Name: name, Role: st.Role, Harness: st.Harness, State: state,
 			Unacked: len(mail), InboxError: inboxError(merr)}
 		var xerr error
@@ -538,15 +548,18 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	inSeat := e.Seat != ""
 	host, herr := e.Host(t.Host)
 	read := map[string]proc.State{}
+	rs, rerr := dir.Rounds()
 	var serr error
-	v.Seats, serr = seats(t, dir, SeatDead, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
+	v.Seats, serr = seats(t, dir, SeatDead, rs, rerr, func(sv *Seat, ss taskdir.SeatState, sd taskdir.SeatDir) {
 		st := ss.Seat
 		sv.Attention, sv.Tree, sv.Branch = st.Attention, esc.Strip(st.Tree.Path), esc.Strip(st.Branch)
 		sv.Hold, sv.Held = ss.Hold, ss.Held
-		body, berr := task.LatestBody(sd)
-		sv.Next = task.NextLines(body)
-		if berr != nil {
-			sv.NextUnreadable = esc.Strip(fmt.Sprintf("its latest body in %s: %s", sd.Files(), esc.OneLine(berr.Error())))
+		if !in.Compact || !earlier(sv.Name, len(rs)) {
+			body, berr := task.LatestBody(sd)
+			sv.Next = task.NextLines(body)
+			if berr != nil {
+				sv.NextUnreadable = esc.Strip(fmt.Sprintf("its latest body in %s: %s", sd.Files(), esc.OneLine(berr.Error())))
+			}
 		}
 		var werr error
 		if sv.HandinWaits, werr = t.HandinWaits(sv.Name); werr != nil {
@@ -578,9 +591,11 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		if ss.LastErr == nil && sv.State == SeatAlive && t.CanGoSilent(sv.Name, &st, ss.Busy) {
 			sv.Quiet, sv.SilentAfter = time.Since(ss.Last).Truncate(time.Second), t.Layout.Watch.SilentAfter
 		}
-		if (sv.State == SeatDead || inSeat && sv.State == SeatUnknown) && t.ReaderEnded(sv.Name) {
+		if (sv.State == SeatDead || inSeat && sv.State == SeatUnknown) && t.ReaderEndedIn(sv.Name, rs, rerr) {
 			sv.State = SeatEnded
-			sv.EndStep, _ = e.DeadStep(t, sv.Name)
+			if !in.Compact {
+				sv.EndStep, _ = e.DeadStep(t, sv.Name)
+			}
 		}
 		if sv.State == SeatDead || sv.State == SeatRetired {
 			sv.DeadStep, sv.Revives = e.DeadStep(t, sv.Name)
@@ -590,14 +605,16 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}
-	rs, err := dir.Rounds()
-	v.RoundsUnreadable = roundsUnreadable(dir, err)
-	for _, r := range rs {
+	v.RoundsUnreadable = roundsUnreadable(dir, rerr)
+	for i, r := range rs {
 		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
 		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {
 			rv.Age, rv.Timeout = time.Since(at).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
 		}
-		rv.Reasons, rv.Usage = reasons(t, r.N), usage(v, t.Readers(r.N))
+		if !in.Compact || i == len(rs)-1 {
+			rv.Reasons = reasons(t, r.N)
+		}
+		rv.Usage = usage(v, t.Readers(r.N))
 		v.Rounds = append(v.Rounds, rv)
 	}
 	v.Usage = usage(v, nil)

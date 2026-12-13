@@ -75,7 +75,7 @@ func (fakeHost) Adopt() (pane.Addr, error)        { return pane.Addr{}, pane.Err
 func (fakeHost) Kill(pane.Addr, proc.Ident) error { return nil }
 func (fakeHost) Can() pane.Caps                   { return pane.Caps{} }
 
-type failReader struct{ t *testing.T }
+type failReader struct{ t testing.TB }
 
 func (r failReader) Read([]byte) (int, error) {
 	r.t.Error("init read stdin without a TTY")
@@ -95,7 +95,7 @@ type rig struct {
 	managerErr error
 }
 
-func newRig(t *testing.T, tty bool) *rig {
+func newRig(t testing.TB, tty bool) *rig {
 	t.Helper()
 	// Resolved, so a path munsu resolves reads the same as $HOME on every platform.
 	home, err := filepath.EvalSymlinks(t.TempDir())
@@ -137,7 +137,7 @@ func (r *rig) run(args ...string) int {
 	return r.a.run(args)
 }
 
-func write(t *testing.T, path string, v any) {
+func write(t testing.TB, path string, v any) {
 	t.Helper()
 	noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
 	data, ok := v.([]byte)
@@ -163,7 +163,7 @@ func keepExit(t *testing.T, dir, seat, why string) {
 	noErr(t, taskdir.Dir(dir).Seat(seat).KeepExit(0, why))
 }
 
-func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
+func writeRounds(t testing.TB, dir string, rs []taskdir.Round) {
 	t.Helper()
 	d := taskdir.Dir(dir)
 	noErr(t, os.MkdirAll(dir, 0o700))
@@ -173,7 +173,7 @@ func writeRounds(t *testing.T, dir string, rs []taskdir.Round) {
 	noErr(t, d.AppendRounds(rs...))
 }
 
-func (r *rig) fixture(t *testing.T) {
+func (r *rig) fixture(t testing.TB) {
 	t.Helper()
 	r.watcher(t)
 	d := r.h.Tasks("fix.login")
@@ -205,7 +205,7 @@ func (r *rig) fixture(t *testing.T) {
 	noErr(t, os.MkdirAll(filepath.Join(d, "seats", "soldier-1", "rw", "req"), 0o700))
 }
 
-func (r *rig) watcher(t *testing.T) {
+func (r *rig) watcher(t testing.TB) {
 	t.Helper()
 	id, err := proc.Probe(os.Getpid())
 	noErr(t, err)
