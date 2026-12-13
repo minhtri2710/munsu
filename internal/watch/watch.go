@@ -41,16 +41,17 @@ const (
 )
 
 type sys struct {
-	now, stamp    func() time.Time
-	sleep         func(time.Duration)
-	probe         func(pid int) (proc.Ident, error)
-	log           *log.Logger
-	runner        *plugin.Runner
-	startSchedule schedule.Starter
+	now, stamp       func() time.Time
+	sleep            func(time.Duration)
+	tipWait, gitWait time.Duration
+	probe            func(pid int) (proc.Ident, error)
+	log              *log.Logger
+	runner           *plugin.Runner
+	startSchedule    schedule.Starter
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, tipWait: tipWait, gitWait: gitWait, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and

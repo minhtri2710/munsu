@@ -44,9 +44,13 @@ func TestHandinRefusals(t *testing.T) {
 		os.WriteFile(flag, nil, 0o600)
 		os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in %s) [ -e '%s' ] && exec sleep 120;; esac\nexec '%s' \"$@\"\n", cmd, flag, real)), 0o700)
 		f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		// The pass waits out a short tipWait on the hung git, which is then ended, as a minute's
+		// would be; the answering pass after it has the full one.
+		f.sys.tipWait = time.Second
 		start := time.Now()
 		f.files()
-		if rs := f.handins(id, seat); time.Since(start) > tipWait+5*time.Second || !slices.Equal(rs, []string{""}) || len(f.logs) != 1 || !strings.Contains(f.logs[0], "stays pending") {
+		f.sys.tipWait = tipWait
+		if rs := f.handins(id, seat); time.Since(start) > time.Second+5*time.Second || !slices.Equal(rs, []string{""}) || len(f.logs) != 1 || !strings.Contains(f.logs[0], "stays pending") {
 			f.t.Fatalf("with git hung: %s, results %q, logs %q", time.Since(start), rs, f.logs)
 		}
 		os.Remove(flag)

@@ -148,7 +148,7 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 			// The branch as the primary holds it, which a push from there pushes; no fetch runs
 			// on the pass, and a ref that cannot be read, in gitWait too, keeps the integrate
 			// step of a branch still at the sha. A job running at the signal still reads it.
-			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.sys.gitWait)
 			defer cancel()
 			var err error
 			if tip, err = g.Run(rctx, "rev-parse", "--verify", "refs/heads/"+b); err != nil {

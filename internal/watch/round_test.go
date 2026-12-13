@@ -333,6 +333,7 @@ func TestRoundEnds(t *testing.T) {
 				os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *'rev-parse --verify refs/heads/'*) exec sleep 30;; esac\nexec '%s' \"$@\"\n", real)), 0o700)
 				f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				noErr(t, err)
+				f.sys.gitWait = time.Second
 			}
 			f.files()
 			if tc.move == "shutdown" {
@@ -343,7 +344,7 @@ func TestRoundEnds(t *testing.T) {
 				f.files()
 			}
 			n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "rev-parse") }))
-			if hung := tc.move == "hang"; hung && (time.Since(start) > gitWait+5*time.Second || n != 1) || !hung && n != 0 {
+			if hung := tc.move == "hang"; hung && (time.Since(start) > f.sys.gitWait+5*time.Second || n != 1) || !hung && n != 0 {
 				t.Fatalf("%s: tally took %s; logs %q", tc.move, time.Since(start), f.logs)
 			}
 		}

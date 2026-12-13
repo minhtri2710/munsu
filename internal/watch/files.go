@@ -578,7 +578,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 	var err, cut error
 	look := w.glance(t, s)
 	w.off(func() {
-		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tipWait)
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.sys.tipWait)
 		defer cancel()
 		if tip, err = t.Tip(gctx, e, s); err != nil && gctx.Err() != nil {
 			cut = err
@@ -606,7 +606,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h taskdir.Handin) {
 }
 
 func (w *watcher) tipCut(t *task.Task, s, req string, err error) {
-	w.once(t.ID, key{"tip", seatTag(t, s) + " " + req}, fmt.Sprintf("%s/%s hand-in %s stays pending: git did not answer within %s: %v", t.ID, s, req, tipWait, err))
+	w.once(t.ID, key{"tip", seatTag(t, s) + " " + req}, fmt.Sprintf("%s/%s hand-in %s stays pending: git did not answer within %s: %v", t.ID, s, req, w.sys.tipWait, err))
 }
 
 // duplicate reports whether sha is the latest round's, and how many rounds t has; err is why the
@@ -822,7 +822,7 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	var cut error
 	summary := w.seatDir(t, s).Body(req)
 	w.off(func() {
-		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tipWait)
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.sys.tipWait)
 		defer cancel()
 		if h.Sha == t.BaseSha {
 			refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
