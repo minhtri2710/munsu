@@ -44,7 +44,9 @@ type acpClient struct {
 	text           strings.Builder
 	// fresh is a tool call since the last reply chunk: the next chunk starts a new reply.
 	fresh bool
-	cost  *float64
+	// cost is the session's cost the last usage_update gave, unset for none; one in another
+	// currency than USD is not ok.
+	cost usd
 }
 
 // RunACP runs one prompt turn of an Agent Client Protocol agent whose stdout is r and stdin w,
@@ -87,23 +89,33 @@ func RunACP(ctx context.Context, r, w *os.File, cwd, prompt string, grace time.D
 	c.mu.Unlock()
 	var done struct {
 		StopReason string `json:"stopReason"`
-		Usage      *struct {
-			Input       int64 `json:"inputTokens"`
-			Output      int64 `json:"outputTokens"`
-			CachedRead  int64 `json:"cachedReadTokens"`
-			CachedWrite int64 `json:"cachedWriteTokens"`
+		// Usage is the turn's. The protocol leaves open whether inputTokens counts the cache
+		// reads and writes: an agent whose totalTokens is its input and output tokens, with or
+		// without its thought tokens, counted them in its input, and any other is read as
+		// having them apart, which counts them once more rather than leave them out.
+		Usage *struct {
+			Total       count `json:"totalTokens"`
+			Input       count `json:"inputTokens"`
+			Output      count `json:"outputTokens"`
+			Thought     count `json:"thoughtTokens"`
+			CachedRead  count `json:"cachedReadTokens"`
+			CachedWrite count `json:"cachedWriteTokens"`
 		} `json:"usage"`
 	}
 	text := []map[string]string{{"type": "text", "text": prompt}}
 	err := c.call("session/prompt", map[string]any{"sessionId": c.session, "prompt": text}, &done)
 	// A turn that fails still reports the cost its updates gave before.
-	var res Result
-	if c.cost != nil {
-		res.Usage.CostUSD, res.Usage.Cost = *c.cost, true
+	var t tally
+	t.cost(c.cost, true)
+	switch u := done.Usage; {
+	case err != nil || u == nil:
+		t.noTokens()
+	case u.Total.ok && (u.Total.n == u.Input.n+u.Output.n || u.Total.n == u.Input.n+u.Output.n+u.Thought.n):
+		t.tokens(u.Input, u.Output)
+	default:
+		t.tokens(u.Input, u.Output, u.CachedRead, u.CachedWrite)
 	}
-	if u := done.Usage; err == nil && u != nil {
-		res.Usage.InputTokens, res.Usage.OutputTokens, res.Usage.Tokens = u.Input+u.CachedRead+u.CachedWrite, u.Output, true
-	}
+	res := Result{Usage: t.done()}
 	if err == nil && done.StopReason != "end_turn" {
 		err = fmt.Errorf("the turn ended with %s", done.StopReason)
 	}
@@ -233,8 +245,8 @@ func (c *acpClient) update(m acpMsg) {
 				Text string `json:"text"`
 			} `json:"content"`
 			Cost *struct {
-				Amount   float64 `json:"amount"`
-				Currency string  `json:"currency"`
+				Amount   usd    `json:"amount"`
+				Currency string `json:"currency"`
 			} `json:"cost"`
 		} `json:"update"`
 	}
@@ -254,32 +266,35 @@ func (c *acpClient) update(m acpMsg) {
 	case "tool_call", "tool_call_update":
 		c.fresh = true
 	case "usage_update":
-		if u.Cost != nil && u.Cost.Currency == "USD" {
-			c.cost = &u.Cost.Amount
+		if u.Cost != nil {
+			c.cost = u.Cost.Amount
+			c.cost.ok = c.cost.ok && u.Cost.Currency == "USD"
 		}
 	}
 }
 
 // ACPLine is the line an ACP run's client adds to the run's output once its turn ends, res or
-// err, as ParseHeadless reads it for FormatACP. It starts on a line of its own, past any
-// partial line of the agent's stderr.
+// err, as ParseHeadless reads it for FormatACP: what it counted, and in incomplete what of that
+// is not the whole. It starts on a line of its own, past any partial line of the agent's stderr.
 func ACPLine(res Result, err error) []byte {
 	type usage struct {
 		Input  int64 `json:"input_tokens"`
 		Output int64 `json:"output_tokens"`
 	}
+	u := res.Usage
 	l := struct {
-		Type    string   `json:"type"`
-		IsError bool     `json:"is_error,omitempty"`
-		Result  string   `json:"result"`
-		Cost    *float64 `json:"total_cost_usd,omitempty"`
-		Usage   *usage   `json:"usage,omitempty"`
-	}{Type: acpResult, Result: res.Text}
-	if u := res.Usage; u.Cost {
-		l.Cost = &u.CostUSD
+		Type       string   `json:"type"`
+		IsError    bool     `json:"is_error,omitempty"`
+		Result     string   `json:"result"`
+		Cost       float64  `json:"total_cost_usd"`
+		Usage      usage    `json:"usage"`
+		Incomplete []string `json:"incomplete,omitempty"`
+	}{Type: acpResult, Result: res.Text, Cost: u.CostUSD, Usage: usage{u.InputTokens, u.OutputTokens}}
+	if !u.Tokens {
+		l.Incomplete = append(l.Incomplete, "tokens")
 	}
-	if u := res.Usage; u.Tokens {
-		l.Usage = &usage{u.InputTokens, u.OutputTokens}
+	if !u.Cost {
+		l.Incomplete = append(l.Incomplete, "cost")
 	}
 	if err != nil {
 		l.IsError, l.Result = true, err.Error()

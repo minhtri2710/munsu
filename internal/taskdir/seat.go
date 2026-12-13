@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -156,25 +157,57 @@ type Collecting struct {
 	Offset int64 `yaml:"offset"`
 }
 
-// Usage is what headless runs spent: Runs collected runs, of which TokensUnreported reported
-// no tokens and CostUnreported no cost, so the sums leave out what those spent; Uncollected,
-// never stored, counts runs started and not yet collected, whose spend is unknown. A usage with
-// any of the three is incomplete.
+// Usage is what headless runs spent: Runs collected runs, of which TokensIncomplete did not
+// report their tokens whole and CostIncomplete their cost, so the sums hold only what those
+// reported; Uncollected, never stored, counts runs started and not yet collected, whose spend is
+// unknown. A usage with any of the three is incomplete, its sums a floor. A sum that would pass
+// its type's largest value stays there and counts as incomplete.
 type Usage struct {
 	InputTokens      int64   `yaml:"input_tokens" json:"input_tokens"`
 	OutputTokens     int64   `yaml:"output_tokens" json:"output_tokens"`
 	CostUSD          float64 `yaml:"cost_usd" json:"cost_usd"`
 	Runs             int     `yaml:"runs" json:"runs"`
-	TokensUnreported int     `yaml:"tokens_unreported,omitempty" json:"tokens_unreported,omitempty"`
-	CostUnreported   int     `yaml:"cost_unreported,omitempty" json:"cost_unreported,omitempty"`
+	TokensIncomplete int     `yaml:"tokens_incomplete,omitempty" json:"tokens_incomplete,omitempty"`
+	CostIncomplete   int     `yaml:"cost_incomplete,omitempty" json:"cost_incomplete,omitempty"`
 	Uncollected      int     `yaml:"-" json:"uncollected,omitempty"`
 }
 
+// Incomplete reports whether u's sums leave out spend.
+func (u Usage) Incomplete() bool { return u.TokensIncomplete+u.CostIncomplete+u.Uncollected > 0 }
+
 // Add is u with v's spend and runs added.
 func (u Usage) Add(v Usage) Usage {
-	return Usage{InputTokens: u.InputTokens + v.InputTokens, OutputTokens: u.OutputTokens + v.OutputTokens, CostUSD: u.CostUSD + v.CostUSD,
-		Runs: u.Runs + v.Runs, TokensUnreported: u.TokensUnreported + v.TokensUnreported, CostUnreported: u.CostUnreported + v.CostUnreported,
+	s := Usage{Runs: u.Runs + v.Runs, TokensIncomplete: u.TokensIncomplete + v.TokensIncomplete, CostIncomplete: u.CostIncomplete + v.CostIncomplete,
 		Uncollected: u.Uncollected + v.Uncollected}
+	var over bool
+	if s.InputTokens, over = addCount(u.InputTokens, v.InputTokens); over {
+		s.TokensIncomplete = max(s.TokensIncomplete, 1)
+	}
+	if s.OutputTokens, over = addCount(u.OutputTokens, v.OutputTokens); over {
+		s.TokensIncomplete = max(s.TokensIncomplete, 1)
+	}
+	if s.CostUSD = u.CostUSD + v.CostUSD; math.IsInf(s.CostUSD, 0) {
+		s.CostUSD, s.CostIncomplete = math.MaxFloat64, max(s.CostIncomplete, 1)
+	}
+	return s
+}
+
+// addCount is a+b, both 0 or more, or math.MaxInt64 and over when that is less.
+func addCount(a, b int64) (int64, bool) {
+	if b > math.MaxInt64-a {
+		return math.MaxInt64, true
+	}
+	return a + b, false
+}
+
+// Check is why u cannot be a stored usage: a negative count or a cost that is negative or not
+// finite.
+func (u Usage) Check() error {
+	if u.InputTokens < 0 || u.OutputTokens < 0 || u.Runs < 0 || u.TokensIncomplete < 0 || u.CostIncomplete < 0 ||
+		u.CostUSD < 0 || math.IsNaN(u.CostUSD) || math.IsInf(u.CostUSD, 0) {
+		return fmt.Errorf("usage %+v holds a negative or non-finite number", u)
+	}
+	return nil
 }
 
 // Sum adds up us, nil ones left out; nil when all are.
@@ -214,7 +247,13 @@ func (s *Seat) ClearAttention() { s.SetAttention("", time.Time{}, "") }
 // Seat reads d's seat.yaml; on an error the seat holds what decoded.
 func (d SeatDir) Seat() (*Seat, error) {
 	s := &Seat{}
-	return s, store.ReadYAML(d.SeatYAML(), 1<<20, s)
+	err := store.ReadYAML(d.SeatYAML(), 1<<20, s)
+	if err == nil && s.Usage != nil {
+		if uerr := s.Usage.Check(); uerr != nil {
+			err = &store.ParseError{Path: d.SeatYAML(), Err: uerr}
+		}
+	}
+	return s, err
 }
 
 func (d SeatDir) ReadIdent() (proc.Ident, error) {
@@ -256,7 +295,8 @@ type SeatState struct {
 
 func (d SeatDir) Read() SeatState {
 	var s SeatState
-	s.SeatErr = store.ReadYAML(d.SeatYAML(), 1<<20, &s.Seat)
+	st, err := d.Seat()
+	s.Seat, s.SeatErr = *st, err
 	s.Ident, s.IdentErr = d.ReadIdent()
 	_, s.HoldErr = os.Lstat(d.Hold())
 	held, err := os.ReadDir(d.Held())

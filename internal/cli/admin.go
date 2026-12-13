@@ -775,14 +775,15 @@ func (a *app) verifyCmd() *cobra.Command {
 	return c
 }
 
-// spentLine is what a headless pass's run reported spending.
+// spentLine is what a headless pass's run reported spending, a part it did not report whole as
+// at least that.
 func spentLine(u harness.Usage) string {
-	tokens, cost := "tokens unreported", "cost unreported"
-	if u.Tokens {
-		tokens = fmt.Sprintf("%d input and %d output tokens", u.InputTokens, u.OutputTokens)
+	tokens, cost := fmt.Sprintf("%d input and %d output tokens", u.InputTokens, u.OutputTokens), fmt.Sprintf("$%.4f", u.CostUSD)
+	if !u.Tokens {
+		tokens = "at least " + tokens + " (not all reported)"
 	}
-	if u.Cost {
-		cost = fmt.Sprintf("$%.4f", u.CostUSD)
+	if !u.Cost {
+		cost = "at least " + cost + " (not all reported)"
 	}
 	return tokens + ", " + cost
 }

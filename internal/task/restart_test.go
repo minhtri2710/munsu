@@ -32,7 +32,7 @@ func headlessSpent(tokens int64) func(*fixture, *Task) {
 		errs := []error{os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600), os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"headless: {args: [-p], format: claude-stream-json}\n"), 0o600)}
 		for i, name := range []string{"reviewer-1.r1", "reviewer-2.r1"} {
 			s, _ := tk.seat(name)
-			s.Collected, s.Usage = s.Gen, &taskdir.Usage{InputTokens: tokens * int64(1-i), Runs: 1, CostUnreported: 1}
+			s.Collected, s.Usage = s.Gen, &taskdir.Usage{InputTokens: tokens * int64(1-i), Runs: 1, CostIncomplete: 1}
 			errs = append(errs, store.WriteYAML(tk.SeatDir(name).SeatYAML(), s), os.Remove(tk.SeatDir(name).Ident()))
 		}
 		if err := errors.Join(errs...); err != nil {

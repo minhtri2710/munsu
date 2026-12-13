@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -296,6 +297,11 @@ func TestFormats(t *testing.T) {
 		if (u == nil) != (tc.runs == 0) || u != nil && (u.Runs != tc.runs || u.Uncollected != tc.unknown) {
 			t.Errorf("Spent(%+v, %v, %v) = %+v", tc.st, tc.headless, tc.ran, u)
 		}
+	}
+	// A sum past its type's largest value stays there and counts as incomplete.
+	big := Usage{InputTokens: math.MaxInt64, CostUSD: math.MaxFloat64, Runs: 1}
+	if s := big.Add(big); s.InputTokens != math.MaxInt64 || s.CostUSD != math.MaxFloat64 || s.TokensIncomplete != 1 || s.CostIncomplete != 1 || !s.Incomplete() || s.Runs != 2 {
+		t.Errorf("Add past the largest = %+v", s)
 	}
 
 	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) ||

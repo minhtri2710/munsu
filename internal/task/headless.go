@@ -158,7 +158,7 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 const headlessCap = 8 << 20
 
 // Collect counts the ended run of generation st.Gen of headless seat name into st, once: it
-// adds what the run reported to st.Usage, an unreported part counted as such, writes its reply to
+// adds what the run reported to st.Usage, a part not reported whole counted as such, writes its reply to
 // last.txt and appends its headless.completed event, which names the generation. The event is
 // looked for only past the journal offset st.Collecting kept before the append, so a collect
 // that a crash cut before seat.yaml took the count appends no second event, and the count and
@@ -205,18 +205,14 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	return res, data, perr, t.dir.WriteYAML(sd.SeatYAML(), st)
 }
 
-// runUsage is one run's usage as a seat counts it.
+// runUsage is one run's usage as a seat counts it: what it reported, and whether that is whole.
 func runUsage(r harness.Usage) taskdir.Usage {
-	u := taskdir.Usage{Runs: 1}
-	if r.Tokens {
-		u.InputTokens, u.OutputTokens = r.InputTokens, r.OutputTokens
-	} else {
-		u.TokensUnreported = 1
+	u := taskdir.Usage{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CostUSD: r.CostUSD, Runs: 1}
+	if !r.Tokens {
+		u.TokensIncomplete = 1
 	}
-	if r.Cost {
-		u.CostUSD = r.CostUSD
-	} else {
-		u.CostUnreported = 1
+	if !r.Cost {
+		u.CostIncomplete = 1
 	}
 	return u
 }
@@ -234,14 +230,17 @@ func (t *Task) completed(e Env, name string, st *taskdir.Seat, u taskdir.Usage, 
 			return nil
 		}
 	}
-	tokens, cost := fmt.Sprintf("input_tokens=%d output_tokens=%d", u.InputTokens, u.OutputTokens), fmt.Sprintf("cost_usd=%g", u.CostUSD)
-	if u.TokensUnreported > 0 {
-		tokens = "tokens=unreported"
+	detail := fmt.Sprintf("%sinput_tokens=%d output_tokens=%d cost_usd=%g", head, u.InputTokens, u.OutputTokens, u.CostUSD)
+	var part []string
+	if u.TokensIncomplete > 0 {
+		part = append(part, "tokens")
 	}
-	if u.CostUnreported > 0 {
-		cost = "cost=unreported"
+	if u.CostIncomplete > 0 {
+		part = append(part, "cost")
 	}
-	detail := head + tokens + " " + cost
+	if len(part) > 0 {
+		detail += " incomplete=" + strings.Join(part, ",")
+	}
 	if failed {
 		detail += " failed"
 	}

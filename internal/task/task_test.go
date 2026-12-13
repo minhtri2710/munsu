@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1355,15 +1356,22 @@ func TestReviewRefusals(t *testing.T) {
 		{"cost under max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.4999, 0), ""},
 		{"tokens at max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 100), "task t1 has spent 100 of its max_tokens 100"},
 		{"tokens under max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 99), ""},
-		{"unreported cost with max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spentAs(taskdir.Usage{Runs: 2, CostUnreported: 1, CostUSD: 0.1}), "max_cost_usd $0.5000, and 1 headless run reported no cost, so its spend is unknown, so no new review round opens"},
-		{"unreported cost with only max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, CostUnreported: 1, InputTokens: 10}), ""},
-		{"unreported tokens with max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, TokensUnreported: 1}), "max_tokens 100, and 1 headless run reported no tokens"},
-		{"unreported tokens with no budget", duoBoard, spentAs(taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUnreported: 1}), ""},
+		{"unreported cost with max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spentAs(taskdir.Usage{Runs: 2, CostIncomplete: 1, CostUSD: 0.1}), "max_cost_usd $0.5000, and 1 headless run did not report its whole cost, so its spend is unknown, so no new review round opens"},
+		{"incomplete cost whose known part reaches max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spentAs(taskdir.Usage{Runs: 2, CostIncomplete: 1, CostUSD: 0.5}), "task t1 has spent $0.5000 of its max_cost_usd"},
+		{"tokens past what munsu counts", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 2, InputTokens: math.MaxInt64, OutputTokens: 1}), "more tokens than munsu counts, past its max_tokens 100"},
+		{"unreported cost with only max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, CostIncomplete: 1, InputTokens: 10}), ""},
+		{"unreported tokens with max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spentAs(taskdir.Usage{Runs: 1, TokensIncomplete: 1}), "max_tokens 100, and 1 headless run did not report all its tokens"},
+		{"unreported tokens with no budget", duoBoard, spentAs(taskdir.Usage{Runs: 1, TokensIncomplete: 1, CostIncomplete: 1}), ""},
 		{"unreadable usage with a budget", duoBoard + "limits: {max_tokens: 100}\n", func(f *fixture, tk *Task) {
 			f.work(tk)
 			os.MkdirAll(string(tk.SeatDir("helper-1")), 0o700)
 			os.WriteFile(tk.SeatDir("helper-1").SeatYAML(), []byte("usage: [\n"), 0o600)
 		}, "has a budget, and what it spent cannot be read…helper-1/seat.yaml"},
+		{"a stored negative usage with a budget", duoBoard + "limits: {max_tokens: 100}\n", func(f *fixture, tk *Task) {
+			f.work(tk)
+			os.MkdirAll(string(tk.SeatDir("helper-1")), 0o700)
+			os.WriteFile(tk.SeatDir("helper-1").SeatYAML(), []byte("usage: {input_tokens: -500, runs: 1}\n"), 0o600)
+		}, "has a budget, and what it spent cannot be read…negative or non-finite"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

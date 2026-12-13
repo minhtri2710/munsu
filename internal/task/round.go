@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"strings"
 
@@ -226,10 +227,11 @@ func (t *Task) Usage() (taskdir.Usage, error) {
 	return u, errors.Join(errs...)
 }
 
-// overBudget refuses what would charge t more, with what the clause that says what is refused, once t has spent its layout's
-// max_cost_usd or max_tokens. While a cap is set, a spend it cannot count refuses too: a usage
-// that cannot be read, a run not yet counted, or a run that reported none of what the cap
-// counts, as unmetered spend is not free. With no cap it refuses nothing.
+// overBudget refuses what would charge t more, what being the clause that says what is refused,
+// once t has spent its layout's max_cost_usd or max_tokens; a known part of an incomplete spend
+// that reaches a cap refuses as spent. While a cap is set, a spend it cannot count whole refuses
+// too: a usage that cannot be read, a run not yet counted, or a run that did not report all of
+// what the cap counts, as unmetered spend is not free. With no cap it refuses nothing.
 func (t *Task) overBudget(what string) error {
 	lim := t.Layout.Limits
 	if lim.MaxCostUSD == 0 && lim.MaxTokens == 0 {
@@ -240,18 +242,22 @@ func (t *Task) overBudget(what string) error {
 		return fmt.Errorf("task %s has a budget, and what it spent cannot be read: %w", t.ID, err)
 	}
 	var why string
-	switch tokens := u.InputTokens + u.OutputTokens; {
+	tokens, over := u.InputTokens+u.OutputTokens, u.InputTokens > math.MaxInt64-u.OutputTokens
+	switch {
 	case lim.MaxCostUSD > 0 && u.CostUSD >= lim.MaxCostUSD:
 		why = fmt.Sprintf("task %s has spent $%.4f of its max_cost_usd $%.4f", t.ID, u.CostUSD, lim.MaxCostUSD)
-	case lim.MaxTokens > 0 && tokens >= lim.MaxTokens:
+	case lim.MaxTokens > 0 && (over || tokens >= lim.MaxTokens):
 		why = fmt.Sprintf("task %s has spent %d of its max_tokens %d", t.ID, tokens, lim.MaxTokens)
+		if over {
+			why = fmt.Sprintf("task %s has spent more tokens than munsu counts, past its max_tokens %d", t.ID, lim.MaxTokens)
+		}
 	case u.Uncollected > 0:
 		return &refusal.Refusal{Why: fmt.Sprintf("task %s has a budget, and %s not yet counted, so %s", t.ID, Plural(u.Uncollected, "1 headless run is", fmt.Sprintf("%d headless runs are", u.Uncollected)), what),
 			Step: "the watcher counts a run once it ends; check with munsu ls " + t.ID + ", then try again"}
-	case lim.MaxCostUSD > 0 && u.CostUnreported > 0:
-		why = fmt.Sprintf("task %s has max_cost_usd $%.4f, and %s reported no cost, so its spend is unknown", t.ID, lim.MaxCostUSD, Count(u.CostUnreported, "headless run"))
-	case lim.MaxTokens > 0 && u.TokensUnreported > 0:
-		why = fmt.Sprintf("task %s has max_tokens %d, and %s reported no tokens, so its spend is unknown", t.ID, lim.MaxTokens, Count(u.TokensUnreported, "headless run"))
+	case lim.MaxCostUSD > 0 && u.CostIncomplete > 0:
+		why = fmt.Sprintf("task %s has max_cost_usd $%.4f, and %s did not report its whole cost, so its spend is unknown", t.ID, lim.MaxCostUSD, Count(u.CostIncomplete, "headless run"))
+	case lim.MaxTokens > 0 && u.TokensIncomplete > 0:
+		why = fmt.Sprintf("task %s has max_tokens %d, and %s did not report all its tokens, so its spend is unknown", t.ID, lim.MaxTokens, Count(u.TokensIncomplete, "headless run"))
 	default:
 		return nil
 	}

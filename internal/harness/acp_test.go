@@ -39,6 +39,11 @@ func TestRunACP(t *testing.T) {
 	}{
 		{"a turn that ends with a verdict", [][]string{{init}, {sess}, {say("looking"), tool, perm, say("PASS the diff "), say("is sound"), other, cost, ended}},
 			"PASS the diff is sound", Usage{100, 4, 0.25, true, true}, "", []string{`"id":"p1"`, `"optionId":"no"`}, false},
+		// An agent whose totalTokens leaves its cache reads out counted them in its inputTokens.
+		{"a turn whose input counts its cache reads", [][]string{{init}, {sess}, {say("PASS ok"), strings.Replace(ended, "104}", "14}", 1)}},
+			"PASS ok", Usage{10, 4, 0, true, false}, "", nil, false},
+		{"a turn with a negative count and a cost in EUR", [][]string{{init}, {sess}, {say("PASS ok"), strings.Replace(cost, "USD", "EUR", 1), strings.Replace(ended, `"outputTokens":4`, `"outputTokens":-4`, 1)}},
+			"PASS ok", Usage{100, 0, 0, false, false}, "", nil, false},
 		{"a permission request with no reject option", [][]string{{init}, {sess}, {strings.Replace(perm, `"reject_once"`, `"allow_always"`, 1), say("PASS ok"), ended}},
 			"PASS ok", Usage{100, 4, 0, true, false}, "", []string{`"outcome":"cancelled"`}, false},
 		{"a request the client offers no answer to", [][]string{{init}, {sess}, {`{"jsonrpc":"2.0","id":9,"method":"fs/write_text_file","params":{"sessionId":"s1","path":"/x","content":"y"}}`, say("PASS ok"), ended}},

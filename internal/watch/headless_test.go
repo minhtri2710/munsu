@@ -23,7 +23,7 @@ import (
 // spoken over the protocol with munsu its client. A run that hands in with munsu done before it
 // ends keeps that first verdict, and its run is left to end, even across a watcher restart, so
 // its usage is collected once; one that then hangs is ended once it has run review_timeout and
-// counted as a run that reported nothing. A restart counts the run it replaces before the
+// counted as a run whose spend is incomplete. A restart counts the run it replaces before the
 // watcher did, and the next run adds to it.
 func TestHeadlessReader(t *testing.T) {
 	t.Parallel()
@@ -143,14 +143,14 @@ func TestHeadlessReader(t *testing.T) {
 			if !strings.HasPrefix(argv, map[bool]string{false: "--print --session ", true: "acp --isolate\n"}[tc.acp]) || !strings.Contains(prompt, "You run headless") || len(f.host.spawned) != 1 {
 				t.Fatalf("argv %q, prompt %q, panes %v", argv, prompt, f.host.spawned)
 			}
-			// Each run adds once; one ended before its turn did reported nothing.
+			// Each run adds once; one ended before its turn did is incomplete.
 			n := int64(runs)
 			usage, last := taskdir.Usage{InputTokens: 7 * n, OutputTokens: 3 * n, CostUSD: 0.5 * float64(n), Runs: runs}, tc.reply+"\n"
 			if tc.hang {
-				usage, last = taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUnreported: 1}, ""
+				usage, last = taskdir.Usage{Runs: 1, TokensIncomplete: 1, CostIncomplete: 1}, ""
 			}
 			if tc.hang && tc.acp {
-				usage = taskdir.Usage{Runs: 1, TokensUnreported: 1, CostUSD: 0.5}
+				usage = taskdir.Usage{Runs: 1, TokensIncomplete: 1, CostUSD: 0.5}
 			}
 			if st.Usage == nil || *st.Usage != usage || f.read(r.Last()) != last || st.Collected != st.Gen || st.Gen != runs || st.Collecting != nil {
 				t.Fatalf("usage %+v, last %q, collected %d of gen %d", st.Usage, f.read(r.Last()), st.Collected, st.Gen)
@@ -198,9 +198,9 @@ func TestHeadlessReader(t *testing.T) {
 			case tc.restart:
 				wantKinds = append(wantKinds, completed, strings.Replace(completed, "gen=1", "gen=2", 1))
 			case tc.hang && tc.done == "":
-				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1gen=1 tokens=unreported cost_usd=0.5 failed")
+				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1gen=1 input_tokens=0 output_tokens=0 cost_usd=0.5 incomplete=tokens failed")
 			case tc.hang:
-				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1gen=1 tokens=unreported cost=unreported failed")
+				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1gen=1 input_tokens=0 output_tokens=0 cost_usd=0 incomplete=tokens,cost failed")
 			case tc.done != "":
 				wantKinds = append(wantKinds, "round.closed PASS", completed)
 			case tc.verdict != "":
