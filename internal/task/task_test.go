@@ -1280,13 +1280,30 @@ func TestReviewRounds(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
+	// The change renames a file, adds one whose name holds a quote and a newline, and adds more
+	// paths than the review context lists.
+	odd := "we\"ird\nname.txt"
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
-	git(t, s.Tree.Path, "add", "b.txt")
+	os.WriteFile(filepath.Join(s.Tree.Path, odd), []byte("odd\n"), 0o644)
+	os.MkdirAll(filepath.Join(s.Tree.Path, "z"), 0o755)
+	for i := range contextPaths + 2 {
+		os.WriteFile(filepath.Join(s.Tree.Path, "z", fmt.Sprintf("f%03d", i)), []byte(fmt.Sprint(i)), 0o644)
+	}
+	git(t, s.Tree.Path, "mv", "a.txt", "renamed.txt")
+	git(t, s.Tree.Path, "add", "-A")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
+	task, _ := os.ReadFile(tk.dir.Brief())
 	for n := 1; n <= 2; n++ {
 		if got, _, err := Review(context.Background(), f.e, "t1", ""); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
+		}
+		r := fmt.Sprintf("reviewer-1.r%d", n)
+		b, _ := os.ReadFile(f.execs[r].env["MUNSU_BRIEF"])
+		for _, w := range []string{string(task), fmt.Sprintf("Round %d reviews %s", n, sha), "1 commit; ", `R "a.txt" -> "renamed.txt"`, strconv.Quote(odd), "5 more paths are not listed", "git diff --name-status -M " + tk.BaseSha + " " + sha} {
+			if !strings.Contains(string(b), w) || f.execs[r].env["MUNSU_BRIEF"] != tk.SeatDir(r).Brief() {
+				t.Fatalf("%s brief lacks %q: %s", r, w, b)
+			}
 		}
 	}
 	rs, _ := tk.dir.Rounds()
@@ -1310,6 +1327,11 @@ func TestReviewRounds(t *testing.T) {
 	rd, _ := tk.seat("reviewer-2.r2")
 	if git(t, rd.Tree.Path, "rev-parse", "HEAD") != sha || rd.Tree.CommonDir != s.Tree.CommonDir || rd.Provider != "git-worktree" {
 		t.Fatalf("reader tree %+v", rd)
+	}
+	before, _ := os.ReadFile(tk.SeatDir("reviewer-2.r2").Brief())
+	noErr(t, Restart(context.Background(), f.e, "t1", "reviewer-2.r2", true, "", ""))
+	if after, _ := os.ReadFile(f.execs["reviewer-2.r2"].env["MUNSU_BRIEF"]); string(after) != string(before) {
+		t.Fatalf("a restarted reader's brief changed:\n%s", after)
 	}
 }
 
@@ -2125,8 +2147,8 @@ func TestCouncilStart(t *testing.T) {
 	if seats := []string{"advisor-1.r1", "advisor-2.r1"}; err != nil || !slices.Equal(dry, seats) || !slices.Equal(got, seats) {
 		t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, got, seats)
 	}
-	if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
-		t.Fatalf("advisor tree %+v", s.Tree)
+	if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base || f.execs["advisor-2.r1"].env["MUNSU_BRIEF"] != tk.dir.Brief() {
+		t.Fatalf("advisor tree %+v, brief %s", s.Tree, f.execs["advisor-2.r1"].env["MUNSU_BRIEF"])
 	}
 }
 

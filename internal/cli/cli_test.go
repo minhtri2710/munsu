@@ -186,6 +186,7 @@ func (r *rig) fixture(t testing.TB) {
 	write(t, td.TaskYAML(), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
 		Lead: pane.LeadAddr("%1"), Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
 	write(t, td.LayoutYAML(), l)
+	write(t, td.Brief(), []byte("fix the login\n"))
 	sha := strings.Repeat("a", 40)
 	writeRounds(t, d, round(1, sha, taskdir.RoundPass))
 	write(t, s1.SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
