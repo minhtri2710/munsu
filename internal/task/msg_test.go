@@ -314,7 +314,7 @@ func TestInbox(t *testing.T) {
 		{tk.UUID + ":lead:-x", "is not a message ID"},
 		{tk.UUID + ":lead:" + "1" + forged[1:], "is not in the lead's inbox of task t1"},
 		{seatPeek[0].ID, "read in another seat's inbox or from an earlier task of the same id"},
-		{"0" + tk.UUID[1:] + ":lead:" + forged, "from an earlier task of the same id"},
+		{map[bool]string{true: "1", false: "0"}[tk.UUID[0] == '0'] + tk.UUID[1:] + ":lead:" + forged, "from an earlier task of the same id"},
 	} {
 		if done, err := Ack(f.e, "t1", []string{peeked[0].ID, bad.id}); len(done) != 0 || err == nil || !strings.Contains(err.Error(), bad.err) {
 			t.Errorf("Ack(%q) = %+v, %v; want %q", bad.id, done, err, bad.err)
