@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // The formats a headless run prints on stdout, one JSON object per line.
@@ -16,9 +17,12 @@ const (
 	// FormatCodex is codex exec --json: each agent_message item is a reply, and each
 	// turn.completed line the usage of its turn.
 	FormatCodex = "codex-jsonl"
+	// FormatPi is pi -p --mode json: each assistant message_end is a reply with its usage and
+	// cost, and agent_settled ends the run.
+	FormatPi = "pi-jsonl"
 )
 
-var Formats = []string{FormatClaude, FormatCodex}
+var Formats = []string{FormatClaude, FormatCodex, FormatPi}
 
 // Usage is what one headless run spent; CostUSD is 0 from a harness that prints no cost.
 type Usage struct {
@@ -34,12 +38,45 @@ type Result struct {
 
 var errNoResult = errors.New("no result line")
 
+// piMessage is the part of a pi message a headless run reads.
+type piMessage struct {
+	Role    string `json:"role"`
+	Content []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	} `json:"content"`
+	Usage struct {
+		Input      int64 `json:"input"`
+		Output     int64 `json:"output"`
+		CacheRead  int64 `json:"cacheRead"`
+		CacheWrite int64 `json:"cacheWrite"`
+		Cost       struct {
+			Total float64 `json:"total"`
+		} `json:"cost"`
+	} `json:"usage"`
+	StopReason   string `json:"stopReason"`
+	ErrorMessage string `json:"errorMessage"`
+}
+
+// text is the message's text blocks, joined.
+func (m piMessage) text() string {
+	var b strings.Builder
+	for _, c := range m.Content {
+		if c.Type == "text" {
+			b.WriteString(c.Text)
+		}
+	}
+	return b.String()
+}
+
 // ParseHeadless reads out, a headless run's stdout in format. A run that printed no result,
 // as one killed mid-turn, or that reports its turn failed, is an error; lines that are not
 // JSON objects are skipped, as a harness may print a banner.
 func ParseHeadless(format string, out []byte) (Result, error) {
 	var r Result
 	found := false
+	// piErr is why pi's last assistant message failed; a later reply clears it.
+	var piErr error
 	sc := bufio.NewScanner(bytes.NewReader(out))
 	sc.Buffer(nil, len(out)+1)
 	for sc.Scan() {
@@ -62,6 +99,10 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 			Error struct {
 				Message string `json:"message"`
 			} `json:"error"`
+			Message  piMessage `json:"message"`
+			Aborted  bool      `json:"aborted"`
+			Success  *bool     `json:"success"`
+			FinalErr string    `json:"finalError"`
 		}
 		if json.Unmarshal(sc.Bytes(), &l) != nil {
 			continue
@@ -83,6 +124,29 @@ func ParseHeadless(format string, out []byte) (Result, error) {
 			found = true
 		case format == FormatCodex && (l.Type == "turn.failed" || l.Type == "error"):
 			return Result{}, fmt.Errorf("the run failed: %s", l.Error.Message)
+		case format == FormatPi && l.Type == "message_end" && l.Message.Role == "assistant":
+			m := l.Message
+			r.Usage.InputTokens += m.Usage.Input + m.Usage.CacheRead + m.Usage.CacheWrite
+			r.Usage.OutputTokens += m.Usage.Output
+			r.Usage.CostUSD += m.Usage.Cost.Total
+			if m.StopReason == "error" || m.StopReason == "aborted" {
+				piErr = fmt.Errorf("the run ended with %s: %s", m.StopReason, m.ErrorMessage)
+				continue
+			}
+			piErr = nil
+			if text := m.text(); text != "" {
+				r.Text = text
+			}
+		case format == FormatPi && l.Type == "auto_retry_end" && l.Success != nil && !*l.Success:
+			piErr = fmt.Errorf("the run failed: %s", l.FinalErr)
+		case format == FormatPi && l.Type == "agent_settled":
+			if l.Aborted {
+				return Result{}, errors.New("the run was aborted")
+			}
+			if piErr != nil {
+				return Result{}, piErr
+			}
+			found = true
 		}
 	}
 	if err := sc.Err(); err != nil {

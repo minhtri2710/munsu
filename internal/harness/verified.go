@@ -32,11 +32,16 @@ func (k Key) Describe() string {
 	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
 }
 
-// fmt prints maps sorted by key, so the fingerprint is stable.
+// fmt prints maps sorted by key, so the fingerprint is stable. It covers the headless block,
+// so a headless role's run needs a pass of the args it spawns with.
 func (a *Adapter) ArgsKey(model, effort string, args []string) string {
+	var headless Headless
+	if a.Headless != nil {
+		headless = *a.Headless
+	}
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []any{a.Command, a.VersionCmd, a.SessionNew, a.SessionResume, a.PromptArg,
 		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, a.Model, a.Effort, a.ReadyMarkers, a.Markers,
-		model, effort, args}))
+		headless, model, effort, args}))
 	return hex.EncodeToString(sum[:])[:12]
 }
 

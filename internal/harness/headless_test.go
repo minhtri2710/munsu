@@ -6,7 +6,7 @@ import (
 )
 
 // The fixtures are trimmed from real runs: claude -p --output-format stream-json --verbose and
-// codex exec --json.
+// codex exec --json; piRun follows pi 1.10's docs/json.md for pi -p --mode json.
 const (
 	claudeRun = `{"type":"system","subtype":"init","session_id":"s1","tools":[]}
 {"type":"assistant","message":{"content":[{"type":"text","text":"looking"}]}}
@@ -17,6 +17,18 @@ const (
 {"type":"item.completed","item":{"id":"i0","type":"reasoning","text":"thinking"}}
 {"type":"item.completed","item":{"id":"i1","type":"agent_message","text":"FAIL a test is missing"}}
 {"type":"turn.completed","usage":{"input_tokens":1500,"cached_input_tokens":1000,"output_tokens":77}}
+`
+	piRun = `{"type":"session","version":3,"id":"s1","timestamp":"2026-12-13T10:00:00.000Z","cwd":"/tree"}
+{"type":"agent_start"}
+{"type":"message_end","message":{"role":"user","content":"read","timestamp":1}}
+{"type":"message_update","usage":{"input":100,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":101,"cost":{"total":0}},"assistantMessageEvent":{"type":"text_delta","contentIndex":0,"delta":"look"}}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"thinking","thinking":"hm"},{"type":"text","text":"looking"},{"type":"toolCall","id":"c1","name":"read"}],"usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":900,"totalTokens":1020,"cost":{"total":0.01}},"stopReason":"toolUse"}}
+{"type":"turn_end","message":{"role":"assistant","content":[{"type":"text","text":"looking"}],"usage":{"input":100,"output":20,"cacheRead":0,"cacheWrite":900,"totalTokens":1020,"cost":{"total":0.01}},"stopReason":"toolUse"},"toolResults":[]}
+{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"PASS the diff "},{"type":"text","text":"is sound"}],"usage":{"input":50,"output":30,"cacheRead":1000,"cacheWrite":0,"totalTokens":1080,"cost":{"total":0.0025}},"stopReason":"stop"}}
+{"type":"agent_end","messages":[],"willRetry":false}
+{"type":"agent_settled","aborted":false}
+`
+	piFailed = `{"type":"message_end","message":{"role":"assistant","content":[],"usage":{"input":10,"output":0,"cacheRead":0,"cacheWrite":0,"cost":{"total":0}},"stopReason":"error","errorMessage":"529 overloaded"}}
 `
 )
 
@@ -32,6 +44,13 @@ func TestParseHeadless(t *testing.T) {
 		{"codex failed turn", FormatCodex, `{"type":"turn.failed","error":{"message":"quota"}}`, "", "the run failed: quota", Usage{}},
 		{"codex cut before its turn ends", FormatCodex, strings.Split(codexRun, "\n{\"type\":\"turn.completed\"")[0], "", "no result line", Usage{}},
 		{"claude output read as codex", FormatCodex, claudeRun, "", "no result line", Usage{}},
+		{"pi run", FormatPi, piRun, "PASS the diff is sound", "", Usage{2050, 50, 0.0125}},
+		{"pi error with no retry", FormatPi, piFailed + `{"type":"agent_settled","aborted":false}`, "", "error: 529 overloaded", Usage{}},
+		{"pi error then a retry that fails", FormatPi, piFailed + `{"type":"auto_retry_end","success":false,"attempt":3,"finalError":"overloaded"}
+{"type":"agent_settled","aborted":false}`, "", "the run failed: overloaded", Usage{}},
+		{"pi error then a retry that answers", FormatPi, piFailed + strings.SplitN(piRun, "\n", 7)[6], "PASS the diff is sound", "", Usage{1060, 30, 0.0025}},
+		{"pi aborted", FormatPi, `{"type":"agent_settled","aborted":true}`, "", "aborted", Usage{}},
+		{"pi cut before it settles", FormatPi, strings.Split(piRun, "\n{\"type\":\"agent_settled\"")[0], "", "no result line", Usage{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, err := ParseHeadless(tc.format, []byte(tc.out))

@@ -11,7 +11,7 @@
  ✓ passed at this version   ! needed, older version passed   ✕ needed, never passed   · not verified
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! project app needs direct: claude has no live pass for │ │ → munsu harness verify claude --project app              │
-│   direct with spawn fingerprint 5bf43896b97f            │ │ → munsu harness verify pi --project app                  │
+│   direct with spawn fingerprint b5f56cac69b3            │ │ → munsu harness verify pi --project app                  │
 │ ! project app needs git-worktree: pi 0.9.1 has no live  │ │                                                          │
 │   pass; it passed at another version                    │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

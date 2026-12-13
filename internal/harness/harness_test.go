@@ -136,10 +136,11 @@ func TestArgvGolden(t *testing.T) {
 	for name, want := range map[string][]string{
 		"claude": claude([]string{"-p", "--output-format", "stream-json", "--verbose", "--session-id", sid}, true),
 		"codex":  slices.Concat([]string{"codex", "exec", "--json", "--skip-git-repo-check"}, codex()[1:]),
-		"pi":     nil,
+		"pi":     slices.Concat([]string{"pi", "-p", "--mode", "json"}, pi(true)[1:]),
+		"omp":    nil,
 	} {
-		got, err := load(t, name).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF", CfgDir: cfg, Resume: true, Isolate: name == "claude", Headless: true})
-		if !slices.Equal(got, want) || (want == nil) != (err != nil) || err != nil && !strings.Contains(err.Error(), "harness pi has no headless block") {
+		got, err := load(t, name).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF", CfgDir: cfg, Resume: true, Isolate: name != "codex", Headless: true})
+		if !slices.Equal(got, want) || (want == nil) != (err != nil) || err != nil && !strings.Contains(err.Error(), "harness omp has no headless block") {
 			t.Errorf("%s headless argv %q, %v; want %q", name, got, err, want)
 		}
 	}
@@ -507,6 +508,12 @@ func TestVersion(t *testing.T) {
 func TestCheckRefusals(t *testing.T) {
 	a := load(t, "claude")
 	xy := a.ArgsKey("", "", []string{"--x", "y"})
+	// A changed headless block is a new fingerprint, so its run needs a pass of its own.
+	b := *a
+	b.Headless = &Headless{Args: []string{"-p"}, Format: a.Headless.Format}
+	if b.ArgsKey("", "", []string{"--x", "y"}) == xy {
+		t.Fatal("ArgsKey ignores the headless block")
+	}
 	v := &Verified{Rows: []VerifiedRow{
 		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, Date: "2026-10-19"},
 	}, Failed: []FailedRow{
