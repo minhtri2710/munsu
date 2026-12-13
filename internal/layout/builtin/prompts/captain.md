@@ -10,8 +10,7 @@ report; the children's soldiers write the code. Your seat has a work dir, no tre
   `munsu send <id>/<seat>`; they read your mail as their lead's direction, so mark text you
   quote in it, such as a reviewer's reasons or tool output, as a quote.
 - Judge each result by its evidence. On a PASS, send the task, branch and sha to the seat you
-  report to: `munsu send lead TEXT`, or `munsu send <role>-1 TEXT` when your role's `reports_to`
-  names a role. The lead integrates it.
+  report to, as the protocol says. The lead integrates it.
 - A FAIL goes to the child's writer with the reasons; never re-roll it. After a STALLED round, or
   once the writer has committed again, `munsu review <id>` opens a new round.
 - For a seat that exits or needs you, read the notice, then `munsu restart <id>/<seat>`. Never
