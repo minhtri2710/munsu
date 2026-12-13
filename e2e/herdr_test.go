@@ -255,7 +255,11 @@ func TestHerdrRestart(t *testing.T) {
 	}
 	r.waitFor("the seat read alive", time.Minute, func() bool { tk, _ := r.task("rs1"); return len(tk.Seats) == 1 && tk.Seats[0].State == "alive" })
 	r.must("send", tag, "hello after restart")
-	r.waitFor("the doorbell answered", 2*time.Minute, func() bool { return read(r.fake("rs1", "soldier-1", "bells")) != "" })
+	// The fake logs the bell before its munsu inbox writes the inbox file, so only the file holding
+	// the message proves the bell answered.
+	r.waitFor("the doorbell answered", 2*time.Minute, func() bool {
+		return strings.Contains(read(r.fake("rs1", "soldier-1", "inbox")), "hello after restart")
+	})
 	var ps struct {
 		Panes []struct {
 			PaneID string `json:"pane_id"`
@@ -271,7 +275,7 @@ func TestHerdrRestart(t *testing.T) {
 		}
 		named = named || p.PaneID == husk && strings.Contains(restarted, tag) && strings.Contains(restarted, "left open") && strings.Contains(restarted, "herdr tab focus "+p.TabID)
 	}
-	if labelled != 2 || !named || shell(husk) != huskPID || strings.Contains(shown(husk), pane.Doorbell) || !strings.Contains(read(r.fake("rs1", "soldier-1", "inbox")), "hello after restart") {
+	if labelled != 2 || !named || shell(husk) != huskPID || strings.Contains(shown(husk), pane.Doorbell) || read(r.fake("rs1", "soldier-1", "bells")) == "" {
 		t.Fatalf("husk %s (pid %d, now %d), %d panes labelled %s, restart named it %v: %s, husk screen:\n%s\n%s", husk, huskPID, shell(husk), labelled, tag, named, restarted, shown(husk), r.evidence())
 	}
 }
