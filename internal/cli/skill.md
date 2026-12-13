@@ -133,7 +133,7 @@ the one its task started with, and a task keeps its layout, so to switch it, giv
 list in a layout a new task starts on.
 A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit,
 with no doubled, trailing or `.lock` separators.
-Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
+Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook. It prints each role's seats and harness, how many readers a review round spawns and how many are metered, and the limits. `munsu ls <id> --spend` shows what a task's headless runs spent by seat, harness, round and run.
 A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
 wait by default: it blocks until the task's first message lands, then prints and acks it, and
 exits 3 when `--timeout` (default {{.StartWait}}) passes first. A plugin notice does not end that wait,

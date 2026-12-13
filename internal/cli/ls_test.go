@@ -246,7 +246,12 @@ func TestLsDeadStep(t *testing.T) {
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
-			done := tc.rounds[len(tc.rounds)-1].Outcome != taskdir.RoundOpen && (tc.state == "dead" || tc.state == "ended")
+			open := tc.rounds[len(tc.rounds)-1].Outcome == taskdir.RoundOpen
+			done := !open && (tc.state == "dead" || tc.state == "ended")
+			// An open round names when review_timeout stalls it; an ended one has no deadline.
+			if rs := s.Tasks[0].Rounds; (rs[len(rs)-1].Due != nil) != open {
+				t.Errorf("round due %v, open %v", rs[len(rs)-1].Due, open)
+			}
 			if s.Tasks[0].Done != done {
 				t.Errorf("done %v for state %q, want %v", s.Tasks[0].Done, tc.state, done)
 			}

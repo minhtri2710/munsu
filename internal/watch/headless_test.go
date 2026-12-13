@@ -2,6 +2,7 @@ package watch
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -200,16 +201,20 @@ func TestHeadlessReader(t *testing.T) {
 				if ev.Seq != int64(i+1) {
 					t.Fatalf("event %d has seq %d", i, ev.Seq)
 				}
-				kinds = append(kinds, ev.Kind+" "+ev.Seat+ev.Detail)
+				kind := ev.Kind + " " + ev.Seat + ev.Detail
+				if u := ev.Usage; u != nil {
+					kind += fmt.Sprintf(" r%d gen=%d %s %d/%d $%g incomplete=%d,%d", ev.Round, ev.Gen, ev.Harness, u.InputTokens, u.OutputTokens, u.CostUSD, u.TokensIncomplete, u.CostIncomplete)
+				}
+				kinds = append(kinds, kind)
 			}
-			wantKinds, completed := []string{"task.started ", "round.opened " + rd[0].Sha}, "headless.completed reviewer-1.r1gen=1 input_tokens=7 output_tokens=3 cost_usd=0.5"
+			wantKinds, completed := []string{"task.started ", "round.opened " + rd[0].Sha}, "headless.completed reviewer-1.r1 r1 gen=1 "+st.Harness+" 7/3 $0.5 incomplete=0,0"
 			switch {
 			case tc.restart:
 				wantKinds = append(wantKinds, completed, strings.Replace(completed, "gen=1", "gen=2", 1))
 			case tc.hang && tc.done == "":
-				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1gen=1 input_tokens=0 output_tokens=0 cost_usd=0.5 incomplete=tokens failed")
+				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1failed r1 gen=1 "+st.Harness+" 0/0 $0.5 incomplete=1,0")
 			case tc.hang:
-				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1gen=1 input_tokens=0 output_tokens=0 cost_usd=0 incomplete=tokens,cost failed")
+				wantKinds = append(wantKinds, "round.closed PASS", "headless.completed reviewer-1.r1failed r1 gen=1 "+st.Harness+" 0/0 $0 incomplete=1,1")
 			case tc.done != "":
 				wantKinds = append(wantKinds, "round.closed PASS", completed)
 			case tc.verdict != "":
@@ -219,6 +224,13 @@ func TestHeadlessReader(t *testing.T) {
 			}
 			if err != nil || !slices.Equal(kinds, wantKinds) {
 				t.Fatalf("events %q, want %q: %v", kinds, wantKinds, err)
+			}
+			// Its run records break the seat's total down whole, by harness and round, failures included.
+			tk, err := task.Load(f.e, "t1")
+			noErr(t, err)
+			sp, err := tk.Spend()
+			if err != nil || sp.Total != usage || sp.Seats["reviewer-1.r1"] != usage || sp.ByHarness[st.Harness] != usage || sp.ByRound[1] != usage || len(sp.Runs) != runs || sp.Unattributed != nil {
+				t.Fatalf("spend %+v, want %+v: %v", sp, usage, err)
 			}
 		})
 	}

@@ -287,9 +287,20 @@ func (t *Task) reviewContext(ctx context.Context, e Env, n int, sha string) stri
 // Usage sums what t's seats spent, each as Seat.Spent reads it. err joins each seat.yaml or
 // ident that cannot be read.
 func (t *Task) Usage() (taskdir.Usage, error) {
+	seats, err := t.seatSpend()
+	var u taskdir.Usage
+	for _, s := range seats {
+		u = u.Add(s)
+	}
+	return u, err
+}
+
+// seatSpend is what each of t's seats spent, as Seat.Spent reads it, a seat that spent nothing
+// left out. err joins each seat.yaml or ident that cannot be read.
+func (t *Task) seatSpend() (map[string]taskdir.Usage, error) {
 	names, err := t.dir.SeatNames()
 	errs := []error{err}
-	var u taskdir.Usage
+	out := map[string]taskdir.Usage{}
 	for _, s := range names {
 		st, err := t.seat(s)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -302,10 +313,10 @@ func (t *Task) Usage() (taskdir.Usage, error) {
 		if err != nil {
 			errs = append(errs, err)
 		} else if sp := st.Spent(t.Headless(s), ierr == nil); sp != nil {
-			u = u.Add(*sp)
+			out[s] = *sp
 		}
 	}
-	return u, errors.Join(errs...)
+	return out, errors.Join(errs...)
 }
 
 // overBudget refuses what would charge t more, what being the clause that says what is refused,

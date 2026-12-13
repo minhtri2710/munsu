@@ -60,7 +60,7 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
 
 `GET /v1/tasks/{id}/events` reads the task's append-only journal, `events.jsonl` (see
 [state](state.md)): the live task's, or the newest stopped record's when the id is not live. Each
-event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`; `seq` starts at 1
+event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, and a `headless.completed` event also has `gen`, `harness` and `usage`; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
 `task.started`, `round.opened`, `round.closed`, `exchange.opened`, `exchange.settled`,
 `headless.completed` and `task.stopped`; ignore kinds you do not know. A task started before the

@@ -151,8 +151,14 @@ munsu inbox --wait`,
 			err = errors.Join(err, serr)
 			seats = nonNil(seats)
 			res := &startResult{Task: t.ID, Layout: t.Layout.Name, Seats: seats, State: verb}
+			if o.DryRun {
+				res.Plan = planOf(t.Layout)
+			}
 			line := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
+				if res.Plan != nil {
+					res.Plan.render(w)
+				}
 			}
 			if err != nil {
 				// The task runs, so stdout says what started and stderr what did not.
@@ -224,12 +230,81 @@ func (a *app) startGate(c *cobra.Command, id string, wait bool) func(*task.Task)
 // startResult is start --json; Messages is set only by a start that waits.
 type startResult struct {
 	Layout   string         `json:"layout"`
+	Plan     *startPlan     `json:"plan,omitempty"`
 	Messages []task.Message `json:"messages,omitzero"`
 	Next     string         `json:"next,omitempty"`
 	ResultTo string         `json:"result_to,omitempty"`
 	Seats    []string       `json:"seats"`
 	State    string         `json:"state"`
 	Task     string         `json:"task"`
+}
+
+// startPlan is what a dry run's resolved layout runs: each role's seats, and what a review
+// round spawns, with the limits that bound it. It predicts no number of rounds and no price.
+type startPlan struct {
+	Roles []planRole `json:"roles"`
+	// RoundReaders is how many readers each review round spawns, Metered how many of them run
+	// headless, whose runs munsu counts; a pane seat's spend is not metered.
+	RoundReaders  int     `json:"round_readers"`
+	Metered       int     `json:"metered_readers"`
+	Council       bool    `json:"council,omitempty"`
+	MaxCostUSD    float64 `json:"max_cost_usd,omitempty"`
+	MaxTokens     int64   `json:"max_tokens,omitempty"`
+	MaxSeats      int     `json:"max_seats,omitempty"`
+	ReviewTimeout string  `json:"review_timeout"`
+}
+
+type planRole struct {
+	Role     string        `json:"role"`
+	Count    int           `json:"count"`
+	Access   layout.Access `json:"access"`
+	Harness  []string      `json:"harness"`
+	HandIn   bool          `json:"hand_in,omitempty"`
+	Headless bool          `json:"headless,omitempty"`
+}
+
+func planOf(l *layout.Layout) *startPlan {
+	p := &startPlan{Roles: []planRole{}, Council: l.Council, MaxCostUSD: l.Limits.MaxCostUSD, MaxTokens: l.Limits.MaxTokens, MaxSeats: l.Limits.MaxSeats,
+		ReviewTimeout: ui.Dur(l.Watch.ReviewTimeout)}
+	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+		r := l.Roles[name]
+		p.Roles = append(p.Roles, planRole{Role: name, Count: r.Count, Access: cmp.Or(r.Access, layout.AccessWrite), Harness: nonNil([]string(r.Harness)), HandIn: r.HandIn, Headless: r.Headless})
+		if r.Access == layout.AccessRead {
+			p.RoundReaders += r.Count
+			if r.Headless {
+				p.Metered += r.Count
+			}
+		}
+	}
+	return p
+}
+
+func (p *startPlan) render(w io.Writer) {
+	for _, r := range p.Roles {
+		what := []string{string(r.Access), strings.Join(r.Harness, "/")}
+		if r.HandIn {
+			what = append(what, "hand-in")
+		}
+		if r.Headless {
+			what = append(what, "headless, metered")
+		}
+		fmt.Fprintf(w, "  %s ×%d  %s\n", r.Role, r.Count, ui.Dim(strings.Join(what, ", ")))
+	}
+	round := "a review round"
+	if p.Council {
+		round = "the council's one round"
+	}
+	limits := []string{fmt.Sprintf("%s spawns %d %s, %d metered; review_timeout %s", round, p.RoundReaders, task.Plural(p.RoundReaders, "reader", "readers"), p.Metered, p.ReviewTimeout)}
+	if p.MaxSeats > 0 {
+		limits = append(limits, fmt.Sprintf("max_seats %d", p.MaxSeats))
+	}
+	if p.MaxCostUSD > 0 {
+		limits = append(limits, fmt.Sprintf("max_cost_usd $%.4f", p.MaxCostUSD))
+	}
+	if p.MaxTokens > 0 {
+		limits = append(limits, fmt.Sprintf("max_tokens %d", p.MaxTokens))
+	}
+	fmt.Fprintln(w, "  "+ui.Dim(strings.Join(limits, " · ")))
 }
 
 type queuedStartResult struct {

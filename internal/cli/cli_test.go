@@ -457,6 +457,9 @@ func TestRefusals(t *testing.T) {
 		{"ls compact of a task", "tmux", "", []string{"ls", "fix.login", "--compact"}, "", nil},
 		{"ls since of every task", "tmux", "", []string{"ls", "--since", "x"}, "--since reads one task…munsu ls <id> --compact", nil},
 		{"ls since of a task with a cursor it did not print", "tmux", "", []string{"ls", "fix.login", "--since", "x"}, "", nil},
+		{"ls spend of every task", "tmux", "", []string{"ls", "--spend"}, "--spend reads one task…munsu ls <id> --spend", nil},
+		{"ls spend with compact", "tmux", "", []string{"ls", "fix.login", "--spend", "--compact"}, "--spend prints alone", nil},
+		{"ls spend of a task", "tmux", "", []string{"ls", "fix.login", "--spend"}, "", nil},
 		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript", nil},
 		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file", nil},
 		{"exchange trace of an unknown task", "tmux", "", []string{"exchange", "trace", "fix.logout"}, "no task fix.logout…munsu ls", nil},
@@ -1186,6 +1189,18 @@ func TestStartEmptyBrief(t *testing.T) {
 			got := r.out.String() + r.err.String()
 			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.want == "" && (code != 0 || !strings.Contains(got, `"state": "valid"`)) {
 				t.Errorf("exit %d, want %q: %s", code, tc.want, got)
+			}
+			// A dry run shows the plan its resolved layout runs, and spawns nothing.
+			if tc.want == "" {
+				var res startResult
+				noErr(t, json.Unmarshal(r.out.Bytes(), &res))
+				if p := res.Plan; p == nil || len(p.Roles) != 2 || p.Roles[0].Role != "reviewer" || p.Roles[0].Access != "read" || !slices.Equal(p.Roles[0].Harness, []string{"fake"}) ||
+					p.RoundReaders != 1 || p.Metered != 0 || p.MaxSeats != 2 || p.ReviewTimeout != "45m" || !p.Roles[1].HandIn {
+					t.Errorf("dry-run plan %+v", p)
+				}
+				if _, err := os.Stat(r.h.Tasks("new1")); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("a dry run wrote task new1: %v", err)
+				}
 			}
 		})
 	}

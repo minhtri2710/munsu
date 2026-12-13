@@ -259,6 +259,61 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	return res, data, perr, t.dir.WriteYAML(sd.SeatYAML(), st)
 }
 
+// Spend is what a task's headless runs spent, from their records: Runs is each counted run as
+// its headless.completed event recorded it, ByHarness and ByRound sum them, and Seats is each
+// seat's total as seat.yaml counts it, the one the budget reads. A seat whose events sum to less
+// than its total, as for runs counted before the journal held usage, has the rest in
+// Unattributed; a run not yet counted is in its seat's Uncollected.
+type Spend struct {
+	Total        taskdir.Usage            `json:"total"`
+	Seats        map[string]taskdir.Usage `json:"seats"`
+	ByHarness    map[string]taskdir.Usage `json:"by_harness"`
+	ByRound      map[int]taskdir.Usage    `json:"by_round"`
+	Runs         []SpendRun               `json:"runs"`
+	Unattributed map[string]int           `json:"unattributed,omitempty"`
+}
+
+type SpendRun struct {
+	Seat    string        `json:"seat"`
+	Gen     int           `json:"gen"`
+	Round   int           `json:"round,omitempty"`
+	Harness string        `json:"harness"`
+	Failed  bool          `json:"failed,omitempty"`
+	Usage   taskdir.Usage `json:"usage"`
+}
+
+// Spend reads t's spend from its seats and its journal.
+func (t *Task) Spend() (Spend, error) {
+	seats, err := t.seatSpend()
+	sp := Spend{Seats: seats, ByHarness: map[string]taskdir.Usage{}, ByRound: map[int]taskdir.Usage{}, Runs: []SpendRun{}}
+	errs := []error{err}
+	for _, u := range seats {
+		sp.Total = sp.Total.Add(u)
+	}
+	evs, err := t.dir.ReadEvents(0)
+	errs = append(errs, err)
+	counted := map[string]int{}
+	for _, ev := range evs {
+		if ev.Kind != taskdir.EventHeadlessCompleted || ev.Usage == nil {
+			continue
+		}
+		u := *ev.Usage
+		sp.Runs = append(sp.Runs, SpendRun{Seat: ev.Seat, Gen: ev.Gen, Round: ev.Round, Harness: ev.Harness, Failed: ev.Detail == "failed", Usage: u})
+		sp.ByHarness[ev.Harness] = sp.ByHarness[ev.Harness].Add(u)
+		sp.ByRound[ev.Round] = sp.ByRound[ev.Round].Add(u)
+		counted[ev.Seat] += u.Runs
+	}
+	for s, u := range sp.Seats {
+		if n := u.Runs - counted[s]; n > 0 {
+			if sp.Unattributed == nil {
+				sp.Unattributed = map[string]int{}
+			}
+			sp.Unattributed[s] = n
+		}
+	}
+	return sp, errors.Join(errs...)
+}
+
 // runUsage is one run's usage as a seat counts it: what it reported, and whether that is whole.
 func runUsage(r harness.Usage) taskdir.Usage {
 	u := taskdir.Usage{InputTokens: r.InputTokens, OutputTokens: r.OutputTokens, CostUSD: r.CostUSD, Runs: 1}
@@ -272,32 +327,23 @@ func runUsage(r harness.Usage) taskdir.Usage {
 }
 
 // completed appends the headless.completed event of generation st.Gen of seat name, its usage u,
-// unless one is past the offset st.Collecting kept.
+// unless one is past the offset st.Collecting kept. The event is the run's structured record:
+// its generation, round, harness and usage; detail says only whether it failed.
 func (t *Task) completed(e Env, name string, st *taskdir.Seat, u taskdir.Usage, failed bool) error {
-	head := fmt.Sprintf("gen=%d ", st.Gen)
 	p, err := t.dir.EventPage(st.Collecting.Offset, 0, 0)
 	if err != nil {
 		return err
 	}
 	for _, ev := range p.Events {
-		if ev.Kind == taskdir.EventHeadlessCompleted && ev.Seat == name && strings.HasPrefix(ev.Detail, head) {
+		if ev.Kind == taskdir.EventHeadlessCompleted && ev.Seat == name && ev.Gen == st.Gen {
 			return nil
 		}
 	}
-	detail := fmt.Sprintf("%sinput_tokens=%d output_tokens=%d cost_usd=%g", head, u.InputTokens, u.OutputTokens, u.CostUSD)
-	var part []string
-	if u.TokensIncomplete > 0 {
-		part = append(part, "tokens")
-	}
-	if u.CostIncomplete > 0 {
-		part = append(part, "cost")
-	}
-	if len(part) > 0 {
-		detail += " incomplete=" + strings.Join(part, ",")
-	}
+	n, _ := taskdir.ParseName(name)
+	ev := taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: name, Round: n.Round, Time: e.Sys.now(), Gen: st.Gen, Harness: st.Harness, Usage: &u}
 	if failed {
-		detail += " failed"
+		ev.Detail = "failed"
 	}
-	_, err = t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: name, Time: e.Sys.now(), Detail: detail})
+	_, err = t.dir.AppendEvent(ev)
 	return err
 }

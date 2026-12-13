@@ -263,9 +263,11 @@ type Round struct {
 	Outcome taskdir.Outcome `json:"outcome"`
 	Reasons []Reason        `json:"reasons"`
 	// Usage sums what the round's readers' headless runs spent.
-	Usage   *taskdir.Usage `json:"usage,omitempty"`
-	Age     time.Duration  `json:"-"`
-	Timeout time.Duration  `json:"-"`
+	Usage *taskdir.Usage `json:"usage,omitempty"`
+	// Due is when an open round passes review_timeout, after which the watcher stalls it.
+	Due     *time.Time    `json:"due,omitempty"`
+	Age     time.Duration `json:"-"`
+	Timeout time.Duration `json:"-"`
 }
 
 type Reason struct {
@@ -610,6 +612,8 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		rv := Round{N: r.N, Sha: r.Sha, Outcome: r.Outcome, Reasons: []Reason{}}
 		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {
 			rv.Age, rv.Timeout = time.Since(at).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
+			due := at.Add(rv.Timeout).UTC().Truncate(time.Second)
+			rv.Due = &due
 		}
 		if !in.Compact || i == len(rs)-1 {
 			rv.Reasons = reasons(t, r.N)

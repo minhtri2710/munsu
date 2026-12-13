@@ -188,6 +188,41 @@ func exchangeLine(x Exchange) string {
 
 // usageText is u in one line: its tokens and cost, an incomplete one as at least that, then what
 // it leaves out.
+// RenderSpend prints sp, task id's spend: its total, then by seat, harness and round, then each
+// run, and the runs its journal does not break down.
+func RenderSpend(w io.Writer, id string, sp task.Spend) {
+	fmt.Fprintf(w, "%s spent %s\n", ui.Bold(id), usageText(sp.Total))
+	group := func(name string, keys []string, at func(string) taskdir.Usage) {
+		if len(keys) == 0 {
+			return
+		}
+		fmt.Fprintln(w, ui.Bold(name))
+		for _, k := range keys {
+			fmt.Fprintf(w, "  %s  %s\n", k, usageText(at(k)))
+		}
+	}
+	group("by seat", slices.Sorted(maps.Keys(sp.Seats)), func(k string) taskdir.Usage { return sp.Seats[k] })
+	group("by harness", slices.Sorted(maps.Keys(sp.ByHarness)), func(k string) taskdir.Usage { return sp.ByHarness[k] })
+	var rounds []string
+	for _, n := range slices.Sorted(maps.Keys(sp.ByRound)) {
+		rounds = append(rounds, strconv.Itoa(n))
+	}
+	group("by round", rounds, func(k string) taskdir.Usage { n, _ := strconv.Atoi(k); return sp.ByRound[n] })
+	if len(sp.Runs) > 0 {
+		fmt.Fprintln(w, ui.Bold("runs"))
+	}
+	for _, r := range sp.Runs {
+		line := fmt.Sprintf("  %s gen %d %s  %s", r.Seat, r.Gen, r.Harness, usageText(r.Usage))
+		if r.Failed {
+			line += " · failed"
+		}
+		fmt.Fprintln(w, line)
+	}
+	for _, s := range slices.Sorted(maps.Keys(sp.Unattributed)) {
+		fmt.Fprintf(w, "%s %s\n", ui.Warn("!"), fmt.Sprintf("%s: %s counted in its total with no run record", s, task.Count(sp.Unattributed[s], "run")))
+	}
+}
+
 func usageText(u taskdir.Usage) string {
 	s := fmt.Sprintf("%d in · %d out tokens · $%.4f", u.InputTokens, u.OutputTokens, u.CostUSD)
 	if u.Incomplete() {

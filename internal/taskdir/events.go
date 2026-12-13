@@ -46,6 +46,11 @@ type Event struct {
 	Round    int       `json:"round,omitempty"`
 	Exchange string    `json:"exchange,omitempty"`
 	Detail   string    `json:"detail,omitempty"`
+	// Gen, Harness and Usage are a headless.completed event's: the seat generation whose run
+	// it counts, the harness that ran it, and what the run reported spending.
+	Gen     int    `json:"gen,omitempty"`
+	Harness string `json:"harness,omitempty"`
+	Usage   *Usage `json:"usage,omitempty"`
 }
 
 // Events is events.jsonl, the task's append-only journal; it moves with the task dir into its

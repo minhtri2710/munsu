@@ -5,18 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) lsCmd() *cobra.Command {
-	var tr, compact bool
+	var tr, compact, spend bool
 	var since string
 	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu ls
@@ -28,9 +30,14 @@ munsu ls --json
 # state, seats, latest round, spend, errors and steps alone, for an agent's repeated reads
 munsu ls fix.login --compact
 # only what changed since the read that printed the cursor, with the next cursor; unchanged keeps it
-munsu ls fix.login --since <cursor>`,
+munsu ls fix.login --since <cursor>
+# what the task's headless runs spent, by seat, harness, round and run
+munsu ls fix.login --spend`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
+			if spend {
+				return a.lsSpend(id, seat, tr || compact || c.Flags().Changed("since"))
+			}
 			if compact || c.Flags().Changed("since") {
 				return a.lsCompact(id, seat, tr, c.Flags().Changed("since"), since)
 			}
@@ -72,8 +79,35 @@ munsu ls fix.login --since <cursor>`,
 		}}
 	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's transcript instead of its capture")
 	c.Flags().BoolVar(&compact, "compact", false, "print state, seats, the latest round, spend, errors and steps alone; of one task, with a cursor for --since")
+	c.Flags().BoolVar(&spend, "spend", false, "of one task, print what its headless runs spent by seat, harness, round and run")
 	c.Flags().StringVar(&since, "since", "", "of one task, print only the compact sections that changed since the read that printed this cursor")
 	return c
+}
+
+// lsSpend is ls <id> --spend: the task's spend from its seats' counts and its journal, live or
+// stopped.
+func (a *app) lsSpend(id, seat string, other bool) error {
+	switch {
+	case id == "" || seat != "":
+		return errors.New("--spend reads one task; run munsu ls <id> --spend")
+	case other:
+		return errors.New("--spend prints alone; drop --compact, --since and --transcript")
+	}
+	t, err := task.Load(a.e, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		var r *task.Record
+		if r, err = task.Stopped(a.e, id); r != nil {
+			t = r.Task
+		} else if err == nil {
+			err = store.Missing(id)
+		}
+	}
+	if err != nil {
+		return err
+	}
+	sp, err := t.Spend()
+	a.emit(sp, func(w io.Writer) { snapshot.RenderSpend(w, id, sp) })
+	return err
 }
 
 // lsCompact is ls --compact of id, which reads no capture or transcript; with since set, only
