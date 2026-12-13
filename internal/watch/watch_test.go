@@ -320,7 +320,7 @@ cat "$d/$2.out" 2>/dev/null || echo '{"ok":true}'
 `
 
 type fixture struct {
-	t       *testing.T
+	t       testing.TB
 	e       task.Env
 	host    *fakeHost
 	primary string
@@ -331,7 +331,7 @@ type fixture struct {
 	sys     *sys
 }
 
-func git(t *testing.T, dir string, args ...string) string {
+func git(t testing.TB, dir string, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
 	if err != nil {
@@ -383,7 +383,7 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	noErr(t, err)
 	gc := filepath.Join(dir, "gitconfig")
@@ -694,6 +694,45 @@ func (f *fixture) stale(before *config.Config) {
 // padded is good with a trailing comment that makes it n bytes.
 func padded(good []byte, n int) []byte {
 	return append(append(append(slices.Clip(good), '#'), bytes.Repeat([]byte("x"), n-len(good)-2)...), '\n')
+}
+
+// BenchmarkFiles times one watcher file pass over tasks tasks of seats write seats each, warm:
+// idle, with nothing to route, and mail-active, after each seat posts its lead a message.
+func BenchmarkFiles(b *testing.B) {
+	for _, tasks := range []int{1, 8} {
+		for _, seats := range []int{2, 8} {
+			f := newFixture(b)
+			ly := fmt.Sprintf("name: bench\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: %d, access: write, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n", seats-1)
+			noErr(b, os.WriteFile(f.e.Home.Layouts("bench.yaml"), []byte(ly), 0o600))
+			var from []task.Env
+			for i := range tasks {
+				id := fmt.Sprintf("t%d", i)
+				f.start(id, "bench")
+				from = append(from, f.seatEnv(id, "soldier-1"))
+				for j := range seats - 1 {
+					from = append(from, f.seatEnv(id, fmt.Sprintf("helper-%d", j+1)))
+				}
+			}
+			f.files()
+			b.Run(fmt.Sprintf("tasks=%d/seats=%d/idle", tasks, seats), func(b *testing.B) {
+				for b.Loop() {
+					f.files()
+				}
+			})
+			b.Run(fmt.Sprintf("tasks=%d/seats=%d/mail", tasks, seats), func(b *testing.B) {
+				for b.Loop() {
+					b.StopTimer()
+					for _, e := range from {
+						if _, err := task.Send(e, "lead", []byte("progress"), false, false); err != nil {
+							b.Fatal(err)
+						}
+					}
+					b.StartTimer()
+					f.files()
+				}
+			})
+		}
+	}
 }
 
 func noErr(t testing.TB, err error) {
