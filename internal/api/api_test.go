@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -142,20 +143,41 @@ func TestIdempotencyKey(t *testing.T) {
 	noErr(t, err)
 	for _, id := range []string{"one", "two", "three", "four"} {
 		d := taskdir.Dir(h.Tasks(id))
-		if err := os.MkdirAll(string(d), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(d.LayoutYAML(), ly, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		noErr(t, os.MkdirAll(string(d), 0o700))
+		noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux"}))
+		noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
 	}
 	cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}}
 	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	// This serve is pid 1000, another live serve 2000; any other pid has ended.
+	self, other := proc.Ident{PID: 1000, Start: now}, proc.Ident{PID: 2000, Start: now}
+	probe := func(pid int) (proc.Ident, error) {
+		switch pid {
+		case os.Getpid():
+			return self, nil
+		case other.PID:
+			return other, nil
+		}
+		return proc.Ident{}, proc.ErrNoProcess
+	}
+	failKey := ""
+	write := func(p string, v any) error {
+		if slices.ContainsFunc(v.(receipts).Receipts, func(r receipt) bool { return r.Key == failKey && r.Status != 0 }) {
+			return errors.New("disk full")
+		}
+		return store.WriteYAML(p, v)
+	}
+	ledgerOf := func() *ledger { l := newLedger(h); l.probe, l.write = probe, write; return l }
+	seed := func(key, path, body string, owner proc.Ident, op, id, uuid string) func() {
+		return func() {
+			noErr(t, ledgerOf().change(now, func(rs []receipt) ([]receipt, error) {
+				return append(rs, receipt{Key: key, Fingerprint: fingerprint("POST", path, []byte(body)), At: now, Owner: &owner, Op: op, Task: id, UUID: uuid}), nil
+			}))
+		}
+	}
+	dead := proc.Ident{PID: 3000, Start: now}
 	serve := func() http.Handler {
-		return handler(&server{home: h, log: log.New(io.Discard, "", 0), now: func() time.Time { return now }, receipts: &ledger{home: h, running: map[string]bool{}},
+		return handler(&server{home: h, log: log.New(io.Discard, "", 0), now: func() time.Time { return now }, receipts: ledgerOf(),
 			load: func() (task.Env, error) {
 				return task.Env{Home: h, Config: cfg, Sys: task.OS(), Host: func(string) (pane.Host, error) { return deadHost{}, nil }}, nil
 			}}, NewCreds(Keys{Token: "operator-token"}))
@@ -179,7 +201,18 @@ func TestIdempotencyKey(t *testing.T) {
 		{"a restarted serve replays it", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 200, `"state":"stopped"`, true, func() { now = now.Add(receiptTTL - time.Second) }},
 		{"until its last second", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 200, `"state":"stopped"`, true, func() { now = now.Add(time.Second) }},
 		{"an expired receipt is dropped and the request runs", "/v1/tasks/two/stop", "k2", `{"uuid":"u-two"}`, 404, "task not found", false, nil},
-		{"a start with a key runs", "/v1/tasks", "s1", `{"id":"new","project":"app","brief":"work"}`, 503, "watcher is stopped", false, nil},
+		{"a start with a key runs", "/v1/tasks", "s1", `{"id":"new","project":"app","brief":"work"}`, 503, "watcher is stopped", false, func() { failKey = "w1" }},
+		{"a stop whose receipt cannot be kept is answered as indeterminate", "/v1/tasks/three/stop", "w1", `{"uuid":"u-three"}`, 500, "indeterminate", false, func() { failKey = "" }},
+		{"its retry gets the outcome its stopped task proves", "/v1/tasks/three/stop", "w1", `{"uuid":"u-three"}`, 200, `"uuid":"u-three"`, true,
+			seed("s2", "/v1/tasks", `{"id":"new","project":"app","brief":"work"}`, other, "", "", "")},
+		{"a key another live serve runs is refused", "/v1/tasks", "s2", `{"id":"new","project":"app","brief":"work"}`, 409, "still running", false,
+			seed("s3", "/v1/tasks", `{"id":"new","project":"app","brief":"work"}`, dead, "", "", "")},
+		{"a key whose serve ended before its start ran runs here", "/v1/tasks", "s3", `{"id":"new","project":"app","brief":"work"}`, 503, "watcher is stopped", false,
+			seed("s4", "/v1/tasks", `{"id":"four","project":"app","brief":"work"}`, dead, opStart, "four", "u-reused")},
+		{"a start whose task id was reused is indeterminate", "/v1/tasks", "s4", `{"id":"four","project":"app","brief":"work"}`, 409, "indeterminate", false,
+			seed("s5", "/v1/tasks", `{"id":"four","project":"app","brief":"work"}`, dead, opStart, "four", "u-four")},
+		{"a start its live task proves is replayed", "/v1/tasks", "s5", `{"id":"four","project":"app","brief":"work"}`, 201, `"uuid":"u-four"`, true, nil},
+		{"and its receipt is kept", "/v1/tasks", "s5", `{"id":"four","project":"app","brief":"work"}`, 201, `"state":"live"`, true, nil},
 	} {
 		req := httptest.NewRequest("POST", c.path, strings.NewReader(c.body))
 		req.Header.Set("Authorization", "Bearer operator-token")
@@ -196,28 +229,33 @@ func TestIdempotencyKey(t *testing.T) {
 			c.then()
 		}
 	}
-	if kept, err := (&ledger{home: h}).read(now); err != nil || len(kept) != 0 {
-		t.Fatalf("expired receipts kept: %+v: %v", kept, err)
+	kept, err := ledgerOf().read(now)
+	if err != nil || slices.ContainsFunc(kept, func(r receipt) bool {
+		return r.Key == "k2" || r.Key == "s1" || r.Key == "s3" || r.Status == 0 && r.Key != "s2" && r.Key != "s4"
+	}) || index(kept, "s4") < 0 {
+		t.Fatalf("receipts kept: %+v: %v", kept, err)
 	}
 	// A key whose request runs is refused to a second request until the first settles.
-	l := &ledger{home: h, running: map[string]bool{}}
-	if _, running, err := l.claim("k3", now); running || err != nil {
+	l := ledgerOf()
+	if _, running, err := l.claim("k3", "f", now); running || err != nil {
 		t.Fatalf("first claim: running %v: %v", running, err)
 	}
-	if _, running, _ := l.claim("k3", now); !running {
+	if _, running, _ := l.claim("k3", "f", now); !running {
 		t.Fatal("a second claim while k3 runs was not refused")
 	}
-	if err := l.settle("k3", nil); err != nil {
-		t.Fatal(err)
+	if _, running, _ := ledgerOf().claim("k3", "f", now); !running {
+		t.Fatal("a second serve's claim while k3 runs was not refused")
 	}
-	if _, running, _ := l.claim("k3", now); running {
+	noErr(t, l.settle("k3", nil, now))
+	if _, running, _ := l.claim("k3", "f", now); running {
 		t.Fatal("k3 still runs after it settled")
 	}
 	var rs []receipt
 	for i := range receiptCap + 1 {
-		rs = append(rs, receipt{Key: strconv.Itoa(i), At: now.Add(time.Duration(i) * time.Second)})
+		rs = append(rs, receipt{Key: strconv.Itoa(i), Status: 200, At: now.Add(time.Duration(i) * time.Second)})
 	}
-	if got := prune(rs, now.Add(receiptCap*time.Second)); len(got) != receiptCap || got[0].Key != "1" {
+	rs = append(rs, receipt{Key: "claim", At: now.Add(-2 * receiptTTL)})
+	if got := prune(rs, now.Add(receiptCap*time.Second)); len(got) != receiptCap+1 || got[0].Key != "claim" || got[1].Key != "1" {
 		t.Fatalf("prune kept %d receipts from %s", len(got), got[0].Key)
 	}
 }

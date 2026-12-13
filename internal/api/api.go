@@ -64,7 +64,7 @@ func (c *Creds) Store(k Keys) { c.p.Store(&k) }
 
 // Handler loads the current config before each mutation so plugin trust changes take effect.
 func Handler(home store.Home, creds *Creds, load func() (task.Env, error), log *log.Logger) http.Handler {
-	return handler(&server{home: home, load: load, log: log, now: time.Now, receipts: &ledger{home: home, running: map[string]bool{}}, tick: time.Second}, creds)
+	return handler(&server{home: home, load: load, log: log, now: time.Now, receipts: newLedger(home), tick: time.Second}, creds)
 }
 
 func handler(s *server, creds *Creds) http.Handler {
@@ -260,8 +260,11 @@ func (s *server) start(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusServiceUnavailable, "watcher is "+state+"; run munsu watch or install the watcher service", nil)
 		return
 	}
-	ran(w)
-	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, Project: in.Project, Brief: in.Brief, Layout: in.Layout, Harness: in.Harness, BriefGiven: true})
+	uuid := task.NewUUID()
+	if !s.ran(w, opStart, in.ID, uuid) {
+		return
+	}
+	t, err := task.Start(r.Context(), e, task.StartOpts{ID: in.ID, UUID: uuid, Project: in.Project, Brief: in.Brief, Layout: in.Layout, Harness: in.Harness, BriefGiven: true})
 	switch {
 	case err == nil && t.Queued != nil:
 		send(w, http.StatusAccepted, view(t, "queued"))
@@ -301,7 +304,9 @@ func (s *server) stop(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ran(w)
+	if !s.ran(w, opStop, id, in.UUID) {
+		return
+	}
 	result, err := task.Stop(r.Context(), e, id, task.StopOpts{UUID: in.UUID})
 	switch {
 	case result.Moved != nil:

@@ -29,6 +29,8 @@ import (
 
 type StartOpts struct {
 	ID, Brief, Layout, Project string
+	// UUID is a new task's UUID; empty makes one.
+	UUID string
 	// BriefGiven is set when the caller passed a brief, even an empty one.
 	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none.
@@ -253,7 +255,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 		return nil, noProject(e, o.Project)
 	}
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
-	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
+	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
 		t.UUID, t.Host, t.Lead = o.queued.UUID, o.queued.Host, o.queued.Lead
