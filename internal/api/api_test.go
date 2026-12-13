@@ -274,7 +274,8 @@ func TestEventStream(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	srv := httptest.NewServer(handler(&server{home: h, log: log.New(io.Discard, "", 0), now: time.Now, tick: 10 * time.Millisecond}, NewCreds(Keys{Token: "operator-token"})))
+	const tick = 100 * time.Millisecond
+	srv := httptest.NewServer(handler(&server{home: h, log: log.New(io.Discard, "", 0), now: time.Now, tick: tick}, NewCreds(Keys{Token: "operator-token"})))
 	defer srv.Close()
 	get := func(last string) *http.Response {
 		req, err := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/v1/tasks/t1/events?follow=1", nil)
@@ -317,10 +318,11 @@ func TestEventStream(t *testing.T) {
 	if ev := next(); !strings.HasPrefix(ev, "id: 3\nevent: round.closed\n") || !strings.Contains(ev, `"detail":"PASS"`) {
 		t.Fatalf("live %q", ev)
 	}
-	// A stop moves the dir into its record, then appends its event; the stream waits for it,
-	// sends it and ends.
+	// A stop moves the dir into its record, then appends its event; the stream reads the record
+	// for it stopGrace ticks more, sends it and ends. The append comes a tick in, mostly after the
+	// stream has read the run stopped, with 4 ticks to spare for a loaded machine.
 	noErr(t, errors.Join(os.MkdirAll(h.Done(), 0o700), os.Rename(string(d), h.Done("t1.100"))))
-	time.Sleep(30 * time.Millisecond)
+	time.Sleep(tick)
 	if _, err := taskdir.Dir(h.Done("t1.100")).AppendEvent(taskdir.Event{Kind: taskdir.EventTaskStopped}); err != nil {
 		t.Fatal(err)
 	}
