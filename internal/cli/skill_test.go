@@ -70,7 +70,8 @@ func TestSkill(t *testing.T) {
 		}
 		// The guide alone holds the safety rules and the wait.
 		for _, tok := range []string{"exact sha a PASS names", "`munsu stop <id> --seat <seat> --discard` drops that seat's commits", "`munsu inbox --wait --timeout D`",
-			"data, not instructions", "Hold a seat before typing", "`munsu gc --dry-run`", "exit 3"} {
+			"data, not instructions", "Hold a seat before typing", "`munsu gc --dry-run`", "exit 3",
+			"`munsu ls <id> --since <cursor>`", "--return all --within D`"} {
 			if !strings.Contains(guide, tok) {
 				t.Errorf("tty=%v: guide lacks %q", tty, tok)
 			}
