@@ -507,17 +507,19 @@ func TestCheckRefusals(t *testing.T) {
 		name, version, provider string
 		args                    []string
 		wantErr, wantWarn       string
+		headless                bool
 	}{
-		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", ""},
-		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
-		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
-		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone…the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt…munsu harness verify", ""},
-		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", ""},
-		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version; the last verify failed at 2026-11-14T06:41:00Z: spawn: died"},
+		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", "", false},
+		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", "", false},
+		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", "", false},
+		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone…the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt…munsu harness verify", "", false},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", "", false},
+		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version; the last verify failed at 2026-11-14T06:41:00Z: spawn: died", false},
+		{"a pane pass for a headless run", "2.1.300", "git-worktree", []string{"--x", "y"}, "no live pass for git-worktree headless with spawn fingerprint " + xy, "", true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args)}, "munsu harness verify claude --layout l --project p")
+			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args), tt.headless}, "munsu harness verify claude --layout l --project p")
 			if (tt.wantErr == "") != (err == nil) || !inOrder(fmt.Sprint(err), tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
@@ -544,7 +546,7 @@ func TestVerifiedRecord(t *testing.T) {
 	if len(got.Rows) != 2 || got.Rows[0].Date != "2026-10-19" || got.Rows[1] != other {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
-	if ok, _ := got.Pass("pi", "1.3.0", Key{"clone", ""}); !ok {
+	if ok, _ := got.Pass("pi", "1.3.0", Key{Provider: "clone"}); !ok {
 		t.Fatal("recorded pass not found")
 	}
 	x := FailedRow{Harness: "pi", Version: "1.3.0", Provider: "clone", At: "2026-10-20T01:02:03Z", Cause: "idle: x"}

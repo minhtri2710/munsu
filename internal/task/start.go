@@ -840,7 +840,7 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run " + VerifyCmd("<name>", "", "")}
+		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run " + VerifyCmd("<name>", "", "", false)}
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
@@ -876,7 +876,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 	r := t.Layout.Roles[role]
-	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args)}
+	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args), Headless: r.Headless}
 }
 
 // PassStale is why start refuses, for every role, a's live pass whose spawn fingerprint is args:
@@ -989,7 +989,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, t.Layout.Name, t.Project))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, t.Layout.Name, t.Project, t.Layout.Roles[name].Headless))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}

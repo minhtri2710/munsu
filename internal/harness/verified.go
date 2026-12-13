@@ -13,23 +13,38 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
+// VerifiedRow is a live pass. Headless marks a pass of the headless mode, which only a headless
+// role's run takes, as a pane pass only a pane seat's.
 type VerifiedRow struct {
 	Harness, Version, Provider, Args, Date string
 	Hookless                               bool `yaml:",omitempty"`
+	Headless                               bool `yaml:",omitempty"`
 }
 
 // FailedRow is the last failed verify of one harness, provider and spawn fingerprint: At is
 // RFC3339 UTC and Cause one line. A pass of the same key removes it; it never counts as a pass.
-type FailedRow struct{ Harness, Version, Provider, Args, At, Cause string }
+type FailedRow struct {
+	Harness, Version, Provider, Args, At, Cause string
+	Headless                                    bool `yaml:",omitempty"`
+}
 
-func (f FailedRow) key() Key { return Key{f.Provider, f.Args} }
+func (f FailedRow) key() Key { return Key{f.Provider, f.Args, f.Headless} }
 
 func (f FailedRow) Line() string { return "the last verify failed at " + f.At + ": " + f.Cause }
 
-type Key struct{ Provider, Args string }
+// Key is what a live pass covers: a provider and spawn fingerprint, in one mode, a pane seat's or
+// a headless run's.
+type Key struct {
+	Provider, Args string
+	Headless       bool
+}
 
 func (k Key) Describe() string {
-	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
+	mode := ""
+	if k.Headless {
+		mode = " headless"
+	}
+	return fmt.Sprintf("%s%s with spawn fingerprint %s", k.Provider, mode, k.Args)
 }
 
 // fmt prints maps sorted by key, so the fingerprint is stable. It covers the headless block,
@@ -45,7 +60,7 @@ func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args} }
+func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args, r.Headless} }
 
 type Verified struct {
 	Rows   []VerifiedRow

@@ -58,18 +58,16 @@ func TestHeadlessReader(t *testing.T) {
 				filepath.Join(bin, "out"):       "{\"type\":\"system\"}\n" + result + "\n",
 				f.e.Home.Layouts("head.yaml"):   "name: head\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n",
 			}
+			// The headless reader runs on a headless pass, which a pane pass does not stand for.
+			v, err := os.ReadFile(f.e.Home.Verified())
+			noErr(t, err)
+			files[f.e.Home.Verified()] = string(v) + "- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + ", headless: true}\n"
 			if tc.acp {
 				acp := strings.NewReplacer("name: fake", "name: fakeacp", "[fakeagent]", "[fakeacp]", "[--print, --session, \"{session}\"], format: claude-stream-json", "[acp], format: acp").Replace(fakeHarness)
 				a := &harness.Adapter{}
-				if err := store.DecodeYAML([]byte(acp), a); err != nil {
-					t.Fatal(err)
-				}
-				v, err := os.ReadFile(f.e.Home.Verified())
-				if err != nil {
-					t.Fatal(err)
-				}
+				noErr(t, store.DecodeYAML([]byte(acp), a))
 				files[f.e.Home.Harnesses("fakeacp.yaml")] = acp
-				files[f.e.Home.Verified()] = string(v) + "- {harness: fakeacp, version: \"1.0\", provider: git-worktree, args: " + a.ArgsKey("", "", nil) + "}\n"
+				files[f.e.Home.Verified()] += "- {harness: fakeacp, version: \"1.0\", provider: git-worktree, args: " + a.ArgsKey("", "", nil) + ", headless: true}\n"
 				files[f.e.Home.Layouts("head.yaml")] = strings.Replace(files[f.e.Home.Layouts("head.yaml")], "reviewer: {harness: fake,", "reviewer: {harness: fakeacp,", 1)
 				if tc.hang && tc.done == "" {
 					// The turn's deadline is its run's start, to the second, plus review_timeout by the wall clock.

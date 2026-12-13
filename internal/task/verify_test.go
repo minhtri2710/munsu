@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -272,7 +273,7 @@ func TestVerify(t *testing.T) {
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
 			sawTasks, end := tc.sim.start(f.e, h)
-			ps, err := Verify(context.Background(), f.e, "p", tc.flag, "fake")
+			ps, err := Verify(context.Background(), f.e, "p", tc.flag, "fake", false)
 			end()
 			want(t, err, tc.errWords)
 			if tc.layout == "renamed" && !strings.HasSuffix(err.Error(), tc.errWords) {
@@ -385,7 +386,7 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
 	h := verifyHost(t, f, worktree)
 	_, end := allSteps.start(f.e, h)
-	ps, err := Verify(context.Background(), f.e, "p", "", "fake")
+	ps, err := Verify(context.Background(), f.e, "p", "", "fake", false)
 	end()
 	for _, p := range ps {
 		if !p.OK() {
@@ -421,7 +422,7 @@ func crashRun(t *testing.T, f *fixture) {
 			t.Fatalf("interrupted verify left panes %v", f.host.state)
 		}
 	}()
-	Verify(context.Background(), f.e, "p", "", "fake")
+	Verify(context.Background(), f.e, "p", "", "fake", false)
 	t.Fatal("verify was not interrupted")
 }
 
@@ -659,6 +660,131 @@ func TestNeedsLayoutMissing(t *testing.T) {
 
 // TestNewRepo: the scratch repo is a new dir; anything at verify/repo, a link included, is an error and
 // leaves the link's target alone.
+// TestVerifyHeadless: --headless runs each headless read role's one turn as the watcher does,
+// with no pane host, and records a headless pass or failure that the pane mode never reads, nor
+// it the pane's. A mode with no role to pass is refused, naming the other.
+func TestVerifyHeadless(t *testing.T) {
+	const head = "name: duo\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n"
+	result := func(reply string) string {
+		return "{\"type\":\"system\"}\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"" + reply + "\",\"total_cost_usd\":0.5,\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}\n"
+	}
+	// An ACP fake answers the turn's messages, records the prompt it was sent, ends its turn with
+	// the reply, then ignores its closed stdin so only munsu's teardown ends it.
+	acpAgent := func(reply, stop string) string {
+		return "#!/bin/sh\nd=$(dirname \"$0\")\nread -r l; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}'\n" +
+			"read -r l; echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'\n" +
+			"read -r l; echo \"$l\" > \"$d/argv\"\n" + stop +
+			"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"" + reply + "\"}}}}'\n" +
+			"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"usage_update\",\"cost\":{\"amount\":0.5,\"currency\":\"USD\"}}}}'\n" +
+			"echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}}'\n" +
+			"while :; do sleep 1; done\n"
+	}
+	for _, tc := range []struct {
+		name, layout, out, run   string
+		pane, block, acp, cancel bool
+		want, errWords           string
+	}{
+		{"a reply that opens with PASS", head, result("PASS ok"), "", false, false, false, false, "spawn run reply plant", ""},
+		{"a reply that opens with PASS from a run that fails", head, result("PASS ok"), "exit 3\n", false, false, false, false, "spawn !run plant", "failed its live pass"},
+		{"a reply that opens with FAIL", head, result("FAIL no"), "", false, false, false, false, "spawn run !reply plant", "failed its live pass for git-worktree; a failed run or reply check shows the end of the run's output"},
+		{"output that is no result", head, "not json\n", "", false, false, false, false, "spawn run !reply plant", "failed its live pass"},
+		{"a run that never ends", head, "", "while :; do sleep 1; done\n", false, false, false, false, "spawn !run plant", "failed its live pass"},
+		{"a run its caller stops", head, "", "while :; do sleep 1; done\n", false, false, false, true, "spawn !run plant", "failed its live pass"},
+		{"an ACP turn that ends with PASS", head, "", acpAgent("PASS ok", ""), false, false, true, false, "spawn run reply plant", ""},
+		{"an ACP agent that exits before its turn ends", head, "", acpAgent("PASS ok", "exit 3\n"), false, false, true, false, "spawn !run plant", "failed its live pass"},
+		{"no headless role", duo, "", "", false, false, false, false, "", "layout duo runs fake only in pane roles; run munsu harness verify fake --project p"},
+		{"pane verify of only a headless role", strings.Replace(head, "soldier: {harness: fake,", "soldier: {harness: other,", 1), "", "", true, false, false, false, "", "layout duo runs fake only in headless roles; run munsu harness verify fake --project p --headless"},
+		{"a harness with no headless block", head, "", "", false, true, false, false, "", "harness fake has no headless block"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			adapter := fakeHarness + "headless: {args: [-p], format: claude-stream-json}\n"
+			if tc.block {
+				adapter = fakeHarness
+			}
+			bin := filepath.Join(filepath.Dir(f.primary), "bin")
+			// The fake records its argv, which carries the prompt, before it runs; an ACP fake
+			// records the prompt it is sent.
+			run := "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\ncat \"$d/out\"\n" + tc.run
+			if tc.acp {
+				adapter, run = fakeHarness+"headless: {args: [acp], format: acp}\n", tc.run
+			}
+			for p, body := range map[string]string{f.e.Home.Harnesses("fake.yaml"): adapter, f.e.Home.Layouts("duo.yaml"): tc.layout,
+				filepath.Join(bin, "fakeagent"): run, filepath.Join(bin, "out"): tc.out} {
+				noErr(t, os.WriteFile(p, []byte(body), 0o700))
+			}
+			os.Remove(f.e.Home.Verified())
+			f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary")}
+			// No pane host: a headless pass needs none.
+			if !tc.pane {
+				f.e.Host = func(name string) (pane.Host, error) { return nil, pane.NotInstalled(name) }
+			}
+			// A run's group is signalled for real only while the run leads it.
+			f.e.Sys.kill = func(pid int, sig syscall.Signal) error {
+				if g, err := syscall.Getpgid(-pid); pid < 0 && err == nil && g == -pid {
+					return syscall.Kill(pid, sig)
+				}
+				return nil
+			}
+			f.e.Sys.verifyWait = 2 * time.Second
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancel {
+				// The caller stops once the run has started, well within verifyWait.
+				f.e.Sys.verifyWait = time.Minute
+				go func() {
+					for {
+						if _, err := os.Stat(filepath.Join(bin, "argv")); err == nil || ctx.Err() != nil {
+							cancel()
+							return
+						}
+						time.Sleep(10 * time.Millisecond)
+					}
+				}()
+			}
+			began := time.Now()
+			ps, err := Verify(ctx, f.e, "p", "", "fake", !tc.pane)
+			want(t, err, tc.errWords)
+			if took := time.Since(began); took > 20*time.Second {
+				t.Fatalf("verify took %v", took)
+			}
+			if argv, _ := os.ReadFile(filepath.Join(bin, "argv")); len(ps) > 0 && !strings.Contains(string(argv), "You run headless") {
+				t.Fatalf("the run was not sent the prompt: %q", argv)
+			}
+			var got []string
+			for _, p := range ps {
+				for _, c := range p.Checks {
+					got = append(got, map[bool]string{true: "", false: "!"}[c.OK]+c.Name)
+				}
+				if !p.Headless || p.Seat != "reviewer-1.r1" || p.Args != argsKey(adapter, "", "") {
+					t.Fatalf("pass %+v", p)
+				}
+				if ok := p.Usage != nil && *p.Usage == (harness.Usage{InputTokens: 7, OutputTokens: 3, CostUSD: 0.5, Tokens: true, Cost: true}); ok != (strings.Contains(tc.out, "usage") || tc.acp && tc.errWords == "") {
+					t.Fatalf("usage %+v", p.Usage)
+				}
+			}
+			if strings.Join(got, " ") != tc.want {
+				t.Fatalf("checks %q, want %q", strings.Join(got, " "), tc.want)
+			}
+			v, _ := harness.LoadVerified(f.e.Home)
+			k := harness.Key{Provider: "git-worktree", Args: argsKey(adapter, "", ""), Headless: true}
+			passed, _ := v.Pass("fake", "1.0", k)
+			paneOK, _ := v.Pass("fake", "1.0", harness.Key{Provider: k.Provider, Args: k.Args})
+			_, failed := v.Failure("fake", "1.0", k)
+			_, paneFailed := v.Failure("fake", "1.0", harness.Key{Provider: k.Provider, Args: k.Args})
+			if passed != (tc.want == "spawn run reply plant") || failed != (tc.want != "" && !passed) || paneOK || paneFailed {
+				t.Fatalf("headless pass %v failure %v, pane pass %v failure %v: %+v", passed, failed, paneOK, paneFailed, v)
+			}
+			if left, _ := filepath.Glob(f.e.Home.Verify("*")); len(left) != 0 {
+				t.Fatalf("left %v", left)
+			}
+			if out, _ := exec.Command("pgrep", "-f", filepath.Join(bin, "fakeagent")).Output(); len(out) != 0 {
+				t.Fatalf("fake runs left: %s", out)
+			}
+		})
+	}
+}
+
 func TestNewRepo(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

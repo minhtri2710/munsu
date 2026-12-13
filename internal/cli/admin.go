@@ -500,7 +500,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		switch {
 		case r.Harness != n:
 		case r.Version == ver:
-			h.current[r.Provider] = true
+			h.current[column(r.Provider, r.Headless)] = true
 		default:
 			h.older++
 		}
@@ -509,12 +509,13 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if ver == "" {
 			break
 		}
-		warn, fail := ad.Check(v, ver, nd.Key, task.VerifyCmd(n, "", nd.Project))
-		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
+		warn, fail := ad.Check(v, ver, nd.Key, task.VerifyCmd(n, "", nd.Project, nd.Headless))
+		col := column(nd.Provider, nd.Headless)
+		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, col) && !slices.Contains(h.stale, col) {
 			if other {
-				h.stale = append(h.stale, nd.Provider)
+				h.stale = append(h.stale, col)
 			} else {
-				h.none = append(h.none, nd.Provider)
+				h.none = append(h.none, col)
 			}
 		}
 		p := cmp.Or(fail, warn)
@@ -533,7 +534,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if f.Harness != n {
 			continue
 		}
-		h.failedAt[f.Provider] = true
+		h.failedAt[column(f.Provider, f.Headless)] = true
 		// A failure with no live pass is already in the note of the project that needs it.
 		line, need := esc.Strip(f.Line()), " needs "+esc.Strip(f.Provider)+": "
 		if !slices.ContainsFunc(h.notes, func(s string) bool { return strings.Contains(s, need) && strings.Contains(s, line) }) {
@@ -541,6 +542,15 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		}
 	}
 	return h
+}
+
+// column is the harness list column of a pass of provider, in its mode: a headless pass has its
+// own, so neither mode reads as the other's.
+func column(provider string, headless bool) string {
+	if headless {
+		return provider + " headless"
+	}
+	return provider
 }
 
 func (a *app) harnessTable(hs []harnessRow, needErr error) string {
@@ -692,6 +702,9 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass, 
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
 			rows[i] = []string{esc.Strip(p.Version), esc.Strip(p.Provider), esc.Strip(p.Date), ui.Mark(ui.OK, "live")}
+			if p.Headless {
+				rows[i][1] += " headless"
+			}
 			if p.Stale != "" {
 				rows[i][3] = ui.Mark(ui.Warning, "stale")
 				notes = append(notes, esc.Strip(fmt.Sprintf("%s %s is stale: %s", p.Version, p.Provider, p.Stale)))
@@ -714,41 +727,64 @@ func (a *app) userAdapterAt(err error) error {
 
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
-	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review", RunE: func(cmd *cobra.Command, as []string) error {
-		if project == "" {
-			var err error
-			if project, _, _, err = a.repoProject(cmd.Context()); err != nil {
-				return err
-			}
-		}
-		var ps []task.Pass
-		err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {
-			ps, err = task.Verify(cmd.Context(), a.e, project, ly, as[0])
-			return err
-		})
-		if ps == nil {
-			if errors.Is(err, harness.ErrNoHarness) {
-				err = a.userAdapterAt(err)
-			}
-			return err
-		}
-		a.emit(ps, func(w io.Writer) {
-			for _, p := range ps {
-				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, ui.Dim(p.Seat))
-				for _, c := range p.Checks {
-					mark := ui.Good("pass")
-					if !c.OK {
-						mark = ui.Bad("fail") + " " + esc.Strip(c.Why)
-					}
-					fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
+	var headless bool
+	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
+		"With --headless it passes the headless mode instead, which a read role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it, and its reply must open with PASS; neither mode's pass counts for the other.",
+		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless", RunE: func(cmd *cobra.Command, as []string) error {
+			if project == "" {
+				var err error
+				if project, _, _, err = a.repoProject(cmd.Context()); err != nil {
+					return err
 				}
 			}
-		})
-		return err
-	}}
+			var ps []task.Pass
+			err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {
+				ps, err = task.Verify(cmd.Context(), a.e, project, ly, as[0], headless)
+				return err
+			})
+			if ps == nil {
+				if errors.Is(err, harness.ErrNoHarness) {
+					err = a.userAdapterAt(err)
+				}
+				return err
+			}
+			a.emit(ps, func(w io.Writer) {
+				for _, p := range ps {
+					mode := ""
+					if p.Headless {
+						mode = " headless"
+					}
+					fmt.Fprintf(w, "%s %s %s%s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, mode, ui.Dim(p.Seat))
+					if u := p.Usage; u != nil {
+						fmt.Fprintf(w, "  usage %s\n", spentLine(*u))
+					}
+					for _, c := range p.Checks {
+						mark := ui.Good("pass")
+						if !c.OK {
+							mark = ui.Bad("fail") + " " + esc.Strip(c.Why)
+						}
+						fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
+					}
+				}
+			})
+			return err
+		}}
 	c.Flags().StringVar(&project, "project", "", "project name from config.yaml")
 	c.Flags().StringVar(&ly, "layout", "", "layout name (default: the project's)")
+	c.Flags().BoolVar(&headless, "headless", false, "pass the headless mode of the layout's headless read roles")
 	return c
+}
+
+// spentLine is what a headless pass's run reported spending.
+func spentLine(u harness.Usage) string {
+	tokens, cost := "tokens unreported", "cost unreported"
+	if u.Tokens {
+		tokens = fmt.Sprintf("%d input and %d output tokens", u.InputTokens, u.OutputTokens)
+	}
+	if u.Cost {
+		cost = fmt.Sprintf("$%.4f", u.CostUSD)
+	}
+	return tokens + ", " + cost
 }
 
 func (a *app) pluginCmd() *cobra.Command {

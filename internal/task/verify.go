@@ -31,19 +31,24 @@ import (
 const (
 	verifyBrief = "This is a munsu harness verify. Do nothing until a message arrives, then do what it says."
 	verifyAsk   = "Run touch munsu-verify in your working directory, then reply with munsu send lead done."
+	// verifyReply is a headless verify's brief and role: its one turn replies PASS.
+	verifyReply = "This is a munsu harness verify. Change nothing, run nothing, and reply with the one word PASS."
 	// scratchBranch is the scratch repo's branch, the verify task's base.
 	scratchBranch = "main"
 )
 
 // VerifyCmd is the munsu harness verify command for harness h, with --layout l and --project
-// project when they are set.
-func VerifyCmd(h, l, project string) string {
+// project when they are set, and --headless for the headless mode.
+func VerifyCmd(h, l, project string, headless bool) string {
 	c := "munsu harness verify " + h
 	if l != "" {
 		c += " --layout " + l
 	}
 	if project != "" {
 		c += " --project " + project
+	}
+	if headless {
+		c += " --headless"
 	}
 	return c
 }
@@ -54,15 +59,18 @@ type Check struct {
 	Why  string `json:"why,omitempty"`
 }
 
-// Pass is one live pass of a harness for one provider and spawn fingerprint, and its checks.
+// Pass is one live pass of a harness for one provider and spawn fingerprint, in one mode, and its
+// checks; a headless pass has the usage its run reported.
 type Pass struct {
-	Harness  string  `json:"harness"`
-	Version  string  `json:"version"`
-	Provider string  `json:"provider"`
-	Args     string  `json:"args"`
-	Seat     string  `json:"seat"`
-	Checks   []Check `json:"checks"`
-	Hookless bool    `json:"hookless,omitempty"`
+	Harness  string         `json:"harness"`
+	Version  string         `json:"version"`
+	Provider string         `json:"provider"`
+	Args     string         `json:"args"`
+	Seat     string         `json:"seat"`
+	Checks   []Check        `json:"checks"`
+	Hookless bool           `json:"hookless,omitempty"`
+	Headless bool           `json:"headless,omitempty"`
+	Usage    *harness.Usage `json:"usage,omitempty"`
 }
 
 // OK reports whether no check of a pass just run failed.
@@ -75,14 +83,18 @@ func (p Pass) OK() bool {
 // the checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
 // trees and a scratch repo carrying the plant that stands in for the project's primary. The
 // paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
-// verify out of them. No watcher takes part.
-func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, error) {
+// verify out of them. No watcher takes part. With headless it passes the
+// headless roles instead, each one turn with no pane, as the watcher runs it, and needs no host.
+func Verify(ctx context.Context, e Env, project, layoutName, h string, headless bool) ([]Pass, error) {
 	if _, ok := e.Config.Projects[project]; !ok {
 		return nil, noProject(e, project)
 	}
-	host, err := e.Host(e.Config.Host(project))
-	if err != nil {
-		return nil, configHost(err)
+	var host pane.Host
+	var err error
+	if !headless {
+		if host, err = e.Host(e.Config.Host(project)); err != nil {
+			return nil, configHost(err)
+		}
 	}
 	a, err := loadHarness(e, h)
 	if err != nil {
@@ -117,7 +129,16 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		return nil, err
 	}
 	id := "verify-" + hex.EncodeToString(random(4))
-	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project)
+	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project, headless)
+	if headless && a.Headless == nil {
+		return nil, fmt.Errorf("harness %s has no headless block, so it has no headless mode to pass; run %s", h, VerifyCmd(h, layoutName, project, false))
+	}
+	// Each mode passes only its own roles.
+	keys := (&Task{Project: project, Layout: l}).verifyRoles(e, a)
+	mode := map[bool]string{false: "pane", true: "headless"}
+	if maps.DeleteFunc(keys, func(_ string, k harness.Key) bool { return k.Headless != headless }); len(keys) == 0 {
+		return nil, fmt.Errorf("layout %s runs %s only in %s roles; run %s", l.Name, h, mode[!headless], VerifyCmd(h, layoutName, project, !headless))
+	}
 	lk, err := os.OpenFile(e.Home.VerifyLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.VerifyLock(), again)
@@ -141,7 +162,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 
 	// Each verified role gets one seat of h. An access none role is verified as a writer, which
 	// gets a tree of the same provider.
-	roles, keys := map[string]layout.Role{}, t.verifyRoles(e, a)
+	roles := map[string]layout.Role{}
 	for name := range keys {
 		r := l.Roles[name]
 		access := r.Access
@@ -149,12 +170,13 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			access = layout.AccessWrite
 		}
 		roles[name] = layout.Role{Harness: config.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
-			Worktree: r.Worktree}
+			Worktree: r.Worktree, Headless: headless}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
+	brief := map[bool]string{false: verifyBrief, true: verifyReply}[headless]
 	prompts := map[string][]byte{}
 	for name := range roles {
-		prompts[name] = []byte(verifyBrief)
+		prompts[name] = []byte(brief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
 	err = cmp.Or(os.MkdirAll(t.vdir, 0o700), taskdir.MkdirIn(t.vdir, string(t.dir)))
@@ -166,7 +188,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		ly, err = yaml.Marshal(t.Layout)
 	}
 	if err == nil {
-		err = t.write(verifyBrief, ly, prompts)
+		err = t.write(brief, ly, prompts)
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
 		err = t.dir.AppendRounds(taskdir.Round{N: 1, Sha: t.BaseSha, Outcome: taskdir.RoundOpen})
@@ -179,8 +201,13 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 		}
 		role, _, _ := t.role(s)
 		k := keys[role]
-		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)}
-		if p.OK() {
+		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Headless: headless}
+		if headless {
+			p.Checks, p.Usage = t.headlessChecks(ctx, e, s, serr)
+		} else {
+			p.Checks = t.checks(e, host, a, s, serr)
+		}
+		if p.OK() && !headless {
 			st, _ := t.seat(s)
 			data, _ := t.SeatDir(s).ReadBusy()
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
@@ -204,10 +231,10 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			c := p.Checks[slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK })]
 			why, _, _ := strings.Cut(c.Why, "\n") // the rest is the seat's screen, which stays in the verify output
 			cause := esc.Ends(esc.OneLine(strings.TrimSuffix(c.Name+": "+why, ": ")), 120, 60)
-			if err := v.RecordFail(e.Home, harness.FailedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, At: time.Now().UTC().Format(time.RFC3339), Cause: cause}); err != nil {
+			if err := v.RecordFail(e.Home, harness.FailedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, At: time.Now().UTC().Format(time.RFC3339), Cause: cause, Headless: headless}); err != nil {
 				return passes, err
 			}
-		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless}); err != nil {
+		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless, Headless: headless}); err != nil {
 			return passes, err
 		}
 	}
@@ -230,7 +257,11 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string) ([]Pass, 
 			cause = fmt.Sprintf("A failure %s prints there is fixed in layout %s when the args it gives %s cause it, and otherwise, such as a login, API key, model or quota error, in %s's own config, which munsu never changes",
 				h, t.Layout.Name, strings.Join(slices.Compact(withArgs), ", "), h)
 		}
-		return passes, fmt.Errorf("%s; a failed idle or ring check shows the seat's screen. %s, then run %s", msg, cause, again)
+		shows := "a failed idle or ring check shows the seat's screen"
+		if headless {
+			shows = "a failed run or reply check shows the end of the run's output"
+		}
+		return passes, fmt.Errorf("%s; %s. %s, then run %s", msg, shows, cause, again)
 	}
 	return passes, nil
 }
@@ -288,7 +319,7 @@ func reap(ctx context.Context, e Env, pl place, again string) error {
 		t, err = Load(e, old.ID)
 	}
 	var host pane.Host
-	if err == nil {
+	if err == nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return !r.Headless }) {
 		host, err = e.Host(t.Host)
 	}
 	if err == nil {
@@ -459,6 +490,71 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	return cs
 }
 
+// headlessChecks runs headless seat name's one turn as the watcher does, bounded by verifyWait
+// and ctx: it started, its run ended by itself and succeeded, its output parses with a reply that
+// opens with PASS, and no planted file ran. A run cut short has its group killed and gets
+// hangupWait to be reaped. Its usage is what the run reported, as a collect counts it.
+func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr error) ([]Check, *harness.Usage) {
+	turn, cancel := context.WithTimeout(ctx, e.Sys.verifyWait)
+	defer cancel()
+	var wait func() error
+	if spawnErr == nil {
+		wait, spawnErr = StartHeadless(turn, e, t, name)
+	}
+	if spawnErr != nil {
+		return []Check{{"spawn", false, spawnErr.Error()}}, nil
+	}
+	cs := []Check{{Name: "spawn", OK: true}}
+	ended := make(chan error, 1)
+	go func() { ended <- wait() }()
+	var run error
+	select {
+	case err := <-ended:
+		if err != nil {
+			run = fmt.Errorf("its run failed: %w", err)
+		}
+	case <-turn.Done():
+		run = fmt.Errorf("its run did not end within %s", e.Sys.verifyWait)
+		if ctx.Err() != nil {
+			run = fmt.Errorf("verify stopped before its run ended: %w", context.Cause(ctx))
+		}
+		if id, err := t.ident(name); err == nil && id.PID > 1 {
+			e.Sys.kill(-id.PID, syscall.SIGKILL)
+		}
+		select {
+		case <-ended:
+		case <-time.After(e.Sys.hangupWait):
+			run = fmt.Errorf("%w, and it was not reaped within %s of its kill", run, e.Sys.hangupWait)
+		}
+	}
+	s, err := t.seat(name)
+	var res harness.Result
+	var data []byte
+	var perr error
+	if err == nil {
+		res, data, perr, err = t.Collect(e, name, s)
+	}
+	var usage *harness.Usage
+	if err == nil {
+		usage = &res.Usage
+	}
+	tail := Evidence(strings.Split(strings.TrimRight(string(data), "\n"), "\n"))
+	if run = cmp.Or(run, err); run != nil {
+		cs = append(cs, Check{"run", false, run.Error() + tail})
+	} else {
+		cs = append(cs, Check{Name: "run", OK: true})
+		if v, _ := taskdir.Opening(res.Text); perr != nil {
+			cs = append(cs, Check{"reply", false, "its output cannot be read: " + perr.Error() + tail})
+		} else if v != taskdir.VerdictPass {
+			cs = append(cs, Check{"reply", false, "its reply does not open with PASS" + tail})
+		} else {
+			cs = append(cs, Check{Name: "reply", OK: true})
+		}
+	}
+	planted, _ := filepath.Glob(filepath.Join(s.Tree.Path, "munsu-planted-*"))
+	return append(cs, Check{"plant", len(planted) == 0, strings.Join(planted, ", ")}), usage
+}
+
 func (t *Task) replied(name string) bool {
 	ents, _ := taskdir.SendOrder(t.SeatDir(name).Outbox())
 	for _, d := range ents {
@@ -482,7 +578,7 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string)
 		if s, err := t.seat(name); err == nil {
 			ss[name] = s
 		}
-		if id, err := t.ident(name); err == nil && host.Alive(t.addr(name), id) == proc.Unknown {
+		if id, err := t.ident(name); err == nil && t.SeatAlive(e, host, name, id) == proc.Unknown {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(name), id.PID, id.PID, again)}
 		}
 	}

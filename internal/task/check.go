@@ -194,7 +194,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 			}
 			// Record puts a harness's latest pass first.
 			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
-				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, VerifyCmd(n, "", "")))
+				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, VerifyCmd(n, "", "", false)))
 			}
 		}
 	}
@@ -484,13 +484,13 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 	}
 	for _, p := range ps {
 		if k, ok := uncovered(p, e.Config.Layout(p)); ok {
-			return k, VerifyCmd(h, "", p), true
+			return k, VerifyCmd(h, "", p, k.Headless), true
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
 			if k, ok := uncovered(p, ln); ok {
-				return k, VerifyCmd(h, ln, p), true
+				return k, VerifyCmd(h, ln, p, k.Headless), true
 			}
 		}
 	}
@@ -512,7 +512,7 @@ func VerifyStep(e Env, a *harness.Adapter) string {
 	if _, step, ok := verifyStep(e, v, loaded, a); ok {
 		return step
 	}
-	return VerifyCmd(a.Name, "", "")
+	return VerifyCmd(a.Name, "", "", false)
 }
 
 func uses(e Env, l *layout.Layout, ln, p string, a *harness.Adapter) (*Task, bool) {
@@ -555,10 +555,12 @@ func LayoutVerifies(e Env, name string) []string {
 			if err != nil {
 				continue
 			}
-			keys := slices.Collect(maps.Values(t.verifyRoles(e, a)))
-			if slices.ContainsFunc(keys, func(k harness.Key) bool { return !v.Covers(h, k) && !slices.Contains(listed[h], k) }) {
-				steps = append(steps, VerifyCmd(h, name, p))
-				listed[h] = append(listed[h], keys...)
+			for _, headless := range []bool{false, true} {
+				keys := slices.DeleteFunc(slices.Collect(maps.Values(t.verifyRoles(e, a))), func(k harness.Key) bool { return k.Headless != headless })
+				if slices.ContainsFunc(keys, func(k harness.Key) bool { return !v.Covers(h, k) && !slices.Contains(listed[h], k) }) {
+					steps = append(steps, VerifyCmd(h, name, p, headless))
+					listed[h] = append(listed[h], keys...)
+				}
 			}
 		}
 	}
