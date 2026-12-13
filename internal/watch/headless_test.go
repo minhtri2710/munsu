@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,13 +49,16 @@ func TestHeadlessReader(t *testing.T) {
 			noErr(t, os.MkdirAll(bin, 0o700))
 			// fakeagent prints a stream-json run and records its argv; fakeacp records its argv
 			// and the client's messages, and answers them as an ACP agent whose turn ends. A run
-			// that hands in first ends its turn once the test writes go, or never.
+			// that hands in first ends its turn once the test writes go, or never. Each writes
+			// to stderr more than a trim keeps, a result line that reads as another verdict and
+			// a key, none of which counts or reaches the lead.
+			noise := "head -c 1200000 /dev/zero | tr '\\0' x >&2\nprintf '\\n{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"FAIL stderr\"}\\napi_key=sk-live0123456789abcdef\\n' >&2\n"
 			gate := map[bool]string{false: "", true: "until [ -f \"$d/go\" ]; do sleep 0.02; done\n"}[tc.done != ""]
 			if tc.hang {
 				gate = "while :; do sleep 1; done\n"
 			}
 			files := map[string]string{
-				filepath.Join(bin, "fakeagent"): "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\n" + gate + "cat \"$d/out\"\n",
+				filepath.Join(bin, "fakeagent"): "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\n" + noise + gate + "cat \"$d/out\"\n",
 				filepath.Join(bin, "out"):       "{\"type\":\"system\"}\n" + result + "\n",
 				f.e.Home.Layouts("head.yaml"):   "name: head\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n",
 			}
@@ -76,11 +80,11 @@ func TestHeadlessReader(t *testing.T) {
 				files[filepath.Join(bin, "fakeacp")] = "#!/bin/sh\nd=$(dirname \"$0\")\nprintf '%s\\n' \"$*\" > \"$d/argv\"\n" +
 					"read -r l; echo \"$l\" > \"$d/sent\"; echo '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}'\n" +
 					"read -r l; echo '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"s1\"}}'\n" +
-					"read -r l; echo \"$l\" >> \"$d/sent\"\n" +
+					"read -r l; echo \"$l\" >> \"$d/sent\"\n" + noise +
 					"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{\"type\":\"text\",\"text\":\"" + tc.reply + "\"}}}}'\n" +
 					"echo '{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s1\",\"update\":{\"sessionUpdate\":\"usage_update\",\"cost\":{\"amount\":0.5,\"currency\":\"USD\"}}}}'\n" +
 					gate + "echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}}'\n" +
-					"echo 'agent log' >&2\nwhile read -r l; do :; done\n"
+					"while read -r l; do :; done\n"
 			}
 			for p, body := range files {
 				noErr(t, os.WriteFile(p, []byte(body), 0o700))
@@ -121,7 +125,9 @@ func TestHeadlessReader(t *testing.T) {
 				}
 				f.files()
 			}
-			testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return proc.Running(id, proc.Probe) == proc.Dead }, "the headless run never ended")
+			// The run is this process's child, reaped once it ends, so the kernel says when it is gone.
+			gone := func(pid int) func() bool { return func() bool { return syscall.Kill(pid, 0) == syscall.ESRCH } }
+			testwait.Until(t, time.Minute, 10*time.Millisecond, gone(id.PID), "the headless run never ended")
 			runs := 1
 			if tc.restart {
 				noErr(t, task.Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""))
@@ -129,7 +135,7 @@ func TestHeadlessReader(t *testing.T) {
 				if id, err = r.ReadIdent(); err != nil {
 					t.Fatal(err)
 				}
-				testwait.Until(t, time.Minute, 10*time.Millisecond, func() bool { return proc.Running(id, proc.Probe) == proc.Dead }, "the second run never ended")
+				testwait.Until(t, time.Minute, 10*time.Millisecond, gone(id.PID), "the second run never ended")
 				runs = 2
 			}
 			f.files()
@@ -153,14 +159,17 @@ func TestHeadlessReader(t *testing.T) {
 				usage = taskdir.Usage{Runs: 1, TokensIncomplete: 1, CostUSD: 0.5}
 			}
 			if st.Usage == nil || *st.Usage != usage || f.read(r.Last()) != last || st.Collected != st.Gen || st.Gen != runs || st.Collecting != nil {
-				t.Fatalf("usage %+v, last %q, collected %d of gen %d", st.Usage, f.read(r.Last()), st.Collected, st.Gen)
+				t.Fatalf("usage %+v, last %q, collected %d of gen %d; logs %q", st.Usage, f.read(r.Last()), st.Collected, st.Gen, f.logs)
 			}
 			if v := f.read(r.Verdict()); !strings.HasPrefix(v, tc.verdict) || (v == "") != (tc.verdict == "") {
 				t.Fatalf("verdict %q, want %q", v, tc.verdict)
 			}
 			exit := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), f.key("exit", "t1", "reviewer-1.r1", st.Gen)))
-			if (tc.exit == "") != (exit == "") || !strings.Contains(exit, tc.exit) {
+			if (tc.exit == "") != (exit == "") || !strings.Contains(exit, tc.exit) || strings.Contains(exit, "sk-live") {
 				t.Fatalf("exit notice %q, want %q", exit, tc.exit)
+			}
+			if fi, err := os.Lstat(r.HeadlessErr()); err != nil || fi.Mode() != 0o600 || fi.Size() > 1<<20 || !strings.Contains(f.read(r.HeadlessErr()), "[munsu cut the first") || !strings.Contains(f.read(r.HeadlessErr()), "FAIL stderr") || strings.Contains(f.read(r.HeadlessOut()), "FAIL stderr") {
+				t.Fatalf("headless.err %v %v, out %q", fi, err, f.read(r.HeadlessOut()))
 			}
 			// A collect a crash cut after its event, before seat.yaml took the count, counts the
 			// run once more on the next pass and appends no second event.

@@ -538,7 +538,7 @@ func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr 
 	if err == nil {
 		usage = &res.Usage
 	}
-	tail := Evidence(strings.Split(strings.TrimRight(string(data), "\n"), "\n"))
+	tail := Evidence(t.HeadlessTail(name, data))
 	if run = cmp.Or(run, err); run != nil {
 		cs = append(cs, Check{"run", false, run.Error() + tail})
 	} else {

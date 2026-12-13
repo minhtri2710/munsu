@@ -941,7 +941,7 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			} else if t.Headless(seat) {
-				return fmt.Errorf("seat %s runs headless and has no pane; read its run's output in %s, or see it with munsu ls %[1]s", tag, t.SeatDir(seat).HeadlessOut())
+				return fmt.Errorf("seat %s runs headless and has no pane; read its run's output in %s and its stderr in %s, or see it with munsu ls %[1]s", tag, t.SeatDir(seat).HeadlessOut(), t.SeatDir(seat).HeadlessErr())
 			}
 			ss := t.SeatDir(seat).Read()
 			ident, noIdent := ss.Ident, ss.IdentErr != nil

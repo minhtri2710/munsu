@@ -3,7 +3,9 @@ package task
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"syscall"
@@ -57,11 +59,12 @@ func (t *Task) SeatAlive(e Env, host pane.Host, name string, id proc.Ident) proc
 }
 
 // StartHeadless runs headless seat name's harness once, its own process group, in the seat's
-// tree with the seat's env, its stdout and stderr to the seat's headless.out, and writes its
-// ident. An ACP harness's stdin and stdout are the protocol instead: wait runs the turn as its
-// client and adds the turn's end to headless.out while the run lives, so a pass that finds the
-// run gone reads it, then closes the run's stdin and ends its group, as the turn is all it
-// runs for, and returns the turn's error. Otherwise wait's error is the run's exit. The turn ends at review_timeout from the run's start, or once ctx ends; its group
+// tree with the seat's env, its stdout to the seat's headless.out and its stderr to
+// headless.err, both files rather than pipes so the run outlives the watcher that started it,
+// and writes its ident. An ACP harness's stdin and stdout are the protocol instead: wait runs the
+// turn as its client and writes the turn's end to headless.out while the run lives, so a pass
+// that finds the run gone reads it, then closes the run's stdin and ends its group, as the turn
+// is all it runs for, and returns the turn's error. Otherwise wait's error is the run's exit. The turn ends at review_timeout from the run's start, or once ctx ends; its group
 // then gets hangupWait to exit on SIGTERM before SIGKILL. The caller holds the task's flock and
 // reaps the run with wait.
 func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func() error, err error) {
@@ -89,6 +92,13 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 	if err != nil {
 		return nil, err
 	}
+	diag, err := t.dir.OpenFile(t.SeatDir(name).HeadlessErr(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	// The run has its own descriptors once it starts.
+	defer diag.Close()
 	var list []string
 	for k, v := range env {
 		list = append(list, k+"="+v)
@@ -114,7 +124,7 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 		}
 		stdin, stdout = pipes[0], pipes[1]
 	}
-	pid, reap, err := proc.Start(argv, list, sp.Cwd, stdin, stdout, f)
+	pid, reap, err := proc.Start(argv, list, sp.Cwd, stdin, stdout, diag)
 	if err != nil {
 		closeAll()
 		return nil, err
@@ -157,6 +167,47 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 // headlessCap is the most of a headless run's output a collect reads.
 const headlessCap = 8 << 20
 
+// A headless run's headless.err is cut to its last DiagKeep bytes once it is over DiagCap, at the
+// collect of an ended run, or over DiagLive, by a watcher pass that finds the run alive.
+const DiagCap, DiagLive, DiagKeep = 1 << 20, 8 << 20, 64 << 10
+
+// TrimDiag cuts headless seat name's headless.err, once it is over over bytes, to its last
+// DiagKeep bytes after a line saying how much was cut. The run appends, so what a live run writes
+// after the cut lands after it, and only a write between the read and the cut is lost; an ended
+// run writes nothing, so its cut loses nothing it keeps.
+func (t *Task) TrimDiag(name string, over int64) error {
+	f, err := t.dir.OpenFile(t.SeatDir(name).HeadlessErr(), os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || fi.Size() <= over {
+		return err
+	}
+	tail := make([]byte, DiagKeep)
+	if _, err = f.ReadAt(tail, fi.Size()-DiagKeep); err != nil {
+		return err
+	}
+	if err = f.Truncate(0); err == nil {
+		_, err = f.Write(append(fmt.Appendf(nil, "[munsu cut the first %d bytes]\n", fi.Size()-DiagKeep), tail...))
+	}
+	return err
+}
+
+// HeadlessTail is the end of headless seat name's run as a notice shows it, which Evidence cuts
+// and redacts: the end of its diagnostics, else of out, its output.
+func (t *Task) HeadlessTail(name string, out []byte) []string {
+	b, _, err := store.Tail(t.SeatDir(name).HeadlessErr(), 16<<10)
+	if err != nil || strings.TrimSpace(string(b)) == "" {
+		b = out
+	}
+	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+}
+
 // Collect counts the ended run of generation st.Gen of headless seat name into st, once: it
 // adds what the run reported to st.Usage, a part not reported whole counted as such, writes its reply to
 // last.txt and appends its headless.completed event, which names the generation. The event is
@@ -168,6 +219,9 @@ const headlessCap = 8 << 20
 // with no write. The caller holds the task flock.
 func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result, data []byte, perr, err error) {
 	sd := t.SeatDir(name)
+	if err = t.TrimDiag(name, DiagCap); err != nil {
+		return res, data, perr, err
+	}
 	data, perr = store.ReadNoFollow(sd.HeadlessOut(), headlessCap)
 	switch a, aerr := harness.Load(st.Harness, e.Home.Harnesses()); {
 	case perr != nil:

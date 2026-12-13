@@ -273,9 +273,9 @@ func (c *acpClient) update(m acpMsg) {
 	}
 }
 
-// ACPLine is the line an ACP run's client adds to the run's output once its turn ends, res or
+// ACPLine is the line an ACP run's client writes as the run's output once its turn ends, res or
 // err, as ParseHeadless reads it for FormatACP: what it counted, and in incomplete what of that
-// is not the whole. It starts on a line of its own, past any partial line of the agent's stderr.
+// is not the whole.
 func ACPLine(res Result, err error) []byte {
 	type usage struct {
 		Input  int64 `json:"input_tokens"`
@@ -300,5 +300,5 @@ func ACPLine(res Result, err error) []byte {
 		l.IsError, l.Result = true, err.Error()
 	}
 	b, _ := json.Marshal(l)
-	return append(append([]byte{'\n'}, b...), '\n')
+	return append(b, '\n')
 }

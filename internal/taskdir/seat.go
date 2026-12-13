@@ -86,8 +86,12 @@ func (d SeatDir) Retry() string      { return d.at("retry") }
 func (d SeatDir) Files() string      { return d.at("files") }
 func (d SeatDir) Verdict() string    { return d.at("verdict") }
 
-// HeadlessOut is a headless seat's stdout and stderr, its run's output.
+// HeadlessOut is a headless seat's run's output, the one source of its result: its stdout, or
+// for an ACP run the line its client writes once the turn ends.
 func (d SeatDir) HeadlessOut() string { return d.at("headless.out") }
+
+// HeadlessErr is a headless seat's run's stderr, diagnostics that never count as its result.
+func (d SeatDir) HeadlessErr() string { return d.at("headless.err") }
 
 // Body is files/<req>.md, the body of the seat's hand-in or verdict req.
 func (d SeatDir) Body(req string) string { return d.at("files", req+".md") }

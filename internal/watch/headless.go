@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -65,6 +64,11 @@ func (w *watcher) headless(t *task.Task, s string) {
 	default:
 		var state proc.State
 		w.off(func() { state = t.SeatAlive(e, nil, s, id) })
+		if state != proc.Dead {
+			if err := t.TrimDiag(s, task.DiagLive); err != nil {
+				w.once(t.ID, key{"diag", seatTag(t, s)}, fmt.Sprintf("trim the diagnostics of headless seat %s: %v", seatTag(t, s), err))
+			}
+		}
 		switch {
 		case state == proc.Dead && final:
 			w.collect(t, s, st)
@@ -136,7 +140,7 @@ func (w *watcher) finish(t *task.Task, s string, st *taskdir.Seat) {
 	if perr != nil {
 		why = "its output cannot be read: " + perr.Error()
 	}
-	w.headlessEnd(t, s, st, why, strings.Split(strings.TrimRight(string(data), "\n"), "\n"))
+	w.headlessEnd(t, s, st, why, t.HeadlessTail(s, data))
 }
 
 // pending reports a hand-in of seat s that waits in handin/ for an answer; a handin/ that

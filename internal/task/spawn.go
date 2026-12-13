@@ -347,7 +347,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return err
 	}
 	// The saved screen belongs to the run that wrote it.
-	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut()} {
+	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()} {
 		if err := t.dir.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
