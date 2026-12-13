@@ -108,7 +108,7 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 		rest = append(rest, ui.Warn(fmt.Sprintf("%d unacked", s.Unacked)))
 	}
 	if u := s.Usage; u != nil {
-		rest = append(rest, ui.Dim(fmt.Sprintf("%d in · %d out tokens", u.InputTokens, u.OutputTokens)+map[bool]string{true: fmt.Sprintf(" · $%.4f", u.CostUSD)}[u.CostUSD > 0]))
+		rest = append(rest, ui.Dim(usageText(*u)))
 	}
 	var progress string
 	switch {
@@ -165,7 +165,20 @@ func stoppedLines(id string, s *Stopped) []string {
 }
 
 func roundLine(r Round) string {
-	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(OutcomeKind(r.Outcome), strings.ToUpper(string(r.Outcome)))
+	line := ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(OutcomeKind(r.Outcome), strings.ToUpper(string(r.Outcome)))
+	if r.Usage != nil {
+		line += "  " + ui.Dim(usageText(*r.Usage))
+	}
+	return line
+}
+
+// usageText is u in one line: its tokens, then its cost when the harness printed one.
+func usageText(u taskdir.Usage) string {
+	s := fmt.Sprintf("%d in · %d out tokens", u.InputTokens, u.OutputTokens)
+	if u.CostUSD > 0 {
+		s += fmt.Sprintf(" · $%.4f", u.CostUSD)
+	}
+	return s
 }
 
 func treeLine(s Seat) string {
@@ -296,6 +309,9 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 				gn.Child(sn)
 			}
 			tn.Child(gn)
+		}
+		if t.Usage != nil {
+			tn.Child(node(ui.Bold("usage")+"  "+ui.Dim(usageText(*t.Usage)), depth+1))
 		}
 		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" {
 			gn := node(ui.Bold("review"), depth+1)

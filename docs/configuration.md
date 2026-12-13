@@ -63,6 +63,17 @@ An adapter describes how to find and launch a harness, start or resume a session
 
 A layout groups roles with a `count`, `access` (`write`, `read`, or `none`), a prompt, and optional settings such as `reports_to`, `hand_in`, `headless` (a read role run with no pane; see [architecture](architecture.md#headless-readers)), and delegated permissions. It can also set seat limits and watcher timings. See the [`solo.yaml` example](../internal/layout/builtin/layouts/solo.yaml) and [`layout.Layout`](../internal/layout/layout.go). Use `munsu layout list` and `munsu layout show <name>` to inspect definitions.
 
+`limits` caps a task started with the layout:
+
+| Key | Effect |
+| --- | --- |
+| `max_seats` | Most seats, the layout's own and those spawned at run time; a layout without it spawns none. |
+| `max_depth` | Deepest spawn depth of a spawned seat (default 1). |
+| `max_cost_usd` | Budget in US dollars. Once the task's headless runs have spent this much, no new review round opens (`munsu review`, a hand-in, or a managed review is refused); the open round runs on. |
+| `max_tokens` | The same budget in input plus output tokens. |
+
+Each key must not be negative, and `max_cost_usd` must be a finite number; `0` or leaving out `max_cost_usd` or `max_tokens` sets no budget. Spend is the sum of each seat's last recorded headless usage (a harness that prints no cost adds `0` dollars); pane seats record none. `munsu ls` shows a task's usage line and each round's usage when any was recorded, and `munsu ls --json` carries them as `usage` on the task and its rounds. A running task keeps the limits of the layout it started with.
+
 A missing user asset falls back to its embedded counterpart, but an invalid user file does not silently fall back. The lookup is in [`asset.Kind.Load`](../internal/asset/asset.go).
 
 ## Worktree providers and plugins

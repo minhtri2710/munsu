@@ -152,6 +152,11 @@ type Usage struct {
 	CostUSD      float64 `yaml:"cost_usd,omitempty" json:"cost_usd,omitempty"`
 }
 
+// Add is u with v's spend added.
+func (u Usage) Add(v Usage) Usage {
+	return Usage{InputTokens: u.InputTokens + v.InputTokens, OutputTokens: u.OutputTokens + v.OutputTokens, CostUSD: u.CostUSD + v.CostUSD}
+}
+
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }
 
 // SetAttention flags the seat with attention code, set at at on the screen whose hash is hash.

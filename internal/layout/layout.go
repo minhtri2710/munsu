@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -76,6 +77,10 @@ func (r Role) KeyMissing(layout, role, h, key string) string {
 type Limits struct {
 	MaxSeats int `yaml:"max_seats,omitempty"`
 	MaxDepth int `yaml:"max_depth,omitempty"`
+	// MaxCostUSD and MaxTokens cap what a task's headless runs spent, in dollars and in input
+	// plus output tokens: once a cap is reached no new review round opens. 0 is no cap.
+	MaxCostUSD float64 `yaml:"max_cost_usd,omitempty"`
+	MaxTokens  int64   `yaml:"max_tokens,omitempty"`
 }
 
 type Watch struct {
@@ -348,6 +353,9 @@ func (l *Layout) Validate(f Facts) error {
 	}
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")
+	}
+	if c := l.Limits.MaxCostUSD; c < 0 || math.IsNaN(c) || math.IsInf(c, 0) || l.Limits.MaxTokens < 0 {
+		bad("max_cost_usd and max_tokens must be finite and not negative; 0 or leaving one out is no cap")
 	}
 	if l.Watch.SilentAfter < 0 || l.Watch.ReviewTimeout < 0 {
 		bad("watch silent_after and review_timeout must not be negative; 0 or leaving one out takes the default")

@@ -75,9 +75,11 @@ type Task struct {
 	InboxError string `json:"inbox_error,omitempty"`
 	// Queued counts the messages sent but not yet routed to an inbox, which a stopped or stale
 	// watcher leaves in the outboxes; the seats' unacked counts leave them out.
-	Queued int     `json:"queued,omitempty"`
-	Seats  []Seat  `json:"seats"`
-	Rounds []Round `json:"rounds"`
+	Queued int `json:"queued,omitempty"`
+	// Usage sums what the seats' headless runs spent.
+	Usage  *taskdir.Usage `json:"usage,omitempty"`
+	Seats  []Seat         `json:"seats"`
+	Rounds []Round        `json:"rounds"`
 	// RoundsUnreadable is why the round file cannot be read, which leaves Rounds empty.
 	RoundsUnreadable string `json:"rounds_unreadable,omitempty"`
 	// SeatsUnreadable is why the seats dir cannot be read, which leaves Seats empty.
@@ -225,8 +227,10 @@ type Round struct {
 	Sha     string          `json:"sha"`
 	Outcome taskdir.Outcome `json:"outcome"`
 	Reasons []Reason        `json:"reasons"`
-	Age     time.Duration   `json:"-"`
-	Timeout time.Duration   `json:"-"`
+	// Usage sums what the round's readers' headless runs spent.
+	Usage   *taskdir.Usage `json:"usage,omitempty"`
+	Age     time.Duration  `json:"-"`
+	Timeout time.Duration  `json:"-"`
 }
 
 type Reason struct {
@@ -402,11 +406,28 @@ func stoppedView(r *task.Record) Task {
 	rs, err := r.Task.Dir().Rounds()
 	v.RoundsUnreadable = roundsUnreadable(r.Task.Dir(), err)
 	for _, rd := range rs {
-		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N)})
+		v.Rounds = append(v.Rounds, Round{N: rd.N, Sha: rd.Sha, Outcome: rd.Outcome, Reasons: reasons(r.Task, rd.N), Usage: usage(v, r.Readers(rd.N))})
 		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
 	}
+	v.Usage = usage(v, nil)
 	v.Done = seatsDone(v)
 	return v
+}
+
+// usage sums the usage of v's seats, of only those named in names when names is not nil; nil
+// when none has any.
+func usage(v Task, names []string) *taskdir.Usage {
+	var sum taskdir.Usage
+	found := false
+	for _, s := range v.Seats {
+		if s.Usage != nil && (names == nil || slices.Contains(names, s.Name)) {
+			sum, found = sum.Add(*s.Usage), true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &sum
 }
 
 func roundsUnreadable(dir taskdir.Dir, err error) string {
@@ -545,9 +566,10 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		if at, err := dir.RoundOpened(); err == nil && r.Outcome == taskdir.RoundOpen {
 			rv.Age, rv.Timeout = time.Since(at).Truncate(time.Second), t.Layout.Watch.ReviewTimeout
 		}
-		rv.Reasons = reasons(t, r.N)
+		rv.Reasons, rv.Usage = reasons(t, r.N), usage(v, t.Readers(r.N))
 		v.Rounds = append(v.Rounds, rv)
 	}
+	v.Usage = usage(v, nil)
 	v.Done = seatsDone(v)
 	if in.CfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {

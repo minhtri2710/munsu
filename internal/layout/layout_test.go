@@ -77,6 +77,11 @@ func TestValidateRefusals(t *testing.T) {
 		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth…negative"},
 		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth…negative"},
 		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
+		{"negative max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: -0.01}\n", "max_cost_usd and max_tokens…finite and not negative"},
+		{"NaN max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: .nan}\n", "max_cost_usd and max_tokens…finite and not negative"},
+		{"infinite max_cost_usd", roles(w, rd) + "limits: {max_cost_usd: .inf}\n", "max_cost_usd and max_tokens…finite and not negative"},
+		{"negative max_tokens", roles(w, rd) + "limits: {max_tokens: -1}\n", "max_cost_usd and max_tokens…finite and not negative"},
+		{"budget caps", roles(w, rd) + "limits: {max_cost_usd: 0.5, max_tokens: 1}\n", ""},
 		{"negative review_timeout", roles(w, rd) + "watch: {review_timeout: -1m}\n", "watch silent_after and review_timeout…negative"},
 		{"negative silent_after", roles(w, rd) + "watch: {silent_after: -1m}\n", "watch silent_after and review_timeout…negative"},
 		{"unset watch durations", roles(w, rd) + "watch: {silent_after: 0s, review_timeout: 1m}\n", ""},
@@ -261,7 +266,7 @@ func TestBuiltins(t *testing.T) {
 		"solo":           writer(1),
 		"council-review": writer(3),
 		"squad": func(l *Layout) bool {
-			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{8, 1}) &&
+			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{MaxSeats: 8, MaxDepth: 1}) &&
 				l.Roles["sergeant"].HandIn && l.Roles["soldier"].Worktree == ""
 		},
 		"fleet": func(l *Layout) bool {
@@ -445,7 +450,7 @@ roles:
   soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
     worktree: clone, project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
   helper: {count: 2, access: read}
-limits: {max_seats: 3, max_depth: 2}
+limits: {max_seats: 3, max_depth: 2, max_cost_usd: 1.5, max_tokens: 100000}
 watch: {silent_after: 10m, review_timeout: 1h}
 children: {layouts: [solo], projects: [app], max: 2, depth: 2}
 `

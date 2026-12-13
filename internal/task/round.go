@@ -201,6 +201,48 @@ func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 	return fmt.Errorf("hand-in %s: commits %s were not committed by %s, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again", sha, strings.Join(odd, ", "), t.tag(seat))
 }
 
+// Usage sums what t's seats spent, each its seat.yaml's usage: its headless run's last, so a
+// rerun's replaces the one before. err joins each seat.yaml that cannot be read.
+func (t *Task) Usage() (taskdir.Usage, error) {
+	names, err := t.dir.SeatNames()
+	errs := []error{err}
+	var u taskdir.Usage
+	for _, s := range names {
+		st, err := t.seat(s)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			errs = append(errs, err)
+		case st.Usage != nil:
+			u = u.Add(*st.Usage)
+		}
+	}
+	return u, errors.Join(errs...)
+}
+
+// overBudget refuses a new round once t has spent its layout's max_cost_usd or max_tokens; a
+// usage that cannot be read refuses too while a cap is set.
+func (t *Task) overBudget() error {
+	lim := t.Layout.Limits
+	if lim.MaxCostUSD == 0 && lim.MaxTokens == 0 {
+		return nil
+	}
+	u, err := t.Usage()
+	if err != nil {
+		return fmt.Errorf("task %s has a budget, and what it spent cannot be read: %w", t.ID, err)
+	}
+	var why string
+	switch tokens := u.InputTokens + u.OutputTokens; {
+	case lim.MaxCostUSD > 0 && u.CostUSD >= lim.MaxCostUSD:
+		why = fmt.Sprintf("task %s has spent $%.4f of its max_cost_usd $%.4f", t.ID, u.CostUSD, lim.MaxCostUSD)
+	case lim.MaxTokens > 0 && tokens >= lim.MaxTokens:
+		why = fmt.Sprintf("task %s has spent %d of its max_tokens %d", t.ID, tokens, lim.MaxTokens)
+	default:
+		return nil
+	}
+	return &refusal.Refusal{Why: why + ", so no new review round opens", Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit())}
+}
+
 // convene opens a council's one round on the base sha, once.
 func (t *Task) convene(ctx context.Context, e Env) error {
 	if rs, err := t.dir.Rounds(); err != nil || !t.Layout.Council || len(rs) > 0 {
@@ -216,8 +258,11 @@ func (t *Task) convene(ctx context.Context, e Env) error {
 // and no new reader spawns. A latest round still open ends first with its verdict-less
 // readers absent; its outcome line and the new round's open line are one write, then each of
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
-// superseded. The caller holds the task flock.
+// superseded. A task at its budget opens none (overBudget). The caller holds the task flock.
 func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded taskdir.Round, err error) {
+	if err := t.overBudget(); err != nil {
+		return 0, taskdir.Round{}, err
+	}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return 0, taskdir.Round{}, err

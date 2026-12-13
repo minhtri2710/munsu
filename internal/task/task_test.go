@@ -1346,6 +1346,22 @@ func TestReviewRounds(t *testing.T) {
 	}
 }
 
+// spent commits work on t1's hand-in seat and gives it a usage of cost and tokens, split
+// between input and output.
+func spent(cost float64, tokens int64) func(*fixture, *Task) {
+	return func(f *fixture, tk *Task) {
+		f.work(tk)
+		s, err := tk.seat("soldier-1")
+		if err == nil {
+			s.Usage = &taskdir.Usage{InputTokens: tokens - tokens/2, OutputTokens: tokens / 2, CostUSD: cost}
+			err = store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+		}
+		if err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
 func TestReviewRefusals(t *testing.T) {
 	t.Parallel()
 	duoBoard := strings.Replace(duo, "name: duo", "name: board", 1)
@@ -1364,6 +1380,15 @@ func TestReviewRefusals(t *testing.T) {
 		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
 		{"hand-in head at the base sha", duoBoard, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
 		{"hand-in head committed before done", duoBoard, func(f *fixture, tk *Task) { f.work(tk) }, ""},
+		{"cost at max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.5, 0), "task t1 has spent $0.5000 of its max_cost_usd $0.5000, so no new review round opens; integrate or stop it with munsu stop t1"},
+		{"cost under max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.4999, 0), ""},
+		{"tokens at max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 100), "task t1 has spent 100 of its max_tokens 100"},
+		{"tokens under max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 99), ""},
+		{"unreadable usage with a budget", duoBoard + "limits: {max_tokens: 100}\n", func(f *fixture, tk *Task) {
+			f.work(tk)
+			os.MkdirAll(string(tk.SeatDir("helper-1")), 0o700)
+			os.WriteFile(tk.SeatDir("helper-1").SeatYAML(), []byte("usage: [\n"), 0o600)
+		}, "has a budget, and what it spent cannot be read…helper-1/seat.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
