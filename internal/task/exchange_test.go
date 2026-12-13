@@ -158,10 +158,13 @@ func TestTraceExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opened := time.Now()
+	f.e.Sys.now = func() time.Time { return opened }
 	byLead, err := OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "which config wins?", Return: taskdir.ReturnEach})
 	if err != nil {
 		t.Fatal(err)
 	}
+	f.e.Sys.now = func() time.Time { return opened.Add(time.Second) }
 	seat := f.e
 	seat.Task, seat.Seat = "t4", "soldier-1"
 	bySeat, err := OpenExchange(seat, ExchangeOpts{To: []string{"helper-1"}, Text: "is the cache warm?", Return: taskdir.ReturnAll})

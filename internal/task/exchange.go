@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -261,6 +262,7 @@ func Traces(dir taskdir.Dir, ids []string) ([]ExchangeTrace, error) {
 		}
 		out = append(out, xt)
 	}
-	slices.SortStableFunc(out, func(a, b ExchangeTrace) int { return a.Opened.Compare(b.Opened) })
+	// Opened is to the second, so the id orders a tie.
+	slices.SortFunc(out, func(a, b ExchangeTrace) int { return cmp.Or(a.Opened.Compare(b.Opened), cmp.Compare(a.ID, b.ID)) })
 	return out, nil
 }
