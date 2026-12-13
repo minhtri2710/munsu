@@ -32,6 +32,7 @@ successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 | `GET /v1/health` | `200` with `status: "ok"`, the `watcher` state (`ready`, `starting`, `stale`, `stopped` or `unknown`), and, once the watcher has written a heartbeat, `watcher_beat` (its last heartbeat) and `watcher_ready` (the end of its first pass) in UTC. |
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
+| `GET /v1/tasks/{id}/events` | `200` with the task's journal (see [Task events](#task-events)). |
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |
 | `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
 
@@ -54,6 +55,27 @@ before retrying a mutation.
 printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
   curl -fsS -H @- http://127.0.0.1:7373/v1/tasks
 ```
+
+### Task events
+
+`GET /v1/tasks/{id}/events` reads the task's append-only journal, `events.jsonl` (see
+[state](state.md)): the live task's, or the newest stopped record's when the id is not live. Each
+event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`; `seq` starts at 1
+and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
+`task.started`, `round.opened`, `round.closed`, `exchange.opened`, `exchange.settled`,
+`headless.completed` and `task.stopped`; ignore kinds you do not know. A task started before the
+journal existed has no events.
+
+- Without `follow`, the response is JSON `{"events": [...]}`: every event with a seq past
+  `after` (default 0), oldest first.
+- With `follow=1`, it is a `text/event-stream`: the same replay, then each new event as it is
+  appended (read once a second), as `id: <seq>`, `event: <kind>` and `data: <event JSON>`, with a
+  `: keep-alive` comment every 15 seconds while quiet. The stream ends after `task.stopped`
+  once that run is in its record, or when the client disconnects. A browser `EventSource`
+  reconnects with `Last-Event-ID`, which is read as `after` when `after` is not given.
+
+`after` or `Last-Event-ID` that is not a whole number of 0 or more, or `follow` other than `1`,
+gets `400`; an id with no live task or record gets `404`.
 
 ### Idempotent retries
 

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bufio"
 	"errors"
 	"io"
 	"log"
@@ -36,6 +37,7 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/v1/health", bearer, "", "", 200, `{"status":"ok","watcher":"stopped"}`},
 		{"GET", "/v1/tasks", bearer, "", "", 200, `"tasks":[]`},
 		{"GET", "/v1/tasks/not-here", bearer, "", "", 404, "task not found"},
+		{"GET", "/v1/tasks/not-here/events", bearer, "", "", 404, "task not found"},
 		{"GET", "/v1/no-route", bearer, "", "", 404, "route not found"},
 		{"DELETE", "/v1/tasks", bearer, "", "", 405, "method"},
 		{"POST", "/v1/tasks", bearer, "text/plain", "{}", 415, "Content-Type"},
@@ -87,6 +89,11 @@ func TestTaskReadAndGuards(t *testing.T) {
 	}
 	writeTask(h.Tasks("live-one"), "live-one", "u-live")
 	writeTask(h.Done("stopped-one.100"), "stopped-one", "u-stopped")
+	for _, k := range []string{taskdir.EventTaskStarted, taskdir.EventRoundOpened} {
+		if _, err := taskdir.Dir(h.Tasks("live-one")).AppendEvent(taskdir.Event{Kind: k}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}}
 	handler := Handler(h, NewCreds(Keys{Token: "operator-token"}), func() (task.Env, error) {
@@ -101,6 +108,12 @@ func TestTaskReadAndGuards(t *testing.T) {
 		{"GET", "/v1/tasks", "", 200, `"id":"live-one"`},
 		{"GET", "/v1/tasks/live-one", "", 200, `"state":"live"`},
 		{"GET", "/v1/tasks/stopped-one", "", 200, `"state":"stopped"`},
+		{"GET", "/v1/tasks/live-one/events?after=x", "", 400, "seq"},
+		{"GET", "/v1/tasks/live-one/events?after=1", "", 200, `{"events":[{"seq":2,`},
+		{"GET", "/v1/tasks/live-one/events?after=-1", "", 400, "seq"},
+		{"GET", "/v1/tasks/live-one/events", "", 200, `{"events":[{"seq":1,`},
+		{"GET", "/v1/tasks/live-one/events?follow=yes", "", 400, "follow"},
+		{"GET", "/v1/tasks/stopped-one/events", "", 200, `{"events":[]}`},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"other","brief":"work"}`, 400, "project is not configured"},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"app","brief":"work"}`, 503, "watcher is stopped"},
 		{"POST", "/v1/tasks/live-one/stop", `{"uuid":"stale-uuid"}`, 409, "UUID has changed"},
@@ -211,5 +224,87 @@ func TestIdempotencyKey(t *testing.T) {
 	}
 	if got := prune(rs, now.Add(receiptCap*time.Second)); len(got) != receiptCap || got[0].Key != "1" {
 		t.Fatalf("prune kept %d receipts from %s", len(got), got[0].Key)
+	}
+}
+
+// TestEventStream: a followed stream replays the journal past Last-Event-ID, sends an event
+// appended while it is open, and ends once its run stops; a bad Last-Event-ID is refused.
+func TestEventStream(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	ly, _, err := layout.Source("solo", h.Layouts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := taskdir.Dir(h.Tasks("t1"))
+	if err := errors.Join(os.MkdirAll(string(d), 0o700), store.WriteYAML(d.TaskYAML(), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux"}),
+		os.WriteFile(d.LayoutYAML(), ly, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{taskdir.EventTaskStarted, taskdir.EventRoundOpened} {
+		if _, err := d.AppendEvent(taskdir.Event{Kind: k}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srv := httptest.NewServer(handler(&server{home: h, log: log.New(io.Discard, "", 0), now: time.Now, tick: 10 * time.Millisecond}, NewCreds(Keys{Token: "operator-token"})))
+	defer srv.Close()
+	get := func(last string) *http.Response {
+		req, err := http.NewRequestWithContext(t.Context(), "GET", srv.URL+"/v1/tasks/t1/events?follow=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer operator-token")
+		req.Header.Set("Last-Event-ID", last)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	if resp := get("one"); resp.StatusCode != 400 {
+		t.Fatalf("Last-Event-ID one: %d", resp.StatusCode)
+	}
+	resp := get("1")
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("%d %v", resp.StatusCode, resp.Header)
+	}
+	r := bufio.NewReader(resp.Body)
+	next := func() string {
+		t.Helper()
+		var b strings.Builder
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				t.Fatalf("stream ended after %q: %v", b.String(), err)
+			}
+			if line == "\n" {
+				return b.String()
+			}
+			b.WriteString(line)
+		}
+	}
+	if ev := next(); !strings.HasPrefix(ev, "id: 2\nevent: round.opened\ndata: {\"seq\":2,") {
+		t.Fatalf("replayed %q", ev)
+	}
+	if _, err := d.AppendEvent(taskdir.Event{Kind: taskdir.EventRoundClosed, Round: 1, Detail: "PASS"}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(); !strings.HasPrefix(ev, "id: 3\nevent: round.closed\n") || !strings.Contains(ev, `"detail":"PASS"`) {
+		t.Fatalf("live %q", ev)
+	}
+	// A stop moves the dir into its record, then appends its event; the stream waits for it,
+	// sends it and ends.
+	if err := errors.Join(os.MkdirAll(h.Done(), 0o700), os.Rename(string(d), h.Done("t1.100"))); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if _, err := taskdir.Dir(h.Done("t1.100")).AppendEvent(taskdir.Event{Kind: taskdir.EventTaskStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(); !strings.HasPrefix(ev, "id: 4\nevent: task.stopped\n") {
+		t.Fatalf("stop %q", ev)
+	}
+	if rest, err := io.ReadAll(r); err != nil || strings.Contains(string(rest), "id:") {
+		t.Fatalf("after the stop: %q %v", rest, err)
 	}
 }

@@ -2,6 +2,7 @@ package taskdir
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -218,6 +219,41 @@ func TestFormats(t *testing.T) {
 			t.Errorf("ParseRecord(%q) = %q %d %v", tc.name, id, sec, ok)
 		}
 	}
+	// The journal numbers events from 1; a torn last line, as a writer that died mid-write leaves,
+	// is ended and skipped, and the next event follows the last whole one.
+	if evs, err := d.ReadEvents(0); evs != nil || err != nil {
+		t.Errorf("ReadEvents of no journal = %+v %v", evs, err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.FixedZone("x", 3600))
+	for _, ev := range []Event{{Kind: EventRoundOpened, Round: 1, Time: at}, {Kind: EventRoundClosed, Round: 1, Detail: "FAIL\x1b[2J\nmore"}} {
+		if _, err := d.AppendEvent(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err := os.OpenFile(d.Events(), os.O_WRONLY|os.O_APPEND, 0)
+	if err == nil {
+		_, err = f.WriteString(`{"seq":3,"kind":"tor`)
+		f.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev, err := d.AppendEvent(Event{Kind: EventTaskStopped}); err != nil || ev.Seq != 3 {
+		t.Errorf("AppendEvent after a torn line = %+v %v, want seq 3", ev, err)
+	}
+	if got := read(t, d.Events()); !strings.HasPrefix(got, `{"seq":1,"time":"2026-11-30T23:00:00Z","kind":"round.opened","round":1}`+"\n") || !strings.Contains(got, `"detail":"FAIL more"`) {
+		t.Errorf("events.jsonl %q", got)
+	}
+	evs, err := d.ReadEvents(1)
+	if kinds := func() (k []string) {
+		for _, ev := range evs {
+			k = append(k, fmt.Sprint(ev.Seq, ev.Kind))
+		}
+		return k
+	}(); err != nil || !slices.Equal(kinds, []string{"2round.closed", "3task.stopped"}) {
+		t.Errorf("ReadEvents(1) = %v %v", kinds, err)
+	}
+
 	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) ||
 		!slices.Equal(NoticeParts(got), []string{"exit", "t1", "soldier-2", "1"}) {
 		t.Errorf("NoticeName = %q", got)

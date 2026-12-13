@@ -429,6 +429,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 		return nil, err
 	}
 	written = true
+	e.event(t.dir, taskdir.Event{Kind: taskdir.EventTaskStarted})
 	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {

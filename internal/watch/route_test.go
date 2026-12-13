@@ -3322,6 +3322,18 @@ func TestExchangeSettle(t *testing.T) {
 			if _, err := os.Lstat(f.dir("t1").ExchangeClosed(x.ID)); (err == nil) != tc.closed {
 				t.Fatalf("closed %v, want %v", err == nil, tc.closed)
 			}
+			// The journal holds the open and one settled event per settled leg, by whoever settled it.
+			legs, lerr := f.dir("t1").Legs(x)
+			evs, err := f.dir("t1").ReadEvents(0)
+			kinds := map[string]int{}
+			for _, ev := range evs {
+				if ev.Exchange == x.ID {
+					kinds[ev.Kind]++
+				}
+			}
+			if err != nil || lerr != nil || kinds[taskdir.EventExchangeOpened] != 1 || kinds[taskdir.EventExchangeSettled] != len(legs) {
+				t.Fatalf("events %v for legs %v: %v %v", kinds, legs, err, lerr)
+			}
 		})
 	}
 }

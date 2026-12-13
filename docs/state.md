@@ -46,6 +46,7 @@ Representative paths are shown below; not every host, seat or task creates every
       brief.md
       roles/<role>.md
       round
+      events.jsonl               # append-only journal; moves into the stopped record
       delivery/<plugin>.yaml     # pinned SHA, last check and status; moves into the stopped record
       seats/
         lead/
@@ -75,4 +76,5 @@ Representative paths are shown below; not every host, seat or task creates every
 - **Mail.** `send` writes a UUID-named file with `from:`, `to:`, optional `steer: yes`, a blank line, and the body. The watcher links delivered mail into the inbox and removes it from the sender's outbox. System notices use keyed names. `inbox` records acknowledgments as separate files; opening a mailbox file yourself does not acknowledge it.
 - **Requests and hand-ins.** A delegated command writes a YAML request in `rw/req/`; `done` writes YAML at `rw/done`. The watcher processes these and can post a result notice. See [`task/request.go`](../internal/task/request.go) and [`taskdir/handin.go`](../internal/taskdir/handin.go).
 - **Review records.** The plain-text `round` file records `N SHA open` and then `N SHA OUTCOME` as each round concludes. The reader's `verdict` file records the vote or absence. See [`taskdir/round.go`](../internal/taskdir/round.go).
+- **Task journal.** `events.jsonl` holds one JSON event per line, `{seq, time, kind, seat?, round?, exchange?, detail?}`, with `seq` from 1 and one more per event. munsu (start, review, exchange open and reply, stop) and the watcher (round outcomes, legs it settles, headless results) append to it under the file's own flock, which no one holds while waiting on another lock; a write that fails is warned or logged and changes nothing else. A torn last line is skipped. `munsu serve` reads it at `GET /v1/tasks/{id}/events`. See [`taskdir/events.go`](../internal/taskdir/events.go).
 - **Watcher health.** `watch.pid` identifies the watcher; YAML `watch.beat` records process identity, time, and readiness. The watcher checks files on a one-second loop and polls panes and refreshes its periodic heartbeat on a 30-second cadence.

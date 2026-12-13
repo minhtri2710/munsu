@@ -239,6 +239,7 @@ func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, rea
 		w.once(t.ID, key{"tally", fmt.Sprintf("%s %d", t.ID, rd.N)}, fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
 	}
+	w.event(t, taskdir.Event{Kind: taskdir.EventRoundClosed, Round: rd.N, Detail: string(out)})
 	w.tell(t, rd, out, reads, tip)
 	return true
 }

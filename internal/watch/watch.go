@@ -454,6 +454,15 @@ func rotate(h store.Home, l *log.Logger) {
 	}
 }
 
+// event appends ev to t's journal at the watcher's clock; a journal it cannot write is logged
+// once per task and kind.
+func (w *watcher) event(t *task.Task, ev taskdir.Event) {
+	ev.Time = w.sys.now()
+	if _, err := w.taskDir(t.ID).AppendEvent(ev); err != nil {
+		w.once(t.ID, key{"event " + ev.Kind, t.ID}, fmt.Sprintf("task %s: event %s: %v", t.ID, ev.Kind, err))
+	}
+}
+
 // id is the task k is about, "" for none.
 func (w *watcher) once(id string, k key, msg string) {
 	if _, ok := w.logged[k]; !ok {

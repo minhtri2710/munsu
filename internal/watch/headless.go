@@ -83,6 +83,8 @@ func (w *watcher) finish(t *task.Task, s string, st *taskdir.Seat) {
 			st.Usage = &u
 			w.saveSeat(t, s, st)
 			w.taskDir(t.ID).WriteFile(sd.Last(), []byte(res.Text+"\n"), 0o600)
+			w.event(t, taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: s,
+				Detail: fmt.Sprintf("input_tokens=%d output_tokens=%d cost_usd=%g", u.InputTokens, u.OutputTokens, u.CostUSD)})
 		}
 		// The run's own munsu done comes first; a hand-in left pending, as one whose round
 		// cannot be read, waits for a later pass.

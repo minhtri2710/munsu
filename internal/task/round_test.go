@@ -161,6 +161,12 @@ func TestReviewSupersedes(t *testing.T) {
 			if wantSup := (tc.decided == ""); (sup.N == 1) != wantSup || wantSup && string(sup.Outcome) != tc.want {
 				t.Fatalf("superseded %+v", sup)
 			}
+			evs, err := tk.dir.ReadEvents(0)
+			closed := slices.IndexFunc(evs, func(ev taskdir.Event) bool { return ev.Kind == taskdir.EventRoundClosed && ev.Round == 1 })
+			if last := evs[len(evs)-1]; err != nil || last.Kind != taskdir.EventRoundOpened || last.Round != 2 || (closed >= 0) != (tc.decided == "") ||
+				closed >= 0 && evs[closed].Detail != tc.want+" superseded" {
+				t.Fatalf("events %+v: %v", evs, err)
+			}
 			for _, r := range tk.Readers(1) {
 				m, _ := tk.SeatDir(r).ReadMark()
 				if slices.Contains(tc.absent, r) != (m == taskdir.SupersededBy(2)) {

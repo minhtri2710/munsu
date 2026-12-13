@@ -48,7 +48,9 @@ func (w *watcher) exchanges(t *task.Task) {
 				}
 				l = taskdir.Leg{State: taskdir.LegLost, At: now.Round(0), Why: why}
 			}
-			if err := dir.Settle(id, s, l); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err := dir.Settle(id, s, l); err == nil {
+				w.event(t, taskdir.Event{Kind: taskdir.EventExchangeSettled, Seat: s, Exchange: id, Detail: string(l.State)})
+			} else if !errors.Is(err, fs.ErrExist) {
 				w.once(t.ID, key{"exchange", id}, fmt.Sprintf("exchange %s of task %s: settle %s: %v", id, t.ID, s, err))
 				continue
 			}

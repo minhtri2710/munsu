@@ -41,6 +41,8 @@ type server struct {
 	log      *log.Logger
 	now      func() time.Time
 	receipts *ledger
+	// tick paces a followed event stream's reads of its journal.
+	tick time.Duration
 }
 
 // Keys are serve's credentials: the API token, and the webhook signing secret when any
@@ -62,7 +64,7 @@ func (c *Creds) Store(k Keys) { c.p.Store(&k) }
 
 // Handler loads the current config before each mutation so plugin trust changes take effect.
 func Handler(home store.Home, creds *Creds, load func() (task.Env, error), log *log.Logger) http.Handler {
-	return handler(&server{home: home, load: load, log: log, now: time.Now, receipts: &ledger{home: home, running: map[string]bool{}}}, creds)
+	return handler(&server{home: home, load: load, log: log, now: time.Now, receipts: &ledger{home: home, running: map[string]bool{}}, tick: time.Second}, creds)
 }
 
 func handler(s *server, creds *Creds) http.Handler {
@@ -77,6 +79,7 @@ func handler(s *server, creds *Creds) http.Handler {
 		list(w, r)
 	})
 	mux.HandleFunc("/v1/tasks/{id}", route(http.MethodGet, s.get))
+	mux.HandleFunc("/v1/tasks/{id}/events", route(http.MethodGet, s.events))
 	mux.HandleFunc("/v1/tasks/{id}/stop", route(http.MethodPost, s.idempotent(s.stop)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusNotFound, "route not found", nil)

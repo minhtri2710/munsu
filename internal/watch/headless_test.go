@@ -3,6 +3,7 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,21 @@ func TestHeadlessReader(t *testing.T) {
 			var rd []taskdir.Round
 			if rd, err = f.dir("t1").Rounds(); err != nil || tc.verdict != "" && rd[0].Outcome != taskdir.RoundPass {
 				t.Fatalf("rounds %+v %v", rd, err)
+			}
+			evs, err := f.dir("t1").ReadEvents(0)
+			var kinds []string
+			for i, ev := range evs {
+				if ev.Seq != int64(i+1) {
+					t.Fatalf("event %d has seq %d", i, ev.Seq)
+				}
+				kinds = append(kinds, ev.Kind+" "+ev.Seat+ev.Detail)
+			}
+			wantKinds := []string{"task.started ", "round.opened " + rd[0].Sha, "headless.completed reviewer-1.r1input_tokens=7 output_tokens=3 cost_usd=0.5"}
+			if tc.verdict != "" {
+				wantKinds = append(wantKinds, "round.closed PASS")
+			}
+			if err != nil || !slices.Equal(kinds, wantKinds) {
+				t.Fatalf("events %q, want %q: %v", kinds, wantKinds, err)
 			}
 		})
 	}

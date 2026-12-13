@@ -1819,8 +1819,13 @@ func TestStopReusedID(t *testing.T) {
 		}
 		last = tk.UUID
 	}
-	if r, err := Stopped(f.e, "t1"); err != nil || r.UUID != last {
+	r, err := Stopped(f.e, "t1")
+	if err != nil || r.UUID != last {
 		t.Fatalf("newest record %+v, want task %s: %v", r, last, err)
+	}
+	// Each run's journal moves into its own record and ends with its stop.
+	if evs, err := r.Dir().ReadEvents(0); err != nil || len(evs) != 2 || evs[0].Kind != taskdir.EventTaskStarted || evs[1].Kind != taskdir.EventTaskStopped || evs[1].Detail != string(StopCommand) {
+		t.Fatalf("record events %+v: %v", evs, err)
 	}
 }
 

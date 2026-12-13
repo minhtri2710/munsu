@@ -74,12 +74,15 @@ func OpenExchange(e Env, o ExchangeOpts) (taskdir.Exchange, error) {
 	if err := t.dir.OpenExchange(x); err != nil {
 		return taskdir.Exchange{}, err
 	}
+	e.event(t.dir, taskdir.Event{Kind: taskdir.EventExchangeOpened, Seat: x.From, Exchange: x.ID, Detail: strings.Join(x.To, " ")})
 	var errs []error
 	for _, s := range x.To {
 		if _, err := Send(e, id+"/"+s, []byte(exchangeAsk(x)), false, false); err != nil {
 			errs = append(errs, fmt.Errorf("%s/%s: %w", id, s, err))
 			if serr := t.dir.Settle(x.ID, s, taskdir.Leg{State: taskdir.LegLost, At: x.Opened, Why: "its ask was not sent: " + esc.OneLine(err.Error())}); serr != nil {
 				errs = append(errs, serr)
+			} else {
+				e.event(t.dir, taskdir.Event{Kind: taskdir.EventExchangeSettled, Seat: s, Exchange: x.ID, Detail: string(taskdir.LegLost)})
 			}
 		}
 	}
@@ -129,6 +132,9 @@ func ReplyExchange(e Env, id, text string) error {
 	if errors.Is(err, fs.ErrExist) {
 		l, _ := dir.ReadLeg(id, e.Seat)
 		return &refusal.Refusal{Why: fmt.Sprintf("your leg of exchange %s is already settled %s", id, l.State), Step: Step(e.Up(), "tell %s anything more")}
+	}
+	if err == nil {
+		e.event(dir, taskdir.Event{Kind: taskdir.EventExchangeSettled, Seat: e.Seat, Exchange: id, Detail: string(taskdir.LegReplied)})
 	}
 	return err
 }

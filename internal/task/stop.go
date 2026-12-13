@@ -565,6 +565,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	}
 	rec := *t
 	rec.dir = taskdir.Dir(done)
+	e.event(rec.dir, taskdir.Event{Kind: taskdir.EventTaskStopped, Detail: string(o.why())})
 	if pending {
 		rec.dir.Remove(rec.dir.StopPending())
 	}

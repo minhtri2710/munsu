@@ -120,6 +120,15 @@ func (e Env) warn(s string) {
 	}
 }
 
+// event appends ev to dir's journal, stamped by e's clock; a journal that cannot be written is
+// warned of and changes nothing else.
+func (e Env) event(dir taskdir.Dir, ev taskdir.Event) {
+	ev.Time = e.Sys.now()
+	if _, err := dir.AppendEvent(ev); err != nil {
+		e.warn(fmt.Sprintf("event %s: %v", ev.Kind, err))
+	}
+}
+
 var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
 
 // verifyID is whether id has the form of a harness verify task's id, which no task id can take.
