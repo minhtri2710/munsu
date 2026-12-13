@@ -217,9 +217,8 @@ func TestFormats(t *testing.T) {
 		_, err = f.WriteString(`{"seq":3,"kind":"tor`)
 		f.Close()
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
+	noErr(t, err)
+	size, serr := d.EventsSize()
 	if ev, err := d.AppendEvent(Event{Kind: EventTaskStopped}); err != nil || ev.Seq != 3 {
 		t.Errorf("AppendEvent after a torn line = %+v %v, want seq 3", ev, err)
 	}
@@ -234,6 +233,51 @@ func TestFormats(t *testing.T) {
 		return k
 	}(); err != nil || !slices.Equal(kinds, []string{"2round.closed", "3task.stopped"}) {
 		t.Errorf("ReadEvents(1) = %v %v", kinds, err)
+	}
+	// A page from an offset kept before an append reads that append alone, the torn line skipped.
+	if p, err := d.EventPage(size, 0, 0); serr != nil || err != nil || len(p.Events) != 1 || p.Events[0].Seq != 3 {
+		t.Errorf("EventPage(%d) = %+v %v %v", size, p, err, serr)
+	}
+	// A long journal: SeekEvents skips to a line start just before the first event past after,
+	// pages of a limit resume at Next with no gap or repeat, and a line not yet ended waits.
+	for range 2000 {
+		if _, err := d.AppendEvent(Event{Kind: EventRoundOpened, Detail: strings.Repeat("x", 100)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, _ := d.EventsSize()
+	for _, after := range []int64{0, 2, 1000, 2002, 2003, 5000} {
+		off, err := d.SeekEvents(after)
+		p, perr := d.EventPage(off, after, 0)
+		want := max(0, min(2003-after, 2003))
+		if err != nil || perr != nil || int64(len(p.Events)) != want || want > 0 && p.Events[0].Seq != after+1 || after == 1000 && off < full*2/5 {
+			t.Errorf("SeekEvents(%d) = %d of %d: %d events %v %v", after, off, full, len(p.Events), err, perr)
+		}
+	}
+	f, err = os.OpenFile(d.Events(), os.O_WRONLY|os.O_APPEND, 0)
+	if err == nil {
+		_, err = f.WriteString(`{"seq":2004,"kind":"round.op`)
+		f.Close()
+	}
+	noErr(t, err)
+	var seqs []int64
+	for p := (EventPage{More: true}); p.More; {
+		if p, err = d.EventPage(p.Next, 1990, 4); err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range p.Events {
+			seqs = append(seqs, ev.Seq)
+		}
+		if p.Next > full {
+			t.Fatalf("page ended at %d, past the whole lines to %d", p.Next, full)
+		}
+	}
+	want := make([]int64, 13)
+	for i := range want {
+		want[i] = 1991 + int64(i)
+	}
+	if !slices.Equal(seqs, want) {
+		t.Errorf("pages read %v", seqs)
 	}
 
 	if got := NoticeName("exit", "t1", "soldier-2", "1"); got != "exit_t1_soldier-2_1" || !IsNotice(got) || IsMail(got) ||

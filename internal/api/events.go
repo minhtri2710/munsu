@@ -20,10 +20,15 @@ const keepAlive = 15 * time.Second
 // task.stopped event.
 const stopGrace = 5
 
-// events serves a task's journal past a seq: as one JSON list, or with follow=1 as a
+// pageMax is the most events one response or one stream write takes from the journal.
+const pageMax = 1000
+
+// events serves a task's journal past a seq: as one JSON page, or with follow=1 as a
 // text/event-stream that replays it and then sends each new event until the task stops or the
 // client leaves. The seq comes from after, else the Last-Event-ID header a reconnecting
-// EventSource sends, else 0.
+// EventSource sends, else 0. A page holds at most limit events, pageMax by default, and says
+// whether more follow, and the run's uuid, which a next page passes so it reads the same run
+// even if the id was reused.
 func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	from := q.Get("after")
@@ -43,24 +48,37 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "follow takes 1, or is left out", nil)
 		return
 	}
+	limit := pageMax
+	if l := q.Get("limit"); l != "" {
+		if limit, err = strconv.Atoi(l); err != nil || limit < 1 || limit > pageMax {
+			fail(w, http.StatusBadRequest, "limit takes a whole number from 1 to 1000", nil)
+			return
+		}
+	}
 	id := r.PathValue("id")
-	dir, live, uuid, err := s.journal(id, "")
+	dir, live, uuid, err := s.journal(id, q.Get("uuid"))
+	if err == nil && dir == "" {
+		err = store.Missing(id)
+	}
+	var off int64
+	if err == nil {
+		off, err = dir.SeekEvents(after)
+	}
 	if err != nil {
 		s.taskError(w, err, nil)
 		return
 	}
-	evs, err := dir.ReadEvents(after)
+	page, err := dir.EventPage(off, after, limit)
 	if err != nil {
 		s.taskError(w, err, nil)
 		return
 	}
 	if follow == "" {
-		if evs == nil {
-			evs = []taskdir.Event{}
-		}
 		send(w, http.StatusOK, struct {
 			Events []taskdir.Event `json:"events"`
-		}{evs})
+			More   bool            `json:"more"`
+			UUID   string          `json:"uuid"`
+		}{append([]taskdir.Event{}, page.Events...), page.More, uuid})
 		return
 	}
 	rc := http.NewResponseController(w)
@@ -70,33 +88,39 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	tick, quiet := time.NewTicker(s.tick), time.Now()
 	defer tick.Stop()
 	// A stop appends task.stopped just after it moves the dir into its record, so a run seen
-	// stopped is read a few ticks more for it; a stop whose append failed sends none.
+	// stopped is read a few ticks more for it; a stop whose append failed sends none. The
+	// journal moves with its dir, so the offset read to stays good in the record.
 	grace, stopped := stopGrace, false
 	for {
-		for _, ev := range evs {
+		for _, ev := range page.Events {
 			data, _ := json.Marshal(ev)
 			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Kind, data)
 			after, quiet = ev.Seq, time.Now()
 			stopped = stopped || ev.Kind == taskdir.EventTaskStopped
 		}
+		off = page.Next
 		if time.Since(quiet) >= keepAlive {
 			fmt.Fprint(w, ": keep-alive\n\n")
 			quiet = time.Now()
 		}
-		if !live {
+		if !live && !page.More {
 			grace--
 		}
-		if err := rc.Flush(); err != nil || !live && (stopped || grace < 0) {
+		if err := rc.Flush(); err != nil || !live && !page.More && (stopped || grace < 0) {
 			return
 		}
-		select {
-		case <-r.Context().Done():
+		if !page.More {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-tick.C:
+			}
+		} else if r.Context().Err() != nil {
 			return
-		case <-tick.C:
 		}
-		evs = nil
+		page = taskdir.EventPage{Next: off}
 		if dir, live, _, err = s.journal(id, uuid); err == nil && dir != "" {
-			evs, err = dir.ReadEvents(after)
+			page, err = dir.EventPage(off, after, pageMax)
 		}
 		if err != nil {
 			s.log.Printf("events of task %s: %v", id, err)

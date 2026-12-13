@@ -105,7 +105,12 @@ func TestTaskReadAndGuards(t *testing.T) {
 		{"GET", "/v1/tasks/live-one/events?after=-1", "", 400, "seq"},
 		{"GET", "/v1/tasks/live-one/events", "", 200, `{"events":[{"seq":1,`},
 		{"GET", "/v1/tasks/live-one/events?follow=yes", "", 400, "follow"},
-		{"GET", "/v1/tasks/stopped-one/events", "", 200, `{"events":[]}`},
+		{"GET", "/v1/tasks/live-one/events?limit=1001", "", 400, "limit"},
+		{"GET", "/v1/tasks/live-one/events?limit=1", "", 200, `{"events":[{"seq":1,`},
+		{"GET", "/v1/tasks/live-one/events?limit=1", "", 200, `}],"more":true,"uuid":"u-live"}`},
+		{"GET", "/v1/tasks/live-one/events?after=1&limit=1", "", 200, `"more":false`},
+		{"GET", "/v1/tasks/live-one/events?uuid=u-stopped", "", 404, "task not found"},
+		{"GET", "/v1/tasks/stopped-one/events?uuid=u-stopped", "", 200, `{"events":[],"more":false,"uuid":"u-stopped"}`},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"other","brief":"work"}`, 400, "project is not configured"},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"app","brief":"work"}`, 503, "watcher is stopped"},
 		{"POST", "/v1/tasks/live-one/stop", `{"uuid":"stale-uuid"}`, 409, "UUID has changed"},
@@ -286,6 +291,20 @@ func TestEventStream(t *testing.T) {
 	}
 	if rest, err := io.ReadAll(r); err != nil || strings.Contains(string(rest), "id:") {
 		t.Fatalf("after the stop: %q %v", rest, err)
+	}
+	// A replay longer than a page streams every event once, in order, across pages.
+	for range pageMax + 200 {
+		if _, err := taskdir.Dir(h.Done("t1.100")).AppendEvent(taskdir.Event{Kind: taskdir.EventRoundOpened}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := get("0")
+	defer long.Body.Close()
+	all, err := io.ReadAll(long.Body)
+	text := "\n" + string(all)
+	ids := strings.Count(text, "\nid: ")
+	if err != nil || ids != pageMax+204 || !strings.Contains(text, "\nid: 1\n") || !strings.Contains(text, "\nid: 1204\nevent: round.opened") || strings.Index(text, "\nid: 1000\n") > strings.Index(text, "\nid: 1001\n") {
+		t.Fatalf("a long replay sent %d events: %v", ids, err)
 	}
 }
 
