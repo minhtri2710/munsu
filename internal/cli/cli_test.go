@@ -478,6 +478,7 @@ func TestRefusals(t *testing.T) {
 		"send to a held seat on a TTY":                         {"is on hold", "once munsu hold fix.login/soldier-2 --off runs"},
 		"a seat's hand-in with no ready watcher":               {"so the hand-in waits for it; it moves once a watcher runs"},
 		"status from a seat with no ready watcher":             {"watcher is stopped", "status display waits", "once a watcher runs", `"status": true`},
+		"restart with a ready watcher on a TTY":                {"fix.login/soldier-1 restarted", "Next: munsu inbox fix.login --wait --timeout 5m"},
 		"send with a stale watcher":                            {"watcher is stale", "the message waits", "munsu watch"},
 		"release with no ready watcher":                        {"so the released messages wait for it; install its service with munsu service install"},
 		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
@@ -610,6 +611,7 @@ func TestRefusals(t *testing.T) {
 			launchChild(t, r, true)
 		}},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
+		{"restart with a ready watcher on a TTY", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
 		{"review with no ready watcher of a registered service", "tmux", "", []string{"review", "fix.login"}, "restart its service with munsu service restart", registeredStopped},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "of project app is not a git repository", nil},
 		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a
@@ -670,6 +672,9 @@ func TestRefusals(t *testing.T) {
 				if !strings.Contains(r.out.String()+got, w) {
 					t.Errorf("want %q in %s%s", w, r.out.String(), got)
 				}
+			}
+			if next := strings.Contains(got, "Next:"); next && !slices.ContainsFunc(warns[c.name], func(w string) bool { return strings.HasPrefix(w, "Next:") }) {
+				t.Errorf("a Next line off a TTY, in a seat or on a refusal: %s", got)
 			}
 		})
 	}
@@ -831,6 +836,9 @@ func TestStopChildrenFlag(t *testing.T) {
 		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
 			t.Errorf("%s: tasks %v after the stop", c.args, names)
 		}
+		if next := strings.Contains(r.err.String(), "Next: munsu ls"); next != (c.tty && !strings.Contains(c.args, "--dry-run")) {
+			t.Errorf("%s, tty %v: Next line %v in %q", c.args, c.tty, next, r.err.String())
+		}
 		if k, err := os.ReadFile(taskdir.Dir(r.h.Tasks("kid2")).TaskYAML()); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
 			t.Errorf("%s: kid2 %s, %v", c.args, k, err)
 		}
@@ -918,9 +926,9 @@ func TestStopStopped(t *testing.T) {
 		out, err, not string
 	}{
 		{"stop pend --dry-run", 0, "tidy, gate is pending, and the real stop runs it; run it with munsu stop pend", "", "ran"},
-		{"stop pend", 0, "pend already stopped\nthe pending stop apply of tidy ran\n", "", ""},
-		{"stop pend", 0, "pend already stopped\n", "", "pending stop apply"},
-		{"stop old", 0, "old already stopped\n", "", "pending stop apply"},
+		{"stop pend", 0, "pend already stopped\nthe pending stop apply of tidy ran\n", "Next: munsu ls", ""},
+		{"stop pend", 0, "pend already stopped\n", "Next: munsu ls", "pending stop apply"},
+		{"stop old", 0, "old already stopped\n", "Next: munsu ls", "pending stop apply"},
 		{"stop pendj --dry-run --json", 0, `"pending_apply": [
     "tidy",
     "gate"
@@ -933,7 +941,7 @@ func TestStopStopped(t *testing.T) {
 		{"stop old --seat soldier-2", 1, "", "task old is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls old", ""},
 	} {
 		if code := r.run(strings.Fields(c.args)...); code != c.code || !strings.Contains(r.out.String(), c.out) || !strings.Contains(r.err.String(), c.err) ||
-			c.not != "" && strings.Contains(r.out.String(), c.not) {
+			c.not != "" && strings.Contains(r.out.String(), c.not) || c.err == "" && strings.Contains(r.err.String(), "Next:") {
 			t.Errorf("%s: exit %d, out %q, err %q", c.args, code, r.out.String(), r.err.String())
 		}
 	}
@@ -1157,6 +1165,10 @@ func TestReviewSupersedes(t *testing.T) {
 			}
 			if code := r.run(args...); code != map[bool]int{true: 1}[tc.fail] || !strings.Contains(r.out.String(), tc.want) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
 				t.Fatalf("exit %d, want %q and not %q: %s%s", code, tc.want, tc.not, r.out.String(), r.err.String())
+			}
+			// Only an opened round on a TTY names the wait for its verdicts.
+			if next := strings.Contains(r.err.String(), "Next: munsu inbox t1 --wait"); next != (tc.tty && !tc.fail) {
+				t.Fatalf("Next line %v in stderr %q", next, r.err.String())
 			}
 			if tc.fail && !tc.tty {
 				assertFailedStreams(t, r, false)

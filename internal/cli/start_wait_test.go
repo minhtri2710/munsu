@@ -222,6 +222,9 @@ func TestStartWait(t *testing.T) {
 			if tc.err != "" && !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("stderr %q lacks %q", r.err.String(), tc.err)
 			}
+			if strings.Contains(r.err.String(), "Next:") {
+				t.Fatalf("--json printed a Next line: %q", r.err.String())
+			}
 			if tc.vanish {
 				return
 			}
@@ -268,17 +271,17 @@ func TestStartWaitText(t *testing.T) {
 		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "hello from sc1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "a plugin notice prints and the wait goes on", id: "sc1", plugin: true,
 			wants: []string{"sc1 resumed", "N-start", "hello from sc1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
-		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
-		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1"}},
+		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
+		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "never in your pane", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1"}},
 		{name: "dry-run skips even the parent inbox hint", id: "pc1", args: []string{"--dry-run"}, wants: []string{"pc1 valid"}, nots: []string{"boss/captain", "munsu inbox pc1 --wait"}},
 		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
 			wants: []string{"so1 resumed", "task so1 round 1: PASS.", "round 1 passed; integrate the passed sha " + strings.Repeat("1", 40) + " as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
 		{name: "a stalled round names the review step", id: "so1", args: []string{"--wait"}, outcome: "STALLED",
 			wants: []string{"so1 resumed", "task so1 round 1: STALLED.", "round 1 stalled; open a new round with munsu review so1, or munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
 		{name: "a failed round keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL",
-			wants: []string{"so1 resumed", "task so1 round 1: FAIL.", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
+			wants: []string{"so1 resumed", "task so1 round 1: FAIL.", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
 		{name: "a passed round keeps next while a later round is open", id: "so1", args: []string{"--wait"}, outcome: "PASS open",
-			wants: []string{"so1 resumed", "task so1 round 1: PASS.", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
+			wants: []string{"so1 resumed", "task so1 round 1: PASS.", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS",
 			wants: []string{"so1 resumed", "task so1 round 1: FAIL.", "task so1 round 2: PASS.", "round 2 passed; integrate the passed sha " + strings.Repeat("2", 40)}, nots: []string{"munsu inbox so1 --wait", "round 1 passed"}},
 		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
@@ -315,7 +318,11 @@ func TestStartWaitText(t *testing.T) {
 			if !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("stderr %q lacks %q", r.err.String(), tc.err)
 			}
-			out, last := r.out.String(), -1
+			// A success that leaves a wait to run ends with it on stderr, after stdout.
+			out, last := r.out.String()+r.err.String(), -1
+			if next := strings.Contains(r.err.String(), "Next: "); next != (tc.code == 0 && slices.ContainsFunc(tc.wants, func(w string) bool { return strings.HasPrefix(w, "Next: ") })) {
+				t.Fatalf("Next line %v in stderr %q", next, r.err.String())
+			}
 			for _, w := range tc.wants {
 				i := strings.Index(out, w)
 				if i < last || i < 0 {

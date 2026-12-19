@@ -365,6 +365,16 @@ func (a *app) emit(v any, text func(w io.Writer)) {
 	a.outErr = cmp.Or(a.outErr, err)
 }
 
+// next ends a lead's successful human output with the usual next step of the documented flow,
+// on stderr. JSON carries no such line, so neither does a run off a TTY or with --json; nor does
+// a seat's run, whose next step its brief and doorbell give.
+func (a *app) next(cmd string) {
+	if !a.tty || a.e.Seat != "" || cmd == "" {
+		return
+	}
+	lipgloss.Fprintln(a.err, ui.Dim("Next: ")+ui.Cmd(cmd))
+}
+
 func (a *app) r() ui.R { return ui.R{W: cmp.Or(a.width, 80)} }
 
 func args(lo, hi int) cobra.PositionalArgs {

@@ -1,5 +1,18 @@
 # Runtime flows
 
+On a terminal, a lead's successful lifecycle command ends with one `Next:` line on stderr naming the usual next step of these flows:
+
+| Command | Next |
+| --- | --- |
+| `start` that does not wait, or whose wait reads no outcome | `munsu inbox <id> --wait --timeout 5m` |
+| `start` of a task queued behind `--after` | `munsu queue` |
+| `review`, `restart <id>/<seat>` | `munsu inbox <id> --wait --timeout 5m` |
+| `check --task <id>` that passes | `munsu review <id>` |
+| `check` with no error | `munsu doctor` |
+| `stop <id>` | `munsu ls`; `munsu ls <id>` after `--seat`; the stop again while a stop apply is pending |
+
+No `Next:` line prints with `--json` or off a terminal, on a dry run or a failure, or in a seat, whose brief and doorbell give its next step: a seat's `done` and its requests are answered in its inbox.
+
 ## Start or resume a task
 
 Run a lead start with a brief, for example `munsu start issue-42 --project app --layout solo -m "Fix the config loader"`. A new task resolves its project, layout, harnesses and providers, runs applicable start hooks, writes its records and spawns seats. A bare `munsu start issue-42` resumes a live task using its saved layout and project. A partially failed spawn can leave a live task that can be resumed or have its seat restarted.

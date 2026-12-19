@@ -97,6 +97,9 @@ func Good(s string) string { return lipgloss.NewStyle().Foreground(T().OK).Rende
 func Warn(s string) string { return lipgloss.NewStyle().Foreground(T().Warn).Render(s) }
 func Bad(s string) string  { return lipgloss.NewStyle().Foreground(T().Fail).Render(s) }
 
+// Cmd styles a command the reader runs next.
+func Cmd(s string) string { return lipgloss.NewStyle().Bold(true).Foreground(T().Accent).Render(s) }
+
 func Paint(k Kind, s string) string { return lipgloss.NewStyle().Foreground(k.Color()).Render(s) }
 
 func Badge(k Kind, word string) string {

@@ -43,7 +43,7 @@ This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`
 - `munsu gc` deletes old stopped records with their unacked lead mail; preview with `munsu gc --dry-run`.
 - Change config with `munsu config edit`, which runs `munsu check` before it writes.
 
-Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error.
+Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed. On a non-zero exit, stdout still holds what happened and stderr holds the error. A lead's terminal success may end with a `Next:` step on stderr.
 
 # Reference
 

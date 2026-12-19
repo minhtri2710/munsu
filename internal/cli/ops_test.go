@@ -344,14 +344,16 @@ func TestCheck(t *testing.T) {
 			"config.yaml": "projects: {app: {path: /src/app, layout: mine}}\n"}, 0, `"errors": [],`},
 		{"project path gone", map[string]string{"config.yaml": "projects: {app: {path: /src/gone}}\n"}, 0, `path /src/gone of project app does not exist; fix it with munsu config edit`},
 		{"enabled plugin without its pin", map[string]string{"config.yaml": "plugins: {enabled: [p1]}\n", "plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 1, "plugin p1: no pin; fix it, then run munsu plugin enable p1"},
+		{"empty home on a TTY", nil, 0, "Next: munsu doctor"},
+		{"cyclic formula on a TTY", map[string]string{"formulas/flow.yaml": "name: flow\nsteps: [{id: a, needs: [a], brief: work}]\n"}, 1, "dependency cycle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, false)
+			r := newRig(t, strings.HasSuffix(tc.name, "on a TTY"))
 			for f, body := range tc.files {
 				write(t, filepath.Join(r.h.Root, f), []byte(strings.ReplaceAll(body, "/src/app", `"`+r.home+`"`)))
 			}
 			code := r.run("check")
-			if out := strings.ReplaceAll(r.out.String(), r.home, "$HOME"); code != tc.code || !strings.Contains(out, tc.report) {
+			if out := strings.ReplaceAll(r.out.String()+r.err.String(), r.home, "$HOME"); code != tc.code || !strings.Contains(out, tc.report) || strings.Contains(out, "Next:") != strings.HasPrefix(tc.report, "Next:") {
 				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.report, out, r.err.String())
 			}
 		})
@@ -650,10 +652,12 @@ func TestCheckTaskCLI(t *testing.T) {
 		{"--sha without --task refused", "", nil, func(sha string) []string { return []string{"check", "--sha", sha} }, 1, "--sha requires --task"},
 		{"seat refused", "soldier-1", nil, func(string) []string { return []string{"check", "--task", "fix.login"} }, 1, "only the lead runs required checks"},
 		{"lead runs passing check", "", []config.RequiredCheck{{Name: "ok", Command: []string{"true"}}}, func(string) []string { return []string{"check", "--task", "fix.login"} }, 0, `"passed": true`},
+		{"lead runs passing check on a TTY", "", []config.RequiredCheck{{Name: "ok", Command: []string{"true"}}}, func(string) []string { return []string{"check", "--task", "fix.login"} }, 0, "Next: munsu review fix.login"},
+		{"lead runs failing check on a TTY", "", []config.RequiredCheck{{Name: "fail", Command: []string{"false"}}}, func(string) []string { return []string{"check", "--task", "fix.login"} }, 1, "FAILED"},
 		{"lead runs failing check", "", []config.RequiredCheck{{Name: "fail", Command: []string{"false"}}}, func(sha string) []string { return []string{"check", "--task", "fix.login", "--sha", sha} }, 1, `"passed": false`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, false)
+			r := newRig(t, strings.HasSuffix(tc.name, "on a TTY"))
 			r.fixture(t)
 			repo := t.TempDir()
 			sha := initGitRepoForTest(t, repo)
@@ -668,7 +672,7 @@ func TestCheckTaskCLI(t *testing.T) {
 			}
 			code := r.run(tc.args(sha)...)
 			got := r.out.String() + r.err.String()
-			if code != tc.code || !strings.Contains(got, tc.want) {
+			if code != tc.code || !strings.Contains(got, tc.want) || strings.Contains(got, "Next:") != strings.HasPrefix(tc.want, "Next:") {
 				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
 			}
 		})

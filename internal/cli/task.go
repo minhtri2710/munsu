@@ -340,17 +340,25 @@ func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 	a.emit(queuedStartResult{Task: t.ID, State: state, Blocked: nonNil(t.Queued.Blocked)}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
 		if !dryRun {
-			fmt.Fprintln(w, "see munsu queue; results land in your inbox once the task starts")
+			fmt.Fprintln(w, "results land in your inbox once the task starts")
 		}
 	})
+	if !dryRun {
+		a.next("munsu queue")
+	}
 }
 
-func startInboxNext(id string) string {
+// inboxNext is the wait that follows a command whose results land in the lead's inbox.
+func inboxNext(id string) string {
 	return "munsu inbox " + id + " --wait --timeout " + ui.Dur(startWait)
 }
 
+const inboxLands = "results land in your inbox, never in your pane"
+
+// startInboxHint names the wait in the output itself, for a start that failed and so ends with
+// no Next line.
 func startInboxHint(next string) string {
-	return ui.Dim("results land in your inbox, never in your pane; wait with") + " " + next
+	return ui.Dim(inboxLands+"; wait with") + " " + next
 }
 
 func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res *startResult, line func(io.Writer)) {
@@ -363,9 +371,8 @@ func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res *startResult, line 
 			return ui.Dim("results land in the inbox of " + esc.Strip(t.Parent) + ", not yours; there is nothing here to wait on")
 		}
 	default:
-		next := startInboxNext(t.ID)
-		res.Next = next
-		hint = func() string { return startInboxHint(next) }
+		res.Next = inboxNext(t.ID)
+		hint = func() string { return ui.Dim(inboxLands) }
 	}
 	a.emit(res, func(w io.Writer) {
 		line(w)
@@ -373,6 +380,7 @@ func (a *app) emitNoWaitStart(t *task.Task, dryRun bool, res *startResult, line 
 			fmt.Fprintln(w, hint())
 		}
 	})
+	a.next(res.Next)
 }
 
 func (a *app) waitForStart(t *task.Task, timeout time.Duration, res *startResult, line func(io.Writer)) error {
@@ -400,7 +408,8 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res *startResult
 	res.Messages = msgs
 	step, held, serr := t.OutcomeStep(msgs)
 	gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
-	next := startInboxNext(t.ID)
+	fin := errors.Join(err, serr)
+	next := inboxNext(t.ID)
 	if gone {
 		next = "munsu ls " + t.ID
 	}
@@ -420,15 +429,21 @@ func (a *app) waitForStart(t *task.Task, timeout time.Duration, res *startResult
 		case gone:
 			a.inboxView(w, fresh, false)
 			fmt.Fprintf(w, "%s\n", ui.Dim("see its record with "+next))
-		default:
+		case fin != nil:
 			a.inboxView(w, fresh, false)
 			fmt.Fprintln(w, startInboxHint(next))
+		default:
+			a.inboxView(w, fresh, false)
+			fmt.Fprintln(w, ui.Dim(inboxLands))
 		}
 	})
 	if timedOut {
 		return noMessage(timeout, "munsu inbox "+t.ID+" --wait")
 	}
-	return errors.Join(err, serr)
+	if fin == nil {
+		a.next(res.Next)
+	}
+	return fin
 }
 
 func (a *app) pick(choices []string) (string, error) {
@@ -1003,6 +1018,9 @@ func (a *app) reviewCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s\n", ui.Dim(fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)))
 				}
 			})
+			if err == nil {
+				a.next(inboxNext(as[0]))
+			}
 			return err
 		}}
 }
@@ -1071,6 +1089,7 @@ munsu restart fix.login/soldier-1 --harness claude`,
 				return err
 			}
 			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good("restarted")) })
+			a.next(inboxNext(id))
 			return nil
 		}}
 	c.Flags().BoolVar(&fresh, "fresh", false, "start a new harness session")
@@ -1168,6 +1187,15 @@ munsu stop fix.login --discard --children stop`,
 				}
 				lines(w, false)
 			})
+			switch {
+			case o.DryRun:
+			case len(r.Pending) > 0:
+				a.next(o.Typed(as[0]))
+			case o.Seat != "":
+				a.next("munsu ls " + as[0])
+			default:
+				a.next("munsu ls")
+			}
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")

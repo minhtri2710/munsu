@@ -79,6 +79,7 @@ munsu check --task fix.login --sha <sha>`,
 				if !rec.Passed {
 					return fmt.Errorf("required checks failed for %s at %s", taskID, rec.Sha)
 				}
+				a.next("munsu review " + taskID)
 				return nil
 			}
 			errs, warns := task.CheckFiles(a.e)
@@ -128,6 +129,7 @@ munsu check --task fix.login --sha <sha>`,
 			if len(errs) > 0 {
 				return fmt.Errorf("check found %s; fix %s, then run munsu check", task.Count(len(errs), "error"), task.Plural(len(errs), "it", "them"))
 			}
+			a.next("munsu doctor")
 			return nil
 		}}
 	c.Flags().StringVar(&taskID, "task", "", "run configured required_checks for this task id")
