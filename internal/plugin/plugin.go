@@ -32,6 +32,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/minhtri2710/munsu/plugins/gitdelivery"
 	"github.com/minhtri2710/munsu/plugins/githubdelivery"
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
@@ -44,7 +45,11 @@ func IsBuiltin(name string) bool {
 var builtins = map[string]struct {
 	manifest []byte
 	main     func(h hook.Hook, in io.Reader, out io.Writer) error
-}{"github-delivery": {githubdelivery.Manifest, githubdelivery.Main}, "notify": {notify.Manifest, notify.Main}}
+}{
+	"git-delivery":    {gitdelivery.Manifest, gitdelivery.Main},
+	"github-delivery": {githubdelivery.Manifest, githubdelivery.Main},
+	"notify":          {notify.Manifest, notify.Main},
+}
 
 const maxManifest = 64 << 10
 

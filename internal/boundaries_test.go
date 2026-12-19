@@ -44,10 +44,11 @@ var layers = map[string][]string{
 	"internal/pane":     {"internal/desktop", "internal/harness", "internal/proc", "internal/refusal", "internal/store"},
 	"internal/service":  {"internal/beat", "internal/pane", "internal/proc", "internal/store"},
 	// First-party plugins see only the hook protocol and low-level helpers, never tasks.
+	"plugins/gitdelivery":    {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree"},
 	"plugins/githubdelivery": {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree"},
 	"plugins/notify":         {"internal/desktop", "internal/plugin/hook", "internal/proc", "internal/store"},
 	"internal/plugin": {"internal/asset", "internal/config", "internal/esc", "internal/plugin/hook", "internal/proc", "internal/refusal",
-		"internal/store", "internal/worktree", "plugins/githubdelivery", "plugins/notify"},
+		"internal/store", "internal/worktree", "plugins/gitdelivery", "plugins/githubdelivery", "plugins/notify"},
 	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
 		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/store",
 		"internal/taskdir", "internal/worktree"},
@@ -78,6 +79,7 @@ var execAllowed = []string{
 	"internal/service",  // launchctl and systemctl
 	"internal/plugin",   // plugin executables
 	"internal/store",    // LookPath only
+	"plugins/gitdelivery",
 	"plugins/githubdelivery",
 	"plugins/notify",
 }

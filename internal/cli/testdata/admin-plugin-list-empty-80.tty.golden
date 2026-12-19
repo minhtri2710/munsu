@@ -1,4 +1,4 @@
- munsu  plugin list   5 plugins                                                 
+ munsu  plugin list   6 plugins                                                 
 
 ╭──────────────────────────────────────────────────────────╮
 │ PLUGIN           SOURCE    SCOPE  STATE        COMMANDS  │
@@ -6,6 +6,7 @@
 │ p1               user      -      · installed  -         │
 │ p3               user      -      ✕ broken     -         │
 │ p4               user      -      · installed  land sync │
+│ git-delivery     built-in  -      · installed  -         │
 │ github-delivery  built-in  -      · installed  -         │
 │ notify           built-in  -      · installed  -         │
 ╰──────────────────────────────────────────────────────────╯

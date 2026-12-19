@@ -546,7 +546,7 @@ func TestBuiltin(t *testing.T) {
 	}
 	os.WriteFile(bin+".out", []byte("{"), 0o600)
 	e.p.Run(context.Background(), []string{"notify"}, call)
-	if st := e.list(); len(st) != 2 || st[0].State != "quarantined" || st[1].Name != "github-delivery" {
+	if st := e.list(); len(st) != 3 || st[0].State != "quarantined" || st[1].Name != "git-delivery" || st[2].Name != "github-delivery" {
 		t.Fatalf("list %+v", st)
 	}
 	e.enable("notify", "")
@@ -751,7 +751,7 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	}
 	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
 	want := []Status{{"b", "user", "", "enabled", "", nil}, {"a", "user", "", "disabled", "", nil}, {"c", "user", "p", "enabled", "", nil}, {"a", "user", "p", "enabled", "", nil},
-		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"github-delivery", "built-in", "", "installed", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
+		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"git-delivery", "built-in", "", "installed", "", nil}, {"github-delivery", "built-in", "", "installed", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
 	if got := e.list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list %+v", got)
 	}
@@ -769,17 +769,18 @@ func TestListInstalled(t *testing.T) {
 	os.MkdirAll(e.h.Plugins("empty"), 0o700)
 	os.WriteFile(e.h.Plugins("afile"), nil, 0o600)
 	got := e.list()
-	if len(got) != 6 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
+	if len(got) != 7 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
 		!reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", State: "installed", Commands: []string{"merge"}}) ||
 		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
 		!reflect.DeepEqual(got[3], Status{Name: "sub", Source: "user", State: "installed"}) ||
-		!reflect.DeepEqual(got[4], Status{Name: "github-delivery", Source: "built-in", State: "installed"}) ||
-		!reflect.DeepEqual(got[5], Status{Name: "notify", Source: "built-in", State: "installed"}) {
+		!reflect.DeepEqual(got[4], Status{Name: "git-delivery", Source: "built-in", State: "installed"}) ||
+		!reflect.DeepEqual(got[5], Status{Name: "github-delivery", Source: "built-in", State: "installed"}) ||
+		!reflect.DeepEqual(got[6], Status{Name: "notify", Source: "built-in", State: "installed"}) {
 		t.Fatalf("list %+v", got)
 	}
 	e.enable("idle", "p")
 	e.enable("notify", "p")
-	if got := e.list(); len(got) != 6 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
+	if got := e.list(); len(got) != 7 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
 		!reflect.DeepEqual(got[2], Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
 		t.Fatalf("list after enable %+v", got)
 	}

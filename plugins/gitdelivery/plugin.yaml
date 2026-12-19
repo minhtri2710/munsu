@@ -1,0 +1,6 @@
+name: git-delivery
+version: 1
+hooks: [delivery]
+config: {remote: string, branch_prefix: string, target_ref: string}
+platforms: [darwin, linux]
+timeouts: {delivery: 30s}

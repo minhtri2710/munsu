@@ -133,12 +133,13 @@ func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
 	write(t, r.h.Config(), config.Config{})
 	notify := `{"name": "notify", "source": "built-in", "project": "", "state": "installed"}`
+	gitDelivery := `{"name": "git-delivery", "source": "built-in", "project": "", "state": "installed"}`
 	delivery := `{"name": "github-delivery", "source": "built-in", "project": "", "state": "installed"}`
 	for _, c := range []struct {
 		name, want string
 	}{
-		{"fresh home", "[" + delivery + "," + notify + "]"},
-		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + delivery + "," + notify + "]"},
+		{"fresh home", "[" + gitDelivery + "," + delivery + "," + notify + "]"},
+		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + gitDelivery + "," + delivery + "," + notify + "]"},
 		{"plugin dir that cannot be read", ""},
 	} {
 		if c.name == "plugin dir" {
