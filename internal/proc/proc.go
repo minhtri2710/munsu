@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -57,12 +56,7 @@ type table interface {
 
 const psWait = 10 * time.Second
 
-var sys = func() table {
-	if runtime.GOOS == "linux" {
-		return procTable{"/proc", readStat}
-	}
-	return psTable{psWait}
-}()
+var sys = newSys()
 
 // Probe reads pid's start and command line, the same source exec-seat records in ident before
 // it execs.
