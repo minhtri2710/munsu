@@ -161,13 +161,74 @@ func GitArgv() []string {
 }
 
 func (g Git) Run(ctx context.Context, args ...string) (string, error) {
+	cmd, err := g.command(ctx, args)
+	if err != nil {
+		return "", err
+	}
+	var out, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &stderr
+	if err := gitError(args, proc.Run(cmd, time.Second), &stderr); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// RunLimit is Run for a command whose output can be any size: it keeps at most limit bytes of
+// git's stdout. Once git writes more, truncated is set, git is stopped, its pipe closed and its
+// context cancelled, and out is the first limit bytes as git wrote them, untrimmed; how git then
+// exits, by SIGPIPE, TERM or a write error, is not an error. Output within limit is trimmed as Run
+// trims it.
+func (g Git) RunLimit(ctx context.Context, limit int, args ...string) (out string, truncated bool, err error) {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd, err := g.command(ctx, args)
+	if err != nil {
+		return "", false, err
+	}
+	w := &capped{n: max(limit, 0) + 1, stop: stop}
+	var stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = w, &stderr
+	err = proc.Run(cmd, time.Second)
+	if w.full {
+		return string(w.b[:limit]), true, nil
+	}
+	if err := gitError(args, err, &stderr); err != nil {
+		return "", false, err
+	}
+	return strings.TrimSpace(string(w.b)), false, nil
+}
+
+// errCapped ends the copy of git's stdout into a full capped, which closes the pipe.
+var errCapped = errors.New("output past its cap")
+
+// capped keeps the first n bytes written to it; the write that fills it calls stop and fails.
+type capped struct {
+	b    []byte
+	n    int
+	full bool
+	stop func()
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	k := min(len(p), c.n-len(c.b))
+	c.b = append(c.b, p[:k]...)
+	if len(c.b) < c.n {
+		return k, nil
+	}
+	c.full = true
+	c.stop()
+	return k, errCapped
+}
+
+// command is git with args in g.Dir, as Run and RunLimit run it.
+func (g Git) command(ctx context.Context, args []string) (*exec.Cmd, error) {
 	path, _ := store.LookupEnv(g.Env, "PATH")
 	bin, err := store.LookPath("git", path)
 	if err != nil {
-		return "", ErrNoGit
+		return nil, ErrNoGit
 	}
 	if _, err := os.Stat(g.Dir); g.Dir != "" && errors.Is(err, fs.ErrNotExist) {
-		return "", noDir(g.Dir)
+		return nil, noDir(g.Dir)
 	}
 	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
 	// At ctx's end git gets TERM, on which it removes its lock files and exits; one that has not
@@ -177,20 +238,23 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	cmd.Dir = g.Dir
 	// Run and its callers tell git's errors by its English messages.
 	cmd.Env = append(slices.Clip(g.Env), "LC_ALL=C")
-	// A child of git, as a foreground gc's repack, can hold its pipes past its exit.
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	err = proc.Run(cmd, time.Second)
+	// A child of git, as a foreground gc's repack, can hold its pipes past its exit, which
+	// proc.Run bounds.
+	return cmd, nil
+}
+
+// gitError is the error of git with args, which proc.Run returned as err, with its stderr.
+func gitError(args []string, err error, stderr *bytes.Buffer) error {
 	if msg := strings.TrimSpace(stderr.String()); errors.As(err, new(*exec.ExitError)) && msg != "" {
 		e := fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
 		if strings.Contains(msg, "not a git repository") {
-			return "", notRepo{e}
+			return notRepo{e}
 		}
-		return "", e
+		return e
 	} else if err != nil {
-		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+		return fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(out.String()), nil
+	return nil
 }
 
 // Branch is the branch HEAD is on in g.Dir. detached is a detached HEAD, which git symbolic-ref

@@ -150,6 +150,59 @@ func TestRunPrefixAndEnv(t *testing.T) {
 	}
 }
 
+// TestRunLimit keeps at most limit bytes of git's stdout: a git that writes past it, as a real
+// git diff or one that never stops, is stopped and reported truncated with no error, whether it
+// dies of SIGPIPE or ignores it; output within the limit is whole and trimmed as Run's; a failing
+// git keeps Run's error.
+func TestRunLimit(t *testing.T) {
+	ctx := context.Background()
+	prim, first, second := primary(t)
+	big := strings.Repeat("0123456789abcdef\n", 64<<10)
+	noErr(t, os.WriteFile(filepath.Join(prim, "big.txt"), []byte(big), 0o644))
+	git(t, prim, "add", "big.txt")
+	git(t, prim, "commit", "-q", "-m", "big")
+	g, _ := hostGit(t)
+	g.Dir = prim
+	fakes := tempDir(t)
+	fake := func(name, body string) Git {
+		dir := filepath.Join(fakes, name)
+		noErr(t, os.Mkdir(dir, 0o755))
+		noErr(t, os.WriteFile(filepath.Join(dir, "git"), []byte("#!/bin/sh\n"+body), 0o755))
+		return Git{Env: slices.Concat(os.Environ(), []string{"PATH=" + dir})}
+	}
+	for _, tc := range []struct {
+		name  string
+		g     Git
+		limit int
+		args  []string
+		// out is the output whole, or its start when cut.
+		out string
+		cut bool
+		err string
+	}{
+		{"a real diff past the limit", g, 4000, []string{"diff", second, "HEAD"}, "diff --git a/big.txt b/big.txt\nnew file mode", true, ""},
+		{"a real diff within the limit", g, 4 << 20, []string{"diff", "--stat", first, second}, "a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)", false, ""},
+		{"a git that never stops", fake("yes", "exec /usr/bin/yes 0123456789\n"), 100, nil, strings.Repeat("0123456789\n", 10)[:100], true, ""},
+		{"a git deaf to SIGPIPE", fake("deaf", "trap '' PIPE\nwhile :; do echo 0123456789 || :; done\n"), 100, nil, strings.Repeat("0123456789\n", 10)[:100], true, ""},
+		{"exactly the limit", fake("exact", "printf 'abc\\n'\n"), 4, nil, "abc", false, ""},
+		{"a git that fails", fake("fail", "echo partial; echo 'fatal: bad revision' >&2; exit 128\n"), 100, []string{"diff", "x"}, "", false, "git diff x: fatal: bad revision"},
+	} {
+		start := time.Now()
+		out, cut, err := tc.g.RunLimit(ctx, tc.limit, tc.args...)
+		took := time.Since(start)
+		switch {
+		case tc.err != "" && (err == nil || err.Error() != tc.err):
+			t.Errorf("%s: err %v, want %q", tc.name, err, tc.err)
+		case tc.err == "" && err != nil:
+			t.Errorf("%s: %v", tc.name, err)
+		case cut != tc.cut || tc.cut && (len(out) != tc.limit || !strings.HasPrefix(out, tc.out)) || !tc.cut && out != tc.out:
+			t.Errorf("%s: cut %v, %d bytes %.80q, want cut %v and %.80q", tc.name, cut, len(out), out, tc.cut, tc.out)
+		case took > 3*time.Second:
+			t.Errorf("%s: returned after %s", tc.name, took)
+		}
+	}
+}
+
 func TestQueries(t *testing.T) {
 	ctx := context.Background()
 	prim, first, second := primary(t)
