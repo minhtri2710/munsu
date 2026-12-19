@@ -16,10 +16,3 @@ func (*dirWatch) wait(maxWait time.Duration) {
 }
 
 func (*dirWatch) close() {}
-
-func waitDirChange(_ []string, maxWait time.Duration) {
-	if maxWait <= 0 {
-		return
-	}
-	time.Sleep(min(maxWait, 25*time.Millisecond))
-}

@@ -95,16 +95,3 @@ func (w *dirWatch) close() {
 	}
 	_ = syscall.Close(w.kq)
 }
-
-func waitDirChange(dirs []string, maxWait time.Duration) {
-	if maxWait <= 0 {
-		return
-	}
-	w := openDirWatch(dirs)
-	if w == nil {
-		time.Sleep(min(maxWait, 20*time.Millisecond))
-		return
-	}
-	defer w.close()
-	w.wait(maxWait)
-}

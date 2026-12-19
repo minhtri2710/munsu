@@ -566,7 +566,7 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 	if err != nil {
 		return t.gone(e, err)
 	}
-	var seatRefs []string
+	var seatRef string
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" {
 			continue
@@ -580,21 +580,22 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 			t.BaseSha = obj
 			continue
 		}
-		if short, ok := strings.CutPrefix(ref, "refs/heads/"); ok && isSeatBranch(t.ID, short) {
-			seatRefs = append(seatRefs, short)
+		if short, ok := strings.CutPrefix(ref, "refs/heads/"); ok && isSeatBranch(t.ID, short) && seatRef == "" {
+			seatRef = short
 		}
 	}
 	if t.BaseSha == "" {
 		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again)}
 	}
-	for _, ref := range seatRefs {
-		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
-		if cerr == nil && n == "0" {
-			return &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
-		}
-		return &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", ref, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
+	// The first seat branch, in refname order, is the one named.
+	if seatRef == "" {
+		return nil
 	}
-	return nil
+	n, cerr := g.Count(gctx, "refs/heads/"+seatRef, "^"+t.BaseSha)
+	if cerr == nil && n == "0" {
+		return &refusal.Refusal{Why: "branch " + seatRef + " exists", Step: "delete it or pick another task id"}
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("branch %s exists and has %s past %s", seatRef, commits(n, cerr), t.BaseBranch), Step: "pick another task id, or delete it, which drops that work"}
 }
 
 // unstarted is the error of a written task whose seats did not all start: each such seat with
