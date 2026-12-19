@@ -155,6 +155,10 @@ func listenAddr(listen string, lan bool, lanHost string) (netip.AddrPort, error)
 // pairTTL is how long serve's pairing codes work; tests shorten it.
 var pairTTL = device.PairTTL
 
+// advertise is the machine's address --lan advertises without --lan-host; tests replace it to
+// find none.
+var advertise = device.LANHost
+
 // hostName is what --lan-host may be: an IP literal or a DNS name.
 var hostName = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$`)
@@ -168,7 +172,7 @@ func (a *app) lanSetup(h store.Home, addr netip.AddrPort, lanHost string, logger
 	case host == "" && !addr.Addr().IsUnspecified():
 		host = addr.Addr().Unmap().String()
 	case host == "":
-		if host, err = device.LANHost(); err != nil {
+		if host, err = advertise(); err != nil {
 			return nil, nil, fmt.Errorf("--lan found no address to advertise: %w; pass --lan-host", err)
 		}
 	case err == nil && ip.Zone() != "", err != nil && !hostName().MatchString(host):

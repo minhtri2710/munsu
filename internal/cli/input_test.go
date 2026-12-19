@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/api"
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -83,8 +84,11 @@ func TestWatchInSeat(t *testing.T) {
 	}
 }
 
+// TestServeSetup: each refusal of serve's flags, secrets and --lan setup exits 1 before it
+// listens; a row whose want is "" is a nearest valid case, which listens.
 func TestServeSetup(t *testing.T) {
 	const secret = "test-secret-0000000000000000000000"
+	defer func(f func() (string, error)) { advertise = f }(advertise)
 	for _, c := range []struct {
 		name, seat, token, webhookSecret string
 		mode                             os.FileMode
@@ -93,6 +97,13 @@ func TestServeSetup(t *testing.T) {
 	}{
 		{"seat", "soldier-1", secret, "", 0o600, nil, "outside a seat"},
 		{"non-loopback", "", secret, "", 0o600, []string{"--listen", "0.0.0.0:7373"}, "literal loopback"},
+		{"--listen without a port", "", secret, "", 0o600, []string{"--listen", "127.0.0.1"}, "--listen must be a literal address with a port"},
+		{"--listen a name", "", secret, "", 0o600, []string{"--listen", "localhost:7373"}, "--listen must be a literal address with a port"},
+		{"--listen a loopback address and port", "", secret, "", 0o600, []string{"--listen", "127.0.0.1:0"}, ""},
+		{"--lan on every address with none to advertise", "", secret, "", 0o600, []string{"--lan", "--listen", "0.0.0.0:0"}, "--lan found no address to advertise…pass --lan-host"},
+		{"--lan on one address with none to advertise", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0"}, ""},
+		{"--lan with a TLS dir others can read", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0"}, "serve's TLS certificate in…private dir (mode 700)"},
+		{"--lan with a private TLS dir", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0"}, ""},
 		{"LAN address without --lan", "", secret, "", 0o600, []string{"--listen", "192.168.1.20:7373"}, "only with --lan"},
 		{"--lan-host without --lan", "", secret, "", 0o600, []string{"--lan-host", "192.168.1.20"}, "only with --lan"},
 		{"--lan with a zoned --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "fe80::1%en0"}, "without a zone"},
@@ -114,9 +125,31 @@ func TestServeSetup(t *testing.T) {
 			if c.webhookSecret != "" {
 				write(t, r.h.Secrets("webhook-secret"), []byte(c.webhookSecret))
 			}
+			advertise = device.LANHost
+			if strings.Contains(c.name, "none to advertise") {
+				advertise = func() (string, error) { return "", errors.New("no interface") }
+			}
+			if strings.Contains(c.name, "TLS dir") {
+				mode := map[bool]os.FileMode{true: 0o755, false: 0o700}[c.want != ""]
+				noErr(t, os.MkdirAll(r.h.TLS(), mode))
+				noErr(t, os.Chmod(r.h.TLS(), mode))
+			}
+			if c.want == "" {
+				_, _, at, stop := startServe(t, r, c.args...)
+				stop()
+				if at == "" {
+					t.Fatalf("serve %v did not listen", c.args)
+				}
+				return
+			}
 			code := r.run(append([]string{"serve"}, c.args...)...)
-			if code != 1 || !strings.Contains(r.err.String(), c.want) {
-				t.Fatalf("exit %d, want %q in %s", code, c.want, r.err.String())
+			got := r.err.String()
+			for _, tok := range strings.Split(c.want, "…") {
+				i := strings.Index(got, tok)
+				if code != 1 || i < 0 {
+					t.Fatalf("exit %d, want %q in %s", code, c.want, r.err.String())
+				}
+				got = got[i+len(tok):]
 			}
 		})
 	}

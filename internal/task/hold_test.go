@@ -26,6 +26,18 @@ func TestLeadOnly(t *testing.T) {
 			_, err := OpenTerminal(e, "t1/soldier-1")
 			return err
 		}},
+		{"terminal of no seat address", "", "is not a seat address <task>/<seat>; pick the seat from munsu ls", func(e Env) error {
+			_, err := OpenTerminal(e, "t1")
+			return err
+		}},
+		{"terminal of a seat the task lacks", "", "task t1 has no seat nobody; list its seats with munsu ls t1", func(e Env) error {
+			_, err := OpenTerminal(e, "t1/nobody")
+			return err
+		}},
+		{"terminal of the lead", "", "task t1 has no seat lead", func(e Env) error {
+			_, err := OpenTerminal(e, "t1/lead")
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

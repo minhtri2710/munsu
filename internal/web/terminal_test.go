@@ -356,6 +356,26 @@ func TestSeatTerminal(t *testing.T) {
 	r.host.noType = false
 	r.host.mu.Unlock()
 
+	// A seat whose state the host cannot read, or that wrote no ident, takes no keys and gets no
+	// hold; the nearest valid case, the same seat readable with its ident, types below.
+	before = r.host.typedInto(seat)
+	r.host.setUnknown(true)
+	if code, body := input(browser, same, view, "u"); code != 409 || !strings.Contains(body, "is unknown, so nothing was typed") || !strings.Contains(body, "munsu ls "+seat) || held() {
+		t.Errorf("input into a seat whose state is unknown: %d %s, held %v", code, body, held())
+	}
+	r.host.setUnknown(false)
+	ident := tk.SeatDir("soldier-1").Ident()
+	saved, err := os.ReadFile(ident)
+	noErr(t, err)
+	noErr(t, os.Remove(ident))
+	if code, body := input(browser, same, view, "u"); code != 409 || !strings.Contains(body, "has not started") || held() {
+		t.Errorf("input into a seat with no ident: %d %s, held %v", code, body, held())
+	}
+	noErr(t, os.WriteFile(ident, saved, 0o600))
+	if got := r.host.typedInto(seat); got != before {
+		t.Errorf("a refused input typed %q", got[len(before):])
+	}
+
 	// A dead pane refuses keys with the step that revives it; the stream says so too.
 	if code, _ := input(browser, same, view, "v"); code != 204 {
 		t.Fatalf("input before the pane died: %d", code)

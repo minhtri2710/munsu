@@ -11,7 +11,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -160,8 +162,28 @@ func TestWorkbench(t *testing.T) {
 		t.Errorf("asset at a stale hash: %d, want 404", res.StatusCode)
 	}
 
-	if _, err := New(Config{Home: store.Home{Root: t.TempDir()}, Log: log.New(io.Discard, "", 0)}); err == nil {
-		t.Error("New accepted a Config without Load and Auth")
+	// New refuses a Config missing a field, each row beside its nearest valid one.
+	home := store.Home{Root: t.TempDir()}
+	load := func() (task.Env, error) { return task.Env{}, errors.New("unused") }
+	auth := func(string) bool { return false }
+	lg := log.New(io.Discard, "", 0)
+	lan := &LAN{Devices: device.NewStore(home), Pairing: device.NewPairing(time.Minute), URL: "https://192.168.1.20:7373"}
+	for _, c := range []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"no Load or Auth", Config{Home: home, Log: lg}, "Config needs Home, Load, Auth and Log"},
+		{"no Home", Config{Load: load, Auth: auth, Log: lg}, "Config needs Home, Load, Auth and Log"},
+		{"every field", Config{Home: home, Load: load, Auth: auth, Log: lg}, ""},
+		{"LAN without a URL", Config{Home: home, Load: load, Auth: auth, Log: lg, LAN: &LAN{Devices: lan.Devices, Pairing: lan.Pairing}}, "LAN needs Devices, Pairing and URL"},
+		{"LAN without Devices", Config{Home: home, Load: load, Auth: auth, Log: lg, LAN: &LAN{Pairing: lan.Pairing, URL: lan.URL}}, "LAN needs Devices, Pairing and URL"},
+		{"LAN with every field", Config{Home: home, Load: load, Auth: auth, Log: lg, LAN: lan}, ""},
+	} {
+		h, err := New(c.cfg)
+		if c.want == "" && (err != nil || h == nil) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || h != nil) {
+			t.Errorf("%s: New = %v, %v; want %q", c.name, h, err, c.want)
+		}
 	}
 }
 

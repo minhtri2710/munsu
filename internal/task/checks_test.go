@@ -55,6 +55,32 @@ func TestRequiredChecksGate(t *testing.T) {
 		t.Fatalf("seat RunChecks = %v, want refusal", err)
 	}
 
+	// The checks fail closed on what they cannot check out, each refusal beside its valid case.
+	withPath := func(path string) func() {
+		p := f.e.Config.Projects["p"]
+		q := p
+		q.Path = path
+		f.e.Config.Projects["p"] = q
+		return func() { f.e.Config.Projects["p"] = p }
+	}
+	for _, c := range []struct {
+		name, sha, path, refused string
+	}{
+		{"a short sha", sha1[:12], f.primary, "is not a valid 40-hex commit sha for required checks"},
+		{"a project with no path", sha1, "", "project p has no path in config.yaml, so required checks cannot check out " + sha1},
+		{"a commit the repository lacks", strings.Repeat("e", 40), f.primary, "commit " + strings.Repeat("e", 40) + " is not in project p's repository"},
+		{"a full sha the project's repository holds", sha1, f.primary, ""},
+	} {
+		undo := withPath(c.path)
+		_, err := RunChecks(context.Background(), f.e, "t1", c.sha)
+		undo()
+		want(t, err, c.refused)
+		if _, rerr := tk.dir.ReadChecks(c.sha); c.refused != "" && taskdir.ValidSHA(c.sha) && rerr == nil {
+			t.Errorf("%s: a refused run recorded checks", c.name)
+		}
+	}
+	noErr(t, tk.dir.Remove(tk.dir.Checks(sha1)))
+
 	// Dirty uncommitted ok.txt in primary must NOT satisfy required checks on sha1.
 	noErr(t, os.WriteFile(filepath.Join(f.primary, "ok.txt"), []byte("dirty"), 0o600))
 	rec, err := RunChecks(context.Background(), f.e, "t1", sha1)
