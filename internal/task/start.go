@@ -1087,7 +1087,8 @@ func PassStale(e Env, a *harness.Adapter) (func(args string) string, error) {
 // defaultProvider is a role's provider when its seat records none: the role's own, else the
 // project's for a writer. A reader with none reads the primary in place when the project is
 // direct and the hand-in seat, if any, works in the primary too, as it recorded or else as its
-// role resolves; otherwise it gets its own tree: a clone in a clone project, else a
+// role resolves, and tree gives it a clone instead while the primary's HEAD is off its round's
+// sha; otherwise it gets its own tree: a clone in a clone project, else a
 // git-worktree, never a plugin's.
 func (t *Task) defaultProvider(e Env, role string) string {
 	r, proj := t.Layout.Roles[role], e.Config.Worktree(t.Project)

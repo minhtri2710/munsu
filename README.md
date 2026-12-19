@@ -174,7 +174,8 @@ name. `munsu config show` prints the config as munsu reads it, `munsu config edi
   roles that set none.
 - **Worktree providers.** `direct` (writers share the project's checkout), `git-worktree` and
   `clone` are built in. In a `direct` project whose hand-in writer is direct, readers read the
-  checkout in place, at the round's sha; otherwise each reader gets its own tree
+  checkout in place while its HEAD is the round's sha, else a temporary clone at that sha;
+  otherwise each reader gets its own tree
   ([details](docs/configuration.md#worktree-providers-and-plugins)).
 - **Plugins.** An executable with a `plugin.yaml` manifest under `~/.munsu/plugins/<name>/`, enabled
   with `munsu plugin enable <name>`; `munsu plugin --help` documents the hook protocol. The
