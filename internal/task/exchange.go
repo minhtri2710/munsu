@@ -244,6 +244,7 @@ func ReplyExchange(e Env, id, text string) error {
 	}
 	if err == nil {
 		e.event(dir, taskdir.Event{Kind: taskdir.EventExchangeSettled, Seat: e.Seat, Exchange: id, Detail: string(taskdir.LegReplied)})
+		store.WakeWatch(e.Home)
 	}
 	return err
 }

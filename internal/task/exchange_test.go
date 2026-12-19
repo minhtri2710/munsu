@@ -181,6 +181,8 @@ func TestReplyExchange(t *testing.T) {
 				noErr(t, ReplyExchange(e, x.ID, "a"))
 			}
 			f.e.Sys.now = func() time.Time { return opened.Add(tc.at) }
+			// The open and a first reply woke the watcher; only this reply may wake it now.
+			os.Remove(f.e.Home.WatchWake())
 			err = ReplyExchange(e, cmp.Or(tc.id, x.ID), tc.text)
 			want(t, err, tc.err)
 			tk, _ := Load(f.e, "t4")
@@ -196,6 +198,10 @@ func TestReplyExchange(t *testing.T) {
 				}
 			case l.State != taskdir.LegReplied || l.Text != tc.text:
 				t.Fatalf("leg %+v (%v)", l, lerr)
+			}
+			// A reply wakes the watcher, which settles the exchange; a refused one does not.
+			if _, err := os.Stat(f.e.Home.WatchWake()); (err == nil) != (tc.err == "") {
+				t.Fatalf("watch.wake after the reply: %v", err)
 			}
 			// The trace shows soldier-1's leg as the reply left it, else open.
 			xs, err := TraceExchange(f.e, "t4", x.ID)

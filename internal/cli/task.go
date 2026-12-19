@@ -468,6 +468,7 @@ func (a *app) request(req any) error {
 	if err != nil {
 		return err
 	}
+	store.WakeWatch(a.e.Home)
 	next := "munsu inbox --wait --timeout " + ui.Dur(startWait)
 	a.emit(map[string]string{"request": name, "next": next}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; the result lands in your inbox: "+next))

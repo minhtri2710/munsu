@@ -745,6 +745,10 @@ func TestSeatAuthorityAndRequestTraversalRefusals(t *testing.T) {
 			if code != tc.code || !strings.Contains(got, tc.want) {
 				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
 			}
+			// A seat's request wakes the watcher, which may be idling past its one-second step.
+			if _, err := os.Stat(r.h.WatchWake()); (err == nil) != (tc.want == `"request":`) {
+				t.Errorf("watch.wake after %s: %v", tc.name, err)
+			}
 		})
 	}
 }
