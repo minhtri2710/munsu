@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -127,8 +128,8 @@ func doneIndexed(rt *os.Root) bool {
 }
 
 // ensureDoneIndex creates the sparse index directories under tasks/.done/ and, on first
-// creation (when .indexed is absent), backfills any existing unindexed records in tasks/.done/
-// before writing .indexed atomically.
+// creation (when .indexed is absent), lists every existing record in them before writing
+// .indexed, all fsynced, so a reader that finds .indexed finds each record listed.
 func ensureDoneIndex(e Env) (*os.Root, error) {
 	if err := os.MkdirAll(e.Home.Done(), 0o700); err != nil {
 		return nil, err
@@ -146,76 +147,74 @@ func ensureDoneIndex(e Env) (*os.Root, error) {
 			return nil, err
 		}
 	}
-	f, err := os.Open(e.Home.Done())
-	if err == nil {
-		names, rerr := f.Readdirnames(-1)
-		_ = f.Close()
-		if rerr == nil {
-			for _, name := range names {
-				if isDoneMeta(name) {
-					continue
-				}
-				rid, _, ok := doneName(name)
-				if !ok {
-					continue
-				}
-				p := e.Home.Done(name)
-				fi, lerr := os.Lstat(p)
-				if lerr != nil || !fi.IsDir() {
-					continue
-				}
-				indexDoneRecordAt(rt, e, rid, name, p)
-			}
+	store.SyncDir(e.Home.Done())
+	names, err := readRootDirNames(rt, ".")
+	for _, name := range names {
+		if isDoneMeta(name) {
+			continue
+		}
+		rid, _, ok := doneName(name)
+		if !ok {
+			continue
+		}
+		if fi, lerr := rt.Lstat(name); lerr != nil || !fi.IsDir() {
+			continue
+		}
+		if err = cmp.Or(err, indexDone(rt, rid, name)); err == nil {
+			settleDone(rt, e, rid, name)
 		}
 	}
-	if err := store.WriteFileAtNoSync(rt, doneIndexedFile, []byte("1\n"), 0o600); err != nil {
+	if err = cmp.Or(err, store.WriteFileAt(rt, doneIndexedFile, []byte("1\n"), 0o600)); err != nil {
 		rt.Close()
 		return nil, err
 	}
 	return rt, nil
 }
 
-// indexDoneRecordAt records an existing tasks/.done/<recName> entry into all applicable sparse
-// indexes under rt.
-func indexDoneRecordAt(rt *os.Root, e Env, id, recName, dir string) {
-	_ = rt.MkdirAll(filepath.Join(doneByIDDir, id), 0o700)
-	_ = store.WriteFileAtNoSync(rt, filepath.Join(doneByIDDir, id, recName), nil, 0o600)
-
-	rec := Task{place: recordPlace(e, id, dir)}
-	if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) > 0 || err != nil {
-		_ = rt.MkdirAll(doneMailDir, 0o700)
-		_ = store.WriteFileAtNoSync(rt, filepath.Join(doneMailDir, recName), nil, 0o600)
-	}
-	d := taskdir.Dir(dir)
-	if hf, err := os.Open(d.Hooks()); err == nil {
-		ms, rerr := hf.Readdirnames(1)
-		_ = hf.Close()
-		if rerr == nil && len(ms) > 0 {
-			_ = rt.MkdirAll(doneHooksDir, 0o700)
-			_ = store.WriteFileAtNoSync(rt, filepath.Join(doneHooksDir, recName), nil, 0o600)
+// indexDone lists record name of task id in every sparse index, fsynced, whether or not it holds
+// lead mail, notice hooks or a pending apply: a stop lists a record before its move, so no crash
+// leaves a record the index misses, then settleDone drops what the record does not need; an
+// entry left by a crash between them costs a reader one look, which drops it.
+func indexDone(rt *os.Root, id, name string) error {
+	for _, rel := range []string{filepath.Join(doneByIDDir, id, name), filepath.Join(doneMailDir, name),
+		filepath.Join(doneHooksDir, name), filepath.Join(donePendingApplyDir, name)} {
+		if err := markDoneAt(rt, rel); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		_ = rt.MkdirAll(doneHooksDir, 0o700)
-		_ = store.WriteFileAtNoSync(rt, filepath.Join(doneHooksDir, recName), nil, 0o600)
 	}
-	if _, err := os.Lstat(d.PendingApply()); err == nil {
-		_ = rt.MkdirAll(donePendingApplyDir, 0o700)
-		_ = store.WriteFileAtNoSync(rt, filepath.Join(donePendingApplyDir, recName), nil, 0o600)
+	return nil
+}
+
+// settleDone drops the entries indexDone listed for record name of task id that it does not
+// need: lead mail it does not hold, notice hooks or a pending apply it has none of. An entry it
+// cannot drop stays, which costs a reader one look.
+func settleDone(rt *os.Root, e Env, id, name string) {
+	d := taskdir.Dir(e.Home.Done(name))
+	rec := Task{place: recordPlace(e, id, string(d))}
+	if mail, err := rec.UnackedMail(taskdir.Lead); len(mail) == 0 && err == nil {
+		_ = rt.Remove(filepath.Join(doneMailDir, name))
+	}
+	if hf, err := os.Open(d.Hooks()); errors.Is(err, fs.ErrNotExist) {
+		_ = rt.Remove(filepath.Join(doneHooksDir, name))
+	} else if err == nil {
+		ms, _ := hf.Readdirnames(1)
+		_ = hf.Close()
+		if len(ms) == 0 {
+			_ = rt.Remove(filepath.Join(doneHooksDir, name))
+		}
+	}
+	if _, err := os.Lstat(d.PendingApply()); errors.Is(err, fs.ErrNotExist) {
+		_ = rt.Remove(filepath.Join(donePendingApplyDir, name))
 	}
 }
 
-// indexDoneRecord ensures the sparse index exists and records recDir (tasks/.done/<recName>).
-func indexDoneRecord(e Env, id, recDir string) {
-	recName := filepath.Base(recDir)
-	if _, _, ok := doneName(recName); !ok {
-		return
+// markDoneAt writes the index entry rel under rt, and its dir, fsynced.
+func markDoneAt(rt *os.Root, rel string) error {
+	if err := rt.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+		return err
 	}
-	rt, err := ensureDoneIndex(e)
-	if err != nil {
-		return
-	}
-	defer rt.Close()
-	indexDoneRecordAt(rt, e, id, recName, recDir)
+	store.SyncDir(filepath.Join(rt.Name(), filepath.Dir(filepath.Dir(rel))))
+	return store.WriteFileAt(rt, rel, nil, 0o600)
 }
 
 // removeDoneIndex removes recName (for task id) from every sparse index under tasks/.done/.
@@ -246,8 +245,7 @@ func markDoneSubIndex(e Env, sub, rec string) {
 	if !doneIndexed(rt) {
 		return
 	}
-	_ = rt.MkdirAll(sub, 0o700)
-	_ = store.WriteFileAtNoSync(rt, filepath.Join(sub, rec), nil, 0o600)
+	_ = markDoneAt(rt, filepath.Join(sub, rec))
 }
 
 func clearDoneSubIndex(e Env, sub, rec string) {

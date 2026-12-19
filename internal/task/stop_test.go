@@ -2374,10 +2374,14 @@ roles:
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
+			// The index exists, so the move itself is what fails.
+			rt, err := ensureDoneIndex(f.e)
+			noErr(f.t, err)
+			rt.Close()
 			done := f.e.Home.Done()
-			os.MkdirAll(done, 0o500)
+			os.Chmod(done, 0o500)
 			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
-			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
+			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(f.t, err, "the seats of t1 are stopped and every tree is kept: rename ")
 			os.Chmod(done, 0o700)
 			return StopOpts{}

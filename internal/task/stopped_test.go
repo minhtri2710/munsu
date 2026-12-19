@@ -174,6 +174,35 @@ func TestDoneSparseIndex(t *testing.T) {
 		}
 	})
 
+	// A stop lists its record before the move, so a crash or a failed write after it cannot leave
+	// a pending apply that recover's DonePendingApply never names: an unwritable index refuses
+	// the stop with the task still live, and once it is writable the record is listed.
+	t.Run("stop lists its record before the move", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+		f.mustStart("t1")
+		_, err := ensureDoneIndex(f.e)
+		noErr(t, err)
+		pend := f.e.Home.Done(donePendingApplyDir)
+		noErr(t, os.Chmod(pend, 0o500))
+		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true}); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Fatalf("Stop with an unwritable index = %v, want permission denied", err)
+		}
+		if _, err := os.Lstat(f.e.Home.Tasks("t1")); err != nil {
+			t.Fatalf("t1 moved past an unwritable index: %v", err)
+		}
+		noErr(t, os.Chmod(pend, 0o700))
+		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true}); err == nil || !strings.Contains(err.Error(), "remote down") {
+			t.Fatalf("Stop = %v, want the forge refusal", err)
+		}
+		names, err := DonePendingApply(f.e)
+		noErr(t, err)
+		if len(names) != 1 || !strings.HasPrefix(names[0], "t1.") {
+			t.Fatalf("DonePendingApply = %v, want t1's record", names)
+		}
+	})
+
 	t.Run("multiple records per id and stale entry pruning", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

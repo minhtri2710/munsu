@@ -592,7 +592,6 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	if err != nil {
 		return t.afterRelease(o, ss, err)
 	}
-	indexDoneRecord(e, t.ID, done)
 	rec := *t
 	rec.dir = taskdir.Dir(done)
 	e.event(rec.dir, taskdir.Event{Kind: taskdir.EventTaskStopped, Detail: string(o.why())})
@@ -654,11 +653,24 @@ func (t *Task) Dir() taskdir.Dir { return t.dir }
 
 // toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
 // no record of the id holds, so each stop of a reused id keeps its own record; store.Rename
-// fsyncs both dirs.
+// fsyncs both dirs. Each name is in the sparse index before the move: an index it cannot
+// write fails the stop with nothing moved.
 func (t *Task) toDone(e Env) (string, error) {
+	rt, err := ensureDoneIndex(e)
+	if err != nil {
+		return "", err
+	}
+	defer rt.Close()
 	for sec := time.Now().UTC().Unix(); ; sec++ {
-		done := e.Home.Done(taskdir.RecordName(t.ID, sec))
+		name := taskdir.RecordName(t.ID, sec)
+		if err := indexDone(rt, t.ID, name); err != nil {
+			return "", err
+		}
+		done := e.Home.Done(name)
 		err := store.Rename(e.Home.Tasks(), string(t.dir), done)
+		if err == nil {
+			settleDone(rt, e, t.ID, name)
+		}
 		if !errors.Is(err, fs.ErrExist) {
 			return done, err
 		}
