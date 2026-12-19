@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -120,6 +121,35 @@ func TestLocalLoop(t *testing.T) {
 			b, err := beatOf(r.home)
 			return err == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == proc.Alive
 		})
+
+		// worktree: direct: the hand-in writer commits in the primary and its reader reads the
+		// primary in place, so no tree is added under the primary's .git/worktrees.
+		cfg := munsuOf(r.home).Config()
+		r.write(cfg, strings.Replace(read(cfg), "worktree: git-worktree", "worktree: direct", 1))
+		r.must("harness", "verify", "fake", "--project", "app")
+		r.must("start", "direct1", "-m", strings.Join([]string{
+			"soldier: printf 'direct\\n' > direct.txt && git add direct.txt && git commit -qm direct && munsu done -m direct",
+			`reviewer: { pwd -P; ls -A "$(git rev-parse --git-common-dir)/worktrees"; } > "$FAKE_DIR/seen" 2>/dev/null; [ "$(cat direct.txt)" = direct ] && munsu done PASS -m ok || munsu done FAIL -m wrong`,
+		}, "\n"))
+		o, sha = r.outcome("direct1", 1)
+		primary, err := filepath.EvalSymlinks(r.repo)
+		noErr(t, err)
+		if seen := strings.TrimSpace(read(r.fake("direct1", "reviewer-1.r1", "seen"))); o != "PASS" || sha != r.git(r.repo, "rev-parse", "HEAD") || seen != primary {
+			t.Fatalf("direct round 1 %s at %s, primary HEAD %s; the reader saw cwd and worktrees %q, want %q\n%s", o, sha, r.git(r.repo, "rev-parse", "HEAD"), seen, primary, r.evidence())
+		}
+		// A reader of the primary refuses while its HEAD is off the round's sha.
+		r.git(r.repo, "checkout", "-q", "--detach", "HEAD~1")
+		moved := r.git(r.repo, "rev-parse", "HEAD")
+		_, err = r.munsu("review", "direct1")
+		if err == nil || !strings.Contains(err.Error(), "exit status 1") || !strings.Contains(err.Error(), "reads the primary") ||
+			!strings.Contains(err.Error(), moved) || !strings.Contains(err.Error(), sha) {
+			t.Fatalf("review with the primary at %s, off round sha %s: %v", moved, sha, err)
+		}
+		r.git(r.repo, "checkout", "-q", "main")
+		r.must("stop", "direct1")
+		if head, st := r.git(r.repo, "rev-parse", "HEAD"), r.git(r.repo, "status", "--porcelain"); head != sha || st != "" || read(filepath.Join(r.repo, "direct.txt")) != "direct\n" {
+			t.Fatalf("stop left the primary at %s (want %s), status %q", head, sha, st)
+		}
 	})
 }
 
