@@ -451,14 +451,21 @@ func (f *fixture) advance(d time.Duration) {
 	f.clock = f.clock.Add(d)
 }
 
-// stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
+// stopped moves task id's dir into tasks/.done in one rename, listed first, as munsu stop does.
 func (f *fixture) stopped(id string) {
 	f.t.Helper()
-	done := f.e.Home.Done(taskdir.RecordName(id, 1700000000))
-	os.MkdirAll(filepath.Dir(done), 0o700)
+	done := f.record(taskdir.RecordName(id, 1700000000))
 	if err := os.Rename(f.path(id), done); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// record is the dir of tasks/.done record name, listed in the index as a stop lists the record
+// it moves.
+func (f *fixture) record(name string) string {
+	f.t.Helper()
+	noErr(f.t, task.IndexDone(f.e, name))
+	return f.e.Home.Done(name)
 }
 
 // setenv sets k=v in the env munsu reads, the watcher's included; the last entry for a key wins.

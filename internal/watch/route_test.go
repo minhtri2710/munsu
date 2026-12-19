@@ -671,13 +671,13 @@ func TestRecoverUnreadable(t *testing.T) {
 		n     int
 	}{
 		{"a seat with no consumed requests and a record with no hooks", func(f *fixture) {
-			if err := errors.Join(os.RemoveAll(f.sd("t1", "soldier-1").Req()), os.MkdirAll(f.e.Home.Done("t0.1700000000"), 0o700)); err != nil {
+			if err := errors.Join(os.RemoveAll(f.sd("t1", "soldier-1").Req()), os.MkdirAll(f.record("t0.1700000000"), 0o700)); err != nil {
 				f.t.Fatal(err)
 			}
 		}, "", 0},
 		{"a seat's consumed requests", file(func(f *fixture) string { return f.sd("t1", "soldier-1").Req() }), "t1/soldier-1: its consumed requests are not recovered: ", 1},
 		{"the stopped tasks", file(func(f *fixture) string { return f.e.Home.Done() }), "the notice hooks and stop applies of stopped tasks wait for the next watcher start", 1},
-		{"a stopped task's hooks", file(func(f *fixture) string { return taskdir.Dir(f.e.Home.Done("t0.1700000000")).Hooks() }), "record t0.1700000000: its notice hooks wait for the next watcher start: ", 1},
+		{"a stopped task's hooks", file(func(f *fixture) string { return taskdir.Dir(f.record("t0.1700000000")).Hooks() }), "record t0.1700000000: its notice hooks wait for the next watcher start: ", 1},
 		{"a live task's hooks", file(func(f *fixture) string { return f.dir("t1").Hooks() }), "task t1: its notice hooks wait for the next watcher start: ", 1},
 		{"the live tasks", func(f *fixture) {
 			if err := errors.Join(os.Rename(f.e.Home.Tasks(), f.e.Home.Tasks()+".aside"), os.WriteFile(f.e.Home.Tasks(), nil, 0o600)); err != nil {
@@ -921,7 +921,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
-			d := f.e.Home.Done(taskdir.RecordName("c2", 1700000000))
+			d := f.record(taskdir.RecordName("c2", 1700000000))
 			os.MkdirAll(d, 0o700)
 			os.WriteFile(taskdir.Dir(d).PendingApply(), []byte("plugins: []\n"), 0o600)
 		}, ""},
@@ -3258,63 +3258,43 @@ func TestExchangeSettle(t *testing.T) {
 	}
 }
 
-// TestRecoverDoneIndex verifies watcher.recover() uses the sparse .done/ indexes (hooks and
-// pending-apply), keeps the .hooks index clean after running hooks, and falls back when .indexed
-// is absent.
+// TestRecoverDoneIndex verifies watcher.recover() reads the stopped tasks' notice hooks and
+// pending applies from the .done/ index, and keeps the .hooks index clean after running hooks.
 func TestRecoverDoneIndex(t *testing.T) {
 	t.Parallel()
-	for _, indexed := range []bool{true, false} {
-		name := "unindexed fallback"
-		if indexed {
-			name = "indexed"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			dir := f.plugin("forge", "stop, notice", map[string]string{
-				"stop":   `{"refuse":"remote down"}`,
-				"notice": `{"ok":true}`,
-			})
-			f.start("t1", "")
-			if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true}); err == nil {
-				t.Fatal("apply should fail")
-			}
-			recs, err := task.Records(f.e, "t1")
-			noErr(t, err)
-			recDir := taskdir.Dir(recs[0].Dir)
-			recName := filepath.Base(recs[0].Dir)
-			tk, err := task.LoadRecord(f.e, recName)
-			noErr(t, err)
-			hk := tk.NoticeKey(task.NoticeExit, "soldier-1", 1)
-			noErr(t, errors.Join(os.MkdirAll(recDir.Hooks(), 0o700), os.WriteFile(recDir.Hook(hk.String()), []byte("seat exited"), 0o600)))
-			if indexed {
-				task.MarkDoneHookIndex(f.e, recName)
-			} else {
-				noErr(t, os.Remove(f.e.Home.Done(".indexed")))
-			}
-			noErr(t, os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true}`), 0o600))
-			f.w.recover()
-			f.w.jobs.Wait()
-			if exists(recDir.PendingApply()) {
-				t.Fatalf("pending apply left in %s", recDir)
-			}
-			if exists(recDir.Hook(hk.String())) {
-				t.Fatalf("hook marker left in %s", recDir)
-			}
-			if indexed {
-				hooks, err := task.DoneHooks(f.e)
-				noErr(t, err)
-				if len(hooks) != 0 {
-					t.Fatalf("DoneHooks = %v, want empty", hooks)
-				}
-				pending, err := task.DonePendingApply(f.e)
-				noErr(t, err)
-				if len(pending) != 0 {
-					t.Fatalf("DonePendingApply = %v, want empty", pending)
-				}
-			}
+	t.Run("indexed", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		dir := f.plugin("forge", "stop, notice", map[string]string{
+			"stop":   `{"refuse":"remote down"}`,
+			"notice": `{"ok":true}`,
 		})
-	}
+		f.start("t1", "")
+		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+			t.Fatal("apply should fail")
+		}
+		recs, err := task.Records(f.e, "t1")
+		noErr(t, err)
+		recDir := taskdir.Dir(recs[0].Dir)
+		recName := filepath.Base(recs[0].Dir)
+		tk, err := task.LoadRecord(f.e, recName)
+		noErr(t, err)
+		hk := tk.NoticeKey(task.NoticeExit, "soldier-1", 1)
+		noErr(t, errors.Join(os.MkdirAll(recDir.Hooks(), 0o700), os.WriteFile(recDir.Hook(hk.String()), []byte("seat exited"), 0o600)))
+		task.MarkDoneHookIndex(f.e, recName)
+		noErr(t, os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true}`), 0o600))
+		f.w.recover()
+		f.w.jobs.Wait()
+		if exists(recDir.PendingApply()) || exists(recDir.Hook(hk.String())) {
+			t.Fatalf("pending apply or hook marker left in %s", recDir)
+		}
+		hooks, herr := task.DoneHooks(f.e)
+		pending, perr := task.DonePendingApply(f.e)
+		noErr(t, errors.Join(herr, perr))
+		if len(hooks) != 0 || len(pending) != 0 {
+			t.Fatalf("DoneHooks = %v, DonePendingApply = %v, want both empty", hooks, pending)
+		}
+	})
 	t.Run("indexed empty", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

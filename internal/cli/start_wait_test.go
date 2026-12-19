@@ -130,8 +130,7 @@ func (r *rig) failWait(t *testing.T, how string) {
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
 		}
-		done := r.h.Done(id + ".1700000000")
-		os.MkdirAll(filepath.Dir(done), 0o700)
+		done := doneRec(t, r.h, id+".1700000000")
 		if err := os.Rename(r.h.Tasks(id), done); err != nil {
 			return msgs, err
 		}
@@ -207,8 +206,7 @@ func TestStartWait(t *testing.T) {
 				r.unborn(t)
 			}
 			if tc.vanish {
-				done := r.h.Done(tc.id + ".1700000000")
-				os.MkdirAll(filepath.Dir(done), 0o700)
+				done := doneRec(t, r.h, tc.id+".1700000000")
 				// The task stops after start's last write and just before its wait reads.
 				r.a.waitInbox = func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error) {
 					noErr(t, os.Rename(r.h.Tasks(tc.id), done))

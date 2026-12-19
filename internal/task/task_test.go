@@ -586,16 +586,16 @@ func TestStartRefusals(t *testing.T) {
 		{"branch of task t1-b does not block t1", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-soldier-1") }, "t1", ""},
 		{"branch of task t1 with role b does not block t1-b", 0, func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-1") }, "t1-b", ""},
 		{"pending apply", 0, func(f *fixture) {
-			os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700)
+			os.MkdirAll(f.indexDone("t1.1700000000"), 0o700)
 			os.WriteFile(taskdir.Dir(f.e.Home.Done("t1.1700000000")).PendingApply(), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", 0, func(f *fixture) {
-			if err := os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700); err != nil {
+			if err := os.MkdirAll(f.indexDone("t1.1700000000"), 0o700); err != nil {
 				f.t.Fatal(err)
 			}
 		}, "t1", ""},
 		{"stopped with an apply that ends before the start looks again", 0, func(f *fixture) {
-			rec := taskdir.Dir(f.e.Home.Done("t1.1700000000")).PendingApply()
+			rec := taskdir.Dir(f.indexDone("t1.1700000000")).PendingApply()
 			if err := os.MkdirAll(filepath.Dir(rec), 0o700); err != nil {
 				f.t.Fatal(err)
 			}

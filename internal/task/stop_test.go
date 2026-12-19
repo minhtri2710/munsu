@@ -1800,7 +1800,7 @@ func TestStopReusedID(t *testing.T) {
 		tk := f.mustStart("t1")
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
 		for s := range int64(2) {
-			noErr(t, os.MkdirAll(f.e.Home.Done(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700))
+			noErr(t, os.MkdirAll(filepath.Join(f.indexDone(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s)), "seats"), 0o700))
 		}
 		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			t.Fatalf("stop %d: %v", i+1, err)
@@ -2375,7 +2375,7 @@ roles:
 				f.t.Fatal(err)
 			}
 			// The index exists, so the move itself is what fails.
-			rt, err := ensureDoneIndex(f.e)
+			rt, err := ensureDone(f.e)
 			noErr(f.t, err)
 			rt.Close()
 			done := f.e.Home.Done()

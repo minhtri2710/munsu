@@ -55,8 +55,7 @@ func trioT4(f *fixture, _ *Task) {
 
 // toDone moves task id's dir to a tasks/.done record, as a stop does.
 func toDone(f *fixture, id string) {
-	os.MkdirAll(f.e.Home.Done(), 0o700)
-	if err := os.Rename(f.e.Home.Tasks(id), f.e.Home.Done(id+".1700000000")); err != nil {
+	if err := os.Rename(f.e.Home.Tasks(id), f.indexDone(id+".1700000000")); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -426,7 +425,7 @@ func TestResolve(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			// A stopped task under tasks/.done is not live.
-			noErr(t, os.MkdirAll(f.e.Home.Done("t1.1700000000"), 0o700))
+			noErr(t, os.MkdirAll(f.indexDone("t1.1700000000"), 0o700))
 			for _, id := range tc.tasks {
 				f.mustStart(id)
 			}
@@ -490,8 +489,7 @@ func TestWaitInbox(t *testing.T) {
 				time.AfterFunc(30*time.Millisecond, func() { put("m9") })
 			}
 			if tc.stop {
-				done := f.e.Home.Done("t1.1700000000")
-				os.MkdirAll(filepath.Dir(done), 0o700)
+				done := f.indexDone("t1.1700000000")
 				time.AfterFunc(30*time.Millisecond, func() { os.Rename(string(tk.dir), done) })
 			}
 			timeout := 5 * time.Second
@@ -665,8 +663,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			if tc.record {
-				done := f.e.Home.Done("t1.1700000000")
-				os.MkdirAll(filepath.Dir(done), 0o700)
+				done := f.indexDone("t1.1700000000")
 				noErr(t, os.Rename(string(tk.dir), done))
 				if tc.reason != "" {
 					os.WriteFile(taskdir.Dir(done).StopReason(), []byte(tc.reason+"\n"), 0o600)
@@ -719,8 +716,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 					return
 				}
 				if tc.replaced {
-					done := f.e.Home.Done("t1.1700000000")
-					os.MkdirAll(filepath.Dir(done), 0o700)
+					done := f.indexDone("t1.1700000000")
 					noErr(t, os.Rename(string(tk.dir), done))
 					os.WriteFile(taskdir.Dir(done).StopReason(), []byte("stop\n"), 0o600)
 					later = &Task{dir: tk.dir}

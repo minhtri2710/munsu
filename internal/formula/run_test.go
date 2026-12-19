@@ -24,6 +24,7 @@ func TestArchivedStep(t *testing.T) {
 	r := Run{ID: task.NewUUID(), Steps: []RunStep{s, next}}
 	noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
 	noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
+	noErr(t, task.IndexDone(e, "unit.1.123"))
 	d := taskdir.Dir(h.Done("unit.1.123"))
 	noErr(t, os.MkdirAll(string(d), 0o700))
 	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: s.Task, UUID: s.UUID}))

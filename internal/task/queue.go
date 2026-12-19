@@ -214,14 +214,12 @@ func queueCycle(q []queuedStart) string {
 	return ""
 }
 
-// queueView reads tasks/.done once, and each task its view loads once, for every status it gives.
+// queueView reads each task's tasks/.done records once, and each task its view loads once, for
+// every status it gives.
 type queueView struct {
 	env     Env
 	items   map[TaskRef]queuedStart
 	strict  map[TaskRef]QueueProgress
-	done    map[string][]DoneRecord
-	doneErr error
-	indexed bool
 	stopped map[TaskRef]stoppedRef
 	loaded  map[TaskRef]loadedRef
 }
@@ -249,11 +247,7 @@ func (v *queueView) stoppedAs(ref TaskRef) (*Record, error) {
 	if s, ok := v.stopped[ref]; ok {
 		return s.r, s.err
 	}
-	if !v.indexed {
-		v.done, v.doneErr = doneRecords(v.env, "")
-		v.indexed = true
-	}
-	r, err := stoppedIn(v.env, ref.ID, ref.UUID, v.done[ref.ID], v.doneErr)
+	r, err := StoppedAs(v.env, ref.ID, ref.UUID)
 	v.stopped[ref] = stoppedRef{r, err}
 	return r, err
 }

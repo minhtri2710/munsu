@@ -63,22 +63,19 @@ func DispatchDelivery(ctx context.Context, e Env, live []*Task, now time.Time) e
 			}
 		}
 	}
-	entries, err := os.ReadDir(e.Home.Done())
-	if errors.Is(err, fs.ErrNotExist) {
-		return errors.Join(errs...)
-	}
+	recs, err := doneAll(e)
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	for _, r := range recs {
 		if ctx.Err() != nil {
 			break
 		}
-		id, _, ok := doneName(entry.Name())
-		if !ok || !entry.IsDir() || !recordDue(taskdir.Dir(e.Home.Done(entry.Name())), names, now) {
+		dir := e.Home.Done(r.name)
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || !recordDue(taskdir.Dir(dir), names, now) {
 			continue
 		}
-		errs = append(errs, deliverDone(ctx, e, entry.Name(), id, active, names, now))
+		errs = append(errs, deliverDone(ctx, e, r.name, r.id, active, names, now))
 	}
 	return errors.Join(errs...)
 }

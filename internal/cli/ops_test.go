@@ -400,7 +400,7 @@ func TestGCDefault(t *testing.T) {
 	young := "t2." + strconv.FormatInt(time.Now().Add(-29*24*time.Hour).Unix(), 10)
 	for _, name := range []string{"t1.1700000000", young} {
 		id, _, _ := strings.Cut(name, ".")
-		write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
+		write(t, taskdir.Dir(doneRec(t, r.h, name)).TaskYAML(), task.Task{ID: id})
 	}
 	write(t, r.h.Config(), config.Config{})
 	for _, m := range []string{"m1", "m2"} {
@@ -485,7 +485,7 @@ func TestFailedExitStdout(t *testing.T) {
 				}
 				for _, name := range []string{"fix.docs.1700000100", "fix.login.1700000000"} {
 					id, _, _ := strings.Cut(name, ".1")
-					write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
+					write(t, taskdir.Dir(doneRec(t, r.h, name)).TaskYAML(), task.Task{ID: id})
 				}
 				mail := filepath.Join(r.h.Done("fix.login.1700000000"), "seats", "lead", "inbox", "m1")
 				write(t, mail, []byte("x"))
@@ -506,12 +506,14 @@ func TestFailedExitStdout(t *testing.T) {
 				}
 				if strings.HasPrefix(tc.name, "gc that finishes") {
 					// killed has two mails and its task.yaml, a count no other record here holds; nogo lost its task.yaml.
+					doneRec(t, r.h, "killed.1700000200")
 					write(t, taskdir.Dir(r.h.Done("killed.1700000200.gc")).TaskYAML(), task.Task{ID: "killed"})
 					for _, m := range []string{"m1", "m2"} {
 						write(t, filepath.Join(r.h.Done("killed.1700000200.gc"), "seats", "lead", "inbox", m), []byte("x"))
 					}
+					doneRec(t, r.h, "nogo.1700000300")
 					write(t, filepath.Join(r.h.Done("nogo.1700000300.gc"), "f"), []byte("x"))
-					write(t, taskdir.Dir(r.h.Done("fix.docs.1700000500")).TaskYAML(), task.Task{ID: "fix.docs"})
+					write(t, taskdir.Dir(doneRec(t, r.h, "fix.docs.1700000500")).TaskYAML(), task.Task{ID: "fix.docs"})
 				}
 				defer func() {
 					failed := strings.HasPrefix(tc.name, "gc that fails")
@@ -782,7 +784,7 @@ func TestOpsGolden(t *testing.T) {
 			write(t, r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
 			for _, name := range []string{"fix.login.1700000000", "fix.docs.1700000100"} {
 				id, _, _ := strings.Cut(name, ".1")
-				write(t, taskdir.Dir(r.h.Done(name)).TaskYAML(), task.Task{ID: id})
+				write(t, taskdir.Dir(doneRec(t, r.h, name)).TaskYAML(), task.Task{ID: id})
 			}
 			write(t, taskdir.Dir(r.h.Done("fix.login.1700000000")).Seat("lead").Inbox()+"/m1", []byte("hi"))
 			code := r.run(c.args...)

@@ -145,6 +145,14 @@ func (r *rig) run(args ...string) int {
 	return r.a.run(args)
 }
 
+// doneRec is the dir of tasks/.done record name, listed in the index as a stop lists the record it
+// moves.
+func doneRec(t testing.TB, h store.Home, name string) string {
+	t.Helper()
+	noErr(t, task.IndexDone(task.Env{Home: h}, name))
+	return h.Done(name)
+}
+
 func write(t testing.TB, path string, v any) {
 	t.Helper()
 	noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
@@ -795,7 +803,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	m := lone(true)
 	mover := m.h.Plugins("mover")
 	write(t, filepath.Join(mover, "plugin.yaml"), []byte("name: mover\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
-	write(t, filepath.Join(mover, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv \"$HOME/.munsu/tasks/lone\" \"$HOME/.munsu/tasks/.done/lone.100\"\necho '{\"ok\": true}'\n"))
+	write(t, filepath.Join(mover, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmkdir -p \"$HOME/.munsu/tasks/.done/.by-id/lone\" && : > \"$HOME/.munsu/tasks/.done/.by-id/lone/lone.100\" && mv \"$HOME/.munsu/tasks/lone\" \"$HOME/.munsu/tasks/.done/lone.100\"\necho '{\"ok\": true}'\n"))
 	noErr(t, os.Chmod(filepath.Join(mover, "run"), 0o755))
 	if code := m.run("plugin", "enable", "mover"); code != 0 {
 		t.Fatalf("enable mover: %s", m.err.String())
@@ -849,7 +857,7 @@ func TestStopStopped(t *testing.T) {
 	}
 	l, _ := layout.Load("solo", t.TempDir())
 	for _, id := range []string{"old", "pend", "pendj"} {
-		d := taskdir.Dir(r.h.Done(id + ".100"))
+		d := taskdir.Dir(doneRec(t, r.h, id+".100"))
 		write(t, d.TaskYAML(), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
 		write(t, d.LayoutYAML(), l)
 		write(t, d.StopReason(), []byte("stop\n"))
@@ -1270,7 +1278,7 @@ func TestStartEmptyBrief(t *testing.T) {
 			startable(t, r)
 			r.watcher(t)
 			if tc.done != "" {
-				taskDir(t, r.h.Done("new1.100"), "new1", "solo", nil)
+				taskDir(t, doneRec(t, r.h, "new1.100"), "new1", "solo", nil)
 			}
 			if tc.done == "pending" {
 				write(t, taskdir.Dir(r.h.Done("new1.100")).PendingApply(), []byte{})

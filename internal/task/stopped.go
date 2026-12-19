@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -91,90 +92,136 @@ type DoneRecord struct {
 	Dir string
 }
 
-// Records are the tasks/.done records of id, newest first. The id is matched whole: a.b.<seconds>
-// is not a's.
+// Records are the tasks/.done records of id, newest first, read from its tasks/.done/.by-id/<id>
+// entries alone. The id is matched whole: a.b.<seconds> is not a's. An entry whose record is
+// not there is skipped and kept: a stop writes it before its move.
 func Records(e Env, id string) ([]DoneRecord, error) {
-	recs, err := doneRecords(e, id)
-	return recs[id], err
+	if ValidateID(id) != nil {
+		return nil, nil
+	}
+	rt, err := openDone(e)
+	if rt == nil {
+		return nil, err
+	}
+	defer rt.Close()
+	names, err := readRootDirNames(rt, filepath.Join(doneByIDDir, id))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var recs []DoneRecord
+	for _, name := range names {
+		rid, sec, ok := doneName(name)
+		if !ok || rid != id || !doneDir(rt, name) {
+			continue
+		}
+		recs = append(recs, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(name)})
+	}
+	slices.SortFunc(recs, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	return recs, nil
 }
 
-// Sparse index directory and sentinel names under tasks/.done/. All are dot-prefixed so
-// scans of tasks/.done/ skip them and never treat them as task records.
+// The sparse index under tasks/.done/, the one way its records are looked up: .by-id/<id>/<rec>
+// lists every record, .mail/, .hooks/ and .pending-apply/ those that may hold unacked lead
+// mail, notice hooks or a pending apply. Each name is dot-prefixed, so no record is named so.
 const (
-	doneIndexedFile     = ".indexed"
 	doneByIDDir         = ".by-id"
 	doneMailDir         = ".mail"
 	doneHooksDir        = ".hooks"
 	donePendingApplyDir = ".pending-apply"
 )
 
-func isDoneMeta(name string) bool { return strings.HasPrefix(name, ".") }
+var doneIndexDirs = []string{doneByIDDir, doneMailDir, doneHooksDir, donePendingApplyDir}
 
-// openDoneRoot opens tasks/.done/ as an os.Root confined under tasks/, refusing symlinks
-// that escape tasks/.
-func openDoneRoot(e Env) (*os.Root, error) {
+// noDoneIndex is the refusal of a tasks/.done that has no index, as one made before it had.
+func noDoneIndex(e Env) error {
+	return &refusal.Refusal{
+		Why:  fmt.Sprintf("%s has no index (%s/), so its stopped tasks cannot be read", e.Home.Done(), doneByIDDir),
+		Step: fmt.Sprintf("move it aside with mv %s %s; the next stop starts a new one", e.Home.Done(), e.Home.Tasks(".done.unindexed")),
+	}
+}
+
+// openDone opens tasks/.done/, a real dir, as an os.Root confined under tasks/: nil and no error
+// when there is none, so no task has stopped, and noDoneIndex when it has no index.
+func openDone(e Env) (*os.Root, error) {
+	fi, err := os.Lstat(e.Home.Done())
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case fi.Mode()&fs.ModeSymlink != 0:
+		return nil, fmt.Errorf("%s is a link, so not provably inside %s", e.Home.Done(), e.Home.Tasks())
+	case !fi.IsDir():
+		return nil, &fs.PathError{Op: "open", Path: e.Home.Done(), Err: syscall.ENOTDIR}
+	}
 	tasks, err := os.OpenRoot(e.Home.Tasks())
 	if err != nil {
 		return nil, err
 	}
 	defer tasks.Close()
-	return tasks.OpenRoot(".done")
-}
-
-// doneIndexed reports whether tasks/.done/.indexed exists as a regular file inside tasks/.done/.
-func doneIndexed(rt *os.Root) bool {
-	fi, err := rt.Lstat(doneIndexedFile)
-	return err == nil && fi.Mode().IsRegular()
-}
-
-// ensureDoneIndex creates the sparse index directories under tasks/.done/ and, on first
-// creation (when .indexed is absent), lists every existing record in them before writing
-// .indexed, all fsynced, so a reader that finds .indexed finds each record listed.
-func ensureDoneIndex(e Env) (*os.Root, error) {
-	if err := os.MkdirAll(e.Home.Done(), 0o700); err != nil {
-		return nil, err
-	}
-	rt, err := openDoneRoot(e)
+	rt, err := tasks.OpenRoot(".done")
 	if err != nil {
 		return nil, err
 	}
-	if doneIndexed(rt) {
-		return rt, nil
-	}
-	for _, sub := range []string{doneByIDDir, doneMailDir, doneHooksDir, donePendingApplyDir} {
-		if err := rt.MkdirAll(sub, 0o700); err != nil {
-			rt.Close()
-			return nil, err
-		}
-	}
-	store.SyncDir(e.Home.Done())
-	names, err := readRootDirNames(rt, ".")
-	for _, name := range names {
-		if isDoneMeta(name) {
-			continue
-		}
-		rid, _, ok := doneName(name)
-		if !ok {
-			continue
-		}
-		if fi, lerr := rt.Lstat(name); lerr != nil || !fi.IsDir() {
-			continue
-		}
-		if err = cmp.Or(err, indexDone(rt, rid, name)); err == nil {
-			settleDone(rt, e, rid, name)
-		}
-	}
-	if err = cmp.Or(err, store.WriteFileAt(rt, doneIndexedFile, []byte("1\n"), 0o600)); err != nil {
+	if fi, err := rt.Lstat(doneByIDDir); err != nil || !fi.IsDir() {
 		rt.Close()
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return nil, noDoneIndex(e)
+		}
 		return nil, err
 	}
 	return rt, nil
 }
 
+// ensureDone opens tasks/.done/, first making it with its index when there is none: the dirs are
+// made and fsynced in a dot-named dir that is then renamed into place, so no tasks/.done is
+// ever without its index. A rename that loses to another stop's opens that one.
+func ensureDone(e Env) (*os.Root, error) {
+	if rt, err := openDone(e); rt != nil || err != nil {
+		return rt, err
+	}
+	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
+		return nil, err
+	}
+	tasks, err := os.OpenRoot(e.Home.Tasks())
+	if err != nil {
+		return nil, err
+	}
+	defer tasks.Close()
+	tmp := ".done.new." + NewUUID()
+	err = tasks.Mkdir(tmp, 0o700)
+	for _, sub := range doneIndexDirs {
+		err = cmp.Or(err, tasks.Mkdir(filepath.Join(tmp, sub), 0o700))
+	}
+	if err == nil {
+		store.SyncDir(filepath.Join(e.Home.Tasks(), tmp))
+		err = store.RenameAt(tasks, tmp, ".done")
+	}
+	if err != nil {
+		_ = tasks.RemoveAll(tmp)
+		if rt, oerr := openDone(e); rt != nil {
+			return rt, nil
+		} else if oerr != nil {
+			return nil, oerr
+		}
+		return nil, err
+	}
+	return openDone(e)
+}
+
+// doneDir reports whether name is a record dir in rt, tasks/.done/.
+func doneDir(rt *os.Root, name string) bool {
+	fi, err := rt.Lstat(name)
+	return err == nil && fi.IsDir()
+}
+
 // indexDone lists record name of task id in every sparse index, fsynced, whether or not it holds
 // lead mail, notice hooks or a pending apply: a stop lists a record before its move, so no crash
-// leaves a record the index misses, then settleDone drops what the record does not need; an
-// entry left by a crash between them costs a reader one look, which drops it.
+// leaves a record the index misses, then settleDone drops what the record does not need. An
+// entry left by a crash between them, or by a move that failed, costs a reader one look.
 func indexDone(rt *os.Root, id, name string) error {
 	for _, rel := range []string{filepath.Join(doneByIDDir, id, name), filepath.Join(doneMailDir, name),
 		filepath.Join(doneHooksDir, name), filepath.Join(donePendingApplyDir, name)} {
@@ -183,6 +230,22 @@ func indexDone(rt *os.Root, id, name string) error {
 		}
 	}
 	return nil
+}
+
+// IndexDone lists tasks/.done record name in every index, as a stop does before its move, making
+// tasks/.done with its index when there is none: a record put there another way is read by no
+// one until it is listed. The readers drop the entries it does not need.
+func IndexDone(e Env, name string) error {
+	id, _, ok := doneName(name)
+	if !ok {
+		return fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Done(name))
+	}
+	rt, err := ensureDone(e)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return indexDone(rt, id, name)
 }
 
 // settleDone drops the entries indexDone listed for record name of task id that it does not
@@ -219,8 +282,8 @@ func markDoneAt(rt *os.Root, rel string) error {
 
 // removeDoneIndex removes recName (for task id) from every sparse index under tasks/.done/.
 func removeDoneIndex(e Env, id, recName string) {
-	rt, err := openDoneRoot(e)
-	if err != nil {
+	rt, _ := openDone(e)
+	if rt == nil {
 		return
 	}
 	defer rt.Close()
@@ -237,14 +300,11 @@ func markDoneSubIndex(e Env, sub, rec string) {
 	if _, _, ok := doneName(rec); !ok {
 		return
 	}
-	rt, err := openDoneRoot(e)
-	if err != nil {
+	rt, _ := openDone(e)
+	if rt == nil {
 		return
 	}
 	defer rt.Close()
-	if !doneIndexed(rt) {
-		return
-	}
 	_ = markDoneAt(rt, filepath.Join(sub, rec))
 }
 
@@ -252,27 +312,27 @@ func clearDoneSubIndex(e Env, sub, rec string) {
 	if _, _, ok := doneName(rec); !ok {
 		return
 	}
-	rt, err := openDoneRoot(e)
-	if err != nil {
+	rt, _ := openDone(e)
+	if rt == nil {
 		return
 	}
 	defer rt.Close()
 	_ = rt.Remove(filepath.Join(sub, rec))
 }
 
-// MarkDoneMailIndex records rec in tasks/.done/.mail/ when the sparse index is active.
+// MarkDoneMailIndex records rec in tasks/.done/.mail/.
 func MarkDoneMailIndex(e Env, rec string) { markDoneSubIndex(e, doneMailDir, rec) }
 
 // ClearDoneMailIndex removes rec from tasks/.done/.mail/.
 func ClearDoneMailIndex(e Env, rec string) { clearDoneSubIndex(e, doneMailDir, rec) }
 
-// MarkDoneHookIndex records rec in tasks/.done/.hooks/ when the sparse index is active.
+// MarkDoneHookIndex records rec in tasks/.done/.hooks/.
 func MarkDoneHookIndex(e Env, rec string) { markDoneSubIndex(e, doneHooksDir, rec) }
 
 // ClearDoneHookIndex removes rec from tasks/.done/.hooks/.
 func ClearDoneHookIndex(e Env, rec string) { clearDoneSubIndex(e, doneHooksDir, rec) }
 
-// MarkDonePendingApplyIndex records rec in tasks/.done/.pending-apply/ when the sparse index is active.
+// MarkDonePendingApplyIndex records rec in tasks/.done/.pending-apply/.
 func MarkDonePendingApplyIndex(e Env, rec string) { markDoneSubIndex(e, donePendingApplyDir, rec) }
 
 // ClearDonePendingApplyIndex removes rec from tasks/.done/.pending-apply/.
@@ -304,232 +364,98 @@ func readRootDirNames(rt *os.Root, rel string) ([]string, error) {
 	return f.Readdirnames(-1)
 }
 
-// DoneHooks returns the sorted tasks/.done/ record names that may have notice hooks pending.
-// When the sparse index is active it reads only tasks/.done/.hooks/ in O(k); otherwise it
-// falls back to scanning tasks/.done/.
-func DoneHooks(e Env) ([]string, error) {
-	rt, err := openDoneRoot(e)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
+// doneListed is the sorted record names in index sub of tasks/.done/ whose record is there and,
+// when has is not nil, holds what the index is for, as has reports; has drops the entry of a
+// record that does not. An entry whose record is not there is skipped and kept: a stop writes it
+// before its move.
+func doneListed(e Env, sub string, has func(name string) bool) ([]string, error) {
+	rt, err := openDone(e)
+	if rt == nil {
 		return nil, err
 	}
 	defer rt.Close()
-	if doneIndexed(rt) {
-		names, err := readRootDirNames(rt, doneHooksDir)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		if err == nil {
-			var out []string
-			for _, name := range names {
-				if _, _, ok := doneName(name); !ok {
-					continue
-				}
-				fi, lerr := rt.Lstat(name)
-				if lerr != nil || !fi.IsDir() {
-					_ = rt.Remove(filepath.Join(doneHooksDir, name))
-					continue
-				}
-				out = append(out, name)
-			}
-			slices.Sort(out)
-			return out, nil
-		}
-	}
-	return scanDoneHooks(e)
-}
-
-func scanDoneHooks(e Env) ([]string, error) {
-	f, err := os.Open(e.Home.Done())
+	names, err := readRootDirNames(rt, sub)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, noDoneIndex(e)
 	}
-	if err != nil {
-		return nil, err
-	}
-	names, err := f.Readdirnames(-1)
-	_ = f.Close()
 	if err != nil {
 		return nil, err
 	}
 	var out []string
 	for _, name := range names {
-		if isDoneMeta(name) {
+		if _, _, ok := doneName(name); !ok || !doneDir(rt, name) {
 			continue
 		}
-		if _, _, ok := doneName(name); !ok {
+		if has != nil && !has(name) {
+			_ = rt.Remove(filepath.Join(sub, name))
 			continue
 		}
-		p := e.Home.Done(name)
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
+		out = append(out, name)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+// doneEntry is a record tasks/.done/.by-id lists: its name, task id and stop time.
+type doneEntry struct {
+	name, id string
+	at       time.Time
+}
+
+// doneAll is every record tasks/.done/.by-id lists, sorted by name, whether or not its dir is
+// there: gc finishes a record whose dir it renamed to <record>.gc, and its entries go last.
+func doneAll(e Env) ([]doneEntry, error) {
+	rt, err := openDone(e)
+	if rt == nil {
+		return nil, err
+	}
+	defer rt.Close()
+	ids, err := readRootDirNames(rt, doneByIDDir)
+	if err != nil {
+		return nil, err
+	}
+	var out []doneEntry
+	for _, id := range ids {
+		if ValidateID(id) != nil {
 			continue
 		}
-		hf, err := os.Open(taskdir.Dir(p).Hooks())
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
+		names, err := readRootDirNames(rt, filepath.Join(doneByIDDir, id))
 		if err != nil {
-			out = append(out, name)
-			continue
+			return nil, err
 		}
-		ms, rerr := hf.Readdirnames(1)
-		_ = hf.Close()
-		if rerr != nil || len(ms) > 0 {
-			out = append(out, name)
+		for _, name := range names {
+			if rid, sec, ok := doneName(name); ok && rid == id {
+				out = append(out, doneEntry{name, id, time.Unix(sec, 0).UTC()})
+			}
 		}
 	}
-	slices.Sort(out)
+	slices.SortFunc(out, func(a, b doneEntry) int { return strings.Compare(a.name, b.name) })
 	return out, nil
 }
 
-// DonePendingApply returns the sorted tasks/.done/ record names that hold a pending-apply.yaml.
-// When the sparse index is active it reads only tasks/.done/.pending-apply/ in O(k); otherwise
-// it falls back to scanning tasks/.done/.
-func DonePendingApply(e Env) ([]string, error) {
-	rt, err := openDoneRoot(e)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer rt.Close()
-	if doneIndexed(rt) {
-		names, err := readRootDirNames(rt, donePendingApplyDir)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		if err == nil {
-			var out []string
-			for _, name := range names {
-				if _, _, ok := doneName(name); !ok {
-					continue
-				}
-				fi, lerr := rt.Lstat(name)
-				if lerr != nil || !fi.IsDir() {
-					_ = rt.Remove(filepath.Join(donePendingApplyDir, name))
-					continue
-				}
-				if _, perr := os.Lstat(taskdir.Dir(e.Home.Done(name)).PendingApply()); errors.Is(perr, fs.ErrNotExist) {
-					_ = rt.Remove(filepath.Join(donePendingApplyDir, name))
-					continue
-				}
-				out = append(out, name)
-			}
-			slices.Sort(out)
-			return out, nil
-		}
-	}
-	return scanDonePendingApply(e)
-}
-
-func scanDonePendingApply(e Env) ([]string, error) {
-	f, err := os.Open(e.Home.Done())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	names, err := f.Readdirnames(-1)
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
+// DoneNames is the sorted names of the records tasks/.done/.by-id lists whose dir is there.
+func DoneNames(e Env) ([]string, error) {
+	recs, err := doneAll(e)
 	var out []string
-	for _, name := range names {
-		if isDoneMeta(name) {
-			continue
-		}
-		if _, _, ok := doneName(name); !ok {
-			continue
-		}
-		p := e.Home.Done(name)
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
-			continue
-		}
-		if _, err := os.Lstat(taskdir.Dir(p).PendingApply()); err == nil {
-			out = append(out, name)
+	for _, r := range recs {
+		if fi, lerr := os.Lstat(e.Home.Done(r.name)); lerr == nil && fi.IsDir() {
+			out = append(out, r.name)
 		}
 	}
-	slices.Sort(out)
-	return out, nil
+	return out, err
 }
 
-// doneRecords are the tasks/.done records by id, each newest first, of id alone or, when id is
-// empty, of every id, from one read of the dir (or O(1) via tasks/.done/.by-id/<id> when id is
-// non-empty and the sparse index is active).
-func doneRecords(e Env, id string) (map[string][]DoneRecord, error) {
-	if id != "" && ValidateID(id) == nil {
-		if rt, err := openDoneRoot(e); err == nil {
-			if doneIndexed(rt) {
-				if names, rerr := readRootDirNames(rt, filepath.Join(doneByIDDir, id)); rerr == nil {
-					var recs []DoneRecord
-					for _, name := range names {
-						rid, sec, ok := doneName(name)
-						if !ok || rid != id {
-							continue
-						}
-						fi, lerr := rt.Lstat(name)
-						if lerr != nil || !fi.IsDir() {
-							_ = rt.Remove(filepath.Join(doneByIDDir, id, name))
-							continue
-						}
-						recs = append(recs, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Done(name)})
-					}
-					if len(recs) > 0 {
-						rt.Close()
-						slices.SortFunc(recs, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
-						return map[string][]DoneRecord{id: recs}, nil
-					}
-					_ = rt.Remove(filepath.Join(doneByIDDir, id))
-				}
-			}
-			rt.Close()
-		}
-	}
-	f, err := os.Open(e.Home.Done())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	names, err := f.Readdirnames(-1)
-	_ = f.Close()
-	if err != nil {
-		return nil, err
-	}
-	out := map[string][]DoneRecord{}
-	prefix := ""
-	if id != "" {
-		prefix = id + "."
-	}
-	for _, name := range names {
-		if isDoneMeta(name) {
-			continue
-		}
-		if prefix != "" && !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		rid, sec, ok := doneName(name)
-		if !ok || (id != "" && rid != id) {
-			continue
-		}
-		p := e.Home.Done(name)
-		fi, err := os.Lstat(p)
-		if err != nil || !fi.IsDir() {
-			continue
-		}
-		out[rid] = append(out[rid], DoneRecord{time.Unix(sec, 0).UTC(), p})
-	}
-	for _, recs := range out {
-		slices.SortFunc(recs, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
-	}
-	return out, nil
+// DoneHooks returns the sorted tasks/.done/ record names that may have notice hooks pending,
+// from tasks/.done/.hooks/.
+func DoneHooks(e Env) ([]string, error) { return doneListed(e, doneHooksDir, nil) }
+
+// DonePendingApply returns the sorted tasks/.done/ record names that hold a pending-apply.yaml,
+// from tasks/.done/.pending-apply/.
+func DonePendingApply(e Env) ([]string, error) {
+	return doneListed(e, donePendingApplyDir, func(name string) bool {
+		_, err := os.Lstat(taskdir.Dir(e.Home.Done(name)).PendingApply())
+		return !errors.Is(err, fs.ErrNotExist)
+	})
 }
 
 // Stopped returns the newest tasks/.done record of id, with the older ones, or nil when id is

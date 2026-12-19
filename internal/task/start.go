@@ -1260,39 +1260,18 @@ func refusePending(e Env, id string) error {
 // or else the newest one, or "" when no stopped task has that id. With wait it waits out a
 // running apply (applyOf); without, a running one counts as pending.
 func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
-	h := e.Home
-	f, err := os.Open(h.Done())
-	if errors.Is(err, fs.ErrNotExist) {
-		return "", false, nil
-	}
-	if err != nil {
+	recs, err := Records(e, id)
+	if err != nil || len(recs) == 0 {
 		return "", false, err
 	}
-	names, err := f.Readdirnames(-1)
-	_ = f.Close()
-	if err != nil {
-		return "", false, err
-	}
-	prefix := id + "."
-	var matches []string
-	for _, name := range names {
-		if !strings.HasPrefix(name, prefix) {
-			continue
-		}
-		if rid, _, ok := taskdir.ParseRecord(name); ok && rid == id {
-			matches = append(matches, name)
-		}
-	}
-	slices.Sort(matches)
-	for _, name := range matches {
-		dir = h.Done(name)
+	for _, r := range slices.Backward(recs) {
 		var before func()
 		if wait {
 			before = func() { e.Sys.hook(beforeApplyWait) }
 		}
-		if applyOf(dir, before) != noApply {
-			return dir, true, nil
+		if applyOf(r.Dir, before) != noApply {
+			return r.Dir, true, nil
 		}
 	}
-	return dir, false, nil
+	return recs[0].Dir, false, nil
 }

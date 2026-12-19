@@ -284,7 +284,7 @@ func TestPickers(t *testing.T) {
 			}()
 			r := newRig(t, c.tty)
 			r.fixture(t)
-			gone := r.h.Done("gone.100")
+			gone := doneRec(t, r.h, "gone.100")
 			taskDir(t, gone, "gone", "solo", nil)
 			seatYAML(t, gone, "soldier-1", taskdir.Seat{}, false)
 			write(t, taskdir.Dir(gone).Seat("soldier-1").Transcript(), []byte("kept in the record\n"))

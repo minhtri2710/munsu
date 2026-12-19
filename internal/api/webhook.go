@@ -86,17 +86,7 @@ func baseline(home store.Home, clock func() time.Time) (*observer, error) {
 }
 
 func archived(home store.Home) ([]string, error) {
-	ents, err := os.ReadDir(home.Done())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	var names []string
-	for _, ent := range ents {
-		if _, _, ok := taskdir.ParseRecord(ent.Name()); ok && ent.IsDir() {
-			names = append(names, ent.Name())
-		}
-	}
-	return names, err
+	return task.DoneNames(task.Env{Home: home})
 }
 
 // scan is task.Scan of the tasks whose task.yaml changed since the poll that last acted on it,

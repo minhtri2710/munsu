@@ -68,6 +68,14 @@ func TestRoutes(t *testing.T) {
 	}
 }
 
+// doneRec is the dir of tasks/.done record name, listed in the index as a stop lists the record
+// it moves.
+func doneRec(t *testing.T, h store.Home, name string) string {
+	t.Helper()
+	noErr(t, task.IndexDone(task.Env{Home: h}, name))
+	return h.Done(name)
+}
+
 func TestTaskReadAndGuards(t *testing.T) {
 	const bearer = "Bearer operator-token"
 	h := store.Home{Root: t.TempDir()}
@@ -81,7 +89,7 @@ func TestTaskReadAndGuards(t *testing.T) {
 		noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
 	}
 	writeTask(h.Tasks("live-one"), "live-one", "u-live")
-	writeTask(h.Done("stopped-one.100"), "stopped-one", "u-stopped")
+	writeTask(doneRec(t, h, "stopped-one.100"), "stopped-one", "u-stopped")
 	for _, k := range []string{taskdir.EventTaskStarted, taskdir.EventRoundOpened} {
 		if _, err := taskdir.Dir(h.Tasks("live-one")).AppendEvent(taskdir.Event{Kind: k}); err != nil {
 			t.Fatal(err)
@@ -321,7 +329,7 @@ func TestEventStream(t *testing.T) {
 	// A stop moves the dir into its record, then appends its event; the stream reads the record
 	// for it stopGrace ticks more, sends it and ends. The append comes a tick in, mostly after the
 	// stream has read the run stopped, with 4 ticks to spare for a loaded machine.
-	noErr(t, errors.Join(os.MkdirAll(h.Done(), 0o700), os.Rename(string(d), h.Done("t1.100"))))
+	noErr(t, os.Rename(string(d), doneRec(t, h, "t1.100")))
 	time.Sleep(tick)
 	if _, err := taskdir.Dir(h.Done("t1.100")).AppendEvent(taskdir.Event{Kind: taskdir.EventTaskStopped}); err != nil {
 		t.Fatal(err)

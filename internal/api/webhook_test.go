@@ -43,7 +43,7 @@ func TestObserver(t *testing.T) {
 		noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: id, UUID: uuid, Project: "app"}))
 		noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
 	}
-	write(h.Done("old.1"), "old", "archived-before-serve")
+	write(doneRec(t, h, "old.1"), "old", "archived-before-serve")
 	write(h.Tasks("a"), "a", "live-before-serve")
 	queued := func(id, uuid, failure string) map[string]string {
 		return map[string]string{"id": id, "uuid": uuid, "project": "app", "layout": "solo", "host": "tmux",
@@ -106,9 +106,9 @@ func TestObserver(t *testing.T) {
 	writeQueue(queued("follow", "failed-later", "another private error"))
 	check("failed-later:task.queue_failed")
 	check()
-	noErr(t, os.Rename(h.Tasks("a"), h.Done("a.2")))
+	noErr(t, os.Rename(h.Tasks("a"), doneRec(t, h, "a.2")))
 	write(h.Tasks("a"), "a", "id-reused")
-	write(h.Done("quick.3"), "quick", "between-polls")
+	write(doneRec(t, h, "quick.3"), "quick", "between-polls")
 	write(h.Tasks("rolling-back"), "rolling-back", "uncommitted")
 	lk, err := store.LockTasks(h, []string{"rolling-back"})
 	noErr(t, err)

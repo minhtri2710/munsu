@@ -589,8 +589,7 @@ func TestStopPlanMoved(t *testing.T) {
 	t.Run("a create in flight holds the id", func(t *testing.T) {
 		t.Parallel()
 		h, _ := moved(t, func(h *fixture) {
-			os.MkdirAll(h.e.Home.Done(), 0o700)
-			noErr(t, os.Rename(h.e.Home.Tasks("x"), h.e.Home.Done("x.1700000000")))
+			noErr(t, os.Rename(h.e.Home.Tasks("x"), h.indexDone("x.1700000000")))
 			noErr(t, os.Mkdir(h.e.Home.Tasks("x"), 0o700))
 		})
 		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {

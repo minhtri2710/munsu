@@ -171,8 +171,7 @@ func TestLsDone(t *testing.T) {
 			}
 			ls("live")
 			if tc.raw != nil {
-				noErr(t, os.MkdirAll(r.h.Done(), 0o700))
-				noErr(t, os.Rename(dir, r.h.Done("t1.100")))
+				noErr(t, os.Rename(dir, doneRec(t, r.h, "t1.100")))
 				ls("stopped")
 			}
 		})
@@ -550,6 +549,7 @@ func TestLsStopped(t *testing.T) {
 		live       bool
 		records    []rec
 		doneIsFile bool
+		unindexed  bool // the records' tasks/.done has no index
 		args       []string
 		code       int
 		err        string
@@ -567,6 +567,7 @@ func TestLsStopped(t *testing.T) {
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; list the tasks with munsu ls"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
+		{name: "records with no index", records: []rec{solo("gone.100")}, unindexed: true, args: []string{"ls", "gone"}, code: 1, err: "has no index (.by-id/)"},
 		{name: "an id that is a prefix of a recorded id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
 		{name: "an id that is a prefix up to a dash", records: []rec{solo("gone-x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
 		{name: "a seat of a stopped task", records: []rec{solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, code: 1, err: "task gone has no seat soldier-1;"},
@@ -624,7 +625,7 @@ func TestLsStopped(t *testing.T) {
 				seatYAML(t, vdir, "soldier-1", taskdir.Seat{}, false)
 			}
 			for _, rc := range tc.records {
-				dir := r.h.Done(rc.name)
+				dir := doneRec(t, r.h, rc.name)
 				td, s1 := taskdir.Dir(dir), taskdir.Dir(dir).Seat("soldier-1")
 				id, _, _ := taskdir.ParseRecord(rc.name)
 				taskDir(t, dir, id, rc.lay, rc.rounds)
@@ -668,9 +669,15 @@ func TestLsStopped(t *testing.T) {
 					t.Cleanup(func() { store.Unflock(lf) })
 				}
 			}
+			if tc.unindexed {
+				noErr(t, os.RemoveAll(r.h.Done(".by-id")))
+			}
 			code := r.run(tc.args...)
 			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, r.err.String())
+			}
+			if tc.unindexed && !strings.Contains(r.err.String(), "mv "+r.h.Done()+" ") {
+				t.Fatalf("stderr %q names no move aside", r.err.String())
 			}
 			if tc.doneIsFile {
 				// A bare ls names the tasks/.done it cannot read for stopped mail, never no mail.
@@ -757,7 +764,7 @@ func TestLsStopped(t *testing.T) {
 func TestLsSpendStopped(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	dir := r.h.Done("gone.100")
+	dir := doneRec(t, r.h, "gone.100")
 	taskDir(t, dir, "gone", "solo", round(1, sha, taskdir.RoundPass))
 	l := mustLayout(t, "solo")
 	rl := l.Roles["soldier"]
@@ -791,7 +798,7 @@ func TestLsSpendStopped(t *testing.T) {
 func TestLsLiveOlderTTY(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
-	taskDir(t, r.h.Done("fix.login.100"), "fix.login", "solo", nil)
+	taskDir(t, doneRec(t, r.h, "fix.login.100"), "fix.login", "solo", nil)
 	if code := r.run("ls", "fix.login"); code != 0 || !strings.Contains(r.out.String(), "older  1970-01-01T00:01:40Z  ~/.munsu/tasks/.done/fix.login.100") {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -803,7 +810,7 @@ func TestLsStoppedReasons(t *testing.T) {
 	for _, kind := range []string{"file", "missing", "dir"} {
 		r := newRig(t, false)
 		r.fixture(t)
-		dir := r.h.Done("gone.100")
+		dir := doneRec(t, r.h, "gone.100")
 		taskDir(t, dir, "gone", "scout", round(1, sha, taskdir.RoundPass))
 		body := taskdir.Dir(dir).Seat("scout-1.r1").Body("req1")
 		write(t, body, []byte("# Report\n\nanswered\n"))
@@ -877,7 +884,7 @@ func TestLsStoppedGolden(t *testing.T) {
 			r.a.width = 80
 			r.fixture(t)
 			for _, n := range []string{"scout.q.100", "scout.q.200"} {
-				taskDir(t, r.h.Done(n), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
+				taskDir(t, doneRec(t, r.h, n), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 			}
 			write(t, taskdir.Dir(r.h.Done("scout.q.200")).StopReason(), []byte("council\n"))
 			seatYAML(t, r.h.Done("scout.q.200"), "scout-1.r1", taskdir.Seat{Role: "scout"}, false)
@@ -935,7 +942,7 @@ func TestLsWatcher(t *testing.T) {
 				}
 				args := []string{"ls"}
 				if tc.done {
-					taskDir(t, r.h.Done("scout.q.100"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
+					taskDir(t, doneRec(t, r.h, "scout.q.100"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 					args = append(args, "scout.q")
 				}
 				if !tty {
@@ -1112,7 +1119,7 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			r.fixture(t)
 			asked, built := map[string]int{}, 0
 			host := orphanHost{fakeHost{alive: map[string]proc.State{"fix.login/soldier-1": proc.Dead}, asked: asked}}
-			gone := taskdir.Dir(r.h.Done("gone.100"))
+			gone := taskdir.Dir(doneRec(t, r.h, "gone.100"))
 			write(t, gone.TaskYAML(), task.Task{ID: "gone", Host: "tmux"})
 			write(t, gone.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude"})
 			r.a.host = func(string, store.Home) (pane.Host, error) { built++; return host, nil }
@@ -1252,7 +1259,7 @@ func TestView(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			taskDir(t, r.h.Done("scout.q.200"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
+			taskDir(t, doneRec(t, r.h, "scout.q.200"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
 			seatYAML(t, r.h.Done("scout.q.200"), "scout-1.r1", taskdir.Seat{Role: "scout"}, false)
 			code := r.run("ls", "--json")
 			before := r.out.String()
@@ -1265,7 +1272,7 @@ func TestView(t *testing.T) {
 				// and a new task of the same id takes its place before the next poll.
 				r.a.inboxPoll, r.a.out = time.Millisecond, writerFunc(func(p []byte) (int, error) {
 					if _, err := os.Lstat(r.h.Done("fix.login.300")); errors.Is(err, fs.ErrNotExist) && strings.Contains(string(p), " alive") {
-						noErr(t, os.Rename(r.h.Tasks("fix.login"), r.h.Done("fix.login.300")))
+						noErr(t, os.Rename(r.h.Tasks("fix.login"), doneRec(t, r.h, "fix.login.300")))
 						taskDir(t, r.h.Tasks("fix.login"), "fix.login", "solo", nil)
 						seatYAML(t, r.h.Tasks("fix.login"), "soldier-1", taskdir.Seat{}, true)
 					}

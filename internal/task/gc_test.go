@@ -17,7 +17,7 @@ import (
 
 func (f *fixture) stoppedDir(name, id string, files ...string) string {
 	f.t.Helper()
-	dir := f.e.Home.Done(name)
+	dir := f.indexDone(name)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		f.t.Fatal(err)
 	}
@@ -35,6 +35,17 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 		}
 	}
 	return dir
+}
+
+// indexDone lists tasks/.done record name, or the record of a <record>.gc name, in the index
+// as a stop does before its move, and returns its dir.
+func (f *fixture) indexDone(name string) string {
+	f.t.Helper()
+	rec := strings.TrimSuffix(name, trashSuffix)
+	if _, _, ok := doneName(rec); ok {
+		noErr(f.t, IndexDone(f.e, rec))
+	}
+	return f.e.Home.Done(name)
 }
 
 // TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running
@@ -82,7 +93,7 @@ func TestGC(t *testing.T) {
 		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old " + old17}, false, false},
 		{"two records of one id", 720 * time.Hour, false, "", []string{"old.1600000000", "old.1700000000"},
 			[]string{"old 2020-09-13T12:26:40Z", "old " + old17}, false, true},
-		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; fix what it names, then run munsu gc again", nil, nil, true, false},
+		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done is a link, so not provably inside HOME/tasks", nil, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -174,11 +185,8 @@ func TestStoppedMailAndGCWithIndex(t *testing.T) {
 	f := newFixture(t)
 	d1 := f.stoppedDir("old.1700000000", "old", "seats/lead/inbox/m1")
 	f.stoppedDir("clean.1700000000", "clean")
-	rt, err := ensureDoneIndex(f.e)
-	noErr(t, err)
-	rt.Close()
 
-	// Indexed StoppedMail finds only old.1700000000.
+	// StoppedMail finds only old.1700000000.
 	m, err := StoppedMail(f.e)
 	noErr(t, err)
 	if len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 {
@@ -205,8 +213,8 @@ func TestStoppedMailAndGCWithIndex(t *testing.T) {
 	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "old", "old.1700000000")); !os.IsNotExist(err) {
 		t.Fatalf("GC left .by-id marker: %v", err)
 	}
-	if _, err := os.Lstat(f.e.Home.Done(doneIndexedFile)); err != nil {
-		t.Fatalf("GC removed .indexed: %v", err)
+	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir)); err != nil {
+		t.Fatalf("GC removed the index: %v", err)
 	}
 	recs, err := Records(f.e, "old")
 	noErr(t, err)

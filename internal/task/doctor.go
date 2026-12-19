@@ -14,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -203,17 +204,20 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		}
 		checkDelivery(e, t.ID, t.dir, add)
 	}
-	ents, err := os.ReadDir(e.Home.Done())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		add("unreadable_done", "make "+e.Home.Done()+" a readable dir, then run munsu doctor", "the stopped tasks in %s are not checked: %v", e.Home.Done(), err)
-	}
-	for _, d := range ents {
-		id, _, ok := doneName(d.Name())
-		dir, t := taskdir.Dir(e.Home.Done(d.Name())), Task{}
-		if _, gc := trashed(d); gc {
-			add("gc_leftover", "munsu gc", "%s is left by a gc that could not delete it", dir)
+	recs, err := doneAll(e)
+	if err != nil {
+		step := "make " + e.Home.Done() + " a readable dir, then run munsu doctor"
+		if r := (*refusal.Refusal)(nil); errors.As(err, &r) {
+			err, step = errors.New(r.Why), r.Step
 		}
-		if !ok || !d.IsDir() {
+		add("unreadable_done", step, "the stopped tasks in %s are not checked: %v", e.Home.Done(), err)
+	}
+	for _, r := range recs {
+		id, dir, t := r.id, taskdir.Dir(e.Home.Done(r.name)), Task{}
+		if fi, err := os.Lstat(string(dir) + trashSuffix); err == nil && fi.IsDir() {
+			add("gc_leftover", "munsu gc", "%s%s is left by a gc that could not delete it", dir, trashSuffix)
+		}
+		if fi, err := os.Lstat(string(dir)); err != nil || !fi.IsDir() {
 			continue
 		}
 		if applyOf(string(dir), nil) == applyPending {

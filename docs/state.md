@@ -43,6 +43,7 @@ Representative paths are shown below; not every host, seat or task creates every
   t/                             # temporary paths
   tasks/
     .done/<id>.<UTC seconds>/     # stopped record
+    .done/.by-id/<id>/<record>    # index of every record; .mail/, .hooks/, .pending-apply/ <record>: those that may need a look
     <id>/
       task.yaml
       layout.yaml                # resolved task layout
@@ -77,6 +78,7 @@ Representative paths are shown below; not every host, seat or task creates every
 ## Writers, readers, and formats
 
 - **Task and seat records.** Lifecycle operations write YAML metadata and freeze the task layout and Markdown prompts. The watcher reads these records alongside pane state. A task's id can be reused after stop; stopped records get separate timestamped paths and can retain unread lead mail or pending cleanup.
+- **Stopped records.** Readers find a stopped task's records through the index in `tasks/.done/`, never by listing it: `.by-id/<id>/<record>` names every record, and `.mail/`, `.hooks/` and `.pending-apply/` name those that may hold unacked lead mail, notice hooks or a pending stop apply. tasks/.done is made with its index, and a stop writes each entry, fsynced, before it moves the task dir in, so an entry with no dir yet is skipped and a dir with no entry is not read. A tasks/.done with no `.by-id/` is refused; moving it aside lets the next stop make a new one. gc drops a record's entries once its dir is gone.
 - **Task queue.** Starts waiting for dependencies or capacity are stored in submission order, separate from live tasks. Dependencies name a specific task UUID, not just a reusable id. Garbage collection keeps stopped records while queued starts reference them.
 - **Mail.** `send` writes a UUID-named file with `from:`, `to:`, optional `steer: yes`, a blank line, and the body. The watcher links delivered mail into the inbox and removes it from the sender's outbox. System notices use keyed names. `inbox` records acknowledgments as separate files; opening a mailbox file yourself does not acknowledge it. `inbox --peek` acks nothing and gives each message an ID, `<task uuid>:<seat or lead>:<file name>`; `inbox --ack ID` acks it only in the box and the task incarnation it names, and acking it again is no error.
 - **Requests and hand-ins.** A delegated command writes a YAML request in `rw/req/`; `done` writes YAML at `rw/done`. The watcher processes these and can post a result notice. See [`task/request.go`](../internal/task/request.go) and [`taskdir/handin.go`](../internal/taskdir/handin.go).

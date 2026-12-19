@@ -70,6 +70,9 @@ func TestBuildSingleIDFastPaths(t *testing.T) {
 	}
 
 	// An older record in tasks/.done/ for t1.
+	if err := task.IndexDone(task.Env{Home: home}, "t1.100"); err != nil {
+		t.Fatal(err)
+	}
 	writeTask(home.Done("t1.100"), "t1", false)
 
 	// Unreadable sibling dir under tasks/: single-ID Build must not scan it (layout has no children).
