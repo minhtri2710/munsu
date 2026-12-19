@@ -71,11 +71,15 @@ with; `munsu service install` keeps one running across logins under launchd or
 `systemd --user`. Where no user manager should run it (CI, a container, a sandbox `HOME`), run
 `munsu watch` in the foreground under its supervisor.
 
-To have an agent lead tasks from its own pane, save the lead guide where it reads skills:
+To have an agent lead tasks from its own pane, install the lead guide where it reads skills:
 
 ```sh
-mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
+munsu skill --install
 ```
+
+It writes `munsu/SKILL.md` under `~/.claude/skills` for Claude Code and `~/.agents/skills` for
+Codex and pi, for each agent whose home (`~/.claude`, `~/.codex`, `~/.pi`) exists. It replaces
+only a copy it wrote that nobody edited since; `--force` replaces any.
 
 ## How a task runs
 

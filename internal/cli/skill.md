@@ -7,7 +7,7 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 
 munsu runs a task as a team of seats: each seat is a coding-agent harness, in its own pane unless its role is `headless: true`, which runs the harness once per run with no pane; a headless hand-in writer, in its own clone or git-worktree tree, hands in only with `munsu done`, reads mail only when `munsu restart` starts its next run, and its end with no hand-in comes to your inbox. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. Core munsu never pushes; the opt-in `github-delivery` plugin pushes the reviewed commit and opens a PR for you to review and merge.
 
-This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`, `start`, `watch`, `steer`, `review`, `integrate`, `stop`, `rules`, `seats`, `fleet`, `plugins` or `commands`; `munsu skill --full` prints every topic. `munsu <command> --help` gives a command's flags and examples. Read a topic when a step needs it, not up front.
+This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`, `start`, `watch`, `steer`, `review`, `integrate`, `stop`, `rules`, `seats`, `fleet`, `plugins` or `commands`; `munsu skill --full` prints every topic. `munsu skill --install` installs it. `munsu <command> --help` gives a command's flags and examples. Read a topic when a step needs it, not up front.
 
 ## Loop
 

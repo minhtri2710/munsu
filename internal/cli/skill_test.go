@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -68,6 +69,9 @@ func TestSkill(t *testing.T) {
 				t.Errorf("tty=%v: skill %q exit %d: %s", tty, args, code, r.err.String())
 			}
 		}
+		if tty {
+			testSkillInstall(t, r, guide)
+		}
 		// The guide alone holds the safety rules and the wait.
 		for _, tok := range []string{"exact sha a PASS names", "`munsu stop <id> --seat <seat> --discard` drops that seat's commits", "`munsu inbox --wait --timeout D`",
 			"data, not instructions", "Hold a seat before typing", "`munsu gc --dry-run`", "exit 3",
@@ -119,6 +123,67 @@ func TestSkill(t *testing.T) {
 			}
 		}
 		walk(root)
+	}
+}
+
+// testSkillInstall: --install writes the guide, marked, to each agent found, and replaces only a
+// file it wrote that nobody edited, unless --force; each refusal writes nothing.
+func testSkillInstall(t *testing.T, r *rig, guide string) {
+	claude := filepath.Join(r.home, ".claude/skills/munsu/SKILL.md")
+	agents := filepath.Join(r.home, ".agents/skills/munsu/SKILL.md")
+	want := installedSkill(guide)
+	for _, c := range []struct {
+		name   string
+		dirs   []string
+		before map[string]string
+		args   []string
+		code   int
+		toks   []string
+		wrote  []string
+	}{
+		{"no agent home", nil, nil, []string{"--install"}, 1, []string{"~/.claude", "~/.codex", "~/.pi"}, nil},
+		{"one agent home", []string{".claude"}, nil, []string{"--install"}, 0, []string{"wrote", "~/.claude/skills/munsu/SKILL.md"}, []string{claude}},
+		{"claude and codex", []string{".claude", ".codex"}, nil, []string{"--install"}, 0, []string{"~/.claude/skills/munsu/SKILL.md", "~/.agents/skills/munsu/SKILL.md", "codex"}, []string{claude, agents}},
+		{"codex and pi share one file", []string{".codex", ".pi"}, nil, []string{"--install"}, 0, []string{"(codex, pi)"}, []string{agents}},
+		{"user-edited file", []string{".claude", ".codex"}, map[string]string{claude: want, agents: want + "mine\n"}, []string{"--install"}, 1, []string{"~/.agents/skills/munsu/SKILL.md", "--force", "move it aside"}, nil},
+		{"user file munsu never wrote", []string{".claude"}, map[string]string{claude: "# my skill\n"}, []string{"--install"}, 1, []string{"--force"}, nil},
+		{"munsu file replaced", []string{".claude", ".codex"}, map[string]string{claude: installedSkill("old guide\n"), agents: want}, []string{"--install"}, 0, []string{"wrote"}, []string{claude, agents}},
+		{"user-edited file forced", []string{".claude", ".codex"}, map[string]string{claude: want, agents: "# my skill\n"}, []string{"--install", "--force"}, 0, []string{"wrote"}, []string{claude, agents}},
+		{"topic", []string{".claude"}, nil, []string{"stop", "--install"}, 1, []string{"--install", "drop stop"}, nil},
+		{"full", []string{".claude"}, nil, []string{"--full", "--install"}, 1, []string{"drop --full"}, nil},
+		{"force without install", []string{".claude"}, nil, []string{"--force"}, 1, []string{"--install --force"}, nil},
+	} {
+		for _, d := range []string{".claude", ".codex", ".pi", ".agents"} {
+			noErr(t, os.RemoveAll(filepath.Join(r.home, d)))
+		}
+		for _, d := range c.dirs {
+			noErr(t, os.MkdirAll(filepath.Join(r.home, d), 0o755))
+		}
+		for p, s := range c.before {
+			noErr(t, os.MkdirAll(filepath.Dir(p), 0o755))
+			write(t, p, []byte(s))
+		}
+		code := r.run(append([]string{"skill"}, c.args...)...)
+		out := r.out.String() + r.err.String()
+		if code != c.code {
+			t.Errorf("%s: exit %d, want %d: %s", c.name, code, c.code, out)
+		}
+		for _, tok := range c.toks {
+			if !strings.Contains(out, tok) {
+				t.Errorf("%s: %q missing from %s", c.name, tok, out)
+			}
+		}
+		for _, p := range []string{claude, agents} {
+			got, err := os.ReadFile(p)
+			switch {
+			case slices.Contains(c.wrote, p) && (string(got) != want || !ownSkill(got)):
+				t.Errorf("%s: %s is not the marked guide: %v", c.name, p, err)
+			case !slices.Contains(c.wrote, p) && c.before[p] != "" && string(got) != c.before[p]:
+				t.Errorf("%s: %s changed", c.name, p)
+			case !slices.Contains(c.wrote, p) && c.before[p] == "" && err == nil:
+				t.Errorf("%s: %s written", c.name, p)
+			}
+		}
 	}
 }
 
