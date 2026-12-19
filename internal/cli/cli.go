@@ -74,8 +74,11 @@ type app struct {
 
 func Execute() int {
 	args := os.Args[1:]
-	// Fast path for non-TTY / --json ls --compact and --spend: skip signal setup, PATH
-	// filtering, Getwd, and terminal size queries when no subprocess or TTY UI is used.
+	// The one PATH filter, before any lookup, the ls fast path's pane host included: every
+	// binary munsu resolves, and every child's PATH, comes from it.
+	os.Setenv("PATH", processPATH(os.Environ()))
+	// Fast path for non-TTY / --json ls --compact and --spend: skip signal setup, Getwd, and
+	// terminal size queries when no TTY UI is used.
 	if opts, ok := parseLsFast(args); ok && (opts.spend || opts.compact || opts.hasSince) {
 		tty := !opts.json && term.IsTerminal(int(os.Stdout.Fd()))
 		if !tty {
@@ -87,9 +90,6 @@ func Execute() int {
 	}
 	// First, before any signal.Notify, which clears what the runner reads of inherited signals.
 	runner := plugin.NewRunner()
-	// The one PATH filter, before any lookup: every binary munsu resolves, and every child's
-	// PATH, comes from it.
-	os.Setenv("PATH", processPATH(os.Environ()))
 	sys := task.OS()
 	cwd, _ := os.Getwd()
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
