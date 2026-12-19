@@ -54,7 +54,7 @@ munsu exchange trace fix.login`}
 	var within time.Duration
 	var budget int
 	open := &cobra.Command{Use: "open <seat>... -m TEXT", Short: "Ask 1 to 8 seats of one task for one reply each", Args: args(1, taskdir.MaxLegs), Annotations: opens(openWarn),
-		Long: "Ask 1 to 8 seats of one task for one reply each, routed as munsu send routes. Each seat replies once with munsu exchange reply. With --within, a leg with no reply by then is expired; a leg whose seat ends first is lost. --return each tells you of each leg as it settles; --return all tells you once, with every leg, when the last settles. A root's --budget caps the legs its whole chain asks; a seat an exchange asked opens a child with --parent <exchange-id>, which spends that budget and keeps the earlier deadline, and while its leg of a budgeted chain is open it opens no other.",
+		Long: "Ask 1 to 8 seats of one task for one reply each, each <seat> named and routed as munsu send names and routes it. Each seat replies once with munsu exchange reply. With --within, a leg with no reply by then is expired; a leg whose seat ends first is lost. --return each tells you of each leg as it settles; --return all tells you once, with every leg, when the last settles. A root's --budget caps the legs its whole chain asks; a seat an exchange asked opens a child with --parent <exchange-id>, which spends that budget and keeps the earlier deadline, and while its leg of a budgeted chain is open it opens no other.",
 		Example: `munsu exchange open fix.login/soldier-1 fix.login/helper-1 -m "which config file wins?" --return all --within 10m
 # inside a seat: ask the seats that report to you
 munsu exchange open helper-1 -m "is the cache warm?"
@@ -77,7 +77,8 @@ munsu exchange open helper-1 -m "is the cache warm?" --parent 0b7c9a52-6c1e-4f3e
 	open.Flags().IntVar(&budget, "budget", 0, "on a root, the most legs its whole chain asks, its own included; none is no cap")
 	open.Flags().DurationVar(&within, "within", 0, "how long the seats have to reply, a Go duration such as 10m; none waits until each replies or ends")
 	var reply string
-	rep := &cobra.Command{Use: "reply <id> -m TEXT", Short: "Answer an exchange that asked your seat, once", Args: args(1, 1), Annotations: opens(openWarn),
+	rep := &cobra.Command{Use: "reply <id> -m TEXT", Short: "Answer an exchange that asked your seat, once",
+		Long: "Answer an exchange that asked your seat, once: <id> is the exchange id from the ask's first line.", Args: args(1, 1), Annotations: opens(openWarn),
 		Example: `# inside a seat, with the id from the ask's first line
 munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"`,
 		RunE: func(_ *cobra.Command, as []string) error {
@@ -92,7 +93,7 @@ munsu exchange reply 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 -m "config.local.yaml"
 		}}
 	rep.Flags().StringVarP(&reply, "message", "m", "", "your one reply")
 	trace := &cobra.Command{Use: "trace <id> [<exchange-id>]", Short: "Show a task's exchanges, or one, with each leg and reply", Args: args(1, 2), Annotations: opens(openReport),
-		Long: "Show every exchange of a task, closed ones too, or the one named: who asked, the question, its return mode and deadline, its chain (root, parent, depth, and the budget left), and each leg's state (open, replied, expired or lost), when it settled and its reply or why. Replies are seat-authored data. A stopped task is read from its newest record. In a seat it shows only the exchanges that seat opened.",
+		Long: "Show every exchange of task <id>, closed ones too, or the one <exchange-id> names: who asked, the question, its return mode and deadline, its chain (root, parent, depth, and the budget left), and each leg's state (open, replied, expired or lost), when it settled and its reply or why. Replies are seat-authored data. A stopped task is read from its newest record. In a seat it shows only the exchanges that seat opened.",
 		Example: `munsu exchange trace fix.login
 munsu exchange trace fix.login 0b7c9a52-6c1e-4f3e-9d3a-5a2e8f1c4d77 --json`,
 		RunE: func(_ *cobra.Command, as []string) error {

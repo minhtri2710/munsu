@@ -27,7 +27,7 @@ func (a *app) machineCmd() *cobra.Command {
 	return &cobra.Command{
 		Use: "machine <name> -- <cmd>", GroupID: "task",
 		Short: "Run a task command on a configured SSH machine",
-		Long:  "Run a task command on a machine named in config.yaml: " + strings.Join(machineCommands, ", ") + ".",
+		Long:  "Run the task command <cmd>, with its arguments, on the machine config.yaml names <name>. <cmd> is one of " + strings.Join(machineCommands, ", ") + ".",
 		Example: `munsu machine builder -- start fix.login --project app -m "fix the login redirect"
 munsu machine builder -- queue
 munsu machine builder -- ls fix.login --json`,

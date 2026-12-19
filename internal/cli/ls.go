@@ -75,7 +75,8 @@ func (a *app) runLs(opts lsOpts) error {
 func (a *app) lsCmd() *cobra.Command {
 	var tr, compact, spend bool
 	var since string
-	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
+	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript",
+		Long: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript: every task, with <id> one task, with <id>/<seat> one seat.", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu ls
 munsu ls fix.login
 # a seat's capture: up to ` + strconv.Itoa(task.ScreenLines) + ` lines of scrollback with the visible screen at the bottom; or its transcript. --json is the task's record cut to that seat, plus capture (transcript with --transcript)

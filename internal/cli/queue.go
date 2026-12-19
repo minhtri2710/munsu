@@ -36,7 +36,7 @@ func (a *app) queueCmd() *cobra.Command {
 			})
 			return nil
 		}}
-	c.AddCommand(&cobra.Command{Use: "cancel <id>", Short: "Remove a task before it starts", Args: args(1, 1),
+	c.AddCommand(&cobra.Command{Use: "cancel <id>", Short: "Remove a task before it starts", Long: "Remove the queued task <id> before it starts.", Args: args(1, 1),
 		Example: "munsu queue cancel test.login",
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {

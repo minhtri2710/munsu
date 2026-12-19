@@ -27,7 +27,7 @@ var skillTopics = []string{"setup", "start", "watch", "steer", "review", "integr
 func (a *app) skillCmd() *cobra.Command {
 	var full bool
 	c := &cobra.Command{Use: "skill [<topic>]", Short: "Print a SKILL.md that teaches an agent to lead munsu tasks", Args: args(0, 1), GroupID: "admin", ValidArgs: skillTopics,
-		Long: "Print a SKILL.md that teaches an agent to lead munsu tasks from its own pane: the short guide, which names the topics, or with a topic that topic's reference alone, or with --full every topic. The text is plain on a TTY too; munsu writes no file, so save it where your agent reads skills.\n\nTopics: " + strings.Join(skillTopics, ", ") + ".",
+		Long: "Print a SKILL.md that teaches an agent to lead munsu tasks from its own pane: the short guide, which names the topics, or with <topic> that topic's reference alone, or with --full every topic. The text is plain on a TTY too; munsu writes no file, so save it where your agent reads skills.\n\nTopics: " + strings.Join(skillTopics, ", ") + ".",
 		Example: `# save it where your agent reads skills
 mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
 # read one topic when a step needs it

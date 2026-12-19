@@ -160,7 +160,7 @@ munsu layout new mine --from squad`,
 			a.emit(listed(layout.Layouts, names, func(n string) (bool, error) { return checked[n].builtin(), checked[n].err }), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, checked)) })
 			return nil
 		}},
-		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), Example: `munsu layout show council-review
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Long: "Show the layout <name>.", Args: args(1, 1), Example: `munsu layout show council-review
 munsu layout show squad --json`, RunE: func(_ *cobra.Command, as []string) error {
 			l, err := layout.Load(as[0], dir())
 			if errors.Is(err, layout.ErrNoLayout) {
@@ -444,7 +444,7 @@ munsu harness verify claude --project app`,
 			})
 			return nil
 		}},
-		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), Example: `munsu harness show claude`, RunE: func(_ *cobra.Command, as []string) error {
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Long: "Show the adapter <name>, as munsu harness list names it, and its live passes.", Args: args(1, 1), Example: `munsu harness show claude`, RunE: func(_ *cobra.Command, as []string) error {
 			ad, err := harness.Load(as[0], dir())
 			if errors.Is(err, harness.ErrNoHarness) {
 				return a.userAdapterAt(err)
@@ -731,7 +731,7 @@ func (a *app) userAdapterAt(err error) error {
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
 	var headless bool
-	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
+	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run the live pass of adapter <name>. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
 		"With --headless it passes the headless mode instead, which a role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it; a read role's reply must open with PASS, and a hand-in writer must commit in its own tree and hand that commit in with munsu done. A pass of one mode, or of a reader, never counts for another.",
 		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless", RunE: func(cmd *cobra.Command, as []string) error {
 			if err := a.leadOnly("verify a harness"); err != nil {
@@ -836,7 +836,10 @@ func (a *app) pluginCmd() *cobra.Command {
 		return c
 	}
 	disable := toggle("disable", "Disable a plugin", `munsu plugin disable notify --project app`, (*plugin.Host).Disable)
-	disable.Long = "Disable a plugin. A pending apply of a disabled plugin still runs its hook: fix what it names and run munsu stop again."
+	disable.Long = "Disable the plugin <name>. A pending apply of a disabled plugin still runs its hook: fix what it names and run munsu stop again."
+	enable := toggle("enable", "Enable a plugin and pin it", `munsu plugin enable notify
+munsu plugin enable notify --project app`, func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) })
+	enable.Long = "Enable the plugin <name> and pin it."
 	return group("plugin", "Plugins", pluginExampleSentinel,
 		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), Example: `munsu plugin list`, RunE: func(*cobra.Command, []string) error {
 			l, err := a.e.Plugins.List()
@@ -846,10 +849,9 @@ func (a *app) pluginCmd() *cobra.Command {
 			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},
-		toggle("enable", "Enable a plugin and pin it", `munsu plugin enable notify
-munsu plugin enable notify --project app`, func(p *plugin.Host, name, project string) error { return p.Enable(name, project, a.core) }),
+		enable,
 		disable,
-		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), Example: `munsu plugin doctor
+		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Long: "Run the plugins' doctor hooks, or with <name> that plugin's alone.", Args: args(0, 1), Example: `munsu plugin doctor
 munsu plugin doctor notify`, RunE: func(cmd *cobra.Command, as []string) error {
 			return a.doctor(cmd.Context(), true, strings.Join(as, ""))
 		}})

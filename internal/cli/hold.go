@@ -19,7 +19,8 @@ import (
 
 func (a *app) holdCmd() *cobra.Command {
 	var off bool
-	c := &cobra.Command{Use: "hold <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it", Args: a.pickArgs(1, 1), GroupID: "seat",
+	c := &cobra.Command{Use: "hold <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it",
+		Long: "Stop ringing the pane of seat <seat> of task <id> while you type in it; --off takes it off hold.", Args: a.pickArgs(1, 1), GroupID: "seat",
 		Example: `munsu hold fix.login/soldier-1
 munsu hold --off fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
@@ -44,7 +45,7 @@ munsu hold --off fix.login/soldier-1`,
 }
 
 func (a *app) releaseCmd() *cobra.Command {
-	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Long: fmt.Sprintf("Deliver a seat's messages held by the mail cap, a fixed %d messages a minute. With a stopped or stale watcher it warns that they wait for it, but only when it releases some.", watch.MailCap), Args: a.pickArgs(1, 1), GroupID: "seat",
+	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Long: fmt.Sprintf("Deliver the messages of seat <seat> of task <id> held by the mail cap, a fixed %d messages a minute. With a stopped or stale watcher it warns that they wait for it, but only when it releases some.", watch.MailCap), Args: a.pickArgs(1, 1), GroupID: "seat",
 		Example: `munsu release fix.login/soldier-1`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Release which seat's held messages?", true, "")

@@ -90,6 +90,7 @@ func (a *app) startCmd() *cobra.Command {
 	var timeout time.Duration
 	c := &cobra.Command{Use: "start <id>", GroupID: "task",
 		Short: "Create or resume a task", Args: args(1, 1),
+		Long: "Create or resume a task: a new task <id> takes its brief from -m or --brief, and a bare munsu start <id> resumes a live one with its saved layout and project.",
 		Example: `# start a task from a one-line brief
 munsu start fix.login --project app -m "fix the login redirect"
 # start in the cwd's repository, recording it as a project on first use
@@ -602,7 +603,8 @@ func (a *app) registered() bool {
 
 func (a *app) spawnCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2), GroupID: "task",
+	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat",
+		Long: "Add a seat to task <id> from its layout's role <role>, a role that spawns, such as squad's soldier.", Args: args(2, 2), GroupID: "task",
 		Example: `# squad's soldier role spawns; solo has no role that does
 munsu start fix.api --project app --layout squad -m "split the API work"
 munsu spawn fix.api soldier
@@ -641,7 +643,7 @@ type sendResult struct {
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry, steer bool
-	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. A text over 256 KiB is refused; write it to a file and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Long: "Send a message, or explain a route. <to> is a seat as <id>/<seat>, or its name alone when one live task has it, or in a seat a seat of its own task, such as lead; <text> is the message, or - to read it from stdin. A text over 256 KiB is refused; write it to a file and send its path.", Args: a.pickArgs(2, 2), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu send fix.login/soldier-1 "merge main in first"
 # a reader, once its round is open
 git diff | munsu send fix.login/reviewer-1.r1 -
@@ -749,7 +751,8 @@ func (a *app) inboxCmd() *cobra.Command {
 	var all, wait, compact, peek bool
 	var ack []string
 	var timeout time.Duration
-	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
+	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages",
+		Long: "Print and ack messages: in a seat its own inbox, else the lead's of every live task, or with <id> of that task alone.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "seat",
 		Example: `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: ` + ui.Dur(inboxWait) + ` by default
@@ -921,7 +924,8 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 
 func (a *app) doneCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "review",
+	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict",
+		Long: "Hand in, or end with a verdict, inside a seat only: with no verdict a writer hands in its work; a reader ends its round with PASS, FAIL or BLOCKED.", Args: args(0, 1), Annotations: opens(openWarn), GroupID: "review",
 		Example: `# inside a seat only; a writer hands in
 munsu done -m "login redirect fixed; tests added"
 # a reader ends its round
@@ -971,7 +975,7 @@ type reviewResult struct {
 }
 
 func (a *app) reviewCmd() *cobra.Command {
-	return &cobra.Command{Use: "review <id>", Short: "Open a review round on the latest hand-in", Args: a.pickArgs(1, 1), GroupID: "review",
+	return &cobra.Command{Use: "review <id>", Short: "Open a review round on the latest hand-in", Long: "Open a review round on the latest hand-in of task <id>.", Args: a.pickArgs(1, 1), GroupID: "review",
 		Example: `munsu review fix.login`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Open a round on which task?", false, "")
@@ -1005,9 +1009,11 @@ func (a *app) reviewCmd() *cobra.Command {
 
 func (a *app) dismissCmd() *cobra.Command {
 	var sha, finding, reason string
-	c := &cobra.Command{Use: "dismiss <id>/<reader>", Short: "Dismiss a reader's FAIL on the sha it failed", Args: a.pickArgs(1, 1), Annotations: opens(openWarn), GroupID: "review",
-		Example: `munsu dismiss fix.login/reviewer-2.r1 --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f -m "the loop it names is the retry the brief asks for"
-munsu dismiss fix.login/reviewer-2.r1 --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f --finding F1 -m "intentional retry loop"`,
+	c := &cobra.Command{Use: "dismiss <id>/<reader>", Short: "Dismiss a reader's FAIL on the sha it failed",
+		Long: "Dismiss the FAIL a reader gave on the sha it failed: <id> is the task, <reader> the reader's seat as munsu ls shows it, and --sha the full sha of that round. Only the lead dismisses.", Args: a.pickArgs(1, 1), Annotations: opens(openWarn), GroupID: "review",
+		Example: `# <sha> is the round's full sha, as munsu ls fix.login --json shows it
+munsu dismiss fix.login/reviewer-2.r1 --sha <sha> -m "the loop it names is the retry the brief asks for"
+munsu dismiss fix.login/reviewer-2.r1 --sha <sha> --finding F1 -m "intentional retry loop"`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, err := task.Resolve(a.e, as[0])
 			if err != nil {
@@ -1041,7 +1047,8 @@ munsu dismiss fix.login/reviewer-2.r1 --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b
 func (a *app) restartCmd() *cobra.Command {
 	var fresh bool
 	var harn string
-	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat", Args: a.pickArgs(1, 1), GroupID: "seat",
+	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat",
+		Long: "Kill and respawn the seat <seat> of task <id>: a new generation, its session resumed unless --fresh, that keeps its unread mail.", Args: a.pickArgs(1, 1), GroupID: "seat",
 		Example: `munsu restart fix.login/soldier-1
 munsu restart fix.login/soldier-1 --fresh
 munsu restart fix.login/soldier-1 --harness claude`,
@@ -1092,7 +1099,7 @@ type stopResult struct {
 
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
-	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1), GroupID: "task",
+	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Long: "Retire the task <id>, or with --seat one dynamic seat of it.", Args: a.pickArgs(1, 1), GroupID: "task",
 		Example: `munsu stop fix.login
 # retire one dynamic seat
 munsu stop fix.api --seat soldier-2

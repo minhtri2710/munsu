@@ -1,5 +1,7 @@
 
-  Create or resume a task
+  Create or resume a task: a new task <id> takes its brief from -m or --brief,
+  and a bare munsu start <id> resumes a live one with its saved layout and
+  project.
 
   USAGE
     munsu start <id> [--flags]

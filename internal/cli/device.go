@@ -41,7 +41,8 @@ func (a *app) deviceCmd() *cobra.Command {
 			})
 			return nil
 		}}
-	revoke := &cobra.Command{Use: "revoke <id>", Short: "Unpair a device; its next request is refused", Example: "munsu device revoke 3f9a1c2b7d4e",
+	revoke := &cobra.Command{Use: "revoke <id>", Short: "Unpair a device; its next request is refused",
+		Long: "Unpair the device <id>, as munsu device list shows it; its next request is refused.", Example: "munsu device revoke 3f9a1c2b7d4e",
 		Args: args(1, 1), Annotations: opens(openHome), RunE: func(_ *cobra.Command, as []string) error {
 			if err := lead(); err != nil {
 				return err

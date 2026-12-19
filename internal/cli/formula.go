@@ -16,7 +16,8 @@ import (
 func (a *app) formulaCmd() *cobra.Command {
 	var opts task.StartOpts
 	var vars []string
-	run := &cobra.Command{Use: "run <name>", Short: "Instantiate a formula for the watcher to run", Args: args(1, 1),
+	run := &cobra.Command{Use: "run <name>", Short: "Instantiate a formula for the watcher to run",
+		Long: "Instantiate the formula <name>, as munsu formula list names it, for the watcher to run; it prints the run's id.", Args: args(1, 1),
 		Example: `munsu formula run release --project app --var version=1.2.0`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
@@ -55,7 +56,7 @@ munsu formula run release --project app --var version=1.2.0`, run,
 				})
 				return nil
 			}},
-		&cobra.Command{Use: "show <name>", Short: "Validate and show a formula definition", Args: args(1, 1), Annotations: opens(openHome),
+		&cobra.Command{Use: "show <name>", Short: "Validate and show a formula definition", Long: "Validate and show the formula definition <name>.", Args: args(1, 1), Annotations: opens(openHome),
 			Example: `munsu formula show release`,
 			RunE: func(_ *cobra.Command, as []string) error {
 				d, err := formula.Load(a.e.Home, as[0])
@@ -69,7 +70,7 @@ munsu formula run release --project app --var version=1.2.0`, run,
 				a.emit(d, func(w io.Writer) { fmt.Fprint(w, esc.Strip(string(b))) })
 				return nil
 			}},
-		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Args: args(1, 1), Annotations: opens(openHome),
+		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Long: "Show the steps and states of the run <run-id>, which munsu formula run printed.", Args: args(1, 1), Annotations: opens(openHome),
 			Example: `munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1`,
 			RunE: func(_ *cobra.Command, as []string) error {
 				r, err := formula.ReadRun(a.e, as[0])

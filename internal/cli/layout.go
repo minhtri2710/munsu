@@ -38,7 +38,7 @@ func layoutName(name string) error {
 func (a *app) layoutWriteCmds() []*cobra.Command {
 	dir := func() string { return a.e.Home.Layouts() }
 	var from string
-	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Args: args(1, 1), Example: `munsu layout new mine
+	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Long: "Copy a layout, solo unless --from names another, to the new user layout <name>.", Args: args(1, 1), Example: `munsu layout new mine
 munsu layout new big-review --from council-review`, RunE: func(_ *cobra.Command, as []string) error {
 		if err := a.leadOnly("create a layout"); err != nil {
 			return err
@@ -87,7 +87,8 @@ munsu layout new big-review --from council-review`, RunE: func(_ *cobra.Command,
 	add.Flags().StringVar(&from, "from", layout.Solo, "layout to copy")
 	var editor bool
 	var file string
-	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR or from --file", Args: args(1, 1),
+	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR or from --file",
+		Long: "Edit the roles of layout <name> in a form, or the whole file in $EDITOR or from --file.", Args: args(1, 1),
 		Example: `# edit only a layout that exists: make yours with layout new first
 munsu layout new mine
 munsu layout edit mine
@@ -147,7 +148,7 @@ munsu layout edit mine --file new-mine.yaml`,
 		}}
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
 	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
-	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Args: args(1, 1), Example: `munsu layout rm mine`, RunE: func(_ *cobra.Command, as []string) error {
+	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Long: "Remove the user layout <name>.", Args: args(1, 1), Example: `munsu layout rm mine`, RunE: func(_ *cobra.Command, as []string) error {
 		if err := a.leadOnly("remove a layout"); err != nil {
 			return err
 		}

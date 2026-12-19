@@ -26,7 +26,7 @@ func (a *app) checkCmd() *cobra.Command {
 		Example: `munsu check
 munsu check --json
 munsu check --task fix.login
-munsu check --task fix.login --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f`,
+munsu check --task fix.login --sha <sha>`,
 		// check reports a config.yaml that does not parse, so its open reads none.
 		Annotations: opens(openHome),
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -140,6 +140,7 @@ func (a *app) deliveryCmd() *cobra.Command {
 	retry := &cobra.Command{
 		Use:   "retry <id>",
 		Short: "Retry a delivery plugin for a task's latest passed commit",
+		Long:  "Retry a delivery plugin for the latest passed commit of task <id>.",
 		Args:  args(1, 1),
 		Example: `munsu delivery retry fix.login
 munsu delivery retry fix.login --plugin git-delivery`,

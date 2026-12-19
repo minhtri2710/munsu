@@ -22,7 +22,7 @@ import (
 func (a *app) scheduleCmd() *cobra.Command {
 	var s schedule.Spec
 	var file string
-	add := &cobra.Command{Use: "add <name>", Short: "Add a cron automation", Example: "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+	add := &cobra.Command{Use: "add <name>", Short: "Add a cron automation", Long: "Add the cron automation <name>: at each --cron time it starts a task in --project from the -m or --brief text.", Example: "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
 		if a.e.Seat != "" {
 			return errors.New("munsu schedule add runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 		}
@@ -94,7 +94,7 @@ func (a *app) scheduleCmd() *cobra.Command {
 		}
 		return nil
 	}}
-	run := &cobra.Command{Use: "run <name>", Short: "Fire a schedule now, even when paused", Example: "munsu schedule run daily", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+	run := &cobra.Command{Use: "run <name>", Short: "Fire a schedule now, even when paused", Long: "Fire the schedule <name> now, even when paused.", Example: "munsu schedule run daily", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
 		if a.e.Seat != "" {
 			return errors.New("munsu schedule run runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 		}
@@ -117,7 +117,7 @@ func (a *app) scheduleCmd() *cobra.Command {
 	}}
 	// edit runs change on schedule name under the schedules lock and reports it as action.
 	edit := func(action, short string, change func(name string) error) *cobra.Command {
-		return &cobra.Command{Use: action + " <name>", Short: short, Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		return &cobra.Command{Use: action + " <name>", Short: short, Long: short + ": <name> is its name, as munsu schedule ls lists it.", Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			if err := a.leadOnly("schedule " + action); err != nil {
 				return err
 			}
