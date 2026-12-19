@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -563,4 +564,28 @@ func (s *Service) wait(d time.Duration, ok func() bool) error {
 		}
 	}
 	return nil
+}
+
+// Background starts this binary's munsu watch for home h in a session of its own, so it outlives
+// the command that starts it, with its output appended to logPath; exited yields its end. It is
+// for a home with no registered service, whose watcher no user manager runs.
+func Background(h store.Home, environ []string, logPath string) (pid int, exited <-chan error, err error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return 0, nil, err
+	}
+	out, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer out.Close()
+	c := exec.Command(exe, "watch")
+	c.Env, c.Dir, c.Stdout, c.Stderr = environ, h.Root, out, out
+	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return 0, nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait() }()
+	return c.Process.Pid, done, nil
 }

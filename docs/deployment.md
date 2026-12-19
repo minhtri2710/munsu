@@ -15,7 +15,11 @@ through a VM (Docker Desktop, colima) is not.
 ## Watcher
 
 No task starts, spawns or restarts a seat until the home's watcher is ready, and mail and hand-ins
-wait for it.
+wait for it. When no watcher runs and no service is registered for the home, a lead's `munsu start`
+(not `--dry-run`), `review`, `restart`, `spawn` or `schedule run` starts `munsu watch` in the
+background in a session of its own, logging to `watch.log`, waits up to 30s for it to be ready,
+and prints its pid; it runs until killed or the machine restarts. A registered service that is
+not running is never raced: those commands name `munsu service restart` instead.
 
 - **On a workstation**, `munsu service install` registers the watcher with launchd or
   `systemd --user` and waits until it is ready. `munsu service status` shows its registration and

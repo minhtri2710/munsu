@@ -259,12 +259,12 @@ func TestInitProjectFlags(t *testing.T) {
 			s, _ := r.a.svc()
 			reg, err := s.Registration(r.a.e.Home, r.a.e.Environ)
 			if err != nil || !slices.ContainsFunc(out.Notes, func(n string) bool {
-				return strings.Contains(n, "no task can start; install its service with munsu service install, or munsu watch in the foreground")
+				return strings.Contains(n, "munsu start runs one in the background") && strings.Contains(n, "munsu service install, or munsu watch in the foreground")
 			}) {
 				t.Errorf("notes %q (%v), want one naming munsu service install", out.Notes, err)
 			}
 			r.watcher(t)
-			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), "tasks start while it runs") || !strings.Contains(r.out.String(), "munsu service install, or munsu watch in the foreground") || strings.Contains(r.out.String(), "no task can start") {
+			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), "tasks start while it runs") || !strings.Contains(r.out.String(), "munsu service install, or munsu watch in the foreground") || strings.Contains(r.out.String(), "in the background") {
 				t.Errorf("ready watcher: exit %d %s%s", code, r.out.String(), r.err.String())
 			}
 			write(t, reg, []byte{})

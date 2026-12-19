@@ -7,6 +7,8 @@
   EXAMPLES
     # start a task from a one-line brief
     munsu start fix.login --project app -m "fix the login redirect"
+    # start in the cwd's repository, recording it as a project on first use
+    munsu start fix.login -m "fix the login redirect"
     # queue a task behind a prerequisite
     munsu start test.login --project app -m "test the login fix" --after fix.login
     # start from a brief file with another layout
@@ -29,7 +31,9 @@
     --json        Print JSON
     --layout      Layout name
     -m --message  The task text
-    --project     Project name from config.yaml
+    --project     Project name from config.yaml; default: the cwd's repository,
+                  recorded as a project named after its directory when none
+                  records it
     --timeout     With a wait, give up after this long, a duration with a unit
                   such as 30s or 5m, and exit 3 (5m0s)
     --wait        Wait for the task's first message, then print and ack it;

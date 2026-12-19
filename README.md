@@ -49,22 +49,27 @@ linux on amd64 and arm64 into `dist/`; it never creates or pushes a tag.
 
 ```sh
 cd ~/src/app
-munsu init --project app            # write ~/.munsu/config.yaml and record this checkout
-munsu service install               # run the home's watcher under launchd or systemd --user
-munsu doctor                        # check tools, host, provider and plugins
-
-munsu start fix.login --project app -m "fix the login redirect"
+munsu start fix.login -m "fix the login redirect"   # records this checkout, starts a watcher
 munsu dashboard                     # live view; keys attach, send, review, restart and stop
 munsu view fix.login/soldier-1      # follow one seat read-only, in any terminal or split
 munsu inbox --wait                  # wait for the seats' messages and round outcomes
 munsu stop fix.login                # retire the task once its work is integrated
 ```
 
-`init` is idempotent. Its defaults are the `direct` worktree provider, the `writer` layout, and the
-Rex host in a Rex terminal, else herdr when it is on `PATH`, else tmux; pass `--host`, `--worktree`, `--layout`
-or `--plugin` to choose. No task starts, spawns or restarts a seat until the home's watcher is
-ready. Where no user manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch`
-in the foreground instead of `munsu service install`.
+In a repository no project records, the first `munsu start` records it as a project named after
+its directory, with the `direct` worktree provider, the `writer` layout, and the Rex host in a Rex
+terminal, else herdr when it is on `PATH`, else tmux, and says how to change that; `--dry-run`
+only says it would. A harness runs in a task only after its live pass, and start names the
+`munsu harness verify <name> --project <project>` it still needs. `munsu init` sets the same up
+ahead of time, idempotently, and takes `--host`, `--worktree`, `--layout` or `--plugin`;
+`munsu doctor` checks tools, host, provider and plugins.
+
+No task starts, spawns or restarts a seat until the home's watcher is ready. With none running and
+no watcher service registered, a lead's `munsu start`, `review`, `restart` or `spawn` starts
+`munsu watch` in the background, logging to `~/.munsu/watch.log`, and prints its pid to stop it
+with; `munsu service install` keeps one running across logins under launchd or
+`systemd --user`. Where no user manager should run it (CI, a container, a sandbox `HOME`), run
+`munsu watch` in the foreground under its supervisor.
 
 To have an agent lead tasks from its own pane, save the lead guide where it reads skills:
 

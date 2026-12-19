@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -26,6 +27,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -90,6 +92,8 @@ func (a *app) startCmd() *cobra.Command {
 		Short: "Create or resume a task", Args: args(1, 1),
 		Example: `# start a task from a one-line brief
 munsu start fix.login --project app -m "fix the login redirect"
+# start in the cwd's repository, recording it as a project on first use
+munsu start fix.login -m "fix the login redirect"
 # queue a task behind a prerequisite
 munsu start test.login --project app -m "test the login fix" --after fix.login
 # start from a brief file with another layout
@@ -121,14 +125,14 @@ munsu inbox --wait`,
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
 				var err error
-				if o.Project, _, _, err = a.repoProject(c.Context()); err != nil {
+				if o.Project, err = a.startProject(c.Context(), o.DryRun); err != nil {
 					return err
 				}
 			}
 			if a.prompt {
 				o.Pick = a.pick
 			}
-			if err := a.ready(); err != nil {
+			if err := a.readyOr(!o.DryRun); err != nil {
 				return err
 			}
 			var t *task.Task
@@ -174,7 +178,7 @@ munsu inbox --wait`,
 	c.Flags().StringVarP(&o.Brief, "message", "m", "", "the task text")
 	c.Flags().StringVar(&file, "brief", "", "read the task text from a file")
 	c.Flags().StringVar(&o.Layout, "layout", "", "layout name")
-	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml")
+	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml; default: the cwd's repository, recorded as a project named after its directory when none records it")
 	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
 	c.Flags().StringArrayVar(&o.After, "after", nil, "wait for this task to stop without discard (repeatable)")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
@@ -471,11 +475,78 @@ func (a *app) request(req any) error {
 	return nil
 }
 
-func (a *app) ready() error {
-	if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w != beat.WatcherReady {
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
+// ready refuses unless the home's watcher is ready. With no watcher running and no service
+// registered, a lead's call first starts one in the background, as a dry run never does.
+func (a *app) ready() error { return a.readyOr(true) }
+
+func (a *app) readyOr(launch bool) error {
+	w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now())
+	if w == beat.WatcherReady {
+		return nil
 	}
-	return nil
+	if launch && a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
+		return a.background()
+	}
+	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
+}
+
+// bgReady bounds the wait for a background watcher to be ready.
+const bgReady = 30 * time.Second
+
+// background starts munsu watch for the home detached, logging to watch.log, and waits until it
+// is ready. Launches hold watch.log's flock, which no watcher takes, so of two starts at once only
+// the first launches and the other waits for its watcher; watch.lock keeps any watcher from
+// running beside another.
+func (a *app) background() error {
+	h := a.e.Home
+	logPath := h.WatchLog()
+	fail := func(why string, err error) error {
+		if err != nil {
+			why += err.Error()
+		}
+		return &refusal.Refusal{Why: "munsu could not start a background watcher: " + why,
+			Step: fmt.Sprintf("read %s, then run munsu watch in the foreground, or install its service with munsu service install", logPath)}
+	}
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		return fail("", err)
+	}
+	lk, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	})
+	if err != nil {
+		return fail("", err)
+	}
+	defer store.Unflock(lk)
+	var exited <-chan error
+	pid := 0
+	if held, err := store.Held(h.WatchLock(), 0); err != nil {
+		return fail("", err)
+	} else if !held {
+		if pid, exited, err = a.launchWatch(h, a.environ, logPath); err != nil {
+			return fail("", err)
+		}
+	}
+	for end := time.Now().Add(bgReady); ; time.Sleep(100 * time.Millisecond) {
+		w, b := beat.Readiness(h, proc.Probe, time.Now())
+		switch {
+		case w == beat.WatcherReady && pid != 0 && b.Ident.PID == pid:
+			fmt.Fprintf(a.err, "munsu: started a background watcher for this home, pid %d, logging to %s; stop it with kill %[1]d, or keep one running across logins with munsu service install\n", pid, logPath)
+			return nil
+		case w == beat.WatcherReady:
+			// Another watcher won watch.lock; the one launched here waits for it, so it ends.
+			if pid != 0 {
+				syscall.Kill(pid, syscall.SIGTERM)
+			}
+			return nil
+		case time.Now().After(end):
+			return fail(fmt.Sprintf("it was not ready within %s (it is %s)", ui.Dur(bgReady), w), nil)
+		}
+		select {
+		case err := <-exited:
+			return fail(fmt.Sprintf("it exited before it was ready (%v)", err), nil)
+		default:
+		}
+	}
 }
 
 func (a *app) serviceStep(w string, b beat.Beat) service.Step {

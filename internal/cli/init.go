@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -50,6 +51,69 @@ func (a *app) repoProject(ctx context.Context) (name, top string, gerr, err erro
 		name = names[0]
 	}
 	return name, top, nil, nil
+}
+
+// addProject records project name at the git toplevel top in c, refusing a name another path
+// holds; init and start's own record of the cwd's repository both write it.
+func addProject(c *config.Config, name, top string) error {
+	if p, ok := c.Projects[name]; ok && p.Path != top {
+		return fmt.Errorf("project %s already records %s", name, p.Path)
+	}
+	if c.Projects == nil {
+		c.Projects = map[string]config.Project{}
+	}
+	c.Projects[name] = config.Project{Path: top}
+	return nil
+}
+
+// startProject is the project a new task started with no --project runs in: the one recorded
+// at the cwd's repository, else that repository recorded now as init records it, named after its
+// directory, with a host detected when config.yaml sets none. A dry run records it in memory
+// only. Outside a repository it is "", which start refuses.
+func (a *app) startProject(ctx context.Context, dryRun bool) (string, error) {
+	name, top, gerr, err := a.repoProject(ctx)
+	if err != nil || gerr != nil || name != "" {
+		return name, err
+	}
+	name = filepath.Base(top)
+	record := func(c *config.Config) error {
+		if err := addProject(c, name, top); err != nil {
+			return &refusal.Refusal{Why: fmt.Sprintf("this repository is not recorded, and %v", err), Step: "record it under another name with munsu init --project NAME, then pass --project NAME"}
+		}
+		if c.Defaults.Host == "" {
+			c.Defaults.Host = pane.Detect()
+		}
+		if c.Labels == nil {
+			c.Labels = map[string]string{"lead": "general"}
+		}
+		return nil
+	}
+	verb := "recorded"
+	if dryRun {
+		verb = "would record"
+		c := *a.e.Config
+		c.Projects = maps.Clone(c.Projects)
+		if err := record(&c); err != nil {
+			return "", err
+		}
+		*a.e.Config = c
+	} else {
+		var now config.Config
+		if _, err := config.Update(a.e.Home, func(c *config.Config) error {
+			if err := record(c); err != nil {
+				return err
+			}
+			now = *c
+			return nil
+		}); err != nil {
+			return "", updateStep(err, "fix that, then run munsu start again")
+		}
+		*a.e.Config = now
+	}
+	c := a.e.Config
+	fmt.Fprintf(a.err, "munsu: %s project %s at %s (host %s, provider %s, layout %s); change it with munsu init --project %s --worktree P --layout L, or %s\n",
+		verb, name, top, c.Host(name), c.Worktree(name), c.Layout(name), name, task.EditConfig)
+	return name, nil
 }
 
 // atTop reports whether path is the git toplevel top or resolves to it: git resolves symlinks
@@ -155,25 +219,19 @@ munsu init --plugin notify`,
 						*k.key = k.now
 					}
 				}
+				if name != "" && add {
+					if err := addProject(c, name, top); err != nil {
+						return fmt.Errorf("%w; pass --project with another name", err)
+					}
+				} else if err := c.HasProject(name); err != nil {
+					return err
+				}
 				if c.Labels == nil {
 					c.Labels = map[string]string{"lead": "general"}
 				}
-				if name != "" {
+				if name != "" && project != "" {
 					pc := c.Projects[name]
-					if add {
-						if p, ok := c.Projects[name]; ok && p.Path != top {
-							return fmt.Errorf("project %s already records %s; pass --project with another name", name, p.Path)
-						}
-						pc = config.Project{Path: top}
-					} else if err := c.HasProject(name); err != nil {
-						return err
-					}
-					if project != "" {
-						pc.Host, pc.Worktree, pc.Layout = cmp.Or(host, pc.Host), cmp.Or(wt, pc.Worktree), cmp.Or(ly, pc.Layout)
-					}
-					if c.Projects == nil {
-						c.Projects = map[string]config.Project{}
-					}
+					pc.Host, pc.Worktree, pc.Layout = cmp.Or(host, pc.Host), cmp.Or(wt, pc.Worktree), cmp.Or(ly, pc.Layout)
 					c.Projects[name] = pc
 				}
 				// A key init was told to set is always checked; any other only for a new error.
@@ -207,9 +265,12 @@ munsu init --plugin notify`,
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			}
 			if !a.registered() {
-				if w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w == beat.WatcherReady {
+				switch w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now()); w {
+				case beat.WatcherReady:
 					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+service.Step{Verb: service.Install}.String())
-				} else {
+				case beat.WatcherStopped:
+					notes = append(notes, "no watcher runs this home, so munsu start runs one in the background until it ends; keep one running with "+service.Step{Verb: service.Install}.String())
+				default:
 					notes = append(notes, "no watcher service runs this home, so no task can start; "+service.NextStep(w, b.Ident.PID, false).Clause())
 				}
 			}

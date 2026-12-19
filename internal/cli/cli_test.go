@@ -93,6 +93,8 @@ type rig struct {
 	// managed are the user manager calls, which fail with managerErr.
 	managed    []string
 	managerErr error
+	// launched counts the background watchers a lead's command started, each made ready here.
+	launched int
 }
 
 func newRig(t testing.TB, tty bool) *rig {
@@ -125,6 +127,12 @@ func newRig(t testing.TB, tty bool) *rig {
 			}), nil
 		},
 		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitPastNotices, sys: task.OS(), runner: atStart, cwd: cwd, environ: os.Environ()}
+	r.a.launchWatch = func(store.Home, []string, string) (int, <-chan error, error) {
+		r.launched++
+		r.lock = nil
+		r.watcher(t)
+		return os.Getpid(), nil, nil
+	}
 	return r
 }
 
@@ -426,6 +434,8 @@ func TestRefusals(t *testing.T) {
 		"send with a stale watcher":                            {"watcher is stale", "the message waits", "munsu watch"},
 		"release with no ready watcher":                        {"so the released messages wait for it; install its service with munsu service install"},
 		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
+		"restart with no ready watcher":                        {"started a background watcher for this home", "logging to $HOME/.munsu/watch.log", "munsu service install"},
+		"start with no watcher and no service":                 {"started a background watcher for this home", "new1"},
 	}
 	for _, c := range []struct {
 		name, host, seat string
@@ -497,7 +507,13 @@ func TestRefusals(t *testing.T) {
 			label, self := serviceAt(t, r, os.Getppid(), os.Getpid())
 			pinOut(t, r, fmt.Sprintf("{\n  \"pid\": %d,\n  \"previous_pid\": %d,\n  \"service\": %q,\n  \"state\": \"ready\"\n}\n", self, os.Getppid(), label))
 		}},
-		{"start with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, notReady, noWatcher},
+		{"start with no ready watcher of a registered service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "restart its service with munsu service restart", registeredStopped},
+		{"start with no watcher and no service", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))
+			startable(t, r)
+			r.a.host = func(string, store.Home) (pane.Host, error) { return spawnHost{h: r.h}, nil }
+		}},
 		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready
 		// watcher.
 		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
@@ -517,23 +533,34 @@ func TestRefusals(t *testing.T) {
 				noErr(t, os.RemoveAll(r.h.Tasks("fix.login")))
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
-		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("watcher is stale…end watcher pid %d…kill -CONT %[1]d && kill %[1]d, then "+notReady+"…munsu watch", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stale…munsu service restart", registeredStale},
 		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; restart its service with munsu service restart", registeredStopped},
-		{"spawn with no home beside a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "watcher is stopped, so munsu opens no seat pane; install its service with " + unregistered, func(t *testing.T, r *rig) {
+		{"spawn with no home beside a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "started a background watcher…no task fix.login", func(t *testing.T, r *rig) {
 			registeredStopped(t, r)
 			os.RemoveAll(r.h.Root)
 		}},
 		{"spawn with a ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "role soldier is a read or hand-in role", nil},
-		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
+		// A lead's command with no watcher running and no service registered starts one in the
+		// background; a registered service is restarted by its manager, never raced.
+		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", noWatcher},
+		{"restart with no ready watcher of a registered service", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "watcher is stopped…restart its service with munsu service restart", registeredStopped},
+		{"restart whose background watcher exits", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "could not start a background watcher: it exited before it was ready…read $HOME/.munsu/watch.log", func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			r.a.launchWatch = func(store.Home, []string, string) (int, <-chan error, error) {
+				r.launched++
+				exited := make(chan error, 1)
+				exited <- errors.New("exit status 1")
+				return 1, exited, nil
+			}
+		}},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
-		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
+		{"review with no ready watcher of a registered service", "tmux", "", []string{"review", "fix.login"}, "restart its service with munsu service restart", registeredStopped},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "of project app is not a git repository", nil},
 		// TestAttach's "a dead seat that saved no screen" row is its nearest valid row, with a
 		// ready watcher.
-		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
-			noWatcher(t, r)
+		{"attach to a dead seat with no ready watcher of a registered service", "tmux", "", []string{"attach", "fix.login/soldier-2"}, "restart its service with munsu service restart", func(t *testing.T, r *rig) {
+			registeredStopped(t, r)
 			r.a.host = func(string, store.Home) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
@@ -565,7 +592,10 @@ func TestRefusals(t *testing.T) {
 			}
 			before := entries(t, r)
 			code := r.run(c.args...)
-			got := r.err.String()
+			got := strings.ReplaceAll(r.err.String(), r.home, "$HOME")
+			if launches := c.refusal == "" && warns[c.name] != nil && strings.Contains(warns[c.name][0], "background watcher") || strings.Contains(c.refusal, "background watcher"); (r.launched == 1) != launches || r.launched > 1 {
+				t.Errorf("%d background watchers started, want launch %v: %s", r.launched, launches, got)
+			}
 			bad := c.refusal == "" && code != 0
 			rest := got
 			for _, tok := range strings.Split(c.refusal, "…") {
@@ -1074,35 +1104,80 @@ func (r *rig) plugin(t *testing.T) {
 }
 
 func TestStartDefaultProject(t *testing.T) {
-	const outside, twice = "is not inside any project; run munsu init there or pass --project", "projects app, app2"
+	const outside, twice, clash = "is not inside any project; run munsu init there or pass --project", "projects web, web2", "is not recorded, and project $dir already records /src/$dir; record it under another name with munsu init --project NAME"
 	for _, c := range []struct {
-		name    string
-		outside bool
-		twice   bool
-		refusal string
+		name string
+		// recorded: none, the cwd's repository as web, or twice, as web and web2, apart from the
+		// fixture's app, whose task fix.login holds a direct writer; clash records the
+		// repository's dir name at another path.
+		recorded, seat string
+		git, clash     bool
+		args           []string
+		code           int
+		refusal        string
+		// added is the project start records in config.yaml, "" for none.
+		added string
 	}{
-		{"cwd in a recorded project starts with it", false, false, ""},
-		{"cwd outside every project refuses", true, false, outside},
-		{"cwd recorded by two projects refuses", false, true, twice},
+		{"cwd in a recorded project starts with it", "web", "", true, false, []string{"--dry-run"}, 0, "", ""},
+		{"cwd outside every repository refuses", "web", "", false, false, []string{"--dry-run"}, 1, outside, ""},
+		{"cwd recorded by two projects refuses", "twice", "", true, false, []string{"--dry-run"}, 1, twice, ""},
+		{"cwd in an unrecorded repository records it and starts", "", "", true, false, []string{"--after", "first", "--json"}, 0, "", "$dir"},
+		{"dry run in an unrecorded repository records nothing", "", "", true, false, []string{"--dry-run"}, 0, "", ""},
+		{"unrecorded repository whose name another path holds refuses", "", "", true, true, nil, 1, clash, ""},
+		{"a seat's start in an unrecorded repository records nothing", "", "fix.login/soldier-1", true, false, []string{"--json"}, 0, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			ps := map[string]config.Project{"app": {Path: r.cwd(t, true)}}
-			if c.twice {
-				ps["app2"] = ps["app"]
+			startable(t, r)
+			repo := r.cwd(t, c.git)
+			if c.added != "" {
+				// A start queued behind first spawns no pane, which the fake host cannot.
+				taskDir(t, r.h.Tasks("first"), "first", "solo", nil)
 			}
-			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: ps})
-			if c.outside {
-				r.a.cwd = t.TempDir()
+			dir := func(s string) string { return strings.ReplaceAll(s, "$dir", filepath.Base(repo)) }
+			if c.git {
+				if out, err := exec.Command("git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base").CombinedOutput(); err != nil {
+					t.Fatalf("%s %v", out, err)
+				}
 			}
-			for _, args := range [][]string{{"start", "t1", "-m", "hi", "--dry-run"}, {"harness", "verify", "nope"}} {
-				r.err.Reset()
-				code := r.run(args...)
-				for _, w := range []string{outside, twice} {
-					if strings.Contains(r.err.String(), w) != (w == c.refusal) || c.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), "--project")) {
-						t.Errorf("%v exit %d, want refusal %q: %s", args, code, c.refusal, r.err.String())
-					}
+			ps := map[string]config.Project{}
+			switch c.recorded {
+			case "web":
+				ps["web"] = config.Project{Path: repo}
+			case "twice":
+				ps["web"], ps["web2"] = config.Project{Path: repo}, config.Project{Path: repo}
+			}
+			if c.clash {
+				ps[filepath.Base(repo)] = config.Project{Path: "/src/" + filepath.Base(repo)}
+			}
+			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
+				Roles: map[string]config.Role{"soldier": {Harness: config.Names{"fake"}}, "reviewer": {Harness: config.Names{"fake"}}}}, Projects: ps})
+			if id, seat, ok := strings.Cut(c.seat, "/"); ok {
+				t.Setenv("MUNSU_TASK", id)
+				t.Setenv("MUNSU_SEAT", seat)
+			}
+			before, _ := os.ReadFile(r.h.Config())
+			code := r.run(append([]string{"start", "t1", "-m", "hi", "--wait=false"}, c.args...)...)
+			after, _ := os.ReadFile(r.h.Config())
+			if code != c.code || !strings.Contains(r.err.String(), dir(c.refusal)) {
+				t.Errorf("exit %d, want %d and %q: %s%s", code, c.code, dir(c.refusal), r.out.String(), r.err.String())
+			}
+			if c.added != "" {
+				cfg, err := config.Load(r.h)
+				noErr(t, err)
+				if p, ok := cfg.Projects[dir(c.added)]; !ok || p.Path != repo || !strings.Contains(r.err.String(), "recorded project "+dir(c.added)) || !strings.Contains(r.out.String(), "queued") {
+					t.Errorf("project %s %v at %s, want %s: %s", dir(c.added), ok, p.Path, repo, r.err.String())
+				}
+			} else if !bytes.Equal(before, after) {
+				t.Errorf("config.yaml changed:\n%s", after)
+			}
+			if strings.HasPrefix(c.name, "dry run") && !strings.Contains(r.err.String(), "would record project "+filepath.Base(repo)) {
+				t.Errorf("dry run says nothing of the record: %s", r.err.String())
+			}
+			if c.refusal == outside || c.refusal == twice {
+				if code := r.run("harness", "verify", "nope"); code != 1 || !strings.Contains(r.err.String(), c.refusal) || !strings.Contains(r.err.String(), "--project") {
+					t.Errorf("harness verify exit %d, want refusal %q: %s", code, c.refusal, r.err.String())
 				}
 			}
 		})

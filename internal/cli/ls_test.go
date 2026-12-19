@@ -910,6 +910,7 @@ func TestLsWatcher(t *testing.T) {
 		}},
 		{name: "stale, no task", state: "stale", drop: true, beat: staleWatcher},
 		{name: "stopped, one task", state: "stopped", step: unregistered, note: "no watcher runs", beat: func(t *testing.T, r *rig) {
+			noWatcher(t, r)
 			os.Remove(r.h.WatchBeat())
 		}},
 		{name: "stopped, the service unresolved", state: "stopped", step: unregistered, note: "no watcher runs", beat: unresolvedService, unresolved: true},
@@ -970,11 +971,15 @@ func TestLsWatcher(t *testing.T) {
 					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || !strings.HasPrefix(st.Next, tc.step)) {
 						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
 					}
-					if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), tc.step) {
-						t.Errorf("review exit %d %s, want step %q", code, r.err.String(), tc.step)
-					}
 					if r.run("inbox", "--wait", "--timeout", "0"); !strings.Contains(r.err.String(), tc.step) {
 						t.Errorf("inbox --wait %s, want step %q", r.err.String(), tc.step)
+					}
+					// A stopped watcher with no service registered is started in the background
+					// by a lead's review, which then goes on; any other state refuses it.
+					launch := tc.state == "stopped"
+					if code := r.run("review", "fix.login"); launch != strings.Contains(r.err.String(), "started a background watcher") || (r.launched == 1) != launch ||
+						!launch && (code != 1 || !strings.Contains(r.err.String(), tc.step)) {
+						t.Errorf("review exit %d %s, launched %d, want step %q", code, r.err.String(), r.launched, tc.step)
 					}
 				}
 			}
