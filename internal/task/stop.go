@@ -771,7 +771,12 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(gctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
-				if _, err := g.Run(gctx, "worktree", "remove", "--force", "--", wt); err != nil {
+				unlock, err := worktree.LockRepo(gctx, g, t.trees)
+				if err == nil {
+					_, err = g.Run(gctx, "worktree", "remove", "--force", "--", wt)
+					unlock()
+				}
+				if err != nil {
 					return gone, nil, t.afterReleaseOf(o, ss, i, err)
 				}
 			}

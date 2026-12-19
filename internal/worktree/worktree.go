@@ -3,6 +3,8 @@ package worktree
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -373,6 +375,35 @@ func checkDest(root, dest string) (exists, link bool, err error) {
 
 type gitWorktree struct{ core }
 
+// LockRepo takes the cross-process lock that serializes every munsu change to the worktrees of
+// g.Dir's repo: git worktree add and remove each rewrite the shared .git/worktrees, and two at
+// once can each read the other's half-made entry. The lock is a flock on a file beside root, the
+// trees dir of one task, keyed by the real path of the repo's common dir, so every task and stop
+// on one repo takes the same file and munsu writes nothing into the repo. Lock order: it is the
+// innermost lock. A caller may hold its task flock and seat claims, never spawn.lock, takes no
+// other lock while it holds this one, and holds it only for its git calls, never across a spawn.
+func LockRepo(ctx context.Context, g Git, root string) (unlock func(), err error) {
+	common, err := g.Run(context.WithoutCancel(ctx), "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	if common, err = filepath.EvalSymlinks(common); err != nil {
+		return nil, err
+	}
+	dir := filepath.Dir(filepath.Clean(root))
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256([]byte(common))
+	f, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(filepath.Join(dir, ".wt-"+hex.EncodeToString(sum[:8])+".lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return func() { store.Unflock(f) }, nil
+}
+
 // unregister drops dest's registration in the primary, dest's dir being gone, and no other
 // worktree's: git worktree remove names the one path. A dest that is not registered is left alone.
 func unregister(ctx context.Context, g Git, dest string) error {
@@ -401,6 +432,11 @@ func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	if err != nil {
 		return Tree{}, err
 	}
+	unlock, err := LockRepo(ctx, g, w.root)
+	if err != nil {
+		return Tree{}, err
+	}
+	defer unlock()
 	if left {
 		if err := store.RemoveAll(w.root, s.Dest); err != nil {
 			return Tree{}, err
@@ -446,7 +482,13 @@ func (w gitWorktree) Release(ctx context.Context, t Tree) error {
 	if err != nil && (p == "" || !errors.Is(err, fs.ErrNotExist)) {
 		return err
 	}
-	_, err = w.in(t.CommonDir).Run(ctx, "worktree", "remove", "--force", "--", p)
+	g := w.in(t.CommonDir)
+	unlock, err := LockRepo(ctx, g, w.root)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, err = g.Run(ctx, "worktree", "remove", "--force", "--", p)
 	return err
 }
 

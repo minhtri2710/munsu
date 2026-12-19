@@ -81,7 +81,7 @@ A missing user asset falls back to its embedded counterpart, but an invalid user
 ## Worktree providers and plugins
 
 - `direct`: writers share the primary checkout. In a direct task, only the hand-in seat commits.
-- `git-worktree`: seats get separate Git worktrees where configured. munsu does not serialize parallel `git worktree add`/`remove` on one repo, so git's `.git/worktrees` updates can collide under heavy parallelism; prefer `direct` or `clone` for that.
+- `git-worktree`: seats get separate Git worktrees where configured. munsu runs each `git worktree add`/`remove` on one repo alone, under a lock file `~/.munsu/trees/.wt-<hash>.lock` keyed by the repo's git dir, so parallel tasks and seats never collide on `.git/worktrees`.
 - `clone`: seats get separate Git clones where configured.
 
 A read role never reads the primary checkout, which a direct writer may move past the sha its round reviews. With no `worktree` of its own it gets a tree of its own at that sha every spawn: a `git-worktree` in a `git-worktree` project, else a temporary `clone --shared` under the task's trees, which adds no worktree or ref to the primary and goes when the reader is respawned or stopped; never a plugin's. A read role may set `worktree: clone` or `git-worktree` itself; `munsu check` and `munsu start` refuse `worktree: direct` or a plugin on a read role.

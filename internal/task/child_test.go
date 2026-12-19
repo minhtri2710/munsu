@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -502,7 +503,8 @@ func must[T any](v T, _ error) T { return v }
 // TestStopRaces: a child written while its parent stops is never orphaned. A child whose
 // parent was moved away under the flock is not written, and a stop that finds a child started
 // before its flock refuses before it touches the task; in a child's stop the step also names the
-// parent's rerun. A child start waits for its parent's flock.
+// parent's rerun. A child start waits for its parent's flock, and a stop's removal of a writer's
+// registration, its tree deleted by hand, waits for the repo's worktree lock.
 func TestStopRaces(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -547,6 +549,31 @@ func TestStopRaces(t *testing.T) {
 	lk.Unlock()
 	if err := <-started; err != nil {
 		t.Fatal(err)
+	}
+
+	h := newFixture(t)
+	tk := h.mustStart("t1")
+	w, err := tk.seat("soldier-1")
+	noErr(t, err)
+	noErr(t, os.RemoveAll(w.Tree.Path))
+	unlock, err := worktree.LockRepo(context.Background(), h.e.Git(h.primary, nil), tk.trees)
+	noErr(t, err)
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := Stop(context.Background(), h.e, "t1", StopOpts{})
+		stopped <- err
+	}()
+	select {
+	case err := <-stopped:
+		t.Fatalf("a stop removed a worktree under the repo's worktree lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	unlock()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	if list := git(t, h.primary, "worktree", "list"); strings.Contains(list, w.Tree.Path) {
+		t.Fatalf("the stop left the registration:\n%s", list)
 	}
 }
 

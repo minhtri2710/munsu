@@ -39,6 +39,7 @@ Representative paths are shown below; not every host, seat or task creates every
   api.lock
   verify/                        # harness verification tasks
   trees/                         # managed work trees
+  trees/.wt-<hash>.lock          # serializes git worktree add/remove on one repo
   cache/                         # per-seat cache_env directories
   t/                             # temporary paths
   tasks/

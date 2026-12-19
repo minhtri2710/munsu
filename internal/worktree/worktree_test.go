@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -415,6 +416,47 @@ func TestAcquireInspectRelease(t *testing.T) {
 	}
 }
 
+// TestGitWorktreeConcurrent: tasks that acquire and release git-worktree trees of one repo at once
+// all succeed and leave no registration behind. Without LockRepo about half the runs of this test
+// fail: one git worktree add reads another's half-made .git/worktrees entry ("failed to read
+// .git/worktrees/<name>/commondir").
+func TestGitWorktreeConcurrent(t *testing.T) {
+	ctx := context.Background()
+	prim, _, second := primary(t)
+	g, _ := hostGit(t)
+	trees := filepath.Join(tempDir(t), "trees")
+	var wg sync.WaitGroup
+	errs := make([]error, 16)
+	for i := range errs {
+		wg.Go(func() {
+			root := filepath.Join(trees, fmt.Sprintf("t%d", i))
+			if errs[i] = os.MkdirAll(root, 0o700); errs[i] != nil {
+				return
+			}
+			p, _ := Core(GitWorktree, g, root)
+			for j := range 3 {
+				s := Spec{Primary: prim, Dest: filepath.Join(root, "soldier-1"), Branch: fmt.Sprintf("munsu/t%d-%d", i, j), Base: second, Sha: second, Reader: (i+j)%2 == 0, Fresh: true}
+				tree, err := p.Acquire(ctx, s)
+				if err == nil {
+					err = p.Release(ctx, tree)
+				}
+				if err != nil {
+					errs[i] = fmt.Errorf("tree %d/%d: %w", i, j, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	noErr(t, errors.Join(errs...))
+	if ents, err := os.ReadDir(filepath.Join(prim, ".git", "worktrees")); len(ents) != 0 || err != nil && !os.IsNotExist(err) {
+		t.Fatalf("left %d registrations (%v):\n%s", len(ents), err, git(t, prim, "worktree", "list"))
+	}
+	if locks, _ := filepath.Glob(filepath.Join(trees, ".wt-*.lock")); len(locks) != 1 {
+		t.Fatalf("lock files %v, want one beside the task roots", locks)
+	}
+}
+
 func TestDirect(t *testing.T) {
 	ctx := context.Background()
 	prim, _, second := primary(t)
@@ -565,7 +607,7 @@ func TestContainmentRoot(t *testing.T) {
 	}
 }
 
-// TestFreshAndVerify: a fresh Acquire runs no for-each-ref, and VerifyFast passes a HEAD git
+// TestFreshAndVerify: a fresh Acquire runs no for-each-ref, only the lock's lookup before its add, and VerifyFast passes a HEAD git
 // resolves, loose or packed, and refuses one it does not.
 func TestFreshAndVerify(t *testing.T) {
 	ctx := context.Background()
@@ -596,8 +638,8 @@ func TestFreshAndVerify(t *testing.T) {
 		}
 		calls, _ := os.ReadFile(log)
 		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-		if !strings.Contains(lines[0], "worktree add -b munsu/fresh-soldier-1") || strings.Contains(string(calls), "credential.helper= for-each-ref") {
-			t.Fatalf("Acquire(Fresh=true) ran, want worktree add and no for-each-ref:\n%s", calls)
+		if len(lines) < 2 || !strings.HasSuffix(lines[0], "rev-parse --path-format=absolute --git-common-dir") || !strings.Contains(lines[1], "worktree add -b munsu/fresh-soldier-1") || strings.Contains(string(calls), "credential.helper= for-each-ref") {
+			t.Fatalf("Acquire(Fresh=true) ran, want the lock's common dir, then worktree add, and no for-each-ref:\n%s", calls)
 		}
 		if head := git(t, dest, "rev-parse", "HEAD"); head != second {
 			t.Fatalf("HEAD = %s, want %s", head, second)
