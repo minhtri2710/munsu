@@ -1,6 +1,8 @@
 package pane
 
 import (
+	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -177,57 +179,165 @@ func (t *tmux) Alive(a Addr, id proc.Ident) proc.State {
 	return check(p.pid, err, id, t.probe)
 }
 
-func (t *tmux) Can() Caps { return Caps{ReadJoined: t.readJoined, Terminal: true} }
+func (t *tmux) Can() Caps {
+	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view}
+}
 
 // Read takes the pane's height, its tag and its capture in one tmux call, so no resize falls
 // between them and the capture is of a's pane. capture-pane prints every visible row, blank ones
-// too, after the scrollback. It reads the pane a last resolved to, and lists the panes only when
-// none is known or that one holds a no longer.
+// too, after the scrollback.
 func (t *tmux) Read(a Addr, _ proc.Ident, lines int) (Screen, error) {
+	var s Screen
+	err := t.known(a, func(srv []string, id, opt, val string) error {
+		head, text, err := t.capture(srv, id, opt, val, "#{pane_height}", "-S", strconv.Itoa(-lines))
+		if err != nil {
+			return err
+		}
+		height, err := strconv.Atoi(head[0])
+		if err != nil {
+			return fmt.Errorf("tmux pane %s has height %q", id, head[0])
+		}
+		s = split(text, height)
+		return nil
+	})
+	return s, err
+}
+
+// view is Read with each row's SGR escapes (-e), its rows untrimmed, the pane's width, the
+// cursor and whether its process exited, all from the one call.
+func (t *tmux) view(a Addr, _ proc.Ident, lines int) (View, error) {
+	var v View
+	err := t.known(a, func(srv []string, id, opt, val string) error {
+		head, text, err := t.capture(srv, id, opt, val, "#{pane_height} #{pane_width} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_dead}", "-e", "-S", strconv.Itoa(-lines))
+		if err != nil {
+			return err
+		}
+		var n [6]int
+		for i := range n {
+			if i < len(head) {
+				n[i], err = strconv.Atoi(head[i])
+			}
+			if i >= len(head) || err != nil {
+				return fmt.Errorf("tmux pane %s has geometry %q", id, strings.Join(head, " "))
+			}
+		}
+		v = View{Lines: sgrLines(strings.Split(strings.TrimSuffix(text, "\n"), "\n")), Rows: n[0], Cols: n[1], CursorX: n[2], CursorY: n[3], Dead: n[5] == 1}
+		if n[4] == 0 || v.Dead {
+			v.CursorY = -1
+		}
+		return nil
+	})
+	return v, err
+}
+
+// known runs f on the pane a last resolved to, and lists the panes only when none is known or
+// that one holds a no longer (errMoved), so a read takes no listing of every pane.
+func (t *tmux) known(a Addr, f func(srv []string, id, opt, val string) error) error {
 	srv, opt, val, err := t.target(a)
 	if err != nil {
-		return Screen{}, err
+		return err
 	}
 	t.mu.Lock()
 	id, ok := t.ids[a]
 	t.mu.Unlock()
 	if ok {
-		if s, err := t.capture(srv, id, opt, val, lines); !errors.Is(err, errMoved) {
-			return s, err
+		if err := f(srv, id, opt, val); !errors.Is(err, errMoved) {
+			return err
 		}
 	}
 	p, err := t.resolve(a)
 	if err != nil {
-		return Screen{}, err
+		return err
 	}
-	s, err := t.capture(p.srv, p.id, opt, val, lines)
-	if errors.Is(err, errMoved) {
-		return Screen{}, ErrGone
+	if err := f(p.srv, p.id, opt, val); !errors.Is(err, errMoved) {
+		return err
 	}
-	return s, err
+	return ErrGone
 }
 
-func (t *tmux) capture(srv []string, id, opt, val string, lines int) (Screen, error) {
-	out, err := t.tm(srv, "display-message", "-p", "-t", id, "#{pane_height} #{"+opt+"}", ";", "capture-pane", "-p", "-t", id, "-S", strconv.Itoa(-lines))
+// capture prints format and the pane's tag, then capture-pane with args, in one call; it
+// returns format's fields and the capture, errMoved when the pane no longer holds val.
+func (t *tmux) capture(srv []string, id, opt, val, format string, args ...string) ([]string, string, error) {
+	out, err := t.tm(srv, append([]string{"display-message", "-p", "-t", id, format + " #{" + opt + "}", ";", "capture-pane", "-p", "-t", id}, args...)...)
 	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
-		return Screen{}, ErrGone
+		return nil, "", ErrGone
 	}
 	if err != nil && strings.Contains(stderr(err), "can't find pane") {
-		return Screen{}, errMoved
+		return nil, "", errMoved
 	}
 	if err != nil {
-		return Screen{}, err
+		return nil, "", err
 	}
 	head, text, _ := strings.Cut(string(out), "\n")
-	h, tag, _ := strings.Cut(head, " ")
-	if tag != val {
-		return Screen{}, errMoved
+	// The tag is the last field, and may hold spaces.
+	n := strings.Count(format, " ") + 1
+	f := strings.SplitN(head, " ", n+1)
+	if len(f) != n+1 || f[n] != val {
+		return nil, "", errMoved
 	}
-	height, err := strconv.Atoi(h)
+	return f[:n], text, nil
+}
+
+const typeDead = "munsu-type-dead"
+
+// typeChunk is the most bytes one tmux call types. tmux refuses a command over its message
+// size, 16 KiB, as "command too long"; at three characters a byte, send-keys -H of 2 KiB stays
+// well under it.
+const typeChunk = 2 << 10
+
+// typeIn types input as the hex bytes of send-keys -H, so tmux looks up no key name and parses
+// none of it, typeChunk bytes a call, in order. if-shell -F checks the pane in each call, so
+// nothing is typed into a dead one, and a pane that dies midway types none of the rest.
+// tmux >= 3.7 refuses send-keys while its most recently active client is read-only; then it
+// pastes the bytes instead, unsanitized (-S) and with no newline replaced (-r), which only
+// those versions have. A NUL cannot be pasted, as no argument holds one.
+func (t *tmux) typeIn(a Addr, _ proc.Ident, input []byte) error {
+	p, err := t.resolve(a)
 	if err != nil {
-		return Screen{}, fmt.Errorf("tmux pane %s has height %q", id, h)
+		return err
 	}
-	return split(text, height), nil
+	if p.dead {
+		return proc.ErrNoProcess
+	}
+	for chunk := range slices.Chunk(input, typeChunk) {
+		if err := t.typeChunk(p, chunk); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t *tmux) typeChunk(p tpane, input []byte) error {
+	keys := make([]string, 0, len(input)+4)
+	keys = append(keys, "send-keys", "-H", "-t", p.id)
+	for _, b := range input {
+		keys = append(keys, hex.EncodeToString([]byte{b}))
+	}
+	out, err := t.tm(p.srv, "if-shell", "-F", "-t", p.id, "#{pane_dead}", "display-message -p "+typeDead, strings.Join(keys, " "))
+	if err != nil && strings.Contains(stderr(err), "read-only") {
+		out, err = t.paste(p, input)
+	}
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(string(out)) == typeDead {
+		return proc.ErrNoProcess
+	}
+	return nil
+}
+
+func (t *tmux) paste(p tpane, input []byte) ([]byte, error) {
+	if bytes.IndexByte(input, 0) >= 0 {
+		return nil, fmt.Errorf("tmux pane %s: a read-only client is attached, and tmux types a NUL only with send-keys, which it refuses then", p.id)
+	}
+	// An argument ending in ";" ends a tmux command; "\;" there is a literal one.
+	data := string(input)
+	if strings.HasSuffix(data, ";") {
+		data = data[:len(data)-1] + "\\;"
+	}
+	b := "munsu-type-" + p.id
+	return t.tm(p.srv, "set-buffer", "-b", b, "--", data, ";", "if-shell", "-F", "-t", p.id, "#{pane_dead}",
+		"delete-buffer -b "+b+" ; display-message -p "+typeDead, "paste-buffer -S -r -d -b "+b+" -t "+p.id)
 }
 
 // readJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;

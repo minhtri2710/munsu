@@ -1,6 +1,7 @@
 package pane
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -644,6 +645,90 @@ func TestCommands(t *testing.T) {
 			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
 		{"herdr", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "visible"})},
+		// Type sends each byte as hex, so tmux parses no key name, in one call that checks the pane
+		// is alive; View takes the geometry, cursor and colored capture in one call.
+		{"tmux", func(h Host) error { return h.Can().Type(seatAt, seat, []byte("a\x03\x1b[A")) }, [][]string{resolveT,
+			tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7 61 03 1b 5b 41")}},
+		// Input over a chunk goes in order, a call a chunk, each checking the pane is alive, so no
+		// call outgrows what tmux takes.
+		{"tmux", func(h Host) error {
+			return h.Can().Type(seatAt, seat, append(bytes.Repeat([]byte("a"), typeChunk), 'b'))
+		}, [][]string{resolveT,
+			tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7"+strings.Repeat(" 61", typeChunk)),
+			tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7 62")}},
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run := tx.run
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if a[3] == "display-message" {
+					return []byte("6 80 2 5 1 0 " + seatTag + "\n\x1b[31mred\x1b[0m\x1b]0;title\x07\x1b[2J ok\n\n"), nil
+				}
+				return out, err
+			}
+			v, err := h.Can().View(seatAt, seat, 3)
+			if want := (View{Lines: []string{"\x1b[31mred\x1b[0m ok", ""}, Rows: 6, Cols: 80, CursorX: 2, CursorY: 5}); err != nil || !reflect.DeepEqual(v, want) {
+				return fmt.Errorf("View = %#v, %v; want %#v", v, err, want)
+			}
+			return nil
+		}, [][]string{resolveT, tm("display-message", "-p", "-t", "%7", "#{pane_height} #{pane_width} #{cursor_x} #{cursor_y} #{cursor_flag} #{pane_dead} #{@munsu_seat}", ";",
+			"capture-pane", "-p", "-t", "%7", "-e", "-S", "-3")}},
+		// A read-only client makes tmux refuse send-keys: the bytes are pasted unsanitized, a
+		// trailing ";" escaped; a NUL cannot be pasted. A pane dead at the listing, or in the
+		// call itself, types nothing.
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run := tx.run
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if a[3] == "if-shell" {
+					return nil, &callError{a, errors.New("exit status 1"), "client is read-only"}
+				}
+				return out, err
+			}
+			if err := h.Can().Type(seatAt, seat, []byte("ls;")); err != nil {
+				return err
+			}
+			if err := h.Can().Type(seatAt, seat, []byte{'a', 0}); err == nil || !strings.Contains(err.Error(), "NUL") {
+				return fmt.Errorf("Type of a NUL past a read-only client = %v, want a refusal of it", err)
+			}
+			return nil
+		}, [][]string{resolveT, tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7 6c 73 3b"),
+			tm("set-buffer", "-b", "munsu-type-%7", "--", "ls\\;", ";", "if-shell", "-F", "-t", "%7", "#{pane_dead}",
+				"delete-buffer -b munsu-type-%7 ; display-message -p munsu-type-dead", "paste-buffer -S -r -d -b munsu-type-%7 -t %7"),
+			resolveT, tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7 61 00")}},
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run, listed := tx.run, false
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				switch {
+				case a[3] == "list-panes" && !listed:
+					listed = true
+					return []byte("%7 1  " + seatTag + "\n"), nil
+				case a[3] == "if-shell":
+					return []byte("munsu-type-dead\n"), nil
+				}
+				return out, err
+			}
+			for range 2 {
+				if err := h.Can().Type(seatAt, seat, []byte("x")); !errors.Is(err, proc.ErrNoProcess) {
+					return fmt.Errorf("Type into a dead pane = %v, want ErrNoProcess", err)
+				}
+			}
+			return nil
+		}, [][]string{resolveT, resolveT, tm("if-shell", "-F", "-t", "%7", "#{pane_dead}", "display-message -p munsu-type-dead", "send-keys -H -t %7 78")}},
+		// herdr sends text as one argument's bytes and a NUL, which no argument holds, as ctrl+@.
+		{"herdr", func(h Host) error { return h.Can().Type(seatAt, seat, []byte("a\x1b[A\x00b")) }, append(slices.Clone(resolveH),
+			[]string{"herdr", "pane", "send-text", "w9:p2", "a\x1b[A"}, []string{"herdr", "pane", "send-keys", "w9:p2", "ctrl+@"},
+			[]string{"herdr", "pane", "send-text", "w9:p2", "b"})},
+		{"herdr", func(h Host) error {
+			v, err := h.Can().View(seatAt, seat, 3)
+			if want := (View{Lines: []string{"ok", "> "}, Rows: 2, CursorY: -1}); err != nil || !reflect.DeepEqual(v, want) {
+				return fmt.Errorf("View = %#v, %v; want %#v", v, err, want)
+			}
+			return nil
+		}, append(slices.Clone(resolveH), []string{"herdr", "pane", "read", "w9:p2", "--source", "visible", "--format", "ansi"})},
 		{"rex", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, append(resolveR,
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`), blob(1, 0), rexCall("b2", "size"))},
 		{"rex", func(h Host) error { _, err := h.Can().ReadJoined(seatAt, seat, 3); return err }, append(resolveR,
@@ -779,10 +864,14 @@ func TestCommands(t *testing.T) {
 			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--clear-token", "summary"}}},
 	}
 	// Only herdr rings a lead; RingsLead, which needs no open host, says what each host's Can does.
+	// tmux and herdr type into a seat and view it; rex does neither.
 	for _, kind := range Hosts {
 		h, _ := fakeHost(t, kind, 4242, nil, nil, nil)
 		if c := h.Can(); (c.LeadRead != nil) != (kind == Herdr) || (c.LeadRing != nil) != (kind == Herdr) || RingsLead(kind) != (kind == Herdr) {
 			t.Errorf("%s: LeadRead %v, RingsLead %v; a lead is rung only on herdr, and gets Notify alone elsewhere", kind, c.LeadRead != nil, RingsLead(kind))
+		}
+		if c := h.Can(); (c.Type != nil) != (kind != Rex) || (c.View != nil) != (kind != Rex) {
+			t.Errorf("%s: Type %v, View %v; want both on tmux and herdr alone", kind, c.Type != nil, c.View != nil)
 		}
 	}
 	for i, r := range rows {
@@ -1494,5 +1583,122 @@ func TestLeadScreens(t *testing.T) {
 	}
 	if got := adapters["codex"].Loud(early); !slices.Equal(got, early) {
 		t.Error("an adapter with no quiet_ignore left out lines")
+	}
+}
+
+// liveHost is host name on a server of its own under a short temp dir, as the e2e rigs run one:
+// tmux on the home's socket, herdr on a private server whose HOME and XDG_CONFIG_HOME, where it
+// keeps its session, are the dir's own. It skips without the host on PATH, or in -short.
+func liveHost(t *testing.T, name string) (Host, string) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("skipping live pane host test in -short mode")
+	}
+	if _, err := exec.LookPath(name); err != nil {
+		t.Skipf("UNVERIFIED: %s is not on PATH, so nothing here ran on %s", name, name)
+	}
+	dir, err := os.MkdirTemp("/tmp", "munsu-pane.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	home := store.Home{Root: filepath.Join(dir, "m")}
+	if err := os.MkdirAll(home.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if name == Herdr {
+		for k, v := range map[string]string{"HOME": dir, "XDG_CONFIG_HOME": filepath.Join(dir, "cfg"), "XDG_STATE_HOME": filepath.Join(dir, "state"),
+			"XDG_CACHE_HOME": filepath.Join(dir, "cache"), "HERDR_SOCKET_PATH": filepath.Join(dir, "h.sock"), "HERDR_CONFIG_PATH": filepath.Join(dir, "cfg", "config.toml"), "SHELL": "/bin/sh"} {
+			t.Setenv(k, v)
+		}
+		for _, k := range []string{"HERDR_ENV", "HERDR_PANE_ID", "HERDR_WORKSPACE_ID", "HERDR_TAB_ID"} {
+			t.Setenv(k, "")
+			os.Unsetenv(k)
+		}
+		srv := exec.Command("herdr", "server")
+		srv.Dir = dir
+		if err := srv.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { srv.Process.Kill(); srv.Wait() })
+		testwait.Until(t, 10*time.Second, 100*time.Millisecond, func() bool {
+			return exec.Command("herdr", "workspace", "list").Run() == nil
+		}, "an answer from the private herdr server")
+	}
+	h, err := New(name, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name == Tmux {
+		t.Cleanup(func() { exec.Command(name, "-S", home.TmuxSock(), "kill-server").Run() })
+	}
+	return h, dir
+}
+
+// TestTypeAndViewLive types every kind of byte a terminal's keys send into a seat pane of a
+// real tmux and herdr, and reads it back: the seat's program gets the bytes as typed, and View
+// shows the pane's colors. On tmux, an input of 16 KiB, the most one workbench post types,
+// arrives whole and in order. A pane whose process exited types nothing.
+func TestTypeAndViewLive(t *testing.T) {
+	for _, name := range []string{Tmux, Herdr} {
+		t.Run(name, func(t *testing.T) {
+			h, dir := liveHost(t, name)
+			out, big := filepath.Join(dir, "typed"), filepath.Join(dir, "big")
+			// The seat prints a red word, then reads 13 raw bytes and records them in hex, then
+			// 16 KiB, which it records as they came.
+			const want = "61 03 1b 5b 41 7f 09 0d c3 a9 00 3b 7a"
+			script := "printf '\\033[31mready\\033[0m\\n'; stty raw -echo; head -c 13 | od -An -tx1 | tr -s ' \\n' ' ' > " + quote(out) +
+				"; head -c 16384 > " + quote(big) + ".part && mv " + quote(big) + ".part " + quote(big) + "; exec sleep 60"
+			pid, err := h.Spawn(seatAt, dir, filepath.Join(dir, "transcript"), []string{"/bin/sh", "-c", script})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var v View
+			testwait.Until(t, 15*time.Second, 100*time.Millisecond, func() bool {
+				v, err = h.Can().View(seatAt, proc.Ident{PID: pid}, 50)
+				s := strings.Join(v.Lines, "\n")
+				// tmux keeps the pane's SGR as written; herdr writes red as a 256-color index.
+				return err == nil && (strings.Contains(s, "\x1b[31mready") || strings.Contains(s, "\x1b[38;5;1mready"))
+			}, "the seat's red word in View; last %q, %v", &v.Lines, &err)
+			// The shell's stty runs after its printf; give it the moment before the first byte.
+			time.Sleep(300 * time.Millisecond)
+			for _, in := range [][]byte{[]byte("a\x03\x1b[A\x7f\t\r"), []byte("é\x00;"), []byte("z")} {
+				if err := h.Can().Type(seatAt, proc.Ident{PID: pid}, in); err != nil {
+					t.Fatalf("Type %q: %v", in, err)
+				}
+			}
+			var got []byte
+			testwait.Until(t, 10*time.Second, 100*time.Millisecond, func() bool {
+				got, _ = os.ReadFile(out)
+				return strings.TrimSpace(string(got)) == want
+			}, "the typed bytes %s; got %q", want, &got)
+			if name == Tmux {
+				var in []byte
+				for i := range 16 << 10 {
+					in = append(in, byte(i*7+i/256))
+				}
+				if err := h.Can().Type(seatAt, proc.Ident{PID: pid}, in); err != nil {
+					t.Fatalf("Type of 16 KiB: %v", err)
+				}
+				testwait.Until(t, 20*time.Second, 100*time.Millisecond, func() bool {
+					got, _ = os.ReadFile(big)
+					return got != nil
+				}, "the 16 KiB typed")
+				if !bytes.Equal(got, in) {
+					i := 0
+					for i < min(len(got), len(in)) && got[i] == in[i] {
+						i++
+					}
+					t.Fatalf("the seat got %d bytes of the 16 KiB typed, the first differing at %d", len(got), i)
+				}
+				exec.Command("tmux", "-S", filepath.Join(dir, "m", "tmux.sock"), "respawn-pane", "-k", "-t", "munsu:", "true").Run()
+				testwait.Until(t, 10*time.Second, 100*time.Millisecond, func() bool {
+					return errors.Is(h.Can().Type(seatAt, proc.Ident{PID: pid}, []byte("x")), proc.ErrNoProcess)
+				}, "Type into the dead pane to refuse")
+				if v, err := h.Can().View(seatAt, proc.Ident{PID: pid}, 50); err != nil || !v.Dead || v.CursorY != -1 {
+					t.Errorf("View of the dead pane = %+v, %v; want it dead, with no cursor", v, err)
+				}
+			}
+		})
 	}
 }

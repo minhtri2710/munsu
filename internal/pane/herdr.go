@@ -1,6 +1,7 @@
 package pane
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -182,7 +183,60 @@ func (h *herdr) labelled(tag string, match func(hpane, int) bool) (int, error) {
 }
 
 func (h *herdr) Can() Caps {
-	return Caps{Report: h.report, ReportNeeds: h.reportNeeds, LeadRead: h.leadRead, LeadRing: h.leadRing, Husks: h.husks}
+	return Caps{Report: h.report, ReportNeeds: h.reportNeeds, LeadRead: h.leadRead, LeadRing: h.leadRing, Husks: h.husks,
+		Type: h.typeIn, View: h.view}
+}
+
+// typeIn types input into the pane whose process is the seat's, which herdr closes with that
+// process, so it never types into another's. pane send-text writes its one argument's bytes as
+// they are, control and escape sequences included and with no paste brackets; a NUL, which no
+// argument can hold, is send-keys ctrl+@. Each run of text is one call, in order.
+func (h *herdr) typeIn(a Addr, id proc.Ident, input []byte) error {
+	p, _, err := h.resolve(a, id)
+	if err != nil {
+		return err
+	}
+	for len(input) > 0 {
+		text, rest, nul := bytes.Cut(input, []byte{0})
+		if len(text) > 0 {
+			if _, err := h.hr("pane", "send-text", p.PaneID, string(text)); err != nil {
+				return h.typeErr(err)
+			}
+		}
+		if nul {
+			if _, err := h.hr("pane", "send-keys", p.PaneID, "ctrl+@"); err != nil {
+				return h.typeErr(err)
+			}
+		}
+		input = rest
+	}
+	return nil
+}
+
+// typeErr is a send to a pane herdr closed since the resolve: its process exited.
+func (h *herdr) typeErr(err error) error {
+	if answered(err, "pane_not_found") {
+		return proc.ErrNoProcess
+	}
+	return err
+}
+
+// view reads the visible screen with its SGR escapes: herdr gives no scrollback with a known
+// viewport boundary, nor the pane's width or cursor.
+func (h *herdr) view(a Addr, id proc.Ident, _ int) (View, error) {
+	p, _, err := h.resolve(a, id)
+	if err != nil {
+		return View{}, err
+	}
+	out, err := h.hr("pane", "read", p.PaneID, "--source", "visible", "--format", "ansi")
+	if answered(err, "pane_not_found") {
+		return View{}, ErrGone
+	}
+	if err != nil {
+		return View{}, err
+	}
+	l := sgrLines(strings.Split(strings.TrimSuffix(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n"), "\n"))
+	return View{Lines: l, Rows: len(l), CursorY: -1}, nil
 }
 
 func (h *herdr) husks(a Addr, id proc.Ident) ([]string, error) {

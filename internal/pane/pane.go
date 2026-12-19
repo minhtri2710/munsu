@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -66,6 +67,25 @@ type Caps struct {
 	// Terminal is an Attach that hands the caller's terminal over, so it needs stdin and stdout
 	// to be terminals. herdr's Attach focuses the seat's tab through its own CLI.
 	Terminal bool
+	// Type types input into a seat's pane as a terminal's keys would: every byte as it is,
+	// control and escape sequences included, in order. It types nothing into a dead pane
+	// (proc.ErrNoProcess) and finds no pane as Read does (ErrGone).
+	Type func(a Addr, id proc.Ident, input []byte) error
+	// View reads a pane's screen to draw it: its rows with their colors, below up to lines of
+	// scrollback. Read keeps the text alone, which screen matching relies on.
+	View func(a Addr, id proc.Ident, lines int) (View, error)
+}
+
+// View is a pane's screen as a terminal draws it. Lines are its rows, scrollback first, each
+// holding text and SGR escapes alone (see sgrOnly); the last Rows of them are the visible screen, Cols wide, 0 when the host
+// does not say. CursorX and CursorY are the cursor's column and row on the visible screen;
+// CursorY is -1 when the cursor is hidden or the host does not say where it is. Dead is a pane
+// kept open after its process exited, which shows its last screen.
+type View struct {
+	Lines            []string
+	Rows, Cols       int
+	CursorX, CursorY int
+	Dead             bool
 }
 
 // RingsLead reports whether host name rings a lead's pane, which its Can().LeadRead says once
@@ -366,6 +386,60 @@ func screenLines(text string) []string {
 func split(text string, height int) Screen {
 	l := screenLines(text)
 	return Screen{l, min(len(l), max(0, height-(strings.Count(text, "\n")-len(l))))}
+}
+
+// sgrOnly is line with every escape sequence but SGR (CSI ... m) and every control character
+// but tab removed, so drawing it only colors text: no sequence in a pane's output can move a
+// viewer's cursor, retitle it or ask its terminal to answer, as a query does.
+func sgrOnly(line string) string {
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		c := line[i]
+		switch {
+		case c == 0x1b && i+1 < len(line) && line[i+1] == '[':
+			j := i + 2
+			for j < len(line) && line[j] >= 0x30 && line[j] <= 0x3f {
+				j++
+			}
+			for j < len(line) && line[j] >= 0x20 && line[j] <= 0x2f {
+				j++
+			}
+			if j < len(line) && line[j] == 'm' && strings.Trim(line[i+2:j], "0123456789;:") == "" {
+				b.WriteString(line[i : j+1])
+			}
+			i = min(j+1, len(line))
+		case c == 0x1b && i+1 < len(line) && (line[i+1] == ']' || line[i+1] == 'P' || line[i+1] == '_' || line[i+1] == '^' || line[i+1] == 'X'):
+			// A string sequence runs to BEL or ST.
+			j := i + 2
+			for j < len(line) && line[j] != 0x07 && !(line[j] == 0x1b && j+1 < len(line) && line[j+1] == '\\') {
+				j++
+			}
+			if j < len(line) && line[j] == 0x1b {
+				j++
+			}
+			i = j + 1
+		case c == 0x1b:
+			i += 2
+		case c < 0x20 && c != '\t', c == 0x7f:
+			i++
+		default:
+			r, n := utf8.DecodeRuneInString(line[i:])
+			if r >= 0x80 && r <= 0x9f || r == utf8.RuneError && n == 1 {
+				i += n
+				continue
+			}
+			b.WriteString(line[i : i+n])
+			i += n
+		}
+	}
+	return b.String()
+}
+
+func sgrLines(lines []string) []string {
+	for i, l := range lines {
+		lines[i] = sgrOnly(l)
+	}
+	return lines
 }
 
 func randHex() string {
