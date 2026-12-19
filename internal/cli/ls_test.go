@@ -25,7 +25,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
-	"github.com/spf13/cobra"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -1287,93 +1286,6 @@ func TestView(t *testing.T) {
 			}
 			if r.run("ls", "--json"); code != 0 || err != nil || r.out.String() != before {
 				t.Fatalf("view %v; ls before %s, after %s", err, before, r.out.String())
-			}
-		})
-	}
-}
-
-// TestLsFastPathParity verifies that the ls fast path in app.run produces byte-for-byte
-// identical stdout, stderr, and exit codes as full Cobra dispatch across valid invocations,
-// error paths, fallback flags, missing tasks, and broken config.
-func TestLsFastPathParity(t *testing.T) {
-	runCobra := func(r *rig, args ...string) (int, string, string) {
-		t.Helper()
-		r.out.Reset()
-		r.err.Reset()
-		r.a.environ = os.Environ()
-		r.a.outErr = nil
-		r.a.cfgErr = nil
-		r.a.caller.task, r.a.caller.seat = r.a.getenv(task.TaskEnv), r.a.getenv(task.SeatEnv)
-		tty, prompt := r.a.tty, r.a.prompt
-		if jsonOn(flagWords(args)) {
-			r.a.tty, r.a.prompt = false, false
-		}
-		root := r.a.root()
-		open := root.PersistentPreRunE
-		root.PersistentPreRunE = func(c *cobra.Command, as []string) error {
-			if j, _ := c.Flags().GetBool("json"); j {
-				r.a.tty, r.a.prompt = false, false
-			} else {
-				r.a.tty, r.a.prompt = tty, prompt
-			}
-			return open(c, as)
-		}
-		root.SetArgs(args)
-		root.SetOut(r.a.out)
-		root.SetErr(r.a.err)
-		c, _, err := root.Find(args)
-		if err != nil {
-			c = root
-		}
-		xerr := root.ExecuteContext(context.Background())
-		code := 0
-		if xerr != nil {
-			r.a.fail(c, xerr)
-			var x exitError
-			if errors.As(xerr, &x) {
-				code = x.code
-			} else {
-				code = 1
-			}
-		}
-		r.a.tty, r.a.prompt = tty, prompt
-		return code, r.out.String(), r.err.String()
-	}
-
-	for _, tc := range []struct {
-		name   string
-		args   []string
-		broken bool
-		fast   bool
-	}{
-		{"ls compact json", []string{"ls", "fix.login", "--compact", "--json"}, false, true},
-		{"ls spend json", []string{"ls", "fix.login", "--spend", "--json"}, false, true},
-		{"ls json", []string{"ls", "--json"}, false, true},
-		{"global json before ls", []string{"--json", "ls", "fix.login", "--compact"}, false, true},
-		{"ls missing task compact json", []string{"ls", "nosuch", "--compact", "--json"}, false, true},
-		{"ls missing task spend json", []string{"ls", "nosuch", "--spend", "--json"}, false, true},
-		{"ls broken config compact json", []string{"ls", "fix.login", "--compact", "--json"}, true, true},
-		{"ls broken config spend json", []string{"ls", "fix.login", "--spend", "--json"}, true, true},
-		{"ls broken config json", []string{"ls", "--json"}, true, true},
-		{"ls unknown flag falls back", []string{"ls", "fix.login", "--bogus", "--json"}, false, false},
-		{"ls help falls back", []string{"ls", "--help"}, false, false},
-		{"ls extra arg falls back", []string{"ls", "fix.login", "extra", "--json"}, false, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, ok := parseLsFast(tc.args); ok != tc.fast {
-				t.Fatalf("parseLsFast(%q) = %v, want %v", tc.args, ok, tc.fast)
-			}
-			r := newRig(t, false)
-			r.fixture(t)
-			if tc.broken {
-				write(t, r.h.Config(), []byte("projects: [broken\n"))
-			}
-			fastCode := r.run(tc.args...)
-			fastOut, fastErr := r.out.String(), r.err.String()
-			cobraCode, cobraOut, cobraErr := runCobra(r, tc.args...)
-			if fastCode != cobraCode || fastOut != cobraOut || fastErr != cobraErr {
-				t.Fatalf("parity mismatch for %q:\nfast:  code=%d out=%q err=%q\ncobra: code=%d out=%q err=%q",
-					tc.args, fastCode, fastOut, fastErr, cobraCode, cobraOut, cobraErr)
 			}
 		})
 	}

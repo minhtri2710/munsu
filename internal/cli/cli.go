@@ -74,20 +74,9 @@ type app struct {
 
 func Execute() int {
 	args := os.Args[1:]
-	// The one PATH filter, before any lookup, the ls fast path's pane host included: every
-	// binary munsu resolves, and every child's PATH, comes from it.
+	// The one PATH filter, before any lookup: every binary munsu resolves, and every child's
+	// PATH, comes from it.
 	os.Setenv("PATH", processPATH(os.Environ()))
-	// Fast path for non-TTY / --json ls --compact and --spend: skip signal setup, Getwd, and
-	// terminal size queries when no TTY UI is used.
-	if opts, ok := parseLsFast(args); ok && (opts.spend || opts.compact || opts.hasSince) {
-		tty := !opts.json && term.IsTerminal(int(os.Stdout.Fd()))
-		if !tty {
-			a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin,
-				host: pane.New, svc: service.OS, inboxPoll: time.Second, waitInbox: task.WaitPastNotices,
-				sys: task.OS(), environ: os.Environ()}
-			return a.run(args)
-		}
-	}
 	// First, before any signal.Notify, which clears what the runner reads of inherited signals.
 	runner := plugin.NewRunner()
 	sys := task.OS()
@@ -117,33 +106,6 @@ func (a *app) run(args []string) int {
 	tty, prompt := a.tty, a.prompt
 	if jsonOn(flagWords(args)) {
 		a.tty, a.prompt = false, false
-	}
-	if opts, ok := parseLsFast(args); ok {
-		if opts.json {
-			a.tty, a.prompt = false, false
-		} else {
-			a.tty, a.prompt = tty, prompt
-		}
-		xerr := a.runLsFast(opts)
-		if xerr == nil && a.outErr != nil {
-			xerr = fmt.Errorf("munsu could not write its output: %w", a.outErr)
-		}
-		if xerr != nil {
-			var c *cobra.Command
-			if a.tty {
-				root := a.root()
-				if found, _, err := root.Find([]string{"ls"}); err == nil {
-					c = found
-				}
-			}
-			a.fail(c, xerr)
-			var x exitError
-			if errors.As(xerr, &x) {
-				return x.code
-			}
-			return 1
-		}
-		return 0
 	}
 	root := a.root()
 	// The parsed flag decides once parsing succeeds: the scan above cannot tell a --json that

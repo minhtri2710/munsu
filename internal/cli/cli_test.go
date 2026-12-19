@@ -629,8 +629,8 @@ func TestProcessPATH(t *testing.T) {
 			t.Errorf("%s: PATH %q, want %q", tc.name, got, tc.want)
 		}
 	}
-	// ls's fast path, which skips the rest of Execute's setup, still runs on the filtered PATH,
-	// so its pane host cannot resolve tmux from a relative entry.
+	// Execute filters PATH before any lookup, so ls's pane host cannot resolve tmux from a
+	// relative entry.
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("PATH", "bin:/usr/bin")
@@ -642,7 +642,7 @@ func TestProcessPATH(t *testing.T) {
 	os.Args, os.Stdout = args, stdout
 	devnull.Close()
 	if got := os.Getenv("PATH"); got != "/usr/bin" {
-		t.Errorf("ls fast path: PATH %q", got)
+		t.Errorf("ls: PATH %q", got)
 	}
 }
 
