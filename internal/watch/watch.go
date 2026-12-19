@@ -112,6 +112,10 @@ type watcher struct {
 	// task code hands refusals to Env.Refused both under mu and off it.
 	rmu     sync.Mutex
 	refused map[string]string
+	// runEnded is set once run returns; emu guards it. A headless run outlives the watcher that
+	// started it, so its reaper wakes the watcher only while that watcher runs.
+	emu      sync.Mutex
+	runEnded bool
 }
 
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
@@ -319,6 +323,9 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		if err := os.Remove(h.WatchPID()); err != nil {
 			w.log(err.Error())
 		}
+		w.emu.Lock()
+		w.runEnded = true
+		w.emu.Unlock()
 	}()
 	// The first beat follows only the self probe and watch.pid, before the config and plugin load
 	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,

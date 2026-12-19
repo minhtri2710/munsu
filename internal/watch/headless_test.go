@@ -2,7 +2,9 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -870,4 +872,20 @@ func TestHeadlessBurstAckToActLatency(t *testing.T) {
 
 	cancel()
 	noErr(t, <-done)
+	// Each run outlives the watcher; once all are reaped, none wakes the watcher that ended.
+	noErr(t, os.Remove(f.e.Home.WatchWake()))
+	testwait.Until(t, 10*time.Second, 10*time.Millisecond, func() bool {
+		for i := range n {
+			id, err := f.sd(fmt.Sprintf("b%02d", i), "soldier-1").ReadIdent()
+			noErr(t, err)
+			if _, err := proc.Probe(id.PID); !errors.Is(err, proc.ErrNoProcess) {
+				return false
+			}
+		}
+		return true
+	}, "the headless runs did not end")
+	time.Sleep(50 * time.Millisecond)
+	if _, err := os.Lstat(f.e.Home.WatchWake()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("watch.wake after the watcher ended: %v, want none", err)
+	}
 }

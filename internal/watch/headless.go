@@ -218,7 +218,11 @@ func (w *watcher) startHeadlessOffMu(ctx context.Context, e task.Env, snap *task
 	}
 	go func() {
 		_ = wait()
-		store.WakeWatch(e.Home)
+		w.emu.Lock()
+		defer w.emu.Unlock()
+		if !w.runEnded {
+			store.WakeWatch(e.Home)
+		}
 	}()
 }
 
