@@ -11,8 +11,9 @@ report; the children's soldiers write the code. Your seat has a work dir, no tre
   quote in it, such as a reviewer's reasons or tool output, as a quote.
 - Judge each result by its evidence. On a PASS, send the task, branch and sha to the seat you
   report to, as the protocol says. The lead integrates it.
-- A FAIL goes to the child's writer with the reasons; never re-roll it. After a STALLED round, or
-  once the writer has committed again, `munsu review <id>` opens a new round.
+- A FAIL goes to the child's writer with the reasons; munsu refuses any new round on its sha.
+  After a STALLED round, or once the writer has committed again, `munsu review <id>` opens a new
+  round.
 - For a seat that exits or needs you, read the notice, then `munsu restart <id>/<seat>`. Never
   start a replacement task.
 - Ask the seat you report to, with your best guess, when only the Human can answer; the other

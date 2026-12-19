@@ -1,10 +1,18 @@
 package harness
 
 import (
+	"context"
 	"errors"
 	"math"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 // The fixtures are trimmed from real runs: claude -p --output-format stream-json --verbose and
@@ -71,4 +79,190 @@ func TestParseHeadless(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestActivity: a run's activity names its tools, turns, replies, usage and end, and never a
+// reply's or a thought's text, a command, a tool's input or result, or an escape sequence.
+func TestActivity(t *testing.T) {
+	const secret = "sk-live-SECRET123456"
+	for _, tc := range []struct {
+		name, format, out string
+		want              []string
+	}{
+		{"claude", FormatClaude, `{"type":"system","subtype":"init","model":"opus\u001b[2J"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"` + secret + `"},{"type":"text","text":"` + secret + `"},{"type":"tool_use","name":"Bash","input":{"command":"echo ` + secret + `"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","is_error":true,"content":"` + secret + `"}]}}
+not json ` + secret + `
+` + claudeRun,
+			[]string{"session started, model opus", "reply", "tool Bash", "a tool failed", "session started, model ", "reply", "ended, 10 in · 42 out tokens, $0.0123"}},
+		{"codex", FormatCodex, `{"type":"item.started","item":{"type":"command_execution","command":"cat ` + secret + `"}}
+{"type":"item.completed","item":{"type":"command_execution","command":"cat ` + secret + `","aggregated_output":"` + secret + `","exit_code":1}}
+` + codexRun, []string{"command", "command exited 1", "session started", "turn started", "reply", "turn ended, 1500 in · 77 out tokens"}},
+		{"pi", FormatPi, `{"type":"tool_execution_start","toolName":"bash","args":{"command":"` + secret + `"}}
+{"type":"tool_execution_end","toolName":"bash","result":"` + secret + `","isError":true}
+` + piRun, []string{"tool bash", "tool bash failed", "session started", "reply", "message ended, 100 in · 20 out tokens", "reply", "message ended, 50 in · 30 out tokens", "settled"}},
+		{"acp", FormatACP, `{"type":"acp_tool","kind":"execute","status":"in_progress"}
+` + string(ACPLine(Result{secret, Usage{100, 4, 0.25, true, false}}, nil)), []string{"tool execute in_progress", "ended, 100 in · 4 out tokens"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			for _, l := range strings.Split(tc.out, "\n") {
+				got = append(got, Activity(tc.format, []byte(l))...)
+			}
+			if all := strings.Join(got, "\n"); !slices.Equal(got, tc.want) || strings.Contains(all, "SECRET") || strings.Contains(all, "\x1b") {
+				t.Fatalf("Activity = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestStartHeadlessProcess(t *testing.T) {
+	t.Run("plain headless writes output and calls onIdent", func(t *testing.T) {
+		dir := t.TempDir()
+		out, err := os.Create(filepath.Join(dir, "out"))
+		noErr(t, err)
+		diag, err := os.Create(filepath.Join(dir, "err"))
+		noErr(t, err)
+		defer diag.Close()
+
+		a := &Adapter{Name: "fake", Command: []string{"/bin/sh"}, Headless: &Headless{Format: FormatClaude}}
+		var gotID proc.Ident
+		line := `{"type":"result","subtype":"success","is_error":false,"result":"PASS ok","total_cost_usd":0,"usage":{"input_tokens":1,"output_tokens":2}}`
+		wait, err := a.StartHeadlessProcess(t.Context(), HeadlessRun{
+			Argv:       []string{"/bin/sh", "-c", "printf '%s\n' '" + line + "'"},
+			Env:        os.Environ(),
+			Cwd:        dir,
+			Out:        out,
+			Diag:       diag,
+			Probe:      proc.Probe,
+			Kill:       syscall.Kill,
+			HangupWait: time.Second,
+			OnIdent: func(id proc.Ident) error {
+				gotID = id
+				return nil
+			},
+		})
+		noErr(t, err)
+		noErr(t, wait())
+		if gotID.PID <= 0 || gotID.Program != "/bin/sh" {
+			t.Fatalf("ident = %+v", gotID)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "out"))
+		noErr(t, err)
+		res, err := ParseHeadless(FormatClaude, data)
+		noErr(t, err)
+		if res.Text != "PASS ok" || res.Usage.InputTokens != 1 || res.Usage.OutputTokens != 2 {
+			t.Fatalf("res = %+v", res)
+		}
+	})
+
+	t.Run("onIdent error kills process and closes out", func(t *testing.T) {
+		dir := t.TempDir()
+		out, err := os.Create(filepath.Join(dir, "out"))
+		noErr(t, err)
+		diag, err := os.Create(filepath.Join(dir, "err"))
+		noErr(t, err)
+		defer diag.Close()
+
+		a := &Adapter{Name: "fake", Command: []string{"/bin/sh"}, Headless: &Headless{Format: FormatClaude}}
+		wantErr := errors.New("write ident failed")
+		var startedPID int
+		var killed bool
+		_, err = a.StartHeadlessProcess(t.Context(), HeadlessRun{
+			Argv:  []string{"/bin/sh", "-c", "sleep 30"},
+			Env:   os.Environ(),
+			Cwd:   dir,
+			Out:   out,
+			Diag:  diag,
+			Probe: proc.Probe,
+			Kill: func(pid int, sig syscall.Signal) error {
+				killed = killed || (pid == -startedPID && sig == syscall.SIGKILL)
+				return syscall.Kill(pid, sig)
+			},
+			HangupWait: time.Second,
+			OnStarted:  func(pid int) { startedPID = pid },
+			OnIdent: func(proc.Ident) error {
+				if startedPID <= 0 {
+					t.Error("OnStarted not called before OnIdent")
+				}
+				return wantErr
+			},
+		})
+		if !errors.Is(err, wantErr) || startedPID <= 0 || !killed {
+			t.Fatalf("err = %v, startedPID = %d, killed = %v", err, startedPID, killed)
+		}
+	})
+
+	t.Run("start error does not call onStarted", func(t *testing.T) {
+		dir := t.TempDir()
+		out, err := os.Create(filepath.Join(dir, "out"))
+		noErr(t, err)
+		diag, err := os.Create(filepath.Join(dir, "err"))
+		noErr(t, err)
+		defer diag.Close()
+
+		a := &Adapter{Name: "fake", Command: []string{"/nonexistent"}, Headless: &Headless{Format: FormatClaude}}
+		var started bool
+		_, err = a.StartHeadlessProcess(t.Context(), HeadlessRun{
+			Argv:       []string{filepath.Join(dir, "does-not-exist")},
+			Env:        os.Environ(),
+			Cwd:        dir,
+			Out:        out,
+			Diag:       diag,
+			Probe:      proc.Probe,
+			Kill:       syscall.Kill,
+			HangupWait: time.Second,
+			OnStarted:  func(int) { started = true },
+		})
+		if err == nil || started {
+			t.Fatalf("err = %v, started = %v", err, started)
+		}
+	})
+
+	t.Run("acp headless runs turn writes ACPLine and tears down", func(t *testing.T) {
+		dir := t.TempDir()
+		out, err := os.Create(filepath.Join(dir, "out"))
+		noErr(t, err)
+		diag, err := os.Create(filepath.Join(dir, "err"))
+		noErr(t, err)
+		defer diag.Close()
+
+		script := filepath.Join(dir, "acp-agent.sh")
+		scriptBody := strings.Join([]string{
+			"#!/bin/sh",
+			"read -r _",
+			`printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'`,
+			"read -r _",
+			`printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}'`,
+			"read -r _",
+			`printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"PASS from acp"}}}}'`,
+			`printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn","usage":{"inputTokens":7,"outputTokens":3,"totalTokens":10}}}'`,
+			"sleep 30",
+		}, "\n") + "\n"
+		noErr(t, os.WriteFile(script, []byte(scriptBody), 0o755))
+
+		a := &Adapter{Name: "fake-acp", Command: []string{script}, Headless: &Headless{Format: FormatACP}}
+		wait, err := a.StartHeadlessProcess(context.Background(), HeadlessRun{
+			Argv:       []string{script},
+			Env:        os.Environ(),
+			Cwd:        dir,
+			Prompt:     "review",
+			Out:        out,
+			Diag:       diag,
+			RunDue:     func(id proc.Ident) time.Time { return time.Now().Add(5 * time.Second) },
+			Probe:      proc.Probe,
+			Kill:       syscall.Kill,
+			HangupWait: 200 * time.Millisecond,
+		})
+		noErr(t, err)
+		noErr(t, wait())
+
+		data, err := os.ReadFile(filepath.Join(dir, "out"))
+		noErr(t, err)
+		res, err := ParseHeadless(FormatACP, data)
+		noErr(t, err)
+		if res.Text != "PASS from acp" || res.Usage.InputTokens != 7 || res.Usage.OutputTokens != 3 {
+			t.Fatalf("acp res = %+v", res)
+		}
+	})
 }

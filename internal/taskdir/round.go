@@ -1,16 +1,21 @@
 package taskdir
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // Outcome is how a review round ended: PASS, FAIL or STALLED, or RoundOpen while it has no
@@ -33,12 +38,14 @@ type Round struct {
 func (r Round) line() string { return fmt.Sprintf("%d %s %s\n", r.N, r.Sha, r.Outcome) }
 
 // Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
-// line after it ends it. A d not yet written, as a dry run's, has no round file.
+// line after it on that same sha ends it. A later "n sha DISMISSED" passes round n, ended FAIL on that same sha,
+// once the lead dismissed each FAIL that failed it (Lift). A d not yet written, as a dry run's,
+// has no round file.
 func (d Dir) Rounds() ([]Round, error) {
 	if d == "" {
 		return nil, nil
 	}
-	data, err := os.ReadFile(d.Round())
+	data, err := d.ReadFile(d.Round(), 1<<20)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -52,15 +59,44 @@ func (d Dir) Rounds() ([]Round, error) {
 		switch out := Outcome(f[2]); {
 		case out == RoundOpen && n == len(rs)+1:
 			rs = append(rs, Round{n, f[1], RoundOpen})
-		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == RoundOpen && out != RoundOpen:
+		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == RoundOpen && rs[n-1].Sha == f[1] && out != RoundOpen && out != lifted:
 			rs[n-1].Outcome = out
+		case out == lifted && n >= 1 && n <= len(rs) && rs[n-1].Outcome == RoundFail && rs[n-1].Sha == f[1]:
+			rs[n-1].Outcome = RoundPass
 		}
 	}
 	return rs, err
 }
 
+// HandedIn holds the sha of the latest hand-in the watcher took in a review_on_demand layout,
+// which no round opened on by itself.
+func (d Dir) HandedIn() string { return d.at("handed-in") }
+
+// ReadHandedIn is HandedIn's sha, "" when none was taken, as in a d not yet written.
+func (d Dir) ReadHandedIn() (string, error) {
+	if d == "" {
+		return "", nil
+	}
+	data, err := store.ReadNoFollow(d.HandedIn(), 128)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	return strings.TrimSpace(string(data)), err
+}
+
+func (d Dir) WriteHandedIn(sha string) error {
+	return d.WriteFile(d.HandedIn(), []byte(sha+"\n"), 0o600)
+}
+
+// lifted is the word of the line that passes a round ended FAIL (Lift).
+const lifted Outcome = "DISMISSED"
+
+// Lift passes round r, which ended FAIL on r.Sha, once the lead dismissed each FAIL that failed
+// it; the FAIL line stays.
+func (d Dir) Lift(r Round) error { return d.AppendRounds(Round{r.N, r.Sha, lifted}) }
+
 func (d Dir) AppendRounds(rs ...Round) error {
-	data, err := os.ReadFile(d.Round())
+	data, err := d.ReadFile(d.Round(), 1<<20)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
@@ -128,7 +164,7 @@ func (m Mark) String() string {
 }
 
 func (d SeatDir) ReadMark() (Mark, error) {
-	v, err := store.ReadNoFollow(d.Verdict(), 1<<10)
+	v, err := d.task().ReadFile(d.Verdict(), 1<<10)
 	f := strings.Fields(string(v))
 	if len(f) == 0 {
 		return Mark{}, err
@@ -138,4 +174,168 @@ func (d SeatDir) ReadMark() (Mark, error) {
 
 func (d SeatDir) WriteMark(m Mark) error {
 	return d.task().WriteFile(d.Verdict(), []byte(m.String()+"\n"), 0o600)
+}
+
+// Dismissal is the lead's dismissal of reader Seat's FAIL, the verdict of its hand-in Request,
+// in round Round of task UUID on Sha, for Reason. When Finding is set, it dismisses that single
+// finding ID; otherwise it is a whole-reader dismissal. It sits beside the verdict, which stays.
+type Dismissal struct {
+	UUID    string    `yaml:"uuid"`
+	Round   int       `yaml:"round"`
+	Sha     string    `yaml:"sha"`
+	Seat    string    `yaml:"seat"`
+	Request string    `yaml:"request"`
+	Finding string    `yaml:"finding,omitempty"`
+	Reason  string    `yaml:"reason"`
+	At      time.Time `yaml:"at"`
+}
+
+// MaxReason is the most bytes of a dismissal's reason.
+const MaxReason = 4 << 10
+
+var findingIDRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+})
+
+// ValidFindingID reports whether id is a safe per-finding identifier (no path traversal).
+func ValidFindingID(id string) bool {
+	return id != "." && id != ".." && findingIDRE().MatchString(id)
+}
+
+var findingLineRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:[-*]\s+)?(?:FINDING\s+([A-Za-z0-9._-]{1,64})\s*:|\[(F[A-Za-z0-9._-]{1,63})\]|finding:([A-Za-z0-9._-]{1,64}))`)
+})
+
+// ParseFindings extracts unique structured finding IDs from a reader's FAIL verdict body in
+// order of appearance. Supported line prefixes are:
+//   - "FINDING <id>:" (case-insensitive, optional leading "- " or "* ")
+//   - "[F<id>]" (optional leading "- " or "* ")
+//   - "finding:<id>" (case-insensitive, optional leading "- " or "* ")
+func ParseFindings(body string) []string {
+	var out []string
+	seen := map[string]bool{}
+	re := findingLineRE()
+	for _, raw := range strings.Split(body, "\n") {
+		line := strings.TrimSpace(raw)
+		m := re.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		id := m[1]
+		if id == "" {
+			id = m[2]
+		}
+		if id == "" {
+			id = m[3]
+		}
+		if !ValidFindingID(id) || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+func (d SeatDir) Dismissed() string  { return d.at("dismissed") }
+func (d SeatDir) Dismissals() string { return d.at("dismissals") }
+
+func (d SeatDir) FindingDismissed(finding string) string {
+	if !ValidFindingID(finding) {
+		return ""
+	}
+	return d.at("dismissals", hex.EncodeToString([]byte(finding))+".yaml")
+}
+
+// ReadDismissal reads the seat's whole-reader dismissal; one never written is fs.ErrNotExist.
+func (d SeatDir) ReadDismissal() (Dismissal, error) {
+	p := d.Dismissed()
+	data, err := d.task().ReadFile(p, 2*MaxReason)
+	if err != nil {
+		return Dismissal{}, err
+	}
+	var x Dismissal
+	if err := store.DecodeYAML(data, &x); err != nil {
+		return Dismissal{}, &store.ParseError{Path: p, Err: err}
+	}
+	return x, nil
+}
+
+// WriteDismissal writes x once; a second is fs.ErrExist.
+func (d SeatDir) WriteDismissal(x Dismissal) error {
+	data, err := yaml.Marshal(x)
+	if err != nil {
+		return err
+	}
+	return d.task().WriteFileExcl(d.Dismissed(), data, 0o600)
+}
+
+// ReadFindingDismissal reads the per-finding dismissal for finding; one never written is fs.ErrNotExist.
+func (d SeatDir) ReadFindingDismissal(finding string) (Dismissal, error) {
+	p := d.FindingDismissed(finding)
+	if p == "" {
+		return Dismissal{}, fmt.Errorf("invalid finding id %q", finding)
+	}
+	data, err := d.task().ReadFile(p, 2*MaxReason)
+	if err != nil {
+		return Dismissal{}, err
+	}
+	var x Dismissal
+	if err := store.DecodeYAML(data, &x); err != nil {
+		return Dismissal{}, &store.ParseError{Path: p, Err: err}
+	}
+	return x, nil
+}
+
+// ReadDismissals reads all per-finding dismissals for the seat in filename order.
+func (d SeatDir) ReadDismissals() ([]Dismissal, error) {
+	var names []string
+	err := d.task().do(func(rt *os.Root, r []string) error {
+		ents, err := fs.ReadDir(rt.FS(), r[0])
+		if err != nil {
+			return err
+		}
+		for _, e := range ents {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".yaml") {
+				names = append(names, e.Name())
+			}
+		}
+		return nil
+	}, d.Dismissals())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []Dismissal
+	for _, name := range names {
+		raw, err := hex.DecodeString(strings.TrimSuffix(name, ".yaml"))
+		if err != nil || !ValidFindingID(string(raw)) {
+			continue
+		}
+		x, err := d.ReadFindingDismissal(string(raw))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// WriteFindingDismissal writes a per-finding dismissal once; a second is fs.ErrExist.
+func (d SeatDir) WriteFindingDismissal(finding string, x Dismissal) error {
+	p := d.FindingDismissed(finding)
+	if p == "" {
+		return fmt.Errorf("invalid finding id %q", finding)
+	}
+	x.Finding = finding
+	if err := d.task().Mkdir(filepath.Dir(p)); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(x)
+	if err != nil {
+		return err
+	}
+	return d.task().WriteFileExcl(p, data, 0o600)
 }

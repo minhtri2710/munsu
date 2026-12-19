@@ -59,7 +59,11 @@ func TestValidateRefusals(t *testing.T) {
 		{"count 1", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
 		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness…empty adapter"},
 		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), ""},
-		{"headless writer", roles("w: {harness: a, count: 1, access: write, hand_in: true, headless: true}\n", rd), "role w: headless needs access read"},
+		{"headless worker", roles(w, "x: {harness: a, count: 1, access: write, headless: true, worktree: clone}\n", rd), "role x: headless needs access read, or access write with hand_in"},
+		{"headless writer in no tree of its own", roles("w: {harness: a, count: 1, access: write, hand_in: true, headless: true}\n", rd), "role w: a headless writer sets worktree clone or git-worktree"},
+		{"headless writer that cannot isolate", roles("w: {harness: noiso, count: 1, access: write, hand_in: true, headless: true, worktree: clone}\n", rd), "role w: harness noiso cannot isolate, which a headless writer needs"},
+		{"reports_to a headless writer", roles("w: {harness: a, count: 1, access: write, hand_in: true, headless: true, worktree: clone}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role x: reports_to w is a headless role"},
+		{"headless writer in a tree of its own", roles("w: {harness: a, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree}\n", rd), ""},
 		{"headless reader", roles(w, "r: {harness: a, count: 1, access: read, headless: true}\n"), ""},
 		{"headless harness without the mode", roles(w, "r: {harness: [a, nohead], count: 1, access: read, headless: true}\n"), "role r: harness nohead has no headless block"},
 		{"harness without the mode, not headless", roles(w, "r: {harness: [a, nohead], count: 1, access: read}\n"), ""},
@@ -128,6 +132,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"can_manage outside standing", roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_start and can_manage…only in a standing layout"},
 		{"can_start outside standing", roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), "role n: can_start and can_manage…only in a standing layout"},
 		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
+		{"review_on_demand with no hand-in", roles("r: {harness: a, count: 1, access: read}\n") + "review_on_demand: true\n", "review_on_demand needs a layout with a hand_in role"},
+		{"review_on_demand with a hand-in", roles(w, rd) + "review_on_demand: true\n", ""},
 		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children…only in a standing layout"},
 		{"children in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", ""},
 		{"model on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), `role r: harness bare has no model key…layout t sets model "opus"…drop model`},
@@ -255,7 +261,10 @@ func TestBuiltins(t *testing.T) {
 		}
 	}
 	for name, ok := range map[string]func(*Layout) bool{
-		"solo":           writer(1),
+		"solo": func(l *Layout) bool { return writer(1)(l) && !l.ReviewOnDemand },
+		"writer": func(l *Layout) bool {
+			return writer(1)(l) && l.ReviewOnDemand && !l.Starts("reviewer") && l.Starts("soldier")
+		},
 		"council-review": writer(3),
 		"squad": func(l *Layout) bool {
 			return slices.Equal(l.Seats(), []string{"sergeant-1", "soldier-1"}) && l.Slots() == 5 && l.Limits == (Limits{MaxSeats: 8, MaxDepth: 1}) &&
@@ -457,5 +466,22 @@ func noErr(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRoleNeedsIsolation(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		role Role
+		want bool
+	}{
+		{"pane writer", Role{Access: AccessWrite}, false},
+		{"headless writer", Role{Access: AccessWrite, Headless: true}, true},
+		{"reader", Role{Access: AccessRead}, true},
+		{"access none", Role{Access: AccessNone}, true},
+	} {
+		if got := tc.role.NeedsIsolation(); got != tc.want {
+			t.Errorf("%s: NeedsIsolation() = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

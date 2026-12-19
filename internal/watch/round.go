@@ -64,26 +64,15 @@ func (w *watcher) unread(t *task.Task, err error) {
 	w.once(t.ID, key{"rounds", t.ID}, fmt.Sprintf("task %s: %v; its rounds wait for a pass that reads them", t.ID, err))
 }
 
-// outcome is the outcome the verdicts of round rd decide, taskdir.RoundOpen while they do not; a
-// council's waits for every advisor. The ABSENT that OpenRound gave a reader when it superseded rd
-// is no verdict, so for an ended round it is the outcome its verdicts decided before that. ok is
-// false, logged, while a verdict cannot be read.
+// outcome is the outcome the verdicts of round rd decide (task.Decide), taskdir.RoundOpen while
+// a reader has none. ok is false, logged, while a verdict cannot be read.
 func (w *watcher) outcome(t *task.Task, rd taskdir.Round) (out taskdir.Outcome, ok bool) {
-	readers := t.Readers(rd.N)
-	pass, fail, in, verdicts, err := t.Votes(readers)
+	out, _, err := t.Decide(rd, false)
 	if err != nil {
 		w.unread(t, err)
 		return "", false
 	}
-	for _, m := range verdicts {
-		if m.Superseded(rd.N) {
-			in--
-		}
-	}
-	if t.Layout.Council && in < len(readers) {
-		return taskdir.RoundOpen, true
-	}
-	return task.Tally(len(readers), pass, fail, in == len(readers)), true
+	return out, true
 }
 
 // votes is the verdicts of the readers of round n and how many are in; ok is false, logged, while
@@ -171,7 +160,7 @@ func (w *watcher) end(k *task.Task, rd taskdir.Round) {
 			w.tell(t, rd, out, reads, tip)
 		}
 	})
-	host, err := w.e.Host(t.Host)
+	host, err := w.e.PaneHost(t, t.InPane(readers...))
 	if !written || err != nil {
 		return
 	}
@@ -253,21 +242,23 @@ func (w *watcher) ended(t *task.Task, rd taskdir.Round, out taskdir.Outcome, rea
 // direct when the hand-in seat works in the primary, else pinned when the notice pushes the
 // passed sha.
 func passSteps(t *task.Task, rd taskdir.Round, b, primary string, direct, pinned bool) (integrate, stop string) {
-	pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
+	pushSha := fmt.Sprintf("push %s, not the branch (git push origin %s:refs/heads/%s)", rd.Sha, rd.Sha, b)
 	switch {
 	case direct:
 		// The seat keeps working on the branch after the notice, so even an unmoved branch may
 		// carry commits no round passed by the time the lead pushes.
 		if !pinned {
-			integrate = fmt.Sprintf("It is already on %s in the primary. ", b)
+			integrate = fmt.Sprintf("On %s in primary %s: ", b, primary)
+		} else {
+			integrate = fmt.Sprintf("From primary %s: ", primary)
 		}
-		integrate += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
+		integrate += fmt.Sprintf("%s; munsu never pushes.", pushSha)
 	case pinned:
-		integrate = fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
-		stop = fmt.Sprintf("; while %s holds commits no round passed, stop names them and needs --discard to drop them, or a round that passes the new head; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
+		integrate = fmt.Sprintf("From primary %s: merge %s into %s (merge commit, no squash/rebase) or %s; munsu never pushes.", primary, rd.Sha, t.BaseBranch, pushSha)
+		stop = fmt.Sprintf(" (pull %s in primary first; unpassed commits on %s need --discard or a passing round)", t.BaseBranch, b)
 	default:
-		integrate = fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
-		stop = fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)
+		integrate = fmt.Sprintf("From primary %s: merge/push %s into %s (merge commit, no squash/rebase); munsu never pushes.", primary, b, t.BaseBranch)
+		stop = fmt.Sprintf(" (pull %s in primary first)", t.BaseBranch)
 	}
 	return integrate, stop
 }
@@ -307,7 +298,7 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		if moved {
 			msg += fmt.Sprintf(" To have a round pass the new head instead, run munsu review %s.", t.ID)
 		}
-		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s", t.ID) + stop
+		msg += fmt.Sprintf(" After merge: munsu stop %s", t.ID) + stop
 		msg += "."
 	}
 	if out == taskdir.RoundStalled && t.Layout.Council {
@@ -320,11 +311,15 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 	if r, ok := strings.CutPrefix(rest, " "); ok {
 		rest = "\n" + r
 	}
-	leadHead := head
-	if out == taskdir.RoundFail && hs != "" {
-		leadHead += " The hand-in seat " + hs + " got these reasons too."
+	leadHead, next := head, fmt.Sprintf(" Wait: munsu inbox %s --wait.", t.ID)
+	if out == taskdir.RoundFail && hs != "" && t.Headless(hs) {
+		// A headless writer reads its inbox only when a run starts, which only a restart does.
+		leadHead += " " + hs + " (headless) has reasons in inbox."
+		next = fmt.Sprintf(" Restart: munsu restart %s/%s.", t.ID, hs)
+	} else if out == taskdir.RoundFail && hs != "" {
+		leadHead += " " + hs + " got reasons."
 	}
-	tallied := tallyLine(readers, in, verdicts)
+	tallied := tallyLine(t.Layout.Council, readers, in, verdicts)
 	body := "\n" + tallied + rest + w.remembers(t, readers, verdicts)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		body += w.remember(t, hs, req)
@@ -346,7 +341,8 @@ func (w *watcher) tell(t *task.Task, rd taskdir.Round, out taskdir.Outcome, read
 		}
 	} else {
 		if out == taskdir.RoundFail && hs != "" {
-			leadHead += fmt.Sprintf(" Wait for its next hand-in with munsu inbox %s --wait.", t.ID)
+			// Only the lead dismisses, so a seat that leads a child task gets no such step.
+			leadHead += next + fmt.Sprintf(" Dismiss: munsu dismiss %s/<reader> --sha %s -m REASON.", t.ID, rd.Sha)
 		}
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
@@ -387,7 +383,7 @@ func (w *watcher) opened(t *task.Task, s, sha string) string {
 		w.once(t.ID, key{"opened", seatTag(t, s)}, fmt.Sprintf("read the answered hand-ins of %s/%s: %v; the round's notice leaves out its ## %s", t.ID, s, err, task.RememberSection))
 	}
 	for _, d := range ents {
-		var h handin
+		var h taskdir.Answer
 		if store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &h) == nil && h.Sha == sha && h.Result == "ok" {
 			return d.Name()
 		}
@@ -454,7 +450,7 @@ func capNotice(t *task.Task, head, tail string) string {
 	return head[:n] + note + tail
 }
 
-func tallyLine(readers []string, in int, verdicts []taskdir.Mark) string {
+func tallyLine(council bool, readers []string, in int, verdicts []taskdir.Mark) string {
 	n := map[taskdir.Verdict]int{}
 	for _, m := range verdicts {
 		if m.Verdict != "" {
@@ -463,8 +459,11 @@ func tallyLine(readers []string, in int, verdicts []taskdir.Mark) string {
 	}
 	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n[taskdir.VerdictPass], n[taskdir.VerdictFail], n[taskdir.VerdictBlocked], n[taskdir.VerdictAbsent])
 	if in < len(readers) {
-		line += fmt.Sprintf(", no verdict by the outcome %d", len(readers)-in)
+		line += fmt.Sprintf(", pending %d", len(readers)-in)
+	}
+	if !council {
+		return line + fmt.Sprintf(" (N=%d)", len(readers))
 	}
 	pass, fail := task.Thresholds(len(readers))
-	return line + fmt.Sprintf(" of N=%d; PASS needs %d of %d, FAIL needs %d", len(readers), pass, len(readers), fail)
+	return line + fmt.Sprintf(" (N=%d; PASS>=%d, FAIL>=%d)", len(readers), pass, fail)
 }

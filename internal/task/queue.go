@@ -1,15 +1,20 @@
 package task
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
@@ -105,6 +110,12 @@ func queueIndex(q []queuedStart, id string) int {
 }
 
 func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	lk, err := lockFile(e.Home.QueueLock())
 	if err != nil {
 		return err
@@ -125,7 +136,11 @@ func changeQueue(e Env, f func([]queuedStart) ([]queuedStart, error)) error {
 	if len(data) > maxQueueBytes {
 		return fmt.Errorf("task queue is over %d bytes; shorten the brief or cancel queued tasks", maxQueueBytes)
 	}
-	return store.WriteFile(e.Home.Queue(), data, 0o600)
+	if err := store.WriteFile(e.Home.Queue(), data, 0o600); err != nil {
+		return err
+	}
+	wake = true
+	return nil
 }
 
 func queueDeps(e Env, q []queuedStart, o StartOpts) ([]TaskRef, error) {
@@ -355,14 +370,86 @@ func rootCapacity(e Env) error {
 	if e.Config.MaxTasks <= 0 {
 		return nil
 	}
-	ts, err := Guarded(e)
+	n, err := countLiveTasks(e)
 	if err != nil {
 		return err
 	}
-	if len(ts) >= e.Config.MaxTasks {
+	if n >= e.Config.MaxTasks {
 		return errQueueCapacity
 	}
 	return nil
+}
+
+// countLiveTasks counts live tasks under tasks/ by reading only task.yaml (skipping layout.yaml
+// parsing). Any unreadable or mismatched task.yaml returns the same Guarded refusal error.
+func countLiveTasks(e Env) (int, error) {
+	f, err := os.Open(e.Home.Tasks())
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return 0, err
+	}
+	var bad []Bad
+	count := 0
+	for _, name := range names {
+		if !IsTask(e.Home, name) {
+			continue
+		}
+		p := placeOf(e.Home, name)
+		if fastTaskYAML(p.dir.TaskYAML(), name) {
+			count++
+			continue
+		}
+		var t Task
+		if lerr := store.ReadYAML(p.dir.TaskYAML(), 1<<20, &t); lerr != nil {
+			if errors.Is(lerr, fs.ErrNotExist) {
+				lerr = store.Missing(name)
+			} else if pe := (*store.ParseError)(nil); errors.As(lerr, &pe) {
+				lerr = &refusal.Refusal{Why: pe.Path + " does not parse: " + pe.Err.Error(), Step: recordStep(lerr, string(p.dir)), Cause: pe}
+			}
+			bad = append(bad, Bad{e.Home.Tasks(name), lerr})
+			continue
+		}
+		if t.ID != name {
+			lerr := &refusal.Refusal{Why: fmt.Sprintf("no task %s: %s holds task %s", name, p.dir, t.ID), Step: "if a seat asked, it outlived its task, so end it; otherwise " + recordStep(idMismatch{t.ID}, string(p.dir)), Cause: idMismatch{t.ID}}
+			bad = append(bad, Bad{e.Home.Tasks(name), lerr})
+			continue
+		}
+		count++
+	}
+	if len(bad) > 0 {
+		slices.SortFunc(bad, func(a, b Bad) int { return strings.Compare(a.Dir, b.Dir) })
+		var jerr error
+		for _, b := range bad {
+			jerr = errors.Join(jerr, &refusal.Refusal{Why: b.Dir + " cannot be loaded, so the tasks it may hold cannot be counted: " + b.Why(), Step: b.Step(), Cause: b.Err})
+		}
+		return 0, jerr
+	}
+	return count, nil
+}
+
+// fastTaskYAML checks whether path is a regular, munsu-written task.yaml for id without a full
+// YAML unmarshal. Any non-matching, unusual, or unreadable file returns false so the caller falls
+// back to store.ReadYAML for exact validation and error reporting.
+func fastTaskYAML(path, id string) bool {
+	data, err := store.ReadNoFollow(path, 1<<20)
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	if !bytes.HasPrefix(data, []byte("id: "+id+"\n")) {
+		return false
+	}
+	return bytes.Contains(data, []byte("\nuuid: ")) &&
+		bytes.Contains(data, []byte("\nproject: ")) &&
+		bytes.Contains(data, []byte("\nhost: ")) &&
+		bytes.Contains(data, []byte("\nbase_branch: ")) &&
+		bytes.Contains(data, []byte("\nbase_sha: "))
 }
 
 func Queue(e Env) ([]QueueItem, error) {
@@ -422,9 +509,25 @@ func cycleRefusal(id string) error {
 
 func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
 	hostName := e.Config.Host(project)
-	host, err := e.Host(hostName)
-	if err != nil {
-		return configHost(err)
+	// The batch's one lead is adopted as each task's start would; a layout that does not load
+	// needs the host, and its start says why it does not load.
+	var host pane.Host
+	for _, k := range tasks {
+		t := &Task{Host: hostName}
+		l, err := layout.Load(cmp.Or(k.Layout, e.Config.Layout(project)), e.Home.Layouts())
+		if err != nil {
+			host, err = e.Host(hostName)
+			if err != nil {
+				return configHost(err)
+			}
+			break
+		}
+		t.Layout = l.Apply(e.Config, project)
+		if h, err := e.leadHost(t, t.startsInPane()); err != nil {
+			return err
+		} else if h != nil {
+			host = h
+		}
 	}
 	lead, err := adopt(host)
 	if err != nil {
@@ -459,7 +562,9 @@ func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
 				return nil, err
 			}
 			if _, err := os.Lstat(e.Home.Tasks(k.ID)); err == nil {
-				return nil, taskExists(e, k.ID)
+				if !reclaimCreating(e, e.Home.Tasks(k.ID)) {
+					return nil, taskExists(e, k.ID)
+				}
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
@@ -515,12 +620,14 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 			return nil, nil
 		}
 		if _, err := os.Lstat(e.Home.Tasks(t.ID)); err == nil {
-			return nil, taskExists(e, t.ID)
+			if !reclaimCreating(e, e.Home.Tasks(t.ID)) {
+				return nil, taskExists(e, t.ID)
+			}
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
 		if t.Lead.IsZero() {
-			host, err := e.Host(t.Host)
+			host, err := e.leadHost(t, t.startsInPane())
 			if err != nil {
 				return nil, err
 			}
@@ -543,16 +650,73 @@ func queueStart(e Env, t *Task, o StartOpts, resolvedHarness string, force bool)
 	return changeQueue(e, admit)
 }
 
+const creatingMarker = ".creating"
+
+// isAbandonedCreating reports whether dir holds a .creating marker with no task.yaml and a dead
+// creator process, without mutating disk.
+func isAbandonedCreating(e Env, dir string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, "task.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	var owner proc.Ident
+	if err := store.ReadYAML(filepath.Join(dir, creatingMarker), 4<<10, &owner); err != nil {
+		return false
+	}
+	if owner.PID != 0 {
+		if _, s := proc.Now(owner, e.Sys.probe); s != proc.Dead {
+			return false
+		}
+	}
+	return true
+}
+
+// abandonedCreating checks isAbandonedCreating, serializing under queue.lock unless dryRun.
+func abandonedCreating(e Env, dir string, dryRun bool) bool {
+	if dryRun {
+		return isAbandonedCreating(e, dir)
+	}
+	abandoned := false
+	_ = changeQueue(e, func([]queuedStart) ([]queuedStart, error) {
+		abandoned = isAbandonedCreating(e, dir)
+		return nil, nil
+	})
+	return abandoned
+}
+
+// reclaimCreating removes an abandoned tasks/<id> directory that holds a .creating marker with
+// no task.yaml and a dead creator process. It returns true when the directory was removed.
+func reclaimCreating(e Env, dir string) bool {
+	if !isAbandonedCreating(e, dir) {
+		return false
+	}
+	return store.RemoveAll(e.Home.Tasks(), dir) == nil
+}
+
 func makeStartDir(e Env, t *Task, o StartOpts) error {
-	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+	if err := changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, o.queueUUID()); err != nil {
 			return nil, err
 		}
 		if err := os.Mkdir(string(t.dir), 0o700); err != nil {
-			return nil, taskExists(e, t.ID)
+			if errors.Is(err, fs.ErrExist) && reclaimCreating(e, string(t.dir)) {
+				err = os.Mkdir(string(t.dir), 0o700)
+			}
+			if err != nil {
+				return nil, taskExists(e, t.ID)
+			}
 		}
 		return nil, nil
-	})
+	}); err != nil {
+		return err
+	}
+	// Ephemeral crash-reclaim marker before task.yaml exists; written without fsync outside
+	// queue.lock. Until it exists, isAbandonedCreating returns false so another start will not
+	// reclaim this dir.
+	if err := t.dir.WriteYAMLNoSync(filepath.Join(string(t.dir), creatingMarker), e.selfIdent()); err != nil {
+		_ = store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		return err
+	}
+	return nil
 }
 
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates

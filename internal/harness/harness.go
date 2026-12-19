@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/asset"
@@ -154,7 +155,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	if len(a.Command) == 0 || len(a.VersionCmd) == 0 {
 		return nil, fmt.Errorf("%s: command and version_cmd are required", at)
 	}
-	if a.MinVersion != "" && !dottedRe.MatchString(a.MinVersion) {
+	if a.MinVersion != "" && !dottedRe().MatchString(a.MinVersion) {
 		return nil, fmt.Errorf("%s: min_version %q is not a dotted number", at, a.MinVersion)
 	}
 	for code := range a.Markers {
@@ -216,7 +217,7 @@ func (a *Adapter) headlessArgs() []string {
 	return a.Headless.Args
 }
 
-var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
+var placeholder = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`) })
 
 type expander struct {
 	a *Adapter
@@ -229,8 +230,9 @@ type expander struct {
 
 // Values are never re-scanned.
 func (x *expander) expand(tmpl string) string {
-	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
-		sub := placeholder.FindStringSubmatch(m)
+	re := placeholder()
+	return re.ReplaceAllStringFunc(tmpl, func(m string) string {
+		sub := re.FindStringSubmatch(m)
 		v, err := x.value(sub[1], sub[2] != "", strings.TrimPrefix(sub[2], ":"))
 		if err != nil && x.err == nil {
 			x.err = fmt.Errorf("harness %s: %s: %w", x.a.Name, m, err)
@@ -322,6 +324,23 @@ func (x *expander) role(key, val string, tmpl []string) []string {
 func (a *Adapter) Takes(key string) bool {
 	return key == "model" && len(a.Model) > 0 || key == "effort" && len(a.Effort) > 0
 }
+
+// Isolates reports whether the adapter can run a seat without the project's own agent config.
+func (a *Adapter) Isolates() bool { return len(a.Isolate.Argv) > 0 }
+
+// SupportsHeadless reports whether the adapter defines a headless mode.
+func (a *Adapter) SupportsHeadless() bool { return a.Headless != nil }
+
+// HeadlessFormat is the adapter's headless output format, or "" when it has no headless mode.
+func (a *Adapter) HeadlessFormat() string {
+	if a.Headless == nil {
+		return ""
+	}
+	return a.Headless.Format
+}
+
+// NeedsBusyHook reports whether the adapter has needs_input markers that benefit from a busy hook.
+func (a *Adapter) NeedsBusyHook() bool { return len(a.Markers[NeedsInput]) > 0 }
 
 func (a *Adapter) Env(s Spawn, environ []string) (map[string]string, error) {
 	x := &expander{a: a, s: s}
@@ -433,24 +452,37 @@ const (
 // HookLine is the hook-state line for state s as a shell writes it.
 func HookLine(s string) string { return "gen=$" + GenEnv + " state=" + s }
 
-// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn;
-// failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
-func ParseBusy(data []byte, gen int) Busy {
+// HookState is one parsed snapshot of rw/busy for a single generation.
+type HookState struct {
+	Busy   Busy
+	Ended  bool
+	Failed bool
+}
+
+// ParseHookState reads rw/busy once for gen: "gen=<n> state=busy|idle|done|failed". done is idle
+// after a turn; failed, a turn an API error ended, leaves Busy Unknown. A foreign gen or bad data
+// returns the zero HookState.
+func ParseHookState(data []byte, gen int) HookState {
 	switch state(data, gen) {
 	case "busy":
-		return Working
-	case "idle", "done":
-		return Idle
+		return HookState{Busy: Working}
+	case "idle":
+		return HookState{Busy: Idle}
+	case "done":
+		return HookState{Busy: Idle, Ended: true}
+	case "failed":
+		return HookState{Busy: Unknown, Ended: true, Failed: true}
 	}
-	return Unknown
+	return HookState{}
 }
 
-func Ended(data []byte, gen int) bool {
-	s := state(data, gen)
-	return s == "done" || s == "failed"
-}
+// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn;
+// failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
+func ParseBusy(data []byte, gen int) Busy { return ParseHookState(data, gen).Busy }
 
-func Failed(data []byte, gen int) bool { return state(data, gen) == "failed" }
+func Ended(data []byte, gen int) bool { return ParseHookState(data, gen).Ended }
+
+func Failed(data []byte, gen int) bool { return ParseHookState(data, gen).Failed }
 
 func state(data []byte, gen int) string {
 	f := strings.Fields(string(data))
@@ -462,10 +494,10 @@ func state(data []byte, gen int) string {
 	return ""
 }
 
-var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
+var versionRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\d+(\.\d+)+`) })
 
 // dottedRe is a min_version older can compare.
-var dottedRe = regexp.MustCompile(`^\d+(\.\d+)*$`)
+var dottedRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\d+(\.\d+)*$`) })
 
 // Installed is whether version_cmd's program is on PATH, or why not.
 func (a *Adapter) Installed() error {
@@ -483,7 +515,7 @@ func (a *Adapter) Version() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", strings.Join(a.VersionCmd, " "), err)
 	}
-	v := versionRe.FindString(string(out))
+	v := versionRe().FindString(string(out))
 	if v == "" {
 		return "", fmt.Errorf("%s printed no version", strings.Join(a.VersionCmd, " "))
 	}

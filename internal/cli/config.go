@@ -55,6 +55,9 @@ munsu config edit --editor
 munsu config edit --file new-config.yaml`,
 		Annotations: opens(openEdit),
 		RunE: func(*cobra.Command, []string) error {
+			if err := a.leadOnly("edit config.yaml"); err != nil {
+				return err
+			}
 			if editor || file != "" {
 				return a.configFile(project, file)
 			}
@@ -179,7 +182,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 		Defaults: configDefaults{
 			Host:     pick(c.Defaults.Host, ""),
 			Worktree: pick(c.Defaults.Worktree, c.Worktree("")),
-			Layout:   pick(c.Defaults.Layout, ""),
+			Layout:   pick(c.Defaults.Layout, config.DefaultLayout),
 			Roles:    configRoles(c.Defaults.Roles),
 		},
 		Labels:          copyMap(c.Labels),
@@ -705,7 +708,7 @@ func (a *app) settingsForm(s settings) error {
 			refused(dl, inherited, dErr)
 		}
 	}
-	unset := "default (" + cmp.Or(d.Defaults.Layout, "unset") + ")"
+	unset := "default (" + d.Layout("") + ")"
 	if dErr != nil {
 		unset = "default (" + esc.Strip(dl) + ", refused: " + esc.Strip(dErr.Error()) + ")"
 	}

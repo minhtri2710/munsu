@@ -52,8 +52,9 @@ type rig struct {
 	during    []string   // the note shown as each run started
 	snap      snapshot.Snapshot
 	screenErr bool
-	notes     map[string]string // a seat's capture note, by "<task>/<seat>"
-	reads     int               // the snapshots of one seat
+	notes     map[string]string   // a seat's capture note, by "<task>/<seat>"
+	activity  map[string][]string // a headless seat's activity, read with the dashboard's feed
+	reads     int                 // the snapshots of one seat
 }
 
 func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " + sel} }
@@ -79,6 +80,9 @@ func newRig(t *testing.T, snap snapshot.Snapshot) *rig {
 			if in.Capture != "" {
 				s.Capture = screenOf(in.Capture)
 				s.CaptureNote = r.notes[in.Capture]
+				if in.Feed != nil {
+					s.Activity = r.activity[in.Capture]
+				}
 			}
 			return s, nil
 		},
@@ -390,6 +394,7 @@ func TestDeadSeat(t *testing.T) {
 			}
 			r := newRig(t, snap)
 			r.notes = map[string]string{dead: "no saved capture of " + dead}
+			r.activity = map[string][]string{dead: {"tool Bash"}}
 			r.m.Update(tea.WindowSizeMsg{Width: cmp.Or(tc.w, 80), Height: 24})
 			for range 10 {
 				if r.m.sel != tc.sel {
@@ -428,7 +433,7 @@ func TestDeadSeat(t *testing.T) {
 			}
 			screen := screenOf(tc.sel)
 			if tc.sel == dead {
-				screen = append(screen, "no saved capture of "+dead)
+				screen = append(screen, "no saved capture of "+dead, "── activity", "tool Bash")
 			}
 			if tc.sel == dead && !tc.final {
 				screen = append(screen, "revive it with munsu restart "+dead)

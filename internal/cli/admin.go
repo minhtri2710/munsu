@@ -255,6 +255,9 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	if l.Council {
 		sub = append(sub, "council")
 	}
+	if l.ReviewOnDemand {
+		sub = append(sub, "review on demand: munsu review opens each round")
+	}
 	names := slices.SortedFunc(maps.Keys(l.Roles), func(x, y string) int {
 		if hx, hy := l.Roles[x].HandIn, l.Roles[y].HandIn; hx != hy {
 			return map[bool]int{true: -1, false: 1}[hx]
@@ -406,21 +409,34 @@ munsu harness verify claude --project app`,
 			if err != nil {
 				return err
 			}
+			type loadedHarness struct {
+				ad  *harness.Adapter
+				err error
+			}
+			loaded := make(map[string]loadedHarness, len(names))
+			for _, n := range names {
+				ad, err := harness.Load(n, dir())
+				loaded[n] = loadedHarness{ad, err}
+			}
 			needs, needErr := map[string][]task.Need{}, error(nil)
 			for _, n := range names {
 				if !a.tty || needErr != nil {
 					break
 				}
-				if ad, err := harness.Load(n, dir()); err == nil {
-					needs[n], needErr = task.Needs(a.e, ad)
+				if l := loaded[n]; l.err == nil {
+					needs[n], needErr = task.Needs(a.e, l.ad)
 				}
 			}
-			a.emit(listed(harness.Adapters, names, func(n string) (bool, error) { ad, err := harness.Load(n, dir()); return err == nil && ad.Builtin, err }), func(w io.Writer) {
+			a.emit(listed(harness.Adapters, names, func(n string) (bool, error) {
+				l := loaded[n]
+				return l.err == nil && l.ad.Builtin, l.err
+			}), func(w io.Writer) {
 				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
+					l := loaded[n]
 					wg.Go(func() {
-						hs[i] = harnessLine(n, dir(), v, needs[n])
+						hs[i] = harnessLine(n, l.ad, l.err, v, needs[n])
 					})
 				}
 				wg.Wait()
@@ -469,9 +485,8 @@ type harnessRow struct {
 	notes, steps               []string
 }
 
-func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
+func harnessLine(n string, ad *harness.Adapter, err error, v *harness.Verified, needs []task.Need) harnessRow {
 	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}, failedAt: map[string]bool{}}
-	ad, err := harness.Load(n, dir)
 	h.source = source(harness.Adapters, n, err == nil && ad.Builtin)
 	if err != nil {
 		h.version, h.failed = "invalid", true
@@ -500,7 +515,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		switch {
 		case r.Harness != n:
 		case r.Version == ver:
-			h.current[column(r.Provider, r.Headless)] = true
+			h.current[r.Key().Mode()] = true
 		default:
 			h.older++
 		}
@@ -510,7 +525,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 			break
 		}
 		warn, fail := ad.Check(v, ver, nd.Key, task.VerifyCmd(n, "", nd.Project, nd.Headless))
-		col := column(nd.Provider, nd.Headless)
+		col := nd.Mode()
 		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, col) && !slices.Contains(h.stale, col) {
 			if other {
 				h.stale = append(h.stale, col)
@@ -534,7 +549,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if f.Harness != n {
 			continue
 		}
-		h.failedAt[column(f.Provider, f.Headless)] = true
+		h.failedAt[f.Key().Mode()] = true
 		// A failure with no live pass is already in the note of the project that needs it.
 		line, need := esc.Strip(f.Line()), " needs "+esc.Strip(f.Provider)+": "
 		if !slices.ContainsFunc(h.notes, func(s string) bool { return strings.Contains(s, need) && strings.Contains(s, line) }) {
@@ -542,15 +557,6 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		}
 	}
 	return h
-}
-
-// column is the harness list column of a pass of provider, in its mode: a headless pass has its
-// own, so neither mode reads as the other's.
-func column(provider string, headless bool) string {
-	if headless {
-		return provider + " headless"
-	}
-	return provider
 }
 
 func (a *app) harnessTable(hs []harnessRow, needErr error) string {
@@ -701,10 +707,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass, 
 	} else {
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
-			rows[i] = []string{esc.Strip(p.Version), esc.Strip(p.Provider), esc.Strip(p.Date), ui.Mark(ui.OK, "live")}
-			if p.Headless {
-				rows[i][1] += " headless"
-			}
+			rows[i] = []string{esc.Strip(p.Version), esc.Strip(p.Key().Mode()), esc.Strip(p.Date), ui.Mark(ui.OK, "live")}
 			if p.Stale != "" {
 				rows[i][3] = ui.Mark(ui.Warning, "stale")
 				notes = append(notes, esc.Strip(fmt.Sprintf("%s %s is stale: %s", p.Version, p.Provider, p.Stale)))
@@ -729,8 +732,11 @@ func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
 	var headless bool
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring " + pane.Tmux + " holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing. " +
-		"With --headless it passes the headless mode instead, which a read role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it, and its reply must open with PASS; neither mode's pass counts for the other.",
+		"With --headless it passes the headless mode instead, which a role with headless: true needs: each such role runs one turn with no pane, as the watcher runs it; a read role's reply must open with PASS, and a hand-in writer must commit in its own tree and hand that commit in with munsu done. A pass of one mode, or of a reader, never counts for another.",
 		Args: args(1, 1), Example: "munsu harness verify claude --project app\nmunsu harness verify pi --project app --layout council-review\nmunsu harness verify claude --project app --headless", RunE: func(cmd *cobra.Command, as []string) error {
+			if err := a.leadOnly("verify a harness"); err != nil {
+				return err
+			}
 			if project == "" {
 				var err error
 				if project, _, _, err = a.repoProject(cmd.Context()); err != nil {
@@ -750,11 +756,7 @@ func (a *app) verifyCmd() *cobra.Command {
 			}
 			a.emit(ps, func(w io.Writer) {
 				for _, p := range ps {
-					mode := ""
-					if p.Headless {
-						mode = " headless"
-					}
-					fmt.Fprintf(w, "%s %s %s%s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, mode, ui.Dim(p.Seat))
+					fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(p.Harness), p.Version, p.Key().Mode(), ui.Dim(p.Seat))
 					if u := p.Usage; u != nil {
 						fmt.Fprintf(w, "  usage %s\n", spentLine(*u))
 					}
@@ -771,7 +773,7 @@ func (a *app) verifyCmd() *cobra.Command {
 		}}
 	c.Flags().StringVar(&project, "project", "", "project name from config.yaml")
 	c.Flags().StringVar(&ly, "layout", "", "layout name (default: the project's)")
-	c.Flags().BoolVar(&headless, "headless", false, "pass the headless mode of the layout's headless read roles")
+	c.Flags().BoolVar(&headless, "headless", false, "pass the headless mode of the layout's headless roles")
 	return c
 }
 
@@ -792,6 +794,9 @@ func (a *app) pluginCmd() *cobra.Command {
 	var project string
 	toggle := func(use, short, example string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Example: example, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+			if err := a.leadOnly(use + " a plugin"); err != nil {
+				return err
+			}
 			n := esc.Strip(as[0])
 			var was string
 			if use == "enable" {
@@ -832,7 +837,7 @@ func (a *app) pluginCmd() *cobra.Command {
 	}
 	disable := toggle("disable", "Disable a plugin", `munsu plugin disable notify --project app`, (*plugin.Host).Disable)
 	disable.Long = "Disable a plugin. A pending apply of a disabled plugin still runs its hook: fix what it names and run munsu stop again."
-	return group("plugin", "Plugins", pluginExample,
+	return group("plugin", "Plugins", pluginExampleSentinel,
 		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), Example: `munsu plugin list`, RunE: func(*cobra.Command, []string) error {
 			l, err := a.e.Plugins.List()
 			if err != nil {

@@ -3,6 +3,8 @@ package cli
 import (
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestMCPServe: munsu mcp serve resolves its role from the seat it runs in, or --task and
@@ -56,6 +58,50 @@ func TestMCPServe(t *testing.T) {
 			for _, n := range c.not {
 				if strings.Contains(got, n) {
 					t.Errorf("%q in %s", n, got)
+				}
+			}
+		})
+	}
+}
+
+func TestMCPDismissFinding(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	badSha := strings.Repeat("b", 40)
+	call := func(args string) string {
+		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"munsu_dismiss","arguments":` + args + `}}` + "\n"
+	}
+	for _, tc := range []struct {
+		name, task, seat string
+		in               string
+		want             []string
+	}{
+		{"writer refused", "fix.login", "soldier-1", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + sha + `","finding":"F1","reason":"ok"}`), []string{"is not in a writer's scope"}},
+		{"reader refused", "fix.login", "reviewer-1.r1", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + sha + `","finding":"F1","reason":"ok"}`), []string{"is not in a reader's scope"}},
+		{"missing reason refused", "", "", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + sha + `","finding":"F1","reason":""}`), []string{"needs a reason", `"isError":true`}},
+		{"wrong sha refused", "", "", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + badSha + `","finding":"F1","reason":"ok"}`), []string{"reviewed " + sha, `"isError":true`}},
+		{"unknown finding refused", "", "", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + sha + `","finding":"F9","reason":"ok"}`), []string{"does not report finding F9", `"isError":true`}},
+		{"blanket dismissal of multi-finding FAIL refused", "", "", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"` + sha + `","reason":"ok"}`), []string{"blanket dismissal is refused", `"isError":true`}},
+		{"per-finding dismissal succeeds", "", "", call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"`+sha+`","finding":"F1","reason":"intentional"}`) + call(`{"id":"fix.login","seat":"reviewer-1.r1","sha":"`+sha+`","finding":"F2","reason":"tracked"}`), []string{`\"finding\":\"F1\"`, `\"passed\":false`, `\"finding\":\"F2\"`, `\"passed\":true`}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			d := r.h.Tasks("fix.login")
+			td := taskdir.Dir(d)
+			rv := td.Seat("reviewer-1.r1")
+			writeRounds(t, d, round(1, sha, taskdir.RoundFail))
+			noErr(t, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "req1"}))
+			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first issue\n- [F2] second issue\n"))
+			t.Setenv("MUNSU_TASK", tc.task)
+			t.Setenv("MUNSU_SEAT", tc.seat)
+			r.a.in = strings.NewReader(tc.in)
+			if code := r.run("mcp", "serve"); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			got := r.out.String() + r.err.String()
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("want %q in %s", w, got)
 				}
 			}
 		})

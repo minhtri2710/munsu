@@ -408,6 +408,7 @@ func newFixture(t testing.TB) *fixture {
 		return f.host, nil
 	}, Sys: task.OS()}
 	f.sys = realSys()
+	f.sys.useWaker = false
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
 	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
@@ -599,7 +600,7 @@ func (f *fixture) handins(id, s string) []string {
 	for _, dir := range []string{f.sd(id, s).AnsweredHandin(), f.sd(id, s).Handin()} {
 		ents, _ := os.ReadDir(dir)
 		for _, d := range ents {
-			var h handin
+			var h taskdir.Answer
 			store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &h)
 			rs = append(rs, h.Result)
 		}

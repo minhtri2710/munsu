@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -22,7 +23,9 @@ const Lead = "lead"
 
 const RolePattern = `[a-z][a-z0-9]{0,15}`
 
-var nameRE = regexp.MustCompile(`^(` + RolePattern + `)-([1-9][0-9]*)(?:\.r([1-9][0-9]*))?$`)
+var nameRE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^(` + RolePattern + `)-([1-9][0-9]*)(?:\.r([1-9][0-9]*))?$`)
+})
 
 // Name is a seat name: <role>-<index>, with .r<round> for a reader. Round is 0 for a writer or
 // access none seat.
@@ -34,7 +37,7 @@ type Name struct {
 // ParseName parses a seat name; the lead's is none. An index or round too large for an int
 // reads as the largest.
 func ParseName(s string) (Name, bool) {
-	m := nameRE.FindStringSubmatch(s)
+	m := nameRE().FindStringSubmatch(s)
 	if m == nil {
 		return Name{}, false
 	}
@@ -154,6 +157,21 @@ type Seat struct {
 	// Collecting is set while generation Gen's collect has not yet counted it: its
 	// headless.completed event, if one was appended, lies past byte Offset of the journal.
 	Collecting *Collecting `yaml:"collecting,omitempty"`
+	// Launch records a pre-launch intent or uncertain launch outcome for generation Gen, so a
+	// crash between persisting intent and writing ident still fails closed on spend and recovery.
+	Launch *Launch `yaml:"launch,omitempty"`
+}
+
+const (
+	LaunchPending   = "launching"
+	LaunchUncertain = "uncertain"
+)
+
+type Launch struct {
+	Gen   int        `yaml:"gen"`
+	At    time.Time  `yaml:"at"`
+	Owner proc.Ident `yaml:"owner"`
+	State string     `yaml:"state"`
 }
 
 type Collecting struct {
@@ -230,13 +248,23 @@ func Sum(us ...*Usage) *Usage {
 }
 
 // Spent is what seat s spent, the one reading of it that seat, round, task, ls and a budget
-// share: its collected runs, and its run not yet collected, when it is headless and ran, an
-// ident of its generation on disk, past Collected. nil for none.
+// share: its collected runs, and its run not yet collected, when it is headless and either ran
+// (an ident of its generation on disk) or has a Launch record for its generation, past Collected.
+// nil for none.
 func (s *Seat) Spent(headless, ran bool) *Usage {
+	if headless && s.Launch != nil && s.Launch.Gen == s.Gen && s.Collected < s.Gen {
+		ran = true
+	}
 	if !headless || !ran || s.Collected >= s.Gen {
 		return Sum(s.Usage)
 	}
 	return Sum(s.Usage, &Usage{Uncollected: 1})
+}
+
+func (s *Seat) ClearLaunch() { s.Launch = nil }
+
+func (s *Seat) HasUncertainLaunch() bool {
+	return s.Launch != nil && s.Launch.Gen == s.Gen && s.Launch.State == LaunchUncertain
 }
 
 func (s *Seat) Caps() worktree.Caps { return worktree.CapsOf(s.Provider) }

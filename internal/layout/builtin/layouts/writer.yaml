@@ -1,0 +1,6 @@
+name: writer
+roles:
+  soldier:  {count: 1, access: write, hand_in: true, prompt: soldier.md}
+  reviewer: {count: 1, access: read, prompt: reviewer.md}
+limits: {max_seats: 2}
+review_on_demand: true

@@ -89,6 +89,9 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := WriteFile(filepath.Join(wd, "f"), []byte("x\n"), 0o600); err != nil {
 		t.Error(err)
 	}
+	if err := SyncDir(wd); err == nil {
+		t.Error("SyncDir dropped syncDir error, want error returned")
+	}
 	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
 		t.Error(err)
 	}
@@ -351,7 +354,7 @@ func TestPath(t *testing.T) {
 	for _, tc := range [][2]string{
 		{h.Config(), "config.yaml"}, {h.Verified(), "verified.yaml"}, {h.TmuxSock(), "tmux.sock"}, {h.HerdrRecord(), "herdr.yaml"},
 		{h.RexRecord(), "rex.yaml"}, {h.SpawnLock(), "spawn.lock"}, {h.VerifyLock(), "verify.lock"}, {h.WatchLock(), "watch.lock"},
-		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"},
+		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"}, {h.WatchWake(), "watch.wake"},
 		{h.Done("a.1"), "tasks/.done/a.1"}, {h.Trees("a"), "trees/a"}, {h.Tmp("a"), "t/a"}, {h.Cache("a"), "cache/a"},
 		{h.Verify("a"), "verify/a"}, {h.Layouts("a"), "layouts/a"}, {h.Harnesses("a"), "harnesses/a"}, {h.Plugins("a"), "plugins/a"},
 		{h.Prompts("a"), "prompts/a"}, {h.Secrets("a"), "secrets/a"}, {h.Edits("a"), "edits/a"}, {h.APIReceipts(), "api-receipts.yaml"}, {h.APILock(), "api.lock"},
@@ -476,6 +479,34 @@ func TestPlaceKeys(t *testing.T) {
 	}
 }
 
+func TestWakeWatch(t *testing.T) {
+	// Missing home dir must be a silent no-op.
+	missing := Home{Root: filepath.Join(t.TempDir(), "does-not-exist")}
+	WakeWatch(missing)
+	if _, err := os.Stat(missing.WatchWake()); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("WakeWatch on missing dir: stat = %v, want ErrNotExist", err)
+	}
+
+	h := Home{Root: t.TempDir()}
+	WakeWatch(h)
+	fi, err := os.Stat(h.WatchWake())
+	if err != nil {
+		t.Fatalf("WatchWake not created: %v", err)
+	}
+	if fi.Mode().Perm() != 0o600 || fi.Size() != 1 {
+		t.Fatalf("WatchWake mode=%v size=%d, want 0600 and 1", fi.Mode().Perm(), fi.Size())
+	}
+
+	// Symlink at watch.wake is not followed (O_NOFOLLOW).
+	target := filepath.Join(h.Root, "target")
+	os.Remove(h.WatchWake())
+	os.Symlink(target, h.WatchWake())
+	WakeWatch(h)
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("WakeWatch followed symlink: target stat = %v, want ErrNotExist", err)
+	}
+}
+
 func TestReadYAMLNamesPathOnce(t *testing.T) {
 	dir := t.TempDir()
 	file, link := filepath.Join(dir, "f.yaml"), filepath.Join(dir, "link.yaml")
@@ -490,5 +521,69 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || !strings.HasPrefix(err.Error(), c.want)) {
 			t.Errorf("ReadYAML(%s): %v, want %q", c.path, err, c.want)
 		}
+	}
+}
+
+func TestWriteFileNoSync(t *testing.T) {
+	dir, outside := t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "staged.yaml")
+	synced := false
+	origSync := syncDir
+	syncDir = func(*os.Root, string) error { synced = true; return nil }
+	t.Cleanup(func() { syncDir = origSync })
+
+	if err := WriteFileNoSync(path, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Crash before rename keeps old file intact.
+	crashPoint = func() { panic("crash") }
+	t.Cleanup(func() { crashPoint = func() {} })
+	func() {
+		defer func() { recover() }()
+		WriteFileNoSync(path, []byte("new and longer\n"), 0o600)
+	}()
+	if got, _ := os.ReadFile(path); string(got) != "old\n" {
+		t.Fatalf("after crash: %q, want old content", got)
+	}
+	crashPoint = func() {}
+
+	if err := WriteYAMLNoSync(path, map[string]int{"k": 1}); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("stat %v perm %v", err, fi.Mode().Perm())
+	}
+	if got, _ := os.ReadFile(path); string(got) != "k: 1\n" {
+		t.Fatalf("WriteYAMLNoSync: %q, want k: 1", got)
+	}
+	if synced {
+		t.Fatal("WriteFileNoSync / WriteYAMLNoSync called syncDir")
+	}
+
+	// os.Root confinement: symlinked subdir escaping root is refused, symlink at leaf is replaced.
+	os.Symlink(outside, filepath.Join(dir, "escape"))
+	outFile := filepath.Join(outside, "victim")
+	os.WriteFile(outFile, []byte("keep\n"), 0o600)
+	os.Symlink(outFile, filepath.Join(dir, "leaf"))
+	rt, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	if err := WriteFileAtNoSync(rt, "escape/pwn", []byte("x"), 0o600); err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Fatalf("escape write: %v, want escapes error", err)
+	}
+	if _, err := os.Stat(filepath.Join(outside, "pwn")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("file landed outside root: %v", err)
+	}
+	if err := WriteFileAtNoSync(rt, "leaf", []byte("replaced\n"), 0o640); err != nil {
+		t.Fatalf("leaf replace: %v", err)
+	}
+	if got, _ := os.ReadFile(outFile); string(got) != "keep\n" {
+		t.Fatalf("leaf symlink followed: outside=%q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(dir, "leaf")); string(got) != "replaced\n" {
+		t.Fatalf("leaf content=%q, want replaced", got)
 	}
 }

@@ -831,7 +831,8 @@ func TestManagedReview(t *testing.T) {
 		}, true, ""},
 		{"open round on the head", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "") }, true, "(open)"},
 		{"STALLED on the head", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "STALLED") }, true, ""},
-		{"the lead re-rolls a FAIL", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "FAIL") }, false, ""},
+		{"the lead re-rolls a FAIL", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "FAIL") }, false, "round 1 of t1 ended FAIL on"},
+		{"the lead re-rolls a STALLED", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "STALLED") }, false, ""},
 		{"the project's path is gone", func(f *fixture, _ *Task, _ string) { os.Rename(f.primary, f.primary+".gone") }, false,
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 	} {

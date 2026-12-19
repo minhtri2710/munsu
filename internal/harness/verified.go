@@ -14,11 +14,13 @@ import (
 )
 
 // VerifiedRow is a live pass. Headless marks a pass of the headless mode, which only a headless
-// role's run takes, as a pane pass only a pane seat's.
+// role's run takes, as a pane pass only a pane seat's; Writer one of a headless writer, which
+// committed and handed in, as a reader's pass never did.
 type VerifiedRow struct {
 	Harness, Version, Provider, Args, Date string
 	Hookless                               bool `yaml:",omitempty"`
 	Headless                               bool `yaml:",omitempty"`
+	Writer                                 bool `yaml:",omitempty"`
 }
 
 // FailedRow is the last failed verify of one harness, provider and spawn fingerprint: At is
@@ -26,25 +28,33 @@ type VerifiedRow struct {
 type FailedRow struct {
 	Harness, Version, Provider, Args, At, Cause string
 	Headless                                    bool `yaml:",omitempty"`
+	Writer                                      bool `yaml:",omitempty"`
 }
 
-func (f FailedRow) key() Key { return Key{f.Provider, f.Args, f.Headless} }
+func (f FailedRow) key() Key { return Key{f.Provider, f.Args, f.Headless, f.Writer} }
 
 func (f FailedRow) Line() string { return "the last verify failed at " + f.At + ": " + f.Cause }
 
 // Key is what a live pass covers: a provider and spawn fingerprint, in one mode, a pane seat's or
-// a headless run's.
+// a headless run's, a reader's or, with Writer, a headless writer's.
 type Key struct {
-	Provider, Args string
-	Headless       bool
+	Provider, Args   string
+	Headless, Writer bool
+}
+
+// Mode is the key's provider and mode, as verify reports and harness list heads it.
+func (k Key) Mode() string {
+	switch {
+	case k.Writer:
+		return k.Provider + " headless writer"
+	case k.Headless:
+		return k.Provider + " headless"
+	}
+	return k.Provider
 }
 
 func (k Key) Describe() string {
-	mode := ""
-	if k.Headless {
-		mode = " headless"
-	}
-	return fmt.Sprintf("%s%s with spawn fingerprint %s", k.Provider, mode, k.Args)
+	return fmt.Sprintf("%s with spawn fingerprint %s", k.Mode(), k.Args)
 }
 
 // fmt prints maps sorted by key, so the fingerprint is stable. It covers the headless block,
@@ -60,7 +70,13 @@ func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args, r.Headless} }
+func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args, r.Headless, r.Writer} }
+
+// Key is what r covers.
+func (r VerifiedRow) Key() Key { return r.key() }
+
+// Key is what f failed for.
+func (f FailedRow) Key() Key { return f.key() }
 
 type Verified struct {
 	Rows   []VerifiedRow

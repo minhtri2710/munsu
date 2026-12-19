@@ -148,6 +148,14 @@ func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error)
 	if _, err := os.Lstat(e.Home.Tasks(id)); errors.Is(err, fs.ErrNotExist) {
 		var r StopResult
 		ran, err := retryApply(ctx, e, id, o, &r)
+		if r.Moved != nil && !o.DryRun {
+			recName := filepath.Base(string(r.Moved.dir))
+			if err == nil {
+				ClearDonePendingApplyIndex(e, recName)
+			} else {
+				MarkDonePendingApplyIndex(e, recName)
+			}
+		}
 		r.Already, r.Applied = err == nil, ran
 		return r, err
 	}
@@ -288,7 +296,7 @@ func (p *stopping) owned(ctx context.Context, e Env, name string) (worktree.Tree
 // completion past ctx's end, so a watcher's stop is never refused by its own shutdown.
 func planStop(ctx context.Context, e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, error) {
 	ctx = context.WithoutCancel(ctx)
-	host, err := e.Host(t.Host)
+	host, err := e.PaneHost(t, t.PaneRoles())
 	if err != nil {
 		return nil, err
 	}
@@ -476,10 +484,24 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 }
 
 func (p *stopping) warnUnpassed(ctx context.Context, e Env, r *StopResult) {
-	if w := p.unpassed(ctx, e); w != "" {
-		e.warn(w)
-		r.Unpassed = append(r.Unpassed, w)
+	for _, w := range []string{p.unpassed(ctx, e), p.t.unreviewedWarning()} {
+		if w != "" {
+			e.warn(w)
+			r.Unpassed = append(r.Unpassed, w)
+		}
 	}
+}
+
+// unreviewedWarning warns that t's latest hand-in was never reviewed, so nothing delivers it.
+func (t *Task) unreviewedWarning() string {
+	sha, err := t.Unreviewed()
+	if err != nil {
+		return fmt.Sprintf("munsu cannot read the hand-in record of %s (%v), so it cannot say whether its latest hand-in was reviewed", t.ID, err)
+	}
+	if sha == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s's latest hand-in %s is unreviewed: no round passed it, so munsu delivers nothing of it; review it before you integrate it", t.ID, sha)
 }
 
 // act carries out p, planned under lk, which it releases: it reparents p's children for
@@ -487,6 +509,12 @@ func (p *stopping) warnUnpassed(ctx context.Context, e Env, r *StopResult) {
 // tasks/.done, recording into r what it did as it goes; the stop apply hooks run once the flocks
 // are released.
 func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult) error {
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	defer lk.Unlock()
 	t, o, ss := p.t, p.o, p.ss
 	if o.Children == ChildrenReparent {
@@ -536,6 +564,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 		if pending {
 			t.dir.Remove(t.dir.StopPending())
 		}
+		wake = true
 		return nil
 	}
 	// Read after the kills, so no seat commits past the list.
@@ -563,6 +592,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	if err != nil {
 		return t.afterRelease(o, ss, err)
 	}
+	indexDoneRecord(e, t.ID, done)
 	rec := *t
 	rec.dir = taskdir.Dir(done)
 	e.event(rec.dir, taskdir.Event{Kind: taskdir.EventTaskStopped, Detail: string(o.why())})
@@ -573,6 +603,11 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	gone = true
 	lk.Unlock()
 	_, err = apply(ctx, e, t, done, pa, r)
+	if err == nil {
+		ClearDonePendingApplyIndex(e, filepath.Base(done))
+	} else {
+		MarkDonePendingApplyIndex(e, filepath.Base(done))
+	}
 	store.Unflock(al)
 	al = nil
 	if t.Parent != "" && t.Parent != o.Requester && o.By != StopParent && o.By != StopCouncil {
@@ -581,6 +616,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	if direct {
 		t.leave(ctx, e, o.Discard, r)
 	}
+	wake = true
 	return err
 }
 
@@ -876,7 +912,7 @@ func (t *Task) revived(host pane.Host, seat string) {
 }
 
 // backUp reports whether every seat but except, other than those a resume skips, reads alive. A seat
-// whose files or state cannot be read is not.
+// whose files or state cannot be read is not, nor a pane seat with no host to read it.
 func (t *Task) backUp(host pane.Host, except string) bool {
 	seats, err := t.seats()
 	if err != nil {
@@ -891,7 +927,7 @@ func (t *Task) backUp(host pane.Host, except string) bool {
 		if name == except || t.resumeSkips(name, s) || t.Headless(name) {
 			continue
 		}
-		if id, err := t.ident(name); err != nil || host.Alive(t.addr(name), id) != proc.Alive {
+		if id, err := t.ident(name); err != nil || host == nil || host.Alive(t.addr(name), id) != proc.Alive {
 			return false
 		}
 	}

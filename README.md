@@ -55,11 +55,12 @@ munsu doctor                        # check tools, host, provider and plugins
 
 munsu start fix.login --project app -m "fix the login redirect"
 munsu dashboard                     # live view; keys attach, send, review, restart and stop
+munsu view fix.login/soldier-1      # follow one seat read-only, in any terminal or split
 munsu inbox --wait                  # wait for the seats' messages and round outcomes
 munsu stop fix.login                # retire the task once its work is integrated
 ```
 
-`init` is idempotent. Its defaults are the `direct` worktree provider, the `solo` layout, and the
+`init` is idempotent. Its defaults are the `direct` worktree provider, the `writer` layout, and the
 Rex host in a Rex terminal, else herdr when it is on `PATH`, else tmux; pass `--host`, `--worktree`, `--layout`
 or `--plugin` to choose. No task starts, spawns or restarts a seat until the home's watcher is
 ready. Where no user manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch`
@@ -78,9 +79,15 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
    `munsu start <id>` resumes a live task.
 2. Writers work in the project's checkout or, when configured, their own worktree or clone. The
    hand-in seat commits and runs `munsu done -m "summary"`.
-3. The watcher records the hand-in and opens a **round** on that sha with fresh reader seats.
-   Each reader ends with `munsu done PASS|FAIL|BLOCKED -m "reasons"`. A strict majority of PASS
-   passes the round; enough FAIL votes fail it; otherwise it stalls.
+3. The watcher records the hand-in and opens a **round** on that sha with fresh reader seats;
+   with the default `writer` layout it opens none, and the hand-in waits **unreviewed**, never
+   passed or delivered, until the lead runs `munsu review <id>`.
+   Each reader ends with `munsu done PASS|FAIL|BLOCKED -m "reasons"`. The round waits for every
+   reader, or `review_timeout`: one FAIL fails it, a PASS from each passes it, and otherwise it
+   stalls. A FAIL that does not hold the lead may dismiss on that sha with
+   `munsu dismiss <id>/<reader> --sha <sha> -m "why"`; the FAIL stays on record, and the round
+   passes once each FAIL is dismissed and every other reader passed. No new round reviews a sha
+   a round failed: dismiss the FAIL, or have the writer fix it and hand in a new sha.
 4. The outcome reaches the lead's inbox. A PASS names one reviewed sha: the lead integrates it,
    or sends the writers back and opens a new round with `munsu review <id>`.
 5. `munsu stop <id>` retires the task. `munsu stop --discard` drops unmerged work and writers'
@@ -108,8 +115,8 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Group | Commands |
 | --- | --- |
 | Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dashboard`, `stop` |
-| Seats | `attach`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
-| Review | `done`, `review` |
+| Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
+| Review | `done`, `review`, `dismiss` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
@@ -142,7 +149,8 @@ A layout names a task's roles, how many seats each has, and whether they write, 
 
 | Layout | Seats |
 | --- | --- |
-| `solo` | One writing soldier who hands in, one reviewer per round. |
+| `writer` | The default: one writing soldier who hands in; no reviewer runs until `munsu review` opens a round on the hand-in, which stays unreviewed, not PASS, and is never delivered until a round passes it. |
+| `solo` | One writing soldier who hands in, one reviewer per round, opened by each hand-in. |
 | `council-review` | One writing soldier, three reviewers per round. |
 | `squad` | A sergeant who hands in, a soldier (more with `munsu spawn`), three reviewers. |
 | `council` | Three read-only advisors answer the brief; no hand-in. |
@@ -150,7 +158,7 @@ A layout names a task's roles, how many seats each has, and whether they write, 
 | `scout` | One read-only scout; no hand-in. |
 | `fleet` | A standing captain who starts and manages up to four child tasks for the lead. |
 
-Pick one with `munsu start --layout`, a project's `layout`, or the home default, in that order.
+Pick one with `munsu start --layout`, a project's `layout`, or the home default, in that order; with none set, `writer`.
 
 ## Configuration
 

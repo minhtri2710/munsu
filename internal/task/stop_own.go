@@ -57,7 +57,7 @@ func (t *Task) owned(ctx context.Context, e Env, name string, s *taskdir.Seat) (
 	if err == nil && s.Tmp != "" {
 		var q string
 		q, err = prove(s.Tmp, e.Home.Tmp())
-		if base := filepath.Base(s.Tmp); err == nil && q != "" && (!tmpRE.MatchString(base) || !at(q, e.Home.Tmp(base))) {
+		if base := filepath.Base(s.Tmp); err == nil && q != "" && (!tmpRE().MatchString(base) || !at(q, e.Home.Tmp(base))) {
 			err = fmt.Errorf("%s is not a TMPDIR munsu makes, %s", s.Tmp, e.Home.Tmp(tmpShape))
 		}
 	}

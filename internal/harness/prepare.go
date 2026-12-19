@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -80,11 +81,11 @@ func hasSession(cfg, dir string) (bool, error) {
 	}), err
 }
 
-var plantRe = regexp.MustCompile(`^\{asset:([^{}]+)/\}$`)
+var plantRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\{asset:([^{}]+)/\}$`) })
 
 // Plant writes the plant asset into the root rt.
 func (a *Adapter) Plant(rt *os.Root) error {
-	m := plantRe.FindStringSubmatch(a.Isolate.Plant)
+	m := plantRe().FindStringSubmatch(a.Isolate.Plant)
 	if m == nil {
 		return fmt.Errorf("harness %s: plant %q is not a dir asset", a.Name, a.Isolate.Plant)
 	}

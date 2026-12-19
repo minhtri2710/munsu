@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
@@ -180,7 +181,9 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 		council = k
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil && council == nil {
-		return startExisting(ctx, e, o, k, kerr)
+		if !(o.Brief != "" && abandonedCreating(e, e.Home.Tasks(o.ID), o.DryRun)) {
+			return startExisting(ctx, e, o, k, kerr)
+		}
 	}
 	if o.Brief == "" && o.BriefGiven {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("the brief for task %s is empty", o.ID), Step: fmt.Sprintf("give it text with munsu start %s -m TEXT", o.ID)}
@@ -260,10 +263,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	if o.queued != nil {
 		t.UUID, t.Host, t.Lead = o.queued.UUID, o.queued.Host, o.queued.Lead
 	}
-	host, err := e.Host(t.Host)
-	if err != nil {
-		return nil, configHost(err)
-	}
+	var err error
 	if t.Layout, err = o.newLayout(e); err != nil {
 		return nil, err
 	}
@@ -279,6 +279,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	}
 	raw := t.Layout
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
+	host, err := e.leadHost(t, t.startsInPane())
+	if err != nil {
+		return nil, err
+	}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
 			if _, err := loadHarness(e, h); err != nil {
@@ -312,7 +316,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := t.verify(e, fell); err != nil {
+	if err := t.verify(e, fell, false); err != nil {
 		return nil, err
 	}
 	prompts := map[string][]byte{}
@@ -374,7 +378,7 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 		if err := retired(e, t.Parent); err != nil {
 			return nil, err
 		}
-		if _, err := os.Lstat(string(t.dir)); err == nil {
+		if _, err := os.Lstat(string(t.dir)); err == nil && !abandonedCreating(e, string(t.dir), false) {
 			return nil, taskExists(e, o.ID)
 		}
 	}
@@ -408,9 +412,15 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if err := makeStartDir(e, t, o); err != nil {
 		return nil, err
 	}
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
-		os.Remove(string(t.dir))
+		store.RemoveAll(e.Home.Tasks(), string(t.dir))
 		return nil, err
 	}
 	defer lk.Unlock()
@@ -435,19 +445,111 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {
-		errs = append(errs, spawnErr(s, t.spawn(ctx, e, p.host, s, false)))
+		errs = append(errs, spawnErr(s, t.spawn(ctx, e, p.host, s, false, true)))
 	}
-	if err := errors.Join(append(errs, t.convene(ctx, e))...); err != nil {
+	err = errors.Join(append(errs, t.convene(ctx, e))...)
+	wake = true
+	if err != nil {
 		return t, t.unstarted(err)
 	}
 	return t, nil
 }
 
+// startBaseFast resolves the base branch, base commit SHA, and absence of any seat branch
+// directly from the primary repository's .git directory in pure Go, avoiding git subprocesses
+// on the common path. Any non-standard layout (linked worktree, packed object, packed-refs
+// collision, missing loose object, or existing seat branch) returns false so startBase falls
+// back to git for exact error and refusal parity.
+func (t *Task) startBaseFast(primary, configuredBase string) (branch, sha string, ok bool) {
+	gitDir := filepath.Join(primary, ".git")
+	fi, err := os.Lstat(gitDir)
+	if err != nil || !fi.IsDir() {
+		return "", "", false
+	}
+	branch = configuredBase
+	if branch == "" {
+		b, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
+		if err != nil {
+			return "", "", false
+		}
+		ref, isSym := strings.CutPrefix(strings.TrimSpace(string(b)), "ref: refs/heads/")
+		if !isSym || ref == "" || strings.HasPrefix(ref, "/") || strings.Contains(ref, "..") {
+			return "", "", false
+		}
+		branch = ref
+	} else if strings.HasPrefix(branch, "/") || strings.Contains(branch, "..") {
+		return "", "", false
+	}
+	baseRef := "refs/heads/" + branch
+	// Resolve baseRef from loose ref first, then packed-refs.
+	if rb, err := os.ReadFile(filepath.Join(gitDir, filepath.FromSlash(baseRef))); err == nil {
+		sha = strings.TrimSpace(string(rb))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", "", false
+	}
+	// Check packed-refs both for baseRef (if not loose) and for any conflicting seat branch.
+	seatPrefix := "refs/heads/" + seatBranch(t.ID, "")
+	if pb, err := os.ReadFile(filepath.Join(gitDir, "packed-refs")); err == nil {
+		for line := range strings.Lines(string(pb)) {
+			if line == "" || line[0] == '#' || line[0] == '^' {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) < 2 {
+				continue
+			}
+			if sha == "" && fields[1] == baseRef {
+				sha = fields[0]
+			}
+			if strings.HasPrefix(fields[1], seatPrefix) {
+				if short, cut := strings.CutPrefix(fields[1], "refs/heads/"); cut && isSeatBranch(t.ID, short) {
+					return "", "", false
+				}
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", "", false
+	}
+	if !worktree.ShaRE.MatchString(sha) {
+		return "", "", false
+	}
+	// Verify the loose commit object exists; if it is packed, fall back to git to confirm type==commit.
+	ofi, err := os.Stat(filepath.Join(gitDir, "objects", sha[:2], sha[2:]))
+	if err != nil || !ofi.Mode().IsRegular() {
+		return "", "", false
+	}
+	// Check loose refs/heads/munsu/ for any existing seat branch of t.ID.
+	munsuDir := filepath.Join(gitDir, "refs", "heads", "munsu")
+	if f, err := os.Open(munsuDir); err == nil {
+		names, rerr := f.Readdirnames(-1)
+		_ = f.Close()
+		if rerr != nil {
+			return "", "", false
+		}
+		prefix := t.ID + "-"
+		for _, n := range names {
+			if strings.HasPrefix(n, prefix) && isSeatBranch(t.ID, "munsu/"+n) {
+				return "", "", false
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", "", false
+	}
+	return branch, sha, true
+}
+
 func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 	proj := e.Config.Projects[t.Project]
+	direct := t.direct(e)
+	if !direct {
+		if branch, sha, ok := t.startBaseFast(proj.Path, proj.Base); ok {
+			t.BaseBranch, t.BaseSha = branch, sha
+			return nil
+		}
+	}
 	gctx, g := context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv)
 	var err error
-	if t.direct(e) {
+	if direct {
 		if err := t.primaryFree(gctx, e, again); err != nil {
 			return err
 		}
@@ -459,20 +561,33 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 			return t.gone(e, err)
 		}
 	}
-	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "-q", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		if !worktree.NoRef(err) {
-			return t.gone(e, err)
-		}
-		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again), Cause: err}
-	}
-	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/"+seatBranch(t.ID, "*"))
+	baseRef := "refs/heads/" + t.BaseBranch
+	out, err := g.Run(gctx, "for-each-ref", "--format=%(refname) %(objectname) %(objecttype)", baseRef, "refs/heads/"+seatBranch(t.ID, "*"))
 	if err != nil {
-		return err
+		return t.gone(e, err)
 	}
-	for _, ref := range strings.Fields(refs) {
-		if !isSeatBranch(t.ID, ref) {
+	var seatRefs []string
+	for _, line := range strings.Split(out, "\n") {
+		if line == "" {
 			continue
 		}
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		ref, obj, typ := fields[0], fields[1], fields[2]
+		if ref == baseRef && typ == "commit" {
+			t.BaseSha = obj
+			continue
+		}
+		if short, ok := strings.CutPrefix(ref, "refs/heads/"); ok && isSeatBranch(t.ID, short) {
+			seatRefs = append(seatRefs, short)
+		}
+	}
+	if t.BaseSha == "" {
+		return &refusal.Refusal{Why: fmt.Sprintf("branch %s of project %s does not exist or has no commit yet", t.BaseBranch, t.Project), Step: fmt.Sprintf("commit on it in %s, or set projects.%s.base with %s, then run %s", proj.Path, t.Project, EditConfig, again)}
+	}
+	for _, ref := range seatRefs {
 		n, cerr := g.Count(gctx, "refs/heads/"+ref, "^"+t.BaseSha)
 		if cerr == nil && n == "0" {
 			return &refusal.Refusal{Why: "branch " + ref + " exists", Step: "delete it or pick another task id"}
@@ -502,18 +617,23 @@ func (t *Task) unstarted(err error) error {
 	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(append(errs, rerr), Unspawned(err)...)...), t.ID)
 }
 
-// written writes a new task and removes its dir on failure. A direct one or a child writes,
-// re-checks the primary or its limits, and is removed under spawn.lock, taken after the task
-// flocks as spawn takes it, so of two such starts the second sees the first, and never a first
-// that refused.
+// written writes a new task and removes its dir on failure. Per-task files (roles, seat records,
+// layout.yaml, brief.md) are written before taking spawn.lock while t.dir is exclusively held by
+// the task flock; capacity/direct/child checks and an atomic no-sync task.yaml write (which makes
+// the task visible to Scan/countLiveTasks) run under spawn.lock, and task.yaml + t.dir are
+// fsynced immediately after releasing spawn.lock while the per-task flock is still held.
 func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
+	if err := t.writePrep(b, ly, prompts); err != nil {
+		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		return err
+	}
 	child := t.Parent != ""
 	lf, err := lockSpawn(e)
 	if err == nil && !child {
 		err = rootCapacity(e)
 	}
 	if err == nil {
-		err = t.write(b, ly, prompts)
+		err = t.dir.WriteYAMLNoSync(t.dir.TaskYAML(), t)
 	}
 	if err == nil && direct {
 		err = t.shared(e)
@@ -527,23 +647,61 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 	if lf != nil {
 		store.Unflock(lf)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if err := t.syncTaskYAML(); err != nil {
+		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		return err
+	}
+	_ = t.dir.Remove(filepath.Join(string(t.dir), creatingMarker))
+	return nil
 }
 
-func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
-	if err := t.dir.Mkdir(t.dir.Roles()); err != nil {
+func (t *Task) syncTaskYAML() error {
+	f, err := t.dir.OpenFile(t.dir.TaskYAML(), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	serr := f.Sync()
+	cerr := f.Close()
+	if err := cmp.Or(serr, cerr); err != nil {
+		return err
+	}
+	_ = store.SyncDir(string(t.dir))
+	return nil
+}
+
+func (t *Task) writePrep(b string, ly []byte, prompts map[string][]byte) error {
+	rt, err := t.dir.Root()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	if err := mkdirAt(rt, t.dir, t.dir.Roles()); err != nil {
 		return err
 	}
 	for name, p := range prompts {
-		if err := t.dir.WriteFile(t.dir.Role(name), p, 0o600); err != nil {
+		if err := writeFileAtNoSync(rt, t.dir, t.dir.Role(name), p, 0o600); err != nil {
 			return err
 		}
 	}
-	if err := t.record(t.Layout.Seats()...); err != nil {
-		return err
+	for _, s := range t.Layout.Seats() {
+		role, _, err := t.role(s)
+		if err != nil {
+			return err
+		}
+		if err := mkdirAt(rt, t.dir, string(t.SeatDir(s))); err != nil {
+			return err
+		}
+		if err := writeYAMLAtNoSync(rt, t.dir, t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role}); err != nil {
+			return err
+		}
 	}
-	return errors.Join(t.dir.WriteFile(t.dir.LayoutYAML(), ly, 0o600),
-		t.dir.WriteFile(t.dir.Brief(), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
+	return errors.Join(
+		writeFileAtNoSync(rt, t.dir, t.dir.LayoutYAML(), ly, 0o600),
+		writeFileAtNoSync(rt, t.dir, t.dir.Brief(), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600),
+	)
 }
 
 // resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
@@ -551,6 +709,12 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 // and opens a council's first round; a standing task then resumes its children depth-first,
 // taking their flocks after its own, each child's error a KidError.
 func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (*Task, error) {
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return nil, err
@@ -563,7 +727,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if err != nil {
 		return nil, err
 	}
-	host, err := e.Host(t.Host)
+	// Readers a round file that cannot be read leaves out may run in a pane, so the host is needed.
+	spawns, serr := t.Spawns()
+	host, err := e.leadHost(t, serr != nil || t.InPane(spawns...))
 	if err != nil {
 		return nil, err
 	}
@@ -584,10 +750,11 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	}
 	var errs []error
 	for _, s := range seats {
-		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true)))
+		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true, false)))
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
 	release()
+	wake = true
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
@@ -627,10 +794,12 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Tasks(o.ID)); err == nil {
-		if !descends(e, o.ID, by) {
-			return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s exists and does not descend from %s", o.ID, by), Step: "pick another id"}
+		if !(o.Brief != "" && abandonedCreating(e, e.Home.Tasks(o.ID), o.DryRun)) {
+			if !descends(e, o.ID, by) {
+				return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s exists and does not descend from %s", o.ID, by), Step: "pick another id"}
+			}
+			return resume(ctx, e, o.ID, by, nil)
 		}
-		return resume(ctx, e, o.ID, by, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
@@ -846,9 +1015,12 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 	return h, "your pick", err
 }
 
-// adopt returns the caller's pane address, or the zero Addr when it runs in no pane: the lead
-// is then inbox-only.
+// adopt returns the caller's pane address, or the zero Addr when it runs in no pane or there is
+// no host: the lead is then inbox-only.
 func adopt(host pane.Host) (pane.Addr, error) {
+	if host == nil {
+		return pane.Addr{}, nil
+	}
 	a, err := host.Adopt()
 	if errors.Is(err, pane.ErrNoPane) {
 		return pane.Addr{}, nil
@@ -876,7 +1048,8 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 	r := t.Layout.Roles[role]
-	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args), Headless: r.Headless}
+	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args), Headless: r.Headless,
+		Writer: r.Headless && r.Access == layout.AccessWrite}
 }
 
 // PassStale is why start refuses, for every role, a's live pass whose spawn fingerprint is args:
@@ -970,26 +1143,49 @@ func (t *Task) shared(e Env) error {
 // verify is the start gate: every role's harnesses meet min_version and have a live pass
 // for the role's provider and spawn fingerprint; a pass at another version only warns, once per
 // warning.
-func (t *Task) verify(e Env, fell map[string]string) error {
+// verify refuses a role of t's layout whose harness has no live pass: those a start runs, or,
+// with readers, the read roles of a review_on_demand layout, which munsu review runs. A start's
+// step verifies the project's own review_on_demand layout without --layout, which passes only
+// the roles a start runs.
+func (t *Task) verify(e Env, fell map[string]string, readers bool) error {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
 		return err
 	}
+	ln := t.Layout.Name
+	if t.Layout.ReviewOnDemand && !readers && ln == e.Config.Layout(t.Project) {
+		ln = ""
+	}
 	warned := map[string]bool{}
+	type verRes struct {
+		a   *harness.Adapter
+		ver string
+		err error
+	}
+	vers := map[string]verRes{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		if t.Layout.Starts(name) == readers {
+			continue
+		}
 		for _, h := range t.Layout.Roles[name].Harness {
-			a, err := harness.Load(h, e.Home.Harnesses())
-			if err != nil {
-				return err
+			r, ok := vers[h]
+			if !ok {
+				a, err := harness.Load(h, e.Home.Harnesses())
+				if err != nil {
+					return err
+				}
+				ver, verr := a.Version()
+				r = verRes{a: a, ver: ver, err: verr}
+				vers[h] = r
 			}
-			ver, err := a.Version()
+			a, ver, err := r.a, r.ver, r.err
 			if from, ok := fell[name]; ok && err != nil {
 				return refusal.Lead(fmt.Sprintf("role %s has no harness, so it runs %s (from %s): ", name, h, from), err, fmt.Sprintf("set harness: on the role in layout %s, or pass --harness H", t.Layout.Name))
 			}
 			if err != nil {
 				return refusal.Lead("role "+name+": ", err, "")
 			}
-			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, t.Layout.Name, t.Project, t.Layout.Roles[name].Headless))
+			warn, fail := a.Check(v, ver, t.passKey(e, a, name), VerifyCmd(h, ln, t.Project, t.Layout.Roles[name].Headless))
 			if fail != nil {
 				return &refusal.Refusal{Why: "role " + name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
 			}
@@ -1025,15 +1221,12 @@ func (f *facts) load(h string) (*harness.Adapter, error) {
 
 func (f *facts) Isolates(h string) bool {
 	a, err := f.load(h)
-	return err != nil || len(a.Isolate.Argv) > 0
+	return err != nil || a.Isolates()
 }
-
-// isolates is the isolate rule for a loaded harness, which restart and verify share.
-func isolates(a *harness.Adapter) bool { return len(a.Isolate.Argv) > 0 }
 
 func (f *facts) Headless(h string) bool {
 	a, err := f.load(h)
-	return err != nil || a.Headless != nil
+	return err != nil || a.SupportsHeadless()
 }
 
 func (f *facts) Takes(h, key string) bool {
@@ -1053,15 +1246,31 @@ func refusePending(e Env, id string) error {
 // running apply (applyOf); without, a running one counts as pending.
 func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 	h := e.Home
-	ents, err := os.ReadDir(h.Done())
+	f, err := os.Open(h.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
 	}
-	for _, d := range ents {
-		if rid, _, ok := taskdir.ParseRecord(d.Name()); !ok || rid != id {
+	if err != nil {
+		return "", false, err
+	}
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return "", false, err
+	}
+	prefix := id + "."
+	var matches []string
+	for _, name := range names {
+		if !strings.HasPrefix(name, prefix) {
 			continue
 		}
-		dir = h.Done(d.Name())
+		if rid, _, ok := taskdir.ParseRecord(name); ok && rid == id {
+			matches = append(matches, name)
+		}
+	}
+	slices.Sort(matches)
+	for _, name := range matches {
+		dir = h.Done(name)
 		var before func()
 		if wait {
 			before = func() { e.Sys.hook(beforeApplyWait) }
@@ -1070,5 +1279,5 @@ func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 			return dir, true, nil
 		}
 	}
-	return dir, false, err
+	return dir, false, nil
 }

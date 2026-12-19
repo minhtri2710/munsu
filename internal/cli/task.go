@@ -23,9 +23,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/snapshot"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -245,9 +245,12 @@ type startPlan struct {
 	Roles []planRole `json:"roles"`
 	// RoundReaders is how many readers each review round spawns, Metered how many of them run
 	// headless, whose runs munsu counts; a pane seat's spend is not metered.
-	RoundReaders  int     `json:"round_readers"`
-	Metered       int     `json:"metered_readers"`
-	Council       bool    `json:"council,omitempty"`
+	RoundReaders int  `json:"round_readers"`
+	Metered      int  `json:"metered_readers"`
+	Council      bool `json:"council,omitempty"`
+	// OnDemand is a review_on_demand layout: a hand-in opens no round, and waits unreviewed
+	// until munsu review opens one.
+	OnDemand      bool    `json:"review_on_demand,omitempty"`
 	MaxCostUSD    float64 `json:"max_cost_usd,omitempty"`
 	MaxTokens     int64   `json:"max_tokens,omitempty"`
 	MaxSeats      int     `json:"max_seats,omitempty"`
@@ -264,7 +267,7 @@ type planRole struct {
 }
 
 func planOf(l *layout.Layout) *startPlan {
-	p := &startPlan{Roles: []planRole{}, Council: l.Council, MaxCostUSD: l.Limits.MaxCostUSD, MaxTokens: l.Limits.MaxTokens, MaxSeats: l.Limits.MaxSeats,
+	p := &startPlan{Roles: []planRole{}, Council: l.Council, OnDemand: l.ReviewOnDemand, MaxCostUSD: l.Limits.MaxCostUSD, MaxTokens: l.Limits.MaxTokens, MaxSeats: l.Limits.MaxSeats,
 		ReviewTimeout: ui.Dur(l.Watch.ReviewTimeout)}
 	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 		r := l.Roles[name]
@@ -291,8 +294,11 @@ func (p *startPlan) render(w io.Writer) {
 		fmt.Fprintf(w, "  %s ×%d  %s\n", r.Role, r.Count, ui.Dim(strings.Join(what, ", ")))
 	}
 	round := "a review round"
-	if p.Council {
+	switch {
+	case p.Council:
 		round = "the council's one round"
+	case p.OnDemand:
+		round = "a hand-in waits unreviewed, never delivered, until munsu review opens a round, which"
 	}
 	limits := []string{fmt.Sprintf("%s spawns %d %s, %d metered; review_timeout %s", round, p.RoundReaders, task.Plural(p.RoundReaders, "reader", "readers"), p.Metered, p.ReviewTimeout)}
 	if p.MaxSeats > 0 {
@@ -432,12 +438,25 @@ func (a *app) pick(choices []string) (string, error) {
 }
 
 func (a *app) request(req any) error {
+	if err := task.ValidateID(a.e.Task); err != nil {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("%s names %q, which is not a valid task id", task.TaskEnv, esc.Strip(a.e.Task)),
+			Step: "run this in a live seat's pane, or unset " + task.TaskEnv + " and " + task.SeatEnv + " to run it as the lead",
+		}
+	}
+	if _, ok := taskdir.ParseName(a.e.Seat); !ok {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("%s names %q, which is not a valid seat name", task.SeatEnv, esc.Strip(a.e.Seat)),
+			Step: "run this in a live seat's pane, or unset " + task.TaskEnv + " and " + task.SeatEnv + " to run it as the lead",
+		}
+	}
 	data, err := yaml.Marshal(req)
 	if err != nil {
 		return err
 	}
 	name := task.NewUUID() + ".yaml"
-	err = store.WriteFile(filepath.Join(taskdir.Dir(a.e.Home.Tasks(a.e.Task)).Seat(a.e.Seat).ReqIn(), name), data, 0o600)
+	d := taskdir.Dir(a.e.Home.Tasks(a.e.Task))
+	err = d.WriteFile(filepath.Join(d.Seat(a.e.Seat).ReqIn(), name), data, 0o600)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s and %s name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
 			task.TaskEnv, task.SeatEnv, esc.Strip(a.e.Task), esc.Strip(a.e.Seat))
@@ -764,14 +783,17 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 	out := []string{r.Header("inbox", task.Count(len(msgs), "message")), ""}
 	for _, m := range msgs {
 		logical := strings.Split(m.Text, "\n")
-		logical[len(logical)-1] = ui.Tilde(logical[len(logical)-1])
+		cut := m.Compact().Cut != ""
+		if cut {
+			logical[len(logical)-1] = ui.Tilde(logical[len(logical)-1])
+		}
 		// A line wider than the panel is left out of the body and put back whole in its row:
 		// every other body line fits, so row 1+j of the panel, under its title row, is line j.
 		var lines []string
 		wide := map[int]string{}
 		for i, l := range logical {
 			for _, wl := range strings.Split(ui.WrapWords(l, r.W-4), "\n") {
-				if i == 0 || i == len(logical)-1 {
+				if i == 0 || (cut && i == len(logical)-1) {
 					wl = ui.Dim(wl)
 				}
 				if lipgloss.Width(wl) > r.W-4 {
@@ -851,7 +873,7 @@ type reviewResult struct {
 }
 
 func (a *app) reviewCmd() *cobra.Command {
-	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: a.pickArgs(1, 1), GroupID: "review",
+	return &cobra.Command{Use: "review <id>", Short: "Open a review round on the latest hand-in", Args: a.pickArgs(1, 1), GroupID: "review",
 		Example: `munsu review fix.login`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Open a round on which task?", false, "")
@@ -881,6 +903,41 @@ func (a *app) reviewCmd() *cobra.Command {
 			})
 			return err
 		}}
+}
+
+func (a *app) dismissCmd() *cobra.Command {
+	var sha, finding, reason string
+	c := &cobra.Command{Use: "dismiss <id>/<reader>", Short: "Dismiss a reader's FAIL on the sha it failed", Args: a.pickArgs(1, 1), Annotations: opens(openWarn), GroupID: "review",
+		Example: `munsu dismiss fix.login/reviewer-2.r1 --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f -m "the loop it names is the retry the brief asks for"
+munsu dismiss fix.login/reviewer-2.r1 --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f --finding F1 -m "intentional retry loop"`,
+		RunE: func(c *cobra.Command, as []string) error {
+			id, seat, err := task.Resolve(a.e, as[0])
+			if err != nil {
+				return err
+			}
+			r, err := task.DismissFinding(a.e, id, seat, sha, finding, reason)
+			if err != nil {
+				return err
+			}
+			a.emit(r, func(w io.Writer) {
+				label := "FAIL dismissed"
+				if r.Finding != "" {
+					label = fmt.Sprintf("finding %s dismissed", r.Finding)
+				}
+				fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good(label))
+				if r.Passed {
+					fmt.Fprintf(w, "%s\n", ui.Good(fmt.Sprintf("round %d passed on %s", r.Round, r.Sha)))
+				} else {
+					fmt.Fprintf(w, "%s\n", ui.Dim(fmt.Sprintf("round %d still fails: %s", r.Round, strings.Join(r.Holding, ", "))))
+				}
+				fmt.Fprintf(w, "%s\n", ui.Dim("next: "+r.Next))
+			})
+			return nil
+		}}
+	c.Flags().StringVar(&sha, "sha", "", "the full sha the round reviewed")
+	c.Flags().StringVar(&finding, "finding", "", "finding id from the reader's FAIL report to dismiss")
+	c.Flags().StringVarP(&reason, "message", "m", "", "why the FAIL does not hold")
+	return c
 }
 
 func (a *app) restartCmd() *cobra.Command {
@@ -1032,10 +1089,6 @@ func (a *app) attachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			h, err := a.e.Host(t.Host)
-			if err != nil {
-				return err
-			}
 			tag := id + "/" + seat
 			at := pane.SeatAddr(tag)
 			if seat == "lead" {
@@ -1046,6 +1099,10 @@ func (a *app) attachCmd() *cobra.Command {
 				return err
 			} else if t.Headless(seat) {
 				return fmt.Errorf("seat %s runs headless and has no pane; read its run's output in %s and its stderr in %s, or see it with munsu ls %[1]s", tag, t.SeatDir(seat).HeadlessOut(), t.SeatDir(seat).HeadlessErr())
+			}
+			h, err := a.e.Host(t.Host)
+			if err != nil {
+				return err
 			}
 			ss := t.SeatDir(seat).Read()
 			ident, noIdent := ss.Ident, ss.IdentErr != nil

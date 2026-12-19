@@ -29,10 +29,14 @@ type taskView struct {
 	Host    string `json:"host"`
 	Parent  string `json:"parent,omitempty"`
 	State   string `json:"state"`
+	// Unreviewed is the sha of a hand-in no round reviews, which is not a PASS.
+	Unreviewed string `json:"unreviewed,omitempty"`
 }
 
 func view(t *task.Task, state string) taskView {
-	return taskView{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout.Name, Host: t.Host, Parent: t.Parent, State: state}
+	v := taskView{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout.Name, Host: t.Host, Parent: t.Parent, State: state}
+	v.Unreviewed, _ = t.Unreviewed()
+	return v
 }
 
 type server struct {

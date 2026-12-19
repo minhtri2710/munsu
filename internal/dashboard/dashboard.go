@@ -40,7 +40,9 @@ type Deps struct {
 const every = time.Second
 
 type model struct {
-	d               Deps
+	d Deps
+	// feed follows the selected seat's headless runs, as munsu view does.
+	feed            snapshot.Feed
 	snap            snapshot.Snapshot
 	screen          []string
 	events, notices []string
@@ -136,7 +138,8 @@ func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgrou
 func (m *model) fetch() tea.Cmd {
 	sel := m.sel
 	return func() tea.Msg {
-		s, err := m.d.Snapshot("", "", snapshot.In{Notices: true, Capture: sel})
+		m.feed.Follow(sel)
+		s, err := m.d.Snapshot("", "", snapshot.In{Notices: true, Capture: sel, Feed: &m.feed})
 		if err != nil {
 			return fetched{err: err}
 		}
@@ -156,14 +159,16 @@ func (m *model) read(sel string) []string {
 	if seat == "" {
 		return nil
 	}
-	one, err := m.d.Snapshot(id, seat, snapshot.In{})
+	m.feed.Follow(sel)
+	one, err := m.d.Snapshot(id, seat, snapshot.In{Feed: &m.feed})
 	if err != nil {
 		return []string{err.Error()}
 	}
 	return screen(one, sel)
 }
 
-// screen is the capture s holds of sel, its note, and the step of a dead seat.
+// screen is the capture s holds of sel, its note, a headless seat's activity, and the step of a
+// dead seat.
 func screen(s snapshot.Snapshot, sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
 	if seat == "" {
@@ -172,6 +177,12 @@ func screen(s snapshot.Snapshot, sel string) []string {
 	lines := s.Capture
 	if s.CaptureNote != "" {
 		lines = append(lines, s.CaptureNote)
+	}
+	if len(s.Activity) > 0 || s.ActivityNote != "" {
+		lines = append(append(lines, "── activity"), s.Activity...)
+	}
+	if s.ActivityNote != "" {
+		lines = append(lines, s.ActivityNote)
 	}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {

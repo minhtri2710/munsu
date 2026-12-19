@@ -37,8 +37,8 @@ func TestConfig(t *testing.T) {
 		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"notify"}) {
 		t.Fatalf("round trip: %+v, %v", back, err)
 	}
-	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "direct" || l != "" {
-		t.Fatalf("unset effective worktree %q, layout %q; want direct and none", w, l)
+	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "direct" || l != DefaultLayout {
+		t.Fatalf("unset effective worktree %q, layout %q; want direct and %s", w, l, DefaultLayout)
 	}
 	back.Defaults.Worktree, back.Defaults.Layout = "clone", "squad"
 	if w, l := back.Worktree("munsu"), back.Layout("munsu"); w != "clone" || l != "squad" {
@@ -62,6 +62,13 @@ func TestConfig(t *testing.T) {
 		{"NaN max_load refused", "max_load: .nan\n", "max_load NaN is not a number >= 0"},
 		{"infinite max_load refused", "max_load: .inf\n", "max_load +Inf is not a number >= 0"},
 		{"zero max_load loads", "max_load: 0\n", ""},
+		{"valid required_checks loads", "projects:\n  p:\n    required_checks:\n      - name: unit-tests\n        command: [go, test, ./...]\n        timeout: 30s\n", ""},
+		{"unknown required_checks key refused", "projects:\n  p:\n    required_checks:\n      - name: unit\n        cmd: [true]\n", "cmd is not a key in a required_checks entry"},
+		{"empty required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: \"\"\n        command: [true]\n", "not a valid check name"},
+		{"path-traversal required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: ../evil\n        command: [true]\n", "not a valid check name"},
+		{"duplicate required_checks name refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: [true]\n      - name: test\n        command: [true]\n", "duplicate check name"},
+		{"empty required_checks command refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: []\n", "command must be non-empty"},
+		{"negative required_checks timeout refused", "projects:\n  p:\n    required_checks:\n      - name: test\n        command: [true]\n        timeout: -1s\n", "timeout -1s must be >= 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			os.WriteFile(h.Config(), []byte(tc.yaml), 0o600)

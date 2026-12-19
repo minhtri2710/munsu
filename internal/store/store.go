@@ -62,6 +62,18 @@ func (h Home) WatchPID() string    { return h.join("watch.pid") }
 func (h Home) WatchBeat() string   { return h.join("watch.beat") }
 func (h Home) WatchLog() string    { return h.join("watch.log") }
 func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
+func (h Home) WatchWake() string   { return h.join("watch.wake") }
+
+// WakeWatch nudges any kqueue EVFILT_VNODE watcher on h.WatchWake(). It is best-effort and
+// non-fatal: missing home dirs or transient errors are ignored.
+func WakeWatch(h Home) {
+	f, err := os.OpenFile(h.WatchWake(), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = f.Write([]byte{1})
+	_ = f.Close()
+}
 
 func (h Home) Tasks(elem ...string) string { return h.join(append([]string{"tasks"}, elem...)...) }
 
@@ -136,6 +148,32 @@ func WriteFileAt(rt *os.Root, name string, data []byte, perm fs.FileMode) error 
 	return nil
 }
 
+// WriteFileAtNoSync writes name, relative to rt, atomically via a temp file and rename like
+// WriteFileAt, but skips f.Sync() and dir fsync. Intended strictly for pre-commit staging files
+// before an fsynced commit-point file (such as task.yaml) or ephemeral crash-reclaim markers.
+func WriteFileAtNoSync(rt *os.Root, name string, data []byte, perm fs.FileMode) error {
+	tmp, err := writeTempFile(rt, name, data, perm, false)
+	if err != nil {
+		return err
+	}
+	crashPoint()
+	if err = rt.Rename(tmp, name); err != nil {
+		rt.Remove(tmp)
+		return writeErr(filepath.Join(rt.Name(), name), err)
+	}
+	return nil
+}
+
+// WriteFileNoSync writes path atomically like WriteFile, but skips f.Sync() and dir fsync.
+func WriteFileNoSync(path string, data []byte, perm fs.FileMode) error {
+	rt, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return writeErr(path, err)
+	}
+	defer rt.Close()
+	return WriteFileAtNoSync(rt, filepath.Base(path), data, perm)
+}
+
 // LinkAt links newname to oldname, both relative to rt, then fsyncs newname's dir, so the new entry
 // survives a crash. An existing newname, a link included, is fs.ErrExist, and its dir is fsynced
 // too: the link that made it may have died before its fsync.
@@ -147,9 +185,13 @@ func LinkAt(rt *os.Root, oldname, newname string) error {
 	return err
 }
 
+// SyncDir fsyncs dir so newly created or renamed directory entries survive a crash.
+func SyncDir(dir string) error { return syncDir(nil, dir) }
+
 // syncDir fsyncs dir, so the entry a rename or link just put in it, or took out of it, survives a
-// crash, opening dir through rt when rt is not nil. Its error is dropped: the entry is in place
-// once the rename or link succeeded, and the fsync only makes that durable sooner.
+// crash, opening dir through rt when rt is not nil. Its error is dropped by WriteFileAt, LinkAt,
+// WriteFileExclAt and RenameAt: the entry is in place once the rename or link succeeded, and the
+// fsync only makes that durable sooner.
 var syncDir = func(rt *os.Root, dir string) error {
 	open := os.Open
 	if rt != nil {
@@ -202,6 +244,10 @@ func CreateTempAt(rt *os.Root, dir string) (*os.File, string, error) {
 
 // writeTemp writes data to a fsynced temp file beside name, relative to rt, and returns its name.
 func writeTemp(rt *os.Root, name string, data []byte, perm fs.FileMode) (tmp string, err error) {
+	return writeTempFile(rt, name, data, perm, true)
+}
+
+func writeTempFile(rt *os.Root, name string, data []byte, perm fs.FileMode, sync bool) (tmp string, err error) {
 	f, tmp, err := CreateTempAt(rt, filepath.Dir(name))
 	if err != nil {
 		return "", writeErr(filepath.Join(rt.Name(), name), err)
@@ -214,7 +260,11 @@ func writeTemp(rt *os.Root, name string, data []byte, perm fs.FileMode) (tmp str
 	}()
 	// Every step runs; on any error the deferred cleanup removes the temp file.
 	_, err = f.Write(data)
-	if err = cmp.Or(err, f.Chmod(perm), f.Sync(), f.Close()); err != nil {
+	var syncErr error
+	if sync {
+		syncErr = f.Sync()
+	}
+	if err = cmp.Or(err, f.Chmod(perm), syncErr, f.Close()); err != nil {
 		return "", err
 	}
 	return tmp, nil
@@ -690,6 +740,15 @@ func WriteYAML(path string, v any) error {
 		return err
 	}
 	return WriteFile(path, data, 0o600)
+}
+
+// WriteYAMLNoSync marshals v and writes it atomically without fsync via WriteFileNoSync.
+func WriteYAMLNoSync(path string, v any) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return WriteFileNoSync(path, data, 0o600)
 }
 
 func FilteredPATH(path string, seatRoots []string) string {

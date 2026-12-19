@@ -193,7 +193,7 @@ func checkFiles(e Env, c *config.Config, cerr error, over map[string][]byte) (er
 				warns = append(warns, w)
 			}
 			// Record puts a harness's latest pass first.
-			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
+			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && a.NeedsBusyHook() {
 				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $"+harness.BusyEnv, VerifyCmd(n, "", "", false)))
 			}
 		}
@@ -474,7 +474,7 @@ func verifyStep(e Env, v *harness.Verified, loaded map[string]*layout.Layout, a 
 		if !ok {
 			return harness.Key{}, false
 		}
-		keys := t.verifyRoles(e, a)
+		keys := t.verifyRoles(e, a, false)
 		for _, rn := range slices.Sorted(maps.Keys(keys)) {
 			if !v.Covers(h, keys[rn]) {
 				return keys[rn], true
@@ -556,7 +556,7 @@ func LayoutVerifies(e Env, name string) []string {
 				continue
 			}
 			for _, headless := range []bool{false, true} {
-				keys := slices.DeleteFunc(slices.Collect(maps.Values(t.verifyRoles(e, a))), func(k harness.Key) bool { return k.Headless != headless })
+				keys := slices.DeleteFunc(slices.Collect(maps.Values(t.verifyRoles(e, a, false))), func(k harness.Key) bool { return k.Headless != headless })
 				if slices.ContainsFunc(keys, func(k harness.Key) bool { return !v.Covers(h, k) && !slices.Contains(listed[h], k) }) {
 					steps = append(steps, VerifyCmd(h, name, p, headless))
 					listed[h] = append(listed[h], keys...)

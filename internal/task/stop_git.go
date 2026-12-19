@@ -499,15 +499,12 @@ func (p *stopping) unpassed(ctx context.Context, e Env) string {
 	}
 	proj, b := e.Config.Projects[t.Project], s.Branch
 	var last *taskdir.Round
-	rs, err := t.dir.Rounds()
+	passed, _, err := t.Passed()
 	if err != nil {
 		return fmt.Sprintf("munsu cannot read the rounds of %s (%v), so it cannot name the commits on %s that no round passed", t.ID, err, b)
 	}
-	for _, r := range slices.Backward(rs) {
-		if r.Outcome == taskdir.RoundPass {
-			last = &r
-			break
-		}
+	if len(passed) > 0 {
+		last = &passed[len(passed)-1]
 	}
 	args := []string{"refs/heads/" + b, "^" + t.BaseSha}
 	if last != nil {

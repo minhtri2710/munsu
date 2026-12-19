@@ -118,6 +118,9 @@ func (a *app) scheduleCmd() *cobra.Command {
 	// edit runs change on schedule name under the schedules lock and reports it as action.
 	edit := func(action, short string, change func(name string) error) *cobra.Command {
 		return &cobra.Command{Use: action + " <name>", Short: short, Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+			if err := a.leadOnly("schedule " + action); err != nil {
+				return err
+			}
 			name := as[0]
 			if err := schedule.ValidateName(name); err != nil {
 				return err

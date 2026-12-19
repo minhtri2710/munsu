@@ -7,13 +7,14 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 )
 
-var machineAlias = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+var machineAlias = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`) })
 
 var machineCommands = []string{"start", "ls", "queue", "inbox", "send", "stop"}
 
@@ -45,7 +46,7 @@ munsu machine builder -- ls fix.login --json`,
 			if !ok {
 				return fmt.Errorf("no machine %q in config.yaml; list configured machines with munsu config show --yaml", name)
 			}
-			if !machineAlias.MatchString(host) {
+			if !machineAlias().MatchString(host) {
 				return fmt.Errorf("machine %q must name an SSH host or alias; put the user and port in ~/.ssh/config", name)
 			}
 			if !slices.Contains(machineCommands, verb) {

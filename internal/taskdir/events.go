@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -19,8 +20,13 @@ import (
 // Event kinds a task's journal records.
 const (
 	EventTaskStarted       = "task.started"
+	EventHandinUnreviewed  = "handin.unreviewed"
 	EventRoundOpened       = "round.opened"
 	EventRoundClosed       = "round.closed"
+	EventFailDismissed     = "fail.dismissed"
+	EventChecksPassed      = "checks.passed"
+	EventChecksFailed      = "checks.failed"
+	EventDeliveryRetried   = "delivery.retried"
 	EventExchangeOpened    = "exchange.opened"
 	EventExchangeSettled   = "exchange.settled"
 	EventHeadlessCompleted = "headless.completed"
@@ -75,37 +81,113 @@ func (d Dir) AppendEvent(ev Event) (Event, error) {
 		return Event{}, err
 	}
 	defer store.Unflock(f)
-	tail, err := readTail(f)
+	seq, size, needsNL, err := journalTail(f)
 	if err != nil {
 		return Event{}, err
 	}
-	n := len(tail)
-	ev.Seq = lastSeq(tail) + 1
+	ev.Seq = seq + 1
 	line, err := json.Marshal(ev)
 	if err != nil {
 		return Event{}, err
 	}
-	if n > 0 && tail[n-1] != '\n' {
+	if needsNL {
 		line = append([]byte{'\n'}, line...)
 	}
 	if _, err := f.Write(append(line, '\n')); err != nil {
 		return Event{}, fmt.Errorf("append to %s: %w", d.Events(), err)
 	}
+	if err := f.Sync(); err != nil {
+		return Event{}, fmt.Errorf("sync %s: %w", d.Events(), err)
+	}
+	if size == 0 {
+		_ = store.SyncDir(filepath.Dir(d.Events()))
+	}
 	return ev, nil
 }
 
-// readTail is the last eventTail bytes of f.
-func readTail(f *os.File) ([]byte, error) {
+// journalTail is the last whole event's seq (0 for none), f's size before append, and whether
+// f is non-empty without a trailing newline. It reads eventTail bytes first and only walks
+// backward in chunks when a torn or non-event tail spans more than eventTail bytes.
+func journalTail(f *os.File) (seq, size int64, needsNL bool, err error) {
 	fi, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return 0, 0, false, err
 	}
-	n := min(fi.Size(), eventTail)
-	tail := make([]byte, n)
-	if _, err := f.ReadAt(tail, fi.Size()-n); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	size = fi.Size()
+	if size == 0 {
+		return 0, 0, false, nil
 	}
-	return tail, nil
+	end := size
+	buf := make([]byte, min(size, eventTail))
+	var carry []byte
+	for end > 0 {
+		start := max(int64(0), end-int64(len(buf)))
+		chunk := buf[:end-start]
+		if _, err := f.ReadAt(chunk, start); err != nil && !errors.Is(err, io.EOF) {
+			return 0, 0, false, err
+		}
+		if end == size {
+			needsNL = chunk[len(chunk)-1] != '\n'
+		}
+		nl := bytes.LastIndexByte(chunk, '\n')
+		if nl < 0 {
+			// No newline in this chunk: prepend to carry if we already saw a terminating newline,
+			// capped so an arbitrarily long non-event line stays bounded in memory.
+			if carry != nil && len(chunk)+len(carry) <= eventLine {
+				carry = append(append(make([]byte, 0, len(chunk)+len(carry)), chunk...), carry...)
+			} else {
+				carry = nil
+			}
+			if start == 0 && len(carry) > 0 {
+				if seq := eventSeq(carry); seq > 0 {
+					return seq, size, needsNL, nil
+				}
+			}
+			end = start
+			continue
+		}
+		// The suffix after the last newline in chunk pairs with carry (which ends at a newline
+		// in a later chunk); before the first newline is seen, carry is nil so a torn tail is skipped.
+		if carry != nil {
+			suffix := chunk[nl+1:]
+			if len(suffix)+len(carry) <= eventLine {
+				line := make([]byte, 0, len(suffix)+len(carry))
+				line = append(line, suffix...)
+				line = append(line, carry...)
+				if seq := eventSeq(line); seq > 0 {
+					return seq, size, needsNL, nil
+				}
+			}
+		}
+		// Whole lines terminated within chunk[:nl+1].
+		lines := bytes.Split(chunk[:nl], []byte("\n"))
+		first := 1
+		if start == 0 {
+			first = 0
+		}
+		for i := len(lines) - 1; i >= first; i-- {
+			if seq := eventSeq(lines[i]); seq > 0 {
+				return seq, size, needsNL, nil
+			}
+		}
+		// lines[0] is terminated by a newline in this chunk, so carry it left (even when empty,
+		// so the previous chunk's suffix after its last newline is known to end at a newline).
+		if start > 0 && len(lines[0]) <= eventLine {
+			carry = append(make([]byte, 0, len(lines[0])), lines[0]...)
+		} else {
+			carry = nil
+		}
+		end = start
+	}
+	return 0, size, needsNL, nil
+}
+
+func eventSeq(line []byte) int64 {
+	var ev Event
+	if json.Unmarshal(line, &ev) == nil && ev.Seq > 0 {
+		return ev.Seq
+	}
+	return 0
 }
 
 // EventsSize is the journal's size in bytes, 0 for none: an offset that every event appended
@@ -116,19 +198,6 @@ func (d Dir) EventsSize() (int64, error) {
 		return 0, nil
 	}
 	return fi.Size(), err
-}
-
-// lastSeq is the seq of the last whole event line in tail, 0 for none.
-func lastSeq(tail []byte) int64 {
-	lines := bytes.Split(tail, []byte("\n"))
-	// The last element follows the last newline: empty, or a torn line.
-	for i := len(lines) - 2; i >= 0; i-- {
-		var ev Event
-		if json.Unmarshal(lines[i], &ev) == nil && ev.Seq > 0 {
-			return ev.Seq
-		}
-	}
-	return 0
 }
 
 // ReadEvents are the journal's events with a seq past after, in order; a task with no journal

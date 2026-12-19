@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -16,8 +17,12 @@ import (
 // acpVersion is the Agent Client Protocol version RunACP speaks.
 const acpVersion = 1
 
-// acpResult is the type of the line ACPLine writes.
-const acpResult = "acp_result"
+// acpResult is the type of the line ACPLine writes, acpTool of the line a run's client writes
+// for each tool call update, its kind and status alone.
+const (
+	acpResult = "acp_result"
+	acpTool   = "acp_tool"
+)
 
 // acpMsg is one JSON-RPC 2.0 message: a request has a method and an id, a notification a
 // method alone, and a response an id with a result or an error.
@@ -36,6 +41,8 @@ type acpClient struct {
 	ctx context.Context
 	sc  *bufio.Scanner
 	w   *os.File
+	// act gets an acpTool line for each tool call update, for Activity.
+	act io.Writer
 	id  int
 	// mu holds a write to the agent, and session, which a cancel reads.
 	mu sync.Mutex
@@ -58,9 +65,10 @@ type acpClient struct {
 // through munsu. A turn that ends other than end_turn, an error answer, a malformed message or
 // output that ends early is an error. Once ctx ends, a prompt in flight is sent session/cancel and
 // gets grace to end its turn; then, or at once with none in flight, every read and write of the
-// agent stops, so a hung agent holds RunACP no longer.
-func RunACP(ctx context.Context, r, w *os.File, cwd, prompt string, grace time.Duration) (Result, error) {
-	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w}
+// agent stops, so a hung agent holds RunACP no longer. Each tool call update writes a line of its
+// kind and status alone to act, the run's live activity.
+func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt string, grace time.Duration) (Result, error) {
+	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w, act: act}
 	c.sc.Buffer(nil, 8<<20)
 	returned := make(chan struct{})
 	defer close(returned)
@@ -240,6 +248,8 @@ func (c *acpClient) update(m acpMsg) {
 		Update    struct {
 			Kind      string `json:"sessionUpdate"`
 			MessageID string `json:"messageId"`
+			ToolKind  string `json:"kind"`
+			Status    string `json:"status"`
 			Content   struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
@@ -265,6 +275,8 @@ func (c *acpClient) update(m acpMsg) {
 		}
 	case "tool_call", "tool_call_update":
 		c.fresh = true
+		b, _ := json.Marshal(map[string]string{"type": acpTool, "kind": u.ToolKind, "status": u.Status})
+		c.act.Write(append(b, '\n'))
 	case "usage_update":
 		if u.Cost != nil {
 			c.cost = u.Cost.Amount

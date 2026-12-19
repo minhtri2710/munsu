@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -1288,6 +1289,8 @@ func TestAttachNeedsTerminal(t *testing.T) {
 // screens of testdata/lead: captures of each harness's lead on tmux, with no SGR, as herdr reads
 // a screen drawn in the default style, and claude's on herdr, as herdr's visible read gave them.
 // Its markers read needs_input only on its dialogs there.
+var testSGR = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])`)
+
 func TestLeadScreens(t *testing.T) {
 	load := func(name string) *harness.Adapter {
 		a, err := harness.Load(name, t.TempDir())
@@ -1337,7 +1340,7 @@ func TestLeadScreens(t *testing.T) {
 		{"no empty markers", nil, box("❯"), false},
 	} {
 		a.Composer = harness.Composer{Border: "─", HerdrEmpty: r.empty, Busy: []string{"esc to interrupt"}}
-		if got := emptyComposer(a, r.screen); got != r.want {
+		if got := a.EmptyComposer(r.screen); got != r.want {
 			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
 		}
 	}
@@ -1408,11 +1411,11 @@ func TestLeadScreens(t *testing.T) {
 	} {
 		plain := make([]string, len(r.screen))
 		for i, l := range r.screen {
-			plain[i] = sgr.ReplaceAllString(l, "")
+			plain[i] = testSGR.ReplaceAllString(l, "")
 		}
 		for h, a := range adapters {
 			own := strings.HasPrefix(r.row, h+" ")
-			if got := emptyComposer(a, plain); got != (own && r.herdr) {
+			if got := a.EmptyComposer(plain); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
 			}
 			if code, _ := a.Attention(plain, harness.Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || strings.HasPrefix(r.row, "omp approval dialog") || strings.HasPrefix(r.row, "claude elicitation"))) {
@@ -1437,7 +1440,7 @@ func TestLeadScreens(t *testing.T) {
 		{"claude resume dialog's lines out of order", above("  Enter to confirm · Esc to dismiss\r", "    Start a new conversation\r"), true},
 	} {
 		for h, a := range adapters {
-			if got := emptyComposer(a, r.screen); got != (h == "claude" && r.want) {
+			if got := a.EmptyComposer(r.screen); got != (h == "claude" && r.want) {
 				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
 			}
 		}
@@ -1448,7 +1451,7 @@ func TestLeadScreens(t *testing.T) {
 	tmux := func(name string) []string {
 		s := read(name)
 		for i, l := range s {
-			s[i] = strings.TrimRight(sgr.ReplaceAllString(l, ""), " ")
+			s[i] = strings.TrimRight(testSGR.ReplaceAllString(l, ""), " ")
 		}
 		return s
 	}

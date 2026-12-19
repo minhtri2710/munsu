@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // crew has 3 slots of its own (hand-in, worker, reader), so max_seats 4 leaves one dynamic seat.
@@ -245,6 +247,11 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	s, _ := tk.seat("soldier-1")
 	a, err := harness.Load(s.Harness, f.e.Home.Harnesses())
 	noErr(t, err)
+	env, err := tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
+	noErr(t, err)
+	if env["GIT_CONFIG_NOSYSTEM"] != "1" || env["GIT_ATTR_NOSYSTEM"] != "1" {
+		t.Fatalf("git nosystem env = %q / %q, want 1 / 1", env["GIT_CONFIG_NOSYSTEM"], env["GIT_ATTR_NOSYSTEM"])
+	}
 	os.RemoveAll(string(tk.SeatDir("soldier-1")))
 	os.WriteFile(string(tk.SeatDir("soldier-1")), nil, 0o600)
 	_, err = tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
@@ -268,6 +275,216 @@ func TestTreeReaderRound(t *testing.T) {
 		}
 		s, err := tk.seat(tc.seat)
 		noErr(t, err)
-		want(t, tk.tree(context.Background(), f.e, tc.seat, s), tc.err)
+		want(t, tk.tree(context.Background(), f.e, tc.seat, s, false, false), tc.err)
+	}
+}
+
+// TestCheckLaunchPaneCrash: a pane spawn interrupted with LaunchPending and a dead owner
+// transitions to LaunchUncertain via CheckLaunch; an ident present clears Launch.
+func TestCheckLaunchPaneCrash(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		if pid == 99999 {
+			return proc.Ident{}, proc.ErrNoProcess
+		}
+		return proc.Ident{PID: pid, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}, nil
+	}
+	tk := f.mustStart("t1")
+	s, err := tk.seat("soldier-1")
+	noErr(t, err)
+	if s.Launch != nil {
+		t.Fatalf("successful pane spawn left Launch = %+v, want nil", s.Launch)
+	}
+	s.Launch = &taskdir.Launch{
+		Gen:   s.Gen,
+		At:    time.Now().UTC(),
+		Owner: proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"},
+		State: taskdir.LaunchPending,
+	}
+	uncertain, changed := tk.CheckLaunch(f.e, "soldier-1", s, os.ErrNotExist)
+	if !uncertain || !changed || !s.HasUncertainLaunch() {
+		t.Fatalf("dead owner CheckLaunch = (%v, %v), launch %+v; want (true, true, uncertain)", uncertain, changed, s.Launch)
+	}
+	// Second check is idempotent (no change).
+	uncertain, changed = tk.CheckLaunch(f.e, "soldier-1", s, os.ErrNotExist)
+	if !uncertain || changed {
+		t.Fatalf("second CheckLaunch = (%v, %v), want (true, false)", uncertain, changed)
+	}
+	// Persist LaunchUncertain and remove ident: Start resume must skip the seat (no double-spawn,
+	// Launch preserved, Gen unchanged).
+	noErr(t, os.Remove(tk.SeatDir("soldier-1").Ident()))
+	noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s))
+	genBefore, spawnsBefore := s.Gen, len(f.host.spawned)
+	_, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
+	noErr(t, err)
+	after, err := tk.seat("soldier-1")
+	noErr(t, err)
+	if len(f.host.spawned) != spawnsBefore || after.Gen != genBefore || !after.HasUncertainLaunch() {
+		t.Fatalf("resume replayed uncertain pane seat: spawns %d->%d, gen %d->%d, launch %+v",
+			spawnsBefore, len(f.host.spawned), genBefore, after.Gen, after.Launch)
+	}
+	// Once ident exists, Launch clears.
+	uncertain, changed = tk.CheckLaunch(f.e, "soldier-1", s, nil)
+	if uncertain || !changed || s.Launch != nil {
+		t.Fatalf("ident-present CheckLaunch = (%v, %v), launch %+v; want (false, true, nil)", uncertain, changed, s.Launch)
+	}
+}
+
+// TestReclaimAbandonedCreatingDir: an abandoned tasks/<id> dir with .creating and a dead owner
+// is reclaimed cleanly by Start and DispatchQueue.
+func TestReclaimAbandonedCreatingDir(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		if pid == 99999 {
+			return proc.Ident{}, proc.ErrNoProcess
+		}
+		return proc.Ident{PID: pid, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}, nil
+	}
+	dir := f.e.Home.Tasks("t1")
+	noErr(t, os.MkdirAll(dir, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(dir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+
+	// DryRun must not delete the abandoned .creating directory.
+	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", DryRun: true})
+	noErr(t, err)
+	if _, err := os.Lstat(filepath.Join(dir, creatingMarker)); err != nil {
+		t.Fatalf("DryRun mutated abandoned .creating dir: %v", err)
+	}
+
+	tk, err := f.start("t1")
+	noErr(t, err)
+	if tk.ID != "t1" {
+		t.Fatalf("started task id = %q, want t1", tk.ID)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, creatingMarker)); !os.IsNotExist(err) {
+		t.Fatalf(".creating marker survived after Start: %v", err)
+	}
+
+	// Child() and createStart also reclaim an abandoned .creating dir.
+	f.boss("children: {layouts: [duo], depth: 1}\n")
+	childDir := f.e.Home.Tasks("kid1")
+	noErr(t, os.MkdirAll(childDir, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(childDir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+	kid, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "kid1", Brief: "child work", Layout: "duo"})
+	noErr(t, err)
+	if kid.ID != "kid1" {
+		t.Fatalf("child task id = %q, want kid1", kid.ID)
+	}
+	if _, err := os.Lstat(filepath.Join(childDir, creatingMarker)); !os.IsNotExist(err) {
+		t.Fatalf(".creating marker survived after Child: %v", err)
+	}
+
+	// EnqueueBatch also reclaims an abandoned .creating dir.
+	batchDir := f.e.Home.Tasks("b1")
+	noErr(t, os.MkdirAll(batchDir, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(batchDir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+	noErr(t, EnqueueBatch(f.e, "p", []QueueTask{{TaskRef: TaskRef{ID: "b1", UUID: "u-b1"}, Brief: "queued"}}))
+	if _, err := os.Lstat(batchDir); !os.IsNotExist(err) {
+		t.Fatalf("abandoned .creating dir survived EnqueueBatch: %v", err)
+	}
+}
+
+// TestStartHeadlessPostStartFailureUncertain: when StartHeadless fails after proc.Start launched
+// the child (e.g. Probe fails), seat.Launch transitions to LaunchUncertain instead of clearing.
+func TestStartHeadlessPostStartFailureUncertain(t *testing.T) {
+	f := newFixture(t)
+	adapter := fakeHarness + "headless: {args: [-p], format: claude-stream-json}\n"
+	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(adapter), 0o600))
+	bin := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(bin, "fakeagent"), []byte("#!/bin/sh\nsleep 5\n"), 0o700))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	noErr(t, os.WriteFile(f.e.Home.Layouts("head.yaml"), []byte(
+		"name: head\nroles:\n"+
+			"  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, headless: true, worktree: git-worktree}\n"+
+			"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n"), 0o600))
+	hk := argsKey(adapter, "", "")
+	v, err := os.ReadFile(f.e.Home.Verified())
+	noErr(t, err)
+	noErr(t, os.WriteFile(f.e.Home.Verified(), []byte(string(v)+
+		"- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+hk+", headless: true, writer: true}\n"+
+		"- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+hk+", headless: true}\n"), 0o600))
+	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "head"})
+	noErr(t, err)
+	selfPID := os.Getpid()
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		if pid == selfPID {
+			return proc.Ident{PID: pid, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}, nil
+		}
+		return proc.Ident{}, errors.New("probe failed after start")
+	}
+	f.e.Sys.kill = func(pid int, sig syscall.Signal) error {
+		return syscall.Kill(pid, sig)
+	}
+	if _, err := StartHeadless(context.Background(), f.e, tk, "soldier-1"); err == nil {
+		t.Fatalf("StartHeadless succeeded, want probe error")
+	}
+	s, err := tk.seat("soldier-1")
+	noErr(t, err)
+	if !s.HasUncertainLaunch() {
+		t.Fatalf("Launch after post-start failure = %+v, want LaunchUncertain", s.Launch)
+	}
+}
+
+// TestTreeFreshSpec verifies that tree passes Spec.Fresh=true only on fresh initial writer
+// acquisition (adopt=false, fresh=true, no existing Tree.Path) and false on resume or non-fresh
+// spawns (so resume/dynamic spawns still re-adopt or detect existing branches).
+func TestTreeFreshSpec(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name      string
+		adopt     bool
+		fresh     bool
+		wantFresh bool
+	}{
+		{"initial createStart writer", false, true, true},
+		{"dynamic or non-fresh writer", false, false, false},
+		{"resume writer", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			// Pre-create a second seat branch so git worktree add -b fails when Fresh=true,
+			// while Fresh=false adopts the existing branch via for-each-ref.
+			r := tk.Layout.Roles["soldier"]
+			r.HandIn = false
+			tk.Layout.Roles["worker"] = r
+			noErr(t, tk.recordNoSync("worker-1"))
+			git(t, f.primary, "branch", seatBranch("t1", "worker-1"), tk.BaseSha)
+			s, err := tk.seat("worker-1")
+			noErr(t, err)
+			err = tk.tree(context.Background(), f.e, "worker-1", s, tc.adopt, tc.fresh)
+			if tc.wantFresh {
+				want(t, err, "already exists")
+			} else {
+				noErr(t, err)
+			}
+		})
+	}
+}
+
+// TestCountLiveTasksFastPath: countLiveTasks fast-path matches munsu-written task.yaml and falls
+// back to full YAML parsing on mismatched or corrupt task.yaml.
+func TestCountLiveTasksFastPath(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.mustStart("t1")
+	f.mustStart("t2")
+	n, err := countLiveTasks(f.e)
+	noErr(t, err)
+	if n != 2 {
+		t.Fatalf("countLiveTasks = %d, want 2", n)
+	}
+	badDir := f.e.Home.Tasks("t3")
+	noErr(t, os.MkdirAll(badDir, 0o700))
+	noErr(t, os.WriteFile(filepath.Join(badDir, "task.yaml"), []byte("id: other\n"), 0o600))
+	if _, err := countLiveTasks(f.e); err == nil || !strings.Contains(err.Error(), "holds task other") {
+		t.Fatalf("countLiveTasks with mismatched id: %v, want holds task other", err)
+	}
+	noErr(t, os.WriteFile(filepath.Join(badDir, "task.yaml"), []byte("id: t3\n: bad\n"), 0o600))
+	if _, err := countLiveTasks(f.e); err == nil || !strings.Contains(err.Error(), "does not parse") {
+		t.Fatalf("countLiveTasks with corrupt yaml: %v, want does not parse", err)
 	}
 }

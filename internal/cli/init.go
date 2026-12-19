@@ -68,6 +68,9 @@ func (a *app) initCmd() *cobra.Command {
 munsu init --project app --host tmux --worktree git-worktree --layout council-review
 munsu init --plugin notify`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.leadOnly("run munsu init"); err != nil {
+				return err
+			}
 			was := a.e.Config.Defaults
 			repo, top, gerr, err := a.repoProject(cmd.Context())
 			name, add := repo, false
@@ -89,7 +92,7 @@ munsu init --plugin notify`,
 			if project != "" {
 				dh, dw, dl = "", "", ""
 			}
-			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, a.e.Config.Worktree("")), cmp.Or(dl, was.Layout, layout.Solo)
+			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, a.e.Config.Worktree("")), cmp.Or(dl, was.Layout, config.DefaultLayout)
 			if a.prompt {
 				offer, err := a.offer("")
 				if err != nil {
@@ -248,7 +251,7 @@ munsu init --plugin notify`,
 	c.Flags().StringVar(&project, "project", "", "project to set up (default: the repo directory name); --host, --worktree and --layout then write that project, not the defaults")
 	c.Flags().StringVar(&host, "host", "", "pane host: "+pane.Tmux+", "+pane.Herdr+" or "+pane.Rex+" (default: "+pane.Rex+" in a Rex terminal, else "+pane.Herdr+" when present)")
 	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: "+worktree.Direct+")")
-	c.Flags().StringVar(&ly, "layout", "", "layout (default: "+layout.Solo+")")
+	c.Flags().StringVar(&ly, "layout", "", "layout (default: "+config.DefaultLayout+", one writer reviewed on demand)")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
 }

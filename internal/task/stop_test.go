@@ -285,6 +285,15 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work a round passed whose review again has a FAIL in", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			pass := f.commit(w.Tree.Path, "b.txt")
+			f.round(tk, pass, "PASS")
+			tk.dir.AppendRounds(taskdir.Round{N: 2, Sha: pass, Outcome: taskdir.RoundOpen})
+			os.MkdirAll(string(tk.SeatDir("reviewer-1.r2")), 0o700)
+			tk.SeatDir("reviewer-1.r2").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q1"})
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (<h> \"b.txt\"): drop it with munsu stop t1 --discard"},
 		{"unmerged work whose rounds cannot be read", 0, func(f *fixture, w *taskdir.Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			f.commit(w.Tree.Path, "b.txt")

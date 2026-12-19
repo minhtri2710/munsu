@@ -221,7 +221,7 @@ func TestOpenModes(t *testing.T) {
 		"munsu exchange open": openWarn, "munsu exchange reply": openWarn, "munsu exchange trace": openReport,
 		"munsu formula list": openHome, "munsu formula show": openHome, "munsu formula status": openHome,
 		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu mcp serve": openWarn, "munsu send": openWarn, "munsu serve": openHome, "munsu skill": openNone,
-		"munsu status": openWarn, "munsu watch": openReport}
+		"munsu status": openWarn, "munsu dismiss": openWarn, "munsu view": openReport, "munsu watch": openReport}
 	if !maps.Equal(got, want) {
 		t.Errorf("open modes %v, want %v", got, want)
 	}

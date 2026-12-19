@@ -3,6 +3,7 @@ package harness
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // The formats a headless run prints on stdout, one JSON object per line.
@@ -150,6 +152,165 @@ type Result struct {
 
 var errNoResult = errors.New("no result line")
 
+// headlessFormat owns one headless output format's result parser and live activity summary.
+type headlessFormat struct {
+	parse    func(out []byte) (Result, error)
+	activity func(line []byte) []string
+}
+
+var headlessFormats = map[string]headlessFormat{
+	FormatClaude: {parse: parseClaude, activity: activityClaude},
+	FormatCodex:  {parse: parseCodex, activity: activityCodex},
+	FormatPi:     {parse: parsePi, activity: activityPi},
+	FormatACP:    {parse: parseACP, activity: activityACP},
+}
+
+// scanHeadless scans out line by line, skipping lines that do not decode into T, and calls fn
+// for each decoded line.
+func scanHeadless[T any](out []byte, fn func(T) error) error {
+	sc := bufio.NewScanner(bytes.NewReader(out))
+	sc.Buffer(nil, len(out)+1)
+	for sc.Scan() {
+		var l T
+		if json.Unmarshal(sc.Bytes(), &l) != nil {
+			continue
+		}
+		if err := fn(l); err != nil {
+			return err
+		}
+	}
+	return sc.Err()
+}
+
+// ParseHeadless reads out, a headless run's stdout in format. A run that printed no result,
+// as one killed mid-turn, or that reports its turn failed, is an error, whose Result still holds
+// the usage the run reported before it; lines that are not JSON objects are skipped, as a
+// harness may print a banner.
+func ParseHeadless(format string, out []byte) (Result, error) {
+	f, ok := headlessFormats[format]
+	if !ok {
+		return Result{}, errNoResult
+	}
+	r, err := f.parse(out)
+	if err != nil {
+		r.Text = ""
+	}
+	return r, err
+}
+
+// resultLine is the shape shared by claude's "result" line and ACP's acpResult line.
+type resultLine struct {
+	Type       string   `json:"type"`
+	Subtype    string   `json:"subtype"`
+	IsError    bool     `json:"is_error"`
+	Result     string   `json:"result"`
+	Cost       usd      `json:"total_cost_usd"`
+	Incomplete []string `json:"incomplete"`
+	Usage      *struct {
+		Input       count `json:"input_tokens"`
+		CacheCreate count `json:"cache_creation_input_tokens"`
+		CacheRead   count `json:"cache_read_input_tokens"`
+		Output      count `json:"output_tokens"`
+	} `json:"usage"`
+}
+
+func parseResultLine(out []byte, wantType string, checkErr func(resultLine) error) (r Result, err error) {
+	var t tally
+	defer func() { r.Usage = t.done() }()
+	found := false
+	err = scanHeadless(out, func(l resultLine) error {
+		if l.Type != wantType {
+			return nil
+		}
+		// A result line is the run's whole: what it leaves out is not reported. Its cost is
+		// the session's total.
+		t = tally{}
+		if u := l.Usage; u != nil {
+			t.tokens(u.Input, u.Output, u.CacheCreate, u.CacheRead)
+		} else {
+			t.noTokens()
+		}
+		t.cost(l.Cost, true)
+		t.tokensBad = t.tokensBad || slices.Contains(l.Incomplete, "tokens")
+		t.costBad = t.costBad || slices.Contains(l.Incomplete, "cost")
+		if err := checkErr(l); err != nil {
+			return err
+		}
+		r.Text, found = l.Result, true
+		return nil
+	})
+	if err != nil {
+		return r, err
+	}
+	if !found {
+		return r, errNoResult
+	}
+	return r, nil
+}
+
+func parseClaude(out []byte) (Result, error) {
+	return parseResultLine(out, "result", func(l resultLine) error {
+		if l.IsError || l.Subtype != "success" {
+			return fmt.Errorf("the run ended with %s: %s", l.Subtype, l.Result)
+		}
+		return nil
+	})
+}
+
+func parseACP(out []byte) (Result, error) {
+	return parseResultLine(out, acpResult, func(l resultLine) error {
+		if l.IsError {
+			return fmt.Errorf("the run failed: %s", l.Result)
+		}
+		return nil
+	})
+}
+
+func parseCodex(out []byte) (r Result, err error) {
+	type line struct {
+		Type string `json:"type"`
+		// codex's input_tokens count its cached_input_tokens already.
+		Usage *struct {
+			Input  count `json:"input_tokens"`
+			Output count `json:"output_tokens"`
+		} `json:"usage"`
+		Item struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"item"`
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	var t tally
+	defer func() { r.Usage = t.done() }()
+	found := false
+	err = scanHeadless(out, func(l line) error {
+		switch {
+		case l.Type == "item.completed" && l.Item.Type == "agent_message":
+			r.Text = l.Item.Text
+		case l.Type == "turn.completed":
+			// codex reports no cost; a turn with no usage leaves its tokens unknown.
+			if u := l.Usage; u != nil {
+				t.tokens(u.Input, u.Output)
+			} else {
+				t.noTokens()
+			}
+			found = true
+		case l.Type == "turn.failed" || l.Type == "error":
+			return fmt.Errorf("the run failed: %s", l.Error.Message)
+		}
+		return nil
+	})
+	if err != nil {
+		return r, err
+	}
+	if !found {
+		return r, errNoResult
+	}
+	return r, nil
+}
+
 // piMessage is the part of a pi message a headless run reads.
 type piMessage struct {
 	Role    string `json:"role"`
@@ -184,91 +345,22 @@ func (m piMessage) text() string {
 	return b.String()
 }
 
-// ParseHeadless reads out, a headless run's stdout in format. A run that printed no result,
-// as one killed mid-turn, or that reports its turn failed, is an error, whose Result still holds
-// the usage the run reported before it; lines that are not JSON objects are skipped, as a
-// harness may print a banner.
-func ParseHeadless(format string, out []byte) (Result, error) {
-	r, err := parseHeadless(format, out)
-	if err != nil {
-		r.Text = ""
+func parsePi(out []byte) (r Result, err error) {
+	type line struct {
+		Type     string    `json:"type"`
+		Message  piMessage `json:"message"`
+		Aborted  bool      `json:"aborted"`
+		Success  *bool     `json:"success"`
+		FinalErr string    `json:"finalError"`
 	}
-	return r, err
-}
-
-func parseHeadless(format string, out []byte) (r Result, err error) {
 	var t tally
 	defer func() { r.Usage = t.done() }()
 	found := false
 	// piErr is why pi's last assistant message failed; a later reply clears it.
 	var piErr error
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	sc.Buffer(nil, len(out)+1)
-	for sc.Scan() {
-		var l struct {
-			Type    string `json:"type"`
-			Subtype string `json:"subtype"`
-			IsError bool   `json:"is_error"`
-			Result  string `json:"result"`
-			Cost    usd    `json:"total_cost_usd"`
-			// Usage is claude's, whose input_tokens leave out its cache reads and writes, or
-			// codex's, whose input_tokens count its cached_input_tokens already.
-			Usage *struct {
-				Input       count `json:"input_tokens"`
-				CacheCreate count `json:"cache_creation_input_tokens"`
-				CacheRead   count `json:"cache_read_input_tokens"`
-				Output      count `json:"output_tokens"`
-			} `json:"usage"`
-			// Incomplete is what an ACP line's client could not count whole.
-			Incomplete []string `json:"incomplete"`
-			Item       struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"item"`
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-			Message  piMessage `json:"message"`
-			Aborted  bool      `json:"aborted"`
-			Success  *bool     `json:"success"`
-			FinalErr string    `json:"finalError"`
-		}
-		if json.Unmarshal(sc.Bytes(), &l) != nil {
-			continue
-		}
+	err = scanHeadless(out, func(l line) error {
 		switch {
-		case format == FormatClaude && l.Type == "result", format == FormatACP && l.Type == acpResult:
-			// A result line is the run's whole: what it leaves out is not reported. Its cost is
-			// the session's total.
-			t = tally{}
-			if u := l.Usage; u != nil {
-				t.tokens(u.Input, u.Output, u.CacheCreate, u.CacheRead)
-			} else {
-				t.noTokens()
-			}
-			t.cost(l.Cost, true)
-			t.tokensBad = t.tokensBad || slices.Contains(l.Incomplete, "tokens")
-			t.costBad = t.costBad || slices.Contains(l.Incomplete, "cost")
-			switch {
-			case format == FormatACP && l.IsError:
-				return r, fmt.Errorf("the run failed: %s", l.Result)
-			case format == FormatClaude && (l.IsError || l.Subtype != "success"):
-				return r, fmt.Errorf("the run ended with %s: %s", l.Subtype, l.Result)
-			}
-			r.Text, found = l.Result, true
-		case format == FormatCodex && l.Type == "item.completed" && l.Item.Type == "agent_message":
-			r.Text = l.Item.Text
-		case format == FormatCodex && l.Type == "turn.completed":
-			// codex reports no cost; a turn with no usage leaves its tokens unknown.
-			if u := l.Usage; u != nil {
-				t.tokens(u.Input, u.Output)
-			} else {
-				t.noTokens()
-			}
-			found = true
-		case format == FormatCodex && (l.Type == "turn.failed" || l.Type == "error"):
-			return r, fmt.Errorf("the run failed: %s", l.Error.Message)
-		case format == FormatPi && l.Type == "message_end" && l.Message.Role == "assistant":
+		case l.Type == "message_end" && l.Message.Role == "assistant":
 			m := l.Message
 			switch {
 			case m.Usage == nil:
@@ -283,29 +375,240 @@ func parseHeadless(format string, out []byte) (r Result, err error) {
 			}
 			if m.StopReason == "error" || m.StopReason == "aborted" {
 				piErr = fmt.Errorf("the run ended with %s: %s", m.StopReason, m.ErrorMessage)
-				continue
+				return nil
 			}
 			piErr = nil
 			if text := m.text(); text != "" {
 				r.Text = text
 			}
-		case format == FormatPi && l.Type == "auto_retry_end" && l.Success != nil && !*l.Success:
+		case l.Type == "auto_retry_end" && l.Success != nil && !*l.Success:
 			piErr = fmt.Errorf("the run failed: %s", l.FinalErr)
-		case format == FormatPi && l.Type == "agent_settled":
+		case l.Type == "agent_settled":
 			if l.Aborted {
-				return r, errors.New("the run was aborted")
+				return errors.New("the run was aborted")
 			}
 			if piErr != nil {
-				return r, piErr
+				return piErr
 			}
 			found = true
 		}
-	}
-	if err := sc.Err(); err != nil {
+		return nil
+	})
+	if err != nil {
 		return r, err
 	}
 	if !found {
 		return r, errNoResult
 	}
 	return r, nil
+}
+
+// block is one content block of a claude or pi message, as Activity reads it.
+type block struct {
+	Type    string `json:"type"`
+	Name    string `json:"name"`
+	IsError bool   `json:"is_error"`
+}
+
+// activityName is a name a harness reported, a tool's or a model's: its leading letters, digits
+// and ._-:/@, at most 40 runes, so no payload, space or escape sequence rides along.
+func activityName(s string) string {
+	if i := strings.IndexFunc(s, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("._-:/@", r)
+	}); i >= 0 {
+		s = s[:i]
+	}
+	if r := []rune(s); len(r) > 40 {
+		s = string(r[:40]) + "..."
+	}
+	return s
+}
+
+func activityTokens(in, out count) string {
+	if !in.ok || !out.ok {
+		return "tokens unknown"
+	}
+	return fmt.Sprintf("%d in · %d out tokens", in.n, out.n)
+}
+
+// Activity is what one line of a headless run's output in format shows a human who follows the
+// run: the tools it calls by name, its turns and replies, the usage it reports and how it ends.
+// It never holds a reply's or a thought's text, a command line, a tool's input or its result, so
+// a view shows no payload, secret or escape sequence a line carries. A line that shows none of
+// these, or is not JSON, gives nothing.
+func Activity(format string, line []byte) []string {
+	f, ok := headlessFormats[format]
+	if !ok {
+		return nil
+	}
+	return f.activity(line)
+}
+
+func activityResult(l resultLine, checkSubtype bool) string {
+	end := "ended"
+	if l.IsError || checkSubtype && l.Subtype != "success" {
+		end = "failed: " + activityName(cmp.Or(l.Subtype, "its turn failed"))
+	}
+	if u := l.Usage; u != nil && !slices.Contains(l.Incomplete, "tokens") {
+		end += ", " + activityTokens(u.Input, u.Output)
+	} else {
+		end += ", tokens unknown"
+	}
+	if l.Cost.ok && !slices.Contains(l.Incomplete, "cost") {
+		end += fmt.Sprintf(", $%.4f", l.Cost.v)
+	}
+	return end
+}
+
+func activityClaude(line []byte) []string {
+	var l struct {
+		resultLine
+		Model   string `json:"model"`
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return nil
+	}
+	var out []string
+	switch {
+	case l.Type == "system" && l.Subtype == "init":
+		out = append(out, "session started, model "+activityName(l.Model))
+	case l.Type == "assistant" || l.Type == "user":
+		var blocks []block
+		json.Unmarshal(l.Message.Content, &blocks)
+		for _, b := range blocks {
+			switch {
+			case b.Type == "tool_use":
+				out = append(out, "tool "+activityName(b.Name))
+			case b.Type == "tool_result" && b.IsError:
+				out = append(out, "a tool failed")
+			case b.Type == "text" && l.Type == "assistant":
+				out = append(out, "reply")
+			}
+		}
+	case l.Type == "result":
+		out = append(out, activityResult(l.resultLine, true))
+	}
+	return out
+}
+
+func activityCodex(line []byte) []string {
+	var l struct {
+		Type  string `json:"type"`
+		Usage *struct {
+			Input  count `json:"input_tokens"`
+			Output count `json:"output_tokens"`
+		} `json:"usage"`
+		Item struct {
+			Type     string `json:"type"`
+			Server   string `json:"server"`
+			Tool     string `json:"tool"`
+			ExitCode *int   `json:"exit_code"`
+		} `json:"item"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return nil
+	}
+	var out []string
+	switch l.Type {
+	case "thread.started":
+		out = append(out, "session started")
+	case "turn.started":
+		out = append(out, "turn started")
+	case "item.started", "item.completed":
+		done := l.Type == "item.completed"
+		switch it := l.Item; {
+		case it.Type == "command_execution" && !done:
+			out = append(out, "command")
+		case it.Type == "command_execution" && it.ExitCode != nil:
+			out = append(out, fmt.Sprintf("command exited %d", *it.ExitCode))
+		case it.Type == "mcp_tool_call" && !done:
+			out = append(out, "tool "+activityName(it.Server+"."+it.Tool))
+		case it.Type == "web_search" && !done:
+			out = append(out, "web search")
+		case it.Type == "file_change" && done:
+			out = append(out, "file change")
+		case it.Type == "agent_message" && done:
+			out = append(out, "reply")
+		}
+	case "turn.completed":
+		tokens := "tokens unknown"
+		if u := l.Usage; u != nil {
+			tokens = activityTokens(u.Input, u.Output)
+		}
+		out = append(out, "turn ended, "+tokens)
+	case "turn.failed", "error":
+		out = append(out, "failed")
+	}
+	return out
+}
+
+func activityPi(line []byte) []string {
+	var l struct {
+		Type     string `json:"type"`
+		ToolErr  bool   `json:"isError"`
+		ToolName string `json:"toolName"`
+		Aborted  bool   `json:"aborted"`
+		Message  struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+			Usage   *struct {
+				Input  count `json:"input"`
+				Output count `json:"output"`
+			} `json:"usage"`
+			StopReason string `json:"stopReason"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return nil
+	}
+	var out []string
+	switch {
+	case l.Type == "agent_start":
+		out = append(out, "session started")
+	case l.Type == "turn_start":
+		out = append(out, "turn started")
+	case l.Type == "tool_execution_start":
+		out = append(out, "tool "+activityName(l.ToolName))
+	case l.Type == "tool_execution_end" && l.ToolErr:
+		out = append(out, "tool "+activityName(l.ToolName)+" failed")
+	case l.Type == "message_end" && l.Message.Role == "assistant":
+		var blocks []block
+		json.Unmarshal(l.Message.Content, &blocks)
+		m := l.Message
+		if slices.ContainsFunc(blocks, func(b block) bool { return b.Type == "text" }) {
+			out = append(out, "reply")
+		}
+		if m.StopReason == "error" || m.StopReason == "aborted" {
+			out = append(out, "failed: "+m.StopReason)
+		}
+		if u := m.Usage; u != nil {
+			out = append(out, "message ended, "+activityTokens(u.Input, u.Output))
+		}
+	case l.Type == "auto_retry_start":
+		out = append(out, "retrying")
+	case l.Type == "agent_settled":
+		out = append(out, map[bool]string{false: "settled", true: "aborted"}[l.Aborted])
+	}
+	return out
+}
+
+func activityACP(line []byte) []string {
+	var l struct {
+		resultLine
+		Kind   string `json:"kind"`
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(line, &l) != nil {
+		return nil
+	}
+	switch l.Type {
+	case acpResult:
+		return []string{activityResult(l.resultLine, false)}
+	case acpTool:
+		return []string{strings.TrimSpace("tool " + activityName(cmp.Or(l.Kind, "other")) + " " + activityName(l.Status))}
+	}
+	return nil
 }

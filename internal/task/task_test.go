@@ -680,6 +680,15 @@ func TestStartRefusals(t *testing.T) {
 		{"role args with no live pass", 0, func(f *fixture) {
 			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
 		}, "t1", "role reviewer: fake has no live pass for git-worktree with spawn fingerprint " + argsKey(fakeHarness, "", "", "--x") + "; run munsu harness verify fake --layout duo --project p"},
+		{"reader args with no live pass, reviewed on demand", 0, func(f *fixture) {
+			if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)+"review_on_demand: true\n"), 0o600); err != nil {
+				f.t.Fatal(err)
+			}
+		}, "t1", ""},
+		{"no live pass, the project's layout reviewed on demand", 0, func(f *fixture) {
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(duo+"review_on_demand: true\n"), 0o600)
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
+		}, "t1", "role soldier: fake has no live pass for git-worktree with spawn fingerprint " + fakeKey + "; run munsu harness verify fake --project p"},
 		{"role args with a live pass", 0, func(f *fixture) {
 			if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600); err != nil {
 				f.t.Fatal(err)
@@ -1132,6 +1141,20 @@ func TestGitconfigText(t *testing.T) {
 			t.Errorf("key %q: err %v, want one naming it", key, err)
 		}
 	}
+	d := t.TempDir()
+	missing := filepath.Join(d, "nope")
+	if hasGlobalGitConfig(Env{Environ: []string{"GIT_CONFIG_GLOBAL=" + missing, "HOME=" + d}}) {
+		t.Fatal("hasGlobalGitConfig true for missing GIT_CONFIG_GLOBAL")
+	}
+	if hasGlobalGitConfig(Env{Environ: []string{"HOME=" + d}}) {
+		t.Fatal("hasGlobalGitConfig true when neither ~/.gitconfig nor XDG git/config exists")
+	}
+	xdg := filepath.Join(d, "xdg")
+	noErr(t, os.MkdirAll(filepath.Join(xdg, "git"), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(xdg, "git", "config"), []byte("[user]\n\tname = X\n"), 0o600))
+	if !hasGlobalGitConfig(Env{Environ: []string{"HOME=" + d, "XDG_CONFIG_HOME=" + xdg}}) {
+		t.Fatal("hasGlobalGitConfig false when XDG git/config exists")
+	}
 }
 
 func TestExecSeatRefusals(t *testing.T) {
@@ -1156,6 +1179,9 @@ func TestExecSeatRefusals(t *testing.T) {
 		}, ""},
 		{"harness command not installed", func(f *fixture) { os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")) },
 			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1"},
+		{"other seat refused", func(f *fixture) { f.e.Task, f.e.Seat = "t1", "reviewer-1.r1" },
+			"seat t1/reviewer-1.r1 may not exec-seat t1/soldier-1"},
+		{"same seat allowed", func(f *fixture) { f.e.Task, f.e.Seat = "t1", "soldier-1" }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1335,6 +1361,13 @@ func TestReviewRounds(t *testing.T) {
 	}
 }
 
+// handedIn commits work on t1's hand-in seat and records it handed in, as the watcher does.
+func handedIn(f *fixture, tk *Task) {
+	if err := tk.TakeHandin(f.e, f.work(tk)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // spent commits work on t1's hand-in seat and gives it a usage of cost and tokens, split
 // between input and output.
 func spent(cost float64, tokens int64) func(*fixture, *Task) {
@@ -1374,6 +1407,11 @@ func TestReviewRefusals(t *testing.T) {
 		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
 		{"hand-in head at the base sha", duoBoard, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
 		{"hand-in head committed before done", duoBoard, func(f *fixture, tk *Task) { f.work(tk) }, ""},
+		{"review on demand before a hand-in", duoBoard + "review_on_demand: true\n", func(f *fixture, tk *Task) { f.work(tk) }, "t1/soldier-1 has handed nothing in, so there is nothing to review; wait for its hand-in with munsu inbox t1 --wait"},
+		{"review on demand of a hand-in", duoBoard + "review_on_demand: true\n", handedIn, ""},
+		// Start runs no reader of it, so only review needs the reader's pass.
+		{"review on demand by a reader with no live pass", strings.Replace(duoBoard, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1) + "review_on_demand: true\n", handedIn,
+			"role reviewer: fake has no live pass for git-worktree with spawn fingerprint…munsu harness verify fake --layout board --project p"},
 		{"cost at max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.5, 0), "task t1 has spent $0.5000 of its max_cost_usd $0.5000, so no new review round opens; integrate or stop it with munsu stop t1"},
 		{"cost under max_cost_usd", duoBoard + "limits: {max_cost_usd: 0.5}\n", spent(0.4999, 0), ""},
 		{"tokens at max_tokens", duoBoard + "limits: {max_tokens: 100}\n", spent(0, 100), "task t1 has spent 100 of its max_tokens 100"},
@@ -1686,6 +1724,7 @@ func TestDone(t *testing.T) {
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
+			e.Environ = append(slices.Clone(e.Environ), harness.GenEnv+"=7")
 			f.warns = nil
 			before, _ := os.ReadFile(tk.SeatDir(tc.seat).Done())
 			err = Done(context.Background(), e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
@@ -1708,11 +1747,11 @@ func TestDone(t *testing.T) {
 			var h taskdir.Handin
 			rerr := store.ReadYAML(tk.SeatDir(tc.seat).Done(), 1<<20, &h)
 			s, _ := tk.seat(tc.seat)
-			wantSha := ""
+			wantSha, wantGen := "", 0
 			if _, r, _ := tk.role(tc.seat); r.Access == layout.AccessWrite {
-				wantSha = git(t, s.Tree.Path, "rev-parse", "HEAD")
+				wantSha, wantGen = git(t, s.Tree.Path, "rev-parse", "HEAD"), 7
 			}
-			if rerr != nil || h.Verdict != tc.verdict || h.Sha != wantSha || len(h.Body) != tc.size {
+			if rerr != nil || h.Verdict != tc.verdict || h.Sha != wantSha || h.Gen != wantGen || len(h.Body) != tc.size {
 				t.Fatalf("rw/done %v %+v", rerr, h)
 			}
 		})

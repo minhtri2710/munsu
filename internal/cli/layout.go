@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/config"
@@ -25,11 +26,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-var layoutNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+var layoutNameRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
 
 func layoutName(name string) error {
-	if !layoutNameRE.MatchString(name) {
-		return fmt.Errorf("layout name %q must match %s; pick one of lowercase letters, digits and dashes", name, layoutNameRE)
+	if !layoutNameRE().MatchString(name) {
+		return fmt.Errorf("layout name %q must match %s; pick one of lowercase letters, digits and dashes", name, layoutNameRE())
 	}
 	return nil
 }
@@ -39,6 +40,9 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 	var from string
 	add := &cobra.Command{Use: "new <name>", Short: "Copy a layout to a new user layout", Args: args(1, 1), Example: `munsu layout new mine
 munsu layout new big-review --from council-review`, RunE: func(_ *cobra.Command, as []string) error {
+		if err := a.leadOnly("create a layout"); err != nil {
+			return err
+		}
 		name := as[0]
 		if err := layoutName(name); err != nil {
 			return err
@@ -94,6 +98,9 @@ munsu layout edit mine --editor
 # off a terminal: write the whole new file, then apply it (- reads stdin)
 munsu layout edit mine --file new-mine.yaml`,
 		RunE: func(_ *cobra.Command, as []string) error {
+			if err := a.leadOnly("edit a layout"); err != nil {
+				return err
+			}
 			name := as[0]
 			if err := layoutName(name); err != nil {
 				return err
@@ -141,6 +148,9 @@ munsu layout edit mine --file new-mine.yaml`,
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
 	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
 	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Args: args(1, 1), Example: `munsu layout rm mine`, RunE: func(_ *cobra.Command, as []string) error {
+		if err := a.leadOnly("remove a layout"); err != nil {
+			return err
+		}
 		name := as[0]
 		if err := layoutName(name); err != nil {
 			return err

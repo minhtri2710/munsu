@@ -5,24 +5,24 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 
 # Leading munsu tasks
 
-munsu runs a task as a team of seats: each seat is a coding-agent harness, in its own pane unless its read role is `headless: true`, which runs the harness once with no pane. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. Core munsu never pushes; the opt-in `github-delivery` plugin pushes the reviewed commit and opens a PR for you to review and merge.
+munsu runs a task as a team of seats: each seat is a coding-agent harness, in its own pane unless its role is `headless: true`, which runs the harness once per run with no pane; a headless hand-in writer, in its own clone or git-worktree tree, hands in only with `munsu done`, reads mail only when `munsu restart` starts its next run, and its end with no hand-in comes to your inbox. Writers change the code and hand in; readers review the hand-in and vote. You are the lead: the agent in the pane that ran `munsu start`. You start the task, answer the seats, and integrate the work that passed review. Core munsu never pushes; the opt-in `github-delivery` plugin pushes the reviewed commit and opens a PR for you to review and merge.
 
 This is the short guide. `munsu skill <topic>` prints one topic in full: `setup`, `start`, `watch`, `steer`, `review`, `integrate`, `stop`, `rules`, `seats`, `fleet`, `plugins` or `commands`; `munsu skill --full` prints every topic. `munsu <command> --help` gives a command's flags and examples. Read a topic when a step needs it, not up front.
 
 ## Loop
 
 1. **Set up once.** `munsu init` writes the config and registers the project; `munsu service install` runs the home's watcher (`munsu watch` in the foreground where no user manager should run it). No task starts or spawns a seat until a watcher is ready. `munsu doctor` names what is missing with its fix, and `munsu check` validates config, layouts and adapters offline. A harness runs in a task only after `munsu harness verify <name> --project P` passes.
-2. **Start** from your own pane: `munsu start <id> --project P -m TEXT`, or `--brief FILE`; `--layout L` picks the seats (`munsu layout list`), and `--dry-run` validates and starts nothing. `solo` is one writer and one reviewer. A layout's `limits.max_cost_usd` or `max_tokens` caps what its headless runs spend: once reached, no new round opens and no headless seat restarts. A council layout waits for its first message and exits 3 when `--timeout` (default {{.StartWait}}) passes first.
+2. **Start** from your own pane: `munsu start <id> --project P -m TEXT`, or `--brief FILE`; `--layout L` picks the seats (`munsu layout list`), and `--dry-run` validates and starts nothing. With no layout set, `writer` runs one writer and no reviewer: its hand-in waits unreviewed until you run `munsu review <id>`; `solo` is one writer and a reviewer per hand-in. A layout's `limits.max_cost_usd` or `max_tokens` caps what its headless runs spend: once reached, no new round opens and no headless seat restarts. A council layout waits for its first message and exits 3 when `--timeout` (default {{.StartWait}}) passes first.
 3. **Wait, do not poll.** Hand-ins, verdicts, questions and notices land in your inbox, not your pane. Run `munsu inbox --wait --timeout D`, D below your shell tool's limit (default {{.InboxWait}}); exit 3 means nothing came, so run it again, or keep it running as a background job. Between steps `munsu inbox` reads what waits; every message printed is acked. `--compact` prints each message's text without its frame or path. Where a lost answer would lose a message, read with `--peek`, which acks nothing and gives each message an id, then `munsu inbox --ack ID` once it is handled.
 4. **Look only when needed.** `munsu ls` lists tasks, `munsu ls <id>` one task, `munsu ls <id>/<seat>` one seat's screen. Off a TTY the output is JSON: read the fields you need. To re-read a task, `munsu ls <id> --compact` prints a `cursor`; `munsu ls <id> --since <cursor>` then prints only the sections that changed, each replacing the one you hold, with a new `cursor` to pass next time, or just `unchanged`, when you keep the cursor you have. Compact counts readers of ended rounds with nothing pending as `ended` instead of listing them, and `ended` in a --since read names the seats to drop.
 5. **Steer.** `munsu send <id>/<seat> TEXT` answers or redirects a seat; `munsu spawn <id> <role>` adds a seat of a worker role. To ask several seats and act on every answer, `munsu exchange open <seat>... -m TEXT --return all --within D` brings one notice once all have answered or expired.
-6. **Review.** A hand-in opens a review round on its sha. A FAIL goes back to the writer with every reason; the next hand-in opens a new round.
+6. **Review.** A hand-in opens a review round on its sha, unless the layout reviews on demand, as `writer` does: then the hand-in is unreviewed, which is not PASS, until `munsu review <id>` opens a round on it. A FAIL goes back to the writer with every reason; the next hand-in opens a new round.
 7. **Integrate** exactly the sha a PASS names, as Safety says.
 8. **Stop** with `munsu stop <id>` once the work is merged; `--dry-run` first prints what it would stop and delete, or its refusal.
 
 ## Decisions
 
-- PASS: integrate that sha, then stop. FAIL: the writer fixes it; new readers do not see the old reasons, so send them to each reader once the next round opens if they must check them. STALLED, or a head that moved without a hand-in: `munsu review <id>`; while a round is open, first restart its dead readers that have not voted.
+- PASS: integrate that sha, then stop. FAIL: the writer fixes it, or you dismiss a FAIL that does not hold with `munsu dismiss <id>/<reader> --sha <sha> -m REASON`; new readers do not see the old reasons, so send them to each reader once the next round opens if they must check them. STALLED, or a head that moved without a hand-in: `munsu review <id>`; while a round is open, first restart its dead readers that have not voted.
 - `exit` or a hung seat: `munsu restart <id>/<seat>` (`--fresh` for `session_not_found`). Restart drops the seat's saved screen, so read `munsu ls <id>/<seat>` first if you need it.
 - `attention` (`NEEDS YOU` in `munsu ls`): the Human answers it in the pane: `munsu hold <id>/<seat>`, `munsu attach <id>/<seat>`, then `munsu hold --off <id>/<seat>`.
 - `silent`, `stuck` or `failed`: look with `munsu ls <id>/<seat>` before you act; munsu never nudges a seat.
@@ -100,7 +100,7 @@ its first hook state or ready match. Its `quiet_ignore` lists RE2 regexes tried 
 line, trailing spaces trimmed; a line one matches is left out of the screen's hash, so a change in such lines alone neither restarts the `silent` wait nor saves a new screen, the one `munsu ls` shows from inside a seat, and a
 bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `{{.HookLine}}` its harness writes to the file `${{.BusyEnv}}`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about {{.ClearSecs}}s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
 task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
-the project's default layout runs no role on that harness, and a `headless: true` read role until `--headless` passes too, as neither mode's pass counts for the other; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
+the project's default layout runs no role on that harness, and a `headless: true` role until `--headless` passes too, as neither mode's pass counts for the other, nor a headless reader's for a headless writer, whose pass must commit and hand in; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
 `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
 `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
 prints; `timeouts:` is {{.PluginTimeout}} by default, at most {{.HookLimit}} for a hook and {{.CommandLimit}} for a command. The
@@ -117,8 +117,8 @@ writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its r
 ## Start
 
 Start the task from your own pane. The layout picks the seats: `munsu layout list`
-shows them, `munsu layout show <name>` shows one with its file shape. `solo` is one writer
-and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers,
+shows them, `munsu layout show <name>` shows one with its file shape. `writer`, the default, is one writer
+reviewed on demand (`review_on_demand: true`); `solo` is one writer and a reviewer per hand-in; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers,
 but it sets no `reports_to`, so the sergeant and each soldier reach only you. In a copy (`munsu layout new`) with
 `reports_to: sergeant` on `soldier`, soldier and sergeant message each other, but soldiers do not reach one another and a soldier no longer reaches you.
 `munsu layout new` copies one to change with `munsu layout edit`; a layout file's `name:` is its file name, or absent, and munsu refuses any other; for a council layout (any
@@ -177,7 +177,8 @@ when its file is already in `~/.munsu/prompts/`.
 `munsu ls` shows each task's seats, rounds, status lines and unacked mail, `queued` mail a `send` left that a stopped watcher has not routed yet, and one line naming each stopped record that holds unacked lead mail, of any age and even when its id is live again, with its stop time and the lead inbox to read, where a message with no file of its name in the `ack/` dir beside the inbox is unacked; the line stays until `munsu gc` removes the record, as reading the files acks nothing (`stopped_mail` in `--json`: `task`, `at`, `path`, `unacked`).
 `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
 review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
-pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
+pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step, then a headless seat's activity.
+`munsu view <id>/<seat>` follows one seat for the Human, in any terminal or a split of its own, until its task stops: each change of its state, exit, spend or step, and for a headless seat what its runs do, by tool name and turn, with the usage they report, never a reply, a thought, a command or a tool payload. A view only reads: it holds, acks, rings and starts nothing, so opening or killing views leaves the seat as it is; off a terminal each line is a JSON object.
 Only it shows a seat's time left before `silent`; `munsu ls`, text or JSON, has no such timer.
 Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
 them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
@@ -218,13 +219,19 @@ there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s aft
 ## Review
 
 When the hand-in seat hands in, munsu checks its sha and opens a review round
-on it; until the watcher takes a writer's `done`, `munsu ls <id>` shows it as `handin_queued`;
+on it. In a layout with `review_on_demand`, as `writer`, it opens none: your notice says the sha is
+handed in and unreviewed, `munsu ls` shows it `unreviewed`, and nothing is delivered or counts as
+passed until you run `munsu review <id>`, which opens a round on that sha, even once the writer ended,
+and only then needs the readers' live passes. Until the watcher takes a writer's `done`, `munsu ls <id>` shows it as `handin_queued`;
 while a plugin's `done` hook holds the hand-in, `munsu ls <id>`, the dashboard and
 `munsu doctor` name the hook, its last error and the next try. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
 round, whose readers do not see the earlier reasons: to have them check what failed, send the
-reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
-stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
-the tally counts such readers as `no verdict by the outcome`. After a STALLED round, or when the head moved without a hand-in, as a PASS says when its branch is no longer at the passed sha, open one yourself
+reasons to each reader once its round opens. Outside a council, a round waits for every reader, or `review_timeout`, which counts a silent one
+absent: one FAIL fails it, a PASS from each passes it, and a BLOCKED or ABSENT stalls it. A FAIL
+that does not hold you may dismiss, as only the lead may, on the sha its round reviewed:
+`munsu dismiss <id>/<reader> --sha <sha> -m "why it does not hold"`. The FAIL and its reasons stay on
+record beside your reason; once each FAIL of the latest round is dismissed and every other
+reader passed, the round passes on that sha alone, and a new sha needs a new round. No round runs again on a sha a round failed, a FAIL that a supersede decides included: `munsu review` and a hand-in of that sha are refused, so dismiss the FAIL while its round is the latest, or have the writer fix it and hand in a new sha. After a STALLED round, or when the head moved without a hand-in, as a PASS says when its branch is no longer at the passed sha, open one yourself
 with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
 any committed head may be reviewed, before `done` too. Over a round still open it ends that
 round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
@@ -375,7 +382,7 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
   `limits.max_seats` counts every layout seat, readers included before their round opens, and each live spawned seat, and is checked before `max_depth`;
   `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
-  roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
+  roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit, and never on a sha a round failed.
   A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with
   unmerged work, uncommitted changes or live children of its own needs your `munsu stop`. No
   seat retires a seat of its own task, its own included; only that task's lead does.

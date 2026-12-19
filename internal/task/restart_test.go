@@ -65,6 +65,22 @@ func TestRestartRefusals(t *testing.T) {
 		}, "on fake alone, the harness its layout or its start gave it, and a task keeps its layout; to switch, list both in role soldier's harness with munsu layout"},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs; pick an isolate harness from ["},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
+		{"non-isolate harness for a headless writer", "soldier-1", "plain", func(f *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.Headless = true
+			tk.Layout.Roles["soldier"] = r
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
+		}, "harness plain cannot isolate, which headless writer soldier-1 needs; pick an isolate harness from ["},
+		{"isolate harness for a headless writer", "soldier-1", "fake", func(f *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.Headless = true
+			tk.Layout.Roles["soldier"] = r
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(tk.dir.LayoutYAML(), ly, 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"headless: {args: [-p], format: claude-stream-json}\n"), 0o600)
+			os.Remove(tk.SeatDir("soldier-1").Ident())
+		}, ""},
 		{"harness that cannot be read for a reader", "reviewer-1.r1", "plain", func(f *fixture, tk *Task) {
 			os.Chmod(f.e.Home.Harnesses("plain.yaml"), 0)
 		}, "plain.yaml: permission denied"},
@@ -188,7 +204,7 @@ func TestRestartRefusals(t *testing.T) {
 			s, _ := tk.seat(tc.seat)
 			// A headless seat has no pane to close or spawn: the watcher starts its next run.
 			if tk.Headless(tc.seat) {
-				if len(f.host.killed)+len(f.host.spawned) != 0 || s.Gen != before.Gen+1 || s.Usage.InputTokens != 99 {
+				if len(f.host.killed)+len(f.host.spawned) != 0 || s.Gen != before.Gen+1 || (before.Usage != nil && (s.Usage == nil || s.Usage.InputTokens != before.Usage.InputTokens)) {
 					t.Fatalf("headless restart killed %v spawned %v, seat %+v", f.host.killed, f.host.spawned, s)
 				}
 				return

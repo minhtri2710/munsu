@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -17,12 +21,66 @@ import (
 )
 
 func (a *app) checkCmd() *cobra.Command {
-	return &cobra.Command{Use: "check", Short: "Validate every user file in ~/.munsu offline", Args: args(0, 0), GroupID: "admin",
+	var taskID, sha string
+	c := &cobra.Command{Use: "check", Short: "Validate every user file in ~/.munsu offline, or run a task's required checks", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu check
-munsu check --json`,
+munsu check --json
+munsu check --task fix.login
+munsu check --task fix.login --sha 4f2a9c1e0b7d3a6f5e8c2b1d0a9f8e7d6c5b4a3f`,
 		// check reports a config.yaml that does not parse, so its open reads none.
 		Annotations: opens(openHome),
-		RunE: func(*cobra.Command, []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if sha != "" && taskID == "" {
+				return &refusal.Refusal{
+					Why:  "--sha requires --task",
+					Step: "pass --task <id> along with --sha <sha>",
+				}
+			}
+			if taskID != "" {
+				if a.e.Seat != "" {
+					return &refusal.Refusal{
+						Why:  fmt.Sprintf("only the lead runs required checks, and %s/%s is a seat", a.e.Task, a.e.Seat),
+						Step: "hand in your commit with munsu done, or ask the lead to run checks",
+					}
+				}
+				cfg, err := config.Load(a.e.Home)
+				if err != nil {
+					return fmt.Errorf("%w; %s", err, configFix(err))
+				}
+				e := a.e
+				e.Config = cfg
+				e.Plugins = plugin.Open(a.e.Home, cfg, a.environ, a.runner)
+				rec, err := task.RunChecks(cmd.Context(), e, taskID, sha)
+				if err != nil {
+					return err
+				}
+				a.emit(rec, func(w io.Writer) {
+					badge := ui.Badge(ui.OK, "PASSED")
+					if !rec.Passed {
+						badge = ui.Badge(ui.Failed, "FAILED")
+					}
+					r := a.r()
+					out := []string{r.Header("check "+taskID, rec.Sha, badge), ""}
+					if len(rec.Results) == 0 {
+						out = append(out, " "+ui.Mark(ui.OK, "no required checks configured"))
+					} else {
+						kv := make([][2]string, len(rec.Results))
+						for i, cr := range rec.Results {
+							mark := ui.Mark(ui.OK, "pass")
+							if !cr.OK {
+								mark = ui.Mark(ui.Failed, fmt.Sprintf("exit %d", cr.ExitCode))
+							}
+							kv[i] = [2]string{esc.Strip(cr.Name), mark}
+						}
+						out = append(out, r.Panel("Required checks", ui.KV(r.W-4, kv), r.W, 0))
+					}
+					fmt.Fprintln(w, strings.Join(out, "\n"))
+				})
+				if !rec.Passed {
+					return fmt.Errorf("required checks failed for %s at %s", taskID, rec.Sha)
+				}
+				return nil
+			}
 			errs, warns := task.CheckFiles(a.e)
 			names, err := formula.List(a.e.Home)
 			if err != nil {
@@ -72,6 +130,90 @@ munsu check --json`,
 			}
 			return nil
 		}}
+	c.Flags().StringVar(&taskID, "task", "", "run configured required_checks for this task id")
+	c.Flags().StringVar(&sha, "sha", "", "with --task, commit sha to check (default: latest round or hand-in sha)")
+	return c
+}
+
+func (a *app) deliveryCmd() *cobra.Command {
+	var pluginName string
+	retry := &cobra.Command{
+		Use:   "retry <id>",
+		Short: "Retry a delivery plugin for a task's latest passed commit",
+		Args:  args(1, 1),
+		Example: `munsu delivery retry fix.login
+munsu delivery retry fix.login --plugin git-delivery`,
+		RunE: func(cmd *cobra.Command, as []string) error {
+			if a.e.Seat != "" {
+				return &refusal.Refusal{
+					Why:  fmt.Sprintf("only the lead retries delivery, and %s/%s is a seat", a.e.Task, a.e.Seat),
+					Step: "ask the lead to retry delivery",
+				}
+			}
+			id := as[0]
+			pname := pluginName
+			if pname == "" {
+				var t *task.Task
+				var err error
+				if t, err = task.Load(a.e, id); err != nil {
+					if recs, rerr := task.Records(a.e, id); rerr == nil && len(recs) > 0 {
+						t, err = task.LoadRecord(a.e, filepath.Base(recs[0].Dir))
+					}
+				}
+				if err != nil {
+					return err
+				}
+				var active []string
+				if a.e.Plugins != nil {
+					for _, n := range a.e.Plugins.ActiveForHook(t.Project, hook.Delivery) {
+						if slices.Contains(t.Plugins, n) {
+							active = append(active, n)
+						}
+					}
+				}
+				switch len(active) {
+				case 0:
+					return &refusal.Refusal{
+						Why:  fmt.Sprintf("task %s has no active delivery plugin", id),
+						Step: "enable a delivery plugin such as git-delivery or github-delivery, or pass --plugin <name>",
+					}
+				case 1:
+					pname = active[0]
+				default:
+					return &refusal.Refusal{
+						Why:  fmt.Sprintf("task %s has several active delivery plugins (%s)", id, strings.Join(active, ", ")),
+						Step: "pass --plugin <name> to choose which delivery plugin to retry",
+					}
+				}
+			}
+			res, err := task.RetryDelivery(cmd.Context(), a.e, id, pname)
+			if err != nil && res.Task == "" {
+				return err
+			}
+			a.emit(res, func(w io.Writer) {
+				state := ui.Good("retried")
+				if res.Complete {
+					state = ui.Good("complete")
+				} else if res.Uncertain {
+					state = ui.Bad("uncertain")
+				}
+				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(res.Task), ui.Dim(res.Plugin), state, ui.Dim(res.SHA))
+				if res.Status != "" {
+					fmt.Fprintln(w, "  "+esc.Strip(res.Status))
+				}
+			})
+			return err
+		},
+	}
+	retry.Flags().StringVar(&pluginName, "plugin", "", "delivery plugin name (default: the task's sole active delivery plugin)")
+	c := &cobra.Command{
+		Use:     "delivery",
+		Short:   "Manage delivery attempts for reviewed commits",
+		Example: "munsu delivery retry fix.login\nmunsu delivery retry fix.login --plugin git-delivery",
+		GroupID: "review",
+	}
+	c.AddCommand(retry)
+	return c
 }
 
 const gcOlder = "720h"
@@ -83,6 +225,9 @@ func (a *app) gcCmd() *cobra.Command {
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := a.leadOnly("run munsu gc"); err != nil {
+				return err
+			}
 			older, err := olderFlag(typed)
 			if err != nil {
 				return err

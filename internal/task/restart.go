@@ -9,6 +9,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // Restart kills and respawns one seat. --fresh starts a new harness session,
@@ -18,6 +19,12 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err := ValidateID(id); err != nil {
 		return err
 	}
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return stopped(e, id, err)
@@ -32,20 +39,24 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 		return err
 	}
 	var iso bool
-	if harn != "" && r.Access != layout.AccessWrite && slices.Contains(r.Harness, harn) {
+	if harn != "" && r.NeedsIsolation() && slices.Contains(r.Harness, harn) {
 		a, err := harness.Load(harn, e.Home.Harnesses())
 		if err != nil {
 			return err
 		}
-		iso = isolates(a)
+		iso = a.Isolates()
 	}
 	switch {
 	case harn != "" && len(r.Harness) == 1 && r.Harness[0] != harn:
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v: this task runs that role on %s alone, the harness its layout or its start gave it, and a task keeps its layout", harn, roleName, []string(r.Harness), r.Harness[0]), Step: fmt.Sprintf("to switch, list both in role %s's harness with %s", roleName, t.layoutEdit())}
 	case harn != "" && !slices.Contains(r.Harness, harn):
 		return &refusal.Refusal{Why: fmt.Sprintf("harness %s is not in role %s's list %v", harn, roleName, []string(r.Harness)), Step: "pick one of them"}
-	case harn != "" && r.Access != layout.AccessWrite && !iso:
-		return &refusal.Refusal{Why: fmt.Sprintf("harness %s cannot isolate, which %s seat %s needs", harn, r.Access, name), Step: fmt.Sprintf("pick an isolate harness from %v", []string(r.Harness))}
+	case harn != "" && r.NeedsIsolation() && !iso:
+		needs := fmt.Sprintf("%s seat %s", r.Access, name)
+		if r.Headless && r.Access == layout.AccessWrite {
+			needs = "headless writer " + name
+		}
+		return &refusal.Refusal{Why: fmt.Sprintf("harness %s cannot isolate, which %s needs", harn, needs), Step: fmt.Sprintf("pick an isolate harness from %v", []string(r.Harness))}
 	}
 	if err := t.restartable(name); err != nil {
 		return err
@@ -63,7 +74,7 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	// A resume refusal comes before the kill.
 	sp := t.harnessSpawn(name, s)
 	_, ierr := t.ident(name)
-	sp.Resume = !fresh && (ierr == nil || s.Ran) && s.Session != "" && !r.Headless
+	sp.Resume = t.shouldResume(s, ierr == nil, fresh)
 	if sp.Resume {
 		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Harnesses())
 		if err == nil {
@@ -73,7 +84,7 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 			return t.resumeErr(name, err)
 		}
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.PaneHost(t, !r.Headless)
 	if err != nil {
 		return err
 	}
@@ -90,12 +101,13 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if fresh {
 		s.Session = ""
 	}
-	if err := t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
+	if err := t.dir.WriteYAMLNoSync(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
-	if err := t.spawn(ctx, e, host, name, false); err != nil {
+	if err := t.spawn(ctx, e, host, name, false, false); err != nil {
 		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
 	}
 	t.revived(host, name)
+	wake = true
 	return nil
 }

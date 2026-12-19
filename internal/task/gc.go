@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,12 @@ const (
 // delete by hand. A record or leftover whose delete failed carries Left, the dir still on disk. A
 // leftover whose task.yaml is gone has no count, and its Note says so.
 func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped, err error) {
+	if e.Seat != "" {
+		return nil, nil, &refusal.Refusal{
+			Why:  fmt.Sprintf("only the lead runs gc, and %s/%s is a seat", e.Task, e.Seat),
+			Step: "ask the lead to run munsu gc",
+		}
+	}
 	dir := e.Home.Done()
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -100,6 +107,9 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		return true
 	}
 	for _, d := range ents {
+		if isDoneMeta(d.Name()) {
+			continue
+		}
 		id, ok := trashed(d)
 		if !ok {
 			continue
@@ -110,12 +120,18 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		} else {
 			note[d.Name()] = unreadableNote
 		}
-		if !dry && !remove(p) {
-			left[d.Name()] = p
+		if !dry {
+			removeDoneIndex(e, id, strings.TrimSuffix(d.Name(), trashSuffix))
+			if !remove(p) {
+				left[d.Name()] = p
+			}
 		}
 		names = append(names, d.Name())
 	}
 	for _, d := range ents {
+		if isDoneMeta(d.Name()) {
+			continue
+		}
 		id, sec, ok := doneName(d.Name())
 		if !ok || !d.IsDir() || !time.Unix(sec, 0).Before(time.Now().Add(-older)) {
 			continue
@@ -144,6 +160,7 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 				stuck = append(stuck, err.Error())
 				break
 			}
+			removeDoneIndex(e, id, d.Name())
 			if !remove(trash) {
 				left[d.Name()] = trash
 			}
@@ -237,26 +254,79 @@ func readRecord(e Env, id, p string) (t Task, ok bool) {
 // nothing of task.yaml, so only a record that may hold some has its task.yaml read. A
 // tasks/.done that cannot be read is its error, never no records.
 func StoppedMail(e Env) (out []Gone, err error) {
-	ents, err := os.ReadDir(e.Home.Done())
+	if rt, rerr := openDoneRoot(e); rerr == nil {
+		if doneIndexed(rt) {
+			names, merr := readRootDirNames(rt, doneMailDir)
+			if errors.Is(merr, fs.ErrNotExist) {
+				rt.Close()
+				return nil, nil
+			}
+			if merr == nil {
+				for _, name := range names {
+					id, _, ok := doneName(name)
+					if !ok {
+						continue
+					}
+					fi, lerr := rt.Lstat(name)
+					if lerr != nil || !fi.IsDir() {
+						_ = rt.Remove(filepath.Join(doneMailDir, name))
+						continue
+					}
+					p := e.Home.Done(name)
+					rec := Task{place: recordPlace(e, id, p)}
+					mail, uerr := rec.UnackedMail(taskdir.Lead)
+					if len(mail) == 0 && uerr == nil {
+						_ = rt.Remove(filepath.Join(doneMailDir, name))
+						continue
+					}
+					if _, ok := readRecord(e, id, p); ok {
+						_, at := recordAt(name)
+						g := Gone{Task: id, At: at, Path: p, Unacked: len(mail)}
+						if uerr != nil {
+							g.Unreadable = esc.OneLine(uerr.Error())
+						}
+						out = append(out, g)
+					}
+				}
+				rt.Close()
+				slices.SortFunc(out, func(a, b Gone) int { return strings.Compare(a.Path, b.Path) })
+				return out, nil
+			}
+		}
+		rt.Close()
+	}
+	f, err := os.Open(e.Home.Done())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range ents {
-		id, _, ok := doneName(d.Name())
-		if !ok || !d.IsDir() {
+	names, err := f.Readdirnames(-1)
+	_ = f.Close()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		if isDoneMeta(name) {
 			continue
 		}
-		p := e.Home.Done(d.Name())
+		id, _, ok := doneName(name)
+		if !ok {
+			continue
+		}
+		p := e.Home.Done(name)
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.IsDir() {
+			continue
+		}
 		rec := Task{place: recordPlace(e, id, p)}
 		mail, err := rec.UnackedMail(taskdir.Lead)
 		if len(mail) == 0 && err == nil {
 			continue
 		}
 		if _, ok := readRecord(e, id, p); ok {
-			_, at := recordAt(d.Name())
+			_, at := recordAt(name)
 			g := Gone{Task: id, At: at, Path: p, Unacked: len(mail)}
 			if err != nil {
 				g.Unreadable = esc.OneLine(err.Error())
@@ -264,6 +334,7 @@ func StoppedMail(e Env) (out []Gone, err error) {
 			out = append(out, g)
 		}
 	}
+	slices.SortFunc(out, func(a, b Gone) int { return strings.Compare(a.Path, b.Path) })
 	return out, nil
 }
 

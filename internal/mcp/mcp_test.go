@@ -11,7 +11,7 @@ import (
 
 func handlers(called *[]string) map[string]Handler {
 	hs := map[string]Handler{}
-	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review, ExchangeOpen, ExchangeReply, ExchangeTrace} {
+	for _, name := range []string{Inbox, Send, Done, Status, Ls, Review, Dismiss, ExchangeOpen, ExchangeReply, ExchangeTrace} {
 		hs[name] = func(_ context.Context, args json.RawMessage) (any, error) {
 			*called = append(*called, name)
 			var p struct {
@@ -57,7 +57,7 @@ func TestScope(t *testing.T) {
 	for role, want := range map[Role][]string{
 		Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
 		Reader: {ExchangeReply, Inbox, Send, Status},
-		Lead:   {ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
+		Lead:   {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 	} {
 		s, err := New(role, "v0", handlers(new([]string)))
 		if err != nil {
@@ -84,6 +84,9 @@ func TestScope(t *testing.T) {
 		{"the lead hands in", Lead, Done, "tool munsu_done is not in a lead's scope"},
 		{"the lead sets a seat's status", Lead, Status, "tool munsu_status is not in a lead's scope"},
 		{"the lead opens a round", Lead, Review, ""},
+		{"a writer dismisses a FAIL", Writer, Dismiss, "tool munsu_dismiss is not in a writer's scope"},
+		{"a reader dismisses a FAIL", Reader, Dismiss, "tool munsu_dismiss is not in a reader's scope"},
+		{"the lead dismisses a FAIL", Lead, Dismiss, ""},
 		{"a reader opens an exchange", Reader, ExchangeOpen, "tool munsu_exchange_open is not in a reader's scope"},
 		{"a reader replies to an exchange", Reader, ExchangeReply, ""},
 		{"the lead replies to an exchange", Lead, ExchangeReply, "tool munsu_exchange_reply is not in a lead's scope"},
@@ -175,5 +178,16 @@ func TestServe(t *testing.T) {
 	}
 	if len(lines) != 9 {
 		t.Fatalf("%d replies, want 9:\n%s", len(lines), out.String())
+	}
+}
+
+func TestDismissSchemaIncludesFinding(t *testing.T) {
+	s, err := New(Lead, "v0", handlers(new([]string)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := s.Handle(context.Background(), []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	if !strings.Contains(string(b), `"finding":{"type":"string"}`) {
+		t.Fatalf("tools/list missing finding property in munsu_dismiss: %s", b)
 	}
 }

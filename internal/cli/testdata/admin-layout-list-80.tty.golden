@@ -1,4 +1,4 @@
- munsu  layout list   9 layouts                                                 
+ munsu  layout list   10 layouts                                                
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
 │ NAME            SOURCE            WRITERS    HARNESSES      ROLES            │
@@ -16,6 +16,8 @@
 │                                                             soldier          │
 │ squad           built-in          2          lead           reviewer,        │
 │                                                             sergeant,        │
+│                                                             soldier          │
+│ writer          built-in          1          lead           reviewer,        │
 │                                                             soldier          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮

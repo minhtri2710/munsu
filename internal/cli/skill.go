@@ -66,10 +66,11 @@ func skill(root *cobra.Command, w io.Writer) error {
 	t, err := template.New("skill").Funcs(template.FuncMap{
 		"ex": func(path string) (string, error) {
 			c, _, err := root.Find(strings.Fields(path)[1:])
-			if err != nil || c.CommandPath() != path || c.Example == "" {
+			ex := commandExample(c)
+			if err != nil || c.CommandPath() != path || ex == "" {
 				return "", fmt.Errorf("no examples for %s", path)
 			}
-			return "   " + strings.ReplaceAll(c.Example, "\n", "\n   "), nil
+			return "   " + strings.ReplaceAll(ex, "\n", "\n   "), nil
 		},
 		"commands": func() string {
 			var b strings.Builder

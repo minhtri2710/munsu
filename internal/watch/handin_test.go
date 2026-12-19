@@ -83,3 +83,33 @@ func TestDoneDuplicateRace(t *testing.T) {
 		t.Fatalf("rounds %+v, results %v", rs, got)
 	}
 }
+
+// TestOpenRoundCrashResumesReaders: if a crash happens after AppendRounds before spawning
+// readers, the next watcher pass resumes spawning the unspawned readers instead of marking the
+// pending hand-in as "duplicate".
+func TestOpenRoundCrashResumesReaders(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.start("t1", "")
+	sha := f.handIn("t1")
+	// Simulate crash right after AppendRounds: round 1 is open on sha, readers have Gen == 0 and no ident.
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: sha, Outcome: taskdir.RoundOpen}))
+	for _, r := range tk.Readers(1) {
+		noErr(t, os.MkdirAll(string(f.sd("t1", r)), 0o700))
+		noErr(t, tk.Dir().WriteYAML(f.sd("t1", r).SeatYAML(), &taskdir.Seat{Role: "reviewer"}))
+	}
+
+	f.files()
+	for _, r := range tk.Readers(1) {
+		st := f.seat("t1", r)
+		if st.Gen != 1 {
+			t.Fatalf("reader %s gen = %d, want 1 (resumed)", r, st.Gen)
+		}
+		if _, err := f.sd("t1", r).ReadIdent(); err != nil {
+			t.Fatalf("reader %s ident err = %v, want spawned", r, err)
+		}
+	}
+	if got := f.handins("t1", "soldier-1"); !slices.Equal(got, []string{"ok"}) {
+		t.Fatalf("hand-in results = %v, want [ok] (not duplicate)", got)
+	}
+}

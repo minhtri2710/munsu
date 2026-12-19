@@ -22,7 +22,7 @@ func (a *app) mcpCmd() *cobra.Command {
 	var id, seat string
 	serve := &cobra.Command{Use: "serve", Short: "Serve the tools of this seat's role, or the lead's, over MCP on stdio", Args: args(0, 0),
 		Long: "Serve the tools of this seat's role over the Model Context Protocol on stdin and stdout until stdin ends. A writer seat gets " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Done + ", " + mcp.Status + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeReply +
-			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + " and " + mcp.ExchangeOpen + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Review + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeTrace +
+			"; a reader seat, or one that neither writes nor reads, gets the same without " + mcp.Done + " and " + mcp.ExchangeOpen + "; the lead, outside a seat, gets " + mcp.Ls + ", " + mcp.Inbox + ", " + mcp.Send + ", " + mcp.Review + ", " + mcp.Dismiss + ", " + mcp.ExchangeOpen + " and " + mcp.ExchangeTrace +
 			". A tool outside the role is neither listed nor callable. The seat is MUNSU_TASK and MUNSU_SEAT; outside a seat, --task and --seat bind one.",
 		Example: `# in an MCP client's config, run from a seat's pane or the lead's
 munsu mcp serve
@@ -218,6 +218,19 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				return nil, err
 			}
 			return traceResult{Task: p.ID, Exchanges: xs}, nil
+		}
+		hs[mcp.Dismiss] = func(_ context.Context, raw json.RawMessage) (any, error) {
+			var p struct {
+				ID      string `json:"id"`
+				Seat    string `json:"seat"`
+				Sha     string `json:"sha"`
+				Finding string `json:"finding"`
+				Reason  string `json:"reason"`
+			}
+			if err := mcp.Decode(raw, &p); err != nil {
+				return nil, err
+			}
+			return task.DismissFinding(a.e, p.ID, p.Seat, p.Sha, p.Finding, p.Reason)
 		}
 		hs[mcp.Review] = func(ctx context.Context, raw json.RawMessage) (any, error) {
 			var p struct {

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -16,8 +17,8 @@ import (
 const maxSteps = 999
 
 var (
-	nameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
-	varRE  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	nameRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
+	varRE  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`) })
 )
 
 type Definition struct {
@@ -41,7 +42,7 @@ func List(h store.Home) ([]string, error) {
 	entries, err := readDir(h.Formulas())
 	names := []string{}
 	for _, entry := range entries {
-		if n, ok := strings.CutSuffix(entry.Name(), ".yaml"); ok && entry.Type().IsRegular() && nameRE.MatchString(n) {
+		if n, ok := strings.CutSuffix(entry.Name(), ".yaml"); ok && entry.Type().IsRegular() && nameRE().MatchString(n) {
 			names = append(names, n)
 		}
 	}
@@ -50,7 +51,7 @@ func List(h store.Home) ([]string, error) {
 
 func Load(h store.Home, name string) (Definition, error) {
 	var d Definition
-	if !nameRE.MatchString(name) {
+	if !nameRE().MatchString(name) {
 		return d, fmt.Errorf("invalid formula name %q; use lowercase letters, digits and hyphens", name)
 	}
 	path := h.Formulas(name + ".yaml")
@@ -76,14 +77,14 @@ func (d Definition) validate(name string) error {
 	}
 	sample := make(map[string]string, len(d.Vars))
 	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
-		if !varRE.MatchString(key) {
+		if !varRE().MatchString(key) {
 			return fmt.Errorf("invalid variable name %q", key)
 		}
 		sample[key] = "value"
 	}
 	byID := make(map[string]Step, len(d.Steps))
 	for _, s := range d.Steps {
-		if !nameRE.MatchString(s.ID) {
+		if !nameRE().MatchString(s.ID) {
 			return fmt.Errorf("invalid step id %q; use lowercase letters, digits and hyphens", s.ID)
 		}
 		if _, ok := byID[s.ID]; ok {
@@ -186,7 +187,7 @@ func expand(src string, values map[string]string) (string, error) {
 			return out.String(), nil
 		}
 		key, rest, ok := strings.Cut(expr, "}")
-		if !ok || !varRE.MatchString(key) {
+		if !ok || !varRE().MatchString(key) {
 			return "", fmt.Errorf("invalid variable reference; use ${name}")
 		}
 		v, ok := values[key]

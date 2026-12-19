@@ -679,6 +679,11 @@ func TestVerifyHeadless(t *testing.T) {
 			"echo '{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"stopReason\":\"end_turn\",\"usage\":{\"inputTokens\":7,\"outputTokens\":3}}}'\n" +
 			"while :; do sleep 1; done\n"
 	}
+	// A headless writer commits in its own tree and hands in by writing rw/done beside $MUNSU_BUSY,
+	// as munsu done does; its reader beside it only replies.
+	writer := strings.Replace(head, "hand_in: true, prompt: soldier.md}", "hand_in: true, prompt: soldier.md, headless: true, worktree: git-worktree}", 1)
+	commit := "[ \"$MUNSU_SEAT\" = soldier-1 ] || exit 0\ntouch munsu-verify && git add munsu-verify && git commit -qm verify && " +
+		"printf 'sha: %s\\nbody: verify\\n' \"$(git rev-parse HEAD)\" > \"$(dirname \"$MUNSU_BUSY\")/done\"\n"
 	for _, tc := range []struct {
 		name, layout, out, run   string
 		pane, block, acp, cancel bool
@@ -686,12 +691,14 @@ func TestVerifyHeadless(t *testing.T) {
 	}{
 		{"a reply that opens with PASS", head, result("PASS ok"), "", false, false, false, false, "spawn run reply plant", ""},
 		{"a reply that opens with PASS from a run that fails", head, result("PASS ok"), "exit 3\n", false, false, false, false, "spawn !run plant", "failed its live pass"},
-		{"a reply that opens with FAIL", head, result("FAIL no"), "", false, false, false, false, "spawn run !reply plant", "failed its live pass for git-worktree; a failed run or reply check shows the end of the run's output"},
+		{"a reply that opens with FAIL", head, result("FAIL no"), "", false, false, false, false, "spawn run !reply plant", "failed its live pass for git-worktree headless; a failed run, reply or handin check shows the end of the run's output"},
 		{"output that is no result", head, "not json\n", "", false, false, false, false, "spawn run !reply plant", "failed its live pass"},
 		{"a run that never ends", head, "", "while :; do sleep 1; done\n", false, false, false, false, "spawn !run plant", "failed its live pass"},
 		{"a run its caller stops", head, "", "while :; do sleep 1; done\n", false, false, false, true, "spawn !run plant", "failed its live pass"},
 		{"an ACP turn that ends with PASS", head, "", acpAgent("PASS ok", ""), false, false, true, false, "spawn run reply plant", ""},
 		{"an ACP agent that exits before its turn ends", head, "", acpAgent("PASS ok", "exit 3\n"), false, false, true, false, "spawn !run plant", "failed its live pass"},
+		{"a writer that commits and hands in", writer, result("PASS ok"), commit, false, false, false, false, "spawn run handin plant spawn run reply plant", ""},
+		{"a writer that replies PASS and commits nothing", writer, result("PASS ok"), "", false, false, false, false, "spawn run !handin plant spawn run reply plant", "failed its live pass for git-worktree headless writer"},
 		{"no headless role", duo, "", "", false, false, false, false, "", "layout duo runs fake only in pane roles; run munsu harness verify fake --project p"},
 		{"pane verify of only a headless role", strings.Replace(head, "soldier: {harness: fake,", "soldier: {harness: other,", 1), "", "", true, false, false, false, "", "layout duo runs fake only in headless roles; run munsu harness verify fake --project p --headless"},
 		{"a harness with no headless block", head, "", "", false, true, false, false, "", "harness fake has no headless block"},
@@ -749,7 +756,7 @@ func TestVerifyHeadless(t *testing.T) {
 			if took := time.Since(began); took > 20*time.Second {
 				t.Fatalf("verify took %v", took)
 			}
-			if argv, _ := os.ReadFile(filepath.Join(bin, "argv")); len(ps) > 0 && !strings.Contains(string(argv), "You run headless") {
+			if argv, _ := os.ReadFile(filepath.Join(bin, "argv")); len(ps) > 0 && !strings.Contains(string(argv), "Headless:") {
 				t.Fatalf("the run was not sent the prompt: %q", argv)
 			}
 			var got []string
@@ -757,7 +764,7 @@ func TestVerifyHeadless(t *testing.T) {
 				for _, c := range p.Checks {
 					got = append(got, map[bool]string{true: "", false: "!"}[c.OK]+c.Name)
 				}
-				if !p.Headless || p.Seat != "reviewer-1.r1" || p.Args != argsKey(adapter, "", "") {
+				if !p.Headless || p.Seat != map[bool]string{false: "reviewer-1.r1", true: "soldier-1"}[p.Writer] || p.Args != argsKey(adapter, "", "") {
 					t.Fatalf("pass %+v", p)
 				}
 				if ok := p.Usage != nil && *p.Usage == (harness.Usage{InputTokens: 7, OutputTokens: 3, CostUSD: 0.5, Tokens: true, Cost: true}); ok != (strings.Contains(tc.out, "usage") || tc.acp && tc.errWords == "") {
@@ -768,12 +775,12 @@ func TestVerifyHeadless(t *testing.T) {
 				t.Fatalf("checks %q, want %q", strings.Join(got, " "), tc.want)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)
-			k := harness.Key{Provider: "git-worktree", Args: argsKey(adapter, "", ""), Headless: true}
+			k := harness.Key{Provider: "git-worktree", Args: argsKey(adapter, "", ""), Headless: true, Writer: tc.layout == writer}
 			passed, _ := v.Pass("fake", "1.0", k)
 			paneOK, _ := v.Pass("fake", "1.0", harness.Key{Provider: k.Provider, Args: k.Args})
 			_, failed := v.Failure("fake", "1.0", k)
 			_, paneFailed := v.Failure("fake", "1.0", harness.Key{Provider: k.Provider, Args: k.Args})
-			if passed != (tc.want == "spawn run reply plant") || failed != (tc.want != "" && !passed) || paneOK || paneFailed {
+			if passed != (tc.want != "" && tc.errWords == "") || failed != (tc.want != "" && !passed) || paneOK || paneFailed {
 				t.Fatalf("headless pass %v failure %v, pane pass %v failure %v: %+v", passed, failed, paneOK, paneFailed, v)
 			}
 			if left, _ := filepath.Glob(f.e.Home.Verify("*")); len(left) != 0 {
@@ -828,6 +835,7 @@ func TestNeeds(t *testing.T) {
 		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), false, nil},
 		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), false, []Need{need("git-worktree", "--x"), need("git-worktree")}},
 		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), true, []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}}}},
+		{"a headless writer with no harness skips one that cannot isolate", strings.Replace(strings.ReplaceAll(duo, "harness: fake, ", ""), "hand_in: true,", "hand_in: true, headless: true,", 1), true, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

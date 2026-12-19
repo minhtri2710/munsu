@@ -10,9 +10,12 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/proc"
 )
 
 func read(t *testing.T, p string) string {
@@ -59,6 +62,12 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		}, "escapes"},
 		{"write into the inbox", func(string, string) error { return nil }, func(d string) error { return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600) }, ""},
 		{"write into an inbox swapped for a link", swap, func(d string) error { return Dir(d).WriteFile(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600) }, "escapes"},
+		{"write nosync into the inbox", func(string, string) error { return nil }, func(d string) error {
+			return Dir(d).WriteYAMLNoSync(filepath.Join(d, "seats/b/inbox/m"), map[string]int{"k": 1})
+		}, ""},
+		{"write nosync into an inbox swapped for a link", swap, func(d string) error {
+			return Dir(d).WriteFileNoSync(filepath.Join(d, "seats/b/inbox/m"), []byte("x"), 0o600)
+		}, "escapes"},
 		{"put into the inbox", func(string, string) error { return nil }, func(d string) error {
 			return Dir(d).Put(filepath.Join(d, "seats/b/inbox"), "k", []byte("x"), time.Now())
 		}, ""},
@@ -148,7 +157,8 @@ func TestFormats(t *testing.T) {
 	if got, want := read(t, d.Round()), "1 aa open\n1 aa FAIL\n2 bb open\n"; got != want {
 		t.Errorf("round file %q, want %q", got, want)
 	}
-	noErr(t, os.WriteFile(d.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600))
+	// A line on another sha ends no round.
+	noErr(t, os.WriteFile(d.Round(), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 aa PASS\n2 bb STALLED\n3 cc open\n3 aa PASS\n"), 0o600))
 	if rs, _ := d.Rounds(); !slices.Equal(rs, []Round{{1, "aa", RoundFail}, {2, "bb", RoundStalled}, {3, "cc", RoundOpen}}) {
 		t.Errorf("Rounds = %+v", rs)
 	}
@@ -281,8 +291,28 @@ func TestFormats(t *testing.T) {
 		t.Errorf("pages read %v", seqs)
 	}
 
-	// Spent counts a headless seat's run not yet collected, and nothing for a pane seat or a
-	// generation collected.
+	// A torn tail longer than eventTail (4 KiB) still preserves the last valid seq.
+	dLongTorn := Dir(t.TempDir())
+	for range 5 {
+		if _, err := dLongTorn.AppendEvent(Event{Kind: EventRoundOpened}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f, err = os.OpenFile(dLongTorn.Events(), os.O_WRONLY|os.O_APPEND, 0)
+	if err == nil {
+		_, err = f.WriteString(`{"seq":6,"kind":"torn","detail":"` + strings.Repeat("z", eventTail+1024))
+		f.Close()
+	}
+	noErr(t, err)
+	if ev, err := dLongTorn.AppendEvent(Event{Kind: EventTaskStopped}); err != nil || ev.Seq != 6 {
+		t.Errorf("AppendEvent after >4KiB torn line = %+v %v, want seq 6", ev, err)
+	}
+	if evs, err := dLongTorn.ReadEvents(5); err != nil || len(evs) != 1 || evs[0].Seq != 6 || evs[0].Kind != EventTaskStopped {
+		t.Errorf("ReadEvents(5) after >4KiB torn line = %+v %v, want single seq 6", evs, err)
+	}
+
+	// Spent counts a headless seat's run not yet collected (including an uncollected Launch
+	// record without ident), and nothing for a pane seat or a generation collected.
 	for _, tc := range []struct {
 		st            Seat
 		headless, ran bool
@@ -292,11 +322,48 @@ func TestFormats(t *testing.T) {
 		{Seat{Gen: 2, Collected: 1, Usage: &Usage{Runs: 1}}, true, false, 1, 0},
 		{Seat{Gen: 2, Collected: 2, Usage: &Usage{Runs: 2}}, true, true, 2, 0},
 		{Seat{Gen: 2}, false, true, 0, 0},
+		{Seat{Gen: 2, Collected: 1, Usage: &Usage{Runs: 1}, Launch: &Launch{Gen: 2, State: LaunchPending}}, true, false, 1, 1},
+		{Seat{Gen: 1, Launch: &Launch{Gen: 1, State: LaunchUncertain}}, true, false, 0, 1},
+		{Seat{Gen: 2, Collected: 1, Usage: &Usage{Runs: 1}, Launch: &Launch{Gen: 1, State: LaunchUncertain}}, true, false, 1, 0},
+		{Seat{Gen: 2, Collected: 2, Usage: &Usage{Runs: 2}, Launch: &Launch{Gen: 2, State: LaunchPending}}, true, false, 2, 0},
+		{Seat{Gen: 2, Launch: &Launch{Gen: 2, State: LaunchUncertain}}, false, false, 0, 0},
 	} {
 		u := tc.st.Spent(tc.headless, tc.ran)
-		if (u == nil) != (tc.runs == 0) || u != nil && (u.Runs != tc.runs || u.Uncollected != tc.unknown) {
+		if (u == nil) != (tc.runs == 0 && tc.unknown == 0) || u != nil && (u.Runs != tc.runs || u.Uncollected != tc.unknown) {
 			t.Errorf("Spent(%+v, %v, %v) = %+v", tc.st, tc.headless, tc.ran, u)
 		}
+	}
+
+	// Seat.Launch YAML round-trip, backward compatibility when omitted, and Launch helpers.
+	launchAt := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	owner := proc.Ident{PID: 4242, Start: launchAt, Boot: "boot-1", Ticks: 99, Program: "munsu"}
+	withLaunch := Seat{
+		Role: "reviewer", Harness: "claude", Gen: 2,
+		Launch: &Launch{Gen: 2, At: launchAt, Owner: owner, State: LaunchUncertain},
+	}
+	noErr(t, d.WriteYAML(s.SeatYAML(), &withLaunch))
+	gotSeat, err := s.Seat()
+	noErr(t, err)
+	if gotSeat.Launch == nil || gotSeat.Launch.Gen != 2 || !gotSeat.Launch.At.Equal(launchAt) ||
+		gotSeat.Launch.Owner != owner || gotSeat.Launch.State != LaunchUncertain || !gotSeat.HasUncertainLaunch() {
+		t.Errorf("Seat.Launch round-trip = %+v", gotSeat.Launch)
+	}
+	gotSeat.Gen = 3
+	if gotSeat.HasUncertainLaunch() {
+		t.Errorf("HasUncertainLaunch() = true for stale Launch.Gen %d != Seat.Gen %d", gotSeat.Launch.Gen, gotSeat.Gen)
+	}
+	gotSeat.Gen = 2
+	gotSeat.ClearLaunch()
+	if gotSeat.Launch != nil || gotSeat.HasUncertainLaunch() {
+		t.Errorf("ClearLaunch left %+v", gotSeat.Launch)
+	}
+	noErr(t, d.WriteYAML(s.SeatYAML(), gotSeat))
+	if raw := read(t, s.SeatYAML()); strings.Contains(raw, "launch:") {
+		t.Errorf("omitted Launch serialized into seat.yaml: %q", raw)
+	}
+	noErr(t, os.WriteFile(s.SeatYAML(), []byte("role: reviewer\nharness: claude\ngen: 1\n"), 0o600))
+	if oldSeat, err := s.Seat(); err != nil || oldSeat.Launch != nil || oldSeat.HasUncertainLaunch() {
+		t.Errorf("legacy seat.yaml without launch = %+v %v", oldSeat, err)
 	}
 	// A sum past its type's largest value stays there and counts as incomplete.
 	big := Usage{InputTokens: math.MaxInt64, CostUSD: math.MaxFloat64, Runs: 1}
@@ -335,6 +402,164 @@ func FuzzParseName(f *testing.F) {
 			t.Fatalf("ParseName(%q) = %+v, ParseName(%q) = %+v %v", s, n, n.String(), again, ok)
 		}
 	})
+}
+
+// TestOpenFileAndAppendEventConcurrentCreate pins that concurrent first-append creation succeeds
+// with contiguous seqs, while a dangling symlink escaping the task dir and a missing parent dir
+// still fail cleanly.
+func TestOpenFileAndAppendEventConcurrentCreate(t *testing.T) {
+	const (
+		trials     = 5
+		goroutines = 24
+	)
+	for trial := range trials {
+		d := Dir(filepath.Join(t.TempDir(), "task"))
+		noErr(t, os.MkdirAll(string(d), 0o700))
+
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make(chan error, goroutines)
+		for g := range goroutines {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				<-start
+				if _, err := d.AppendEvent(Event{Kind: EventTaskStarted, Detail: fmt.Sprintf("g=%d", id)}); err != nil {
+					errs <- fmt.Errorf("trial %d g=%d: %w", trial, id, err)
+				}
+			}(g)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			t.Error(err)
+		}
+
+		evs, err := d.ReadEvents(0)
+		noErr(t, err)
+		if len(evs) != goroutines {
+			t.Fatalf("trial %d: got %d events, want %d", trial, len(evs), goroutines)
+		}
+		for i, ev := range evs {
+			if want := int64(i + 1); ev.Seq != want {
+				t.Fatalf("trial %d: ev[%d].Seq = %d, want %d", trial, i, ev.Seq, want)
+			}
+		}
+	}
+
+	// Dangling symlink escaping the task dir at events.jsonl must be refused without creating the target.
+	d, outside := Dir(filepath.Join(t.TempDir(), "task")), t.TempDir()
+	noErr(t, os.MkdirAll(string(d), 0o700))
+	target := filepath.Join(outside, "escaped.jsonl")
+	noErr(t, os.Symlink(target, d.Events()))
+	if _, err := d.AppendEvent(Event{Kind: EventTaskStarted}); err == nil || !strings.Contains(err.Error(), "escapes") {
+		t.Errorf("AppendEvent on escaping dangling symlink = %v, want escapes error", err)
+	}
+	if _, err := os.Lstat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("escaping symlink target stat = %v, want ErrNotExist", err)
+	}
+
+	// Missing parent directory must return fs.ErrNotExist promptly.
+	if f, err := d.OpenFile(filepath.Join(string(d), "missing", "events.jsonl"), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600); !errors.Is(err, fs.ErrNotExist) {
+		if f != nil {
+			f.Close()
+		}
+		t.Errorf("OpenFile with missing parent = %v, want ErrNotExist", err)
+	}
+}
+
+func TestChecksAndFindingDismissals(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	d := Dir(filepath.Join(root, "t1"))
+	outside := filepath.Join(root, "secret.txt")
+	noErr(t, os.MkdirAll(string(d), 0o700))
+	noErr(t, os.WriteFile(outside, []byte("secret"), 0o600))
+
+	// Valid 40-hex SHA round-trips; invalid SHA is refused.
+	sha := strings.Repeat("a", 40)
+	if got := d.Checks("../escape"); got != "" {
+		t.Fatalf("Checks(../escape) = %q, want empty", got)
+	}
+	rec := CheckRecord{
+		UUID:   "u1",
+		Sha:    sha,
+		Passed: true,
+		Results: []CheckResult{{
+			Name:     "unit",
+			Command:  []string{"go", "test"},
+			OK:       true,
+			ExitCode: 0,
+			At:       time.Unix(1700000000, 0).UTC(),
+		}},
+		At: time.Unix(1700000000, 0).UTC(),
+	}
+	noErr(t, d.WriteChecks(rec))
+	got, err := d.ReadChecks(sha)
+	noErr(t, err)
+	if got.UUID != "u1" || got.Sha != sha || !got.Passed || len(got.Results) != 1 || !got.Results[0].OK {
+		t.Fatalf("ReadChecks = %+v", got)
+	}
+
+	// ReadFile refuses escaping symlinks planted in the task dir.
+	link := filepath.Join(string(d), "round")
+	noErr(t, os.Symlink(outside, link))
+	if _, err := d.Rounds(); err == nil {
+		t.Fatal("Rounds followed escaping symlink")
+	}
+
+	// ParseFindings extracts unique structured IDs across supported prefixes.
+	body := "FINDING F1: race condition\n- [F2] unchecked error\n* finding:F3 stale lock\nFINDING F1: duplicate\nplain line\n"
+	if fs := ParseFindings(body); !slices.Equal(fs, []string{"F1", "F2", "F3"}) {
+		t.Fatalf("ParseFindings = %v, want [F1 F2 F3]", fs)
+	}
+
+	// Per-finding dismissals validate IDs and write exclusively.
+	sd := d.Seat("reviewer-1.r1")
+	noErr(t, d.Mkdir(string(sd)))
+	if err := sd.WriteFindingDismissal("../bad", Dismissal{Reason: "x"}); err == nil {
+		t.Fatal("WriteFindingDismissal allowed path traversal")
+	}
+	dx := Dismissal{UUID: "u1", Round: 1, Sha: sha, Seat: "reviewer-1.r1", Request: "q1", Reason: "false positive"}
+	noErr(t, sd.WriteFindingDismissal("F1", dx))
+	if err := sd.WriteFindingDismissal("F1", dx); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second WriteFindingDismissal = %v, want ErrExist", err)
+	}
+	// Case-distinct finding IDs (F1 vs f1) do not collide even on case-insensitive filesystems.
+	dxLower := Dismissal{UUID: "u1", Round: 1, Sha: sha, Seat: "reviewer-1.r1", Request: "q1", Reason: "lowercase finding"}
+	noErr(t, sd.WriteFindingDismissal("f1", dxLower))
+	gotUpper, err := sd.ReadFindingDismissal("F1")
+	noErr(t, err)
+	gotLower, err := sd.ReadFindingDismissal("f1")
+	noErr(t, err)
+	if gotUpper.Finding != "F1" || gotUpper.Reason != "false positive" || gotLower.Finding != "f1" || gotLower.Reason != "lowercase finding" {
+		t.Fatalf("case-distinct dismissals = %+v, %+v", gotUpper, gotLower)
+	}
+	all, err := sd.ReadDismissals()
+	noErr(t, err)
+	if len(all) != 2 || all[0].Finding != "F1" || all[1].Finding != "f1" {
+		t.Fatalf("ReadDismissals = %+v, want [F1 f1]", all)
+	}
+
+	// Replacing seats/<reader> with a symlink escaping the task dir fails closed on ReadMark,
+	// ReadDismissal, and ReadDismissals.
+	forgedDir := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "verdict"), []byte("PASS q1\n"), 0o600))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "dismissed"), []byte("uuid: u1\nround: 1\nsha: "+sha+"\nseat: reviewer-2.r1\nrequest: q1\nreason: forged\n"), 0o600))
+	noErr(t, os.MkdirAll(filepath.Join(forgedDir, "dismissals"), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "dismissals", "4631.yaml"), []byte("uuid: u1\nround: 1\nsha: "+sha+"\nseat: reviewer-2.r1\nrequest: q1\nfinding: F1\nreason: forged\n"), 0o600))
+	escapingSeat := d.Seat("reviewer-2.r1")
+	noErr(t, os.Symlink(forgedDir, string(escapingSeat)))
+	if _, err := escapingSeat.ReadMark(); err == nil {
+		t.Fatal("ReadMark followed escaping seat symlink")
+	}
+	if _, err := escapingSeat.ReadDismissal(); err == nil {
+		t.Fatal("ReadDismissal followed escaping seat symlink")
+	}
+	if _, err := escapingSeat.ReadDismissals(); err == nil {
+		t.Fatal("ReadDismissals followed escaping seat symlink")
+	}
 }
 
 func noErr(t testing.TB, err error) {

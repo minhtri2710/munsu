@@ -36,8 +36,8 @@ successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |
 | `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
 
-A task has `id`, `uuid`, `project`, `layout`, `host`, optional `parent`, and `state` (`live`,
-`stopped`, or `queued`). Use the UUID to distinguish different runs that reuse the same human-readable ID.
+A task has `id`, `uuid`, `project`, `layout`, `host`, optional `parent`, `state` (`live`,
+`stopped`, or `queued`), and `unreviewed`, the SHA of a hand-in no round reviews, which is not a PASS. Use the UUID to distinguish different runs that reuse the same human-readable ID.
 A queued start is not a live task; inspect it with `munsu queue` until it starts.
 Starts use normal project, layout, and harness checks and do not wait for an agent result.
 Supply `harness` (for example, `"harness":"pi"`) if the layout or config leaves roles without a
@@ -62,7 +62,7 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
 [state](state.md)): the live task's, or the newest stopped record's when the id is not live. Each
 event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, and a `headless.completed` event also has `gen`, `harness` and `usage`; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
-`task.started`, `round.opened`, `round.closed`, `exchange.opened`, `exchange.settled`,
+`task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`,
 `headless.completed` and `task.stopped`; ignore kinds you do not know. A task started before the
 journal existed has no events.
 

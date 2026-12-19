@@ -191,8 +191,11 @@ func (t *Task) voted(seat string) bool {
 }
 
 // ReaderEnded reports whether seat is a reader outside the open round. While the round file
-// cannot be read no reader has ended.
+// cannot be read no reader has ended. Only a reader's asks for the round file.
 func (t *Task) ReaderEnded(seat string) bool {
+	if !t.reader(seat) {
+		return false
+	}
 	rs, err := t.dir.Rounds()
 	return t.ReaderEndedIn(seat, rs, err)
 }
@@ -200,13 +203,18 @@ func (t *Task) ReaderEnded(seat string) bool {
 // ReaderEndedIn is ReaderEnded with rs and rerr the round file as one read gave it, for a caller
 // that asks of many seats.
 func (t *Task) ReaderEndedIn(seat string, rs []taskdir.Round, rerr error) bool {
-	n, ok := taskdir.ParseName(seat)
-	if !ok {
+	n, _ := taskdir.ParseName(seat)
+	open := len(rs) > 0 && rs[len(rs)-1].Outcome == taskdir.RoundOpen && rs[len(rs)-1].N == n.Round
+	return t.reader(seat) && rerr == nil && !open
+}
+
+// reader reports whether seat is a reader of t's layout; only a reader's name carries a round.
+func (t *Task) reader(seat string) bool {
+	if n, ok := taskdir.ParseName(seat); !ok || n.Round == 0 {
 		return false
 	}
 	_, r, err := t.role(seat)
-	open := len(rs) > 0 && rs[len(rs)-1].Outcome == taskdir.RoundOpen && rs[len(rs)-1].N == n.Round
-	return err == nil && rerr == nil && r.Access == layout.AccessRead && !open
+	return err == nil && r.Access == layout.AccessRead
 }
 
 func (t *Task) NotSpawned(seat string) error {

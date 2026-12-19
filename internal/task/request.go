@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -180,7 +181,7 @@ func (q Request) Validate(e Env, t *Task, seat string) *refusal.Refusal {
 }
 
 // plainArg is a request field the lead's command quotes as is.
-var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
+var plainArg = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`) })
 
 // LeadCommand is the lead's own command for valid request q of a seat of a task in project,
 // with TEXT in place of its text, which reaches only a brief; "" when a field is not a plain
@@ -195,7 +196,7 @@ func (q Request) LeadCommand(project string) string {
 			cmd += " " + flag
 		}
 		cmd += " " + v
-		plain = plain && plainArg.MatchString(v)
+		plain = plain && plainArg().MatchString(v)
 	}
 	switch q.Kind {
 	case RequestSpawn:

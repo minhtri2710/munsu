@@ -10,6 +10,11 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -38,6 +43,13 @@ type Prompt struct {
 type Defaults struct {
 	Host, Worktree, Layout string
 	Roles                  map[string]Role
+	RequiredChecks         []RequiredCheck `yaml:"required_checks,omitempty"`
+}
+
+type RequiredCheck struct {
+	Name    string        `yaml:"name"`
+	Command []string      `yaml:"command"`
+	Timeout time.Duration `yaml:"timeout,omitempty"`
 }
 
 const DefaultRoles = "defaults.roles"
@@ -76,6 +88,7 @@ type Project struct {
 	DisabledPlugins                    []string                  `yaml:"disabled_plugins,omitempty"`
 	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys,omitempty"`
 	Roles                              map[string]Role           `yaml:",omitempty"`
+	RequiredChecks                     []RequiredCheck           `yaml:"required_checks,omitempty"`
 }
 
 func Load(h store.Home) (*Config, error) {
@@ -156,7 +169,30 @@ var places = []store.Place{
 	{T: reflect.TypeFor[Config](), Where: "at the top level"}, {T: reflect.TypeFor[Defaults](), Where: "under defaults"},
 	{T: reflect.TypeFor[Project](), Where: "in a project"}, {T: reflect.TypeFor[Role](), Where: "in a role"},
 	{T: reflect.TypeFor[Prompt](), Where: "in a prompts entry"}, {T: reflect.TypeFor[PluginConfig](), Where: "under plugins"},
-	{T: reflect.TypeFor[Pin](), Where: "in a plugin pin"},
+	{T: reflect.TypeFor[Pin](), Where: "in a plugin pin"}, {T: reflect.TypeFor[RequiredCheck](), Where: "in a required_checks entry"},
+}
+
+var checkNameRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`) })
+
+func validateRequiredChecks(path, where string, checks []RequiredCheck) error {
+	seen := map[string]bool{}
+	for i, chk := range checks {
+		name := strings.TrimSpace(chk.Name)
+		if name == "" || name != chk.Name || name == "." || name == ".." || !checkNameRE().MatchString(name) {
+			return badConfig{fmt.Errorf("%s: %s[%d].name %q is not a valid check name; use 1-64 letters, digits, dots, underscores or hyphens", path, where, i, chk.Name), true}
+		}
+		if seen[name] {
+			return badConfig{fmt.Errorf("%s: %s has duplicate check name %q", path, where, name), true}
+		}
+		seen[name] = true
+		if len(chk.Command) == 0 || strings.TrimSpace(chk.Command[0]) == "" {
+			return badConfig{fmt.Errorf("%s: %s[%d] (%s): command must be non-empty", path, where, i, name), true}
+		}
+		if chk.Timeout < 0 {
+			return badConfig{fmt.Errorf("%s: %s[%d] (%s): timeout %s must be >= 0", path, where, i, name, chk.Timeout), true}
+		}
+	}
+	return nil
 }
 
 func Parse(h store.Home, data []byte) (*Config, error) {
@@ -170,6 +206,14 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
 		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Config(), c.MaxLoad), true}
 	}
+	if err := validateRequiredChecks(h.Config(), "defaults.required_checks", c.Defaults.RequiredChecks); err != nil {
+		return nil, err
+	}
+	for name, p := range c.Projects {
+		if err := validateRequiredChecks(h.Config(), "projects."+name+".required_checks", p.RequiredChecks); err != nil {
+			return nil, err
+		}
+	}
 	if c.MaxTasks == 0 {
 		c.MaxTasks = DefaultMaxTasks
 	}
@@ -178,16 +222,30 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 
 const DefaultMaxTasks = 16
 
+// DefaultLayout is the layout of a project and home that set none: one writer, reviewed only
+// when the lead asks.
+const DefaultLayout = "writer"
+
 func (c *Config) Host(project string) string {
 	return cmp.Or(c.Projects[project].Host, c.Defaults.Host)
 }
 
 func (c *Config) Layout(project string) string {
-	return cmp.Or(c.Projects[project].Layout, c.Defaults.Layout)
+	return cmp.Or(c.Projects[project].Layout, c.Defaults.Layout, DefaultLayout)
 }
 
 func (c *Config) Worktree(project string) string {
 	return cmp.Or(c.Projects[project].Worktree, c.Defaults.Worktree, worktree.Direct)
+}
+
+func (c *Config) RequiredChecks(project string) []RequiredCheck {
+	if cs := c.Projects[project].RequiredChecks; len(cs) > 0 {
+		return slices.Clone(cs)
+	}
+	if len(c.Defaults.RequiredChecks) > 0 {
+		return slices.Clone(c.Defaults.RequiredChecks)
+	}
+	return nil
 }
 
 func (c *Config) HasProject(name string) error {

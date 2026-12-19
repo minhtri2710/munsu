@@ -18,11 +18,20 @@ const MaxBody = 256 << 10
 // MaxRequest caps a seat request file in rw/req.
 const MaxRequest = 64 << 10
 
-// Handin is rw/done: a writer's hand-in carries the sha, a reader's the verdict.
+// Handin is rw/done: a writer's hand-in carries the sha and Gen, the generation of the seat's
+// run that made it, a reader's the verdict.
 type Handin struct {
 	Verdict string `yaml:"verdict,omitempty"`
 	Sha     string `yaml:"sha,omitempty"`
+	Gen     int    `yaml:"gen,omitempty"`
 	Body    string `yaml:"body"`
+}
+
+// Answer is a hand-in the watcher answered, answered/handin/<request id>: the hand-in, then its
+// Result, written last.
+type Answer struct {
+	Handin `yaml:",inline"`
+	Result string `yaml:"result,omitempty"`
 }
 
 // HandinWait is the done hook that holds a pending hand-in: the plugin that asked to retry, the

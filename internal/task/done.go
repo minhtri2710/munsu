@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
@@ -73,12 +75,17 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
 		left, _ = g.Files(ctx, false)
+		// The run's own generation, which a restart that rewrote seat.yaml meanwhile leaves as it was.
+		h.Gen, _ = strconv.Atoi(e.getenv(harness.GenEnv))
 	}
 	if r.Access != layout.AccessRead {
 		err := t.dir.WriteYAML(t.SeatDir(e.Seat).Done(), h)
-		if err == nil && len(left) > 0 {
-			e.warn(fmt.Sprintf("handed in %s, the commit alone; %s left out, uncommitted or untracked in your tree: %s",
-				h.Sha, Count(len(left), "file"), fileList(left[:min(len(left), fileCap)], len(left))))
+		if err == nil {
+			store.WakeWatch(e.Home)
+			if len(left) > 0 {
+				e.warn(fmt.Sprintf("handed in %s, the commit alone; %s left out, uncommitted or untracked in your tree: %s",
+					h.Sha, Count(len(left), "file"), fileList(left[:min(len(left), fileCap)], len(left))))
+			}
 		}
 		return err
 	}
@@ -98,6 +105,9 @@ func Done(ctx context.Context, e Env, verdict string, body []byte) error {
 		var pending taskdir.Handin
 		store.ReadYAML(t.SeatDir(e.Seat).Done(), 1<<20, &pending)
 		return fmt.Errorf("your %s waits for the watcher, and a reader's first verdict is final; %s", strings.TrimSpace("verdict "+pending.Verdict), Step(up, "tell %s anything more"))
+	}
+	if err == nil {
+		store.WakeWatch(e.Home)
 	}
 	return err
 }

@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -67,6 +68,18 @@ type app struct {
 }
 
 func Execute() int {
+	args := os.Args[1:]
+	// Fast path for non-TTY / --json ls --compact and --spend: skip signal setup, PATH
+	// filtering, Getwd, and terminal size queries when no subprocess or TTY UI is used.
+	if opts, ok := parseLsFast(args); ok && (opts.spend || opts.compact || opts.hasSince) {
+		tty := !opts.json && term.IsTerminal(int(os.Stdout.Fd()))
+		if !tty {
+			a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin,
+				host: pane.New, svc: service.OS, inboxPoll: time.Second, waitInbox: task.WaitPastNotices,
+				sys: task.OS(), environ: os.Environ()}
+			return a.run(args)
+		}
+	}
 	// First, before any signal.Notify, which clears what the runner reads of inherited signals.
 	runner := plugin.NewRunner()
 	// The one PATH filter, before any lookup: every binary munsu resolves, and every child's
@@ -82,7 +95,7 @@ func Execute() int {
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)
 	}
-	return a.run(os.Args[1:])
+	return a.run(args)
 }
 
 func processPATH(environ []string) string {
@@ -94,10 +107,38 @@ func processPATH(environ []string) string {
 func (a *app) run(args []string) int {
 	// Checked before parsing, so flag and argument errors are JSON too; words after -- are text.
 	a.outErr = nil
+	a.cfgErr = nil
 	a.caller.task, a.caller.seat = a.getenv(task.TaskEnv), a.getenv(task.SeatEnv)
 	tty, prompt := a.tty, a.prompt
 	if jsonOn(flagWords(args)) {
 		a.tty, a.prompt = false, false
+	}
+	if opts, ok := parseLsFast(args); ok {
+		if opts.json {
+			a.tty, a.prompt = false, false
+		} else {
+			a.tty, a.prompt = tty, prompt
+		}
+		xerr := a.runLsFast(opts)
+		if xerr == nil && a.outErr != nil {
+			xerr = fmt.Errorf("munsu could not write its output: %w", a.outErr)
+		}
+		if xerr != nil {
+			var c *cobra.Command
+			if a.tty {
+				root := a.root()
+				if found, _, err := root.Find([]string{"ls"}); err == nil {
+					c = found
+				}
+			}
+			a.fail(c, xerr)
+			var x exitError
+			if errors.As(xerr, &x) {
+				return x.code
+			}
+			return 1
+		}
+		return 0
 	}
 	root := a.root()
 	// The parsed flag decides once parsing succeeds: the scan above cannot tell a --json that
@@ -187,8 +228,8 @@ munsu dashboard`,
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
-	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
-		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.serveCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.dismissCmd(), a.deliveryCmd(), a.restartCmd(),
+		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
 	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()
@@ -216,10 +257,15 @@ func opens(m openMode) map[string]string { return map[string]string{openKey: str
 
 func modeOf(c *cobra.Command) openMode {
 	m := openMode(c.Annotations[openKey])
-	if m == openEdit {
+	switch m {
+	case openEdit:
 		editor, _ := c.Flags().GetBool("editor")
 		file, _ := c.Flags().GetString("file")
 		if m = openConfig; editor || file != "" {
+			m = openHome
+		}
+	case openReport:
+		if spend, _ := c.Flags().GetBool("spend"); spend && c.Name() == "ls" {
 			m = openHome
 		}
 	}
@@ -279,6 +325,17 @@ func (a *app) leadStep(fix string) string {
 		return task.Step(a.e.Up(), "tell %s")
 	}
 	return fix
+}
+
+// leadOnly refuses a lead-only mutating command when run inside a seat.
+func (a *app) leadOnly(action string) error {
+	if a.e.Seat == "" {
+		return nil
+	}
+	return &refusal.Refusal{
+		Why:  fmt.Sprintf("only the lead can %s, and %s/%s is a seat", action, a.e.Task, a.e.Seat),
+		Step: task.Step(a.e.Up(), "ask %s"),
+	}
 }
 
 func (a *app) env(h store.Home, c *config.Config) {

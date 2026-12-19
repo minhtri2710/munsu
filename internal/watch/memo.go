@@ -92,6 +92,71 @@ func (m *memo) readSeat(d taskdir.SeatDir) (*taskdir.Seat, proc.Ident, error) {
 	return &st, id, err
 }
 
+type roundMemo struct {
+	rd   taskdir.Round
+	open bool
+}
+
+// currentRound is t.CurrentRound(), remembered while t's round file keeps its Stamp.
+func (m *memo) currentRound(t *task.Task, d taskdir.Dir) (taskdir.Round, bool, error) {
+	p := d.Round()
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		delete(m.files, p)
+		return taskdir.Round{}, false, nil
+	}
+	r, err := readFile(m, p, func() (roundMemo, error) {
+		rd, open, err := t.CurrentRound()
+		return roundMemo{rd: rd, open: open}, err
+	})
+	return r.rd, r.open, err
+}
+
+// exitWhy is d.ExitWhy(gen), remembered while d's exit file keeps its Stamp.
+func (m *memo) exitWhy(d taskdir.SeatDir, gen int) (string, error) {
+	p := d.Exit()
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
+		delete(m.files, p)
+		return "", nil
+	}
+	type exitMemo struct {
+		gen int
+		why string
+	}
+	if old, ok := m.files[p]; ok {
+		if em, ok := old.v.(exitMemo); ok && em.gen != gen {
+			delete(m.files, p)
+		}
+	}
+	r, err := readFile(m, p, func() (exitMemo, error) {
+		why, err := d.ExitWhy(gen)
+		return exitMemo{gen: gen, why: why}, err
+	})
+	return r.why, err
+}
+
+// openExchanges is d.ExchangeIDs(false), returning nil without reading when the exchanges dir is
+// missing or remembered empty.
+func (m *memo) openExchanges(d taskdir.Dir) ([]string, error) {
+	ex := d.Exchanges()
+	ents, err := m.list(ex, os.ReadDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil || len(ents) == 0 {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range ents {
+		if !e.IsDir() || !taskdir.IsMail(e.Name()) {
+			continue
+		}
+		if _, cerr := os.Lstat(d.ExchangeClosed(e.Name())); errors.Is(cerr, fs.ErrNotExist) {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids, nil
+}
+
 // readFile is read() for the regular file at path, or the value it returned for the Stamp that
 // path has now. A file that cannot be stat'ed or is not regular is read as it always was, and a
 // read that failed is not remembered.

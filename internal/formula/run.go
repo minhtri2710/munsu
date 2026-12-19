@@ -6,12 +6,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-var runRE = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
+var runRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`) })
 
 type Run struct {
 	ID      string    `yaml:"id" json:"id"`
@@ -93,7 +94,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 }
 
 func ReadRun(e task.Env, id string) (*Run, error) {
-	if !runRE.MatchString(id) {
+	if !runRE().MatchString(id) {
 		return nil, fmt.Errorf("invalid formula run ID %q; use the ID printed by munsu formula run", id)
 	}
 	var r Run

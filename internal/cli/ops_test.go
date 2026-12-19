@@ -574,6 +574,181 @@ func TestFailedExitStdout(t *testing.T) {
 	}
 }
 
+func initGitRepoForTest(t *testing.T, dir string) string {
+	t.Helper()
+	run := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=test", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=test", "GIT_COMMITTER_EMAIL=t@t")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run("init", "-b", "main")
+	write(t, filepath.Join(dir, "a.txt"), []byte("v1\n"))
+	run("add", "a.txt")
+	run("commit", "-m", "init")
+	write(t, filepath.Join(dir, "a.txt"), []byte("v2\n"))
+	run("add", "a.txt")
+	run("commit", "-m", "v2")
+	return run("rev-parse", "HEAD")
+}
+
+func TestDismissFindingCLI(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	badSha := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		name, seat string
+		args       []string
+		code       int
+		want       string
+	}{
+		{"seat refused", "soldier-1", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1", "-m", "ok"}, 1, "only the lead dismisses a FAIL"},
+		{"missing reason refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1"}, 1, "needs a reason"},
+		{"wrong sha refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", badSha, "--finding", "F1", "-m", "ok"}, 1, "reviewed " + sha},
+		{"unknown finding refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F9", "-m", "ok"}, 1, "does not report finding F9"},
+		{"valid finding dismissal", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1", "-m", "intentional"}, 0, `"finding": "F1"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			d := r.h.Tasks("fix.login")
+			td := taskdir.Dir(d)
+			rv := td.Seat("reviewer-1.r1")
+			writeRounds(t, d, round(1, sha, taskdir.RoundFail))
+			noErr(t, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "req1"}))
+			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first\n- [F2] second\n"))
+			if tc.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", tc.seat)
+			}
+			code := r.run(tc.args...)
+			got := r.out.String() + r.err.String()
+			if code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
+			}
+		})
+	}
+}
+
+func TestCheckTaskCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, seat string
+		checks     []config.RequiredCheck
+		args       func(sha string) []string
+		code       int
+		want       string
+	}{
+		{"--sha without --task refused", "", nil, func(sha string) []string { return []string{"check", "--sha", sha} }, 1, "--sha requires --task"},
+		{"seat refused", "soldier-1", nil, func(string) []string { return []string{"check", "--task", "fix.login"} }, 1, "only the lead runs required checks"},
+		{"lead runs passing check", "", []config.RequiredCheck{{Name: "ok", Command: []string{"true"}}}, func(string) []string { return []string{"check", "--task", "fix.login"} }, 0, `"passed": true`},
+		{"lead runs failing check", "", []config.RequiredCheck{{Name: "fail", Command: []string{"false"}}}, func(sha string) []string { return []string{"check", "--task", "fix.login", "--sha", sha} }, 1, `"passed": false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			repo := t.TempDir()
+			sha := initGitRepoForTest(t, repo)
+			write(t, r.h.Config(), config.Config{
+				Defaults: config.Defaults{Host: "tmux"},
+				Projects: map[string]config.Project{"app": {Path: repo, RequiredChecks: tc.checks}},
+			})
+			writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundPass))
+			if tc.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", tc.seat)
+			}
+			code := r.run(tc.args(sha)...)
+			got := r.out.String() + r.err.String()
+			if code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
+			}
+		})
+	}
+}
+
+func TestDeliveryRetryCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name, seat string
+		outcome    taskdir.Outcome
+		checks     []config.RequiredCheck
+		args       []string
+		code       int
+		want       string
+	}{
+		{"seat refused", "soldier-1", taskdir.RoundPass, nil, []string{"delivery", "retry", "fix.login", "--plugin", "deliv"}, 1, "only the lead retries delivery"},
+		{"unpassed round refused", "", taskdir.RoundFail, nil, []string{"delivery", "retry", "fix.login", "--plugin", "deliv"}, 1, "not a passed review"},
+		{"missing required checks refused", "", taskdir.RoundPass, []config.RequiredCheck{{Name: "ok", Command: []string{"true"}}}, []string{"delivery", "retry", "fix.login", "--plugin", "deliv"}, 1, "required checks have not been recorded"},
+		{"auto-selects sole delivery plugin and retries", "", taskdir.RoundPass, nil, []string{"delivery", "retry", "fix.login"}, 0, `"status": "pushed"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			repo := t.TempDir()
+			sha := initGitRepoForTest(t, repo)
+			write(t, r.h.Plugins("deliv", "plugin.yaml"), []byte("name: deliv\nexec: run\nhooks: [delivery]\nplatforms: [darwin, linux]\n"))
+			write(t, r.h.Plugins("deliv", "run"), []byte("#!/bin/sh\necho '{\"ok\":true,\"status\":\"pushed\",\"complete\":true}'\n"))
+			noErr(t, os.Chmod(r.h.Plugins("deliv", "run"), 0o700))
+			write(t, r.h.Config(), config.Config{
+				Defaults: config.Defaults{Host: "tmux"},
+				Projects: map[string]config.Project{"app": {Path: repo, RequiredChecks: tc.checks}},
+			})
+			if code := r.run("plugin", "enable", "deliv"); code != 0 {
+				t.Fatalf("enable deliv: exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			r.out.Reset()
+			r.err.Reset()
+			td := taskdir.Dir(r.h.Tasks("fix.login"))
+			write(t, td.TaskYAML(), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main", Plugins: []string{"deliv"}})
+			writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, tc.outcome))
+			if tc.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", tc.seat)
+			}
+			code := r.run(tc.args...)
+			got := r.out.String() + r.err.String()
+			if code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
+			}
+		})
+	}
+}
+
+func TestSeatAuthorityAndRequestTraversalRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, task, seat string
+		args             []string
+		code             int
+		want             string
+	}{
+		{"gc refused in seat", "fix.login", "soldier-1", []string{"gc"}, 1, "only the lead can run munsu gc"},
+		{"gc allowed for lead", "", "", []string{"gc"}, 0, `"removed": []`},
+		{"config edit refused in seat", "fix.login", "soldier-1", []string{"config", "edit", "--file", "-"}, 1, "only the lead can edit config.yaml"},
+		{"config show allowed in seat", "fix.login", "soldier-1", []string{"config", "show"}, 0, `"defaults"`},
+		{"init refused in seat", "fix.login", "soldier-1", []string{"init"}, 1, "only the lead can run munsu init"},
+		{"plugin enable refused in seat", "fix.login", "soldier-1", []string{"plugin", "enable", "notify"}, 1, "only the lead can enable a plugin"},
+		{"plugin list allowed in seat", "fix.login", "soldier-1", []string{"plugin", "list"}, 0, "git-delivery"},
+		{"layout rm refused in seat", "fix.login", "soldier-1", []string{"layout", "rm", "mine"}, 1, "only the lead can remove a layout"},
+		{"layout list allowed in seat", "fix.login", "soldier-1", []string{"layout", "list"}, 0, "solo"},
+		{"request traversal in MUNSU_TASK refused", "../escape", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid task id"},
+		{"request traversal in MUNSU_SEAT refused", "fix.login", "../escape", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid seat name"},
+		{"valid seat request writes inside task dir", "fix.login", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 0, `"request":`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			t.Setenv("MUNSU_TASK", tc.task)
+			t.Setenv("MUNSU_SEAT", tc.seat)
+			code := r.run(tc.args...)
+			got := r.out.String() + r.err.String()
+			if code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
+			}
+		})
+	}
+}
+
 func TestOpsGolden(t *testing.T) {
 	for _, c := range []struct {
 		name  string

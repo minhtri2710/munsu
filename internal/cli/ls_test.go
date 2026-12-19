@@ -2,9 +2,11 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +25,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/spf13/cobra"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -76,7 +79,7 @@ func TestLsDone(t *testing.T) {
 		{"no seat", passed, nil, "", false, false, nil},
 		{"an unknown seat", passed, map[string]taskdir.Seat{"soldier-1": {}}, "soldier-1", false, false, nil},
 		{"one dead seat and one unknown", passed, map[string]taskdir.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false, nil},
-		{"a live child task", passed, map[string]taskdir.Seat{"soldier-1": {}}, "", true, false, nil},
+		{"a live child task", passed, map[string]taskdir.Seat{"captain-1": {Role: "captain"}}, "", true, false, nil},
 		{"a dead seat and one whose seat.yaml does not parse", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, false, map[string]string{"soldier-1/seat.yaml": "role: [\n"}},
 		{"a dead seat and a seat dir with no seat.yaml", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true, map[string]string{"soldier-1/": ""}},
 		{"a dead seat and a file in seats/", passed, map[string]taskdir.Seat{"soldier-2": {}}, "", false, true, map[string]string{".DS_Store": "x"}},
@@ -90,7 +93,11 @@ func TestLsDone(t *testing.T) {
 			r.watcher(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
 			dir := r.h.Tasks("t1")
-			taskDir(t, dir, "t1", "solo", tc.rounds)
+			lay := "solo"
+			if tc.child {
+				lay = "fleet"
+			}
+			taskDir(t, dir, "t1", lay, tc.rounds)
 			noErr(t, os.MkdirAll(string(taskdir.Dir(dir).Seat("lead")), 0o700))
 			for name, s := range tc.seats {
 				seatYAML(t, dir, name, s, name == tc.unknown)
@@ -107,7 +114,7 @@ func TestLsDone(t *testing.T) {
 			}
 			if tc.child {
 				t2 := taskdir.Dir(r.h.Tasks("t2"))
-				write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/soldier-1", Plugins: []string{}})
+				write(t, t2.TaskYAML(), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/captain-1", Plugins: []string{}})
 				write(t, t2.LayoutYAML(), mustLayout(t, "solo"))
 			}
 			ls := func(state string) {
@@ -202,12 +209,19 @@ func TestLsDeadStep(t *testing.T) {
 		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", round(1, sha), false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false, "", ""},
+		{"a dead writer of an unreviewed hand-in", "soldier-1", "soldier", nil, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
 			write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: "/src/app"}}})
-			taskDir(t, r.h.Tasks("t1"), "t1", "solo", tc.rounds)
+			unreviewed := tc.rounds == nil
+			if unreviewed {
+				taskDir(t, r.h.Tasks("t1"), "t1", "writer", nil)
+				noErr(t, taskdir.Dir(r.h.Tasks("t1")).WriteHandedIn(sha))
+			} else {
+				taskDir(t, r.h.Tasks("t1"), "t1", "solo", tc.rounds)
+			}
 			seatYAML(t, r.h.Tasks("t1"), tc.seat, taskdir.Seat{Role: tc.role}, tc.unknown || tc.started)
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = proc.Dead
@@ -246,10 +260,17 @@ func TestLsDeadStep(t *testing.T) {
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
-			open := tc.rounds[len(tc.rounds)-1].Outcome == taskdir.RoundOpen
+			// An unreviewed hand-in is done, and its step and line say unreviewed, never PASS.
+			open := !unreviewed && tc.rounds[len(tc.rounds)-1].Outcome == taskdir.RoundOpen
 			done := !open && (tc.state == "dead" || tc.state == "ended")
-			// An open round names when review_timeout stalls it; an ended one has no deadline.
-			if rs := s.Tasks[0].Rounds; (rs[len(rs)-1].Due != nil) != open {
+			if rs := s.Tasks[0].Rounds; unreviewed {
+				out := r.out.String()
+				if s.Tasks[0].Unreviewed != sha || len(rs) != 0 || !strings.Contains(out, `"unreviewed": "`+sha) || strings.Contains(out, "PASS") ||
+					!slices.Contains(snapshot.Steps(s), "t1 handed in "+sha+", unreviewed: munsu review t1") {
+					t.Errorf("unreviewed %q rounds %v steps %q:\n%s", s.Tasks[0].Unreviewed, rs, snapshot.Steps(s), out)
+				}
+			} else if (rs[len(rs)-1].Due != nil) != open {
+				// An open round names when review_timeout stalls it; an ended one has no deadline.
 				t.Errorf("round due %v, open %v", rs[len(rs)-1].Due, open)
 			}
 			if s.Tasks[0].Done != done {
@@ -734,6 +755,40 @@ func TestLsStopped(t *testing.T) {
 	}
 }
 
+func TestLsSpendStopped(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	dir := r.h.Done("gone.100")
+	taskDir(t, dir, "gone", "solo", round(1, sha, taskdir.RoundPass))
+	l := mustLayout(t, "solo")
+	rl := l.Roles["soldier"]
+	rl.Headless = true
+	l.Roles["soldier"] = rl
+	write(t, taskdir.Dir(dir).LayoutYAML(), l)
+	u := taskdir.Usage{InputTokens: 1200, OutputTokens: 300, CostUSD: 0.42, Runs: 1}
+	seatYAML(t, dir, "soldier-1", taskdir.Seat{Role: "soldier", Gen: 1, Usage: &u}, false)
+	_, err := taskdir.Dir(dir).AppendEvent(taskdir.Event{
+		Kind: taskdir.EventHeadlessCompleted, Seat: "soldier-1", Gen: 1, Round: 1, Harness: "claude", Usage: &u,
+	})
+	noErr(t, err)
+	if code := r.run("ls", "gone", "--spend", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	var got task.Spend
+	noErr(t, json.Unmarshal(r.out.Bytes(), &got))
+	if got.Total != u || got.Seats["soldier-1"] != u || len(got.Runs) != 1 || got.Runs[0].Usage != u {
+		t.Fatalf("got spend %+v, want total %+v", got, u)
+	}
+	if code := r.run("ls", "missing", "--spend", "--json"); code != 1 || !strings.Contains(r.err.String(), "no task missing") {
+		t.Fatalf("missing: exit %d, stderr %q", code, r.err.String())
+	}
+	// ls --spend uses openHome (no config.Load or plugin.Open), so a corrupt config.yaml does not affect it.
+	noErr(t, os.WriteFile(r.h.Config(), []byte(":::bad\n"), 0o600))
+	if code := r.run("ls", "gone", "--spend", "--json"); code != 0 || r.a.e.Config != nil || r.a.e.Plugins != nil {
+		t.Fatalf("spend with broken config: exit %d, cfg=%v plugins=%v err=%s", code, r.a.e.Config, r.a.e.Plugins, r.err.String())
+	}
+}
+
 func TestLsLiveOlderTTY(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -987,7 +1042,7 @@ func TestSeatPaneRefusals(t *testing.T) {
 	}{
 		{"attach in a seat", "soldier-2", "tmux", []string{"attach", "fix.login/soldier-1"}, 0, false, seatRefusal},
 		{"attach from the lead", "", "tmux", []string{"attach", "fix.login/soldier-1"}, 1, true, "attached fix.login/soldier-1"},
-		{"verify in a seat", "soldier-2", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, 0, false, seatRefusal},
+		{"verify in a seat", "soldier-2", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, 0, false, "only the lead can verify a harness, and fix.login/soldier-2 is a seat; ask the lead with munsu send lead TEXT"},
 		{"verify from the lead", "", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, 1, false, "layout solo has no role that runs omp"},
 		{"doctor in a seat, host missing", "soldier-2", "herdr", []string{"doctor"}, 1, false, "pane host herdr is not installed"},
 		{"doctor in a seat, host present", "soldier-2", "tmux", []string{"doctor"}, 1, true, ""},
@@ -1022,7 +1077,7 @@ func TestSeatPaneRefusals(t *testing.T) {
 			if built != c.built {
 				t.Errorf("host built %d times, want %d", built, c.built)
 			}
-			if c.seat != "" && c.want == seatRefusal {
+			if c.seat != "" && !c.ok && c.built == 0 {
 				for _, p := range []string{r.h.VerifyLock(), r.h.Verify()} {
 					if _, err := os.Lstat(p); err == nil {
 						t.Errorf("a refused seat wrote %s", p)
@@ -1173,5 +1228,193 @@ func BenchmarkLsCompact(b *testing.B) {
 			}
 			b.ReportMetric(float64(r.out.Len()), "out-bytes")
 		})
+	}
+}
+
+// TestView: munsu view follows one seat read-only until its task stops or the view ends: a pane
+// seat's state, named as one with no activity, then a stopped task's last state; a task its view
+// read that stops while the id runs another task ends the view with its own record. Off a
+// terminal each line is a JSON object.
+func TestView(t *testing.T) {
+	for _, tc := range []struct {
+		name, tag string
+		replaced  bool
+		want      []string
+	}{
+		{"a live pane seat, until the view ends", "fix.login/soldier-1", false, []string{"runs in a pane", "munsu attach fix.login/soldier-1", "fix.login/soldier-1 alive"}},
+		{"a seat of a stopped task", "scout.q/scout-1.r1", false, []string{"scout.q/scout-1.r1 stopped", "task stopped, so the view ends"}},
+		{"a task stopped and its id started anew", "fix.login/soldier-1", true, []string{"fix.login/soldier-1 alive", "fix.login/soldier-1 stopped", "task stopped, so the view ends"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			taskDir(t, r.h.Done("scout.q.200"), "scout.q", "scout", round(1, sha, taskdir.RoundPass))
+			seatYAML(t, r.h.Done("scout.q.200"), "scout-1.r1", taskdir.Seat{Role: "scout"}, false)
+			code := r.run("ls", "--json")
+			before := r.out.String()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			id, seat, _ := strings.Cut(tc.tag, "/")
+			r.out.Reset()
+			if tc.replaced {
+				// Once the view printed the state its first poll read, the task moves to its record
+				// and a new task of the same id takes its place before the next poll.
+				r.a.inboxPoll, r.a.out = time.Millisecond, writerFunc(func(p []byte) (int, error) {
+					if _, err := os.Lstat(r.h.Done("fix.login.300")); errors.Is(err, fs.ErrNotExist) && strings.Contains(string(p), " alive") {
+						noErr(t, os.Rename(r.h.Tasks("fix.login"), r.h.Done("fix.login.300")))
+						taskDir(t, r.h.Tasks("fix.login"), "fix.login", "solo", nil)
+						seatYAML(t, r.h.Tasks("fix.login"), "soldier-1", taskdir.Seat{}, true)
+					}
+					return r.out.Write(p)
+				})
+			} else {
+				cancel()
+			}
+			err := r.a.view(ctx, id, seat)
+			out := r.out.String()
+			for _, w := range append(tc.want, "{\n  \"line\": ") {
+				if !strings.Contains(out, w) {
+					t.Errorf("view %v:\n%s\nwant %q", err, out, w)
+				}
+			}
+			if tc.replaced {
+				return
+			}
+			if r.run("ls", "--json"); code != 0 || err != nil || r.out.String() != before {
+				t.Fatalf("view %v; ls before %s, after %s", err, before, r.out.String())
+			}
+		})
+	}
+}
+
+// TestLsFastPathParity verifies that the ls fast path in app.run produces byte-for-byte
+// identical stdout, stderr, and exit codes as full Cobra dispatch across valid invocations,
+// error paths, fallback flags, missing tasks, and broken config.
+func TestLsFastPathParity(t *testing.T) {
+	runCobra := func(r *rig, args ...string) (int, string, string) {
+		t.Helper()
+		r.out.Reset()
+		r.err.Reset()
+		r.a.environ = os.Environ()
+		r.a.outErr = nil
+		r.a.cfgErr = nil
+		r.a.caller.task, r.a.caller.seat = r.a.getenv(task.TaskEnv), r.a.getenv(task.SeatEnv)
+		tty, prompt := r.a.tty, r.a.prompt
+		if jsonOn(flagWords(args)) {
+			r.a.tty, r.a.prompt = false, false
+		}
+		root := r.a.root()
+		open := root.PersistentPreRunE
+		root.PersistentPreRunE = func(c *cobra.Command, as []string) error {
+			if j, _ := c.Flags().GetBool("json"); j {
+				r.a.tty, r.a.prompt = false, false
+			} else {
+				r.a.tty, r.a.prompt = tty, prompt
+			}
+			return open(c, as)
+		}
+		root.SetArgs(args)
+		root.SetOut(r.a.out)
+		root.SetErr(r.a.err)
+		c, _, err := root.Find(args)
+		if err != nil {
+			c = root
+		}
+		xerr := root.ExecuteContext(context.Background())
+		code := 0
+		if xerr != nil {
+			r.a.fail(c, xerr)
+			var x exitError
+			if errors.As(xerr, &x) {
+				code = x.code
+			} else {
+				code = 1
+			}
+		}
+		r.a.tty, r.a.prompt = tty, prompt
+		return code, r.out.String(), r.err.String()
+	}
+
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		broken bool
+		fast   bool
+	}{
+		{"ls compact json", []string{"ls", "fix.login", "--compact", "--json"}, false, true},
+		{"ls spend json", []string{"ls", "fix.login", "--spend", "--json"}, false, true},
+		{"ls json", []string{"ls", "--json"}, false, true},
+		{"global json before ls", []string{"--json", "ls", "fix.login", "--compact"}, false, true},
+		{"ls missing task compact json", []string{"ls", "nosuch", "--compact", "--json"}, false, true},
+		{"ls missing task spend json", []string{"ls", "nosuch", "--spend", "--json"}, false, true},
+		{"ls broken config compact json", []string{"ls", "fix.login", "--compact", "--json"}, true, true},
+		{"ls broken config spend json", []string{"ls", "fix.login", "--spend", "--json"}, true, true},
+		{"ls broken config json", []string{"ls", "--json"}, true, true},
+		{"ls unknown flag falls back", []string{"ls", "fix.login", "--bogus", "--json"}, false, false},
+		{"ls help falls back", []string{"ls", "--help"}, false, false},
+		{"ls extra arg falls back", []string{"ls", "fix.login", "extra", "--json"}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, ok := parseLsFast(tc.args); ok != tc.fast {
+				t.Fatalf("parseLsFast(%q) = %v, want %v", tc.args, ok, tc.fast)
+			}
+			r := newRig(t, false)
+			r.fixture(t)
+			if tc.broken {
+				write(t, r.h.Config(), []byte("projects: [broken\n"))
+			}
+			fastCode := r.run(tc.args...)
+			fastOut, fastErr := r.out.String(), r.err.String()
+			cobraCode, cobraOut, cobraErr := runCobra(r, tc.args...)
+			if fastCode != cobraCode || fastOut != cobraOut || fastErr != cobraErr {
+				t.Fatalf("parity mismatch for %q:\nfast:  code=%d out=%q err=%q\ncobra: code=%d out=%q err=%q",
+					tc.args, fastCode, fastOut, fastErr, cobraCode, cobraOut, cobraErr)
+			}
+		})
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// BenchmarkView times one poll of munsu view of a reader of the fixture task with rounds rounds,
+// each with a reviewer that voted with a body: as One reads it, and as the seat's ls snapshot the
+// view read before did; and as One reads the writer, whose poll reads none of the rounds.
+func BenchmarkView(b *testing.B) {
+	for _, rounds := range []int{1, 100, 1000} {
+		r := newRig(b, false)
+		r.fixture(b)
+		d := r.h.Tasks("fix.login")
+		var rs []taskdir.Round
+		for n := 1; n <= rounds; n++ {
+			rs = append(rs, round(n, strings.Repeat("a", 40), taskdir.RoundPass)...)
+			rv := taskdir.Dir(d).Seat(fmt.Sprintf("reviewer-1.r%d", n))
+			write(b, rv.SeatYAML(), taskdir.Seat{Role: "reviewer", Harness: "pi"})
+			noErr(b, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "req1"}))
+			write(b, rv.Body("req1"), []byte("# Review\n\n"+strings.Repeat("looks good\n", 200)))
+		}
+		writeRounds(b, d, rs)
+		// A run loads the app's env, which the reads below use.
+		if code := r.run("ls", "fix.login/reviewer-1.r1"); code != 0 {
+			b.Fatalf("exit %d: %s", code, r.err.String())
+		}
+		for _, mode := range []string{"one", "snapshot", "writer"} {
+			b.Run(fmt.Sprintf("rounds=%d/%s", rounds, mode), func(b *testing.B) {
+				f := &snapshot.Feed{}
+				f.Follow("fix.login/reviewer-1.r1")
+				for b.Loop() {
+					var err error
+					if mode == "writer" {
+						_, err = snapshot.One(r.a.e, f, "fix.login", "soldier-1")
+					} else if mode == "one" {
+						_, err = snapshot.One(r.a.e, f, "fix.login", "reviewer-1.r1")
+					} else {
+						_, err = r.a.snapshot("fix.login", "reviewer-1.r1", snapshot.In{Feed: f})
+					}
+					noErr(b, err)
+				}
+			})
+		}
 	}
 }

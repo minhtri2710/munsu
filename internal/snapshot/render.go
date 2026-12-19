@@ -165,6 +165,15 @@ func stoppedLines(id string, s *Stopped) []string {
 	return out
 }
 
+// UnreviewedLine is the hand-in of t that no round reviews, with the step that has one review it.
+func UnreviewedLine(t Task) string {
+	line := ui.Bold("handed in") + "  " + ui.Dim(t.Unreviewed[:min(len(t.Unreviewed), 12)]) + "  " + ui.Badge(ui.Warning, "UNREVIEWED")
+	if t.Stopped == nil {
+		line += "  " + ui.Dim("munsu review "+t.ID)
+	}
+	return line
+}
+
 func roundLine(r Round) string {
 	line := ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(OutcomeKind(r.Outcome), strings.ToUpper(string(r.Outcome)))
 	if r.Usage != nil {
@@ -262,6 +271,9 @@ func reasonLine(r Reason) string {
 	line := ui.Dim(r.Seat) + "  " + ui.Mark(VerdictKind(r.Verdict), string(r.Verdict))
 	if r.TextUnreadable != "" {
 		return line + "  " + ui.Mark(ui.Failed, r.TextUnreadable)
+	}
+	if r.Dismissed != "" {
+		line += "  " + ui.Dim("dismissed: "+r.Dismissed)
 	}
 	return strings.TrimRight(line+"  "+r.Text, " ")
 }
@@ -386,10 +398,12 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 			}
 			tn.Child(gn)
 		}
-		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" {
+		if len(t.Rounds) > 0 || t.RoundsUnreadable != "" || t.Unreviewed != "" || t.UnreviewedUnreadable != "" {
 			gn := node(ui.Bold("review"), depth+1)
-			if t.RoundsUnreadable != "" {
-				gn.Child(node(ui.Mark(ui.Failed, t.RoundsUnreadable), depth+2))
+			for _, bad := range []string{t.RoundsUnreadable, t.UnreviewedUnreadable} {
+				if bad != "" {
+					gn.Child(node(ui.Mark(ui.Failed, bad), depth+2))
+				}
 			}
 			for _, r := range t.Rounds {
 				line := roundLine(r)
@@ -401,6 +415,9 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 					rn.Child(node(reasonLine(rs), depth+3))
 				}
 				gn.Child(rn)
+			}
+			if t.Unreviewed != "" {
+				gn.Child(node(UnreviewedLine(t), depth+2))
 			}
 			tn.Child(gn)
 		}
@@ -517,6 +534,9 @@ func Steps(s Snapshot) []string {
 		}
 		if t.InboxError != "" {
 			out = append(out, fmt.Sprintf("the lead inbox of %s cannot be read, so it may hold more unacked mail: %s", t.ID, t.InboxError))
+		}
+		if t.Unreviewed != "" && t.Stopped == nil {
+			out = append(out, fmt.Sprintf("%s handed in %s, unreviewed: munsu review %s", t.ID, t.Unreviewed, t.ID))
 		}
 	}
 	for _, k := range s.Skipped {

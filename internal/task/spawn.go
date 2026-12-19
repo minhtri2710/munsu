@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -25,11 +26,12 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
-	firstLine   = "Read your role in $MUNSU_ROLE, then the task in $MUNSU_BRIEF, and begin."
-	restartLine = "munsu restarted this seat. Read $MUNSU_ROLE and $MUNSU_BRIEF again, check git status and munsu inbox, then continue."
+	firstLine   = "Read $MUNSU_ROLE and $MUNSU_BRIEF; begin."
+	restartLine = "Restarted: re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, munsu inbox; continue."
 	startLine   = " Run munsu ls first."
 )
 
@@ -37,6 +39,10 @@ const panePoll = 500 * time.Millisecond
 
 // hangupTick paces the reads of closed seats' groups in their hangup wait.
 const hangupTick = 50 * time.Millisecond
+
+// errExitedBeforeIdent marks a seat whose pane exited before exec-seat wrote its ident, proving
+// the harness never ran so its Launch record can be cleared safely for resume.
+var errExitedBeforeIdent = errors.New("exited before it wrote its ident")
 
 // Spawn adds a dynamic seat of role to task id. by is "lead" or the
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
@@ -46,6 +52,12 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	if err := ValidateID(id); err != nil {
 		return "", err
 	}
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if errors.As(err, new(*store.NoTask)) {
 		return "", &refusal.Refusal{Why: "no task " + id, Step: fmt.Sprintf("start it first with munsu start %s -m TEXT, then spawn into it", id)}
@@ -101,7 +113,7 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	if err := e.headroom(again); err != nil {
 		return "", err
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.PaneHost(t, !r.Headless)
 	if err != nil {
 		return "", err
 	}
@@ -135,22 +147,30 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	if err := cmp.Or(t.dir.WriteYAML(t.SeatDir(seat).SeatYAML(), &taskdir.Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
-	if err := t.spawn(ctx, e, host, seat, false); err != nil {
+	if err := t.spawn(ctx, e, host, seat, false, false); err != nil {
 		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
 	}
+	wake = true
 	return seat, nil
 }
 
 // record writes each seat's role-only seat.yaml before any of them spawns, so mail to it queues
 // until it runs, and a failed spawn is retried by resuming.
-func (t *Task) record(seats ...string) error {
+func (t *Task) record(seats ...string) error       { return t.recordSeats(true, seats...) }
+func (t *Task) recordNoSync(seats ...string) error { return t.recordSeats(false, seats...) }
+
+func (t *Task) recordSeats(syncWrite bool, seats ...string) error {
+	write := t.dir.WriteYAMLNoSync
+	if syncWrite {
+		write = t.dir.WriteYAML
+	}
 	for _, s := range seats {
 		role, _, err := t.role(s)
 		if err == nil {
 			err = t.dir.Mkdir(string(t.SeatDir(s)))
 		}
 		if err == nil {
-			err = t.dir.WriteYAML(t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role})
+			err = write(t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role})
 		}
 		if err != nil {
 			return err
@@ -232,16 +252,30 @@ func (t *Task) markSpawning(seats ...string) (release func(), err error) {
 	return release, nil
 }
 
+// shouldResume reports whether seat s should resume its prior harness session: not a fresh
+// restart, has run before (ident present or s.Ran), has a recorded session, and is not headless.
+func (t *Task) shouldResume(s *taskdir.Seat, ran, fresh bool) bool {
+	return !fresh && (ran || s.Ran) && s.Session != "" && !t.Layout.Roles[s.Role].Headless
+}
+
 // resumeSkips reports whether a resume leaves seat name, whose seat.yaml is s, as it is: it has an
-// attention code, is retired, or has a verdict.
+// attention code, is retired, has a verdict, has an active or uncertain launch for its current
+// generation, or is a headless writer that was spawned.
 func (t *Task) resumeSkips(name string, s *taskdir.Seat) bool {
+	if s.Launch != nil && s.Launch.Gen == s.Gen {
+		return true
+	}
 	_, verr := os.Lstat(t.SeatDir(name).Verdict())
-	return s.Attention != "" || s.Retired || verr == nil
+	// A headless writer's run is one chargeable turn the watcher starts; only a restart runs it
+	// again, whose lead decides.
+	_, r, _ := t.role(name)
+	return s.Attention != "" || s.Retired || verr == nil || r.Headless && r.Access == layout.AccessWrite && s.Gen > 0
 }
 
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
-// never respawned.
-func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, resume bool) error {
+// never respawned. fresh is true only during initial createStart, where startBase already
+// proved no seat branch exists.
+func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, resume, fresh bool) error {
 	release, err := t.markSpawning(name)
 	if err != nil {
 		return err
@@ -287,23 +321,32 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		n, _ := taskdir.ParseName(name)
 		s.Harness = r.Harness[(n.Index-1)%len(r.Harness)]
 	}
-	// The run of a headless seat that ran and is not yet counted is counted before its output
-	// goes, so a restart keeps what it spent.
-	if id.PID != 0 && r.Headless && s.Collected < s.Gen {
-		if _, _, _, err := t.Collect(e, name, s); err != nil {
-			return fmt.Errorf("seat %s: count what its last run spent: %w", t.tag(name), err)
+	sd := t.SeatDir(name)
+	// The run of a headless seat that ran (or had an interrupted launch with partial output) and
+	// is not yet counted is counted before its output goes, so a restart keeps what it spent.
+	if r.Headless && s.Collected < s.Gen {
+		hasLaunch := s.Launch != nil && s.Launch.Gen == s.Gen
+		_, outErr := os.Lstat(sd.HeadlessOut())
+		if id.PID != 0 || (hasLaunch && outErr == nil) {
+			if _, _, _, err := t.Collect(e, name, s); err != nil {
+				return fmt.Errorf("seat %s: count what its last run spent: %w", t.tag(name), err)
+			}
 		}
 	}
 	if s.Tmp == "" {
 		s.Tmp = e.Home.Tmp(seatTmp())
 	}
-	sd := t.SeatDir(name)
+	rt, err := t.dir.Root()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
 	for _, d := range []string{sd.Outbox(), sd.Ack(), sd.ReqIn(), sd.Inbox(), sd.Handin(), sd.Req(), sd.Files(), t.SeatDir(taskdir.Lead).Inbox()} {
-		if err := t.dir.Mkdir(d); err != nil {
+		if err := mkdirAt(rt, t.dir, d); err != nil {
 			return err
 		}
 	}
-	if err := t.tree(ctx, e, name, s); err != nil {
+	if err := t.tree(ctx, e, name, s, resume, fresh); err != nil {
 		return err
 	}
 	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves
@@ -312,7 +355,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return err
 	}
 	// A headless run is one turn: each takes a fresh session.
-	if s.Resume = ran && s.Session != "" && !r.Headless; !s.Resume {
+	if s.Resume = t.shouldResume(s, ran, false); !s.Resume {
 		s.Session = NewUUID()
 	}
 	s.Ran = s.Resume
@@ -323,38 +366,43 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			s.Prompt += startLine
 		}
 	}
+	s.ClearLaunch()
 	s.Gen++
 	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return err
 	}
 	sp := t.harnessSpawn(name, s)
-	rt, err := t.dir.Root()
-	if err == nil {
-		err = a.Prepare(sp, rt)
-		rt.Close()
-	}
-	if err != nil {
+	if err := a.Prepare(sp, rt); err != nil {
 		return t.resumeErr(name, err)
 	}
 	if _, err := t.seatEnv(e, name, s, a, sp); err != nil {
 		return err
 	}
-	if err := t.gitconfig(ctx, e, name); err != nil {
+	if err := t.gitconfig(ctx, e, rt, name); err != nil {
 		return err
 	}
-	if err := t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s); err != nil {
+	if err := writeYAMLAt(rt, t.dir, sd.SeatYAML(), s); err != nil {
 		return err
 	}
-	// The saved screen belongs to the run that wrote it.
-	for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()} {
-		if err := t.dir.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+	// On initial fresh createStart, the seat dir was just created so none of the prior run's
+	// screen/ident files exist; skip five syscalls per seat.
+	if !fresh {
+		// The saved screen belongs to the run that wrote it.
+		for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()} {
+			if err := removeAt(rt, t.dir, f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	// A headless seat has no pane: the watcher runs it once its ident is gone.
 	if r.Headless {
 		return nil
+	}
+	// Persist pre-launch intent before calling host.Spawn so a crash mid-spawn is detectable.
+	s.Launch = &taskdir.Launch{Gen: s.Gen, At: e.Sys.now().UTC(), Owner: e.selfIdent(), State: taskdir.LaunchPending}
+	if err := t.dir.WriteYAML(sd.SeatYAML(), s); err != nil {
+		return err
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
@@ -364,12 +412,105 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			return 0, err
 		}
 		defer store.Unflock(lf)
-		return host.Spawn(t.addr(name), sp.Cwd, t.SeatDir(name).Transcript(), []string{"munsu", "exec-seat", t.ID, name})
+		return host.Spawn(t.addr(name), sp.Cwd, sd.Transcript(), []string{"munsu", "exec-seat", t.ID, name})
 	}()
+	if err != nil {
+		s.ClearLaunch()
+		_ = t.dir.WriteYAML(sd.SeatYAML(), s)
+		return err
+	}
+	if err := t.awaitIdent(e, host, name, proc.Ident{PID: pid}); err != nil {
+		if errors.Is(err, errExitedBeforeIdent) {
+			s.ClearLaunch()
+			_ = t.dir.WriteYAML(sd.SeatYAML(), s)
+		}
+		return err
+	}
+	s.ClearLaunch()
+	return t.dir.WriteYAML(sd.SeatYAML(), s)
+}
+
+func relInDir(d taskdir.Dir, p string) (string, error) {
+	rel, err := filepath.Rel(string(d), p)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", fmt.Errorf("%s is not inside task dir %s", p, d)
+	}
+	return rel, nil
+}
+
+func namedInDir(d taskdir.Dir, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) && !filepath.IsAbs(pe.Path) {
+		return &fs.PathError{Op: pe.Op, Path: filepath.Join(string(d), pe.Path), Err: pe.Err}
+	}
+	return err
+}
+
+func mkdirAt(rt *os.Root, d taskdir.Dir, p string) error {
+	rel, err := relInDir(d, p)
 	if err != nil {
 		return err
 	}
-	return t.awaitIdent(e, host, name, proc.Ident{PID: pid})
+	return namedInDir(d, rt.MkdirAll(rel, 0o700))
+}
+
+func removeAt(rt *os.Root, d taskdir.Dir, p string) error {
+	rel, err := relInDir(d, p)
+	if err != nil {
+		return err
+	}
+	return namedInDir(d, rt.Remove(rel))
+}
+
+func writeFileAtNoSync(rt *os.Root, d taskdir.Dir, p string, data []byte, perm fs.FileMode) error {
+	rel, err := relInDir(d, p)
+	if err != nil {
+		return err
+	}
+	return namedInDir(d, store.WriteFileAtNoSync(rt, rel, data, perm))
+}
+
+func writeYAMLAt(rt *os.Root, d taskdir.Dir, p string, v any) error {
+	rel, err := relInDir(d, p)
+	if err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return namedInDir(d, store.WriteFileAt(rt, rel, data, 0o600))
+}
+
+func writeYAMLAtNoSync(rt *os.Root, d taskdir.Dir, p string, v any) error {
+	rel, err := relInDir(d, p)
+	if err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return namedInDir(d, store.WriteFileAtNoSync(rt, rel, data, 0o600))
+}
+
+func openFileAt(rt *os.Root, d taskdir.Dir, p string, flag int, perm fs.FileMode) (*os.File, error) {
+	rel, err := relInDir(d, p)
+	if err != nil {
+		return nil, err
+	}
+	retryCreate := flag&os.O_CREATE != 0 && flag&os.O_EXCL == 0
+	for attempt := 0; ; attempt++ {
+		f, err := rt.OpenFile(rel, flag, perm)
+		if !retryCreate || !errors.Is(err, fs.ErrNotExist) || attempt >= 7 {
+			return f, namedInDir(d, err)
+		}
+		if parent := filepath.Dir(rel); parent != "." {
+			if _, serr := rt.Stat(parent); serr != nil {
+				return nil, namedInDir(d, err)
+			}
+		}
+	}
 }
 
 // lockSpawn takes the home-wide spawn.lock; store.Unflock releases it.
@@ -395,13 +536,14 @@ func isSeatBranch(id, branch string) bool {
 // tmpShape tells them.
 func seatTmp() string { return hex.EncodeToString(random(4)) }
 
-var tmpRE = regexp.MustCompile(`^[0-9a-f]{8}$`)
+var tmpRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{8}$`) })
 
 const tmpShape = "<8 hex digits>"
 
-// tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
-// tree at its round's sha every spawn.
-func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) error {
+// tree acquires a writer's tree once and verifies or adopts it after (full Adopt with fsck on
+// resume, VerifyFast on normal restart), and gives a reader a fresh tree at its round's sha
+// every spawn.
+func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, adopt, fresh bool) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.trees, name)
@@ -429,7 +571,11 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		if err != nil {
 			return err
 		}
-		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
+		verify := worktree.VerifyFast
+		if adopt {
+			verify = worktree.Adopt
+		}
+		if s.Tree, err = verify(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
 			if inPrimary {
 				err = t.gone(e, err)
 			}
@@ -441,7 +587,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 		}
 		return clearLocks(e, gitDir)
 	}
-	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha}
+	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: seatBranch(t.ID, name), Base: t.BaseSha, Fresh: fresh && !adopt && s.Tree.Path == ""}
 	if r.Access == layout.AccessRead {
 		rd, ok, err := t.ReaderRound(name)
 		if err != nil {
@@ -484,16 +630,21 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat) er
 			return refusal.Lead(fmt.Sprintf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: ", t.ID, name, prov), err, fmt.Sprintf("nothing recorded; remove that tree by hand, and have %s place it at %s", prov, dest))
 		}
 	}
-	return t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), s)
+	// Persisted without fsync so a mid-spawn failure still records s.Tree for cleanup;
+	// spawn's own WriteYAML performs the full fsynced commit.
+	return t.dir.WriteYAMLNoSync(t.SeatDir(name).SeatYAML(), s)
 }
 
 // clearLocks removes the tree's git lock files older than boot.
 func clearLocks(e Env, gitDir string) error {
+	locks, _ := filepath.Glob(filepath.Join(gitDir, "*.lock"))
+	if len(locks) == 0 {
+		return nil
+	}
 	boot, err := e.Sys.probe(1)
 	if err != nil {
 		return err
 	}
-	locks, _ := filepath.Glob(filepath.Join(gitDir, "*.lock"))
 	for _, l := range locks {
 		if fi, err := os.Lstat(l); err == nil && fi.ModTime().Before(boot.Start) {
 			if err := store.RemoveAll(gitDir, l); err != nil {
@@ -511,12 +662,18 @@ func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 		Model: r.Model, Effort: r.Effort, Headless: r.Headless}
 }
 
-// headlessLine tells a headless reader how its run ends, as it has no pane to be rung in.
-const headlessLine = " You run headless, one turn with no pane: end with munsu done PASS|FAIL|BLOCKED -m reasons, or open your final reply with PASS, FAIL or BLOCKED and your reasons."
+// headlessLine tells a headless reader how its run ends, as it has no pane to be rung in;
+// headlessWriteLine tells a headless writer, whose reply hands in nothing.
+const (
+	headlessLine      = " Headless: end with munsu done PASS|FAIL|BLOCKED -m reasons (or start final reply with PASS|FAIL|BLOCKED + reasons)."
+	headlessWriteLine = " Headless: commit and run munsu done -m summary before ending; reply alone hands in nothing."
+)
 
-// prompt is s's prompt for name: a headless seat's takes headlessLine.
+// prompt is s's prompt for name: a headless seat's takes the line of its access.
 func (t *Task) prompt(name string, s *taskdir.Seat) string {
-	if t.Headless(name) {
+	if _, r, _ := t.role(name); r.Headless && r.Access == layout.AccessWrite {
+		return s.Prompt + headlessWriteLine
+	} else if r.Headless {
 		return s.Prompt + headlessLine
 	}
 	return s.Prompt
@@ -566,7 +723,7 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 	env[harness.BusyEnv] = t.SeatDir(name).Busy()
 	env["TMPDIR"] = s.Tmp
 	maps.Copy(env, pane.Fence(s.Tmp))
-	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.SeatDir(name).GitConfig()
+	env["GIT_CONFIG_NOSYSTEM"], env["GIT_ATTR_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", "1", t.SeatDir(name).GitConfig()
 	if t.Layout.Roles[s.Role].Access == layout.AccessWrite {
 		n, m := t.Identity(name)
 		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m
@@ -577,14 +734,128 @@ func (t *Task) seatEnv(e Env, name string, s *taskdir.Seat, a *harness.Adapter, 
 
 // gitconfig writes the munsu-made gitconfig: the Human's identity and aliases, the
 // credential.helper reset and gc.auto=0. Its git calls run to completion past ctx's end.
-func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
-	ctx = context.WithoutCancel(ctx)
-	// With -z each entry is key, newline, value, then NUL, so a value may hold a newline.
-	out, _ := e.Git("", nil).Run(ctx, "config", "--global", "-z", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+// On restart, an existing gitconfig is reused without spawning git.
+// globalGitConfigPaths returns the existing global gitconfig files in git's precedence order
+// (XDG first, then ~/.gitconfig, or GIT_CONFIG_GLOBAL alone when set).
+func globalGitConfigPaths(e Env) []string {
+	if p := e.getenv("GIT_CONFIG_GLOBAL"); p != "" {
+		if _, err := os.Stat(p); err == nil {
+			return []string{p}
+		}
+		return nil
+	}
+	home := e.getenv("HOME")
+	if home == "" {
+		return nil
+	}
+	var paths []string
+	xdg := e.getenv("XDG_CONFIG_HOME")
+	if xdg == "" {
+		xdg = filepath.Join(home, ".config")
+	}
+	if p := filepath.Join(xdg, "git", "config"); func() bool { _, err := os.Stat(p); return err == nil }() {
+		paths = append(paths, p)
+	}
+	if p := filepath.Join(home, ".gitconfig"); func() bool { _, err := os.Stat(p); return err == nil }() {
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+func hasGlobalGitConfig(e Env) bool {
+	return len(globalGitConfigPaths(e)) > 0
+}
+
+// parseGlobalGitConfigFast extracts user.name, user.email, and alias.* entries from standard
+// global gitconfig files in pure Go without spawning git. Any include/includeIf directive,
+// continuation/escape/quote edge case, or unreadable file returns ok=false so gitconfig falls
+// back to git config --global for exact parity.
+func parseGlobalGitConfigFast(paths []string) ([][2]string, bool) {
 	var kv [][2]string
-	for _, ent := range strings.Split(out, "\x00") {
-		if k, v, ok := strings.Cut(ent, "\n"); ok {
-			kv = append(kv, [2]string{k, v})
+	for _, p := range paths {
+		b, err := os.ReadFile(p)
+		if err != nil || len(b) > 256<<10 {
+			return nil, false
+		}
+		section := ""
+		for line := range strings.Lines(string(b)) {
+			s := strings.TrimSpace(line)
+			if s == "" || s[0] == '#' || s[0] == ';' {
+				continue
+			}
+			// Bail on line continuation so git handles multi-line values.
+			if strings.HasSuffix(s, "\\") {
+				return nil, false
+			}
+			if s[0] == '[' {
+				end := strings.IndexByte(s, ']')
+				if end < 0 {
+					return nil, false
+				}
+				rest := strings.TrimSpace(s[end+1:])
+				if rest != "" && rest[0] != '#' && rest[0] != ';' {
+					return nil, false
+				}
+				hdr := strings.TrimSpace(s[1:end])
+				// Subsection headers like [includeIf "..."] or [user "sub"]: bail on include*,
+				// and ignore subsections of user/alias (user.name/email and alias.* have none).
+				if sp := strings.IndexAny(hdr, " \t\""); sp >= 0 {
+					base := strings.ToLower(strings.TrimSpace(hdr[:sp]))
+					if base == "include" || base == "includeif" {
+						return nil, false
+					}
+					section = ""
+					continue
+				}
+				sec := strings.ToLower(hdr)
+				if sec == "include" || sec == "includeif" {
+					return nil, false
+				}
+				section = sec
+				continue
+			}
+			if section != "user" && section != "alias" {
+				continue
+			}
+			k, v, ok := strings.Cut(s, "=")
+			if !ok {
+				return nil, false
+			}
+			key := strings.ToLower(strings.TrimSpace(k))
+			if section == "user" && key != "name" && key != "email" {
+				continue
+			}
+			if key == "" {
+				return nil, false
+			}
+			val := strings.TrimSpace(v)
+			// Bail on quotes, escapes, or inline comments so git's exact unquoting runs.
+			if strings.ContainsAny(val, "\"\\#;") {
+				return nil, false
+			}
+			kv = append(kv, [2]string{section + "." + key, val})
+		}
+	}
+	return kv, true
+}
+
+func (t *Task) gitconfig(ctx context.Context, e Env, rt *os.Root, name string) error {
+	if _, err := os.Lstat(t.SeatDir(name).GitConfig()); err == nil {
+		return nil
+	}
+	var kv [][2]string
+	if paths := globalGitConfigPaths(e); len(paths) > 0 {
+		if fast, ok := parseGlobalGitConfigFast(paths); ok {
+			kv = fast
+		} else {
+			ctx = context.WithoutCancel(ctx)
+			// With -z each entry is key, newline, value, then NUL, so a value may hold a newline.
+			out, _ := e.Git("", nil).Run(ctx, "config", "--global", "-z", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+			for _, ent := range strings.Split(out, "\x00") {
+				if k, v, ok := strings.Cut(ent, "\n"); ok {
+					kv = append(kv, [2]string{k, v})
+				}
+			}
 		}
 	}
 	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
@@ -592,7 +863,7 @@ func (t *Task) gitconfig(ctx context.Context, e Env, name string) error {
 	if err != nil {
 		return err
 	}
-	return t.dir.WriteFile(t.SeatDir(name).GitConfig(), []byte(text), 0o600)
+	return writeFileAtNoSync(rt, t.dir, t.SeatDir(name).GitConfig(), []byte(text), 0o600)
 }
 
 // gitconfigText is kv as a config file: one section header and one quoted value per entry.
@@ -749,14 +1020,14 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 			}
 			screen, err := read(t.addr(name), spawned, ScreenLines)
 			if err != nil || len(screen) == 0 {
-				return true, fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
+				return true, fmt.Errorf("seat %s/%s %w, and its pane closed with it, so munsu could not read why", t.ID, name, errExitedBeforeIdent)
 			}
 			t.dir.WriteFile(t.SeatDir(name).Last(), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 			ev := Evidence(screen)
 			if ev == "" {
-				return true, fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
+				return true, fmt.Errorf("seat %s/%s %w, and its screen is empty, so munsu could not read why", t.ID, name, errExitedBeforeIdent)
 			}
-			return true, fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
+			return true, fmt.Errorf("seat %s/%s %w:%s", t.ID, name, errExitedBeforeIdent, ev)
 		}
 		return false, nil
 	})
@@ -782,6 +1053,12 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned proc.Ident
 // ExecSeat is the hidden exec-seat: build the allowlisted env, write ident, then exec the
 // harness.
 func ExecSeat(e Env, id, name string) error {
+	if e.Seat != "" && (e.Task != id || e.Seat != name) {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("seat %s/%s may not exec-seat %s/%s", e.Task, e.Seat, id, name),
+			Step: "exec-seat is reserved for spawning the target seat itself",
+		}
+	}
 	t, err := Load(e, id)
 	if err != nil {
 		return err

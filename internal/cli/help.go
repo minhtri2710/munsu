@@ -7,6 +7,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -43,7 +44,10 @@ munsu help start`
 	}
 }
 
-var pluginExample = `munsu plugin list
+const pluginExampleSentinel = "\x00pluginExample"
+
+var pluginExample = sync.OnceValue(func() string {
+	return `munsu plugin list
 munsu plugin enable notify
 # munsu init --plugin notify enables it too; its keys go under projects.<project>.plugin_keys.notify,
 # set with munsu config edit --file PATH: desktop: true, ntfy: <topic URL>, mute: true (send
@@ -91,6 +95,7 @@ munsu plugin enable notify
 #               context.path, return the tree
 #               as path, git_dir and common_dir; release, with context.tree {path, git_dir,
 #               common_dir}, returns ok`
+})
 
 // noticeDoc is the notice hook's entry in pluginExample, its kinds from task's kind table.
 func noticeDoc() string {
@@ -195,15 +200,25 @@ func usageLine(c *cobra.Command) string {
 	return u
 }
 
+// commandExample returns c.Example, expanding the lazily built plugin example only when
+// help or skill renders it.
+func commandExample(c *cobra.Command) string {
+	if c.Example == pluginExampleSentinel {
+		return pluginExample()
+	}
+	return c.Example
+}
+
 // examples renders c.Example under its title, one line each, comments dim, never wrapped or
 // cut so every line copies whole.
 func examples(c *cobra.Command) string {
-	if c.Example == "" {
+	ex := commandExample(c)
+	if ex == "" {
 		return ""
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "\n%s\n", title("examples"))
-	for _, l := range strings.Split(c.Example, "\n") {
+	for _, l := range strings.Split(ex, "\n") {
 		if strings.HasPrefix(l, "# ") {
 			l = ui.Dim(l)
 		}

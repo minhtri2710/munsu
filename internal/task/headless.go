@@ -1,17 +1,21 @@
 package task
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -20,31 +24,163 @@ import (
 )
 
 // Headless reports whether seat's role runs with no pane: the watcher runs its harness's
-// headless mode, and the seat hands in with munsu done as a pane seat does.
+// headless mode once per generation, and the seat hands in with munsu done as a pane seat does.
 func (t *Task) Headless(seat string) bool {
 	_, r, err := t.role(seat)
 	return err == nil && r.Headless
 }
 
-// endGroup ends the process group of run pid, whose leader reap waits for: SIGTERM, then SIGKILL
-// once hangupWait passes or the leader exits, for a member that outlives it; the group stays
-// munsu's while its leader is unreaped, and a group with no member left takes no signal.
-func endGroup(e Env, pid int, reap func() error) error {
-	e.Sys.kill(-pid, syscall.SIGTERM)
-	reaped := make(chan error, 1)
-	go func() { reaped <- reap() }()
-	select {
-	case err := <-reaped:
-		e.Sys.kill(-pid, syscall.SIGKILL)
-		return err
-	case <-time.After(e.Sys.hangupWait):
+// PaneRoles reports whether a role of t runs in a pane; InPane whether one of seats does. A
+// headless seat runs as munsu's own process, which no pane host starts, reads or ends.
+func (t *Task) PaneRoles() bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return !r.Headless })
+}
+
+func (t *Task) InPane(seats ...string) bool {
+	return slices.ContainsFunc(seats, func(s string) bool { return !t.Headless(s) })
+}
+
+// PaneHost is t's pane host when need, as PaneRoles or InPane says, else nil: seats that all run
+// headless need none, so a host that is not installed or cannot be reached holds none of them up.
+func (e Env) PaneHost(t *Task, need bool) (pane.Host, error) {
+	if !need {
+		return nil, nil
 	}
-	e.Sys.kill(-pid, syscall.SIGKILL)
-	return <-reaped
+	return e.Host(t.Host)
+}
+
+// leadHost is the host start and resume adopt t's lead from and spawn seats in. A task whose
+// roles all run headless asks for none, and its lead is inbox-only. Otherwise it is t's host,
+// which need, whether the seats the caller spawns run in a pane, requires; a task whose only
+// pane seats are readers munsu review opens adopts its lead when the host opens, and its review
+// needs the host instead.
+func (e Env) leadHost(t *Task, need bool) (pane.Host, error) {
+	if !t.PaneRoles() {
+		return nil, nil
+	}
+	host, err := e.Host(t.Host)
+	if err != nil && !need {
+		return nil, nil
+	}
+	return host, configHost(err)
+}
+
+// startsInPane reports whether a seat a start of t spawns, or a council's first reader that its
+// convene does, runs in a pane.
+func (t *Task) startsInPane() bool {
+	return t.InPane(t.Layout.Seats()...) || t.Layout.Council && t.InPane(t.Readers(1)...)
+}
+
+// selfIdent probes the current process for recording durable launch/attempt ownership, falling
+// back to a PID-only ident if probing fails.
+func (e Env) selfIdent() proc.Ident {
+	pid := os.Getpid()
+	if id, err := e.Sys.probe(pid); err == nil {
+		return id
+	}
+	return proc.Ident{PID: pid}
+}
+
+// RunWaits reports whether headless seat name, read as st, waits for the watcher to start its
+// run: it has none this generation, identErr being its ident's read, has no active or uncertain
+// Launch record for this generation, kept no reason it stopped, exited, and is neither retired nor
+// final.
+func (t *Task) RunWaits(name string, st *taskdir.Seat, identErr error, exited string) bool {
+	if st.Launch != nil && st.Launch.Gen == st.Gen {
+		return false
+	}
+	return t.Headless(name) && errors.Is(identErr, fs.ErrNotExist) && exited == "" && !st.Retired && !t.ReaderFinal(name, st)
+}
+
+// CheckLaunch reconciles a seat's Launch record against its ident read ierr. When ident exists,
+// the launch completed and Launch is cleared. When ident is missing and Launch is pending for
+// st.Gen, probing a dead owner transitions Launch to LaunchUncertain so the run is never blindly
+// replayed.
+func (t *Task) CheckLaunch(e Env, name string, st *taskdir.Seat, ierr error) (uncertain, changed bool) {
+	if st.Launch == nil || st.Launch.Gen != st.Gen {
+		return false, false
+	}
+	if ierr == nil {
+		st.ClearLaunch()
+		return false, true
+	}
+	if !errors.Is(ierr, fs.ErrNotExist) {
+		return false, false
+	}
+	if st.Launch.State == taskdir.LaunchUncertain {
+		return true, false
+	}
+	if st.Launch.Owner.PID == 0 {
+		st.Launch.State = taskdir.LaunchUncertain
+		return true, true
+	}
+	if _, s := proc.Now(st.Launch.Owner, e.Sys.probe); s == proc.Dead {
+		st.Launch.State = taskdir.LaunchUncertain
+		return true, true
+	}
+	return false, false
+}
+
+// RunDue is when headless run id has run review_timeout from its own start: its turn ends then,
+// and a final reader's run that outlives it is ended.
+func (t *Task) RunDue(id proc.Ident) time.Time { return id.Start.Add(t.Layout.Watch.ReviewTimeout) }
+
+// WriterEnd is why headless writer seat's ended run id, of generation gen, handed nothing in, as
+// the lead is told it at now; "" once the watcher took a munsu done of that run, opening a round
+// or naming one's sha, whose answer or round tells the lead instead. An answer is the run's only
+// when it names gen: one of an earlier run is not, whenever it was written. err is why an answer
+// cannot be read, which decides nothing.
+func (t *Task) WriterEnd(seat string, gen int, id proc.Ident, now time.Time) (why string, err error) {
+	dir := t.SeatDir(seat).AnsweredHandin()
+	ents, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	why = "its run made no munsu done"
+	if !now.Before(t.RunDue(id)) {
+		why = "munsu ended its run once it had run review_timeout " + t.Layout.Watch.ReviewTimeout.String()
+	}
+	for _, d := range ents {
+		var a taskdir.Answer
+		switch err := store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &a); {
+		case err != nil:
+			return "", err
+		case a.Gen != gen:
+		case a.Result == "ok" || a.Result == "duplicate":
+			return "", nil
+		case strings.HasPrefix(a.Result, "refused"):
+			why = "munsu refused its hand-in; the refusal waits in its inbox for its next run"
+		}
+	}
+	return why, nil
+}
+
+// ReplyHandin is the hand-in a headless reader's reply makes when its run made none with munsu
+// done: the verdict that opens it, its body the reply cut to taskdir.MaxBody. A reply that opens
+// with no verdict, and any other seat's, makes none.
+func (t *Task) ReplyHandin(name string, res harness.Result) (taskdir.Handin, bool) {
+	_, r, err := t.role(name)
+	v, ok := taskdir.Opening(res.Text)
+	if err != nil || r.Access != layout.AccessRead || !ok {
+		return taskdir.Handin{}, false
+	}
+	return taskdir.Handin{Verdict: string(v), Body: capBody(res.Text)}, true
+}
+
+// capBody cuts text to taskdir.MaxBody at a rune start.
+func capBody(text string) string {
+	if len(text) <= taskdir.MaxBody {
+		return text
+	}
+	n := taskdir.MaxBody
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
 }
 
 // SeatAlive is seat name's state with id its ident: a headless seat's by its process alone, as
-// it has no pane, and a pane seat's as its host reads it.
+// it has no pane, and a pane seat's as its host reads it, unknown with no host.
 func (t *Task) SeatAlive(e Env, host pane.Host, name string, id proc.Ident) proc.State {
 	// A run that execs another program, as a launcher does, is still the run.
 	if t.Headless(name) {
@@ -54,6 +190,9 @@ func (t *Task) SeatAlive(e Env, host pane.Host, name string, id proc.Ident) proc
 		}
 		_, s := proc.Now(id, func(int) (proc.Ident, error) { return got, err })
 		return s
+	}
+	if host == nil {
+		return proc.Unknown
 	}
 	return host.Alive(t.addr(name), id)
 }
@@ -88,80 +227,72 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 	if argv[0], err = store.LookPath(argv[0], env["PATH"]); err != nil {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("seat %s cannot run %s, which is not an executable on the filtered PATH", t.tag(name), a.Command[0]), Step: "install it, then run munsu restart " + t.tag(name)}
 	}
-	f, err := t.dir.OpenFile(t.SeatDir(name).HeadlessOut(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	sd := t.SeatDir(name)
+	rt, err := t.dir.Root()
 	if err != nil {
 		return nil, err
 	}
-	diag, err := t.dir.OpenFile(t.SeatDir(name).HeadlessErr(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	defer rt.Close()
+	s.Launch = &taskdir.Launch{Gen: s.Gen, At: e.Sys.now().UTC(), Owner: e.selfIdent(), State: taskdir.LaunchPending}
+	if err := writeYAMLAtNoSync(rt, t.dir, sd.SeatYAML(), s); err != nil {
+		return nil, err
+	}
+	clearLaunch := func() {
+		s.ClearLaunch()
+		_ = writeYAMLAtNoSync(rt, t.dir, sd.SeatYAML(), s)
+	}
+	f, err := openFileAt(rt, t.dir, sd.HeadlessOut(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		clearLaunch()
+		return nil, err
+	}
+	diag, err := openFileAt(rt, t.dir, sd.HeadlessErr(), os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		f.Close()
+		clearLaunch()
 		return nil, err
 	}
 	// The run has its own descriptors once it starts.
 	defer diag.Close()
-	var list []string
+	list := make([]string, 0, len(env))
 	for k, v := range env {
 		list = append(list, k+"="+v)
 	}
-	acp := a.Headless.Format == harness.FormatACP
-	// pipes are the run's stdin and stdout ends, then munsu's: written, read.
-	var pipes [4]*os.File
-	closeAll := func() {
-		for _, p := range append(pipes[:], f) {
-			if p != nil {
-				p.Close()
+	started := false
+	wait, err = a.StartHeadlessProcess(ctx, harness.HeadlessRun{
+		Argv:       argv,
+		Env:        list,
+		Cwd:        sp.Cwd,
+		Prompt:     sp.Prompt,
+		Out:        f,
+		Diag:       diag,
+		RunDue:     t.RunDue,
+		Probe:      e.Sys.probe,
+		Kill:       e.Sys.kill,
+		HangupWait: e.Sys.hangupWait,
+		OnStarted: func(int) {
+			started = true
+		},
+		OnIdent: func(id proc.Ident) error {
+			if err := writeYAMLAtNoSync(rt, t.dir, sd.Ident(), id); err != nil {
+				return err
 			}
-		}
-	}
-	stdin, stdout := (*os.File)(nil), f
-	if acp {
-		if pipes[0], pipes[2], err = os.Pipe(); err == nil {
-			pipes[3], pipes[1], err = os.Pipe()
-		}
-		if err != nil {
-			closeAll()
-			return nil, err
-		}
-		stdin, stdout = pipes[0], pipes[1]
-	}
-	pid, reap, err := proc.Start(argv, list, sp.Cwd, stdin, stdout, diag)
+			s.ClearLaunch()
+			return writeYAMLAtNoSync(rt, t.dir, sd.SeatYAML(), s)
+		},
+	})
 	if err != nil {
-		closeAll()
+		if started {
+			if s.Launch != nil {
+				s.Launch.State = taskdir.LaunchUncertain
+				_ = writeYAMLAt(rt, t.dir, sd.SeatYAML(), s)
+			}
+		} else {
+			clearLaunch()
+		}
 		return nil, err
 	}
-	id, err := e.Sys.probe(pid)
-	if err == nil {
-		id.Program = a.Command[0]
-		err = t.dir.WriteYAML(t.SeatDir(name).Ident(), id)
-	}
-	if err != nil {
-		e.Sys.kill(-pid, syscall.SIGKILL)
-		closeAll()
-		reap()
-		return nil, err
-	}
-	if !acp {
-		f.Close()
-		return reap, nil
-	}
-	pipes[0].Close()
-	pipes[1].Close()
-	return func() error {
-		defer f.Close()
-		turn, cancel := context.WithDeadline(ctx, id.Start.Add(t.Layout.Watch.ReviewTimeout))
-		res, err := harness.RunACP(turn, pipes[3], pipes[2], sp.Cwd, sp.Prompt, e.Sys.hangupWait)
-		cancel()
-		f.Write(harness.ACPLine(res, err))
-		pipes[2].Close()
-		pipes[3].Close()
-		// The run's exit status is that of the teardown munsu sends once the turn ends, so the
-		// turn's own end is the run's.
-		rerr := endGroup(e, pid, reap)
-		if _, exited := proc.ExitCode(rerr); exited {
-			rerr = nil
-		}
-		return cmp.Or(err, rerr)
-	}, nil
+	return wait, nil
 }
 
 // headlessCap is the most of a headless run's output a collect reads.
@@ -227,10 +358,10 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	case perr != nil:
 	case aerr != nil:
 		perr = aerr
-	case a.Headless == nil:
+	case !a.SupportsHeadless():
 		perr = fmt.Errorf("harness %s has no headless block", st.Harness)
 	default:
-		res, perr = harness.ParseHeadless(a.Headless.Format, data)
+		res, perr = harness.ParseHeadless(a.HeadlessFormat(), data)
 	}
 	if st.Collected >= st.Gen {
 		return res, data, perr, nil
@@ -247,7 +378,7 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	}
 	u := runUsage(res.Usage)
 	if perr == nil {
-		if err = t.dir.WriteFile(sd.Last(), []byte(res.Text+"\n"), 0o600); err != nil {
+		if err = t.dir.WriteFileNoSync(sd.Last(), []byte(res.Text+"\n"), 0o600); err != nil {
 			return res, data, perr, err
 		}
 	}

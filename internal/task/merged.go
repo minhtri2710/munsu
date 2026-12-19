@@ -30,16 +30,13 @@ func (p *stopping) merged(ctx context.Context, e Env) error {
 		return errors.Join(c.bad...)
 	}
 	o.Discard = true
-	rs, err := t.dir.Rounds()
+	passed, _, err := t.Passed()
 	if err != nil {
 		return errors.Join(append(c.bad, stepped{fmt.Errorf("munsu cannot read the rounds of %s, so it cannot tell which of %s a round passed: %w; fix that, then run %s again", t.ID, strings.Join(c.open, ", "), err, again)})...)
 	}
-	var passed []taskdir.Round
 	shas := []string{}
-	for _, r := range rs {
-		if r.Outcome == taskdir.RoundPass {
-			passed, shas = append(passed, r), append(shas, r.Sha)
-		}
+	for _, r := range passed {
+		shas = append(shas, r.Sha)
 	}
 	base, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
 	if err != nil {

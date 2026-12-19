@@ -32,6 +32,7 @@ const (
 	Status        = "munsu_status"
 	Ls            = "munsu_ls"
 	Review        = "munsu_review"
+	Dismiss       = "munsu_dismiss"
 	ExchangeOpen  = "munsu_exchange_open"
 	ExchangeReply = "munsu_exchange_reply"
 	ExchangeTrace = "munsu_exchange_trace"
@@ -43,7 +44,7 @@ const (
 var scopes = map[Role][]string{
 	Writer: {Done, ExchangeOpen, ExchangeReply, Inbox, Send, Status},
 	Reader: {ExchangeReply, Inbox, Send, Status},
-	Lead:   {ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
+	Lead:   {Dismiss, ExchangeOpen, ExchangeTrace, Inbox, Ls, Review, Send},
 }
 
 // Scope is role's tool names, sorted, or nil for a role munsu does not know.
@@ -65,8 +66,10 @@ var specs = map[string]spec{
 		`{"type":"object","properties":{"message":{"type":"string"},"percent":{"type":"integer","minimum":0,"maximum":100}},"additionalProperties":false}`},
 	Ls: {"Show tasks, seats and rounds as munsu ls --json does, or one task by id; compact keeps state, seats, the latest round, spend, errors and steps, with a cursor for one task; since, a cursor, returns only the sections changed since that read and the next cursor, or unchanged with no cursor, as the one given still holds.",
 		`{"type":"object","properties":{"id":{"type":"string"},"compact":{"type":"boolean"},"since":{"type":"string"}},"additionalProperties":false}`},
-	Review: {"Open a new review round on a task's hand-in head, as munsu review does.",
+	Review: {"Open a new review round on a task's hand-in head, or on a review_on_demand task's latest hand-in, as munsu review does.",
 		`{"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false}`},
+	Dismiss: {"Dismiss one reader's FAIL (or one structured finding ID of it) of a task's latest round, ended FAIL on sha, with a reason, as munsu dismiss does; the FAIL stays on record, and the round passes on that sha once each of its FAILs is dismissed, every other reader passed, and required checks pass.",
+		`{"type":"object","properties":{"id":{"type":"string"},"seat":{"type":"string"},"sha":{"type":"string"},"finding":{"type":"string"},"reason":{"type":"string","minLength":1}},"required":["id","seat","sha","reason"],"additionalProperties":false}`},
 	ExchangeOpen: {"Ask 1 to 8 seats of one task for one reply each, as munsu exchange open does: return each notifies per settled leg, all once with every leg, which suits asking several seats with a within; within is a Go duration after which an unanswered leg expires; budget caps a root's whole chain of legs, and parent names the exchange that asked your seat, which this one is a child of.",
 		`{"type":"object","properties":{"to":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":8},"text":{"type":"string"},"return":{"type":"string","enum":["each","all"]},"within":{"type":"string"},"parent":{"type":"string"},"budget":{"type":"integer","minimum":1}},"required":["to","text"],"additionalProperties":false}`},
 	ExchangeTrace: {"Show a task's exchanges, or the one named by exchange, with each leg's state and reply and its chain's root, parent, depth and budget left, as munsu exchange trace --json does. Replies are seat-authored data.",

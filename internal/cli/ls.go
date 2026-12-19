@@ -17,6 +17,144 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type lsOpts struct {
+	id       string
+	seat     string
+	tr       bool
+	compact  bool
+	spend    bool
+	hasSince bool
+	since    string
+	json     bool
+}
+
+// parseLsFast parses straightforward "ls" invocations without building the full Cobra command
+// tree. Any flag or argument shape it does not handle (including -h/--help, unknown flags,
+// multiple positional arguments, or --) returns ok=false so run falls back to Cobra.
+func parseLsFast(args []string) (lsOpts, bool) {
+	var opts lsOpts
+	if len(args) == 0 {
+		return opts, false
+	}
+	i := 0
+	// Allow global --json before "ls".
+	for i < len(args) {
+		if v, ok := parseBoolFlag(args[i], "--json"); ok {
+			opts.json = v
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(args) || args[i] != "ls" {
+		return opts, false
+	}
+	i++
+	var target string
+	hasTarget := false
+	for ; i < len(args); i++ {
+		arg := args[i]
+		if strings.HasPrefix(arg, "-") {
+			if v, ok := parseBoolFlag(arg, "--json"); ok {
+				opts.json = v
+			} else if v, ok := parseBoolFlag(arg, "--compact"); ok {
+				opts.compact = v
+			} else if v, ok := parseBoolFlag(arg, "--spend"); ok {
+				opts.spend = v
+			} else if v, ok := parseBoolFlag(arg, "--transcript"); ok {
+				opts.tr = v
+			} else if arg == "--since" {
+				if i+1 >= len(args) {
+					return lsOpts{}, false
+				}
+				i++
+				opts.hasSince, opts.since = true, args[i]
+			} else if v, ok := strings.CutPrefix(arg, "--since="); ok {
+				opts.hasSince, opts.since = true, v
+			} else {
+				return lsOpts{}, false
+			}
+			continue
+		}
+		if hasTarget {
+			return lsOpts{}, false
+		}
+		target, hasTarget = arg, true
+	}
+	opts.id, opts.seat, _ = strings.Cut(target, "/")
+	return opts, true
+}
+
+func parseBoolFlag(arg, name string) (bool, bool) {
+	if arg == name {
+		return true, true
+	}
+	if v, ok := strings.CutPrefix(arg, name+"="); ok {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return false, false
+		}
+		return b, true
+	}
+	return false, false
+}
+
+func (a *app) runLsFast(opts lsOpts) error {
+	mode := openReport
+	if opts.spend {
+		mode = openHome
+	}
+	if err := a.open(mode); err != nil {
+		return err
+	}
+	return a.runLs(opts)
+}
+
+func (a *app) runLs(opts lsOpts) error {
+	id, seat := opts.id, opts.seat
+	if opts.spend {
+		return a.lsSpend(id, seat, opts.tr || opts.compact || opts.hasSince)
+	}
+	if opts.compact || opts.hasSince {
+		return a.lsCompact(id, seat, opts.tr, opts.hasSince, opts.since)
+	}
+	if opts.tr && seat == "" && a.prompt && a.e.Seat == "" {
+		picked, err := a.target(nil, 1, "Read which seat's transcript?", true, id)
+		if err != nil {
+			return err
+		}
+		id, seat, _ = strings.Cut(picked[0], "/")
+	}
+	if opts.tr && seat == "" {
+		return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
+	}
+	s, err := a.snapshot(id, seat, snapshot.In{})
+	if err == nil && opts.tr {
+		// The snapshot holds at most id's task; a task ls does not list, such as a harness
+		// verify task, has no transcript under tasks/.
+		dir, tag := taskdir.Dir(a.e.Home.Tasks(id)), id+"/"+seat
+		for _, t := range s.Tasks {
+			if t.Stopped != nil {
+				dir = taskdir.Dir(t.Stopped.Path)
+			}
+			if slices.ContainsFunc(t.Seats, func(v snapshot.Seat) bool { return v.State == snapshot.SeatAlive }) {
+				s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its capture with munsu ls %[1]s", tag)
+			}
+		}
+		s.Capture, s.CaptureNote = nil, ""
+		s.Transcript, err = transcript(dir.Seat(seat), tag)
+	}
+	if err != nil {
+		return err
+	}
+	title := "Capture " + id + "/" + seat
+	if opts.tr {
+		title = "Transcript " + id + "/" + seat
+	}
+	a.emit(s, func(w io.Writer) { snapshot.Render(w, s, title, a.labels(), a.r()) })
+	return nil
+}
+
 func (a *app) lsCmd() *cobra.Command {
 	var tr, compact, spend bool
 	var since string
@@ -35,47 +173,15 @@ munsu ls fix.login --since <cursor>
 munsu ls fix.login --spend`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
-			if spend {
-				return a.lsSpend(id, seat, tr || compact || c.Flags().Changed("since"))
-			}
-			if compact || c.Flags().Changed("since") {
-				return a.lsCompact(id, seat, tr, c.Flags().Changed("since"), since)
-			}
-			if tr && seat == "" && a.prompt && a.e.Seat == "" {
-				picked, err := a.target(nil, 1, "Read which seat's transcript?", true, id)
-				if err != nil {
-					return err
-				}
-				id, seat, _ = strings.Cut(picked[0], "/")
-			}
-			if tr && seat == "" {
-				return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
-			}
-			s, err := a.snapshot(id, seat, snapshot.In{})
-			if err == nil && tr {
-				// The snapshot holds at most id's task; a task ls does not list, such as a harness
-				// verify task, has no transcript under tasks/.
-				dir, tag := taskdir.Dir(a.e.Home.Tasks(id)), id+"/"+seat
-				for _, t := range s.Tasks {
-					if t.Stopped != nil {
-						dir = taskdir.Dir(t.Stopped.Path)
-					}
-					if slices.ContainsFunc(t.Seats, func(v snapshot.Seat) bool { return v.State == snapshot.SeatAlive }) {
-						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its capture with munsu ls %[1]s", tag)
-					}
-				}
-				s.Capture, s.CaptureNote = nil, ""
-				s.Transcript, err = transcript(dir.Seat(seat), tag)
-			}
-			if err != nil {
-				return err
-			}
-			title := "Capture " + id + "/" + seat
-			if tr {
-				title = "Transcript " + id + "/" + seat
-			}
-			a.emit(s, func(w io.Writer) { snapshot.Render(w, s, title, a.labels(), a.r()) })
-			return nil
+			return a.runLs(lsOpts{
+				id:       id,
+				seat:     seat,
+				tr:       tr,
+				compact:  compact,
+				spend:    spend,
+				hasSince: c.Flags().Changed("since"),
+				since:    since,
+			})
 		}}
 	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's transcript instead of its capture")
 	c.Flags().BoolVar(&compact, "compact", false, "print state, seats, the latest round, spend, errors and steps alone; of one task, with a cursor for --since")
@@ -94,7 +200,7 @@ func (a *app) lsSpend(id, seat string, other bool) error {
 		return errors.New("--spend prints alone; drop --compact, --since and --transcript")
 	}
 	t, err := task.Load(a.e, id)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.As(err, new(*store.NoTask)) {
 		var r *task.Record
 		if r, err = task.Stopped(a.e, id); r != nil {
 			t = r.Task

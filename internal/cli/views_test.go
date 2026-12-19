@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"go.yaml.in/yaml/v3"
@@ -78,7 +79,7 @@ func TestShowYAML(t *testing.T) {
 
 func TestHarnessListTilde(t *testing.T) {
 	r := newRig(t, true)
-	write(t, r.h.Config(), []byte("projects: {app: {path: /src/app}}\n"))
+	write(t, r.h.Config(), []byte("projects: {app: {path: /src/app, layout: gone}}\n"))
 	if code := r.run("harness", "list"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
@@ -149,14 +150,15 @@ func TestInboxDimsWrappedEnds(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
+	body := "hello\n" + strings.Repeat("word ", task.Preview/5+20) + "\n"
 	write(t, filepath.Join(taskdir.Dir(r.h.Tasks("fix.login")).Seat("lead").Inbox(), "m3"),
-		taskdir.Message("fix.login/reviewer-with-a-long-seat-name-1.r1", "fix.login/lead", false, []byte("hello\n")))
+		taskdir.Message("fix.login/reviewer-with-a-long-seat-name-1.r1", "fix.login/lead", false, []byte(body)))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	dim, _, _ := strings.Cut(ui.Dim("x"), "x")
 	rows := strings.Split(r.out.String(), "\n")
-	for _, first := range []string{"[message from fix.login/reviewer-with-a-long-seat-name-1.r1;", "[whole text: ~/.munsu/tasks/fix.login/seats/lead/inbox/m3;"} {
+	for _, first := range []string{"[message from fix.login/reviewer-with-a-long-seat-name-1.r1;", "[cut at 2 KiB; whole text:"} {
 		i := slices.IndexFunc(rows, func(l string) bool { return strings.Contains(l, first) })
 		if i < 0 || !strings.Contains(rows[i], dim+first) || !strings.Contains(rows[i+1], dim) || strings.Contains(rows[i+1], "hello") {
 			t.Fatalf("%q and its wrapped row are not both dim in %q", first, rows[max(i, 0):min(i+2, len(rows))])

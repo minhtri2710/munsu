@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -129,10 +130,10 @@ func (e Env) event(dir taskdir.Dir, ev taskdir.Event) {
 	}
 }
 
-var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
+var verifyRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^verify-[0-9a-f]{8}$`) })
 
 // verifyID is whether id has the form of a harness verify task's id, which no task id can take.
-func verifyID(id string) bool { return verifyRE.MatchString(id) }
+func verifyID(id string) bool { return verifyRE().MatchString(id) }
 
 // place is where a task lives: dir, its task dir, tasks/<id> or the tasks/.done record a stop
 // moved it to; trees, the dir its trees go in; and vdir, for a harness verify task only, the
@@ -240,16 +241,16 @@ type Task struct {
 }
 
 var (
-	idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,39}$`)
+	idRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,39}$`) })
 	// badID is a doubled or trailing separator, or a name git refuses in a ref.
-	badID = regexp.MustCompile(`[.-][.-]|[.-]$|\.lock`)
+	badID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`[.-][.-]|[.-]$|\.lock`) })
 )
 
 func ValidateID(id string) error {
 	if verifyID(id) {
 		return &refusal.Refusal{Why: "task id " + id + " is reserved for munsu harness verify", Step: "pick another id, for example " + suggest(id)}
 	}
-	if idRE.MatchString(id) && !badID.MatchString(id) {
+	if idRE().MatchString(id) && !badID().MatchString(id) {
 		return nil
 	}
 	return &refusal.Refusal{Why: fmt.Sprintf("task id %q is not valid", id), Step: "use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example " + suggest(id)}
@@ -419,7 +420,7 @@ const RestartCloses = "which closes its open pane and starts the seat again"
 // to be ended first.
 func (e Env) RestartStep(t *Task, seat, step string) string {
 	id, ierr := t.ident(seat)
-	host, herr := e.Host(t.Host)
+	host, herr := e.PaneHost(t, t.InPane(seat))
 	st, serr := t.seat(seat)
 	if ierr != nil || herr != nil || serr != nil {
 		return step
@@ -444,9 +445,13 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 
 // left names seat's recorded pid while it keeps its start time as another program, as after an
 // exec, and no pane under the seat's tag holds it: it runs on in the seat's tree, outside
-// munsu's sight, and is never signalled. It is "" otherwise. open is whether the seat's pane
-// holds that pid.
+// munsu's sight, and is never signalled. It is "" otherwise, as for a headless seat, which has
+// no pane and whose run is its process whatever it execs. open is whether the seat's pane holds
+// that pid.
 func (e Env) left(t *Task, host pane.Host, seat string, id proc.Ident) (string, bool) {
+	if t.Headless(seat) {
+		return "", false
+	}
 	pid, err := host.PanePID(t.addr(seat), id)
 	open := err == nil && pid == id.PID
 	r := proc.Replaced(id, e.Sys.probe)

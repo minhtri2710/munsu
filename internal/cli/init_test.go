@@ -184,7 +184,7 @@ func TestInitProjectFlags(t *testing.T) {
 				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "fleet" {
 					t.Errorf("project web %+v", got)
 				}
-				if d := c.Defaults; d.Worktree != "direct" || d.Layout != "solo" {
+				if d := c.Defaults; d.Worktree != "direct" || d.Layout != config.DefaultLayout {
 					t.Errorf("defaults %+v", d)
 				}
 			}},
@@ -194,7 +194,7 @@ func TestInitProjectFlags(t *testing.T) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
 				}
-				if c.Defaults.Layout != "solo" {
+				if c.Defaults.Layout != config.DefaultLayout {
 					t.Errorf("defaults %+v", c.Defaults)
 				}
 			}},
@@ -284,7 +284,7 @@ func TestInitProjectNeverAsks(t *testing.T) {
 	}
 	got, err := config.Load(r.h)
 	noErr(t, err)
-	if got.Projects["web"].Layout != "fleet" || got.Defaults.Layout != "solo" {
+	if got.Projects["web"].Layout != "fleet" || got.Defaults.Layout != config.DefaultLayout {
 		t.Errorf("projects %+v defaults %+v", got.Projects, got.Defaults)
 	}
 }

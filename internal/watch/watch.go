@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"strconv"
 	"strings"
@@ -31,18 +33,21 @@ import (
 )
 
 const (
-	filePoll = time.Second
-	panePoll = beat.Interval
-	logCap   = 1 << 20
-	// workers is how many jobs run off the pass at once. Each may wait up to a hook's 60s or on
-	// git, so four leave room for other tasks while three hooks hang, and cap what the watcher
-	// forks at once.
-	workers = 4
+	filePoll   = time.Second
+	flockRetry = 15 * time.Millisecond
+	panePoll   = beat.Interval
+	logCap     = 1 << 20
+	// workers is how many jobs run off the pass at once. Enough concurrency so headless launches
+	// and hooks across many active tasks do not serialize behind a small pool.
+	workers = 64
 )
+
+var idleBackoff = [...]time.Duration{filePoll, 2 * time.Second, 5 * time.Second, 15 * time.Second}
 
 type sys struct {
 	now, stamp       func() time.Time
 	sleep            func(time.Duration)
+	useWaker         bool
 	tipWait, gitWait time.Duration
 	probe            func(pid int) (proc.Ident, error)
 	log              *log.Logger
@@ -51,7 +56,7 @@ type sys struct {
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, tipWait: tipWait, gitWait: gitWait, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, useWaker: true, tipWait: tipWait, gitWait: gitWait, probe: proc.Probe, log: log.Default(), runner: plugin.CallerRunner()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -76,13 +81,19 @@ type watcher struct {
 	noted  string                  // watch.needs as last read or written
 	posted time.Time               // the mtime of the last notice posted
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
-	// until the first pass reads them.
-	view   []byte
-	viewed bool
-	memo   *memo
-	jobs   *pool
-	busy   map[key]bool // what each queued or running job acts on
-	paned  time.Time    // when the running pane pass started
+	// until the first pass reads them. viewStamp/viewExist memoize config.yaml's stat so idle
+	// passes skip opening and reading it when unchanged.
+	view      []byte
+	viewed    bool
+	viewStamp store.Stamp
+	viewExist bool
+	memo      *memo
+	jobs      *pool
+	busy      map[key]bool   // what each queued or running job acts on
+	starting  map[string]int // in-flight headless-start jobs per task ID
+	paned     time.Time      // when the running pane pass started
+	gcAt      map[string]time.Time
+	active    bool // set during a pass when any task/seat has live work, open round, or queued mail
 	// recovered is each task id's uuid whose crash-recovery step ran; blocked, when the pass first
 	// found each task's flock held in its current streak.
 	recovered map[string]string
@@ -90,6 +101,13 @@ type watcher struct {
 	// uuids is each live task id's uuid as a pass last loaded it: a new uuid at the id drops what
 	// the watcher kept of the task before it.
 	uuids map[string]string
+	// taskSnap caches each live task by its task.yaml+layout.yaml Stamps across rapid wake passes
+	// (even before store.Racy settles) so a 50-100 task burst does not re-parse every unchanged
+	// task's YAML on every wake. Any write to task.yaml or layout.yaml changes its Stamp.
+	taskSnap map[string]memoTask
+	// seatSnap caches each seat's decoded seat.yaml and ident by their Stamps across rapid wake
+	// passes (even before store.Racy settles) to avoid redundant YAML decoding on every wake.
+	seatSnap map[string]seatCache
 	// refused is each refused plugin notice logged, as logged is; rmu guards it, not mu, since
 	// task code hands refusals to Env.Refused both under mu and off it.
 	rmu     sync.Mutex
@@ -99,8 +117,8 @@ type watcher struct {
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
-		refused: map[string]string{}, memo: newMemo()}
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
+		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo()}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
 	return w
 }
@@ -214,6 +232,8 @@ func (w *watcher) busyWhile(what key, f func()) {
 
 // off runs f, a hook, git or a seat action, without mu, so passes and other jobs go on while it
 // waits. f reads no watcher memory, w.e included: the pass reloads it.
+// Called while holding a task flock, it lets a pass run meanwhile that finds that flock held and
+// only routes and rings that task until the flock is free.
 func (w *watcher) off(f func()) {
 	w.mu.Unlock()
 	defer w.mu.Lock()
@@ -315,8 +335,17 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		return Ran, err
 	}
 	w.log(fmt.Sprintf("watcher pid %d started (%s)%s", id.PID, exe, map[bool]string{true: " for service " + b.Service}[b.Service != ""]))
+	var wk *waker
+	if s.useWaker {
+		wk = newWaker(ctx, h)
+		defer wk.close()
+	}
 	var next time.Time
+	idleStep := 0
 	for {
+		if wk != nil {
+			wk.mark()
+		}
 		loaded := w.reload()
 		t := s.now()
 		beating := !t.Before(next)
@@ -324,11 +353,12 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			next = t.Add(panePoll)
 			rotate(h, s.log)
 		}
+		active, contended := false, false
 		if loaded {
 			if b.Ready.IsZero() {
 				w.recover()
 			}
-			w.files()
+			active, contended = w.files()
 			if beating {
 				w.panes()
 				w.schedules()
@@ -352,7 +382,25 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			w.jobs.Wait()
 			return Stopped, nil
 		}
-		s.sleep(filePoll)
+		if wk != nil {
+			if active {
+				idleStep = 0
+			}
+			wait := idleBackoff[idleStep]
+			if contended && flockRetry < wait {
+				wait = flockRetry
+			}
+			if rem := next.Sub(s.now()); rem < wait {
+				wait = rem
+			}
+			if wk.wait(ctx, wait) {
+				idleStep = 0
+			} else if !active && idleStep < len(idleBackoff)-1 {
+				idleStep++
+			}
+		} else {
+			s.sleep(filePoll)
+		}
 	}
 }
 
@@ -385,18 +433,44 @@ func (w *watcher) reload() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	h := w.e.Home
+	now := w.memo.clock()
+	var st store.Stamp
+	var exist, statOK bool
+	if fi, err := os.Lstat(h.Config()); err == nil && fi.Mode().IsRegular() {
+		st, exist, statOK = store.StampOf(fi), true, true
+		if w.viewed && w.viewExist && w.viewStamp == st {
+			return w.loaded()
+		}
+	} else if errors.Is(err, fs.ErrNotExist) {
+		exist, statOK = false, true
+		if w.viewed && !w.viewExist {
+			return w.loaded()
+		}
+	}
 	data, err := config.ReadFile(h)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.viewed = false
 		return w.unloaded(err)
 	}
 	if w.viewed && bytes.Equal(data, w.view) {
+		if statOK && (!exist || st.Settled(now)) {
+			w.viewStamp, w.viewExist = st, exist
+		} else {
+			w.viewStamp = store.Stamp{}
+		}
 		return w.loaded()
 	}
 	c, err := config.Parse(h, data)
 	if err != nil {
+		w.viewed = false
 		return w.unloaded(err)
 	}
 	w.e.Config, w.e.Plugins, w.view, w.viewed = c, plugin.Open(h, c, w.e.Environ, w.sys.runner), data, true
+	if statOK && (!exist || st.Settled(now)) {
+		w.viewStamp, w.viewExist = st, exist
+	} else {
+		w.viewStamp = store.Stamp{}
+	}
 	return w.loaded()
 }
 
@@ -483,18 +557,46 @@ func (w *watcher) tasks() (ts []*task.Task, ok bool) {
 	delete(w.logged, key{"tasks", ""})
 	live := map[string]bool{}
 	for _, d := range ents {
-		if !task.IsTask(w.e.Home, d.Name()) {
+		name := d.Name()
+		if strings.HasPrefix(name, ".") {
 			continue
 		}
-		live[d.Name()] = true
-		t, err := w.memo.load(w.e, d.Name())
+		if dt := d.Type(); dt != 0 {
+			if !dt.IsDir() {
+				continue
+			}
+		} else if fi, err := os.Lstat(w.e.Home.Tasks(name)); err != nil || !fi.IsDir() {
+			continue
+		}
+		if at, ok := taskStamps(w.e.Home, name); ok {
+			live[name] = true
+			if old, hit := w.taskSnap[name]; hit && old.at == at {
+				ts = append(ts, old.t.Clone())
+				continue
+			}
+			t, err := w.memo.load(w.e, name)
+			if err != nil {
+				delete(w.taskSnap, name)
+				w.once(name, key{"load", name}, err.Error())
+				continue
+			}
+			w.taskSnap[name] = memoTask{at: at, t: t.Clone()}
+			ts = append(ts, t)
+			continue
+		}
+		if !task.IsTask(w.e.Home, name) {
+			continue
+		}
+		live[name] = true
+		t, err := w.loadTask(name)
 		if err != nil {
-			w.once(d.Name(), key{"load", d.Name()}, err.Error())
+			w.once(name, key{"load", name}, err.Error())
 			continue
 		}
 		ts = append(ts, t)
 	}
 	maps.DeleteFunc(w.uuids, func(id, _ string) bool { return !live[id] })
+	maps.DeleteFunc(w.taskSnap, func(id string, _ memoTask) bool { return !live[id] })
 	for _, t := range ts {
 		if u, ok := w.uuids[t.ID]; ok && u != t.UUID {
 			live[t.ID] = false
@@ -516,6 +618,7 @@ func (w *watcher) tasks() (ts []*task.Task, ok bool) {
 	maps.DeleteFunc(w.blocked, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.shown, func(k, _ string) bool { return gone(k) })
 	maps.DeleteFunc(w.bells, func(k string, _ *bell) bool { return gone(k) })
+	maps.DeleteFunc(w.seatSnap, func(k string, _ seatCache) bool { return gone(k) })
 	return ts, true
 }
 
@@ -580,10 +683,46 @@ func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 	}
 }
 
+// taskStamps returns the current Stamps of task id's task.yaml and layout.yaml.
+func taskStamps(h store.Home, id string) ([2]store.Stamp, bool) {
+	d := task.DirOf(h, id)
+	var at [2]store.Stamp
+	for i, p := range []string{d.TaskYAML(), d.LayoutYAML()} {
+		fi, err := os.Lstat(p)
+		if err != nil || !fi.Mode().IsRegular() {
+			return [2]store.Stamp{}, false
+		}
+		at[i] = store.StampOf(fi)
+	}
+	return at, true
+}
+
+// loadTask loads task id, reusing w.taskSnap while task.yaml and layout.yaml keep their Stamps.
+// Unlike w.memo.load, taskSnap does not wait for store.Racy to settle because task.yaml and
+// layout.yaml are written atomically via rename (new inode/mtime/ctime) and are immutable during
+// task startup bursts.
+func (w *watcher) loadTask(id string) (*task.Task, error) {
+	at, ok := taskStamps(w.e.Home, id)
+	if !ok {
+		delete(w.taskSnap, id)
+		return w.memo.load(w.e, id)
+	}
+	if old, hit := w.taskSnap[id]; hit && old.at == at {
+		return old.t.Clone(), nil
+	}
+	t, err := w.memo.load(w.e, id)
+	if err == nil {
+		w.taskSnap[id] = memoTask{at: at, t: t.Clone()}
+	} else {
+		delete(w.taskSnap, id)
+	}
+	return t, err
+}
+
 // live is task k as tasks/<id> holds it now; ok is false once a stop or a later task at the id
 // replaced it.
 func (w *watcher) live(k *task.Task) (t *task.Task, ok bool) {
-	t, err := w.memo.load(w.e, k.ID)
+	t, err := w.loadTask(k.ID)
 	return t, err == nil && t.UUID == k.UUID
 }
 
@@ -648,12 +787,38 @@ func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 // written as the job is queued, never making that dir, and removed once the hooks end any way
 // but cut by ctx's end, before or while they run; the next watcher's recover runs a marked
 // notice's hooks again.
+// syncDoneHookIndex updates tasks/.done/.hooks/<rec> when dir is a tasks/.done/ record.
+func syncDoneHookIndex(e task.Env, dir taskdir.Dir) {
+	p := string(dir)
+	if filepath.Dir(p) != e.Home.Done() {
+		return
+	}
+	rec := filepath.Base(p)
+	f, err := os.Open(dir.Hooks())
+	if errors.Is(err, fs.ErrNotExist) {
+		task.ClearDoneHookIndex(e, rec)
+		return
+	}
+	if err != nil {
+		task.MarkDoneHookIndex(e, rec)
+		return
+	}
+	ms, rerr := f.Readdirnames(1)
+	_ = f.Close()
+	if (rerr == nil || errors.Is(rerr, io.EOF)) && len(ms) == 0 {
+		task.ClearDoneHookIndex(e, rec)
+		return
+	}
+	task.MarkDoneHookIndex(e, rec)
+}
+
 func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	mark := t.Dir().Hook(k.String())
-	ctx, plugins := w.ctx, w.e.Plugins
+	ctx, e, plugins := w.ctx, w.e, w.e.Plugins
 	active := plugins.Active(t.Project)
 	if len(active) == 0 || !k.Kind.Hooks() {
 		t.Dir().Remove(mark)
+		syncDoneHookIndex(e, t.Dir())
 		return
 	}
 	about, err := t, error(nil)
@@ -668,6 +833,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: no hook runs: %v", k, err))
 		t.Dir().Remove(mark)
+		syncDoneHookIndex(e, t.Dir())
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
@@ -676,6 +842,8 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 	err = cmp.Or(t.Dir().Mkdir(t.Dir().Hooks()), t.Dir().WriteFile(mark, []byte(text), 0o600))
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: a restart does not run its hooks again: %v", k, err))
+	} else {
+		syncDoneHookIndex(e, t.Dir())
 	}
 	w.jobs.Go("notice "+t.UUID, func() {
 		cut := false
@@ -689,6 +857,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		}
 		if !cut {
 			t.Dir().Remove(mark)
+			syncDoneHookIndex(e, t.Dir())
 		}
 	})
 }

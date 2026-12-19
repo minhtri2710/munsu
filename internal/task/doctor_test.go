@@ -389,6 +389,37 @@ func TestDiagnose(t *testing.T) {
 		{"round past review_timeout", beat.WatcherStopped, false, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install,
 			"round_timeout: round 1 of task t1 is open past review_timeout 45m0s -> munsu start t1"}},
 		{"round within review_timeout", beat.WatcherStopped, false, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install}},
+		{"seat with uncertain launch", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("soldier-1")
+			s.Launch = &taskdir.Launch{Gen: s.Gen, At: time.Unix(1700000000, 0).UTC(), Owner: proc.Ident{PID: 99999}, State: taskdir.LaunchUncertain}
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+			os.Remove(tk.SeatDir("soldier-1").Ident())
+		}, nil, []string{"uncertain_launch: seat t1/soldier-1 generation 1 has an uncertain launch outcome -> verify externally, then run munsu restart t1/soldier-1"}},
+		{"seat with stale uncertain launch from prior gen", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("soldier-1")
+			s.Gen = 2
+			s.Launch = &taskdir.Launch{Gen: 1, At: time.Unix(1700000000, 0).UTC(), Owner: proc.Ident{PID: 99999}, State: taskdir.LaunchUncertain}
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+		}, nil, nil},
+		{"seat with uncertain launch but ident present", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("soldier-1")
+			s.Launch = &taskdir.Launch{Gen: s.Gen, At: time.Unix(1700000000, 0).UTC(), Owner: proc.Ident{PID: 99999}, State: taskdir.LaunchUncertain}
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+		}, nil, nil},
+		{"seat with pending launch and dead owner but ident present", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("soldier-1")
+			s.Launch = &taskdir.Launch{Gen: s.Gen, At: time.Unix(1700000000, 0).UTC(), Owner: proc.Ident{PID: 0}, State: taskdir.LaunchPending}
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+		}, nil, nil},
+		{"delivery with uncertain outcome", beat.WatcherReady, false, func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			os.MkdirAll(filepath.Dir(tk.dir.Delivery("forge")), 0o700)
+			store.WriteYAML(tk.dir.Delivery("forge"), &delivery{SHA: sha, Uncertain: true, Status: "uncertain"})
+		}, nil, []string{"uncertain_delivery: delivery plugin forge for task t1 has an uncertain outcome -> verify externally, then clear uncertain in %h/tasks/t1/delivery/forge.yaml to retry"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

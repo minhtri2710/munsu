@@ -2,6 +2,7 @@ package harness
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -94,8 +95,9 @@ func TestRunACP(t *testing.T) {
 				ctx, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
 			}
 			defer cancel()
+			var act bytes.Buffer
 			began := time.Now()
-			r, err := RunACP(ctx, fromAgent, fromClient, "/tree", "read the diff", 100*time.Millisecond)
+			r, err := RunACP(ctx, fromAgent, fromClient, &act, "/tree", "read the diff", 100*time.Millisecond)
 			if took := time.Since(began); took > 5*time.Second {
 				t.Fatalf("RunACP took %v", took)
 			}
@@ -103,6 +105,10 @@ func TestRunACP(t *testing.T) {
 			<-done
 			if r.Text != tc.text || r.Usage != tc.usage || (tc.err == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.err) {
 				t.Fatalf("RunACP = %+v, %v; want %q %+v %q", r, err, tc.text, tc.usage, tc.err)
+			}
+			// A tool call is activity of its kind alone, never its title.
+			if called := strings.Contains(fmt.Sprint(tc.turns), "tool_call"); called != strings.Contains(act.String(), `"kind":"edit"`) || strings.Contains(act.String(), "title") {
+				t.Fatalf("activity %q", act.String())
 			}
 			all := strings.Join(sent, "\n")
 			want := append([]string{`"method":"initialize"`, `"writeTextFile":false`, `"terminal":false`}, tc.sent...)

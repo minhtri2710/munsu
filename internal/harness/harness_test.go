@@ -464,7 +464,12 @@ func TestParseBusy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		d := []byte(tt.data)
-		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended || Failed(d, 3) != (ended && got == Unknown) {
+		hs := ParseHookState(d, 3)
+		wantFailed := tt.ended && tt.want == Unknown
+		if hs.Busy != tt.want || hs.Ended != tt.ended || hs.Failed != wantFailed {
+			t.Errorf("ParseHookState(%q) = %+v, want {%v %v %v}", tt.data, hs, tt.want, tt.ended, wantFailed)
+		}
+		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended || Failed(d, 3) != wantFailed {
 			t.Errorf("ParseBusy(%q) = %v ended %v failed %v, want %v %v", tt.data, got, ended, Failed(d, 3), tt.want, tt.ended)
 		}
 	}
@@ -498,6 +503,8 @@ func TestCheckRefusals(t *testing.T) {
 	}
 	v := &Verified{Rows: []VerifiedRow{
 		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, Date: "2026-10-19"},
+		{Harness: "claude", Version: "2.1.300", Provider: "clone", Args: xy, Date: "2026-10-19", Headless: true},
+		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, Date: "2026-10-19", Headless: true, Writer: true},
 	}, Failed: []FailedRow{
 		{Harness: "claude", Version: "2.1.300", Provider: "clone", Args: xy, At: "2026-11-14T06:40:01Z", Cause: "idle: no prompt"},
 		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: xy, At: "2026-11-14T07:00:00Z", Cause: "ring: held"},
@@ -507,19 +514,21 @@ func TestCheckRefusals(t *testing.T) {
 		name, version, provider string
 		args                    []string
 		wantErr, wantWarn       string
-		headless                bool
+		headless, writer        bool
 	}{
-		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", "", false},
-		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", "", false},
-		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", "", false},
-		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone…the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt…munsu harness verify", "", false},
-		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", "", false},
-		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version; the last verify failed at 2026-11-14T06:41:00Z: spawn: died", false},
-		{"a pane pass for a headless run", "2.1.300", "git-worktree", []string{"--x", "y"}, "no live pass for git-worktree headless with spawn fingerprint " + xy, "", true},
+		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", "", false, false},
+		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", "", false, false},
+		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", "", false, false},
+		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone…the last verify failed at 2026-11-14T06:40:01Z: idle: no prompt…munsu harness verify", "", false, false},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree…fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "…munsu harness verify claude --layout l --project p", "", false, false},
+		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version; the last verify failed at 2026-11-14T06:41:00Z: spawn: died", false, false},
+		{"a pane pass for a headless run", "2.1.300", "git-worktree", []string{"--x", "y"}, "no live pass for git-worktree headless with spawn fingerprint " + xy, "", true, false},
+		{"a headless reader pass for a headless writer", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone headless writer with spawn fingerprint " + xy, "", true, true},
+		{"a headless writer pass", "2.1.300", "git-worktree", []string{"--x", "y"}, "", "", true, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args), tt.headless}, "munsu harness verify claude --layout l --project p")
+			warn, err := a.Check(v, tt.version, Key{Provider: tt.provider, Args: a.ArgsKey("", "", tt.args), Headless: tt.headless, Writer: tt.writer}, "munsu harness verify claude --layout l --project p")
 			if (tt.wantErr == "") != (err == nil) || !inOrder(fmt.Sprint(err), tt.wantErr) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
@@ -796,6 +805,56 @@ func TestModels(t *testing.T) {
 				t.Fatalf("Models() = %q after %s, want %q", got, time.Since(start), c.want)
 			}
 		})
+	}
+}
+
+func TestAdapterCapabilities(t *testing.T) {
+	claude, codex := load(t, "claude"), load(t, "codex")
+	bare := &Adapter{Name: "bare"}
+	for _, tc := range []struct {
+		name     string
+		a        *Adapter
+		isolates bool
+		headless bool
+		format   string
+		busyHook bool
+	}{
+		{"claude", claude, true, true, FormatClaude, true},
+		{"codex", codex, false, true, FormatCodex, false},
+		{"bare", bare, false, false, "", false},
+	} {
+		if tc.a.Isolates() != tc.isolates || tc.a.SupportsHeadless() != tc.headless ||
+			tc.a.HeadlessFormat() != tc.format || tc.a.NeedsBusyHook() != tc.busyHook {
+			t.Errorf("%s: got isolates=%v headless=%v format=%q busyHook=%v, want %v %v %q %v",
+				tc.name, tc.a.Isolates(), tc.a.SupportsHeadless(), tc.a.HeadlessFormat(), tc.a.NeedsBusyHook(),
+				tc.isolates, tc.headless, tc.format, tc.busyHook)
+		}
+	}
+}
+
+func TestEmptyComposer(t *testing.T) {
+	a := load(t, "claude")
+	box := func(lines ...string) []string {
+		return append(append([]string{"──────────"}, lines...), "──────────")
+	}
+	for _, tc := range []struct {
+		name   string
+		screen []string
+		want   bool
+	}{
+		{"empty claude composer", box("❯"), true},
+		{"draft in composer", box("❯ keep me"), false},
+		{"styled prompt with cursor", box("❯ \x1b[7m \x1b[0m"), true},
+		{"busy line above", append([]string{"✻ Working… (esc to interrupt)"}, box("❯")...), false},
+		{"no herdr_empty configured", box("❯"), false},
+	} {
+		ad := a
+		if tc.name == "no herdr_empty configured" {
+			ad = &Adapter{Name: "plain"}
+		}
+		if got := ad.EmptyComposer(tc.screen); got != tc.want {
+			t.Errorf("%s: EmptyComposer = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

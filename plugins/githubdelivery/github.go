@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -26,9 +27,9 @@ import (
 var Manifest []byte
 
 var (
-	repositoryName = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$`)
-	taskUUID       = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
-	commitSHA      = regexp.MustCompile(`^[a-f0-9]{40}$`)
+	repositoryName = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9_.-]{1,100}$`) })
+	taskUUID       = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`) })
+	commitSHA      = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-f0-9]{40}$`) })
 )
 
 type call struct {
@@ -61,10 +62,10 @@ func Main(_ hook.Hook, in io.Reader, out io.Writer) error {
 func (req call) deliver(ctx context.Context) (string, bool) {
 	c, repo := req.Context, req.Config.Repository
 	_, name, _ := strings.Cut(repo, "/")
-	if !repositoryName.MatchString(repo) || name == "." || name == ".." {
+	if !repositoryName().MatchString(repo) || name == "." || name == ".." {
 		return "set plugin_keys.github-delivery.repository to a GitHub OWNER/REPO", false
 	}
-	if !taskUUID.MatchString(c.UUID) || !commitSHA.MatchString(c.SHA) || c.Primary == "" || c.BaseBranch == "" {
+	if !taskUUID().MatchString(c.UUID) || !commitSHA().MatchString(c.SHA) || c.Primary == "" || c.BaseBranch == "" {
 		return "no valid reviewed commit or project base to publish", true
 	}
 	branch := "munsu/pr-" + c.UUID

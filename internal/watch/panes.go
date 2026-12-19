@@ -38,8 +38,9 @@ const (
 	MailCap = 10
 	// gcWait bounds git gc --auto, which detaches and returns at once unless gc.autoDetach is
 	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
-	// unlogged.
-	gcWait = 10 * time.Minute
+	// unlogged. gcInterval throttles repeat git gc --auto calls per project root.
+	gcWait     = 10 * time.Minute
+	gcInterval = 10 * time.Minute
 	// stuckAfter is three times the slowest start in the Human-run proof logs (claude, about 19 s).
 	stuckAfter = 60 * time.Second
 )
@@ -88,7 +89,12 @@ func (w *watcher) panes() {
 				w.once("", key{"delivery error", err.Error()}, "delivery: "+err.Error())
 			}
 		})
+		now := w.sys.now()
 		for dir, strip := range gc {
+			if last, ok := w.gcAt[dir]; ok && now.Sub(last) < gcInterval {
+				continue
+			}
+			w.gcAt[dir] = now
 			g := w.e.Git(dir, strip)
 			w.job("gc "+dir, key{"gc", dir}, func() {
 				ctx := w.ctx
@@ -117,6 +123,10 @@ func (w *watcher) young(t *task.Task, s string, ps *pass) {
 		return
 	}
 	r := w.readSeat(ps, t, s)
+	if errors.Is(r.err, fs.ErrNotExist) && r.st.Role != "" && !r.st.Retired && r.st.Launch != nil && r.st.Launch.Gen == r.st.Gen {
+		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, false) })
+		return
+	}
 	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != ""
 	if r.err == nil && (full || w.sys.now().Sub(r.id.Start) < quick) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
@@ -216,12 +226,24 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 // reports a pane to close. The caller holds the flock.
 func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill bool) {
 	st, id, err := w.seatDir(t, s).ReadSeat()
-	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
-		w.lapsed(t, s, "review_timeout")
+	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && !st.Retired {
+		uncertain, changed := t.CheckLaunch(w.e, s, st, err)
+		if changed {
+			w.saveSeat(t, s, st)
+		}
+		if uncertain {
+			w.postUncertainLaunch(t, s, st)
+		}
+		if full && st.Attention == "" {
+			w.lapsed(t, s, "review_timeout")
+		}
 		return false
 	}
 	if err != nil || st.Retired {
 		return false
+	}
+	if _, changed := t.CheckLaunch(w.e, s, st, nil); changed {
+		w.saveSeat(t, s, st)
 	}
 	if t.ReaderFinal(s, st) {
 		return false
@@ -271,14 +293,14 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if err := cmp.Or(err, ferr); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, key{"busy", tag}, fmt.Sprintf("read the hook state of %s: %v; its screen alone tells its turns", tag, err))
 	}
-	busy := harness.ParseBusy(data, st.Gen)
-	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
+	hs := harness.ParseHookState(data, st.Gen)
+	sn.started = sn.started || hs.Busy != harness.Unknown || hs.Ended || a.Ready(screen)
 	// The poll that closes the window still matches its own screen.
 	hooked := sn.closed
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 	}
-	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)})
+	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: hs.Ended})
 	// An open window that is Ended lets every code's markers match.
 	_, shows := a.Attention(screen, harness.Window{Ended: true})
 	if !harness.ClearsWithScreen(st.Attention) || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
@@ -287,7 +309,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		sn.away = w.sys.now()
 	}
 	if st.Attention != "" {
-		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
+		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
 		gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
 		switch {
 		case ok && code != st.Attention:
@@ -306,7 +328,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 			sn.closed = hooked
 		}
 	case reader && w.lapsed(t, s, "review_timeout"):
-	case harness.Failed(data, st.Gen):
+	case hs.Failed:
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
 	case t.CanGoSilent(s, st, data) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
@@ -830,7 +852,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 // cannot be read is logged once and gives "" with readable false: what it holds is unknown, so
 // the caller keeps no other over it.
 func (w *watcher) exitWhy(t *task.Task, s string, gen int) (why string, readable bool) {
-	why, err := t.SeatDir(s).ExitWhy(gen)
+	why, err := w.memo.exitWhy(t.SeatDir(s), gen)
 	if err != nil {
 		w.once(t.ID, key{"exitread", seatTag(t, s)}, fmt.Sprintf("read why %s/%s stopped: %v", t.ID, s, err))
 	}
@@ -893,8 +915,11 @@ func (w *watcher) held(b box) bool {
 func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
 	if b.seat == taskdir.Lead {
+		if t.Lead.IsZero() {
+			return wait
+		}
 		host, err := w.e.Host(t.Host)
-		if err != nil || t.Lead.IsZero() {
+		if err != nil {
 			return wait
 		}
 		w.off(func() { err = host.Notify(t.Lead, "munsu: unread messages for task "+t.ID+"; run munsu inbox") })
@@ -911,10 +936,10 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return wait
 	}
 	data, _ := w.seatDir(t, b.seat).ReadBusy()
-	bz := harness.ParseBusy(data, st.Gen)
+	hs := harness.ParseHookState(data, st.Gen)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
 	hold := wait
-	if bz == harness.Working {
+	if hs.Busy == harness.Working {
 		if !steer {
 			return busy
 		}
@@ -929,10 +954,10 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return hold
 	}
 	sn := w.seen[seenKey(b.addr(), st.Gen)]
-	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
+	if !(hs.Busy != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return hold
 	}
-	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
+	if _, ok := a.Attention(screen, harness.Window{Ended: hs.Ended}); ok {
 		return hold
 	}
 	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || !sameRun(st.Gen, id, now.Gen, nid) || now.Retired || now.Attention != "" || exists(w.seatDir(t, b.seat).Hold()) {

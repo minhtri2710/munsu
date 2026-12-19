@@ -36,14 +36,22 @@
     restart <id>/<seat> [--flags]       Kill and respawn one seat
     send <to> <text|-> [--flags]        Send a message, or explain a route
     status [--flags]                    Report your seat's progress in one line
+    view <id>/<seat> [--flags]          Follow one seat live, read-only: its
+                                        state, spend and a headless run's
+                                        activity
 
   REVIEW
+    delivery [command] [--flags]        Manage delivery attempts for reviewed
+                                        commits
+    dismiss <id>/<reader> [--flags]     Dismiss a reader's FAIL on the sha it
+                                        failed
     done [PASS|FAIL|BLOCKED] [--flags]  Hand in, or end with a verdict
-    review <id> [--flags]               Open a new round on the hand-in head
+    review <id> [--flags]               Open a review round on the latest hand-
+                                        in
 
   ADMIN
     check [--flags]                     Validate every user file in ~/.munsu
-                                        offline
+                                        offline, or run a task's required checks
     completion [command] [--flags]      Generate the autocompletion script for
                                         the specified shell
     config [command] [--flags]          Show or edit config.yaml

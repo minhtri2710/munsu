@@ -40,7 +40,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 	}
 	probed := map[string]bool{}
 	husks := func(host pane.Host, tag string, id proc.Ident) bool {
-		if probed[tag] {
+		if probed[tag] || host == nil {
 			return false
 		}
 		probed[tag] = true
@@ -130,7 +130,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 				add("bad_parent", r.Step, "%s", r.Why)
 			}
 		}
-		host, err := e.Host(t.Host)
+		host, err := e.PaneHost(t, t.PaneRoles())
 		if err != nil {
 			continue
 		}
@@ -145,6 +145,11 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			id, ierr := t.ident(s)
 			if err == nil && st.Retired {
 				orphan(host, t.tag(s), id, "seat "+t.tag(s)+" is retired")
+			}
+			if err == nil && !st.Retired && errors.Is(ierr, os.ErrNotExist) {
+				if st.HasUncertainLaunch() || (st.Launch != nil && st.Launch.Gen == st.Gen && deadOwner(e, st.Launch.Owner)) {
+					add("uncertain_launch", "verify externally, then run munsu restart "+t.tag(s), "seat %s generation %d has an uncertain launch outcome", t.tag(s), st.Gen)
+				}
 			}
 			_, verr := os.Lstat(t.SeatDir(s).Verdict())
 			nerr := os.ErrNotExist
@@ -196,6 +201,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 			}
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
+		checkDelivery(e, t.ID, t.dir, add)
 	}
 	ents, err := os.ReadDir(e.Home.Done())
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -213,6 +219,7 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		if applyOf(string(dir), nil) == applyPending {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
+		checkDelivery(e, id, dir, add)
 		if live[id] || store.ReadYAML(dir.TaskYAML(), 1<<20, &t) != nil {
 			continue
 		}
@@ -229,6 +236,35 @@ func Diagnose(e Env, step func(state string, b beat.Beat) string) ([]Finding, []
 		}
 	}
 	return fs, notes, nil
+}
+
+func deadOwner(e Env, owner proc.Ident) bool {
+	if owner.PID == 0 {
+		return true
+	}
+	_, s := proc.Now(owner, e.Sys.probe)
+	return s == proc.Dead
+}
+
+func checkDelivery(e Env, id string, dir taskdir.Dir, add func(kind, next, format string, a ...any)) {
+	ents, err := os.ReadDir(filepath.Join(string(dir), "delivery"))
+	if err != nil {
+		return
+	}
+	for _, ent := range ents {
+		name, ok := strings.CutSuffix(ent.Name(), ".yaml")
+		if !ok || ent.IsDir() {
+			continue
+		}
+		p := dir.Delivery(name)
+		var st delivery
+		if store.ReadYAML(p, 4<<10, &st) != nil {
+			continue
+		}
+		if st.Uncertain || (st.InFlight != nil && deadOwner(e, *st.InFlight)) {
+			add("uncertain_delivery", "verify externally, then clear uncertain in "+p+" to retry", "delivery plugin %s for task %s has an uncertain outcome", name, id)
+		}
+	}
 }
 
 func countFiles(dir string) int {

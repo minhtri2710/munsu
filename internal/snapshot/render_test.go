@@ -20,12 +20,13 @@ func TestLines(t *testing.T) {
 	Render(&b, Snapshot{Tasks: []Task{
 		{ID: "a", Lead: "lead:%1", Rounds: []Round{{N: 2, Sha: "abc", Outcome: "PASS", Usage: &taskdir.Usage{InputTokens: 7, OutputTokens: 3, CostUSD: 0.5}}},
 			Usage: &taskdir.Usage{InputTokens: 9, OutputTokens: 4, CostIncomplete: 1, Uncollected: 1}},
+		{ID: "u", Unreviewed: "0123456789abcdef"},
 		{ID: "b", Parent: "x/soldier-1", Rounds: []Round{{N: 3, Outcome: "open", Reasons: []Reason{{Seat: "reviewer-1.r3", Unreadable: "verdict of b/reviewer-1.r3: EACCES"}}}}},
 		{ID: "c", Queued: 2, RoundsUnreadable: "round file /r: EIO", Exchanges: []Exchange{
 			{ID: "0b7c9a52-6c1e", From: "lead", Subject: "which config?", Legs: 2, Pending: []string{"helper-1"}, Deadline: time.Date(2026, 12, 1, 0, 10, 0, 0, time.UTC)}}},
 	}}, "", map[string]string{"lead": "general"}, ui.R{W: 120})
 	got := plain(b.String())
-	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS   7 in · 3 out tokens · $0.5000", "usage  at least 9 in · 4 out tokens · $0.0000 · incomplete: 1 with cost unknown, 1 not yet counted", "round 3     ‖ OPEN ", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO", "0b7c9a52  lead asks \"which config?\"  1 of 2 open: helper-1 · by 2026-12-01T00:10:00Z"} {
+	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS   7 in · 3 out tokens · $0.5000", "usage  at least 9 in · 4 out tokens · $0.0000 · incomplete: 1 with cost unknown, 1 not yet counted", "round 3     ‖ OPEN ", "handed in  0123456789ab   ! UNREVIEWED   munsu review u", "u handed in 0123456789abcdef, unreviewed: munsu review u", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO", "0b7c9a52  lead asks \"which config?\"  1 of 2 open: helper-1 · by 2026-12-01T00:10:00Z"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("ls lacks %q:\n%s", want, got)
 		}

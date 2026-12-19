@@ -2,6 +2,9 @@ package task
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,4 +97,137 @@ func TestStopCorruptParent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDoneSparseIndex(t *testing.T) {
+	t.Parallel()
+	t.Run("fallback when unindexed and backfill on first stop", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.stoppedDir("t1.1700000000", "t1", "hooks/h1", "pending-apply.yaml", "seats/lead/inbox/m1")
+		recs, err := Records(f.e, "t1")
+		noErr(t, err)
+		if len(recs) != 1 || filepath.Base(recs[0].Dir) != "t1.1700000000" {
+			t.Fatalf("unindexed Records = %+v", recs)
+		}
+		hooks, err := DoneHooks(f.e)
+		noErr(t, err)
+		if !slices.Equal(hooks, []string{"t1.1700000000"}) {
+			t.Fatalf("unindexed DoneHooks = %v", hooks)
+		}
+		pend, err := DonePendingApply(f.e)
+		noErr(t, err)
+		if !slices.Equal(pend, []string{"t1.1700000000"}) {
+			t.Fatalf("unindexed DonePendingApply = %v", pend)
+		}
+
+		// First Stop creates .indexed and backfills the pre-existing record alongside the new one.
+		f.mustStart("t2")
+		_, err = Stop(context.Background(), f.e, "t2", StopOpts{Discard: true})
+		noErr(t, err)
+		if _, err := os.Lstat(f.e.Home.Done(doneIndexedFile)); err != nil {
+			t.Fatalf("missing .indexed after Stop: %v", err)
+		}
+		recs, err = Records(f.e, "t1")
+		noErr(t, err)
+		if len(recs) != 1 || filepath.Base(recs[0].Dir) != "t1.1700000000" {
+			t.Fatalf("indexed Records(t1) after backfill = %+v", recs)
+		}
+		recs2, err := Records(f.e, "t2")
+		noErr(t, err)
+		if len(recs2) != 1 {
+			t.Fatalf("indexed Records(t2) after stop = %+v", recs2)
+		}
+		hooks, err = DoneHooks(f.e)
+		noErr(t, err)
+		if !slices.Equal(hooks, []string{"t1.1700000000"}) {
+			t.Fatalf("backfilled DoneHooks = %v", hooks)
+		}
+		pend, err = DonePendingApply(f.e)
+		noErr(t, err)
+		if !slices.Equal(pend, []string{"t1.1700000000"}) {
+			t.Fatalf("backfilled DonePendingApply = %v", pend)
+		}
+		ClearDoneHookIndex(f.e, "t1.1700000000")
+		hooks, err = DoneHooks(f.e)
+		noErr(t, err)
+		if len(hooks) != 0 {
+			t.Fatalf("DoneHooks after clear = %v", hooks)
+		}
+		MarkDoneHookIndex(f.e, "t1.1700000000")
+		hooks, err = DoneHooks(f.e)
+		noErr(t, err)
+		if !slices.Equal(hooks, []string{"t1.1700000000"}) {
+			t.Fatalf("DoneHooks after mark = %v", hooks)
+		}
+		ClearDonePendingApplyIndex(f.e, "t1.1700000000")
+		pend, err = DonePendingApply(f.e)
+		noErr(t, err)
+		if len(pend) != 0 {
+			t.Fatalf("DonePendingApply after clear = %v", pend)
+		}
+		MarkDonePendingApplyIndex(f.e, "t1.1700000000")
+		pend, err = DonePendingApply(f.e)
+		noErr(t, err)
+		if !slices.Equal(pend, []string{"t1.1700000000"}) {
+			t.Fatalf("DonePendingApply after mark = %v", pend)
+		}
+	})
+
+	t.Run("multiple records per id and stale entry pruning", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.mustStart("t1")
+		_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+		noErr(t, err)
+		f.mustStart("t1")
+		_, err = Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+		noErr(t, err)
+
+		recs, err := Records(f.e, "t1")
+		noErr(t, err)
+		if len(recs) != 2 || !recs[0].At.After(recs[1].At) {
+			t.Fatalf("Records(t1) = %+v, want 2 records newest first", recs)
+		}
+		st, err := Stopped(f.e, "t1")
+		noErr(t, err)
+		if st == nil || len(st.Older) != 1 || st.Older[0].Dir != recs[1].Dir {
+			t.Fatalf("Stopped(t1) = %+v", st)
+		}
+		// Manually delete the older record; indexed lookup prunes the stale marker.
+		noErr(t, os.RemoveAll(recs[1].Dir))
+		recs2, err := Records(f.e, "t1")
+		noErr(t, err)
+		if len(recs2) != 1 || recs2[0].Dir != recs[0].Dir {
+			t.Fatalf("Records after stale prune = %+v", recs2)
+		}
+		if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "t1", filepath.Base(recs[1].Dir))); !os.IsNotExist(err) {
+			t.Fatalf("stale .by-id marker survived: %v", err)
+		}
+	})
+
+	t.Run("externally moved record found after .indexed exists", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.mustStart("t1")
+		_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+		noErr(t, err)
+		if _, err := os.Lstat(f.e.Home.Done(doneIndexedFile)); err != nil {
+			t.Fatalf("missing .indexed after Stop: %v", err)
+		}
+		// Simulate an external move into tasks/.done/ that bypassed task.Stop and .by-id/.
+		f.mustStart("ext")
+		dir := f.e.Home.Done("ext.1700000000")
+		noErr(t, os.Rename(f.e.Home.Tasks("ext"), dir))
+		recs, err := Records(f.e, "ext")
+		noErr(t, err)
+		if len(recs) != 1 || recs[0].Dir != dir {
+			t.Fatalf("Records(ext) = %+v, want [%s]", recs, dir)
+		}
+		st, err := Stopped(f.e, "ext")
+		noErr(t, err)
+		if st == nil || st.ID != "ext" || string(st.dir) != dir {
+			t.Fatalf("Stopped(ext) = %+v, want ext at %s", st, dir)
+		}
+	})
 }

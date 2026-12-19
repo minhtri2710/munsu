@@ -600,7 +600,7 @@ func TestPanes(t *testing.T) {
 		if r := f.read(f.dir("t1").Round()); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), f.key("stalled", "t1", "1")) {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
-		f.notice("t1", f.key("stalled", "t1", "1"), []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
+		f.notice("t1", f.key("stalled", "t1", "1"), []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 (N=2)"}, nil)
 	})
 	t.Run("a reader past review_timeout", func(t *testing.T) {
 		t.Parallel()
@@ -1235,4 +1235,70 @@ func TestTick(t *testing.T) {
 			t.Fatalf("expected one read-only poll after restart, got %s", got)
 		}
 	})
+}
+
+// TestPaneUncertainLaunch: a pane seat with LaunchPending and a dead owner (no ident) is
+// reconciled to LaunchUncertain on the 1s file pass and posts NoticeUncertain once to lead.
+func TestPaneUncertainLaunch(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.start("t1", "")
+	sd := f.sd("t1", "soldier-1")
+	noErr(t, os.Remove(sd.Ident()))
+	st := f.seat("t1", "soldier-1")
+	st.Launch = &taskdir.Launch{
+		Gen:   st.Gen,
+		At:    time.Unix(1700000000, 0).UTC(),
+		Owner: proc.Ident{PID: os.Getpid(), Start: time.Unix(1000000000, 0).UTC(), Program: "munsu"},
+		State: taskdir.LaunchPending,
+	}
+	noErr(t, store.WriteYAML(sd.SeatYAML(), st))
+
+	// A single 1s file pass (not the 30s panes pass) must reconcile it via young -> poll -> polled.
+	f.files()
+	f.files()
+	after := f.seat("t1", "soldier-1")
+	if !after.HasUncertainLaunch() {
+		t.Fatalf("launch = %+v, want LaunchUncertain", after.Launch)
+	}
+	noticeKey := tk.NoticeKey(task.NoticeUncertain, "soldier-1", after.Gen).String()
+	var matched []string
+	for _, n := range f.inbox("t1", "lead") {
+		if n == noticeKey {
+			matched = append(matched, n)
+		}
+	}
+	if len(matched) != 1 {
+		t.Fatalf("uncertain notices = %v, want 1 (%s)", matched, noticeKey)
+	}
+	if body := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), noticeKey)); !strings.Contains(body, "uncertain") || !strings.Contains(body, "munsu restart t1/soldier-1") {
+		t.Fatalf("uncertain notice body = %q", body)
+	}
+}
+
+// TestPanePolledClearsStaleLaunch: when ident is present, polled() clears a stale LaunchPending or
+// LaunchUncertain record on seat.yaml via CheckLaunch, even when r is nil.
+func TestPanePolledClearsStaleLaunch(t *testing.T) {
+	t.Parallel()
+	for _, state := range []string{taskdir.LaunchPending, taskdir.LaunchUncertain} {
+		t.Run(state, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tk := f.start("t1", "")
+			sd := f.sd("t1", "soldier-1")
+			st := f.seat("t1", "soldier-1")
+			st.Launch = &taskdir.Launch{
+				Gen:   st.Gen,
+				At:    time.Unix(1700000000, 0).UTC(),
+				Owner: proc.Ident{PID: os.Getpid(), Start: time.Unix(1000000000, 0).UTC(), Program: "munsu"},
+				State: state,
+			}
+			noErr(t, store.WriteYAML(sd.SeatYAML(), st))
+
+			f.w.try(tk, func(t *task.Task) { f.w.polled(t, "soldier-1", false, nil) })
+			if after := f.seat("t1", "soldier-1"); after.Launch != nil {
+				t.Fatalf("launch = %+v, want nil", after.Launch)
+			}
+		})
+	}
 }

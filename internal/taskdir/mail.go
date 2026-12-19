@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -34,10 +35,12 @@ func Message(from, to string, steer bool, body []byte) []byte {
 	return append([]byte(head+"\n"), body...)
 }
 
-var uuidName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+var uuidName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+})
 
 // IsMail is whether name is the uuid a send gives a message, which no notice key is.
-func IsMail(name string) bool { return uuidName.MatchString(name) }
+func IsMail(name string) bool { return uuidName().MatchString(name) }
 
 // NoticeName is the name of a notice from munsu, its key: parts joined by `_`, which no task id
 // or uuid holds.

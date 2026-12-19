@@ -287,9 +287,9 @@ func TestInitPrompting(t *testing.T) {
 	}{
 		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n" + settingsIn(layout.Layouts.Builtins(), false, pane.Tmux, worktree.Direct, "solo"))), nil, "solo", true},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review", false},
-		{"--json never prompts", true, nil, []string{"--json"}, "solo", false},
-		{"--json=1 never prompts", true, nil, []string{"--json=1"}, "solo", false},
-		{"--json as a flag's value is no --json", true, nil, []string{"--project", "--json"}, "solo", true},
+		{"--json never prompts", true, nil, []string{"--json"}, config.DefaultLayout, false},
+		{"--json=1 never prompts", true, nil, []string{"--json=1"}, config.DefaultLayout, false},
+		{"--json as a flag's value is no --json", true, nil, []string{"--project", "--json"}, config.DefaultLayout, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
@@ -1173,6 +1173,7 @@ func TestStartEmptyBrief(t *testing.T) {
 		{"no brief, task stopped", nil, "stopped", "task new1 is stopped, so there is nothing to resume; its record is {done}; start it again with a brief: munsu start new1 -m TEXT"},
 		{"no brief, task stopped with a pending apply", nil, "pending", "stopped task new1 has a pending apply in {done}; retry it with munsu stop new1"},
 		{"-m text", []string{"-m", "x", "--dry-run"}, "", ""},
+		{"-m text on the review_on_demand layout", []string{"-m", "x", "--dry-run", "--layout", "writer"}, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -1194,9 +1195,11 @@ func TestStartEmptyBrief(t *testing.T) {
 			if tc.want == "" {
 				var res startResult
 				noErr(t, json.Unmarshal(r.out.Bytes(), &res))
+				onDemand := slices.Contains(tc.args, "writer")
 				if p := res.Plan; p == nil || len(p.Roles) != 2 || p.Roles[0].Role != "reviewer" || p.Roles[0].Access != "read" || !slices.Equal(p.Roles[0].Harness, []string{"fake"}) ||
-					p.RoundReaders != 1 || p.Metered != 0 || p.MaxSeats != 2 || p.ReviewTimeout != "45m" || !p.Roles[1].HandIn {
-					t.Errorf("dry-run plan %+v", p)
+					p.RoundReaders != 1 || p.Metered != 0 || p.MaxSeats != 2 || p.ReviewTimeout != "45m" || !p.Roles[1].HandIn || p.OnDemand != onDemand ||
+					!slices.Equal(res.Seats, []string{"soldier-1"}) {
+					t.Errorf("dry-run plan %+v, seats %v", p, res.Seats)
 				}
 				if _, err := os.Stat(r.h.Tasks("new1")); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("a dry run wrote task new1: %v", err)

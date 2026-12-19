@@ -1,0 +1,155 @@
+package task
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// TestRequiredChecksGate verifies SHA-bound execution against a clean checkout (ignoring dirty
+// uncommitted files), failure refusal, stale-SHA refusal, seat-authority refusal, and enforcement
+// in Review, Dismiss, and Delivery.
+func TestRequiredChecksGate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.e.Config.Projects["p"] = config.Project{
+		Path: f.primary,
+		RequiredChecks: []config.RequiredCheck{
+			{Name: "has-marker", Command: []string{"test", "-f", "ok.txt"}, Timeout: 10 * time.Second},
+		},
+	}
+	tk := f.mustStart("t1")
+	f.work(tk)
+	sha1, err := tk.Tip(context.Background(), f.e, "soldier-1")
+	noErr(t, err)
+
+	// Seat cannot invoke RunChecks.
+	seatEnv := f.e
+	seatEnv.Task, seatEnv.Seat = "t1", "soldier-1"
+	if _, err := RunChecks(context.Background(), seatEnv, "t1", sha1); err == nil || !strings.Contains(err.Error(), "only the lead runs required checks") {
+		t.Fatalf("seat RunChecks = %v, want refusal", err)
+	}
+
+	// Dirty uncommitted ok.txt in primary must NOT satisfy required checks on sha1.
+	noErr(t, os.WriteFile(filepath.Join(f.primary, "ok.txt"), []byte("dirty"), 0o600))
+	rec, err := RunChecks(context.Background(), f.e, "t1", sha1)
+	noErr(t, err)
+	if rec.Passed || rec.Sha != sha1 || len(rec.Results) != 1 || rec.Results[0].OK {
+		t.Fatalf("expected failed check on dirty-only file, got %+v", rec)
+	}
+	noErr(t, os.Remove(filepath.Join(f.primary, "ok.txt")))
+
+	// Review refuses when required checks fail for sha1.
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err == nil || !strings.Contains(err.Error(), "required checks blocked") {
+		t.Fatalf("Review with failing check = %v, want refusal", err)
+	}
+
+	// Commit ok.txt in soldier-1's tree -> sha2 passes checks and Review opens round 1.
+	s, err := tk.seat("soldier-1")
+	noErr(t, err)
+	noErr(t, os.WriteFile(filepath.Join(s.Tree.Path, "ok.txt"), []byte("committed"), 0o600))
+	git(t, s.Tree.Path, "add", "ok.txt")
+	git(t, s.Tree.Path, "commit", "-m", "add ok.txt")
+	sha2, err := tk.Tip(context.Background(), f.e, "soldier-1")
+	noErr(t, err)
+
+	if n, _, err := Review(context.Background(), f.e, "t1", ""); err != nil || n != 1 {
+		t.Fatalf("Review on passing commit = %d, %v", n, err)
+	}
+	if err := tk.CheckGate(f.e, sha2); err != nil {
+		t.Fatalf("CheckGate(sha2) = %v, want nil", err)
+	}
+	// Stale/missing SHA is still refused.
+	if err := tk.CheckGate(f.e, sha1); err == nil || !strings.Contains(err.Error(), "required checks blocked") {
+		t.Fatalf("CheckGate(sha1) = %v, want blocked", err)
+	}
+
+	// Dismiss cannot lift round 1 to PASS if required checks evidence for sha2 is removed.
+	noErr(t, tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: sha2, Outcome: taskdir.RoundFail}))
+	noErr(t, tk.SeatDir("reviewer-1.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q1"}))
+	noErr(t, tk.SeatDir("reviewer-2.r1").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "q2"}))
+	noErr(t, tk.dir.Remove(tk.dir.Checks(sha2)))
+	if _, err := Dismiss(f.e, "t1", "reviewer-1.r1", sha2, "false positive"); err == nil || !strings.Contains(err.Error(), "required checks have not been recorded") {
+		t.Fatalf("Dismiss without check evidence = %v, want refusal", err)
+	}
+	// Re-run checks for sha2 -> re-running Dismiss now lifts the round to PASS.
+	rec2, err := RunChecks(context.Background(), f.e, "t1", sha2)
+	noErr(t, err)
+	if !rec2.Passed {
+		t.Fatalf("RunChecks(sha2) = %+v, want passed", rec2)
+	}
+	dres, err := Dismiss(f.e, "t1", "reviewer-1.r1", sha2, "false positive")
+	noErr(t, err)
+	if !dres.Passed {
+		t.Fatalf("Dismiss after checks passed = %+v, want Passed=true", dres)
+	}
+
+	// Changing a check's command while keeping the same name causes CheckGate to refuse until re-run.
+	p := f.e.Config.Projects["p"]
+	p.RequiredChecks[0].Command = []string{"test", "-s", "ok.txt"}
+	f.e.Config.Projects["p"] = p
+	if err := tk.CheckGate(f.e, sha2); err == nil || !strings.Contains(err.Error(), "command changed") {
+		t.Fatalf("CheckGate after command drift = %v, want command changed refusal", err)
+	}
+	rec3, err := RunChecks(context.Background(), f.e, "t1", sha2)
+	noErr(t, err)
+	if !rec3.Passed {
+		t.Fatalf("RunChecks after command change = %+v, want passed", rec3)
+	}
+	if err := tk.CheckGate(f.e, sha2); err != nil {
+		t.Fatalf("CheckGate after re-run = %v, want nil", err)
+	}
+}
+
+// TestRequiredChecksRelativeCommand verifies that relative required_checks commands resolve
+// against the isolated SHA worktree regardless of caller CWD, and that lexical traversal and
+// escaping symlinks fail closed.
+func TestRequiredChecksRelativeCommand(t *testing.T) {
+	// Not parallel because t.Chdir mutates the process working directory.
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	s, err := tk.seat("soldier-1")
+	noErr(t, err)
+
+	scriptsDir := filepath.Join(s.Tree.Path, "scripts")
+	noErr(t, os.MkdirAll(scriptsDir, 0o700))
+	noErr(t, os.WriteFile(filepath.Join(scriptsDir, "check.sh"), []byte("#!/bin/sh\necho ok-from-commit\n"), 0o700))
+	noErr(t, os.Symlink("/bin/echo", filepath.Join(scriptsDir, "escape.sh")))
+	git(t, s.Tree.Path, "add", "scripts/check.sh", "scripts/escape.sh")
+	git(t, s.Tree.Path, "commit", "-m", "add check scripts")
+	sha, err := tk.Tip(context.Background(), f.e, "soldier-1")
+	noErr(t, err)
+
+	// Run from an unrelated caller CWD so relative resolution cannot rely on process CWD.
+	t.Chdir(t.TempDir())
+
+	f.e.Config.Projects["p"] = config.Project{
+		Path: f.primary,
+		RequiredChecks: []config.RequiredCheck{
+			{Name: "rel-ok", Command: []string{"./scripts/check.sh"}, Timeout: 10 * time.Second},
+			{Name: "rel-traversal", Command: []string{"../escape.sh"}, Timeout: 10 * time.Second},
+			{Name: "rel-symlink", Command: []string{"./scripts/escape.sh"}, Timeout: 10 * time.Second},
+		},
+	}
+
+	rec, err := RunChecks(context.Background(), f.e, "t1", sha)
+	noErr(t, err)
+	if rec.Passed || len(rec.Results) != 3 {
+		t.Fatalf("RunChecks() = %+v, want Passed=false with 3 results", rec)
+	}
+	if !rec.Results[0].OK || rec.Results[0].ExitCode != 0 || !strings.Contains(rec.Results[0].Output, "ok-from-commit") {
+		t.Fatalf("rel-ok = %+v, want OK=true ExitCode=0 Output containing ok-from-commit", rec.Results[0])
+	}
+	if rec.Results[1].OK || rec.Results[1].ExitCode != 126 || !strings.Contains(rec.Results[1].Output, "escapes") {
+		t.Fatalf("rel-traversal = %+v, want OK=false ExitCode=126", rec.Results[1])
+	}
+	if rec.Results[2].OK || rec.Results[2].ExitCode != 126 || !strings.Contains(rec.Results[2].Output, "outside") {
+		t.Fatalf("rel-symlink = %+v, want OK=false ExitCode=126", rec.Results[2])
+	}
+}

@@ -115,6 +115,9 @@ func doneLine(t snapshot.Task) string {
 	if t.NoticeUnacked {
 		ends = "reading its inbox stops it; x stops it now"
 	}
+	if t.Unreviewed != "" {
+		return ui.Dim("✓ done, " + ends + " · handed in " + t.Unreviewed[:min(len(t.Unreviewed), 12)] + ", unreviewed")
+	}
 	return ui.Dim("✓ done, " + ends + " · latest round " + string(t.Rounds[len(t.Rounds)-1].Outcome))
 }
 

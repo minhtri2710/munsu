@@ -13,6 +13,12 @@ import (
 // Hold puts a seat on hold, or with on false takes it off: while held the watcher
 // never rings its pane, and its mail waits unacked.
 func Hold(e Env, addr string, on bool) error {
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	t, seat, lk, err := leadSeat(e, addr, "hold")
 	if err != nil {
 		return err
@@ -20,17 +26,28 @@ func Hold(e Env, addr string, on bool) error {
 	defer lk.Unlock()
 	p := t.SeatDir(seat).Hold()
 	if on {
-		return t.dir.WriteFile(p, nil, 0o600)
+		if err := t.dir.WriteFile(p, nil, 0o600); err != nil {
+			return err
+		}
+		wake = true
+		return nil
 	}
 	if err := t.dir.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
+	wake = true
 	return nil
 }
 
 // Release hands a seat's held messages back to the watcher, which delivers them past the
 // mail cap. It returns how many it released.
 func Release(e Env, addr string) (int, error) {
+	wake := false
+	defer func() {
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	t, seat, lk, err := leadSeat(e, addr, "release")
 	if err != nil {
 		return 0, err
@@ -52,6 +69,9 @@ func Release(e Env, addr string) (int, error) {
 		if err = t.dir.Rename(filepath.Join(sd.Held(), d.Name()), filepath.Join(sd.Released(), d.Name())); err == nil {
 			n++
 		}
+	}
+	if n > 0 {
+		wake = true
 	}
 	return n, err
 }

@@ -39,12 +39,14 @@ type CompactTask struct {
 	Rounds int `json:"rounds,omitempty"`
 	// Ended counts the readers of ended rounds left out of Seats, as they ended with nothing
 	// pending: no attention, mail, hold, error or spend not counted whole.
-	Ended     int               `json:"ended,omitempty"`
-	Round     *Round            `json:"round,omitempty"`
-	Usage     *taskdir.Usage    `json:"usage,omitempty"`
-	Exchanges []Exchange        `json:"exchanges,omitempty"`
-	Delivery  map[string]string `json:"delivery,omitempty"`
-	Stopped   *Stopped          `json:"stopped,omitempty"`
+	Ended int    `json:"ended,omitempty"`
+	Round *Round `json:"round,omitempty"`
+	// Unreviewed is the hand-in sha no round reviews (Task.Unreviewed).
+	Unreviewed string            `json:"unreviewed,omitempty"`
+	Usage      *taskdir.Usage    `json:"usage,omitempty"`
+	Exchanges  []Exchange        `json:"exchanges,omitempty"`
+	Delivery   map[string]string `json:"delivery,omitempty"`
+	Stopped    *Stopped          `json:"stopped,omitempty"`
 	// Plugins is each plugin's status line, of those that have one.
 	Plugins map[string]string `json:"plugins,omitempty"`
 	Seats   []CompactSeat     `json:"seats,omitempty"`
@@ -77,7 +79,7 @@ func Compacted(s Snapshot) Compact {
 	c := Compact{Tasks: []CompactTask{}, Watcher: s.Watcher, ConfigError: s.ConfigError, Steps: Steps(s)}
 	for _, t := range s.Tasks {
 		ct := CompactTask{ID: t.ID, UUID: t.UUID, State: t.State, Parent: t.Parent, Children: t.Children, Done: t.Done, Unacked: t.Unacked, Queued: t.Queued,
-			Rounds: len(t.Rounds), Usage: t.Usage, Exchanges: t.Exchanges, Delivery: t.Delivery, Stopped: t.Stopped, Seats: []CompactSeat{}}
+			Rounds: len(t.Rounds), Unreviewed: t.Unreviewed, Usage: t.Usage, Exchanges: t.Exchanges, Delivery: t.Delivery, Stopped: t.Stopped, Seats: []CompactSeat{}}
 		if ct.Stopped != nil {
 			st := *ct.Stopped
 			ct.Stopped = &st
@@ -89,7 +91,7 @@ func Compacted(s Snapshot) Compact {
 				}
 			}
 		}
-		errs("", t.SeatsUnreadable, t.RoundsUnreadable, t.ExchangesUnreadable)
+		errs("", t.SeatsUnreadable, t.RoundsUnreadable, t.UnreviewedUnreadable, t.ExchangesUnreadable)
 		if n := len(t.Rounds); n > 0 {
 			r := t.Rounds[n-1]
 			r.Reasons = slices.Clone(r.Reasons)
@@ -216,9 +218,16 @@ func renderTask(w io.Writer, t CompactTask) {
 				rl = append(rl, "due "+r.Due.Format(time.RFC3339))
 			}
 			for _, rs := range r.Reasons {
-				rl = append(rl, strings.Join(nonEmpty(rs.Seat, string(rs.Verdict), rs.Text), " "))
+				dis := ""
+				if rs.Dismissed != "" {
+					dis = "(dismissed: " + rs.Dismissed + ")"
+				}
+				rl = append(rl, strings.Join(nonEmpty(rs.Seat, string(rs.Verdict), dis, rs.Text), " "))
 			}
 			fmt.Fprintln(w, strings.Join(nonEmpty(rl...), " · "))
+		}
+		if t.Unreviewed != "" {
+			fmt.Fprintln(w, "  handed in · "+t.Unreviewed+" · unreviewed")
 		}
 		for _, x := range t.Exchanges {
 			fmt.Fprintln(w, "  exchange "+exchangeLine(x))

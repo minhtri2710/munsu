@@ -42,6 +42,14 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 // link. It names each record by its task id and its stop time.
 func TestGC(t *testing.T) {
 	t.Parallel()
+	t.Run("seat caller refused", func(t *testing.T) {
+		f := newFixture(t)
+		seatEnv := f.e
+		seatEnv.Task, seatEnv.Seat = "t1", "soldier-1"
+		if _, _, err := GC(seatEnv, 0, true); err == nil || !strings.Contains(err.Error(), "only the lead runs gc") {
+			t.Fatalf("seat GC = %v, want refusal", err)
+		}
+	})
 	t.Run(".done is a file", func(t *testing.T) {
 		f := newFixture(t)
 		noErr(t, os.MkdirAll(f.e.Home.Tasks(), 0o700))
@@ -158,5 +166,51 @@ func TestGC(t *testing.T) {
 				t.Fatalf("gc followed the link: %v", err)
 			}
 		})
+	}
+}
+
+func TestStoppedMailAndGCWithIndex(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	d1 := f.stoppedDir("old.1700000000", "old", "seats/lead/inbox/m1")
+	f.stoppedDir("clean.1700000000", "clean")
+	rt, err := ensureDoneIndex(f.e)
+	noErr(t, err)
+	rt.Close()
+
+	// Indexed StoppedMail finds only old.1700000000.
+	m, err := StoppedMail(f.e)
+	noErr(t, err)
+	if len(m) != 1 || m[0].Task != "old" || m[0].Unacked != 1 {
+		t.Fatalf("indexed StoppedMail = %+v", m)
+	}
+	// Acking the mail directly on disk lets StoppedMail prune the stale .mail marker.
+	noErr(t, os.MkdirAll(taskdir.Dir(d1).Seat(taskdir.Lead).Ack(), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(taskdir.Dir(d1).Seat(taskdir.Lead).Ack(), "m1"), nil, 0o600))
+	m, err = StoppedMail(f.e)
+	noErr(t, err)
+	if len(m) != 0 {
+		t.Fatalf("StoppedMail after ack = %+v, want empty", m)
+	}
+	if _, err := os.Lstat(f.e.Home.Done(doneMailDir, "old.1700000000")); !os.IsNotExist(err) {
+		t.Fatalf("stale .mail marker survived: %v", err)
+	}
+
+	// GC removes old records and cleans their .by-id markers while keeping dot-prefixed index dirs.
+	gone, _, err := GC(f.e, 720*time.Hour, false)
+	noErr(t, err)
+	if len(gone) != 2 {
+		t.Fatalf("GC removed %+v, want 2", gone)
+	}
+	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "old", "old.1700000000")); !os.IsNotExist(err) {
+		t.Fatalf("GC left .by-id marker: %v", err)
+	}
+	if _, err := os.Lstat(f.e.Home.Done(doneIndexedFile)); err != nil {
+		t.Fatalf("GC removed .indexed: %v", err)
+	}
+	recs, err := Records(f.e, "old")
+	noErr(t, err)
+	if len(recs) != 0 {
+		t.Fatalf("Records(old) after GC = %+v, want empty", recs)
 	}
 }

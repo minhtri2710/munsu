@@ -1,80 +1,92 @@
 package watch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
-	"unicode/utf8"
+	"syscall"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// headless runs headless reader s of t's open round, once per generation: with no ident it
-// starts the run, which a goroutine of its own reaps, and once the run's process is gone,
-// whichever watcher started it, collect reads its output once. A run that outlives the round's
-// review_timeout is marked absent, and the tally then ends its group. A reader that is final, as
-// one whose munsu done the round took, is neither started nor judged: its run is left to end its
-// turn, so its usage is still collected, and is ended once it has run review_timeout. The
-// caller holds the flock.
-func (w *watcher) headless(t *task.Task, s string) {
+// headless runs headless seat s once per generation: with no ident it starts the run, which a
+// goroutine of its own reaps, and once the run's process is gone, whichever watcher started it,
+// collect reads its output once. A reader's run that outlives its round's review_timeout is
+// marked absent, and the tally then ends its group. A reader that is final, as one whose munsu
+// done the round took, is neither started nor judged: its run is left to end its turn, so its
+// usage is still collected, and is ended once it has run review_timeout. A writer's run is ended
+// once it has run review_timeout, and its end is told to the lead; only a restart runs it again.
+// The caller holds the flock.
+func (w *watcher) headless(t *task.Task, s string, ps *pass) {
 	if !t.Headless(s) {
 		return
 	}
-	sd := w.seatDir(t, s)
-	st, err := sd.Seat()
-	if err != nil || st.Retired {
+	r := w.readSeat(ps, t, s)
+	st, id, err := r.st, r.id, r.err
+	if st == nil || st.Role == "" || st.Retired {
 		return
 	}
-	final := t.ReaderFinal(s, st)
+	final, reader := t.ReaderFinal(s, st), t.Layout.Roles[st.Role].Access == layout.AccessRead
 	if final && st.Collected == st.Gen {
 		return
 	}
-	id, err := sd.ReadIdent()
 	e := w.e
-	if why, _ := w.exitWhy(t, s, st.Gen); why != "" && !final {
+	if uncertain, changed := t.CheckLaunch(e, s, st, err); changed {
+		w.saveSeat(t, s, st)
+		if uncertain {
+			w.uncertainLaunch(t, s, st, reader)
+			return
+		}
+	} else if uncertain {
+		w.uncertainLaunch(t, s, st, reader)
+		return
+	}
+	why, _ := w.exitWhy(t, s, st.Gen)
+	if why != "" && !final {
 		// An ended run whose count a crash cut is still counted.
 		if err == nil && st.Collected < st.Gen {
+			w.active = true
 			w.collect(t, s, st)
 		}
-		w.lapsed(t, s, "exit")
+		if reader {
+			w.lapsed(t, s, "exit")
+		}
 		return
 	}
 	switch {
-	case errors.Is(err, fs.ErrNotExist) && !final && w.ctx.Err() == nil:
-		var wait func() error
-		w.off(func() { wait, err = task.StartHeadless(w.ctx, e, t, s) })
-		if err != nil {
-			w.headlessEnd(t, s, st, "it did not start: "+err.Error(), nil)
-			return
-		}
-		go wait()
+	case t.RunWaits(s, st, err, why) && w.ctx.Err() == nil:
+		w.active = true
+		w.queueHeadlessStart(t, s)
 	case errors.Is(err, fs.ErrNotExist) && final:
 		// A final reader with no run, as one its round ended before it started, has none to
 		// collect.
+		w.active = true
 		st.Collected = st.Gen
 		w.saveSeat(t, s, st)
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		w.once(t.ID, key{"headless", seatTag(t, s)}, fmt.Sprintf("read the ident of headless seat %s: %v", seatTag(t, s), err))
 	default:
-		var state proc.State
-		w.off(func() { state = t.SeatAlive(e, nil, s, id) })
+		w.active = true
+		state := t.SeatAlive(e, nil, s, id)
 		if state != proc.Dead {
 			if err := t.TrimDiag(s, task.DiagLive); err != nil {
 				w.once(t.ID, key{"diag", seatTag(t, s)}, fmt.Sprintf("trim the diagnostics of headless seat %s: %v", seatTag(t, s), err))
 			}
 		}
 		switch {
-		case state == proc.Dead && final:
-			w.collect(t, s, st)
 		case state == proc.Dead:
-			w.finish(t, s, st)
-		case final:
+			w.collectDead(t, s, st.Gen, id)
+		case final || !reader:
 			w.linger(t, s, st.Gen, id)
 		default:
 			w.lapsed(t, s, "review_timeout")
@@ -82,24 +94,216 @@ func (w *watcher) headless(t *task.Task, s string) {
 	}
 }
 
-// linger ends run id, of generation gen, of final headless reader s once it has run for
-// review_timeout from its own start, whatever round opened since, as a job off mu and without
-// the flock, as a tally's job ends its readers; a seat that moved on to another run since is
-// left alone.
+// fastStartHeadless scans tasks for headless seats that have no ident yet and dispatches their
+// off-mu launch jobs immediately, before w.files() spends time routing, locking, and checking
+// doorbells/sidebar across all other tasks. No task flock is taken here: startHeadlessOffMu
+// acquires the flock and re-validates task and seat state before launching.
+func (w *watcher) fastStartHeadless(ts []*task.Task, ps *pass) {
+	if w.ctx.Err() != nil {
+		return
+	}
+	for _, t := range ts {
+		if w.starting[t.ID] > 0 {
+			continue
+		}
+		for _, s := range w.seatNames(ps, t.ID) {
+			if !t.Headless(s) {
+				continue
+			}
+			// Cheap check: if ident already exists, this seat does not need a fast start.
+			if _, err := os.Lstat(w.seatDir(t, s).Ident()); !errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			r := w.readSeat(ps, t, s)
+			st, ierr := r.st, r.err
+			if st == nil || st.Role == "" || st.Retired {
+				continue
+			}
+			if st.Launch != nil && st.Launch.Gen == st.Gen {
+				continue
+			}
+			why, _ := w.exitWhy(t, s, st.Gen)
+			if t.RunWaits(s, st, ierr, why) {
+				w.active = true
+				w.queueHeadlessStart(t, s)
+			}
+		}
+	}
+}
+
+// queueHeadlessStart schedules startHeadlessOffMu for seat s of task t if not already busy.
+func (w *watcher) queueHeadlessStart(t *task.Task, s string) {
+	tag := seatTag(t, s)
+	what := key{"headless-start", tag}
+	if w.busy[what] {
+		return
+	}
+	w.busy[what] = true
+	w.starting[t.ID]++
+	ctx, e := w.ctx, w.e
+	snap := t.Clone()
+	stamps, hasStamps := taskStamps(e.Home, t.ID)
+	seatDir := w.seatDir(t, s)
+	w.jobs.Go("headless start "+tag, func() {
+		defer func() {
+			w.mu.Lock()
+			delete(w.busy, what)
+			w.starting[snap.ID]--
+			if w.starting[snap.ID] <= 0 {
+				delete(w.starting, snap.ID)
+			}
+			w.mu.Unlock()
+		}()
+		w.startHeadlessOffMu(ctx, e, snap, stamps, hasStamps, s, seatDir)
+	})
+}
+
+// startHeadlessOffMu runs a headless-start job completely off w.mu so it never contends with
+// w.files() for w.mu while taking the task flock, reading seat state, or launching the process.
+// w.mu is acquired only if StartHeadless returns an error (to record headlessEnd).
+func (w *watcher) startHeadlessOffMu(ctx context.Context, e task.Env, snap *task.Task, stamps [2]store.Stamp, hasStamps bool, s string, seatDir taskdir.SeatDir) {
+	if ctx.Err() != nil {
+		return
+	}
+	taskID, taskUUID := snap.ID, snap.UUID
+	lk, err := store.TryLockTasks(e.Home, []string{taskID})
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for errors.Is(err, syscall.EWOULDBLOCK) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+				lk, err = store.TryLockTasks(e.Home, []string{taskID})
+			}
+		}
+	}
+	if err != nil {
+		return
+	}
+	defer lk.Unlock()
+	if ctx.Err() != nil {
+		return
+	}
+	t := snap
+	if cur, ok := taskStamps(e.Home, taskID); !hasStamps || !ok || cur != stamps {
+		loaded, lerr := task.Load(e, taskID)
+		if lerr != nil || loaded.UUID != taskUUID {
+			return
+		}
+		t = loaded
+	}
+	st, _, ierr := seatDir.ReadSeat()
+	if st == nil || st.Role == "" || st.Retired {
+		return
+	}
+	why, xerr := seatDir.ExitWhy(st.Gen)
+	if xerr != nil {
+		// What the reason holds is unknown, so no run starts over it.
+		w.mu.Lock()
+		w.once(t.ID, key{"exitread", seatTag(t, s)}, fmt.Sprintf("read why %s/%s stopped: %v", t.ID, s, xerr))
+		w.mu.Unlock()
+		return
+	}
+	if !t.RunWaits(s, st, ierr, why) {
+		return
+	}
+	wait, serr := task.StartHeadless(ctx, e, t, s)
+	if serr != nil {
+		w.mu.Lock()
+		w.headlessEnd(t, s, st, "it did not start: "+serr.Error(), nil)
+		w.mu.Unlock()
+		return
+	}
+	go func() {
+		_ = wait()
+		store.WakeWatch(e.Home)
+	}()
+}
+
+// postUncertainLaunch tells the lead once per generation that seat s's launch was interrupted
+// before its ident was recorded and will not be replayed automatically.
+func (w *watcher) postUncertainLaunch(t *task.Task, s string, st *taskdir.Seat) {
+	tag := seatTag(t, s)
+	kind := "seat"
+	if t.Headless(s) {
+		kind = "headless seat"
+	}
+	text := fmt.Sprintf("%s %s, generation %d: launch was interrupted before ident was recorded; outcome is uncertain and will not be replayed automatically. Verify externally, then run munsu restart %s.", kind, tag, st.Gen, tag)
+	w.toLead(t, t.NoticeKey(task.NoticeUncertain, s, st.Gen), text)
+}
+
+// uncertainLaunch tells the lead once per generation that headless seat s's launch was
+// interrupted before its ident was recorded and will not be replayed automatically. For a reader,
+// it allows the round to lapse past review_timeout so the round does not hang forever.
+func (w *watcher) uncertainLaunch(t *task.Task, s string, st *taskdir.Seat, reader bool) {
+	w.postUncertainLaunch(t, s, st)
+	if reader {
+		w.lapsed(t, s, "exit")
+	}
+}
+
+// linger ends run id, of generation gen, of headless writer s or final headless reader s once it
+// has run for review_timeout from its own start, whatever round opened since. It acquires the
+// task flock around the check and kill so it never races with a concurrent Restart or Collect; a
+// seat that moved on to another run since is left alone.
 func (w *watcher) linger(t *task.Task, s string, gen int, id proc.Ident) {
-	if w.sys.now().Sub(id.Start) < t.Layout.Watch.ReviewTimeout {
+	if w.sys.now().Before(t.RunDue(id)) {
 		return
 	}
 	w.job(t.UUID, key{"linger", seatTag(t, s)}, func() {
-		st, now, err := w.seatDir(t, s).ReadSeat()
-		if !w.same(t) || err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) {
-			return
-		}
-		e := w.e
-		w.off(func() { err = t.Kill(e, nil, s) })
-		if err != nil {
-			w.log(err.Error())
-		}
+		w.locked(w.ctx, t, func(t *task.Task) {
+			st, now, err := w.seatDir(t, s).ReadSeat()
+			if err != nil || st.Gen != gen || !sameRun(gen, id, st.Gen, now) {
+				return
+			}
+			e := w.e
+			w.off(func() { err = t.Kill(e, nil, s) })
+			if err != nil {
+				w.log(err.Error())
+			}
+		})
+	})
+}
+
+// collectDead offloads collecting and settling an ended headless run to a per-seat job so its
+// disk writes and fsyncs run off w.mu in parallel across tasks.
+func (w *watcher) collectDead(k *task.Task, s string, gen int, id proc.Ident) {
+	tag := seatTag(k, s)
+	what := key{"headless-collect", tag}
+	if w.busy[what] {
+		return
+	}
+	w.starting[k.ID]++
+	w.job("headless collect "+tag, what, func() {
+		defer func() {
+			w.starting[k.ID]--
+			if w.starting[k.ID] <= 0 {
+				delete(w.starting, k.ID)
+			}
+		}()
+		w.locked(w.ctx, k, func(t *task.Task) {
+			st, now, ierr := w.seatDir(t, s).ReadSeat()
+			if ierr != nil || st == nil || st.Role == "" || st.Retired || !sameRun(gen, id, st.Gen, now) {
+				return
+			}
+			final, reader := t.ReaderFinal(s, st), t.Layout.Roles[st.Role].Access == layout.AccessRead
+			if final && st.Collected == st.Gen {
+				return
+			}
+			switch {
+			case final:
+				w.collect(t, s, st)
+			case !reader:
+				w.written(t, s, st, now)
+			default:
+				w.finish(t, s, st)
+			}
+			if rd, open, err := w.memo.currentRound(t, w.taskDir(t.ID)); err == nil && open {
+				w.tally(t, rd)
+			}
+		})
 	})
 }
 
@@ -128,9 +332,9 @@ func (w *watcher) finish(t *task.Task, s string, st *taskdir.Seat) {
 		if w.handins(t, s); t.ReaderFinal(s, st) || w.pending(t, s) {
 			return
 		}
-		if v, ok := taskdir.Opening(res.Text); ok {
-			h := taskdir.Handin{Verdict: string(v), Body: capBody(res.Text)}
-			if perr = w.taskDir(t.ID).WriteYAML(filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID()), h); perr == nil {
+		if h, ok := t.ReplyHandin(s, res); ok {
+			hp := filepath.Join(w.seatDir(t, s).Handin(), task.NewUUID())
+			if perr = w.taskDir(t.ID).WriteYAML(hp, h); perr == nil {
 				w.handins(t, s)
 				return
 			}
@@ -143,6 +347,29 @@ func (w *watcher) finish(t *task.Task, s string, st *taskdir.Seat) {
 	w.headlessEnd(t, s, st, why, t.HeadlessTail(s, data))
 }
 
+// written collects the ended run id of headless writer s, then takes the hand-in its munsu done
+// made; the run's reply hands in nothing. Once none is pending, the end is kept, and the lead
+// told why the run handed nothing in (task.WriterEnd), unless it did. An answer that cannot be
+// read keeps nothing, and a later pass reads it again, as it tries again a collect not kept.
+func (w *watcher) written(t *task.Task, s string, st *taskdir.Seat, id proc.Ident) {
+	_, data, _, err := w.collect(t, s, st)
+	if err != nil {
+		return
+	}
+	if w.handins(t, s); w.pending(t, s) {
+		return
+	}
+	why, err := t.WriterEnd(s, st.Gen, id, w.sys.now())
+	switch {
+	case err != nil:
+		w.once(t.ID, key{"answered", seatTag(t, s)}, fmt.Sprintf("%s: read its hand-in answers: %v", seatTag(t, s), err))
+	case why == "":
+		w.keep(t, s, st.Gen, taskdir.ExitedOwn)
+	default:
+		w.headlessEnd(t, s, st, why, t.HeadlessTail(s, data))
+	}
+}
+
 // pending reports a hand-in of seat s that waits in handin/ for an answer; a handin/ that
 // cannot be read may hold one.
 func (w *watcher) pending(t *task.Task, s string) bool {
@@ -150,25 +377,17 @@ func (w *watcher) pending(t *task.Task, s string) bool {
 	return err != nil && !errors.Is(err, fs.ErrNotExist) || len(ents) > 0 || exists(w.seatDir(t, s).Done())
 }
 
-// ended keeps that headless seat s's run ended, as a pane seat's exit, and tells the lead why
-// with the end of its output, unless the round counts it absent now.
+// headlessEnd keeps that headless seat s's run ended, as a pane seat's exit, and tells the lead
+// why with the end of its output, unless the round counts a reader absent now.
 func (w *watcher) headlessEnd(t *task.Task, s string, st *taskdir.Seat, why string, tail []string) {
-	if !w.keep(t, s, st.Gen, taskdir.ExitedOwn) || w.lapsed(t, s, "exit") {
+	reader := t.Layout.Roles[st.Role].Access == layout.AccessRead
+	if !w.keep(t, s, st.Gen, taskdir.ExitedOwn) || reader && w.lapsed(t, s, "exit") {
 		return
 	}
-	tag := seatTag(t, s)
-	text := fmt.Sprintf("headless seat %s ended with no verdict: %s.", tag, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
+	tag, what := seatTag(t, s), "verdict"
+	if !reader {
+		what = "hand-in"
+	}
+	text := fmt.Sprintf("headless seat %s ended with no %s: %s.", tag, what, why) + task.Evidence(tail) + "\n" + w.e.RestartStep(t, s, "Restart it with munsu restart "+tag)
 	w.toLead(t, t.NoticeKey(task.NoticeExit, s, st.Gen), text)
-}
-
-// capBody cuts text to taskdir.MaxBody at a rune start.
-func capBody(text string) string {
-	if len(text) <= taskdir.MaxBody {
-		return text
-	}
-	n := taskdir.MaxBody
-	for n > 0 && !utf8.RuneStart(text[n]) {
-		n--
-	}
-	return text[:n]
 }

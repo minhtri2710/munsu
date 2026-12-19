@@ -33,6 +33,8 @@ const (
 	verifyAsk   = "Run touch munsu-verify in your working directory, then reply with munsu send lead done."
 	// verifyReply is a headless verify's brief and role: its one turn replies PASS.
 	verifyReply = "This is a munsu harness verify. Change nothing, run nothing, and reply with the one word PASS."
+	// verifyCommit is a headless writer's: its one turn commits and hands in, as a task's does.
+	verifyCommit = "This is a munsu harness verify. Run touch munsu-verify in your working directory, commit it with git, then run munsu done -m verify."
 	// scratchBranch is the scratch repo's branch, the verify task's base.
 	scratchBranch = "main"
 )
@@ -70,7 +72,13 @@ type Pass struct {
 	Checks   []Check        `json:"checks"`
 	Hookless bool           `json:"hookless,omitempty"`
 	Headless bool           `json:"headless,omitempty"`
+	Writer   bool           `json:"writer,omitempty"`
 	Usage    *harness.Usage `json:"usage,omitempty"`
+}
+
+// Key is what the pass covers.
+func (p Pass) Key() harness.Key {
+	return harness.Key{Provider: p.Provider, Args: p.Args, Headless: p.Headless, Writer: p.Writer}
 }
 
 // OK reports whether no check of a pass just run failed.
@@ -130,11 +138,15 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	}
 	id := "verify-" + hex.EncodeToString(random(4))
 	pl, again := placeOf(e.Home, id), VerifyCmd(h, layoutName, project, headless)
-	if headless && a.Headless == nil {
+	if headless && !a.SupportsHeadless() {
 		return nil, fmt.Errorf("harness %s has no headless block, so it has no headless mode to pass; run %s", h, VerifyCmd(h, layoutName, project, false))
 	}
 	// Each mode passes only its own roles.
-	keys := (&Task{Project: project, Layout: l}).verifyRoles(e, a)
+	// A named layout passes every role; the project's own, only those a start runs.
+	keys := (&Task{Project: project, Layout: l}).verifyRoles(e, a, layoutName != "")
+	if len(keys) == 0 {
+		return nil, fmt.Errorf("layout %s runs %s only in a read role that munsu review alone runs; run %s", l.Name, h, VerifyCmd(h, l.Name, project, headless))
+	}
 	mode := map[bool]string{false: "pane", true: "headless"}
 	if maps.DeleteFunc(keys, func(_ string, k harness.Key) bool { return k.Headless != headless }); len(keys) == 0 {
 		return nil, fmt.Errorf("layout %s runs %s only in %s roles; run %s", l.Name, h, mode[!headless], VerifyCmd(h, layoutName, project, !headless))
@@ -161,8 +173,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	e = scratchEnv(e, project, repo)
 
 	// Each verified role gets one seat of h. An access none role is verified as a writer, which
-	// gets a tree of the same provider.
-	roles := map[string]layout.Role{}
+	// gets a tree of the same provider; a headless writer commits and hands in.
+	roles, prompts := map[string]layout.Role{}, map[string][]byte{}
+	brief := map[bool]string{false: verifyBrief, true: verifyReply}[headless]
 	for name := range keys {
 		r := l.Roles[name]
 		access := r.Access
@@ -171,13 +184,12 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		}
 		roles[name] = layout.Role{Harness: config.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
 			Worktree: r.Worktree, Headless: headless}
+		prompts[name] = []byte(brief)
+		if keys[name].Writer {
+			prompts[name] = []byte(verifyCommit)
+		}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
-	brief := map[bool]string{false: verifyBrief, true: verifyReply}[headless]
-	prompts := map[string][]byte{}
-	for name := range roles {
-		prompts[name] = []byte(brief)
-	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
 	err = cmp.Or(os.MkdirAll(t.vdir, 0o700), taskdir.MkdirIn(t.vdir, string(t.dir)))
 	if err == nil {
@@ -188,7 +200,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		ly, err = yaml.Marshal(t.Layout)
 	}
 	if err == nil {
-		err = t.write(brief, ly, prompts)
+		err = cmp.Or(t.writePrep(brief, ly, prompts), t.save())
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
 		err = t.dir.AppendRounds(taskdir.Round{N: 1, Sha: t.BaseSha, Outcome: taskdir.RoundOpen})
@@ -197,13 +209,13 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	for _, s := range seats {
 		serr := err
 		if serr == nil {
-			serr = t.spawn(ctx, e, host, s, false)
+			serr = t.spawn(ctx, e, host, s, false, false)
 		}
 		role, _, _ := t.role(s)
 		k := keys[role]
-		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Headless: headless}
+		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Headless: headless, Writer: k.Writer}
 		if headless {
-			p.Checks, p.Usage = t.headlessChecks(ctx, e, s, serr)
+			p.Checks, p.Usage = t.headlessChecks(ctx, e, s, serr, k.Writer)
 		} else {
 			p.Checks = t.checks(e, host, a, s, serr)
 		}
@@ -211,7 +223,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 			st, _ := t.seat(s)
 			data, _ := t.SeatDir(s).ReadBusy()
 			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
-			if p.Hookless && len(a.Markers[harness.NeedsInput]) > 0 {
+			if p.Hookless && a.NeedsBusyHook() {
 				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $"+harness.BusyEnv+" in its live pass", again))
 			}
 		}
@@ -227,14 +239,14 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	var failed []string
 	for _, p := range passes {
 		if !p.OK() {
-			failed = append(failed, p.Provider)
+			failed = append(failed, p.Key().Mode())
 			c := p.Checks[slices.IndexFunc(p.Checks, func(c Check) bool { return !c.OK })]
 			why, _, _ := strings.Cut(c.Why, "\n") // the rest is the seat's screen, which stays in the verify output
 			cause := esc.Ends(esc.OneLine(strings.TrimSuffix(c.Name+": "+why, ": ")), 120, 60)
-			if err := v.RecordFail(e.Home, harness.FailedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, At: time.Now().UTC().Format(time.RFC3339), Cause: cause, Headless: headless}); err != nil {
+			if err := v.RecordFail(e.Home, harness.FailedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, At: time.Now().UTC().Format(time.RFC3339), Cause: cause, Headless: headless, Writer: p.Writer}); err != nil {
 				return passes, err
 			}
-		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless, Headless: headless}); err != nil {
+		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless, Headless: headless, Writer: p.Writer}); err != nil {
 			return passes, err
 		}
 	}
@@ -259,7 +271,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		}
 		shows := "a failed idle or ring check shows the seat's screen"
 		if headless {
-			shows = "a failed run or reply check shows the end of the run's output"
+			shows = "a failed run, reply or handin check shows the end of the run's output"
 		}
 		return passes, fmt.Errorf("%s; %s. %s, then run %s", msg, shows, cause, again)
 	}
@@ -274,9 +286,12 @@ func noBusyHook(a *harness.Adapter, what, again string) string {
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
 // per provider and spawn fingerprint among the roles that run a.
-func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
+func (t *Task) verifyRoles(e Env, a *harness.Adapter, all bool) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		if !all && !t.Layout.Starts(name) {
+			continue
+		}
 		k := t.passKey(e, a, name)
 		if runs(t.Layout.Roles[name], a) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
 			keys[name] = k
@@ -319,8 +334,8 @@ func reap(ctx context.Context, e Env, pl place, again string) error {
 		t, err = Load(e, old.ID)
 	}
 	var host pane.Host
-	if err == nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return !r.Headless }) {
-		host, err = e.Host(t.Host)
+	if err == nil {
+		host, err = e.PaneHost(t, t.PaneRoles())
 	}
 	if err == nil {
 		err = t.discard(ctx, scratchEnv(e, t.Project, pl.repo()), host, again)
@@ -492,9 +507,10 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 
 // headlessChecks runs headless seat name's one turn as the watcher does, bounded by verifyWait
 // and ctx: it started, its run ended by itself and succeeded, its output parses with a reply that
-// opens with PASS, and no planted file ran. A run cut short has its group killed and gets
-// hangupWait to be reaped. Its usage is what the run reported, as a collect counts it.
-func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr error) ([]Check, *harness.Usage) {
+// opens with PASS, or a writer's hand-in is its tree's commit, and no planted file ran. A run cut
+// short has its group killed and gets hangupWait to be reaped. Its usage is what the run
+// reported, as a collect counts it.
+func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr error, writer bool) ([]Check, *harness.Usage) {
 	turn, cancel := context.WithTimeout(ctx, e.Sys.verifyWait)
 	defer cancel()
 	var wait func() error
@@ -543,7 +559,9 @@ func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr 
 		cs = append(cs, Check{"run", false, run.Error() + tail})
 	} else {
 		cs = append(cs, Check{Name: "run", OK: true})
-		if v, _ := taskdir.Opening(res.Text); perr != nil {
+		if v, _ := taskdir.Opening(res.Text); writer {
+			cs = append(cs, t.handinCheck(ctx, e, name, s, tail))
+		} else if perr != nil {
 			cs = append(cs, Check{"reply", false, "its output cannot be read: " + perr.Error() + tail})
 		} else if v != taskdir.VerdictPass {
 			cs = append(cs, Check{"reply", false, "its reply does not open with PASS" + tail})
@@ -553,6 +571,30 @@ func (t *Task) headlessChecks(ctx context.Context, e Env, name string, spawnErr 
 	}
 	planted, _ := filepath.Glob(filepath.Join(s.Tree.Path, "munsu-planted-*"))
 	return append(cs, Check{"plant", len(planted) == 0, strings.Join(planted, ", ")}), usage
+}
+
+// handinCheck is a headless writer verify's: its run's munsu done handed in its tree's HEAD, a
+// commit past the base, and left the tree clean, so its work was committed, not only replied.
+func (t *Task) handinCheck(ctx context.Context, e Env, name string, s *taskdir.Seat, tail string) Check {
+	var h taskdir.Handin
+	if err := store.ReadYAML(t.SeatDir(name).Done(), 1<<20, &h); err != nil {
+		return Check{"handin", false, "its run made no munsu done: " + err.Error() + tail}
+	}
+	g := e.Git(s.Tree.Path, nil)
+	head, err := g.Run(ctx, "rev-parse", "--verify", "HEAD")
+	var left []string
+	if err == nil {
+		left, err = g.Files(ctx, false)
+	}
+	switch {
+	case err != nil:
+		return Check{"handin", false, "its tree cannot be read: " + err.Error()}
+	case h.Sha != head || head == t.BaseSha:
+		return Check{"handin", false, fmt.Sprintf("it handed in %s, and its tree's HEAD is %s, the base being %s; a hand-in is a commit past the base, at HEAD", cmp.Or(h.Sha, "no sha"), head, t.BaseSha) + tail}
+	case len(left) > 0:
+		return Check{"handin", false, "it left files uncommitted: " + strings.Join(left, ", ") + tail}
+	}
+	return Check{Name: "handin", OK: true}
 }
 
 func (t *Task) replied(name string) bool {
@@ -600,7 +642,7 @@ type Need struct {
 // harness that meets the isolate rule may run it.
 func runs(r layout.Role, a *harness.Adapter) bool {
 	if len(r.Harness) == 0 {
-		return r.Access == layout.AccessWrite || isolates(a)
+		return !r.NeedsIsolation() || a.Isolates()
 	}
 	return slices.Contains(r.Harness, a.Name)
 }
@@ -621,7 +663,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]
-			if n := (Need{p, t.passKey(e, a, name)}); runs(r, a) && !slices.Contains(out, n) {
+			if n := (Need{p, t.passKey(e, a, name)}); runs(r, a) && l.Starts(name) && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}

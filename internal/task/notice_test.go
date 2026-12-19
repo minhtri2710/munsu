@@ -30,6 +30,7 @@ func TestNoticeKey(t *testing.T) {
 		{by.NoticeKey(NoticeAnswered, "soldier-1", 2, int64(1700000000000000000)), "answered_t1_u1_soldier-1_2_1700000000000000000", true, true},
 		{by.NoticeKey(NoticeSilent, "soldier-1", 2, int64(1700000000)), "silent_t1_u1_soldier-1_2_1700000000", true, true},
 		{by.NoticeKey(NoticeFailed, "soldier-1", 2), "failed_t1_u1_soldier-1_2", true, true},
+		{by.NoticeKey(NoticeUncertain, "soldier-1", 2), "uncertain_t1_u1_soldier-1_2", true, true},
 		{by.NoticeKey(NoticeStuck, "soldier-1", 2), "stuck_t1_u1_soldier-1_2", false, true},
 		{by.NoticeKey(NoticeUndelivered, "soldier-1", 2, h), "undelivered_t1_u1_soldier-1_2_" + h, true, true},
 		{by.NoticeKey(NoticeUndelivered, "soldier-1", 2, u), "undelivered_t1_u1_soldier-1_2_" + u, true, true},

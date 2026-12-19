@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/asset"
@@ -33,7 +34,10 @@ type Layout struct {
 	Limits   Limits          `yaml:",omitempty"`
 	Watch    Watch           `yaml:",omitempty"`
 	Council  bool            `yaml:",omitempty"`
-	Children *Children       `yaml:",omitempty"`
+	// ReviewOnDemand opens no review round on a hand-in: the hand-in waits unreviewed until
+	// munsu review opens one, so a start runs no read role and needs no pass for one.
+	ReviewOnDemand bool      `yaml:"review_on_demand,omitempty"`
+	Children       *Children `yaml:",omitempty"`
 	// Builtin is a layout Load read from the built-ins, not the user's layouts dir.
 	Builtin bool `yaml:"-"`
 }
@@ -52,11 +56,17 @@ type Role struct {
 	Model, Effort string       `yaml:",omitempty"`
 	Worktree      string       `yaml:",omitempty"`
 	ProjectConfig bool         `yaml:"project_config,omitempty"`
-	// Headless runs each seat of a read role with no pane: the watcher runs its harness's
-	// headless mode once and records the reply and its token usage.
+	// Headless runs each seat of the role with no pane: the watcher runs its harness's headless
+	// mode once per generation and records its token usage. A read role's reply can give its
+	// verdict; a hand-in writer, in a tree of its own, hands in only with munsu done.
 	Headless bool `yaml:",omitempty"`
 
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
+}
+
+// NeedsIsolation reports whether a seat of r runs without the project's own agent config.
+func (r Role) NeedsIsolation() bool {
+	return r.Access == AccessRead || r.Access == AccessNone || r.Headless
 }
 
 func (r Role) Key(key string) (val, from string) {
@@ -139,9 +149,17 @@ const Solo = "solo"
 
 const lead = taskdir.Lead
 
+type lazyRegexp struct {
+	pat string
+	re  func() *regexp.Regexp
+}
+
+func (l *lazyRegexp) MatchString(s string) bool { return l.re().MatchString(s) }
+func (l *lazyRegexp) String() string            { return l.pat }
+
 var (
-	roleRE   = regexp.MustCompile(`^` + taskdir.RolePattern + `$`)
-	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
+	roleRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^` + taskdir.RolePattern + `$`) })
+	TokenRE  = &lazyRegexp{pat: `^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`, re: sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`) })}
 	reserved = []string{lead, "munsu"}
 	verbs    = []Verb{VerbReview, VerbRestart, VerbStop}
 )
@@ -243,8 +261,8 @@ func (l *Layout) Validate(f Facts) error {
 	var handIn, writers, readers int
 	for _, name := range l.roleNames() {
 		r := l.Roles[name]
-		if !roleRE.MatchString(name) {
-			bad("role %q: name must match %s", name, roleRE)
+		if !roleRE().MatchString(name) {
+			bad("role %q: name must match %s", name, roleRE())
 		}
 		if slices.Contains(reserved, name) {
 			bad("role %q: name is reserved", name)
@@ -273,8 +291,14 @@ func (l *Layout) Validate(f Facts) error {
 		if r.ProjectConfig && r.Access != AccessWrite {
 			bad("role %s: project_config needs access write", name)
 		}
-		if r.Headless && r.Access != AccessRead {
-			bad("role %s: headless needs access read", name)
+		switch {
+		case !r.Headless || r.Access == AccessRead:
+		case r.Access != AccessWrite || !r.HandIn:
+			bad("role %s: headless needs access read, or access write with hand_in", name)
+		case !worktree.CapsOf(r.Worktree).AtSeat:
+			bad("role %s: a headless writer sets worktree clone or git-worktree, a tree of its own", name)
+		case r.ProjectConfig || len(r.CanSpawn) > 0:
+			bad("role %s: a headless writer takes no project_config or can_spawn", name)
 		}
 		for _, h := range r.Harness {
 			if r.Headless && !f.Headless(h) {
@@ -286,6 +310,8 @@ func (l *Layout) Validate(f Facts) error {
 				bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
 			} else if t.Access == AccessRead && (r.Access == AccessWrite || r.Access == AccessNone) {
 				bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
+			} else if t.Headless {
+				bad("role %s: reports_to %s is a headless role, which reads no mail while it runs", name, r.ReportsTo)
 			}
 		}
 		for _, s := range r.CanSpawn {
@@ -301,12 +327,17 @@ func (l *Layout) Validate(f Facts) error {
 				bad("role %s: the hand-in role needs count 1 and access write", name)
 			}
 		}
+		// An unattended writer, as a reader, runs without the project's own agent config.
+		needs := "access " + string(r.Access)
+		if r.Headless && r.Access == AccessWrite {
+			needs = "a headless writer"
+		}
 		for _, h := range r.Harness {
-			if (r.Access == AccessRead || r.Access == AccessNone) && !f.Isolates(h) {
+			if r.NeedsIsolation() && !f.Isolates(h) {
 				if r.HarnessFrom == "" {
-					bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
+					bad("role %s: harness %s cannot isolate, which %s needs", name, h, needs)
 				} else {
-					errs = append(errs, &refusal.Refusal{Why: fmt.Sprintf("role %s: harness %s, from %s in config.yaml, cannot isolate, which access %s needs", name, h, r.HarnessFrom, r.Access), Step: "drop it there or pick a harness that isolates"})
+					errs = append(errs, &refusal.Refusal{Why: fmt.Sprintf("role %s: harness %s, from %s in config.yaml, cannot isolate, which %s needs", name, h, r.HarnessFrom, needs), Step: "drop it there or pick a harness that isolates"})
 				}
 			}
 		}
@@ -347,6 +378,9 @@ func (l *Layout) Validate(f Facts) error {
 	}
 	if l.Council && writers > 0 {
 		bad("council needs a layout with no write role")
+	}
+	if l.ReviewOnDemand && handIn != 1 {
+		bad("review_on_demand needs a layout with a hand_in role")
 	}
 	if l.Council && readers == 0 {
 		bad("a council needs a read role; give a role access: read")
@@ -487,6 +521,12 @@ func (l *Layout) Seats() []string {
 		}
 	}
 	return s
+}
+
+// Starts is whether a start of l runs role name, and so needs a live pass for it: every role but
+// a read role of a review_on_demand layout, which only munsu review runs.
+func (l *Layout) Starts(name string) bool {
+	return !l.ReviewOnDemand || l.Roles[name].Access != AccessRead
 }
 
 func (l *Layout) roleNames() []string { return slices.Sorted(maps.Keys(l.Roles)) }

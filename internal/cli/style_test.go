@@ -101,7 +101,7 @@ func reviewRepo(t *testing.T, r *rig) {
 	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 	sha := strings.TrimSpace(string(out))
 	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux"}, Projects: map[string]config.Project{"app": {Path: repo}}})
-	writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundFail))
+	writeRounds(t, r.h.Tasks("fix.login"), round(1, sha, taskdir.RoundStalled))
 }
 
 func TestStyleGolden(t *testing.T) {

@@ -83,7 +83,7 @@ Code: [`task/msg.go`](../internal/task/msg.go), [`watch/files.go`](../internal/w
 
 ## Hand in and review a commit
 
-The designated writer runs `munsu done -m "summary"` after committing. The watcher checks the hand-in against the branch tip and applicable plugin gates. A gate can delay the hand-in for retry. A lead can also open a round on the current hand-in branch tip with `munsu review` in a task with a hand-in seat.
+The designated writer runs `munsu done -m "summary"` after committing. The watcher checks the hand-in against the branch tip and applicable plugin gates. A gate can delay the hand-in for retry. A lead can also open a round on the current hand-in branch tip with `munsu review` in a task with a hand-in seat. In a `review_on_demand` layout, the default `writer` among them, a hand-in opens no round: the watcher records its SHA in `handed-in`, answers it `ok`, logs `handin.unreviewed` and tells the lead it is handed in and unreviewed. `munsu review` then opens a round on that recorded SHA, not the tip, even once the writer has ended, after checking the readers' live passes, which start skipped. Until a round passes it, `munsu ls`, the API and stop say unreviewed, never PASS, and no delivery hook sees it.
 
 ```mermaid
 sequenceDiagram
@@ -101,13 +101,13 @@ sequenceDiagram
     W-->>L: Post outcome notice
 ```
 
-Readers submit PASS, FAIL or BLOCKED; the watcher can also record ABSENT. A round is PASS with a strict majority for the SHA, FAIL once enough FAIL votes rule out a pass, or STALLED if all readers are accounted for with neither threshold met. A **council** has no hand-in seat: start opens its round on the base SHA, and it waits for all advisors to be accounted for (including timeouts), even if a majority arrives early. `munsu review` does not open another council round.
+Readers submit PASS, FAIL or BLOCKED; the watcher can also record ABSENT. A round waits for every reader to be accounted for, timeouts included, then is FAIL on any FAIL, PASS when every reader passed the SHA, or else STALLED: a BLOCKED or ABSENT never approves. Only the lead, never a seat, may dismiss a FAIL with `munsu dismiss <id>/<reader> --sha <sha> -m REASON` (or `munsu_dismiss`): the dismissal sits beside the verdict, which stays, and names the task's uuid, the round, the SHA and the reader's hand-in; once each FAIL of the latest round is dismissed and every other reader passed, a `N SHA DISMISSED` line passes that round on that SHA alone. A new SHA needs a new round, to which no dismissal carries. A FAIL holds its SHA: neither `munsu review` nor a hand-in opens another round on a SHA any round ended FAIL on, a FAIL its supersede decides included, so the only ways past it are the lead's dismissal while its round is the latest, or a new SHA; a STALLED or PASS round may run again on its SHA, and a FAIL of that later round voids the PASS, which stop then no longer offers to merge and delivery no longer polls. A **council** has no hand-in seat: start opens its round on the base SHA, and it waits for all advisors to be accounted for (including timeouts), even if a majority arrives early, and then decides by majority: PASS on a strict majority, FAIL once enough FAIL votes rule out a pass, else STALLED; its verdicts are advice, which no one dismisses. `munsu review` does not open another council round.
 
 A PASS names one reviewed SHA, not all future commits on the branch. The lead integrates that SHA outside the core review flow.
 
 Code: [`task/done.go`](../internal/task/done.go), [`task/round.go`](../internal/task/round.go), [`watch/round.go`](../internal/watch/round.go).
 
-## Read status with ls or dashboard
+## Read status with ls, dashboard or view
 
 ```mermaid
 sequenceDiagram
@@ -129,6 +129,6 @@ sequenceDiagram
     end
 ```
 
-The TUI shows live tasks and reuses CLI command handlers for actions such as attach, send, review, restart and stop. Off-terminal `dashboard` runs `ls` instead.
+The TUI shows live tasks and reuses CLI command handlers for actions such as attach, send, review, restart and stop. Off-terminal `dashboard` runs `ls` instead. `view <id>/<seat>` polls the same snapshot for one seat, read-only, and prints each change of its state and a headless seat's new activity until its task stops; the dashboard's capture pane reads that activity through the same feed.
 
-Code: [`cli/ls.go`](../internal/cli/ls.go), [`cli/dashboard.go`](../internal/cli/dashboard.go), [`snapshot/snapshot.go`](../internal/snapshot/snapshot.go), [`dashboard/dashboard.go`](../internal/dashboard/dashboard.go).
+Code: [`cli/ls.go`](../internal/cli/ls.go), [`cli/dashboard.go`](../internal/cli/dashboard.go), [`cli/view.go`](../internal/cli/view.go), [`snapshot/snapshot.go`](../internal/snapshot/snapshot.go), [`snapshot/feed.go`](../internal/snapshot/feed.go), [`dashboard/dashboard.go`](../internal/dashboard/dashboard.go).

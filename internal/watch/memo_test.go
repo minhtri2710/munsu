@@ -3,10 +3,12 @@ package watch
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestDirMemo(t *testing.T) {
@@ -259,5 +261,62 @@ func TestTaskMemo(t *testing.T) {
 	f.stopped("t1")
 	if _, err := m.load(f.e, "t1"); err == nil || len(m.tasks) != 0 {
 		t.Fatalf("a stopped task loads: %v, remembered %d", err, len(m.tasks))
+	}
+}
+
+// TestWatchMemoInvalidation verifies that memoized config reload, exitWhy, currentRound,
+// openExchanges, and empty-queue fast paths still detect edits and file creation.
+func TestWatchMemoInvalidation(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.w.memo.clock = func() time.Time { return time.Now().Add(time.Hour) }
+
+	// Config reload: cached when unchanged, reloaded when edited, invalidated on parse error/delete.
+	if !f.w.reload() || !f.w.viewed || f.w.viewStamp == (store.Stamp{}) {
+		t.Fatalf("initial reload did not stamp config: viewed=%v stamp=%v", f.w.viewed, f.w.viewStamp)
+	}
+	if !f.w.reload() {
+		t.Fatal("cached reload failed")
+	}
+	nextTick(t, f.e.Home.Config())
+	cfg, err := os.ReadFile(f.e.Home.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(f.e.Home.Config(), append(cfg, []byte("\n# edited\n")...), 0o600))
+	if !f.w.reload() || !strings.Contains(string(f.w.view), "# edited") {
+		t.Fatalf("edited config not reloaded: view=%q", string(f.w.view))
+	}
+	nextTick(t, f.e.Home.Config())
+	noErr(t, os.WriteFile(f.e.Home.Config(), []byte("bad: [\n"), 0o600))
+	if f.w.reload() {
+		t.Fatal("broken config loaded")
+	}
+	nextTick(t, f.e.Home.Config())
+	noErr(t, os.WriteFile(f.e.Home.Config(), cfg, 0o600))
+	if !f.w.reload() {
+		t.Fatal("restored config did not reload")
+	}
+
+	// exitWhy memoization detects exit file creation and gen change.
+	tk := f.start("t1", "")
+	sd := f.sd("t1", "soldier-1")
+	if why, ok := f.w.exitWhy(tk, "soldier-1", 1); why != "" || !ok {
+		t.Fatalf("missing exit file gave (%q, %v)", why, ok)
+	}
+	noErr(t, sd.KeepExit(1, taskdir.ExitedOwn))
+	if why, ok := f.w.exitWhy(tk, "soldier-1", 1); why != taskdir.ExitedOwn || !ok {
+		t.Fatalf("new exit file gave (%q, %v)", why, ok)
+	}
+	if why, ok := f.w.exitWhy(tk, "soldier-1", 2); why != "" || !ok {
+		t.Fatalf("other gen gave (%q, %v)", why, ok)
+	}
+
+	// currentRound memoization detects round opening.
+	if _, open, err := f.w.memo.currentRound(tk, f.dir("t1")); err != nil || open {
+		t.Fatalf("no round gave open=%v err=%v", open, err)
+	}
+	f.handIn("t1")
+	f.files()
+	if rd, open, err := f.w.memo.currentRound(tk, f.dir("t1")); err != nil || !open || rd.N != 1 {
+		t.Fatalf("opened round gave rd=%+v open=%v err=%v", rd, open, err)
 	}
 }

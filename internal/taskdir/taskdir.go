@@ -6,11 +6,15 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -49,6 +53,73 @@ func (d Dir) Role(role string) string { return d.at("roles", role+".md") }
 func (d Dir) Status(plugin string) string { return d.at("status", plugin) }
 
 func (d Dir) Delivery(plugin string) string { return d.at("delivery", plugin+".yaml") }
+
+var sha40RE = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[0-9a-f]{40}$`)
+})
+
+// ValidSHA reports whether sha is a 40-character lowercase hex git object ID.
+func ValidSHA(sha string) bool { return sha40RE().MatchString(sha) }
+
+// Checks is checks/<sha>.yaml, the SHA-bound required-check evidence file.
+// Returns "" if sha is not a valid 40-hex commit SHA.
+func (d Dir) Checks(sha string) string {
+	if !ValidSHA(sha) {
+		return ""
+	}
+	return d.at("checks", sha+".yaml")
+}
+
+// CheckResult records the outcome of one required check command.
+type CheckResult struct {
+	Name     string    `yaml:"name" json:"name"`
+	Command  []string  `yaml:"command" json:"command"`
+	OK       bool      `yaml:"ok" json:"ok"`
+	ExitCode int       `yaml:"exit_code" json:"exit_code"`
+	Output   string    `yaml:"output,omitempty" json:"output,omitempty"`
+	At       time.Time `yaml:"at" json:"at"`
+}
+
+// CheckRecord records the SHA-bound required-check evidence for a task commit.
+type CheckRecord struct {
+	UUID    string        `yaml:"uuid" json:"uuid"`
+	Sha     string        `yaml:"sha" json:"sha"`
+	Passed  bool          `yaml:"passed" json:"passed"`
+	Results []CheckResult `yaml:"results" json:"results"`
+	At      time.Time     `yaml:"at" json:"at"`
+}
+
+// MaxChecksSize bounds a checks/<sha>.yaml read.
+const MaxChecksSize = 1 << 20
+
+// ReadChecks reads checks/<sha>.yaml through os.Root so escaping symlinks are refused.
+func (d Dir) ReadChecks(sha string) (CheckRecord, error) {
+	p := d.Checks(sha)
+	if p == "" {
+		return CheckRecord{}, fmt.Errorf("invalid check sha %q", sha)
+	}
+	data, err := d.ReadFile(p, MaxChecksSize)
+	if err != nil {
+		return CheckRecord{}, err
+	}
+	var rec CheckRecord
+	if err := store.DecodeYAML(data, &rec); err != nil {
+		return CheckRecord{}, &store.ParseError{Path: p, Err: err}
+	}
+	return rec, nil
+}
+
+// WriteChecks writes rec to checks/<rec.Sha>.yaml through os.Root.
+func (d Dir) WriteChecks(rec CheckRecord) error {
+	p := d.Checks(rec.Sha)
+	if p == "" {
+		return fmt.Errorf("invalid check sha %q", rec.Sha)
+	}
+	if err := d.Mkdir(filepath.Dir(p)); err != nil {
+		return err
+	}
+	return d.WriteYAML(p, rec)
+}
 
 // Hooks holds the markers of notices whose notice hooks have yet to end, each hooks/<key>
 // holding its notice's text; it moves with the task dir into its record.
@@ -179,9 +250,55 @@ func (d Dir) WriteFile(p string, data []byte, perm fs.FileMode) error {
 	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileAt(rt, r[0], data, perm) }, p)
 }
 
+// WriteFileNoSync is store.WriteFileAtNoSync for p, a file inside d.
+func (d Dir) WriteFileNoSync(p string, data []byte, perm fs.FileMode) error {
+	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileAtNoSync(rt, r[0], data, perm) }, p)
+}
+
 // WriteFileExcl is store.WriteFileExclAt for p, a file inside d.
 func (d Dir) WriteFileExcl(p string, data []byte, perm fs.FileMode) error {
 	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileExclAt(rt, r[0], data, perm) }, p)
+}
+
+// ReadFile reads regular file p inside d through os.Root, refusing escaping symlinks and
+// files larger than max bytes (when max > 0).
+func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
+	var data []byte
+	err := d.do(func(rt *os.Root, r []string) error {
+		f, err := rt.OpenFile(r[0], os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if fi.IsDir() {
+			return &fs.PathError{Op: "read", Path: r[0], Err: syscall.EISDIR}
+		}
+		if !fi.Mode().IsRegular() {
+			return &fs.PathError{Op: "read", Path: r[0], Err: fs.ErrInvalid}
+		}
+		if max > 0 {
+			b, err := io.ReadAll(io.LimitReader(f, max+1))
+			if err != nil {
+				return err
+			}
+			if int64(len(b)) > max {
+				return fmt.Errorf("%s is over %d bytes", p, max)
+			}
+			data = b
+			return nil
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return err
+		}
+		data = b
+		return nil
+	}, p)
+	return data, err
 }
 
 // WriteYAML is store.WriteYAML for p, a file inside d.
@@ -193,11 +310,33 @@ func (d Dir) WriteYAML(p string, v any) error {
 	return d.WriteFile(p, data, 0o600)
 }
 
+// WriteYAMLNoSync is store.WriteYAMLNoSync for p, a file inside d.
+func (d Dir) WriteYAMLNoSync(p string, v any) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return d.WriteFileNoSync(p, data, 0o600)
+}
+
 // OpenFile opens p, a file inside d, through the root as os.OpenFile does.
 func (d Dir) OpenFile(p string, flag int, perm fs.FileMode) (f *os.File, err error) {
+	// On Darwin, concurrent os.Root.OpenFile calls with O_CREATE (without O_EXCL) racing to
+	// create the same new file can spuriously fail with ENOENT; retry a bounded number of times
+	// while the parent directory inside the root exists.
+	retryCreate := flag&os.O_CREATE != 0 && flag&os.O_EXCL == 0
 	err = d.do(func(rt *os.Root, r []string) error {
-		f, err = rt.OpenFile(r[0], flag, perm)
-		return err
+		for attempt := 0; ; attempt++ {
+			f, err = rt.OpenFile(r[0], flag, perm)
+			if !retryCreate || !errors.Is(err, fs.ErrNotExist) || attempt >= 7 {
+				return err
+			}
+			if parent := filepath.Dir(r[0]); parent != "." {
+				if _, serr := rt.Stat(parent); serr != nil {
+					return err
+				}
+			}
+		}
 	}, p)
 	return f, err
 }

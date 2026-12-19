@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -119,7 +120,7 @@ func reloadKeys(h store.Home, webhooks bool, creds *api.Creds, logger *log.Logge
 	logger.Print("SIGHUP: reloaded credentials")
 }
 
-var apiSecret = regexp.MustCompile(`^[A-Za-z0-9._~-]{32,128}$`)
+var apiSecret = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._~-]{32,128}$`) })
 
 func readAPISecret(path string) (string, error) {
 	f, err := store.OpenNoFollow(path)
@@ -139,7 +140,7 @@ func readAPISecret(path string) (string, error) {
 		return "", err
 	}
 	secret := strings.TrimSpace(string(data))
-	if len(data) > 1024 || !apiSecret.MatchString(secret) {
+	if len(data) > 1024 || !apiSecret().MatchString(secret) {
 		return "", fmt.Errorf("%s must contain 32-128 URL-safe characters; use openssl rand -hex 32", path)
 	}
 	return secret, nil

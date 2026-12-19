@@ -1,0 +1,400 @@
+package task
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+const (
+	defaultCheckTimeout = 2 * time.Minute
+	maxCheckOutput      = 64 << 10
+)
+
+// RunChecks is the lead-only entry point that runs configured required_checks for task id at sha.
+// If sha is empty, it resolves the latest round SHA, unreviewed hand-in SHA, or hand-in branch tip.
+func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord, error) {
+	if e.Seat != "" {
+		return taskdir.CheckRecord{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("only the lead runs required checks, and %s/%s is a seat", e.Task, e.Seat),
+			Step: "hand in your commit with munsu done, or ask the lead to run checks",
+		}
+	}
+	if err := ValidateID(id); err != nil {
+		return taskdir.CheckRecord{}, err
+	}
+	lk, err := lockFor(e, id, "", "")
+	if err != nil {
+		return taskdir.CheckRecord{}, stopped(e, id, err)
+	}
+	defer lk.Unlock()
+	t, err := loadLocked(e, id)
+	if err != nil {
+		return taskdir.CheckRecord{}, err
+	}
+	if sha == "" {
+		rs, err := t.dir.Rounds()
+		if err != nil {
+			return taskdir.CheckRecord{}, err
+		}
+		switch {
+		case len(rs) > 0:
+			sha = rs[len(rs)-1].Sha
+		default:
+			if h, err := t.HandedIn(); err == nil && h != "" {
+				sha = h
+			} else if s := t.HandinSeat(); s != "" {
+				sha, err = t.Tip(ctx, e, s)
+				if err != nil {
+					return taskdir.CheckRecord{}, err
+				}
+			}
+		}
+	}
+	if !taskdir.ValidSHA(sha) {
+		return taskdir.CheckRecord{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha for required checks", id, esc.OneLine(sha)),
+			Step: fmt.Sprintf("pass a full 40-hex commit sha, or hand in a commit first"),
+		}
+	}
+	return t.RunRequiredChecks(ctx, e, sha)
+}
+
+// RunRequiredChecks checks out the exact commit sha into an isolated temporary worktree under
+// e.Home.Tmp(), executes every configured required_check for t.Project with a filtered PATH and
+// seat-isolated environment, records the SHA-bound evidence in checks/<sha>.yaml, and emits
+// checks.passed or checks.failed.
+func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdir.CheckRecord, error) {
+	if !taskdir.ValidSHA(sha) {
+		return taskdir.CheckRecord{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha", t.ID, esc.OneLine(sha)),
+			Step: "provide a full 40-hex git commit sha",
+		}
+	}
+	checks := e.Config.RequiredChecks(t.Project)
+	now := e.Sys.now().UTC()
+	if len(checks) == 0 {
+		return taskdir.CheckRecord{UUID: t.UUID, Sha: sha, Passed: true, At: now}, nil
+	}
+	primary := e.Config.Projects[t.Project].Path
+	if primary == "" {
+		return taskdir.CheckRecord{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("project %s has no path in config.yaml, so required checks cannot check out %s", t.Project, sha),
+			Step: "set the project path with " + EditConfig,
+		}
+	}
+	if err := os.MkdirAll(e.Home.Tmp(), 0o700); err != nil {
+		return taskdir.CheckRecord{}, err
+	}
+	tmpBase, err := os.MkdirTemp(e.Home.Tmp(), "checks-"+t.ID+"-")
+	if err != nil {
+		return taskdir.CheckRecord{}, err
+	}
+	defer os.RemoveAll(tmpBase)
+	wtDir := filepath.Join(tmpBase, "wt")
+
+	g := e.Git(primary, nil)
+	if _, err := g.Run(ctx, "cat-file", "-e", sha+"^{commit}"); err != nil {
+		return taskdir.CheckRecord{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("commit %s is not in project %s's repository (%s)", sha, t.Project, primary),
+			Step: "ensure the commit is fetched into the primary repository before running required checks",
+		}
+	}
+	if _, err := g.Run(ctx, "worktree", "add", "--detach", wtDir, sha); err != nil {
+		return taskdir.CheckRecord{}, fmt.Errorf("create check worktree for %s: %w", sha, err)
+	}
+	defer func() {
+		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		_, _ = g.Run(cleanCtx, "worktree", "remove", "--force", wtDir)
+	}()
+
+	env := checkEnv(e)
+	results := make([]taskdir.CheckResult, 0, len(checks))
+	allOK := true
+	for _, chk := range checks {
+		res := runOneCheck(ctx, e, wtDir, env, chk)
+		results = append(results, res)
+		if !res.OK {
+			allOK = false
+		}
+	}
+	rec := taskdir.CheckRecord{
+		UUID:    t.UUID,
+		Sha:     sha,
+		Passed:  allOK,
+		Results: results,
+		At:      e.Sys.now().UTC(),
+	}
+	if err := t.dir.WriteChecks(rec); err != nil {
+		return rec, err
+	}
+	kind := taskdir.EventChecksPassed
+	detail := sha
+	if !allOK {
+		kind = taskdir.EventChecksFailed
+		var failed []string
+		for _, r := range results {
+			if !r.OK {
+				failed = append(failed, fmt.Sprintf("%s (exit %d)", r.Name, r.ExitCode))
+			}
+		}
+		detail = fmt.Sprintf("%s: %s", sha, strings.Join(failed, ", "))
+	}
+	e.event(t.dir, taskdir.Event{Kind: kind, Detail: detail})
+	return rec, nil
+}
+
+// CheckGate verifies that every configured required_check for t.Project has a recorded passing
+// result bound to t.UUID and exact commit sha. When no required_checks are configured, it
+// returns nil.
+func (t *Task) CheckGate(e Env, sha string) error {
+	checks := e.Config.RequiredChecks(t.Project)
+	if len(checks) == 0 {
+		return nil
+	}
+	if !taskdir.ValidSHA(sha) {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("required checks for task %s cannot be verified: %q is not a valid 40-hex commit sha", t.ID, esc.OneLine(sha)),
+			Step: fmt.Sprintf("run required checks on a valid commit sha for task %s", t.ID),
+		}
+	}
+	rec, err := t.dir.ReadChecks(sha)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("required checks have not been recorded for task %s at %s", t.ID, sha),
+			Step: fmt.Sprintf("run required checks for %s at %s before proceeding", t.ID, sha),
+		}
+	}
+	if err != nil {
+		return &refusal.Refusal{
+			Why:   fmt.Sprintf("required checks evidence for task %s at %s cannot be read: %v", t.ID, sha, err),
+			Step:  fmt.Sprintf("re-run required checks for %s at %s", t.ID, sha),
+			Cause: err,
+		}
+	}
+	if rec.UUID != t.UUID || rec.Sha != sha {
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("required checks evidence for task %s at %s is stale or mismatched (got uuid=%q sha=%q)", t.ID, sha, rec.UUID, rec.Sha),
+			Step: fmt.Sprintf("re-run required checks for %s at %s", t.ID, sha),
+		}
+	}
+	byName := make(map[string]taskdir.CheckResult, len(rec.Results))
+	for _, r := range rec.Results {
+		byName[r.Name] = r
+	}
+	var missing, drifted, failed []string
+	for _, chk := range checks {
+		r, ok := byName[chk.Name]
+		if !ok {
+			missing = append(missing, chk.Name)
+			continue
+		}
+		if !slices.Equal(r.Command, chk.Command) {
+			drifted = append(drifted, fmt.Sprintf("%s (command changed)", chk.Name))
+			continue
+		}
+		if !r.OK {
+			failed = append(failed, fmt.Sprintf("%s (exit %d)", chk.Name, r.ExitCode))
+		}
+	}
+	if len(missing) > 0 || len(drifted) > 0 || len(failed) > 0 || !rec.Passed {
+		var parts []string
+		if len(missing) > 0 {
+			parts = append(parts, "missing: "+strings.Join(missing, ", "))
+		}
+		if len(drifted) > 0 {
+			parts = append(parts, "drifted: "+strings.Join(drifted, ", "))
+		}
+		if len(failed) > 0 {
+			parts = append(parts, "failed: "+strings.Join(failed, ", "))
+		}
+		if len(parts) == 0 {
+			parts = append(parts, "record marked passed=false")
+		}
+		return &refusal.Refusal{
+			Why:  fmt.Sprintf("required checks blocked task %s at %s (%s)", t.ID, sha, strings.Join(parts, "; ")),
+			Step: fmt.Sprintf("fix the failing checks, commit a new sha, or re-run required checks for %s", t.ID),
+		}
+	}
+	return nil
+}
+
+// checkEnv builds a filtered, seat-isolated environment for running required checks.
+func checkEnv(e Env) []string {
+	path, _ := store.LookupEnv(e.Environ, "PATH")
+	filtered := store.FilteredPATH(path, e.Home.SeatRoots())
+	env := make([]string, 0, len(e.Environ)+1)
+	for _, kv := range e.Environ {
+		name, _, _ := strings.Cut(kv, "=")
+		if name == "PATH" || strings.HasPrefix(name, "MUNSU_") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "PATH="+filtered)
+}
+
+// resolveCheckCommand resolves cmd for a required check running in isolated worktree dir.
+// Relative paths containing a separator resolve against dir and must stay inside dir both
+// lexically and after symlink resolution; bare names and absolute paths resolve via LookPath.
+func resolveCheckCommand(dir, cmd, path string) (string, int, error) {
+	if !filepath.IsAbs(cmd) && (strings.ContainsRune(cmd, filepath.Separator) || strings.Contains(cmd, "/")) {
+		cand := filepath.Join(dir, cmd)
+		rel, err := filepath.Rel(dir, cand)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", 126, fmt.Errorf("command %q escapes check worktree", cmd)
+		}
+		realDir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return "", 126, fmt.Errorf("resolve check worktree %q: %v", dir, err)
+		}
+		if realCand, err := filepath.EvalSymlinks(cand); err == nil {
+			realRel, relErr := filepath.Rel(realDir, realCand)
+			if relErr != nil || realRel == ".." || strings.HasPrefix(realRel, ".."+string(filepath.Separator)) {
+				return "", 126, fmt.Errorf("command %q resolves outside check worktree", cmd)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", 126, fmt.Errorf("resolve command %q in check worktree: %v", cmd, err)
+		}
+		bin, err := store.LookPath(cand, path)
+		if err != nil {
+			return "", 127, fmt.Errorf("command %q not found in check worktree: %v", cmd, err)
+		}
+		return bin, 0, nil
+	}
+	bin, err := store.LookPath(cmd, path)
+	if err != nil {
+		return "", 127, fmt.Errorf("command %q not found on filtered PATH: %v", cmd, err)
+	}
+	return bin, 0, nil
+}
+
+func runOneCheck(ctx context.Context, e Env, dir string, env []string, chk config.RequiredCheck) taskdir.CheckResult {
+	timeout := chk.Timeout
+	if timeout <= 0 {
+		timeout = defaultCheckTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	path, _ := store.LookupEnv(env, "PATH")
+	argv := slices.Clone(chk.Command)
+	bin, code, err := resolveCheckCommand(dir, argv[0], path)
+	if err != nil {
+		return taskdir.CheckResult{
+			Name:     chk.Name,
+			Command:  slices.Clone(chk.Command),
+			OK:       false,
+			ExitCode: code,
+			Output:   err.Error(),
+			At:       e.Sys.now().UTC(),
+		}
+	}
+	argv[0] = bin
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		return taskdir.CheckResult{
+			Name:     chk.Name,
+			Command:  slices.Clone(chk.Command),
+			OK:       false,
+			ExitCode: -1,
+			Output:   err.Error(),
+			At:       e.Sys.now().UTC(),
+		}
+	}
+	pid, wait, err := proc.Start(argv, env, dir, nil, w, w)
+	_ = w.Close()
+	if err != nil {
+		_ = r.Close()
+		return taskdir.CheckResult{
+			Name:     chk.Name,
+			Command:  slices.Clone(chk.Command),
+			OK:       false,
+			ExitCode: -1,
+			Output:   err.Error(),
+			At:       e.Sys.now().UTC(),
+		}
+	}
+
+	var buf bytes.Buffer
+	outDone := make(chan struct{})
+	go func() {
+		defer close(outDone)
+		ends := &proc.Ends{N: maxCheckOutput / 2}
+		tmp := make([]byte, 4<<10)
+		for {
+			n, rerr := r.Read(tmp)
+			if n > 0 {
+				_, _ = ends.Write(tmp[:n])
+			}
+			if rerr != nil {
+				break
+			}
+		}
+		buf.Write(ends.Bytes())
+	}()
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- wait() }()
+
+	var runErr error
+	select {
+	case runErr = <-waitDone:
+	case <-cctx.Done():
+		_ = e.Sys.kill(-pid, syscall.SIGTERM)
+		select {
+		case runErr = <-waitDone:
+		case <-time.After(time.Second):
+			_ = e.Sys.kill(-pid, syscall.SIGKILL)
+			runErr = <-waitDone
+		}
+		if runErr == nil {
+			runErr = cctx.Err()
+		}
+	}
+	_ = r.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	<-outDone
+	_ = r.Close()
+
+	exitCode := 0
+	ok := runErr == nil
+	if runErr != nil {
+		if code, has := proc.ExitCode(runErr); has {
+			exitCode = code
+		} else {
+			exitCode = -1
+		}
+	}
+	out := strings.TrimSpace(buf.String())
+	if runErr != nil && cctx.Err() != nil {
+		if out != "" {
+			out += "\n"
+		}
+		out += fmt.Sprintf("check %s timed out after %s", chk.Name, timeout)
+	}
+	return taskdir.CheckResult{
+		Name:     chk.Name,
+		Command:  slices.Clone(chk.Command),
+		OK:       ok,
+		ExitCode: exitCode,
+		Output:   out,
+		At:       e.Sys.now().UTC(),
+	}
+}
