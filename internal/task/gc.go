@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,60 @@ const (
 	leftoverNote   = "left by an earlier gc"
 	unreadableNote = "left by an earlier gc; its task.yaml is gone"
 )
+
+// SetAsideDone moves a tasks/.done that has no index to the first free tasks/.done.unindexed or
+// .done.unindexed.<n>, never onto an existing one, and returns where; the next stop makes a new
+// one with its index. With an index, or no tasks/.done, it moves nothing and returns "". It runs
+// under queue.lock, as gc does, and refuses while the stop apply of a record in it runs, a stop
+// still in flight. A stop's own move refuses a tasks/.done with no index before it writes there.
+func SetAsideDone(e Env) (string, error) {
+	if e.Seat != "" {
+		return "", &refusal.Refusal{
+			Why:  fmt.Sprintf("only the lead runs gc, and %s/%s is a seat", e.Task, e.Seat),
+			Step: "ask the lead to run munsu gc",
+		}
+	}
+	lk, err := lockFile(e.Home.QueueLock())
+	if err != nil {
+		return "", err
+	}
+	defer store.Unflock(lk)
+	rt, err := openDone(e)
+	if rt != nil {
+		rt.Close()
+		return "", nil
+	}
+	if !errors.Is(err, errNoDoneIndex) {
+		return "", err
+	}
+	ents, err := os.ReadDir(e.Home.Done())
+	if err != nil {
+		return "", err
+	}
+	for _, d := range ents {
+		if _, _, ok := doneName(d.Name()); ok && d.IsDir() && applyOf(e.Home.Done(d.Name()), nil) == applyRunning {
+			return "", &refusal.Refusal{
+				Why:  fmt.Sprintf("the stop apply of %s runs, so %s is not moved aside", e.Home.Done(d.Name()), e.Home.Done()),
+				Step: "run munsu gc again once it ends",
+			}
+		}
+	}
+	for n := 1; ; n++ {
+		dest := e.Home.Tasks(".done.unindexed")
+		if n > 1 {
+			dest += "." + strconv.Itoa(n)
+		}
+		if _, err := os.Lstat(dest); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+		if err := store.Rename(e.Home.Tasks(), e.Home.Done(), dest); err != nil {
+			return "", err
+		}
+		return dest, nil
+	}
+}
 
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It first finishes each
 // <record>.gc dir an earlier gc moved aside and could not delete, of any age. It skips a running

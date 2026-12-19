@@ -406,9 +406,10 @@ func TestGCDefault(t *testing.T) {
 	for _, m := range []string{"m1", "m2"} {
 		write(t, taskdir.Dir(r.h.Done("t1.1700000000")).Seat("lead").Inbox()+"/"+m, []byte("hi"))
 	}
-	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"task": "t1"`) || !strings.Contains(r.out.String(), `"unacked": 2`) || strings.Contains(r.out.String(), `"t2"`) {
+	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"task": "t1"`) || !strings.Contains(r.out.String(), `"unacked": 2`) || strings.Contains(r.out.String(), `"t2"`) || strings.Contains(r.out.String(), "set_aside") {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
+	// An indexed tasks/.done stays where it is.
 	if _, err := os.Stat(r.h.Done(young)); err != nil {
 		t.Fatal(err)
 	}

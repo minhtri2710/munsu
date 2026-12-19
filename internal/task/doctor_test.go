@@ -369,7 +369,7 @@ func TestDiagnose(t *testing.T) {
 			if err := os.RemoveAll(f.e.Home.Done(".by-id")); err != nil {
 				f.t.Fatal(err)
 			}
-		}, nil, []string{"unreadable_done: the stopped tasks in %h/tasks/.done are not checked: %h/tasks/.done has no index (.by-id/), so its stopped tasks cannot be read -> move it aside with mv %h/tasks/.done %h/tasks/.done.unindexed; the next stop starts a new one"}},
+		}, nil, []string{"unreadable_done: the stopped tasks in %h/tasks/.done are not checked: %h/tasks/.done has no index (.by-id/), so its stopped tasks cannot be read -> run munsu gc, which moves it aside; the next stop starts a new one"}},
 		{"stopped task, pane gone", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
 		{"stopped task whose seats is a file", beat.WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats") }, nil,
 			[]string{"unreadable_seats: the seats of stopped task t0 are not checked for open panes: open %h/tasks/.done/t0.1700000000/seats: not a directory -> make %h/tasks/.done/t0.1700000000/seats a readable dir, then run munsu doctor"}},

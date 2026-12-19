@@ -221,7 +221,7 @@ const gcOlder = "720h"
 func (a *app) gcCmd() *cobra.Command {
 	var typed string
 	var dry bool
-	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with the dir it left (\"left\" in --json), and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.", Args: args(0, 0), GroupID: "admin",
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Long: "Remove the state of tasks stopped longer ago than --older. That state includes the lead's mail the lead never acked, which goes with it:\neach task is listed with its count of unacked lead mails (a stopped task's record keeps them in tasks/.done/<id>.<secs>/seats/lead/inbox/), so run --dry-run first. A task whose stop apply is pending is listed as skipped, with the munsu stop that runs it.\n\ngc renames a record to <record>.gc before it deletes it. A delete that fails leaves that dir, lists the record with the dir it left (\"left\" in --json), and exits 1; the next gc finishes it. A leftover whose task.yaml is gone has an unknown count of unacked lead mails, null in --json.\n\nA tasks/.done with no index, which no command reads, is first moved aside to tasks/.done.unindexed, or .done.unindexed.<n> when that is taken (\"set_aside\" in --json); the next stop starts a new one. --dry-run moves nothing.", Args: args(0, 0), GroupID: "admin",
 		Example: `munsu gc --dry-run
 munsu gc --older 168h`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -232,16 +232,29 @@ munsu gc --older 168h`,
 			if err != nil {
 				return err
 			}
+			aside := ""
+			if !dry {
+				if aside, err = task.SetAsideDone(a.e); err != nil {
+					return err
+				}
+			}
 			gone, skipped, err := task.GC(a.e, older, dry)
 			if err != nil && len(gone) == 0 {
 				return err
 			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			key := map[bool]string{true: "would_remove", false: "removed"}[dry]
-			a.emit(map[string]any{key: append([]task.Removed{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "dry_run": dry}, func(w io.Writer) {
+			res := map[string]any{key: append([]task.Removed{}, gone...), "skipped": append([]task.Skipped{}, skipped...), "dry_run": dry}
+			if aside != "" {
+				res["set_aside"] = aside
+			}
+			a.emit(res, func(w io.Writer) {
 				r := a.r()
 				title := map[bool]string{true: "gc --dry-run", false: "gc"}[dry]
 				out := []string{r.Header(title, ui.Tilde(a.e.Home.Done()), ui.Badge(ui.Info, strings.ToUpper(task.Count(len(gone), "task")))), ""}
+				if aside != "" {
+					out = append(out, " "+ui.Mark(ui.Warning, "moved aside")+" "+esc.Strip(a.e.Home.Done())+" had no index; it is now "+esc.Strip(aside), "")
+				}
 				var steps []string
 				ids, sids := taskIDs(gone, func(g task.Removed) string { return g.Task }), taskIDs(skipped, func(s task.Skipped) string { return s.Task })
 				if len(gone) == 0 {

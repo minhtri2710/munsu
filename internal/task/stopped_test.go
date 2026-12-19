@@ -103,7 +103,9 @@ func TestStopCorruptParent(t *testing.T) {
 func TestDoneSparseIndex(t *testing.T) {
 	t.Parallel()
 	// Every reader of tasks/.done reads its index alone: one with records and no index refuses,
-	// naming the move that lets the next stop start a new one; one with its index reads them.
+	// naming munsu gc, whose SetAsideDone moves it aside, never onto an earlier one and not while
+	// a record's stop apply runs, so the next stop starts a new one; one with its index reads them,
+	// and SetAsideDone leaves it.
 	for _, indexed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "records without an index", true: "an indexed home"}[indexed], func(t *testing.T) {
 			t.Parallel()
@@ -124,16 +126,39 @@ func TestDoneSparseIndex(t *testing.T) {
 			_, sterr := Start(context.Background(), f.e, StartOpts{ID: "t3", Brief: "do it", Project: "p", Layout: "duo"})
 			if !indexed {
 				for _, err := range []error{rerr, herr, perr, merr, gerr, serr, sterr} {
-					if err == nil || !strings.Contains(err.Error(), "has no index (.by-id/)") || !strings.Contains(err.Error(), "mv "+f.e.Home.Done()+" ") {
+					if err == nil || !strings.Contains(err.Error(), "has no index (.by-id/)") || !strings.Contains(err.Error(), "run munsu gc") {
 						t.Fatalf("unindexed: err %v, want the no-index refusal", err)
 					}
 				}
 				if _, err := os.Lstat(f.e.Home.Tasks("t2")); err != nil {
 					t.Fatalf("t2 moved into an unindexed tasks/.done: %v", err)
 				}
+				lf, err := lockFile(f.e.Home.Done("t1.1700000000", "pending-apply.yaml"))
+				noErr(t, err)
+				if dest, err := SetAsideDone(f.e); dest != "" || err == nil || !strings.Contains(err.Error(), "stop apply of") {
+					t.Fatalf("SetAsideDone while an apply runs = %q, %v", dest, err)
+				}
+				store.Unflock(lf)
+				noErr(t, os.WriteFile(f.e.Home.Tasks(".done.unindexed"), nil, 0o600))
+				dest, err := SetAsideDone(f.e)
+				if err != nil || dest != f.e.Home.Tasks(".done.unindexed.2") {
+					t.Fatalf("SetAsideDone = %q, %v; want .done.unindexed.2 beside the file it keeps", dest, err)
+				}
+				if fi, err := os.Lstat(filepath.Join(dest, "t1.1700000000", "task.yaml")); err != nil || !fi.Mode().IsRegular() {
+					t.Fatalf("the record did not move with tasks/.done: %v", err)
+				}
+				if _, err := Stop(context.Background(), f.e, "t2", StopOpts{Discard: true}); err != nil {
+					t.Fatal(err)
+				}
+				if r2, err := Records(f.e, "t2"); err != nil || len(r2) != 1 {
+					t.Fatalf("Records(t2) after the move aside and a stop = %+v, %v", r2, err)
+				}
 				return
 			}
 			noErr(t, errors.Join(rerr, herr, perr, merr, gerr, serr, sterr))
+			if dest, err := SetAsideDone(f.e); dest != "" || err != nil {
+				t.Fatalf("SetAsideDone of an indexed tasks/.done = %q, %v", dest, err)
+			}
 			if len(recs) != 1 || filepath.Base(recs[0].Dir) != "t1.1700000000" || !slices.Equal(hooks, []string{"t1.1700000000"}) ||
 				!slices.Equal(pend, []string{"t1.1700000000"}) || len(mail) != 1 || mail[0].Task != "t1" {
 				t.Fatalf("Records %+v, DoneHooks %v, DonePendingApply %v, StoppedMail %+v", recs, hooks, pend, mail)

@@ -135,11 +135,15 @@ const (
 
 var doneIndexDirs = []string{doneByIDDir, doneMailDir, doneHooksDir, donePendingApplyDir}
 
+// errNoDoneIndex is the cause of noDoneIndex's refusal, which SetAsideDone acts on.
+var errNoDoneIndex = errors.New("tasks/.done has no index")
+
 // noDoneIndex is the refusal of a tasks/.done that has no index, as one made before it had.
 func noDoneIndex(e Env) error {
 	return &refusal.Refusal{
-		Why:  fmt.Sprintf("%s has no index (%s/), so its stopped tasks cannot be read", e.Home.Done(), doneByIDDir),
-		Step: fmt.Sprintf("move it aside with mv %s %s; the next stop starts a new one", e.Home.Done(), e.Home.Tasks(".done.unindexed")),
+		Why:   fmt.Sprintf("%s has no index (%s/), so its stopped tasks cannot be read", e.Home.Done(), doneByIDDir),
+		Step:  "run munsu gc, which moves it aside; the next stop starts a new one",
+		Cause: errNoDoneIndex,
 	}
 }
 

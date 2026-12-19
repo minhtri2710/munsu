@@ -676,8 +676,16 @@ func TestLsStopped(t *testing.T) {
 			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
 				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, r.err.String())
 			}
-			if tc.unindexed && !strings.Contains(r.err.String(), "mv "+r.h.Done()+" ") {
-				t.Fatalf("stderr %q names no move aside", r.err.String())
+			if tc.unindexed {
+				if !strings.Contains(r.err.String(), "run munsu gc") {
+					t.Fatalf("stderr %q names no munsu gc", r.err.String())
+				}
+				if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"set_aside": "`+r.h.Tasks(".done.unindexed")+`"`) {
+					t.Fatalf("gc: exit %d; %s%s", code, r.out.String(), r.err.String())
+				}
+				if code := r.run("ls", "gone"); code != 1 || !strings.Contains(r.err.String(), "no task gone") {
+					t.Fatalf("ls after gc: exit %d; %s", code, r.err.String())
+				}
 			}
 			if tc.doneIsFile {
 				// A bare ls names the tasks/.done it cannot read for stopped mail, never no mail.
