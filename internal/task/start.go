@@ -1085,33 +1085,18 @@ func PassStale(e Env, a *harness.Adapter) (func(args string) string, error) {
 }
 
 // defaultProvider is a role's provider when its seat records none: the role's own, else the
-// project's for a writer. A reader with none reads the primary in place when the project is
-// direct and the hand-in seat, if any, works in the primary too, as it recorded or else as its
-// role resolves, and tree gives it a clone instead while the primary's HEAD is off its round's
-// sha; otherwise it gets its own tree: a clone in a clone project, else a
-// git-worktree, never a plugin's.
+// project's for a writer. A reader with none gets a tree of its own at its round's sha, never the
+// primary, which a writer may move past that sha, nor a plugin's: a git-worktree in a
+// git-worktree project, else a clone.
 func (t *Task) defaultProvider(e Env, role string) string {
 	r, proj := t.Layout.Roles[role], e.Config.Worktree(t.Project)
 	switch {
 	case r.Worktree != "" || r.Access != layout.AccessRead:
 		return cmp.Or(r.Worktree, proj)
-	case proj == worktree.Clone:
-		return worktree.Clone
-	case proj != worktree.Direct:
+	case proj == worktree.GitWorktree:
 		return worktree.GitWorktree
 	}
-	if hs := t.HandinSeat(); hs != "" {
-		hr, _, _ := t.role(hs)
-		// A task not yet written has no dir and no seat records.
-		st := &taskdir.Seat{}
-		if t.dir != "" {
-			st, _ = t.seat(hs)
-		}
-		if !worktree.CapsOf(cmp.Or(st.Provider, t.defaultProvider(e, hr))).InPrimary {
-			return worktree.GitWorktree
-		}
-	}
-	return worktree.Direct
+	return worktree.Clone
 }
 
 func (t *Task) direct(e Env) bool {

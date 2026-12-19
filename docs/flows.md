@@ -95,7 +95,7 @@ sequenceDiagram
     S->>D: Queue commit SHA and summary
     W->>D: Read and validate hand-in
     W->>D: Record open round on the SHA
-    W->>R: Start fresh reader seats at the SHA (checkout at the SHA, else own tree or clone)
+    W->>R: Start fresh reader seats, each in its own tree at the SHA
     R->>D: Queue verdict and reasons
     W->>D: Record verdicts and round outcome
     W-->>L: Post outcome notice

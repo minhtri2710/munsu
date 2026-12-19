@@ -237,7 +237,10 @@ func newRig(t *testing.T, c Config) *actionRig {
 	noErr(t, os.WriteFile(h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nisolate:\n  argv: [--isolated]\n"), 0o600))
 	a, err := harness.Load("fake", h.Harnesses())
 	noErr(t, err)
-	noErr(t, (&harness.Verified{}).Record(h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "direct", Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
+	v := &harness.Verified{}
+	for _, p := range []string{"direct", "clone"} {
+		noErr(t, v.Record(h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: p, Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
+	}
 	noErr(t, os.WriteFile(h.Config(), []byte("projects:\n  app:\n    path: "+repo+"\n"), 0o600))
 
 	host := &fakeHost{panes: map[string]*exec.Cmd{}, typed: map[string][]byte{}, screens: map[string][]string{}}

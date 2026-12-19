@@ -125,7 +125,8 @@ func TestLocalLoop(t *testing.T) {
 		})
 
 		// worktree: direct: the hand-in writer commits in the primary and its reader reads the
-		// primary in place, so no tree is added under the primary's .git/worktrees.
+		// round's sha in a clone of its own under the task's trees, which adds no worktree or ref
+		// to the primary, even with the primary's HEAD off that sha; stop removes the clone.
 		cfg := munsuOf(r.home).Config()
 		r.write(cfg, strings.Replace(read(cfg), "worktree: git-worktree", "worktree: direct", 1))
 		r.must("harness", "verify", "fake", "--project", "app")
@@ -134,13 +135,15 @@ func TestLocalLoop(t *testing.T) {
 			`reviewer: { pwd -P; ls -A "$(git rev-parse --git-common-dir)/worktrees"; } > "$FAKE_DIR/seen" 2>/dev/null; [ "$(cat direct.txt)" = direct ] && munsu done PASS -m ok || munsu done FAIL -m wrong`,
 		}, "\n"))
 		o, sha = r.outcome("direct1", 1)
-		primary, err := filepath.EvalSymlinks(r.repo)
+		clone1, err := filepath.EvalSymlinks(filepath.Dir(munsuOf(r.home).Trees("direct1", "reviewer-1.r1")))
 		noErr(t, err)
-		if seen := strings.TrimSpace(read(r.fake("direct1", "reviewer-1.r1", "seen"))); o != "PASS" || sha != r.git(r.repo, "rev-parse", "HEAD") || seen != primary {
-			t.Fatalf("direct round 1 %s at %s, primary HEAD %s; the reader saw cwd and worktrees %q, want %q\n%s", o, sha, r.git(r.repo, "rev-parse", "HEAD"), seen, primary, r.evidence())
+		clone1 = filepath.Join(clone1, "reviewer-1.r1")
+		if seen := strings.TrimSpace(read(r.fake("direct1", "reviewer-1.r1", "seen"))); o != "PASS" || sha != r.git(r.repo, "rev-parse", "HEAD") || seen != clone1 {
+			t.Fatalf("direct round 1 %s at %s, primary HEAD %s; the reader saw cwd and worktrees %q, want its clone %q\n%s", o, sha, r.git(r.repo, "rev-parse", "HEAD"), seen, clone1, r.evidence())
 		}
-		// With the primary's HEAD off the round's sha, the reader reads that sha in a clone of its
-		// own under the task's trees, which adds no worktree or ref to the primary; stop removes it.
+		if wts, _ := os.ReadDir(filepath.Join(r.repo, ".git", "worktrees")); len(wts) != 0 {
+			t.Fatalf("direct round 1 added %d trees under the primary's .git/worktrees", len(wts))
+		}
 		r.git(r.repo, "checkout", "-q", "--detach", "HEAD~1")
 		refs := r.git(r.repo, "for-each-ref")
 		r.must("review", "direct1")

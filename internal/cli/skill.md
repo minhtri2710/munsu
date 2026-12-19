@@ -163,9 +163,9 @@ roles, to a layout file or to its `watch:` keys, Go durations `review_timeout` a
 Where the work lands depends on the project's provider (`munsu config show`). With
 `{{.Worktree}}`, the default, the writers work in your own checkout and the hand-in seat commits on
 the branch it has checked out, so switch to the branch the work should land on, with a clean
-tree, before you start. Its readers, and a council's advisors, read that checkout in place while
-its HEAD is the sha their round reviews, and otherwise a temporary clone at that sha, which stop
-removes; give the read role `worktree: git-worktree` for a tree of its own every round. With `git-worktree` or `clone`, each writer gets its own tree and branch,
+tree, before you start. Its readers, and a council's advisors, never read that checkout: each
+reads a temporary clone at the sha its round reviews, which stop removes; give the read role
+`worktree: git-worktree` for a git worktree instead. With `git-worktree` or `clone`, each writer gets its own tree and branch,
 off the project's `base`, or with none the branch the primary has checked out, so a start
 refuses a primary on a detached HEAD. `direct` has its own `munsu harness verify` pass, and a
 start of a task with a `direct` writer refuses a dirty primary; a council has no writer, so it

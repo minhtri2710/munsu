@@ -122,9 +122,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
 		e.warn(fmt.Sprintf("layout %s does not validate, so munsu start refuses it: %s", l.Name, strings.Join(errs, "; ")))
 	}
-	// As start does, a read role gets a core tree, never a plugin's.
+	// A read role gets a tree of its own, never the primary or a plugin's, as start refuses any other.
 	for name, r := range l.Roles {
-		if r.Access == layout.AccessRead && !slices.Contains(worktree.Names, r.Worktree) {
+		if r.Access == layout.AccessRead && !worktree.CapsOf(r.Worktree).AtSeat {
 			r.Worktree = ""
 			l.Roles[name] = r
 		}

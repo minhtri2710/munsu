@@ -2382,7 +2382,7 @@ roles:
 			os.Chmod(done, 0o500)
 			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
 			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
-			want(f.t, err, "the seats of t1 are stopped and every tree is kept: rename ")
+			want(f.t, err, "the seats of t1 are stopped, the trees of t1/reviewer-1.r1 and t1/reviewer-2.r1 are released and every other tree is kept: rename ")
 			os.Chmod(done, 0o700)
 			return StopOpts{}
 		}, "main", nil, []string{none, `"b.txt")`}},

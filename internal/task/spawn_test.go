@@ -260,9 +260,9 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 }
 
 // TestTreeReaderRound calls tree directly, since restart refuses an ended round's reader first.
-// A reader with no worktree of its own reads the primary in place only in a direct project
-// whose hand-in seat works there too, and then only while the primary's HEAD is its round's sha;
-// otherwise it reads that sha in a clone of its own, which a stop removes.
+// A reader never reads the primary: with no worktree of its own it gets a git-worktree in a
+// git-worktree project and otherwise a clone of its own at its round's sha, which a stop removes,
+// even while a direct writer moves the primary past that sha.
 func TestTreeReaderRound(t *testing.T) {
 	t.Parallel()
 	direct := func(f *fixture) { f.e.Config.Defaults.Worktree = "" }
@@ -282,21 +282,20 @@ func TestTreeReaderRound(t *testing.T) {
 	}{
 		{"a reader of an ended round", "reviewer-1.r1", 2, nil, nil, "", "reader t1/reviewer-1.r1 is not in the open round"},
 		{"a reader of the open round", "reviewer-1.r2", 2, nil, nil, "git-worktree", ""},
-		{"direct project and hand-in seat", "reviewer-1.r1", 1, direct, nil, "direct", ""},
-		{"direct reader once the primary moved past its round's sha", "reviewer-1.r1", 1, direct, func(f *fixture, tk *Task) { f.commit(f.primary, "late.txt") }, "clone", ""},
-		{"direct project, git-worktree hand-in seat", "reviewer-1.r1", 1, layout("prompt: soldier.md", "prompt: soldier.md, worktree: git-worktree"), nil, "git-worktree", ""},
+		{"direct project and hand-in seat", "reviewer-1.r1", 1, direct, nil, "clone", ""},
+		{"direct project while the writer moves the primary past the round's sha", "reviewer-1.r1", 1, direct, func(f *fixture, tk *Task) { f.commit(f.primary, "late.txt") }, "clone", ""},
 		{"direct project, reader set to git-worktree", "reviewer-1.r1", 1, layout("prompt: reviewer.md", "prompt: reviewer.md, worktree: git-worktree"), nil, "git-worktree", ""},
 		{"clone project", "reviewer-1.r1", 1, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, nil, "clone", ""},
 		{"plugin project", "reviewer-1.r1", 1, nil, func(f *fixture, tk *Task) {
 			p := f.e.Config.Projects["p"]
 			p.Worktree = "wt"
 			f.e.Config.Projects["p"] = p
-		}, "git-worktree", ""},
+		}, "clone", ""},
 		{"direct council", "advisor-1.r1", 0, func(f *fixture) {
 			direct(f)
 			f.e.Config.Defaults.Layout = "board"
 			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
-		}, nil, "direct", ""},
+		}, nil, "clone", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -320,21 +319,21 @@ func TestTreeReaderRound(t *testing.T) {
 			noErr(t, err)
 			s.Provider = ""
 			refs := git(t, f.primary, "for-each-ref")
+			before, _ := os.ReadDir(filepath.Join(f.primary, ".git", "worktrees"))
 			err = tk.tree(context.Background(), f.e, tc.seat, s, false, false)
 			want(t, err, tc.err)
 			if tc.err != "" {
 				return
 			}
 			wts, _ := os.ReadDir(filepath.Join(f.primary, ".git", "worktrees"))
-			inPrimary := s.Tree.Path == f.primary && len(wts) == 0
-			if s.Provider != tc.provider || inPrimary != (tc.provider == "direct") {
+			if s.Provider != tc.provider || filepath.Dir(s.Tree.Path) != tk.trees {
 				t.Fatalf("reader provider %s tree %s, worktrees %d", s.Provider, s.Tree.Path, len(wts))
 			}
 			if tc.provider != "clone" {
 				return
 			}
 			rd, _, _ := tk.ReaderRound(tc.seat)
-			if head := git(t, s.Tree.Path, "rev-parse", "HEAD"); filepath.Dir(s.Tree.Path) != tk.trees || head != rd.Sha || len(wts) != 0 || git(t, f.primary, "for-each-ref") != refs {
+			if head := git(t, s.Tree.Path, "rev-parse", "HEAD"); filepath.Dir(s.Tree.Path) != tk.trees || head != rd.Sha || len(wts) != len(before) || git(t, f.primary, "for-each-ref") != refs {
 				t.Fatalf("reader clone %s at %s, want %s under %s; worktrees %d, primary refs changed %v", s.Tree.Path, head, rd.Sha, tk.trees, len(wts), git(t, f.primary, "for-each-ref") != refs)
 			}
 			noErr(t, tk.dir.WriteYAML(tk.SeatDir(tc.seat).SeatYAML(), s))

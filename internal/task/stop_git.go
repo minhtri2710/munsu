@@ -135,8 +135,7 @@ func (p *stopping) unsaved(ctx context.Context, e Env) error {
 // clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
 // untracked files included; a tree it cannot prove or a git error refuses too, and it names
 // every such tree. A direct writer's tree is the primary,
-// which the stop keeps, and a reader's is the primary or a fresh checkout every spawn, so
-// neither counts.
+// which the stop keeps, and a reader's is a fresh checkout every spawn, so neither counts.
 func (p *stopping) clean(ctx context.Context, e Env) error {
 	t, o, again := p.t, p.o, p.again
 	proj := e.Config.Projects[t.Project]

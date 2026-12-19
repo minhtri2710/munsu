@@ -1340,7 +1340,8 @@ func TestStartWarnsOnce(t *testing.T) {
 	startable(t, r)
 	r.watcher(t)
 	write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+startableKey+"}\n"+
-		"- {harness: fake, version: \"0.9\", provider: direct, args: "+startableKey+"}\n"))
+		"- {harness: fake, version: \"0.9\", provider: direct, args: "+startableKey+"}\n"+
+		"- {harness: fake, version: \"0.9\", provider: clone, args: "+startableKey+"}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
 	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
@@ -1377,7 +1378,8 @@ func startable(t *testing.T, r *rig) string {
 		}
 	}
 	write(t, r.h.Harnesses("fake.yaml"), []byte(startableHarness))
-	write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"))
+	write(t, r.h.Verified(), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"+
+		"- {harness: fake, version: \"1.0\", provider: clone, args: "+startableKey+"}\n"))
 	write(t, r.h.Config(), config.Config{Defaults: config.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]config.Role{"soldier": {Harness: config.Names{"fake"}}, "reviewer": {Harness: config.Names{"fake"}}}},
 		Projects: map[string]config.Project{"app": {Path: repo}}})

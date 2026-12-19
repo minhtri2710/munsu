@@ -18,7 +18,7 @@ const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n
 func (f *fixture) pass(adapter string, keys ...[2]string) {
 	v, _ := os.ReadFile(f.e.Home.Verified())
 	for _, k := range keys {
-		for _, p := range []string{"git-worktree", "direct"} {
+		for _, p := range []string{"git-worktree", "direct", "clone"} {
 			v = append(v, "- {harness: fake, version: \"1.0\", provider: "+p+", args: "+argsKey(adapter, k[0], k[1])+"}\n"...)
 		}
 	}

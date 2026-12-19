@@ -541,8 +541,8 @@ var tmpRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[
 const tmpShape = "<8 hex digits>"
 
 // tree acquires a writer's tree once and verifies or adopts it after (full Adopt with fsck on
-// resume, VerifyFast on normal restart), and gives a reader a fresh tree at its round's sha
-// every spawn: the primary itself while its HEAD is that sha, else a clone of its own.
+// resume, VerifyFast on normal restart), and gives a reader a fresh tree of its own at its
+// round's sha every spawn.
 func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, adopt, fresh bool) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
@@ -605,24 +605,9 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 				return err
 			}
 		}
-		// Each spawn picks a reader's provider afresh, as its tree is fresh: one that read a clone
-		// while the primary's HEAD was off its round's sha reads the primary once HEAD is back.
+		// Each spawn picks a reader's provider afresh, as its tree is fresh.
 		if prov, p, err = t.provider(e, "", name, t.deliver(e)); err != nil {
 			return err
-		}
-		if inPrimary = worktree.CapsOf(prov).InPrimary; inPrimary {
-			// A reader of the primary whose HEAD is off its round's sha reads that sha in a
-			// clone of its own instead, so it never reviews another commit than the round names.
-			at, err := t.atRound(ctx, e, rd)
-			if err != nil {
-				return err
-			}
-			if !at {
-				if prov, p, err = t.provider(e, worktree.Clone, name, t.deliver(e)); err != nil {
-					return err
-				}
-				inPrimary = false
-			}
 		}
 		s.Provider = prov
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
@@ -653,19 +638,6 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 	// Persisted without fsync so a mid-spawn failure still records s.Tree for cleanup;
 	// spawn's own WriteYAML performs the full fsynced commit.
 	return t.dir.WriteYAMLNoSync(t.SeatDir(name).SeatYAML(), s)
-}
-
-// atRound reports whether the primary's HEAD is the sha round rd reviews.
-func (t *Task) atRound(ctx context.Context, e Env, rd taskdir.Round) (bool, error) {
-	primary, err := t.primary(e)
-	if err != nil {
-		return false, err
-	}
-	head, err := e.Git(primary, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
-	if err != nil {
-		return false, t.gone(e, err)
-	}
-	return head == rd.Sha, nil
 }
 
 // clearLocks removes the tree's git lock files older than boot.

@@ -100,7 +100,7 @@ func TestSeatTerminal(t *testing.T) {
 	noErr(t, err)
 	v := &harness.Verified{}
 	for _, row := range []harness.VerifiedRow{{Harness: "fake", Version: "1.2.3", Provider: "direct", Args: a.ArgsKey("", "", nil), Date: "2026-12-18"},
-		{Harness: "fake", Version: "1.2.3", Provider: "direct", Args: a.ArgsKey("", "", nil), Date: "2026-12-18", Headless: true}} {
+		{Harness: "fake", Version: "1.2.3", Provider: "clone", Args: a.ArgsKey("", "", nil), Date: "2026-12-18", Headless: true}} {
 		noErr(t, v.Record(r.h, row))
 	}
 	noErr(t, os.MkdirAll(r.h.Layouts(), 0o700))

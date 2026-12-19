@@ -101,7 +101,7 @@ func TestAdminGolden(t *testing.T) {
 			}
 			write(t, r.h.Verified(), []byte("rows:\n"+
 				"- {harness: claude, version: \"2.1.400\", provider: clone, args: "+key("claude")+", date: \"2026-10-20\"}\n"+
-				"- {harness: pi, version: \"0.9.0\", provider: direct, args: "+key("pi")+", date: \"2026-10-01\"}\n"))
+				"- {harness: pi, version: \"0.9.0\", provider: clone, args: "+key("pi")+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, r.h.Plugins("p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
 			write(t, r.h.Plugins("p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))

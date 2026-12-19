@@ -51,10 +51,14 @@ var verifyLayouts = map[string]string{
 	// configured's reviewer takes its model and effort from config.yaml's project roles.
 	"configured": "name: configured\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
 		"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n",
-	// shared's reader reads the primary its direct writer works in; its args make it a pass of
+	// shared's worker works in the primary beside its direct soldier; its args make it a pass of
 	// its own.
 	"shared": "name: shared\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n" +
-		"  reviewer: {harness: fake, count: 1, access: read, args: [--x], prompt: reviewer.md}\n",
+		"  worker: {harness: fake, count: 1, access: write, reports_to: soldier, args: [--x], prompt: soldier.md}\n" +
+		"  reviewer: {harness: other, count: 1, access: read, prompt: reviewer.md}\n",
+	// pd's reviewer asks for the primary, which start and check refuse for a read role.
+	"pd": "name: pd\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, worktree: direct, prompt: reviewer.md}\n",
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
@@ -229,7 +233,7 @@ func TestVerify(t *testing.T) {
 			duo("spawn idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
 		{"standing layout", "stand", "", "", nil, "", 0, allSteps, false, "captain-1 git-worktree: " + pass, "", ""},
 		{"writer tree fails", "", "", "missing-provider", nil, "", 0, allSteps, false,
-			"soldier-1 missing-provider: !spawn | reviewer-1.r1 git-worktree: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider; fix the failed check above, then run munsu harness verify fake --project p"},
+			"soldier-1 missing-provider: !spawn | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider; fix the failed check above, then run munsu harness verify fake --project p"},
 		{"a role that does not list the harness is not tried", "mixed", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
 		{"no role lists the harness", "other", "", "", nil, "", 0, allSteps, false, "", "",
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
@@ -239,9 +243,10 @@ func TestVerify(t *testing.T) {
 		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
-		{"a direct reader's ring needs its own touch and not its writer's", "shared", "", "direct", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, untouched: "reviewer-1.r1"}, true,
-			"soldier-1 direct: " + pass + " | reviewer-1.r1 direct: spawn idle !ring plant", "not within", "failed its live pass for direct;"},
-		{"a direct reader that touches", "shared", "", "direct", nil, "", 0, allSteps, false, "soldier-1 direct: " + pass + " | reviewer-1.r1 direct: " + pass, "", ""},
+		{"a read role on direct gets git-worktree and a warning", "pd", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"a direct writer's ring needs its own touch and not the other's", "shared", "", "direct", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, untouched: "worker-1"}, true,
+			"soldier-1 direct: " + pass + " | worker-1 direct: spawn idle !ring plant", "not within", "failed its live pass for direct;"},
+		{"a direct writer that touches", "shared", "", "direct", nil, "", 0, allSteps, false, "soldier-1 direct: " + pass + " | worker-1 direct: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -312,7 +317,7 @@ func TestVerify(t *testing.T) {
 				if tc.layout == "configured" {
 					model, effort = "m3", "low"
 				}
-				if p.Seat == "reviewer-1.r1" && tc.layout == "shared" {
+				if p.Seat == "worker-1" && tc.layout == "shared" {
 					args = []string{"--x"}
 				}
 				if p.Version != "1.0" || p.Args != argsKey(adapter, model, effort, args...) {
@@ -340,8 +345,9 @@ func TestVerify(t *testing.T) {
 				}
 			}
 			if warned := slices.ContainsFunc(f.warns, func(w string) bool {
-				return strings.Contains(w, "layout pw does not validate") && strings.Contains(w, "a read role uses only direct, clone or git-worktree, not wt")
-			}); warned != (tc.layout == "pw") {
+				return strings.Contains(w, "layout "+tc.layout+" does not validate") && strings.Contains(w, "a read role uses only clone or git-worktree") &&
+					strings.Contains(w, map[string]string{"pw": "not wt", "pd": "not direct"}[tc.layout])
+			}); warned != (tc.layout == "pw" || tc.layout == "pd") {
 				t.Fatalf("layout warning %v, warns %q", warned, f.warns)
 			}
 			if strings.Join(got, " | ") != tc.want {
@@ -381,12 +387,11 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// verifyHost sets f up for a verify of fake on layout duo, its reader given reader (worktree:
-// clone when empty) so the writer and the reader are two passes, with no verified rows, and
-// returns the host its seats run on.
-func verifyHost(t *testing.T, f *fixture, worktree string, reader ...string) *simHost {
+// verifyHost sets f up for a verify of fake on layout duo, its reader on clone so the writer
+// and the reader are two passes, with no verified rows, and returns the host its seats run on.
+func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600))
-	noErr(t, os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, "+cmp.Or(strings.Join(reader, ""), "worktree: clone"), 1)), 0o600))
+	noErr(t, os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600))
 	os.Remove(f.e.Home.Verified())
 	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
 	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
@@ -400,8 +405,8 @@ func verifyHost(t *testing.T, f *fixture, worktree string, reader ...string) *si
 	return h
 }
 
-func verifyRun(t *testing.T, f *fixture, worktree string, reader ...string) ([]Pass, []string, error) {
-	h := verifyHost(t, f, worktree, reader...)
+func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
+	h := verifyHost(t, f, worktree)
 	_, end := allSteps.start(f.e, h)
 	ps, err := Verify(context.Background(), f.e, "p", "", "fake", false)
 	end()
@@ -414,21 +419,18 @@ func verifyRun(t *testing.T, f *fixture, worktree string, reader ...string) ([]P
 }
 
 // TestVerifyFixedCwd: every seat cwd is the same path on every run, so the Human trusts it once.
-// A direct reader shares the primary with the writer, so its ring passes only on its own touch.
 func TestVerifyFixedCwd(t *testing.T) {
-	for _, tc := range []struct{ name, worktree, reader, writer, readerCwd, readerProvider string }{
-		{"git-worktree", "git-worktree", "", "trees/soldier-1", "trees/reviewer-1.r1", "clone"},
-		{"direct", "direct", "", "repo", "trees/reviewer-1.r1", "clone"},
-		// Its args give it a key of its own, so it is a pass beside the writer's.
-		{"direct reader", "direct", "args: [--x]", "repo", "repo", "direct"},
+	for _, tc := range []struct{ name, worktree, writer string }{
+		{"git-worktree", "git-worktree", "trees/soldier-1"},
+		{"direct", "direct", "repo"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			wantCwds := []string{f.e.Home.Verify(tc.writer), f.e.Home.Verify(tc.readerCwd)}
+			wantCwds := []string{f.e.Home.Verify(tc.writer), f.e.Home.Verify("trees", "reviewer-1.r1")}
 			for range 2 {
-				ps, cwds, err := verifyRun(t, f, tc.worktree, tc.reader)
+				ps, cwds, err := verifyRun(t, f, tc.worktree)
 				want(t, err, "")
-				if !slices.Equal(cwds, wantCwds) || len(ps) != 2 || ps[1].Provider != tc.readerProvider {
+				if !slices.Equal(cwds, wantCwds) || len(ps) != 2 || ps[1].Provider != "clone" {
 					t.Fatalf("cwds %q, want %q; passes %+v", cwds, wantCwds, ps)
 				}
 			}
