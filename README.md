@@ -91,7 +91,8 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
    Each reader ends with `munsu done PASS|FAIL|BLOCKED -m "reasons"`. The round waits for every
    reader, or `review_timeout`: one FAIL fails it, a PASS from each passes it, and otherwise it
    stalls. A FAIL that does not hold the lead may dismiss on that sha with
-   `munsu dismiss <id>/<reader> --sha <sha> -m "why"`; the FAIL stays on record, and the round
+   `munsu dismiss <id>/<reader> --sha <sha> -m "why"` (one `--finding F` each when it names two
+   or more findings); the FAIL stays on record, and the round
    passes once each FAIL is dismissed and every other reader passed. No new round reviews a sha
    a round failed: dismiss the FAIL, or have the writer fix it and hand in a new sha.
 4. The outcome reaches the lead's inbox. A PASS names one reviewed sha: the lead integrates it,
@@ -122,7 +123,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | --- | --- |
 | Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
-| Review | `done`, `review`, `dismiss` |
+| Review | `done`, `review`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.

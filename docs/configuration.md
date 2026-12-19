@@ -88,6 +88,34 @@ A read role with no `worktree` of its own reads the primary checkout in place wh
 
 These are core providers, not plugins. Additional providers and external integrations can use plugins, installed under `~/.munsu/plugins/<name>/` with a `plugin.yaml` manifest and an executable. See [`worktree.Core`](../internal/worktree/worktree.go) and [`plugin.Manifest`](../internal/plugin/plugin.go).
 
+### Required checks
+
+`required_checks`, under a project or under `defaults` (a project's own list replaces the
+defaults'), names commands a commit must pass before a round on it opens or passes and before
+delivery sees it:
+
+```yaml
+projects:
+  app:
+    required_checks:
+      - {name: test, command: [go, test, ./...], timeout: 10m}
+```
+
+Each check runs in a temporary shared clone of the sha, with the seat's environment allow-list,
+not the lead's, a private `TMPDIR`, and no system or global git config. `timeout` defaults to
+2m. A hand-in runs them before its round opens; `munsu check --task <id> [--sha SHA]` runs them
+for the latest round's sha, or the hand-in's. The record, `checks/<sha>.yaml` in the task dir,
+is bound to the task's uuid and the sha, and emits `checks.passed` or `checks.failed`. A
+dismissal that would pass a round, `munsu review` and delivery each refuse a sha with no passing
+record. A run whose watcher or command is stopped mid-check records nothing.
+
+### Git delivery
+
+The `git-delivery` plugin pushes a task's passed sha to `remote` (a remote name, URL or path;
+a relative path, as git reads it, is from the project's checkout) under `branch_prefix` or to
+`target_ref`. `munsu delivery retry <id> [--plugin NAME]`, lead-only, runs a task's delivery
+plugin again on its latest passed and checked sha, live or stopped, once no attempt is in flight.
+
 ### GitHub delivery
 
 For a project that should publish reviewed task commits, set the GitHub repository in

@@ -231,7 +231,8 @@ round, whose readers do not see the earlier reasons: to have them check what fai
 reasons to each reader once its round opens. Outside a council, a round waits for every reader, or `review_timeout`, which counts a silent one
 absent: one FAIL fails it, a PASS from each passes it, and a BLOCKED or ABSENT stalls it. A FAIL
 that does not hold you may dismiss, as only the lead may, on the sha its round reviewed:
-`munsu dismiss <id>/<reader> --sha <sha> -m "why it does not hold"`. The FAIL and its reasons stay on
+`munsu dismiss <id>/<reader> --sha <sha> -m "why it does not hold"`; a FAIL that names two or more
+findings (`FINDING F1:` lines) takes one `--finding F1` dismissal each. The FAIL and its reasons stay on
 record beside your reason; once each FAIL of the latest round is dismissed and every other
 reader passed, the round passes on that sha alone, and a new sha needs a new round. No round runs again on a sha a round failed, a FAIL that a supersede decides included: `munsu review` and a hand-in of that sha are refused, so dismiss the FAIL while its round is the latest, or have the writer fix it and hand in a new sha. After a STALLED round, or when the head moved without a hand-in, as a PASS says when its branch is no longer at the passed sha, open one yourself
 with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
