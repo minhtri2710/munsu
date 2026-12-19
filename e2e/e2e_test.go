@@ -501,7 +501,7 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 }
 
 // present is the gate of every live test, so -short skips each one here.
-func present(t *testing.T, h string) {
+func present(t testing.TB, h string) {
 	if testing.Short() {
 		t.Skip("skipping live e2e test in -short mode")
 	}
@@ -526,12 +526,12 @@ func verdict(h string, onPath bool, hosts, herdrEnv string) (why string, fail bo
 }
 
 type rig struct {
-	t                      *testing.T
+	t                      testing.TB
 	host, root, home, repo string
 	env                    []string
 }
 
-func newRig(t *testing.T, host string) *rig {
+func newRig(t testing.TB, host string) *rig {
 	r := hostRig(t, host)
 	r.write(r.path("h/.gitconfig"), "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
 	r.write(r.path("repo/README"), "e2e\n")
@@ -594,7 +594,7 @@ func (r *rig) ready(old int) {
 }
 
 // newRoot makes a root this test owns in the run's dir, ended at the test's cleanup.
-func newRoot(t *testing.T) string {
+func newRoot(t testing.TB) string {
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
 		// Resolved, so the repo path matches the git toplevel munsu compares it with.
@@ -615,7 +615,7 @@ func newRoot(t *testing.T) string {
 // reaper starts reap for root: this test binary again, in its own process group so a ^C to the
 // test's group leaves it running, holding on fd 3 the read end of a pipe whose only writer is
 // this process. The pipe closes at the test's cleanup, after root's end, or when the test dies.
-func reaper(t *testing.T, root string) {
+func reaper(t testing.TB, root string) {
 	done, _, err := startReaper(root)
 	noErr(t, err)
 	t.Cleanup(func() {
@@ -783,7 +783,7 @@ func runDir(dir string, owner proc.Ident) error {
 	return err
 }
 
-func hostRig(t *testing.T, host string) *rig {
+func hostRig(t testing.TB, host string) *rig {
 	root := newRoot(t)
 	r := &rig{t: t, host: host, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
 	bin := r.path("bin")
@@ -987,7 +987,7 @@ type task struct {
 		N            int
 		Sha, Outcome string
 	}
-	Stopped *struct{ Why string }
+	Stopped *struct{ Why, Path string }
 	Older   []struct{ Path string }
 }
 

@@ -8,8 +8,8 @@
 # has "need: TEXT" prints TEXT once its steps are done and it is idle, reads a line, then clears
 # its screen and goes on, writing no hook state for it. On each doorbell it runs the brief's
 # "<role>-bell: <command>" lines after reading its inbox into FAKE_DIR/inbox. With --headless it
-# runs its role's lines once, then prints a stream-json result whose reply is FAKE_DIR/reply, or
-# PASS, with fixed usage, and exits.
+# runs its role's lines once, and a writer verify's commit and hand-in, then prints a stream-json
+# result whose reply is FAKE_DIR/reply, or PASS, with fixed usage, and exits.
 if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
@@ -35,6 +35,9 @@ if [ "$mode" = headless ]; then
 	grep "^$role: " "$MUNSU_BRIEF" | sed "s/^$role: //" | while IFS= read -r cmd; do
 		sh -c "$cmd" < /dev/null >> "$FAKE_DIR/out" 2>&1
 	done
+	if grep -q "touch munsu-verify" "$MUNSU_ROLE" 2>/dev/null; then
+		{ touch munsu-verify && git add munsu-verify && git commit -qm verify && munsu done -m verify; } >> "$FAKE_DIR/out" 2>&1
+	fi
 	r=PASS
 	[ -s "$FAKE_DIR/reply" ] && r=$(cat "$FAKE_DIR/reply")
 	echo '{"type":"system"}'
