@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 const (
@@ -69,16 +70,16 @@ func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord,
 	if !taskdir.ValidSHA(sha) {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
 			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha for required checks", id, esc.OneLine(sha)),
-			Step: fmt.Sprintf("pass a full 40-hex commit sha, or hand in a commit first"),
+			Step: "pass a full 40-hex commit sha, or hand in a commit first",
 		}
 	}
 	return t.RunRequiredChecks(ctx, e, sha)
 }
 
-// RunRequiredChecks checks out the exact commit sha into an isolated temporary worktree under
-// e.Home.Tmp(), executes every configured required_check for t.Project with a filtered PATH and
-// seat-isolated environment, records the SHA-bound evidence in checks/<sha>.yaml, and emits
-// checks.passed or checks.failed.
+// RunRequiredChecks checks out the exact commit sha into an isolated shared clone under
+// e.Home.Tmp(), executes every configured required_check for t.Project with checkEnv, records
+// the SHA-bound evidence in checks/<sha>.yaml, and emits checks.passed or checks.failed. A ctx
+// that ends during the run records nothing and returns its error.
 func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdir.CheckRecord, error) {
 	if !taskdir.ValidSHA(sha) {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
@@ -106,25 +107,29 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 		return taskdir.CheckRecord{}, err
 	}
 	defer os.RemoveAll(tmpBase)
-	wtDir := filepath.Join(tmpBase, "wt")
 
-	g := e.Git(primary, nil)
+	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
 	if _, err := g.Run(ctx, "cat-file", "-e", sha+"^{commit}"); err != nil {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
 			Why:  fmt.Sprintf("commit %s is not in project %s's repository (%s)", sha, t.Project, primary),
 			Step: "ensure the commit is fetched into the primary repository before running required checks",
 		}
 	}
-	if _, err := g.Run(ctx, "worktree", "add", "--detach", wtDir, sha); err != nil {
-		return taskdir.CheckRecord{}, fmt.Errorf("create check worktree for %s: %w", sha, err)
+	// A shared clone writes nothing into the primary's .git; it borrows the primary's objects for
+	// this run only.
+	p, _ := worktree.Core(worktree.Clone, g, tmpBase)
+	tree, err := p.Acquire(ctx, worktree.Spec{Primary: primary, Dest: filepath.Join(tmpBase, "tree"), Sha: sha, Reader: true})
+	if err != nil {
+		return taskdir.CheckRecord{}, fmt.Errorf("check out %s for required checks: %w", sha, err)
 	}
-	defer func() {
-		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		defer cancel()
-		_, _ = g.Run(cleanCtx, "worktree", "remove", "--force", wtDir)
-	}()
+	defer func() { _ = p.Release(ctx, tree) }()
+	wtDir := tree.Path
 
-	env := checkEnv(e)
+	tmp := filepath.Join(tmpBase, "tmp")
+	if err := os.Mkdir(tmp, 0o700); err != nil {
+		return taskdir.CheckRecord{}, err
+	}
+	env := checkEnv(e, tmp)
 	results := make([]taskdir.CheckResult, 0, len(checks))
 	allOK := true
 	for _, chk := range checks {
@@ -133,6 +138,10 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 		if !res.OK {
 			allOK = false
 		}
+	}
+	// A run ctx's end cut the checks short, which says nothing of the commit: no record.
+	if err := ctx.Err(); err != nil {
+		return taskdir.CheckRecord{}, fmt.Errorf("required checks of %s cut short: %w", sha, err)
 	}
 	rec := taskdir.CheckRecord{
 		UUID:    t.UUID,
@@ -235,19 +244,19 @@ func (t *Task) CheckGate(e Env, sha string) error {
 	return nil
 }
 
-// checkEnv builds a filtered, seat-isolated environment for running required checks.
-func checkEnv(e Env) []string {
-	path, _ := store.LookupEnv(e.Environ, "PATH")
-	filtered := store.FilteredPATH(path, e.Home.SeatRoots())
-	env := make([]string, 0, len(e.Environ)+1)
+// checkEnv is the env required checks run with. They run the hand-in's own code, so it is a
+// seat's: envAllow and LC_* of the lead's env and nothing else, a filtered PATH, tmp as TMPDIR
+// and no system or global git config.
+func checkEnv(e Env, tmp string) []string {
+	var env []string
 	for _, kv := range e.Environ {
-		name, _, _ := strings.Cut(kv, "=")
-		if name == "PATH" || strings.HasPrefix(name, "MUNSU_") {
-			continue
+		if k, _, _ := strings.Cut(kv, "="); k != "PATH" && (slices.Contains(envAllow, k) || strings.HasPrefix(k, "LC_")) {
+			env = append(env, kv)
 		}
-		env = append(env, kv)
 	}
-	return append(env, "PATH="+filtered)
+	path, _ := store.LookupEnv(e.Environ, "PATH")
+	return append(env, "PATH="+store.FilteredPATH(path, e.Home.SeatRoots()), "TMPDIR="+tmp,
+		"GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 }
 
 // resolveCheckCommand resolves cmd for a required check running in isolated worktree dir.

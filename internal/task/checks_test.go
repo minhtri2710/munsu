@@ -22,12 +22,30 @@ func TestRequiredChecksGate(t *testing.T) {
 		Path: f.primary,
 		RequiredChecks: []config.RequiredCheck{
 			{Name: "has-marker", Command: []string{"test", "-f", "ok.txt"}, Timeout: 10 * time.Second},
+			// A linked worktree has a .git file; the checks' own clone has a .git dir.
+			{Name: "own-repo", Command: []string{"test", "-d", ".git"}, Timeout: 10 * time.Second},
+			// Checks run the hand-in's code, so they get a seat's env: the lead's secrets stay out
+			// and the allowlisted HOME, with a private TMPDIR and no global gitconfig, stays in.
+			{Name: "no-secret", Command: []string{"sh", "-c", `test -z "$GITHUB_TOKEN"`}, Timeout: 10 * time.Second},
+			{Name: "seat-env", Command: []string{"sh", "-c", `test -n "$HOME" && test -d "$TMPDIR" && test "$GIT_CONFIG_NOSYSTEM" = 1 && test "$GIT_CONFIG_GLOBAL" = /dev/null`}, Timeout: 10 * time.Second},
 		},
 	}
+	f.setenv("GITHUB_TOKEN", "lead-secret")
 	tk := f.mustStart("t1")
 	f.work(tk)
 	sha1, err := tk.Tip(context.Background(), f.e, "soldier-1")
 	noErr(t, err)
+	noLeftover := func(run string) {
+		t.Helper()
+		tmp, err := filepath.EvalSymlinks(f.e.Home.Tmp())
+		noErr(t, err)
+		if got := git(t, f.primary, "worktree", "list", "--porcelain"); strings.Contains(got, "worktree "+tmp+"/") {
+			t.Fatalf("%s run registered a worktree under %s:\n%s", run, tmp, got)
+		}
+		if left, _ := filepath.Glob(filepath.Join(f.e.Home.Tmp(), "checks-*")); len(left) > 0 {
+			t.Fatalf("%s run left %v", run, left)
+		}
+	}
 
 	// Seat cannot invoke RunChecks.
 	seatEnv := f.e
@@ -40,9 +58,10 @@ func TestRequiredChecksGate(t *testing.T) {
 	noErr(t, os.WriteFile(filepath.Join(f.primary, "ok.txt"), []byte("dirty"), 0o600))
 	rec, err := RunChecks(context.Background(), f.e, "t1", sha1)
 	noErr(t, err)
-	if rec.Passed || rec.Sha != sha1 || len(rec.Results) != 1 || rec.Results[0].OK {
+	if rec.Passed || rec.Sha != sha1 || len(rec.Results) != 4 || rec.Results[0].OK || !rec.Results[1].OK || !rec.Results[2].OK || !rec.Results[3].OK {
 		t.Fatalf("expected failed check on dirty-only file, got %+v", rec)
 	}
+	noLeftover("failing")
 	noErr(t, os.Remove(filepath.Join(f.primary, "ok.txt")))
 
 	// Review refuses when required checks fail for sha1.
@@ -84,6 +103,7 @@ func TestRequiredChecksGate(t *testing.T) {
 	if !rec2.Passed {
 		t.Fatalf("RunChecks(sha2) = %+v, want passed", rec2)
 	}
+	noLeftover("passing")
 	dres, err := Dismiss(f.e, "t1", "reviewer-1.r1", sha2, "false positive")
 	noErr(t, err)
 	if !dres.Passed {
@@ -104,6 +124,30 @@ func TestRequiredChecksGate(t *testing.T) {
 	}
 	if err := tk.CheckGate(f.e, sha2); err != nil {
 		t.Fatalf("CheckGate after re-run = %v, want nil", err)
+	}
+
+	// A run whose ctx ends mid-check, as a watcher's does on shutdown, records nothing, so the
+	// passing evidence above stays and no failure is pinned on the commit.
+	started := filepath.Join(t.TempDir(), "started")
+	p.RequiredChecks = append(p.RequiredChecks, config.RequiredCheck{Name: "slow", Command: []string{"sh", "-c", "touch " + started + "; sleep 2"}, Timeout: time.Minute})
+	f.e.Config.Projects["p"] = p
+	// The fixture's kill signals nothing, so the check ends on its own; real kills are
+	// runOneCheck's, which this row does not test.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for {
+			if _, err := os.Stat(started); err == nil {
+				cancel()
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	if _, err := tk.RunRequiredChecks(ctx, f.e, sha2); err == nil || !strings.Contains(err.Error(), "cut short") {
+		t.Fatalf("RunRequiredChecks on a cancelled run = %v, want cut short", err)
+	}
+	if rec, err := tk.dir.ReadChecks(sha2); err != nil || !rec.Passed {
+		t.Fatalf("checks record after a cut run = %+v, %v; want the earlier pass kept", rec, err)
 	}
 }
 
