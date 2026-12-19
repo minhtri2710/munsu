@@ -1,0 +1,118 @@
+# munsu browser e2e
+
+A Playwright suite that drives munsu's browser workbench (`munsu serve`) in a headless browser,
+against munsu built from this tree, real tmux seats and the fake harness
+(`e2e/testdata/fake`). It is not part of `go test`: there are no Go files here.
+
+Every spec runs twice, in the `phone` project (390x844, touch, mobile) and the `desktop` project
+(1440x900). Each view a spec visits must not scroll sideways
+(`document.scrollingElement.scrollWidth <= innerWidth`). At phone size every link, button, field
+and summary must be at least 44x44 CSS px. A page error, a CSP violation or a console error fails
+the test, except the one 401, 404 or 409 a spec names just before the step that causes it.
+
+## What it covers
+
+- `specs/loop.spec.js` runs a full fake-seat loop:
+  - start a task from the start form; the task list updates without a reload;
+  - watch the seat come up and the journal stream live;
+  - open the seat terminal and type into the real tmux seat: `tmux capture-pane` on the rig's
+    socket shows the text, and `munsu ls --json` and the page's hold pill show the seat on hold
+    while typing and off hold after;
+  - use the key bar (Ctrl+g, Esc, Up, Enter) and check the bytes in the pane;
+  - send the seat a message, which the seat reads into `FAKE_DIR/inbox` on its doorbell and
+    answers with a hand-in;
+  - read the seat inbox, then the hand-in's diff and required checks;
+  - open a review round, which the reader FAILs, and dismiss the FAIL so the round passes;
+  - ack the lead's mail;
+  - preview the stop with `--discard`, then stop.
+
+  The task page must not reload at any point in this; a marker set on its window must survive.
+  With the reader's FAIL and its filled Dismiss form on the page, the spec waits for a swap of
+  the task state (the seat name `reviewer-1.r1` has a dot, as task ids do), then checks that the
+  form and its text survived, that nothing sits outside the layout (no htmx preserve pantry),
+  and that the dismissal posts in place with no navigation. The hand-in's diff is checked file by
+  file (file list, collapse, expand), and the ack names the message, not its internal id. The
+  spec also opens the start via the task filter and the go-to palette.
+- `specs/loop.spec.js` also starts a task from the CLI, opens its page, previews a stop, then runs
+  `munsu stop` from the CLI: the pill, journal and actions follow it live, the stale preview
+  goes, and the send form is gone, with no reload.
+- `specs/pairing.spec.js` uses `munsu serve --lan` (HTTPS, self-signed) on loopback. The Devices
+  page mints a pairing code, a second browser context pairs with it, the code is refused the
+  second time, and Revoke ends the device's sign-in.
+- `specs/views.spec.js` covers sign-in (refused, then accepted), the Devices page without
+  `--lan`, the inbox of every task, a missing page and, on the desktop, the keyboard shortcuts
+  (`?`, `g t`, `g i`, `/`, Ctrl K and Esc).
+
+## Prerequisites
+
+- Go (the version `go.mod` names) on `PATH`: the global setup runs `go build -o` for munsu
+  from this tree into the rig's temp dir.
+- tmux, git and Node.js with npm (checked with Node 26 and npm 12) on `PATH`.
+- Google Chrome installed, which is the default browser. Or run Playwright's own Chromium with
+  `MUNSU_E2E_BROWSER=bundled`, after `npx playwright install chromium`.
+
+## Run
+
+```sh
+cd e2e/browser
+npm ci
+npx playwright test
+```
+
+`npm test` runs the same thing. To run one spec or one project:
+`npx playwright test specs/loop.spec.js --project phone`.
+
+The run is headless and uses one worker, since the specs share one rig. A full run takes about a
+minute.
+
+## What a run starts, and what it ends
+
+The global setup (`global-setup.js`, `rig.js`) makes a root `/tmp/mwbe.XXXXXX` and builds the
+rig in it:
+
+- `bin/munsu`, `bin/fake` and a `bin/tmux` symlink;
+- a throwaway `HOME` at `h/`, whose munsu home `h/.munsu` has:
+  - `config.yaml` with project `app`, which has one required check;
+  - the `webloop` layout: a hand-in writer and a reader, with `review_on_demand`;
+  - the fake harness, verified;
+  - a random API token;
+- a git repo `repo/`;
+- `munsu watch` in the foreground;
+- `munsu serve` on a free loopback port, and `munsu serve --lan` on another one.
+
+Seats run on the tmux server at `h/.munsu/tmux.sock`, whose path the setup checks is at most 103
+bytes. Each spec signs in at `/login` with the API token.
+
+Playwright runs the teardown after the last spec, whether specs passed or failed. The teardown
+ends what the setup started:
+
+- the process groups of watch and the two serves (TERM, then KILL after 10s). A group is
+  signalled only while its leader still runs the rig's `bin/munsu`.
+- the tmux server on the rig's socket (`tmux -S … kill-server`);
+- the root.
+
+A run that was killed before its teardown leaves its root behind. The next run's setup ends that
+rig: one whose owner pid is gone. The suite never touches processes, tmux servers or `/tmp`
+dirs it did not create.
+
+## Environment overrides
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `MUNSU_E2E_OUT` | `e2e/browser/out` | Where screenshots, the HTML report and failure traces go |
+| `MUNSU_E2E_BROWSER` | (system Chrome) | `bundled` runs Playwright's own Chromium instead of channel `chrome` |
+| `MUNSU_E2E_KEEP` | unset | `1` keeps the rig's root (logs, home, repo) after the run; processes are still ended |
+
+## Output
+
+Under `MUNSU_E2E_OUT` (gitignored by default):
+
+- `screens/phone/*.png` and `screens/desktop/*.png`: a full-page screenshot of each view at
+  each viewport (sign-in, task list and start form, live task, terminal, typing, hand-in, round
+  FAIL and PASS, inboxes, stop preview, stopped task, devices and pairing);
+- `report/index.html`: Playwright's HTML report (`npx playwright show-report out/report`);
+- `test-results/`: a failed test's screenshot, error context and trace
+  (`npx playwright show-trace <trace.zip>`).
+
+The rig's `watch.log`, `serve.log` and `serve-lan.log` are in its root. Set
+`MUNSU_E2E_KEEP=1` to read them after a run.

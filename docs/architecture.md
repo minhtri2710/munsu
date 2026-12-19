@@ -1,6 +1,6 @@
 # Architecture
 
-munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages, handles asynchronous requests, reviews, pane polling, and recovery, and starts tasks from due cron schedules. Task operations and the watcher run executable plugins on lifecycle hooks. The opt-in `munsu serve` puts a local HTTP API in front of the same task operations and posts signed webhooks for task lifecycle changes it observes in the home. `munsu mcp serve` offers an MCP client the coordination commands of the role it runs as.
+munsu is a Go CLI. Commands and the watcher coordinate through a local filesystem, not a watcher RPC API. A ready watcher is a prerequisite for opening task panes, but a lead's `start` can create the task and launch its seats directly. The watcher delivers messages, handles asynchronous requests, reviews, pane polling, and recovery, and starts tasks from due cron schedules. Task operations and the watcher run executable plugins on lifecycle hooks. The opt-in `munsu serve` puts a local HTTP API and a [browser workbench](workbench.md) in front of the same task operations and posts signed webhooks for task lifecycle changes it observes in the home. `munsu mcp serve` offers an MCP client the coordination commands of the role it runs as.
 
 ```mermaid
 flowchart LR
@@ -20,7 +20,8 @@ flowchart LR
     Task -->|"Run lifecycle hooks"| Plugins["Executable plugins"]
     Watch -->|"Run lifecycle hooks"| Plugins
     Client["HTTP client"] -->|"Bearer token"| Serve["munsu serve"]
-    Serve -->|"List, start and stop tasks"| Task
+    Browser["Browser or paired phone"] -->|"Session or device cookie"| Serve
+    Serve -->|"List, start, stop, review, send and type"| Task
     Serve -->|"Observe task changes"| Home
     Serve -->|"Signed webhooks"| Receiver["Webhook receiver"]
 ```
@@ -55,6 +56,7 @@ A `headless` block with `format: acp` runs an [Agent Client Protocol](https://ag
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
 | [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
+| [`internal/web`](../internal/web), [`internal/device`](../internal/device), [`internal/qr`](../internal/qr) | The browser workbench (`web.New(Config)` returns an `http.Handler` with no dependency on cobra or serve's listener, so another host can mount it), `--lan` device pairing with serve's self-signed certificate, and the QR encoder for pairing links. See [Browser workbench](workbench.md). |
 | [`internal/mcp`](../internal/mcp) | MCP stdio server (`munsu mcp serve`) whose tools are scoped to the caller's role: a writer seat, a reader seat, or the lead. |
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |

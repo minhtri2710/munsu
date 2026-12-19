@@ -1,0 +1,149 @@
+package web
+
+import "strconv"
+
+// inboxPage is an inbox and the send form; the inbox section refreshes by itself.
+templ inboxPage(v inboxView) {
+	@shell(v.Title, "inbox") {
+		<p class="crumb">
+			if v.Task != "" {
+				<a href="/">Tasks</a> / <a href={ templ.SafeURL("/tasks/" + v.Task) }>{ v.Task }</a> / <span>
+					if v.Seat != "" {
+						{ v.Seat } inbox
+					} else {
+						lead inbox
+					}
+				</span>
+			} else {
+				<span>Lead inbox of every live task</span>
+			}
+		</p>
+		if v.Seat != "" {
+			<p class="notice" role="note">Read-only: this is { v.Task + "/" + v.Seat }'s inbox as the seat reads it. The workbench never acks a seat's message, since an ack would take it from the seat.</p>
+		}
+		<div id="inbox-outcome" class="outcome-slot" aria-live="polite"></div>
+		@inboxSection(v)
+		<div data-live-only>
+			@sendForm(v.SendTo, v.Seats)
+		</div>
+	}
+}
+
+// inboxSection is the inbox list, which refreshes every few seconds and after an action, and
+// keeps refreshing after a read that failed, shown in its place, until the task is gone; then
+// data-ended tells app.js to drop the page's live-only forms.
+templ inboxSection(v inboxView) {
+	if v.Ended {
+		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" data-ended>
+			@inboxBody(v)
+		</section>
+	} else {
+		<section id="inbox" class="panel inbox" aria-labelledby="inbox-h" hx-get={ v.Self } hx-trigger="every 5s, journal from:body delay:300ms" hx-swap="outerHTML">
+			@inboxBody(v)
+		</section>
+	}
+}
+
+// inboxBody is the inbox's messages. A lead message of one task links to its task page, where
+// the browser runs what munsu's notices name as CLI commands.
+templ inboxBody(v inboxView) {
+	<div class="task-main">
+		<h2 id="inbox-h">
+			if v.Seat != "" {
+				Messages to { v.Seat }
+			} else {
+				Messages to the lead
+			}
+		</h2>
+		<a class="link inbox-toggle" href={ templ.SafeURL(v.Toggle) }>
+			if v.All {
+				Hide acked
+			} else {
+				Show acked
+			}
+		</a>
+	</div>
+	for _, w := range v.Warnings {
+		<p class="note warn">warning: { w }</p>
+	}
+	if v.Fail != nil {
+		@outcomeBlock(*v.Fail)
+	} else if len(v.Msgs) == 0 {
+		<p class="muted">
+			if v.All {
+				No messages.
+			} else {
+				No unacked messages.
+			}
+		</p>
+	} else {
+		if ids := v.Unacked(); len(ids) > 1 {
+			<form class="actions" method="post" action="/inbox/ack" hx-post="/inbox/ack" hx-target="#inbox-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+				<input type="hidden" name="task" value={ v.Task }/>
+				for _, id := range ids {
+					<input type="hidden" name="id" value={ id }/>
+				}
+				<button type="submit" class="quiet">Ack all { strconv.Itoa(len(ids)) } shown</button>
+			</form>
+		}
+		<ol class="rows msgs">
+			for _, m := range v.Msgs {
+				<li class={ "row", "msg", "msg-" + m.Kind } data-msg={ m.ID }>
+					<div class="task-main">
+						<span class="mono">{ m.From }</span>
+						<span class={ "pill", "pill-" + kindTone(m.Kind) }>{ m.Kind }</span>
+						if v.Task == "" {
+							<a class="link mono" href={ templ.SafeURL("/tasks/" + m.Task) }>{ m.Task }</a>
+						} else if v.Seat == "" && m.Task != "" {
+							<a class="link msg-open" href={ templ.SafeURL("/tasks/" + m.Task) }>Act on the task page</a>
+						}
+						if m.Acked {
+							<span class="pill pill-quiet">acked</span>
+						}
+						if v.Seat == "" && !m.Acked && m.ID != "" {
+							<form class="msg-ack" method="post" action="/inbox/ack" hx-post="/inbox/ack" hx-target="#inbox-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+								<input type="hidden" name="task" value={ v.Task }/>
+								<input type="hidden" name="id" value={ m.ID }/>
+								<button type="submit" class="quiet">Ack</button>
+							</form>
+						}
+					</div>
+					<pre class="msg-text">{ m.Text }</pre>
+					if m.Cut != "" {
+						<p class="note warn">{ m.Cut }</p>
+					}
+				</li>
+			}
+		</ol>
+	}
+}
+
+// sendForm is munsu send <to> TEXT [--steer], or with Check route its --dry-run.
+templ sendForm(to string, seats []string) {
+	<section class="panel" aria-labelledby="send-h">
+		<h2 id="send-h">Send a message</h2>
+		<form class="form send" method="post" action="/send" hx-post="/send" hx-target="#send-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+			<label class="wide">
+				<span>To <span class="muted">(id/seat, id/lead, or a seat name one live task has)</span></span>
+				<input name="to" value={ to } required list="send-to" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+				if len(seats) > 0 {
+					<datalist id="send-to">
+						for _, s := range seats {
+							<option value={ s }></option>
+						}
+					</datalist>
+				}
+			</label>
+			<label class="wide">
+				<span>Text <span class="muted">(256 KiB at most)</span></span>
+				<textarea name="text" required rows="4"></textarea>
+			</label>
+			<label class="check wide"><input type="checkbox" name="steer" value="1"/> <span>steer: ring a busy seat mid-turn</span></label>
+			<div class="wide form-actions">
+				<button type="submit" class="quiet" name="dry" value="1" formnovalidate>Check route</button>
+				<button type="submit" class="primary">Send</button>
+			</div>
+		</form>
+		<div id="send-outcome" aria-live="polite"></div>
+	</section>
+}

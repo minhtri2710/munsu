@@ -18,6 +18,14 @@ func TestLeadOnly(t *testing.T) {
 			_, err := Release(e, "t1/soldier-1")
 			return err
 		}},
+		{"terminal in a seat", "soldier-1", "a seat's terminal is the lead's alone, never a seat's; ask the lead with munsu send lead TEXT", func(e Env) error {
+			_, err := OpenTerminal(e, "t1/soldier-1")
+			return err
+		}},
+		{"terminal from the lead", "", "", func(e Env) error {
+			_, err := OpenTerminal(e, "t1/soldier-1")
+			return err
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

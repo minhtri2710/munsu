@@ -4,6 +4,8 @@ The checks every change runs are in [`AGENTS.md`](../AGENTS.md) under Commands. 
 
 For a standalone CLI binary, run `go build -o <path> .`. For a quicker check without race instrumentation, run `go test ./...`; the full suite still includes E2E and can take several minutes. Package tests live beside the Go sources, and [`e2e/`](../e2e) builds the real CLI and exercises it with sandbox homes, pane hosts, and fake harnesses.
 
+The browser workbench has a Playwright suite in [`e2e/browser/`](../e2e/browser) with its run instructions in [`e2e/browser/README.md`](../e2e/browser/README.md); it is not part of `go test`. See [Browser workbench](workbench.md).
+
 ## If a process holds a test tree open
 
 E2E roots are created under hard-coded `/tmp/munsu-e2e.*`, so changing `TMPDIR` alone does not move them. On a managed Linux runner, a repo indexer can start `git cat-file` in one of those trees. The teardown check then refuses with `a process has its cwd in a tree` instead of removing a tree still in use. See [the E2E temp-root setup](../e2e/e2e_test.go) and [`cwdFree`](../internal/task/stop_own.go).

@@ -34,6 +34,37 @@ for one that is not ready. `munsu doctor` checks tools, the host, the provider, 
 state. With `munsu serve` running, `GET /v1/health` reports `watcher` and its last heartbeat
 `watcher_beat`, for a probe from outside (see [HTTP API](api.md)).
 
+## Phones on the LAN
+
+The [browser workbench](workbench.md) that `munsu serve` offers at `/` is described there. `munsu serve` listens only on loopback unless you pass `--lan`. Without it, a `--listen` address
+that is not loopback is refused. `munsu serve --lan` opens the workbench to phones and other
+devices on the same network:
+
+- **HTTPS only.** It opens one TLS listener, on `0.0.0.0:7373` unless you pass `--listen`. No
+  plain HTTP listener and no redirect run. The certificate is self-signed (ECDSA P-256) and lives
+  in `~/.munsu/tls/` (`cert.pem`, plus `key.pem` with mode `0600`). munsu makes it on first use
+  and keeps it until it is about to expire (30 days left) or no longer covers the advertised
+  address. serve prints its SHA-256 fingerprint at every start; on the device, check that the
+  browser's certificate warning shows the same fingerprint before you continue.
+- **Advertised address.** This is `--lan-host` if you give it, else a private (RFC 1918) IPv4
+  address of an interface that is up. serve refuses to start when it finds no such address.
+- **Pairing.** serve prints a QR code of `https://<host>:<port>/pair?code=<code>` with its expiry.
+  The code is random, works once, and expires after 5 minutes. Opening the link shows a confirm
+  page with a device name, so a link preview cannot use the code up. Confirming gives the device
+  its own token in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie. munsu keeps only the
+  token's SHA-256, in `~/.munsu/devices.yaml`. Repeated wrong codes from one address are refused
+  for a minute. To mint more codes, open the workbench's **Devices** page on this machine
+  (loopback) and use **Pair a device**. A paired device cannot mint codes.
+- **What a device can do.** A paired device gets the workbench. It does not get the HTTP API:
+  `/v1/` answers only on loopback, and the API token, as a bearer or through sign-in, is accepted
+  only from loopback.
+- **Revoke.** `munsu device list` shows each device's id, name, pairing time and last-seen time.
+  `munsu device revoke <id>`, the **Revoke** button on the Devices page, or the device's own sign
+  out unpairs it. Its next request is refused, including on a running serve.
+
+Back up or omit `tls/` and `devices.yaml` like `secrets/`. If you lose them, pair again; a new
+certificate also means a new fingerprint.
+
 ## Backup
 
 The home holds state no remote has: the config, task records, unread mail, review rounds and the
@@ -44,7 +75,7 @@ queue. Worktrees under `trees/` hold writers' uncommitted changes.
   `watch.needs`, `spawn.lock`, `queue.lock`, `verify.lock`, `herdr.yaml`, `rex.yaml`), temporary
   paths (`t/`) and rebuildable caches (`cache/`): they describe processes or caches of this host
   and mean nothing after a restore. `watch.log` is optional. `secrets/` holds API and plugin
-  credentials (`api-token`, `webhook-secret`, `notify/ntfy-token`): either encrypt the backup
+  credentials (`api-token`, `webhook-secret`, `notify/ntfy-token`), as do `tls/` and `devices.yaml` (serve's LAN pairing): either encrypt the backup
   accordingly or omit `secrets/` and recreate fresh secrets on restore.
 - **Consistency.** The watcher and seats write the home all the time, and a copy taken while they
   do can hold a hand-in or a message half moved. For a consistent copy, stop the watcher first

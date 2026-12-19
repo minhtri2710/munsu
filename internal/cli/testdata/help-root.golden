@@ -55,6 +55,7 @@
     completion [command] [--flags]      Generate the autocompletion script for
                                         the specified shell
     config [command] [--flags]          Show or edit config.yaml
+    device [command] [--flags]          Devices paired with munsu serve --lan
     doctor [--flags]                    Check tools, host, provider, every
                                         plugin's doctor, then stuck state
     gc [--flags]                        Remove the state of tasks stopped longer

@@ -121,7 +121,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		case pane.RingsLead(t.Host):
 			how = "pane is rung only at an idle, empty composer"
 		}
-		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead %s; send it with munsu send %s TEXT", how, to)
+		return "", &refusal.Refusal{Why: "--steer rings a seat mid-turn, and a root task's lead " + how, Step: "send it with munsu send " + to + " TEXT"}
 	}
 	// out is the outbox in task dir dir: the target's, or a child's lead's in its own task.
 	from, fromAddr, dir := taskdir.Lead, taskdir.Lead, t.dir
@@ -134,7 +134,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	case e.Seat != "" && e.Task == id:
 		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, dir.Seat(e.Seat).Outbox()
 	case e.Seat != "":
-		return "", fmt.Errorf("%s/%s has no route to task %s: it neither belongs to it nor leads it; send to %s instead", e.Task, e.Seat, id, e.Up())
+		return "", &refusal.Refusal{Why: fmt.Sprintf("%s/%s has no route to task %s: it neither belongs to it nor leads it", e.Task, e.Seat, id), Step: "send to " + e.Up() + " instead"}
 	}
 	route := func(s string) (bool, string) {
 		ok, why := t.Layout.Route(from, s)
@@ -148,7 +148,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		return why, t.notSeat(seat, why, route)
 	}
 	if !ok {
-		return why, fmt.Errorf("%s; see the reports_to edges with munsu layout show %s (a role that sets none reports to lead)", why, t.Layout.Name)
+		return why, &refusal.Refusal{Why: why, Step: "see the reports_to edges with munsu layout show " + t.Layout.Name + " (a role that sets none reports to lead)"}
 	}
 	if seat != taskdir.Lead {
 		if err := t.NotSpawned(seat); err != nil {
@@ -159,7 +159,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 			if e.Seat != "" {
 				step = "send to " + e.Up() + " instead"
 			}
-			return "", fmt.Errorf("%s/%s is retired, so nothing is queued for it; %s", id, seat, step)
+			return "", &refusal.Refusal{Why: fmt.Sprintf("%s/%s is retired, so nothing is queued for it", id, seat), Step: step}
 		}
 	}
 	if len(body) > taskdir.MaxBody {
@@ -167,13 +167,13 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		if e.Seat != "" {
 			file += " in your tree"
 		}
-		return "", fmt.Errorf("the message is over the %d KiB cap; shorten it, or write it to %s and send its path", taskdir.MaxBody>>10, file)
+		return "", &refusal.Refusal{Why: fmt.Sprintf("the message is over the %d KiB cap", taskdir.MaxBody>>10), Step: "shorten it, or write it to " + file + " and send its path"}
 	}
 	if dryRun {
 		return why, nil
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {
-		return "", fmt.Errorf("the message to %s is empty; give a text, or pipe one with munsu send %[1]s -", to)
+		return "", &refusal.Refusal{Why: "the message to " + to + " is empty", Step: "give a text, or pipe one with munsu send " + to + " -"}
 	}
 	if e.Seat == "" && seat == taskdir.Lead && t.Parent == "" {
 		e.warn(fmt.Sprintf("you lead task %s, so %[1]s/lead is your own inbox: the message comes back to you", id))
@@ -265,11 +265,11 @@ func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) erro
 			r, _ := t.Layout.SeatRole(s)
 			ok, _ := route(s)
 			if st, err := t.seat(s); r == seat && ok && err == nil && !st.Retired {
-				return fmt.Errorf("%s; name one of its seats, such as %s/%s, or list them with munsu ls %[2]s", why, t.ID, s)
+				return &refusal.Refusal{Why: why, Step: fmt.Sprintf("name one of its seats, such as %s/%s, or list them with munsu ls %[1]s", t.ID, s)}
 			}
 		}
 	}
-	return fmt.Errorf("%s; list the seats of %s with munsu ls %[2]s%s", why, t.ID, readerHint(t.Layout, seat))
+	return &refusal.Refusal{Why: why, Step: fmt.Sprintf("list the seats of %s with munsu ls %[1]s%s", t.ID, readerHint(t.Layout, seat))}
 }
 
 func readerHint(l *layout.Layout, seat string) string {
@@ -539,11 +539,13 @@ func Ack(e Env, id string, ids []string) ([]Acked, error) {
 	}
 	var done []Acked
 	for i, c := range cs {
+		// Only an ack file there is an ack before; an ack path that is no dir is an error.
 		err := c.b.dir.Mkdir(c.b.ack)
+		before := false
 		if err == nil {
 			err = c.b.dir.WriteFileExcl(filepath.Join(c.b.ack, c.name), nil, 0o600)
+			before = errors.Is(err, fs.ErrExist)
 		}
-		before := errors.Is(err, fs.ErrExist)
 		if err != nil && !before {
 			return done, fmt.Errorf("ack %s: %w", ids[i], err)
 		}
@@ -913,6 +915,7 @@ func Scan(e Env) (ts []*Task, bad []Bad, err error) {
 }
 
 // AmbiguousError is a bare seat name that more than one live task has; Hits are their addresses.
+// Resolve returns it as the Cause of its refusal, whose text is the same.
 type AmbiguousError struct {
 	Seat string
 	Hits []string
@@ -962,13 +965,14 @@ func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string,
 	case err != nil:
 		return "", "", err
 	case len(hits) == 0 && slices.ContainsFunc(ts, func(t *Task) bool { return t.ID == addr }):
-		return "", "", fmt.Errorf("%s is a task, not a seat; name one of its seats as %[1]s/<seat>, or list them with munsu ls %[1]s", addr)
+		return "", "", &refusal.Refusal{Why: addr + " is a task, not a seat", Step: fmt.Sprintf("name one of its seats as %s/<seat>, or list them with munsu ls %[1]s", addr)}
 	case len(hits) == 0 && addr == taskdir.Lead:
-		return "", "", errors.New("a bare lead names its own task's lead only in a seat; name it as <id>/lead")
+		return "", "", &refusal.Refusal{Why: "a bare lead names its own task's lead only in a seat", Step: "name it as <id>/lead"}
 	case len(hits) == 0:
-		return "", "", fmt.Errorf("no live task has a seat %s; list the live seats with munsu ls", addr)
+		return "", "", &refusal.Refusal{Why: "no live task has a seat " + addr, Step: "list the live seats with munsu ls"}
 	case len(hits) > 1:
-		return "", "", &AmbiguousError{addr, hits}
+		amb := &AmbiguousError{addr, hits}
+		return "", "", &refusal.Refusal{Why: "seat " + addr + " is ambiguous", Step: "name one of " + strings.Join(hits, ", "), Cause: amb}
 	}
 	id, seat, _ = strings.Cut(hits[0], "/")
 	return id, seat, nil

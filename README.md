@@ -10,7 +10,7 @@ munsu is local by default: writers commit, a round of readers votes on one sha, 
 integrates the branch with git, gh or gh-axi. Core munsu never pushes. The opt-in
 [GitHub delivery plugin](docs/configuration.md#github-delivery) opens PRs for reviewed tasks and
 tracks CI without merging. Use [named SSH machines](docs/configuration.md#machines) to run
-and inspect tasks in separate munsu homes. Opt into the [local HTTP API and outbound webhooks](docs/api.md) with `munsu serve`.
+and inspect tasks in separate munsu homes. Opt into the [local HTTP API and outbound webhooks](docs/api.md) and the [browser workbench](docs/workbench.md) with `munsu serve`, and pair a phone on the LAN with `munsu serve --lan` ([Deployment](docs/deployment.md#phones-on-the-lan)).
 
 munsu is pre-release: its commands and files can change without compatibility shims. Releases are
 `v0.x.y` tags; [CHANGELOG.md](CHANGELOG.md) lists each one's breaking changes.
@@ -123,7 +123,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review`, `dismiss` |
-| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
+| Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
 
@@ -146,6 +146,25 @@ All schedule commands support `--json`. Cron uses local time, five fields, and
 into one run; a still-live previous task causes a recorded skip, not an overlap.
 `run` fires immediately even when paused, with the same overlap protection.
 See [configuration](docs/configuration.md#schedules) for the on-disk format.
+
+## Browser workbench
+
+`munsu serve` serves a browser workbench at `http://127.0.0.1:7373/`, next to the API under `/v1/`.
+Sign in once with the API token (`~/.munsu/secrets/api-token`, see [HTTP API](docs/api.md)). It lists
+and starts tasks, shows seats, review rounds and the live journal, previews and confirms `stop`
+(including `--discard`), opens a round and dismisses a reader's FAIL, types into a seat's pane in
+xterm.js (the seat is held while you type), reads and acks the lead's mail and sends messages, and
+shows a hand-in's diff and checks. Every action runs the same task code as its command.
+
+```sh
+munsu serve                 # loopback only
+munsu serve --lan           # HTTPS for phones on the LAN: prints a QR code and a one-time pairing link
+munsu device list           # devices paired with --lan
+munsu device revoke <id>    # unpair one
+```
+
+See the [workbench guide](docs/workbench.md) for each view and the security model. A Playwright suite for it
+lives in [`e2e/browser/`](e2e/browser/README.md) and is not part of `go test`.
 
 ## Layouts
 
@@ -207,6 +226,7 @@ rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 - [Runtime flows](docs/flows.md): starting tasks, delivering mail, review rounds and status.
 - [Configuration](docs/configuration.md): projects, hosts, harnesses, layouts and providers.
 - [HTTP API and webhooks](docs/api.md): local task control and signed outbound lifecycle events.
+- [Browser workbench](docs/workbench.md): what `munsu serve` shows at `/`, LAN pairing, device revocation and the security model.
 - [Deployment](docs/deployment.md): filesystem, supervising the watcher, backups and stuck tasks.
 - [Development](docs/development.md): test prerequisites, test isolation and platform lanes.
 - [Lead guide](internal/cli/skill.md) (printed by `munsu skill`) and the

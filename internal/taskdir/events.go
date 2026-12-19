@@ -31,6 +31,10 @@ const (
 	EventExchangeSettled   = "exchange.settled"
 	EventHeadlessCompleted = "headless.completed"
 	EventTaskStopped       = "task.stopped"
+	// EventTerminalTyping and EventTerminalTyped begin and end one session of typing into a
+	// seat's pane from the workbench. Their detail holds counts, never what was typed.
+	EventTerminalTyping = "terminal.typing"
+	EventTerminalTyped  = "terminal.typed"
 )
 
 const (

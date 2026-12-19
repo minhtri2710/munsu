@@ -2,6 +2,9 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -19,28 +22,38 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/api"
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/qr"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/web"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) serveCmd() *cobra.Command {
-	var listen string
+	var listen, lanHost string
+	var lan bool
 	var endpoints []string
 	c := &cobra.Command{
 		Use: "serve", Short: "Serve the local HTTP API and outbound webhooks", GroupID: "admin",
-		Long: "Serve the bearer-authenticated HTTP API on loopback until Ctrl-C or SIGTERM. Store the API token in ~/.munsu/secrets/api-token. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.",
+		Long: "Serve the bearer-authenticated HTTP API under /v1/ and the browser workbench at / on loopback until Ctrl-C or SIGTERM. Store the API token in ~/.munsu/secrets/api-token; the workbench's sign-in page takes the same token once and keeps a session cookie. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.\n\n" +
+			"--lan serves the workbench to phones and other devices on the LAN, over HTTPS only, on 0.0.0.0:7373 unless --listen says otherwise. serve keeps a self-signed certificate in ~/.munsu/tls/, made on first use, and prints its SHA-256 fingerprint and a one-time pairing code as a QR code that works for 5 minutes; the workbench's Devices page on this machine mints more. A paired device gets its own sign-in; munsu device list shows them and munsu device revoke ends one. The API token and /v1/ still answer only on loopback.",
 		Example: `munsu serve
-munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
+munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu
+munsu serve --lan
+munsu serve --lan --lan-host 192.168.1.20`,
 		Args: args(0, 0), Annotations: opens(openHome),
 		RunE: func(c *cobra.Command, _ []string) error {
 			if a.e.Task != "" || a.e.Seat != "" {
 				return errors.New("munsu serve runs outside a seat")
 			}
-			addr, err := netip.ParseAddrPort(listen)
-			if err != nil || !addr.Addr().IsLoopback() || addr.Addr().Zone() != "" {
-				return errors.New("--listen must be a literal loopback address with a port (for example 127.0.0.1:7373)")
+			if lan && !c.Flags().Changed("listen") {
+				listen = lanListen
+			}
+			addr, err := listenAddr(listen, lan, lanHost)
+			if err != nil {
+				return err
 			}
 			for i, target := range endpoints {
 				if err := api.ValidateWebhook(target); err != nil {
@@ -60,8 +73,15 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 					return err
 				}
 			}
+			var lanCfg *web.LAN
+			var tlsCfg *tls.Config
+			if lan {
+				if lanCfg, tlsCfg, err = a.lanSetup(h, addr, lanHost, logger); err != nil {
+					return err
+				}
+			}
 			runner := plugin.CallerRunner()
-			handler := api.Handler(h, creds, func() (task.Env, error) {
+			handler, err := serveHandler(h, creds, lanCfg, func() (task.Env, error) {
 				cfg, err := config.Load(h)
 				if err != nil {
 					return task.Env{}, err
@@ -71,6 +91,9 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 				b.env(h, cfg)
 				return b.e, nil
 			}, logger)
+			if err != nil {
+				return err
+			}
 			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			hup := make(chan os.Signal, 1)
@@ -86,12 +109,125 @@ munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu`,
 					}
 				}
 			}()
-			return serveHTTP(ctx, addr, handler, hooks, logger)
+			network := "tcp"
+			if addr.Addr().Is4() {
+				// Only the address asked for: "tcp" would take 0.0.0.0 as every IPv6 address too.
+				network = "tcp4"
+			}
+			ln, err := net.Listen(network, addr.String())
+			if err != nil {
+				return err
+			}
+			if lanCfg != nil {
+				if err := a.printPairing(lanCfg, tlsCfg, ln.Addr()); err != nil {
+					ln.Close()
+					return err
+				}
+			}
+			return serveHTTP(ctx, ln, tlsCfg, handler, hooks, logger)
 		},
 	}
-	c.Flags().StringVar(&listen, "listen", "127.0.0.1:7373", "listen on a literal loopback address and port")
+	c.Flags().StringVar(&listen, "listen", "127.0.0.1:7373", "listen on a literal loopback address and port; with --lan, any literal address (default 0.0.0.0:7373)")
+	c.Flags().BoolVar(&lan, "lan", false, "serve the workbench over HTTPS to devices on the LAN that pair with a one-time code")
+	c.Flags().StringVar(&lanHost, "lan-host", "", "with --lan, the address or name devices reach this machine at (default: its private IPv4 address)")
 	c.Flags().StringArrayVar(&endpoints, "webhook", nil, "send task events to this URL (repeatable)")
 	return c
+}
+
+// lanListen is --listen's default with --lan.
+const lanListen = "0.0.0.0:7373"
+
+// listenAddr is --listen: a literal loopback address and port, or with --lan any literal address.
+func listenAddr(listen string, lan bool, lanHost string) (netip.AddrPort, error) {
+	if !lan && lanHost != "" {
+		return netip.AddrPort{}, errors.New("--lan-host takes effect only with --lan")
+	}
+	addr, err := netip.ParseAddrPort(listen)
+	switch {
+	case err != nil || addr.Addr().Zone() != "":
+		return netip.AddrPort{}, errors.New("--listen must be a literal address with a port (for example 127.0.0.1:7373)")
+	case !lan && !addr.Addr().IsLoopback():
+		return netip.AddrPort{}, errors.New("--listen must be a literal loopback address with a port (for example 127.0.0.1:7373); serve listens on the LAN only with --lan, over HTTPS with paired devices")
+	}
+	return addr, nil
+}
+
+// pairTTL is how long serve's pairing codes work; tests shorten it.
+var pairTTL = device.PairTTL
+
+// hostName is what --lan-host may be: an IP literal or a DNS name.
+var hostName = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$`)
+})
+
+// lanSetup is --lan's host to advertise, its certificate and its pairing: --lan-host, else the
+// address serve listens on when that is one address, else the machine's private IPv4 address.
+func (a *app) lanSetup(h store.Home, addr netip.AddrPort, lanHost string, logger *log.Logger) (*web.LAN, *tls.Config, error) {
+	host := lanHost
+	switch ip, err := netip.ParseAddr(host); {
+	case host == "" && !addr.Addr().IsUnspecified():
+		host = addr.Addr().Unmap().String()
+	case host == "":
+		if host, err = device.LANHost(); err != nil {
+			return nil, nil, fmt.Errorf("--lan found no address to advertise: %w; pass --lan-host", err)
+		}
+	case err == nil && ip.Zone() != "", err != nil && !hostName().MatchString(host):
+		return nil, nil, errors.New("--lan-host must be an IP address without a zone or a DNS name")
+	}
+	cert, err := device.LoadCert(h, []string{host}, time.Now())
+	if err != nil {
+		return nil, nil, fmt.Errorf("serve's TLS certificate in %s: %w", h.TLS(), err)
+	}
+	if cert.Made {
+		logger.Printf("made a new self-signed certificate in %s", h.TLS())
+	}
+	return &web.LAN{Devices: device.NewStore(h), Pairing: device.NewPairing(pairTTL), URL: host},
+		&tls.Config{Certificates: []tls.Certificate{cert.TLS}, MinVersion: tls.VersionTLS12}, nil
+}
+
+// printPairing completes lan's URL with the port serve listens on, mints the first pairing
+// code and prints it as a QR code with its link, its expiry and the certificate's fingerprint,
+// to the terminal only: the code is a secret the logger never sees.
+func (a *app) printPairing(lan *web.LAN, tc *tls.Config, at net.Addr) error {
+	_, port, err := net.SplitHostPort(at.String())
+	if err != nil {
+		return err
+	}
+	lan.URL = "https://" + net.JoinHostPort(lan.URL, port)
+	code, exp := lan.Pairing.Mint()
+	link := lan.URL + "/pair?code=" + code
+	sym, err := qr.Encode(link, qr.M)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(a.out, "Pair a device: scan this code, or open the link, on the device.\n\n")
+	if err := sym.Terminal(a.out, true); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(a.out, "\n  %s\n  works once, until %s; mint more on the workbench's Devices page\n  certificate SHA-256 %s\n\n",
+		link, exp.Format("15:04:05"), device.Fingerprint(tc.Certificates[0].Leaf.Raw))
+	return err
+}
+
+// serveHandler mounts the API under /v1/ and the workbench everywhere else; both check the
+// API token creds holds now, so a SIGHUP reload reaches both. With lan, /v1/ refuses every
+// request from an address other than loopback.
+func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
+	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger), Auth: func(token string) bool {
+		got, want := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(creds.Load().Token))
+		return subtle.ConstantTimeCompare(got[:], want[:]) == 1
+	}})
+	if err != nil {
+		return nil, err
+	}
+	mux := http.NewServeMux()
+	v1 := api.Handler(h, creds, load, logger)
+	if lan != nil {
+		v1 = loopbackOnly(v1)
+	}
+	mux.Handle("/v1/", v1)
+	mux.Handle("/", wb)
+	return mux, nil
 }
 
 // loadKeys reads the API token and, for webhooks, the signing secret, both as readAPISecret
@@ -146,10 +282,25 @@ func readAPISecret(path string) (string, error) {
 	return secret, nil
 }
 
-func serveHTTP(ctx context.Context, addr netip.AddrPort, handler http.Handler, hooks *api.Webhooks, logger *log.Logger) error {
-	ln, err := net.Listen("tcp", addr.String())
-	if err != nil {
-		return err
+// loopbackOnly refuses a request from an address other than loopback, as /v1/ is with --lan.
+func loopbackOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !device.Loopback(r.RemoteAddr) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"the API answers only on loopback"}`+"\n")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// serveHTTP serves handler on ln, over TLS only when tc is set, until ctx ends.
+func serveHTTP(ctx context.Context, ln net.Listener, tc *tls.Config, handler http.Handler, hooks *api.Webhooks, logger *log.Logger) error {
+	scheme := "http"
+	if tc != nil {
+		ln, scheme = tls.NewListener(ln, tc), "https"
 	}
 	if hooks != nil {
 		ctx, cancel := context.WithCancel(ctx)
@@ -166,7 +317,7 @@ func serveHTTP(ctx context.Context, addr netip.AddrPort, handler http.Handler, h
 	server := &http.Server{Handler: handler, ErrorLog: logger, ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
-	logger.Printf("listening on http://%s", ln.Addr())
+	logger.Printf("listening on %s://%s", scheme, ln.Addr())
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(ln) }()
 	select {

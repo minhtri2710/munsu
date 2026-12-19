@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -651,7 +652,7 @@ func (r *Record) mailNotice() error {
 	if r.Why != "" {
 		why = " (" + r.Why + ")"
 	}
-	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, r.SeatDir(taskdir.Lead).Inbox())
+	return &refusal.Refusal{Why: fmt.Sprintf("task %s stopped%s", r.ID, why), Step: "its lead mail is in " + r.SeatDir(taskdir.Lead).Inbox() + "/"}
 }
 
 // CouncilNotice keys t's council notice and names the dirs it sits in and the lead acks it in:

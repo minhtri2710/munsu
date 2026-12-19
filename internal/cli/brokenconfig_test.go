@@ -217,7 +217,8 @@ func TestOpenModes(t *testing.T) {
 		}
 	}
 	walk(newRig(t, false).a.root())
-	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu dashboard": openReport, "munsu doctor": openReport, "munsu done": openWarn,
+	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu dashboard": openReport, "munsu device list": openHome, "munsu device revoke": openHome,
+		"munsu doctor": openReport, "munsu done": openWarn,
 		"munsu exchange open": openWarn, "munsu exchange reply": openWarn, "munsu exchange trace": openReport,
 		"munsu formula list": openHome, "munsu formula show": openHome, "munsu formula status": openHome,
 		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu mcp serve": openWarn, "munsu send": openWarn, "munsu serve": openHome, "munsu skill": openNone,

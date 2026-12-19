@@ -11,9 +11,12 @@ munsu serve
 ```
 
 The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accepts a literal
-loopback address and port (IPv6 example: `[::1]:7373`). All routes require
-`Authorization: Bearer <api-token>`. Treat the token as lead access to **every** project in this
+loopback address and port (IPv6 example: `[::1]:7373`). Every `/v1/` route requires
+`Authorization: Bearer <api-token>`. The same listener serves the [browser workbench](workbench.md)
+at `/`, which signs in with that token. Treat the token as lead access to **every** project in this
 home; it can start coding agents. Use a trusted tunnel or TLS proxy if a remote client needs access.
+`munsu serve --lan` opens only the workbench to paired devices on the LAN, over HTTPS; the API and
+the token stay loopback-only (see [Deployment](deployment.md#phones-on-the-lan)).
 Do not pass the token to seats or a webhook receiver. Secret files must be private regular files
 containing 32–128 URL-safe characters (a trailing newline is fine). Because built-in harnesses run
 seats with approval bypass under the same OS user and `$HOME`, file permissions (`0600`) isolate
@@ -63,7 +66,7 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
 event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, and a `headless.completed` event also has `gen`, `harness` and `usage`; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
 `task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`,
-`headless.completed` and `task.stopped`; ignore kinds you do not know. A task started before the
+`headless.completed`, `checks.passed`, `checks.failed`, `delivery.retried`, `terminal.typing`, `terminal.typed` (see [Seat terminal](#seat-terminal)) and `task.stopped`; ignore kinds you do not know. A task started before the
 journal existed has no events.
 
 - Without `follow`, the response is one JSON page, `{"events": [...], "more", "uuid"}`: up to
@@ -105,6 +108,42 @@ Receipts are kept in `~/.munsu/api-receipts.yaml` (owner-only), so they survive 
 A receipt expires 24 hours after it was written, and only the newest 512 are kept; an unresolved
 claim never expires. A retry after
 that runs the request again, so a client that retries later should read the task first.
+
+## Seat terminal
+
+The [browser workbench](workbench.md) that serve offers at `/` (sign in with the API token) shows each running
+seat of a live task in a terminal, linked from the task page as **Terminal**, at
+`/tasks/{id}/seats/{seat}/terminal`. It draws the seat's pane live, including its colors and
+scrollback, and the lead can type into it from the keyboard or the key bar (Esc, Tab, Ctrl-C,
+arrows, Enter). It works with tmux and herdr panes. The keys reach the seat's program byte for
+byte, as in `munsu attach`. On tmux, a client attached read-only blocks `send-keys`, so munsu
+pastes the bytes instead; a paste cannot carry NUL (Ctrl-@ or Ctrl-Space). On herdr, NUL is sent
+as the key `ctrl+@`.
+
+- **Typing holds the seat.** The first key of a typing session puts the seat on hold, as
+  `munsu hold` does, so the watcher does not ring its pane while the lead types. The session
+  ends after 5 seconds without a key, when every page that typed into it leaves or loses its
+  connection, when the sign-in ends, or when the task stops. Its end takes off the hold only if
+  the session put it on: a hold placed before the session with `munsu hold` stays, and so
+  does one placed during it, since `munsu hold` takes over the session's hold. The task page
+  notes a seat the workbench holds. A page whose input arrives after its seat's last page left
+  types nothing, so no hold is left that no page would end. On tmux, input goes in calls of up
+  to 2 KiB, each checking that the pane is still alive.
+- **Journaled without the text.** Each session adds `terminal.typing` to the task's journal at
+  its first key and `terminal.typed` at its end. Their `detail` says how the session ended
+  (`idle`, `left` or `expired`), how many bytes it typed in how many posts, how long it lasted,
+  and what happened to the hold. The typed text is never recorded.
+- **Read-only.** A headless seat has no pane. Its terminal shows the run's activity and the end
+  of its stderr, as `munsu view` does, and takes no keys. A pane host that cannot type (rex)
+  shows nothing to type into; use `munsu attach` there. Keys are refused, with the reason and
+  the next step, once the seat's process has exited (`munsu restart`), when its state cannot be
+  read, or when the task has stopped. Only the lead can open a terminal, never a seat.
+- **Screen safety.** munsu passes only color and style escapes from the pane to the browser, so
+  the pane's program cannot set the page's title, read its clipboard, or query the terminal.
+
+The terminal page allows inline styles, which xterm.js needs, but no inline scripts. The input
+and leave posts use the session cookie and refuse cross-origin requests, as the other workbench
+forms do.
 
 ## Webhooks
 

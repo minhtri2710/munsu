@@ -1,0 +1,353 @@
+package web
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// msgRow is one inbox message as the inbox shows it.
+type msgRow struct {
+	ID, Task, From, Kind, Text, Cut string
+	Acked                           bool
+}
+
+// inboxView is one inbox page: the lead's mail of one task (Task set) or of every live task, or
+// with Seat set a seat's inbox, which the workbench only reads.
+type inboxView struct {
+	Task, Seat, Title string
+	All               bool
+	Msgs              []msgRow
+	Warnings          []string
+	// Self is the page's own path with its query, which the inbox fragment refreshes from;
+	// Toggle flips whether acked messages show.
+	Self, Toggle string
+	// Send is the send form: To prefilled, Seats the addresses it offers.
+	SendTo string
+	Seats  []string
+	// Fail is why the inbox could not be read, shown in place of its messages; Ended stops the
+	// section refreshing, set once the task is no longer live.
+	Fail  *outcome
+	Ended bool
+}
+
+// Unacked are the IDs of the messages the lead may ack.
+func (v inboxView) Unacked() []string {
+	var ids []string
+	for _, m := range v.Msgs {
+		if !m.Acked && m.ID != "" {
+			ids = append(ids, m.ID)
+		}
+	}
+	return ids
+}
+
+// Summary is the message as one short line: its sender and its text's first line.
+func (m msgRow) Summary() string {
+	first, _, _ := strings.Cut(strings.TrimSpace(m.Text), "\n")
+	if r := []rune(first); len(r) > 80 {
+		first = string(r[:79]) + "…"
+	}
+	return m.From + ": " + first
+}
+
+// kindTone is a message kind's pill: seat data is plain, the lead's direction live, munsu's notices
+// the accent.
+func kindTone(kind string) string {
+	switch kind {
+	case task.KindDirection:
+		return "live"
+	case task.KindNotice:
+		return "notice"
+	}
+	return "quiet"
+}
+
+func msgRows(msgs []task.Message, lead bool) []msgRow {
+	rows := make([]msgRow, 0, len(msgs))
+	for _, m := range msgs {
+		c := m.Compact()
+		row := msgRow{Task: c.Task, From: c.From, Kind: c.Kind, Text: c.Text, Cut: c.Cut, Acked: m.Acked}
+		if lead {
+			row.ID = c.ID
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// inboxPaths are a page's path and its flip of ?all; all includes acked messages.
+func inboxPaths(path string, all bool) (self, toggle string) {
+	if all {
+		return path + "?all=1", path
+	}
+	return path, path + "?all=1"
+}
+
+// leadInbox is munsu inbox [<id>] --peek [--all]: the lead's mail of task {id}, or of every live
+// task at /inbox. Viewing acks nothing; an ack is its own action.
+func (s *server) leadInbox(w http.ResponseWriter, r *http.Request) {
+	id, path := "", "/inbox"
+	if r.PathValue("id") != "" {
+		var ok bool
+		if id, ok = s.taskID(w, r); !ok {
+			return
+		}
+		path = "/tasks/" + id + "/inbox"
+	}
+	title, back := "Inbox", "/"
+	if id != "" {
+		title, back = "Inbox of "+id, "/tasks/"+id
+	}
+	all := r.URL.Query().Get("all") != ""
+	v := inboxView{Task: id, Title: title, All: all}
+	v.Self, v.Toggle = inboxPaths(path, all)
+	ws := &warnings{}
+	e, ok := s.inboxEnv(w, r, v, back, ws)
+	if !ok {
+		return
+	}
+	msgs, err := task.Inbox(e, id, all, true)
+	if err != nil {
+		s.inboxFail(w, r, e, v, back, err, ws)
+		return
+	}
+	v.Msgs = msgRows(msgs, true)
+	if id != "" {
+		v.SendTo, v.Seats = id+"/", s.addresses(e, id, ws)
+	}
+	v.Warnings = ws.all()
+	s.inboxRender(w, r, v)
+}
+
+// seatInbox is munsu inbox --peek [--all] as seat {id}/{seat} runs it: its mail as it would read
+// it. The workbench never acks a seat's message, which would take it from the seat.
+func (s *server) seatInbox(w http.ResponseWriter, r *http.Request) {
+	id, seat, ok := s.termPaths(w, r)
+	if !ok {
+		return
+	}
+	if seat == taskdir.Lead {
+		http.Redirect(w, r, "/tasks/"+id+"/inbox", http.StatusSeeOther)
+		return
+	}
+	tag := id + "/" + seat
+	title, back := "Inbox of "+tag, "/tasks/"+id
+	all := r.URL.Query().Get("all") != ""
+	v := inboxView{Task: id, Seat: seat, Title: title, All: all}
+	v.Self, v.Toggle = inboxPaths("/tasks/"+id+"/seats/"+url.PathEscape(seat)+"/inbox", all)
+	ws := &warnings{}
+	e, ok := s.inboxEnv(w, r, v, back, ws)
+	if !ok {
+		return
+	}
+	t, err := task.Load(e, id)
+	if err == nil {
+		if _, rerr := t.Layout.SeatRole(seat); rerr != nil {
+			err = &refusal.Refusal{Why: rerr.Error(), Step: "pick a seat on the task page"}
+		} else {
+			err = t.NotSpawned(seat)
+		}
+	}
+	if err != nil {
+		s.inboxFail(w, r, e, v, back, err, ws)
+		return
+	}
+	// The seat's own Env reads its box as munsu inbox --peek in the seat does: no ack, no claim.
+	se := e
+	se.Task, se.Seat = id, seat
+	msgs, err := task.Inbox(se, "", all, true)
+	if err != nil {
+		s.inboxFail(w, r, e, v, back, err, ws)
+		return
+	}
+	v.Msgs, v.SendTo, v.Seats = msgRows(msgs, false), tag, s.addresses(e, id, ws)
+	v.Warnings = ws.all()
+	s.inboxRender(w, r, v)
+}
+
+func (s *server) inboxRender(w http.ResponseWriter, r *http.Request, v inboxView) {
+	if r.Header.Get("HX-Request") != "" {
+		s.render(w, r, http.StatusOK, inboxSection(v))
+		return
+	}
+	s.render(w, r, http.StatusOK, inboxPage(v))
+}
+
+// addresses are the send targets of task id the form offers: each of its seats, then its lead.
+// A seat list that cannot be read is a warning; the form still takes any address.
+func (s *server) addresses(e task.Env, id string, ws *warnings) []string {
+	t, err := task.Load(e, id)
+	if err != nil {
+		ws.add("the seats of " + id + " cannot be listed for the send form: " + err.Error())
+		return nil
+	}
+	var out []string
+	seats, err := t.Spawns()
+	if err != nil {
+		ws.add("not every seat of " + id + " can be listed for the send form: " + err.Error())
+	}
+	for _, seat := range seats {
+		if t.NotSpawned(seat) == nil {
+			out = append(out, id+"/"+seat)
+		}
+	}
+	return append(out, id+"/"+taskdir.Lead)
+}
+
+// ack is munsu inbox [<id>] --ack ID...: the lead acks messages its inbox listed, in the lead box
+// of the posted task, or of any live task.
+func (s *server) ack(w http.ResponseWriter, r *http.Request) {
+	const title = "Ack messages"
+	back := "/inbox"
+	if !s.form(w, r, title, back) {
+		return
+	}
+	id, ids := field(r, "task"), r.PostForm["id"]
+	if id != "" {
+		back = "/tasks/" + id + "/inbox"
+		var rf *refusal.Refusal
+		if err := task.ValidateID(id); errors.As(err, &rf) {
+			s.respond(w, r, http.StatusBadRequest, title, "/inbox", bad(rf.Why, rf.Step))
+			return
+		}
+	}
+	if len(ids) == 0 {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("an ack names the messages it acks", "ack from a message in the inbox"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	// The lines name each message as the inbox showed it, by sender and first line, not by its id.
+	shown := map[string]string{}
+	if msgs, err := task.Inbox(e, id, true, true); err == nil {
+		for _, m := range msgRows(msgs, true) {
+			shown[m.ID] = m.Summary()
+		}
+	}
+	done, err := task.Ack(e, id, ids)
+	var lines []line
+	for _, d := range done {
+		text := "acked"
+		if d.Before {
+			text = "acked before"
+		}
+		lines = append(lines, line{Subject: text, Text: cmp.Or(shown[d.ID], "a message")})
+	}
+	if err != nil {
+		status, o := s.msgClassify(r, title, err)
+		o.Lines, o.Warnings = lines, ws.all()
+		s.respond(w, r, status, title, back, o)
+		return
+	}
+	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Acked " + task.Count(len(done), "message"), Lines: lines, Warnings: ws.all()})
+}
+
+// send is munsu send <to> TEXT [--steer] [--dry-run]: the same route, refusals and caps, from the
+// lead.
+func (s *server) send(w http.ResponseWriter, r *http.Request) {
+	const title, back = "Send a message", "/inbox"
+	// The text's own cap is task.Send's; the form takes room for it url-encoded.
+	if !s.formN(w, r, title, back, 3*taskdir.MaxBody+(64<<10)) {
+		return
+	}
+	// A browser posts a textarea's line breaks as CRLF; munsu send's text has LF.
+	to, text := field(r, "to"), strings.ReplaceAll(r.PostForm.Get("text"), "\r\n", "\n")
+	dry, steer := r.PostForm.Get("dry") != "", r.PostForm.Get("steer") != ""
+	if to == "" {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("a message names its seat", "name it as <id>/<seat>, or a seat name one live task has"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	why, err := task.Send(e, to, []byte(text), dry, steer)
+	if err != nil {
+		status, o := s.msgClassify(r, title, err)
+		o.Warnings = ws.all()
+		s.respond(w, r, status, title, back, o)
+		return
+	}
+	if dry {
+		s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: "Route to " + to,
+			Lines: []line{{Subject: "route", Text: why}, {Text: "nothing was sent"}}, Warnings: ws.all()})
+		return
+	}
+	o := outcome{Kind: kindDone, Title: "Sent to " + to, Lines: []line{{Subject: "route", Text: why}}}
+	if n := e.DeadNote(to); n != "" {
+		o.Lines = append(o.Lines, line{Text: n, Warn: true})
+	} else if n := e.HoldNote(to); n != "" {
+		o.Lines = append(o.Lines, line{Text: n})
+	}
+	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
+		o.Lines = append(o.Lines, line{Text: fmt.Sprintf("the home's watcher is %s, so the message waits for it; %s", state, watcherStep), Warn: true})
+	}
+	o.Warnings = ws.all()
+	s.respond(w, r, http.StatusOK, title, back, o)
+}
+
+// inboxEnv is env for the inbox reads, whose refresh keeps the inbox section when config.yaml
+// does not load.
+func (s *server) inboxEnv(w http.ResponseWriter, r *http.Request, v inboxView, back string, ws *warnings) (task.Env, bool) {
+	e, fail := s.loadEnv(r, ws)
+	if fail != nil {
+		s.inboxShow(w, r, v, back, http.StatusInternalServerError, *fail)
+		return e, false
+	}
+	return e, true
+}
+
+// inboxFail renders why an inbox read failed.
+func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v inboxView, back string, err error, ws *warnings) {
+	status, o := s.msgClassify(r, v.Title, err)
+	o.Warnings = ws.all()
+	if v.Task != "" {
+		_, lerr := task.Load(e, v.Task)
+		v.Ended = errors.As(lerr, new(*store.NoTask))
+	}
+	if v.Ended && status == http.StatusConflict {
+		// A stopped task's inbox takes no more mail; its task page keeps the record, and the
+		// terminal's way to the mail is the path munsu names.
+		o.Kind, o.Title = kindDone, v.Task+" stopped"
+		o.Hint = "this inbox takes no more mail; the task page keeps the task's record, read-only"
+	}
+	s.inboxShow(w, r, v, back, status, o)
+}
+
+// inboxShow renders o, why the inbox v could not be read: as a page, or for htmx in the inbox
+// section, which keeps refreshing, so a passing fault clears, unless v ended.
+func (s *server) inboxShow(w http.ResponseWriter, r *http.Request, v inboxView, back string, status int, o outcome) {
+	if r.Header.Get("HX-Request") == "" {
+		s.respond(w, r, status, v.Title, back, o)
+		return
+	}
+	v.Fail = &o
+	s.render(w, r, status, inboxSection(v))
+}
+
+// msgClassify is classify for the mail routes, whose task functions refuse with a
+// *refusal.Refusal: that is 409 and no task 404, and any other error internal. A record that does
+// not parse is internal too, though task.Load refuses it: no step in the workbench fixes it, and
+// its text names paths in the home, which only the log shows.
+func (s *server) msgClassify(r *http.Request, title string, err error) (int, outcome) {
+	if errors.As(err, new(*store.ParseError)) {
+		return s.internal(r, title, err)
+	}
+	return s.classify(r, title, err)
+}

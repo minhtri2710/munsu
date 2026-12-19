@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -12,6 +13,12 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
+
+// EventsHandler serves GET of a task's journal, the events of /v1/tasks/{id}/events, for a host
+// that mounts it under its own auth at a path with an {id} wildcard.
+func EventsHandler(home store.Home, log *log.Logger) http.Handler {
+	return route(http.MethodGet, (&server{home: home, log: log, now: time.Now, tick: time.Second}).events)
+}
 
 // keepAlive is how often a quiet event stream gets a comment line, so proxies keep it open.
 const keepAlive = 15 * time.Second

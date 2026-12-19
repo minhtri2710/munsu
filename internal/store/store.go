@@ -63,6 +63,11 @@ func (h Home) WatchBeat() string   { return h.join("watch.beat") }
 func (h Home) WatchLog() string    { return h.join("watch.log") }
 func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
 func (h Home) WatchWake() string   { return h.join("watch.wake") }
+func (h Home) Devices() string     { return h.join("devices.yaml") }
+func (h Home) DevicesLock() string { return h.join("devices.lock") }
+
+// TLS is serve's certificate dir, or a file in it: cert.pem and key.pem.
+func (h Home) TLS(elem ...string) string { return h.join(append([]string{"tls"}, elem...)...) }
 
 // WakeWatch nudges any kqueue EVFILT_VNODE watcher on h.WatchWake(). It is best-effort and
 // non-fatal: missing home dirs or transient errors are ignored.

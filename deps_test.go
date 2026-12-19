@@ -16,6 +16,7 @@ var allowedDeps = map[string]bool{
 	"charm.land/bubbles/v2":   true,
 	"golang.org/x/term":       true,
 	"go.yaml.in/yaml/v3":      true,
+	"github.com/a-h/templ":    true,
 }
 
 // TestDependencies: each direct require of go.mod is in allowedDeps.

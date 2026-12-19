@@ -68,6 +68,8 @@ type app struct {
 	// with e.Config and e.Plugins nil.
 	cfgErr error
 	outErr error
+	// ctx is the context commands run under; nil is context.Background (tests end a serve with it).
+	ctx context.Context
 }
 
 func Execute() int {
@@ -167,7 +169,7 @@ func (a *app) run(args []string) int {
 	if err != nil {
 		c = root
 	}
-	ctx := context.Background()
+	ctx := cmp.Or(a.ctx, context.Background())
 	execute := func() error { return root.ExecuteContext(ctx) }
 	// cobra prints a command group's help for any argument, since it runs no Args check on a
 	// command with no Run; a --help or -h fails this parse and still gets the help.
@@ -232,7 +234,7 @@ munsu dashboard`,
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.dismissCmd(), a.deliveryCmd(), a.restartCmd(),
-		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.deviceCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
 	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()

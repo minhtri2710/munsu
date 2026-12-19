@@ -93,6 +93,9 @@ func TestServeSetup(t *testing.T) {
 	}{
 		{"seat", "soldier-1", secret, "", 0o600, nil, "outside a seat"},
 		{"non-loopback", "", secret, "", 0o600, []string{"--listen", "0.0.0.0:7373"}, "literal loopback"},
+		{"LAN address without --lan", "", secret, "", 0o600, []string{"--listen", "192.168.1.20:7373"}, "only with --lan"},
+		{"--lan-host without --lan", "", secret, "", 0o600, []string{"--lan-host", "192.168.1.20"}, "only with --lan"},
+		{"--lan with a zoned --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "fe80::1%en0"}, "without a zone"},
 		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
 		{"missing token", "", "", "", 0, nil, "api-token"},
 		{"weak token", "", "weak", "", 0o600, nil, "32-128 URL-safe"},

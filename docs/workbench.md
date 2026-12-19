@@ -1,0 +1,205 @@
+# Browser workbench
+
+`munsu serve` also serves a browser workbench at `/`: the tasks, seats, review rounds, seat terminals,
+mail and hand-ins that the CLI shows, in a page that works on a desktop and on a phone. It is
+rendered on the server (templ) and updated with htmx and server-sent events; its scripts (htmx,
+xterm.js and its fit addon) are embedded in the binary, so it loads nothing from the network. Every
+action calls the same `task` functions as the matching command, so it has the same checks,
+refusals and caps; a refusal shows its why and its next step.
+
+Start it as the [HTTP API](api.md) is started, with the API token in `~/.munsu/secrets/api-token`:
+
+```sh
+munsu serve        # http://127.0.0.1:7373/
+```
+
+The workbench opens no seat pane without a ready watcher; run it as `munsu service install` or
+`munsu watch` does (see [Deployment](deployment.md#watcher)). To use it from a phone, see
+[Phones on the LAN](deployment.md#phones-on-the-lan).
+
+## Signing in
+
+Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` takes another literal
+loopback address). Open `/`: a page navigation without a session goes to `/login`, where you paste
+the API token once. A valid token opens a session in a `munsu_session` cookie (`HttpOnly`,
+`SameSite=Strict`, `Secure` over TLS, 12 hours). The session lives in serve's memory, so a restart of
+serve or **Sign out** ends it, and the token itself is not kept. A request that sends
+`Authorization: Bearer <api-token>` is admitted without a session. Any other request without
+credentials (an htmx call, a `fetch`, a post) gets `401`.
+
+With `--lan` the API token is accepted only from a loopback address; a paired device signs in with its
+own cookie instead (see [below](#devices)).
+
+## Views
+
+| Path | View |
+| --- | --- |
+| `/` | Tasks |
+| `/tasks/{id}` | One task |
+| `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
+| `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
+| `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
+| `/devices` | Paired devices |
+
+### Tasks
+
+The list shows each live task's id, project, layout, host, parent and the sha of a hand-in no round
+reviews (unreviewed, never a PASS), from the same scan as `GET /v1/tasks`; it refreshes every 5
+seconds and notes how many task records it could not read. **Start a task** is
+`munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is chosen from
+`config.yaml`'s projects. A started task answers `201` with a link to it, a task the queue holds
+`202`. Like the CLI, it refuses with `409` while the home's watcher is not ready.
+
+### One task
+
+The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a
+watcher that is not running, a config that does not load), and:
+
+- **Seats**: state, role, harness, provider, tree and branch, with links to the seat's **Inbox** and
+  **Terminal**. A seat the workbench holds while the lead types is noted (see
+  [Seat terminal](#seat-terminal)).
+- **Rounds**: each round's sha (a link to its [hand-in](#hand-ins)), outcome and each reader's
+  verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
+  **Dismiss** form (`munsu dismiss <id>/<reader> --sha SHA [--finding F] -m REASON`).
+- **Open a review round**: `munsu review <id>`.
+- **Preview stop**: `munsu stop <id> --dry-run`, or with **drop unmerged work** checked
+  `munsu stop <id> --discard --dry-run`. It lists what the stop would stop and delete and offers a
+  confirm form that stops that run, by its uuid. If the id names another run by then, the stop is
+  refused and asks for a new preview.
+- **Journal**: the live event journal (`events.jsonl`), followed over server-sent events from
+  `/tasks/{id}/events?follow=1&uuid=...`, the same stream as `GET /v1/tasks/{id}/events` (see
+  [Task events](api.md#task-events)) behind the workbench's own sign-in. The page's state section
+  reloads when an event arrives. A stopped task's page shows its record read-only.
+- The task's lead inbox and a send form (see [Mail](#mail)).
+
+Action results show in the page, not as a new one, with the status the CLI's outcome maps to:
+`400` for a form that is incomplete or does not parse, `404` for an unknown task, `409` for a
+refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
+detail is only in serve's log.
+
+### Seat terminal
+
+A running pane seat of a live task opens in xterm.js, for tmux and herdr hosts. The page streams the
+pane's screen (colors and scrollback, nothing else a pane could send) and posts what you type. Keys
+reach the seat byte for byte, and a key bar of **Esc**, **Tab**, **Ctrl-C**, the arrows and **Enter**
+covers what a phone keyboard lacks. [Seat terminal](api.md#seat-terminal) has the details of how
+input is delivered.
+
+- **Auto-hold.** The first key puts the seat on hold, as `munsu hold` does, so the watcher rings no
+  doorbell into your typing. The hold comes off about 5 seconds after the last key, when the page
+  is left or loses its connection, when the session ends, or when the task stops. It takes off
+  only a hold the typing put on; a hold you placed with `munsu hold` stays.
+- **Journal.** Each typing session appends `terminal.typing` at its first key and `terminal.typed`
+  at its end, with how it ended, the bytes and posts typed, its length and what happened to the
+  hold. The text typed is never recorded.
+- **Read-only.** A headless seat has no pane: its terminal shows the run's activity and the end of
+  its stderr, as `munsu view` does. A host that cannot type, a seat whose process exited, and a
+  stopped task also take no keys; the page says why and what to run instead.
+- Only the lead opens a terminal; a seat never does.
+
+### Mail
+
+`/inbox` lists the lead's mail across live tasks, and `/tasks/{id}/inbox` that of one task, as
+`munsu inbox --peek`: viewing acks nothing, and the section refreshes every 5 seconds and on journal
+events. **Ack** acks one message, and **Ack all shown** the ones listed (`munsu inbox --ack`). The
+seat inbox (`/tasks/{id}/seats/{seat}/inbox`) is read-only: the workbench never acks a seat's mail.
+The send form is `munsu send <to> TEXT [--steer]` with the same routing and 256 KiB cap;
+**Check route** is its `--dry-run`. The result notes a dead seat, a hold, and a watcher that is not
+ready, as the CLI does.
+
+### Hand-ins
+
+`/tasks/{id}/handin/{sha}` shows, for a 40-hex sha that is a round's or the handed-in one, the diff
+from the task's base (stat and patch, cut with a note past 512 KiB) and the required-checks record:
+each check's name, command, pass or fail, exit code and the last 40 lines of its output. A record
+written for another run or sha is shown with a note that the review gate does not count it. A sha
+that is not one of the task's hand-ins is refused (`409`) with the real ones named, and a sha that is
+not 40 hex `400`.
+
+### Devices
+
+`/devices` is the page for LAN pairing; with `--lan` off it says pairing is off. See
+[Pairing a phone](#pairing-a-phone).
+
+## Pairing a phone
+
+`munsu serve --lan` serves the workbench to other devices over HTTPS only, from `0.0.0.0:7373` unless
+`--listen` says otherwise; `--lan-host` names the address devices use. [Phones on the
+LAN](deployment.md#phones-on-the-lan) describes the certificate in `~/.munsu/tls/`, the QR code and
+its fingerprint, the one-time code and its 5-minute expiry. In short:
+
+- serve prints a QR code of `https://<host>:<port>/pair?code=<code>`, its expiry and the
+  certificate's SHA-256 fingerprint to its terminal output, never to its log. Open the link on the
+  device, compare the fingerprint with the browser's certificate warning, and confirm a device
+  name. The confirm page does not use the code up, so a link preview cannot; confirming does.
+- The device gets its own token in a `munsu_device` cookie (`HttpOnly`, `Secure`,
+  `SameSite=Strict`, 400 days). munsu keeps only the token's SHA-256 in `~/.munsu/devices.yaml`.
+- Five wrong codes from one address in a minute are refused with `429` for the next minute.
+- The **Devices** page on this machine (a loopback sign-in) mints more codes with **Pair a device**,
+  as a QR code and a link. A paired device, or any LAN request, gets `403` for it.
+
+### Revoking a device
+
+```sh
+munsu device list              # id, name, paired and last-seen time; --json for each as an object
+munsu device revoke <id>       # unpair; a running serve refuses its next request
+```
+
+The **Revoke** button on the Devices page does the same, and so does a paired device's own **Sign
+out**. A revoked device's requests get `401` (a page navigation goes to the sign-in page); serve
+also ends the device's open terminal stream. An unknown id is refused with the step
+`munsu device list`. A seat cannot list or revoke devices.
+
+## Security model
+
+- **Loopback by default.** Without `--lan`, `--listen` must be a literal loopback address, and
+  `--lan-host` is refused. Nothing listens on another address.
+- **With `--lan`, HTTPS only.** One TLS listener (TLS 1.2 or later), no plain HTTP and no redirect.
+  `/v1/` answers only on loopback (`401` elsewhere), the API token is accepted only from loopback,
+  and `/login` from the LAN refuses it and says to scan a pairing code. A paired device reaches the
+  workbench, not the API.
+- **Tokens.** A browser session id is random and held in memory; a device token is kept only as its
+  SHA-256, and a pairing code only as its SHA-256 in memory. munsu logs a device's id and address
+  when it pairs, never a token, a code or a session. Cookies are `HttpOnly` and `SameSite=Strict`.
+- **CSRF.** Every route runs behind Go's cross-origin protection: a state-changing request whose
+  `Origin` or `Sec-Fetch-Site` says another origin gets `403`.
+- **Page headers.** Every response carries `Cache-Control: no-store`, a `Content-Security-Policy`
+  that allows scripts only from the page's own origin, `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. Only the terminal page also
+  allows inline styles, which xterm.js needs.
+- **Same trust as the API token.** A signed-in browser, like the token, is the lead for every
+  project in the home and can start coding agents; the [API](api.md) page's advice on keeping the
+  token from seats and on untrusted repositories applies.
+
+## For embedding
+
+The workbench is one package, `internal/web`, with no dependency on cobra or on serve's listener.
+`web.New(web.Config) (http.Handler, error)` returns the handler that `munsu serve` mounts at `/`, so
+another host, such as a desktop app, can mount it. `Config` needs:
+
+| Field | Meaning |
+| --- | --- |
+| `Home` | The munsu home. |
+| `Load` | Returns the current `task.Env` for an action, so a changed config is read. |
+| `Auth` | `func(token string) bool`: the host's check of a pasted or bearer token. |
+| `Log` | The logger. |
+
+Optional: `Events` (an `http.Handler` for a task's journal, mounted at `/tasks/{id}/events`; without
+it the task page does not stream), `TermPoll` and `TermIdle` (the terminal's poll interval and idle
+time), and `LAN` (pairing; `nil` leaves every request as a loopback-only host serves it). `New`
+refuses a `Config` missing a required field. The boundary test in
+[`internal/boundaries_test.go`](../internal/boundaries_test.go) keeps `internal/web` from importing
+`internal/cli`, `internal/api` or cobra, and requires its actions to call the `task` functions the
+CLI calls.
+
+After editing a `.templ` file regenerate its `_templ.go` (`go generate ./internal/web/...`, see
+[AGENTS.md](../AGENTS.md)); the generated files are committed, so a build needs no templ CLI. The
+vendored htmx and xterm.js files are pinned by SHA-256 in
+[`internal/web/vendor.pins`](../internal/web/vendor.pins).
+
+## Browser tests
+
+A Playwright suite that drives the workbench in a real browser, against a built munsu with tmux and
+fake seats, lives in [`e2e/browser/`](../e2e/browser); its run instructions are in
+[`e2e/browser/README.md`](../e2e/browser/README.md). It is not part of `go test`. The workbench's
+handlers have Go tests in `internal/web`, which `go test ./...` runs.

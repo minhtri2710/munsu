@@ -1,0 +1,281 @@
+package web
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/minhtri2710/munsu/internal/beat"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// seatRow is one seat as the task page shows it.
+type seatRow struct {
+	Name, Role, Harness, Provider, State, Tone, Tree, Branch string
+	// Notes are the seat's exit, attention, steps and what of it cannot be read.
+	Notes []string
+}
+
+// verdictRow is one reader's verdict in a round; Dismissable offers the dismissal form.
+type verdictRow struct {
+	Seat, Verdict, Text, Dismissed, Unreadable string
+	Dismissable                                bool
+}
+
+type roundRow struct {
+	N                  int
+	Sha, Outcome, Tone string
+	Verdicts           []verdictRow
+}
+
+// detailView is one task, live or its stopped record, as the task page shows it.
+type detailView struct {
+	ID, UUID, State, Project, Layout, Lead, Parent string
+	Live                                           bool
+	Unreviewed                                     string
+	// HandedIn is the latest hand-in the watcher took, "" for none.
+	HandedIn string
+	// Events is the journal stream the page follows, "" when the host mounts none.
+	Events string
+	Seats  []seatRow
+	Rounds []roundRow
+	// Notes are what the page cannot show or the operator should know: unreadable seats or
+	// rounds, a watcher that is not running, a config.yaml that does not load, a stopped run.
+	Notes []string
+}
+
+// detail renders task id from the snapshot munsu ls reads: the whole page, or for htmx the
+// state section the page refreshes.
+func (s *server) detail(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.taskID(w, r)
+	if !ok {
+		return
+	}
+	e, cfgErr := s.cfg.Load()
+	if cfgErr != nil {
+		s.cfg.Log.Printf("web: config for task %s: %v", id, cfgErr)
+		e = task.Env{Home: s.cfg.Home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, cfgErr }}
+	}
+	v, err := s.view(e, cfgErr, id)
+	if err != nil {
+		status, o := s.classify(r, "Task "+id, err)
+		s.respond(w, r, status, "Task "+id, "/", o)
+		return
+	}
+	if r.Header.Get("HX-Request") != "" {
+		s.render(w, r, http.StatusOK, taskState(v))
+		return
+	}
+	if s.cfg.Events != nil {
+		// The uuid keeps the stream on this run, live or stopped, as the API's does.
+		v.Events = "/tasks/" + id + "/events?" + url.Values{"follow": {"1"}, "uuid": {v.UUID}}.Encode()
+	}
+	s.render(w, r, http.StatusOK, taskPage(v))
+}
+
+// view builds task id's detailView; a task that is neither live nor stopped is a *store.NoTask.
+func (s *server) view(e task.Env, cfgErr error, id string) (detailView, error) {
+	snap, err := snapshot.Build(e, snapshot.In{CfgErr: cfgErr, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
+	if err == nil && len(snap.Tasks) == 0 {
+		err = store.Missing(id)
+	}
+	if err != nil {
+		return detailView{}, err
+	}
+	t := snap.Tasks[0]
+	dir := taskdir.Dir(e.Home.Tasks(id))
+	v := detailView{ID: t.ID, UUID: t.UUID, State: t.State, Project: t.Project, Layout: t.Layout, Lead: t.Lead, Parent: t.Parent,
+		Live: t.State == "live", Unreviewed: t.Unreviewed}
+	if t.Stopped != nil {
+		dir = taskdir.Dir(t.Stopped.Path)
+		note := "stopped " + t.Stopped.At
+		if t.Stopped.Why != "" {
+			note += " (" + t.Stopped.Why + ")"
+		}
+		v.Notes = append(v.Notes, note+"; this is its record, read-only")
+	}
+	if cfgErr != nil {
+		v.Notes = append(v.Notes, "config.yaml does not load, so seats may read unknown and actions refuse; munsu doctor names the step")
+	}
+	if sha, err := dir.ReadHandedIn(); err != nil {
+		v.Notes = append(v.Notes, "the latest hand-in cannot be read: "+err.Error())
+	} else {
+		v.HandedIn = sha
+	}
+	for _, n := range []string{t.SeatsUnreadable, t.RoundsUnreadable, t.UnreviewedUnreadable, t.AllDeadNext} {
+		if n != "" {
+			v.Notes = append(v.Notes, n)
+		}
+	}
+	if snap.WatcherNote != "" {
+		v.Notes = append(v.Notes, snap.WatcherNote+"; "+snap.WatcherStep)
+	}
+	for _, sv := range t.Seats {
+		row := seatRow{Name: sv.Name, Role: sv.Role, Harness: sv.Harness, State: string(sv.State), Tone: seatTone(sv.State), Tree: sv.Tree, Branch: sv.Branch}
+		if st, err := dir.Seat(sv.Name).Seat(); err == nil {
+			row.Provider = st.Provider
+		}
+		for _, n := range []string{sv.Unreadable, sv.Attention, sv.Exit, sv.ExitUnreadable, sv.DeadStep, sv.EndStep} {
+			if n != "" {
+				row.Notes = append(row.Notes, n)
+			}
+		}
+		switch {
+		case sv.Hold && task.HeldByWorkbench(dir, sv.Name) && s.terms.typing(t.ID, sv.Name):
+			row.Notes = append(row.Notes, "on hold by the workbench while the lead types in its terminal; it comes off when the typing stops")
+		case sv.Hold:
+			row.Notes = append(row.Notes, "on hold: munsu hold --off "+t.ID+"/"+sv.Name)
+		}
+		v.Seats = append(v.Seats, row)
+	}
+	for i, rd := range t.Rounds {
+		row := roundRow{N: rd.N, Sha: rd.Sha, Outcome: string(rd.Outcome), Tone: outcomeTone(rd.Outcome)}
+		latest := i == len(t.Rounds)-1
+		for _, rs := range rd.Reasons {
+			row.Verdicts = append(row.Verdicts, verdictRow{Seat: rs.Seat, Verdict: string(rs.Verdict), Text: rs.Text, Dismissed: rs.Dismissed,
+				Unreadable: rs.Unreadable, Dismissable: v.Live && latest && rd.Outcome == taskdir.RoundFail && rs.Verdict == taskdir.VerdictFail && rs.Dismissed == ""})
+		}
+		v.Rounds = append(v.Rounds, row)
+	}
+	return v, nil
+}
+
+// Next is the line the task page leads with: what a live task waits on, or the lead's next
+// action, from its latest hand-in and round; "" for a stopped task.
+func (v detailView) Next() string {
+	if !v.Live {
+		return ""
+	}
+	if v.Unreviewed != "" {
+		return "Hand-in " + short(v.Unreviewed) + " is unreviewed: read its diff and checks, then open a review round."
+	}
+	if len(v.Rounds) == 0 {
+		return "No hand-in yet: steer a seat from its terminal, or send it a message."
+	}
+	rd := v.Rounds[len(v.Rounds)-1]
+	at := "Round " + strconv.Itoa(rd.N) + " "
+	switch taskdir.Outcome(rd.Outcome) {
+	case taskdir.RoundOpen:
+		return at + "is open on " + short(rd.Sha) + ": its readers are reviewing it."
+	case taskdir.RoundPass:
+		return at + "passed on " + short(rd.Sha) + ": integrate it, then stop the task."
+	case taskdir.RoundStalled:
+		return at + "stalled on " + short(rd.Sha) + ": read why below, then open another review round."
+	case taskdir.RoundFail:
+		for _, vd := range rd.Verdicts {
+			if vd.Dismissable {
+				return at + "failed on " + short(rd.Sha) + ": read each FAIL below, then dismiss it or send the writer what to fix."
+			}
+		}
+		return at + "failed on " + short(rd.Sha) + ": send the writer what to fix, then review its next hand-in."
+	}
+	return ""
+}
+
+// Sig is what the task page's outcomes answer to: its state, hand-ins, rounds and dismissals,
+// not its seats' passing states. The page clears an outcome it shows once Sig changes.
+func (v detailView) Sig() string {
+	var b strings.Builder
+	b.WriteString(v.State + " " + v.Unreviewed + " " + v.HandedIn)
+	for _, rd := range v.Rounds {
+		b.WriteString(" " + strconv.Itoa(rd.N) + ":" + rd.Outcome)
+		for _, vd := range rd.Verdicts {
+			if vd.Dismissed != "" {
+				b.WriteString("," + vd.Seat)
+			}
+		}
+	}
+	return b.String()
+}
+
+// stateTrigger is when the task page refreshes its state: on each journal event, and for a live
+// task every few seconds too, for what the journal does not record, such as a seat that died.
+func stateTrigger(live bool) string {
+	if live {
+		return "journal from:body delay:500ms, every 10s"
+	}
+	return "journal from:body delay:500ms"
+}
+
+// Addresses are the send targets the task page's form offers: each seat, then the lead.
+func (v detailView) Addresses() []string {
+	out := make([]string, 0, len(v.Seats)+1)
+	for _, s := range v.Seats {
+		out = append(out, v.ID+"/"+s.Name)
+	}
+	return append(out, v.ID+"/"+taskdir.Lead)
+}
+
+// eventKinds are the journal's event kinds, which the page's stream listens for by name.
+var eventKinds = strings.Join([]string{taskdir.EventTaskStarted, taskdir.EventHandinUnreviewed, taskdir.EventRoundOpened,
+	taskdir.EventRoundClosed, taskdir.EventFailDismissed, taskdir.EventChecksPassed, taskdir.EventChecksFailed,
+	taskdir.EventDeliveryRetried, taskdir.EventExchangeOpened, taskdir.EventExchangeSettled, taskdir.EventHeadlessCompleted,
+	taskdir.EventTerminalTyping, taskdir.EventTerminalTyped, taskdir.EventTaskStopped}, " ")
+
+func seatTone(s snapshot.SeatState) string {
+	switch s {
+	case snapshot.SeatAlive:
+		return "live"
+	case snapshot.SeatDead:
+		return "bad"
+	case snapshot.SeatUnknown, snapshot.SeatUnreadable:
+		return "warn"
+	}
+	return "quiet"
+}
+
+// verdictTone is a verdict's pill: a dismissed FAIL no longer counts against the round.
+func verdictTone(v, dismissed string) string {
+	switch {
+	case dismissed != "":
+		return "quiet"
+	case v == string(taskdir.VerdictPass):
+		return "live"
+	case v == string(taskdir.VerdictFail):
+		return "bad"
+	}
+	return "warn"
+}
+
+func outcomeRole(kind string) string {
+	if kind == kindDone {
+		return "status"
+	}
+	return "alert"
+}
+
+func outcomeTone(o taskdir.Outcome) string {
+	switch o {
+	case taskdir.RoundPass:
+		return "live"
+	case taskdir.RoundFail:
+		return "bad"
+	case taskdir.RoundStalled:
+		return "warn"
+	}
+	return "quiet"
+}
+
+// warnings collects what a task function warns of while it runs for one request.
+type warnings struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (ws *warnings) add(s string) {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	ws.lines = append(ws.lines, s)
+}
+
+func (ws *warnings) all() []string {
+	ws.mu.Lock()
+	defer ws.mu.Unlock()
+	return append([]string(nil), ws.lines...)
+}

@@ -1,9 +1,11 @@
 package task
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -13,6 +15,15 @@ import (
 // Hold puts a seat on hold, or with on false takes it off: while held the watcher
 // never rings its pane, and its mail waits unacked.
 func Hold(e Env, addr string, on bool) error {
+	_, err := hold(e, addr, on, nil)
+	return err
+}
+
+// hold is Hold under the task flock for a placer that marks its hold with mark: on, it puts the
+// seat on hold only if it is not on hold already; off, it takes off only a hold that still holds
+// mark, so a munsu hold since, which writes an empty hold, keeps it. done reports whether it put
+// or took off the hold. A nil mark is munsu hold's, whose hold and --off are unconditional.
+func hold(e Env, addr string, on bool, mark []byte) (done bool, err error) {
 	wake := false
 	defer func() {
 		if wake {
@@ -21,22 +32,34 @@ func Hold(e Env, addr string, on bool) error {
 	}()
 	t, seat, lk, err := leadSeat(e, addr, "hold")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer lk.Unlock()
 	p := t.SeatDir(seat).Hold()
 	if on {
-		if err := t.dir.WriteFile(p, nil, 0o600); err != nil {
-			return err
+		if _, err := os.Lstat(p); mark != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		if err := t.dir.WriteFile(p, mark, 0o600); err != nil {
+			return false, err
 		}
 		wake = true
-		return nil
+		return true, nil
+	}
+	if mark != nil {
+		b, err := t.dir.ReadFile(p, 4<<10)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !bytes.Equal(b, mark) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 	if err := t.dir.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return false, err
 	}
 	wake = true
-	return nil
+	return true, nil
 }
 
 // Release hands a seat's held messages back to the watcher, which delivers them past the

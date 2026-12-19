@@ -1,0 +1,139 @@
+// Package web serves munsu's browser workbench: server-rendered templ pages, htmx and xterm.js
+// assets embedded in the binary, and browser sign-in on top of the host's token check. It knows
+// nothing of the CLI or of serve's listener, so any host can mount the handler New returns.
+package web
+
+//go:generate go run github.com/a-h/templ/cmd/templ@v0.3.1118 generate
+//go:generate sh -c "touch -c *_templ.go"
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/a-h/templ"
+	"github.com/minhtri2710/munsu/internal/device"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+// AuthPolicy reports whether token is a credential the host accepts. The workbench calls it for
+// a bearer header and for a token pasted on the sign-in page; it never stores or logs the token.
+type AuthPolicy func(token string) bool
+
+// Config is what a host gives the workbench: the munsu home, the loader of the current task.Env
+// for actions, the token check and the logger. Events, when set, serves a task's journal as the
+// API's /v1/tasks/{id}/events does; the workbench mounts it behind its own sign-in at
+// /tasks/{id}/events, and a task page streams it.
+type Config struct {
+	Home   store.Home
+	Load   func() (task.Env, error)
+	Auth   AuthPolicy
+	Log    *log.Logger
+	Events http.Handler
+	// TermPoll is how often a seat terminal reads the seat's screen, and TermIdle how long its
+	// typing may pause before the hold it put on the seat comes off; zero takes the defaults.
+	TermPoll, TermIdle time.Duration
+	// LAN, when set, turns on pairing of devices on the LAN; nil leaves every request as a
+	// loopback-only host serves it.
+	LAN *LAN
+}
+
+// LAN is device pairing: the paired devices, the live pairing codes and the https://host:port
+// a pairing code's link opens. With it the API token, bearer or sign-in, admits only a request
+// from a loopback address, a paired device's cookie admits one from anywhere, and only a
+// loopback sign-in may mint a pairing code.
+type LAN struct {
+	Devices *device.Store
+	Pairing *device.Pairing
+	URL     string
+}
+
+type server struct {
+	cfg        Config
+	sessions   *sessions
+	terms      *terms
+	poll, idle time.Duration
+}
+
+// New returns the workbench handler. It refuses a Config missing any field.
+func New(c Config) (http.Handler, error) {
+	if c.Home.Root == "" || c.Load == nil || c.Auth == nil || c.Log == nil {
+		return nil, errors.New("web: Config needs Home, Load, Auth and Log")
+	}
+	if l := c.LAN; l != nil && (l.Devices == nil || l.Pairing == nil || l.URL == "") {
+		return nil, errors.New("web: LAN needs Devices, Pairing and URL")
+	}
+	s := &server{cfg: c, sessions: newSessions(c.Auth), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
+	private := http.NewServeMux()
+	private.HandleFunc("GET /{$}", s.tasks)
+	private.HandleFunc("POST /tasks", s.start)
+	private.HandleFunc("GET /tasks/{id}", s.detail)
+	private.HandleFunc("POST /tasks/{id}/stop/preview", s.stopPreview)
+	private.HandleFunc("POST /tasks/{id}/stop", s.stopConfirm)
+	private.HandleFunc("POST /tasks/{id}/review", s.review)
+	private.HandleFunc("POST /tasks/{id}/dismiss", s.dismiss)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal", s.terminal)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/leave", s.leave)
+	private.HandleFunc("GET /inbox", s.leadInbox)
+	private.HandleFunc("GET /tasks/{id}/inbox", s.leadInbox)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/inbox", s.seatInbox)
+	private.HandleFunc("POST /inbox/ack", s.ack)
+	private.HandleFunc("POST /send", s.send)
+	private.HandleFunc("GET /tasks/{id}/handin/{sha}", s.handin)
+	if c.Events != nil {
+		private.Handle("GET /tasks/{id}/events", c.Events)
+	}
+	private.HandleFunc("GET /devices", s.devices)
+	private.HandleFunc("POST /devices/pair", s.mint)
+	private.HandleFunc("POST /devices/{id}/revoke", s.revoke)
+	private.HandleFunc("POST /logout", s.logout)
+	private.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, r, http.StatusNotFound, notFoundPage())
+	})
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /static/{hash}/{path...}", serveAsset)
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r)))
+	})
+	mux.HandleFunc("POST /login", s.login)
+	if c.LAN != nil {
+		mux.HandleFunc("GET /pair", s.pairPage)
+		mux.HandleFunc("POST /pair", s.pair)
+	}
+	mux.Handle("/", s.authed(private))
+	return secure(http.NewCrossOriginProtection().Handler(mux)), nil
+}
+
+const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
+	"font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// secure sets the headers every workbench response carries; an asset overrides Cache-Control.
+func secure(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", csp)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {
+	var buf bytes.Buffer
+	if err := c.Render(r.Context(), &buf); err != nil {
+		s.cfg.Log.Printf("web: render %s: %v", r.URL.Path, err)
+		http.Error(w, "the page did not render; see munsu serve logs", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(buf.Bytes())
+}

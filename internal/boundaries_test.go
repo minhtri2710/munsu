@@ -30,11 +30,14 @@ var layers = map[string][]string{
 	"internal/desktop":     {},
 	"internal/plugin/hook": {},
 	"internal/testwait":    {},
+	"internal/qr":          {},
 	// mcp speaks the protocol and enforces each role's tool scope; the CLI binds the tools' work.
 	"internal/mcp": {},
 	// proc owns processes: identity, the process table, running and exec'ing commands.
-	"internal/proc":     {},
-	"internal/store":    {"internal/refusal"},
+	"internal/proc":  {},
+	"internal/store": {"internal/refusal"},
+	// device pairs LAN devices with serve: codes, device tokens and serve's certificate.
+	"internal/device":   {"internal/store"},
 	"internal/beat":     {"internal/proc", "internal/store"},
 	"internal/worktree": {"internal/proc", "internal/refusal", "internal/store"},
 	"internal/config":   {"internal/refusal", "internal/store", "internal/worktree"},
@@ -58,14 +61,27 @@ var layers = map[string][]string{
 	"internal/snapshot": {"internal/beat", "internal/esc", "internal/harness", "internal/layout", "internal/pane", "internal/plugin",
 		"internal/proc", "internal/store", "internal/task", "internal/taskdir", "internal/ui"},
 	"internal/dashboard": {"internal/esc", "internal/plugin", "internal/snapshot", "internal/store", "internal/task", "internal/ui"},
+	// The workbench is a handler any host can mount: it reads tasks, never the CLI or a process.
+	// It reads a task as munsu ls does (snapshot), names the journal's kinds (taskdir), maps a
+	// refusal to its why and step (refusal), checks the watcher before a start or review (beat,
+	// proc) and gives a page no pane host when config.yaml does not load (pane). It checks paired
+	// devices and mints pairing codes (device), shown as a QR code (qr).
+	"internal/web": {"internal/beat", "internal/device", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/snapshot",
+		"internal/store", "internal/task", "internal/taskdir"},
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout", "internal/pane",
 		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
 		"internal/task", "internal/taskdir", "internal/worktree"},
 	// The CLI is the composition root.
-	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/esc",
+	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
 		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plugin",
-		"internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot", "internal/store",
-		"internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/worktree"},
+		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
+		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree"},
+}
+
+// hostFree packages are embedded by hosts other than the CLI, so they may not import these
+// third-party modules (or their subpackages) of the CLI's own.
+var hostFree = map[string][]string{
+	"internal/web": {"github.com/spf13/cobra", "github.com/spf13/pflag"},
 }
 
 // execAllowed may import os/exec or call procCalls. internal/task is not among them: it reaches
@@ -179,6 +195,11 @@ func layerViolations(mod string, f goFile) []string {
 		if dep, ok := strings.CutPrefix(path, mod+"/"); ok && !allowed(deps, dep) {
 			vs = append(vs, f.path+": "+f.pkg+" may not import "+dep)
 		}
+		for _, banned := range hostFree[f.pkg] {
+			if path == banned || strings.HasPrefix(path, banned+"/") {
+				vs = append(vs, f.path+": "+f.pkg+" is mounted by other hosts and may not import "+path)
+			}
+		}
 	}
 	return vs
 }
@@ -207,12 +228,36 @@ func execViolations(f goFile) []string {
 	return vs
 }
 
+// webActions are the task functions the CLI's start, stop, review, dismiss, send and inbox call,
+// and the hand-in read, which the workbench's actions must call too rather than a path of their
+// own.
+var webActions = []string{"Start", "Stop", "Review", "DismissFinding", "Send", "Inbox", "Ack", "HandIn"}
+
+// calls is every pkg.Name selector in f whose pkg is the import path path.
+func calls(f *ast.File, path string) []string {
+	imps := imports(f)
+	var out []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		if sel, ok := n.(*ast.SelectorExpr); ok {
+			if id, ok := sel.X.(*ast.Ident); ok && imps[id.Name] == path {
+				out = append(out, sel.Sel.Name)
+			}
+		}
+		return true
+	})
+	return out
+}
+
 func TestBoundaries(t *testing.T) {
 	mod, files := sources(t)
 	var vs []string
 	seen := map[string]bool{}
+	var webCalls []string
 	for _, f := range files {
 		seen[f.pkg] = true
+		if f.pkg == "internal/web" {
+			webCalls = append(webCalls, calls(f.ast, mod+"/internal/task")...)
+		}
 		for _, v := range layerViolations(mod, f) {
 			if !slices.Contains(vs, v) {
 				vs = append(vs, v)
@@ -223,6 +268,11 @@ func TestBoundaries(t *testing.T) {
 	for pkg := range layers {
 		if !seen[pkg] {
 			vs = append(vs, pkg+": in the boundary table but has no Go source; drop its row")
+		}
+	}
+	for _, fn := range webActions {
+		if !slices.Contains(webCalls, fn) {
+			vs = append(vs, "internal/web: no call of task."+fn+"; its action must call what the CLI calls")
 		}
 	}
 	slices.Sort(vs)
@@ -251,6 +301,12 @@ func TestBoundaries(t *testing.T) {
 		{"task calling an aliased syscall.Exec", "internal/task", "package x\nimport sc \"syscall\"\nvar _ = sc.Exec\n", false, true},
 		{"task exec'ing through proc", "internal/task", "package x\nimport \"" + m + "/internal/proc\"\nimport \"syscall\"\nvar _, _ = proc.Exec, syscall.Getpgid\n", false, false},
 		{"proc importing os/exec", "internal/proc", "package x\nimport _ \"os/exec\"\n", false, false},
+		{"web reaching the CLI", "internal/web", "package x\nimport _ \"" + m + "/internal/cli\"\n", true, false},
+		{"web reaching the API", "internal/web", "package x\nimport _ \"" + m + "/internal/api\"\n", true, false},
+		{"web importing pflag", "internal/web", "package x\nimport _ \"github.com/spf13/pflag\"\n", true, false},
+		{"web importing cobra", "internal/web", "package x\nimport _ \"github.com/spf13/cobra\"\n", true, false},
+		{"web importing os/exec", "internal/web", "package x\nimport _ \"os/exec\"\n", false, true},
+		{"web reading tasks with templ", "internal/web", "package x\nimport _ \"" + m + "/internal/task\"\nimport _ \"github.com/a-h/templ\"\n", false, false},
 	} {
 		f := parse(c.pkg, c.src)
 		if got := len(layerViolations(m, f)) > 0; got != c.layer {
@@ -258,6 +314,18 @@ func TestBoundaries(t *testing.T) {
 		}
 		if got := len(execViolations(f)) > 0; got != c.exec {
 			t.Errorf("%s: process violation %v, want %v", c.name, got, c.exec)
+		}
+	}
+	// The call check is live: an aliased import's call counts, another package's same name does not.
+	for _, c := range []struct {
+		name, src string
+		want      bool
+	}{
+		{"an aliased task.Stop", "package x\nimport tk \"" + m + "/internal/task\"\nvar _ = tk.Stop\n", true},
+		{"another package's Stop", "package x\nimport task \"" + m + "/internal/other\"\nvar _ = task.Stop\n", false},
+	} {
+		if got := slices.Contains(calls(parse("internal/web", c.src).ast, m+"/internal/task"), "Stop"); got != c.want {
+			t.Errorf("%s: counted %v, want %v", c.name, got, c.want)
 		}
 	}
 }

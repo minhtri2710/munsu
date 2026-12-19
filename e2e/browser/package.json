@@ -1,0 +1,12 @@
+{
+  "name": "munsu-browser-e2e",
+  "private": true,
+  "description": "Playwright end-to-end suite for munsu's browser workbench; not part of go test.",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

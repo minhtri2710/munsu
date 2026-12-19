@@ -1,0 +1,561 @@
+package web
+
+import "strconv"
+
+type navItem struct {
+	Key, Label, Href string
+}
+
+// nav is the workbench's sections; one without an Href is not built yet and shows as such.
+var nav = []navItem{
+	{"tasks", "Tasks", "/"},
+	{"inbox", "Inbox", "/inbox"},
+	{"devices", "Devices", "/devices"},
+}
+
+// head is every page's head; term adds xterm.js, its fit addon and the seat terminal's script.
+templ head(title string, term bool) {
+	<head>
+		<meta charset="utf-8"/>
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+		<meta name="color-scheme" content="dark light"/>
+		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'/>
+		<title>{ title } · munsu</title>
+		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
+		<link rel="stylesheet" href={ assetURL("app.css") }/>
+		if term {
+			<link rel="stylesheet" href={ assetURL("vendor/xterm/xterm.css") }/>
+			<script src={ assetURL("vendor/xterm/xterm.js") } defer></script>
+			<script src={ assetURL("vendor/addon-fit/addon-fit.js") } defer></script>
+			<script src={ assetURL("terminal.js") } defer></script>
+		}
+		<script src={ assetURL("vendor/htmx/htmx.min.js") } defer></script>
+		<script src={ assetURL("app.js") } defer></script>
+		<script src={ assetURL("keys.js") } defer></script>
+	</head>
+}
+
+templ brand() {
+	<a class="brand" href="/">
+		<span class="brand-mark" aria-hidden="true">m</span>
+		<span class="brand-name">munsu</span>
+	</a>
+}
+
+templ shell(title, active string) {
+	@page(title, active, false) {
+		{ children... }
+	}
+}
+
+templ page(title, active string, term bool) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head(title, term)
+		<body>
+			<div class="app">
+				<aside class="side">
+					@brand()
+					<nav class="nav" aria-label="Workbench">
+						for _, n := range nav {
+							if n.Href == "" {
+								<span class="nav-item" aria-disabled="true">
+									<span>{ n.Label }</span>
+									<span class="soon">soon</span>
+								</span>
+							} else if n.Key == active {
+								<a class="nav-item" href={ templ.SafeURL(n.Href) } aria-current="page">{ n.Label }</a>
+							} else {
+								<a class="nav-item" href={ templ.SafeURL(n.Href) }>{ n.Label }</a>
+							}
+						}
+					</nav>
+					<form class="signout" method="post" action="/logout">
+						<button type="submit" class="quiet">Sign out</button>
+					</form>
+				</aside>
+				<main class="stage">
+					<header class="topbar">
+						<h1>{ title }</h1>
+						<button type="button" class="quiet palette-open" data-palette-open aria-keyshortcuts="Control+K Meta+K">Go to <kbd>Ctrl K</kbd></button>
+					</header>
+					<div class="content">
+						{ children... }
+					</div>
+				</main>
+			</div>
+			@overlays()
+		</body>
+	</html>
+}
+
+// shortcuts are the workbench's keys, which keys.js handles and the help overlay lists.
+var shortcuts = [][2]string{
+	{"Ctrl K or ⌘ K", "go to a task, page or action"},
+	{"/", "filter the task list, or go to"},
+	{"g t", "tasks"},
+	{"g i", "inbox"},
+	{"g d", "devices"},
+	{"j / k", "next or previous file of a hand-in"},
+	{"?", "these keys"},
+	{"Esc", "close"},
+}
+
+// overlays are the go-to palette and the keys help, which keys.js opens; both stay closed
+// without it.
+templ overlays() {
+	<dialog id="palette" class="overlay palette" aria-label="Go to">
+		<input type="search" data-palette-q placeholder="Go to a task, page or action" aria-label="Go to" aria-controls="palette-list" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+		<ul id="palette-list" class="palette-list" role="listbox" aria-label="Matches"></ul>
+		<p class="muted palette-foot">↑ ↓ pick · Enter go · Esc close</p>
+	</dialog>
+	<dialog id="keys-help" class="overlay" aria-labelledby="keys-h">
+		<h2 id="keys-h">Keyboard shortcuts</h2>
+		<dl class="keys">
+			for _, k := range shortcuts {
+				<div><dt><kbd>{ k[0] }</kbd></dt><dd>{ k[1] }</dd></div>
+			}
+		</dl>
+		<div class="form-actions">
+			<button type="button" class="quiet" data-close>Close</button>
+		</div>
+	</dialog>
+}
+
+templ tasksPage(list taskList) {
+	@shell("Tasks", "tasks") {
+		@startForm(list.Projects, len(list.Tasks) == 0)
+		<label class="filter" data-task-filter>
+			<span class="visually-hidden">Filter tasks</span>
+			<input id="task-filter" type="search" placeholder="Filter tasks  /" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+		</label>
+		@taskSection(list)
+	}
+}
+
+// startForm is munsu start <id> --project P -m BRIEF [--layout L] [--harness H]; it opens by
+// itself when no task is live, since starting one is then the only thing to do.
+templ startForm(projects []string, open bool) {
+	<details id="start" class="panel start" open?={ open }>
+		<summary>Start a task</summary>
+		<form class="form" method="post" action="/tasks" hx-post="/tasks" hx-target="#start-outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+			<label>
+				<span>Task id</span>
+				<input name="id" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="fix.login"/>
+			</label>
+			<label>
+				<span>Project</span>
+				if len(projects) > 0 {
+					<select name="project" required>
+						for _, p := range projects {
+							<option value={ p }>{ p }</option>
+						}
+					</select>
+				} else {
+					<input name="project" required autocomplete="off" autocapitalize="off" spellcheck="false"/>
+				}
+			</label>
+			<label class="wide">
+				<span>Brief</span>
+				<textarea name="brief" required rows="4"></textarea>
+			</label>
+			<label>
+				<span>Layout <span class="muted">(optional)</span></span>
+				<input name="layout" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+			</label>
+			<label>
+				<span>Harness <span class="muted">(optional)</span></span>
+				<input name="harness" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+			</label>
+			<div class="wide form-actions">
+				<button type="submit" class="primary">Start</button>
+			</div>
+		</form>
+		<div id="start-outcome" aria-live="polite"></div>
+	</details>
+}
+
+// taskSection refreshes itself from the same page every few seconds; htmx swaps only this section.
+templ taskSection(list taskList) {
+	<section id="tasks" class="tasks" hx-get="/" hx-select="#tasks" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+		if list.Skipped > 0 {
+			<p class="notice" role="status">
+				{ strconv.Itoa(list.Skipped) } task
+				if list.Skipped == 1 {
+					dir does
+				} else {
+					dirs do
+				}
+				not load; <code>munsu doctor</code> names the step.
+			</p>
+		}
+		if len(list.Tasks) == 0 {
+			<div class="empty">
+				<p class="empty-title">No live tasks</p>
+				<p>Start one with the form above, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
+			</div>
+		} else {
+			<ul class="task-list">
+				for _, t := range list.Tasks {
+					<li class="task" data-task={ t.ID }>
+						<div class="task-main">
+							<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + t.ID) }>{ t.ID }</a>
+							<span class={ "pill", "pill-" + t.State }><span class="dot" aria-hidden="true"></span>{ t.State }</span>
+							if t.Unreviewed != "" {
+								<span class="pill pill-warn" title={ "hand-in " + t.Unreviewed + " has no review round" }>unreviewed { short(t.Unreviewed) }</span>
+							}
+						</div>
+						<dl class="task-meta">
+							<div><dt>project</dt><dd>{ t.Project }</dd></div>
+							<div><dt>layout</dt><dd>{ t.Layout }</dd></div>
+							<div><dt>host</dt><dd>{ t.Host }</dd></div>
+							if t.Parent != "" {
+								<div><dt>parent</dt><dd>{ t.Parent }</dd></div>
+							}
+						</dl>
+					</li>
+				}
+			</ul>
+		}
+	</section>
+}
+
+// loginPage is sign-in with the API token; lan is a request from the LAN, which pairs instead.
+templ loginPage(refused, lan bool) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head("Sign in", false)
+		<body class="login-body">
+			<main class="login">
+				@brand()
+				if lan {
+					<h1>Pair this device</h1>
+					<p class="muted">The API token works only on the machine that runs munsu serve. To use the workbench from this device, scan the pairing code that <code>munsu serve --lan</code> prints, or that its Devices page shows, on that machine.</p>
+				} else {
+					<h1>Sign in to the workbench</h1>
+					<p class="muted">Paste the API token from <code>~/.munsu/secrets/api-token</code>. The browser keeps a session cookie, never the token.</p>
+					if refused {
+						<p class="error" role="alert">That token is not valid.</p>
+					}
+					<form method="post" action="/login" class="login-form">
+						<label for="token">API token</label>
+						<input id="token" name="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required autofocus/>
+						<button type="submit" class="primary">Sign in</button>
+					</form>
+				}
+			</main>
+		</body>
+	</html>
+}
+
+templ taskPage(v detailView) {
+	@shell("Task "+v.ID, "tasks") {
+		<p class="crumb"><a href="/">Tasks</a> / <span>{ v.ID }</span></p>
+		<nav class="jump" aria-label="On this page">
+			<a href="#task-state">State</a>
+			<a href="#seats">Seats</a>
+			<a href="#rounds">Rounds</a>
+			if v.Live {
+				<a href="#inbox">Mail</a>
+				<a href="#send" data-live-only>Send</a>
+			}
+			if v.Events != "" {
+				<a href="#journal">Journal</a>
+			}
+		</nav>
+		<div class="split">
+			<div class="split-main">
+				<div id="outcome" class="outcome-slot" aria-live="polite"></div>
+				@taskState(v)
+			</div>
+			<div class="split-side">
+				if v.Live {
+					<div id="inbox-outcome" class="outcome-slot" aria-live="polite"></div>
+					<section id="inbox" class="panel inbox" hx-get={ "/tasks/" + v.ID + "/inbox" } hx-trigger="load" hx-swap="outerHTML">
+						<h2>Messages to the lead</h2>
+						<p class="muted">loading</p>
+					</section>
+					<div id="send" data-live-only>
+						@sendForm(v.ID+"/", v.Addresses())
+					</div>
+				}
+				if v.Events != "" {
+					<section id="journal" class="panel journal" aria-labelledby="journal-h" data-events={ v.Events } data-kinds={ eventKinds }>
+						<h2 id="journal-h">Journal <span class="muted" data-status>connecting</span></h2>
+						<ol class="journal-rows"></ol>
+					</section>
+				}
+			</div>
+		</div>
+	}
+}
+
+// taskState is the part of the task page the journal, and a slow poll for what the journal does
+// not record (a seat's state), refresh: its state, seats, rounds and the actions a live task
+// takes. The forms the Human fills in are hx-preserve, so a refresh keeps what they typed; each
+// has an id from domID, which htmx can look up. data-sig changes with the task's state, which
+// app.js reads to clear outcomes it made stale; data-live is gone once the task stops.
+templ taskState(v detailView) {
+	<section id="task-state" class="task-state" hx-get={ "/tasks/" + v.ID } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-live?={ v.Live }>
+		<div class="panel">
+			<div class="task-main">
+				<span class="task-id">{ v.ID }</span>
+				<span class={ "pill", "pill-" + v.State }><span class="dot" aria-hidden="true"></span>{ v.State }</span>
+				if v.Unreviewed != "" {
+					<span class="pill pill-warn" title={ "hand-in " + v.Unreviewed + " has no review round" }>unreviewed { short(v.Unreviewed) }</span>
+				}
+			</div>
+			<p class="links">
+				if v.Live {
+					<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/inbox") }>Lead inbox</a>
+				}
+				if v.HandedIn != "" {
+					<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/handin/" + v.HandedIn) }>Latest hand-in { short(v.HandedIn) }</a>
+				}
+			</p>
+			<dl class="task-meta">
+				<div><dt>project</dt><dd>{ v.Project }</dd></div>
+				<div><dt>layout</dt><dd>{ v.Layout }</dd></div>
+				if v.Lead != "" {
+					<div><dt>lead</dt><dd>{ v.Lead }</dd></div>
+				}
+				if v.Parent != "" {
+					<div><dt>parent</dt><dd>{ v.Parent }</dd></div>
+				}
+			</dl>
+			for _, n := range v.Notes {
+				<p class="notice">{ n }</p>
+			}
+			if n := v.Next(); n != "" {
+				<p class="next" role="status"><span class="label">Next</span> { n }</p>
+			}
+			if v.Live {
+				<div class="actions">
+					<form method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/review") } hx-post={ "/tasks/" + v.ID + "/review" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						<button type="submit" class="primary">Open a review round</button>
+					</form>
+					<form id="stop-preview" hx-preserve class="stop" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/stop/preview") } hx-post={ "/tasks/" + v.ID + "/stop/preview" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						<label class="check"><input type="checkbox" name="discard" value="1"/> <span>drop unmerged work</span></label>
+						<button type="submit" class="quiet">Preview stop</button>
+					</form>
+				</div>
+			}
+		</div>
+		<section id="seats" class="panel" aria-labelledby="seats-h">
+			<h2 id="seats-h">Seats</h2>
+			if len(v.Seats) == 0 {
+				<p class="muted">No seats.</p>
+			} else {
+				<ul class="rows">
+					for _, s := range v.Seats {
+						<li class="row" data-seat={ s.Name }>
+							<div class="task-main">
+								<span class="task-id">{ s.Name }</span>
+								<span class={ "pill", "pill-" + s.Tone }>{ s.State }</span>
+								if v.Live {
+									<span class="seat-links">
+										<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/seats/" + s.Name + "/inbox") }>Inbox</a>
+										<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/seats/" + s.Name + "/terminal") }>Terminal</a>
+									</span>
+								}
+							</div>
+							<dl class="task-meta">
+								if s.Role != "" {
+									<div><dt>role</dt><dd>{ s.Role }</dd></div>
+								}
+								if s.Harness != "" {
+									<div><dt>harness</dt><dd>{ s.Harness }</dd></div>
+								}
+								if s.Provider != "" {
+									<div><dt>provider</dt><dd>{ s.Provider }</dd></div>
+								}
+								if s.Branch != "" {
+									<div><dt>branch</dt><dd>{ s.Branch }</dd></div>
+								}
+								if s.Tree != "" {
+									<div><dt>tree</dt><dd>{ s.Tree }</dd></div>
+								}
+							</dl>
+							for _, n := range s.Notes {
+								<p class="note">{ n }</p>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+		<section id="rounds" class="panel" aria-labelledby="rounds-h">
+			<h2 id="rounds-h">Review rounds</h2>
+			if len(v.Rounds) == 0 {
+				<p class="muted">No review round yet.</p>
+			} else {
+				<ol class="rows">
+					for _, rd := range v.Rounds {
+						<li class="row" data-round={ strconv.Itoa(rd.N) }>
+							<div class="task-main">
+								<span class="task-id">round { strconv.Itoa(rd.N) }</span>
+								<span class={ "pill", "pill-" + rd.Tone }>{ rd.Outcome }</span>
+								<a class="link mono" title={ rd.Sha } href={ templ.SafeURL("/tasks/" + v.ID + "/handin/" + rd.Sha) }>{ short(rd.Sha) }</a>
+							</div>
+							if len(rd.Verdicts) > 0 {
+								<ul class="verdicts">
+									for _, vd := range rd.Verdicts {
+										<li class="verdict" data-reader={ vd.Seat }>
+											<div class="task-main">
+												<span class="mono">{ vd.Seat }</span>
+												if vd.Verdict != "" {
+													<span class={ "pill", "pill-" + verdictTone(vd.Verdict, vd.Dismissed) }>{ vd.Verdict }</span>
+												}
+												if vd.Dismissed != "" {
+													<span class="pill pill-quiet">dismissed</span>
+												}
+											</div>
+											if vd.Text != "" {
+												<p class="note">{ vd.Text }</p>
+											}
+											if vd.Unreadable != "" {
+												<p class="note warn">{ vd.Unreadable }</p>
+											}
+											if vd.Dismissed != "" {
+												<p class="note">dismissed: { vd.Dismissed }</p>
+											}
+											if vd.Dismissable {
+												<form id={ domID("dismiss", rd.Sha, vd.Seat) } hx-preserve class="form dismiss" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/dismiss") } hx-post={ "/tasks/" + v.ID + "/dismiss" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+													<input type="hidden" name="seat" value={ vd.Seat }/>
+													<input type="hidden" name="sha" value={ rd.Sha }/>
+													<label class="wide">
+														<span>Why the FAIL does not hold</span>
+														<textarea name="reason" required rows="2"></textarea>
+													</label>
+													<label>
+														<span>Finding <span class="muted">(optional)</span></span>
+														<input name="finding" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+													</label>
+													<div class="form-actions">
+														<button type="submit" class="quiet">Dismiss FAIL</button>
+													</div>
+												</form>
+											}
+										</li>
+									}
+								</ul>
+							}
+						</li>
+					}
+				</ol>
+			}
+		</section>
+	</section>
+}
+
+// termKeys are the seat terminal's on-screen keys, for a phone's keyboard that has none of them:
+// each button's label and the name terminal.js maps to its bytes. Ctrl is a modifier: it turns
+// the next key typed into its control character.
+var termKeys = [][2]string{{"Ctrl", "ctrl"}, {"Esc", "esc"}, {"Tab", "tab"}, {"^C", "ctrl-c"}, {"↑", "up"}, {"↓", "down"},
+	{"←", "left"}, {"→", "right"}, {"Enter", "enter"}}
+
+// terminalPage shows a seat's screen in xterm.js, streamed from Stream. A seat that takes input
+// has Input, where its keys post, and Leave, which the page posts as it goes; ReadOnly says why
+// one does not.
+templ terminalPage(v termView) {
+	@page("Seat "+v.Tag, "tasks", true) {
+		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL("/tasks/" + v.ID) }>{ v.ID }</a> / <span>{ v.Seat }</span></p>
+		if v.ReadOnly.Kind != "" {
+			@outcomeBlock(v.ReadOnly)
+		}
+		<section class="panel term" aria-labelledby="term-h" data-term-stream={ v.Stream } { termInput(v)... }>
+			<h2 id="term-h">
+				if v.Headless {
+					Run output
+				} else {
+					Terminal
+				}
+				<span class="muted" data-term-status>connecting</span>
+				<span class="pill pill-warn" data-term-hold hidden>on hold while you type</span>
+			</h2>
+			<div class="term-screen" data-term-screen></div>
+			<p class="note" data-term-notice role="status" hidden></p>
+			if v.Input != "" {
+				<div class="term-keys" role="toolbar" aria-label="Keys">
+					for _, k := range termKeys {
+						if k[1] == "ctrl" {
+							<button type="button" class="quiet" data-term-key={ k[1] } aria-pressed="false">{ k[0] }</button>
+						} else {
+							<button type="button" class="quiet" data-term-key={ k[1] }>{ k[0] }</button>
+						}
+					}
+				</div>
+				<p class="muted term-help">Typing puts { v.Tag } on hold, so munsu rings nothing into it; the hold comes off a few seconds after the last key, or when you leave. The task journal records each typing session, never what was typed.</p>
+			}
+		</section>
+	}
+}
+
+// outcomeBlock is an action's result or refusal; a stop preview carries the form of the real stop.
+templ outcomeBlock(o outcome) {
+	<div class={ "outcome", "outcome-" + o.Kind } role={ outcomeRole(o.Kind) } data-stale?={ o.Kind != kindDone || o.Confirm != nil }>
+		<p class="outcome-title">{ o.Title }</p>
+		if o.Why != "" {
+			<div class="outcome-why"><span class="label">Why</span><p>{ o.Why }</p></div>
+		}
+		if o.Hint != "" {
+			<div class="outcome-step"><span class="label">Next step</span><p>{ o.Hint }</p></div>
+			if o.Link != "" {
+				<p><a class="link" href={ templ.SafeURL(o.Link) }>{ o.LinkText }</a></p>
+			}
+		}
+		if o.Step != "" && o.Hint != "" {
+			<div class="outcome-step outcome-cli"><span class="label">Or in a terminal</span><p>{ o.Step }</p></div>
+		} else if o.Step != "" {
+			<div class="outcome-step"><span class="label">Next step</span><p>{ o.Step }</p></div>
+		}
+		if len(o.Lines) > 0 {
+			<ul class="outcome-lines">
+				for _, l := range o.Lines {
+					<li class={ templ.KV("warn", l.Warn) }>
+						if l.Subject != "" {
+							<strong>{ l.Subject }</strong>
+						}
+						{ l.Text }
+					</li>
+				}
+			</ul>
+		}
+		for _, w := range o.Warnings {
+			<p class="note warn">warning: { w }</p>
+		}
+		if o.Confirm != nil {
+			<form class="confirm" method="post" action={ templ.SafeURL("/tasks/" + o.Confirm.ID + "/stop") } hx-post={ "/tasks/" + o.Confirm.ID + "/stop" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+				<input type="hidden" name="uuid" value={ o.Confirm.UUID }/>
+				if o.Confirm.Discard {
+					<input type="hidden" name="discard" value="1"/>
+				}
+				<button type="submit" class="danger">Stop { o.Confirm.ID }</button>
+			</form>
+		}
+		if o.Link != "" && o.Hint == "" {
+			<p><a class="link" href={ templ.SafeURL(o.Link) }>{ o.LinkText }</a></p>
+		}
+	</div>
+}
+
+templ outcomePage(title string, o outcome) {
+	@shell(title, "tasks") {
+		@outcomeBlock(o)
+	}
+}
+
+templ errorPage(title, msg string) {
+	@shell(title, "") {
+		<p class="error" role="alert">{ msg }</p>
+	}
+}
+
+templ notFoundPage() {
+	@shell("Not found", "") {
+		<div class="empty">
+			<p class="empty-title">Nothing here</p>
+			<p><a class="link" href="/">Back to tasks</a></p>
+		</div>
+	}
+}

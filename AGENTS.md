@@ -37,4 +37,8 @@ prerequisites, logs and what a run may touch before running it. `go test -race .
 - **Assertions.** Tests assert the exit code and key tokens, not whole sentences.
   Data-safety text is the exception.
 - **Dependencies.** Only the modules in `allowedDeps` of `deps_test.go`, which fails on any other
-  direct require. Ask the Human before adding one.
+  direct require. Ask the Human before adding one. `github.com/a-h/templ` renders the browser
+  workbench (`internal/web`); its generated `_templ.go` files are committed, so a build needs no
+  templ CLI. After editing a `.templ` file run `go generate ./internal/web/...`. The workbench's
+  browser assets (htmx, xterm.js and its fit addon) are vendored under
+  `internal/web/static/vendor` and pinned by SHA-256 in `internal/web/vendor.pins`.

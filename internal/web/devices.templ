@@ -1,0 +1,99 @@
+package web
+
+// devicesPage lists the paired devices, each with its revoke, and the way to pair one more.
+templ devicesPage(v devicesView) {
+	@shell("Devices", "devices") {
+		if !v.On {
+			<div class="empty">
+				<p class="empty-title">LAN pairing is off</p>
+				<p>Run <code>munsu serve --lan</code> to pair a phone or another device on this network over HTTPS.</p>
+			</div>
+		} else {
+			if v.CanPair {
+				<form class="panel" method="post" action="/devices/pair">
+					<p>Pair a phone or another device on this network: it scans a one-time code and gets a sign-in of its own, which you can revoke here.</p>
+					<div class="form-actions">
+						<button type="submit" class="primary">Pair a device</button>
+					</div>
+				</form>
+			}
+			if v.Error != "" {
+				<p class="error" role="alert">{ v.Error }</p>
+			}
+			<section class="panel" aria-labelledby="devices-h">
+				<h2 id="devices-h">Paired devices</h2>
+				if len(v.List) == 0 && v.Error == "" {
+					<p class="muted">No device is paired.</p>
+				}
+				<ul class="msgs">
+					for _, d := range v.List {
+						<li class="task" data-device={ d.ID }>
+							<div class="task-main">
+								<strong>{ d.Name }</strong>
+								<span class="muted">{ d.ID }</span>
+								<form class="msg-ack" method="post" action={ templ.SafeURL("/devices/" + d.ID + "/revoke") }>
+									<button type="submit" class="danger">Revoke</button>
+								</form>
+							</div>
+							<dl class="task-meta">
+								<div><dt>paired</dt><dd>{ d.Created.Local().Format("2006-01-02 15:04") }</dd></div>
+								<div><dt>last seen</dt><dd>{ d.LastSeen.Local().Format("2006-01-02 15:04") }</dd></div>
+							</dl>
+						</li>
+					}
+				</ul>
+			</section>
+		}
+	}
+}
+
+// mintPage shows a fresh pairing code as a QR code and as its link.
+templ mintPage(v mintView) {
+	@shell("Pair a device", "devices") {
+		<p class="crumb"><a href="/devices">Devices</a> / <span>Pair a device</span></p>
+		<section class="panel pair">
+			<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
+			<div class="qr">
+				@v.QR
+			</div>
+			<p class="pair-url"><code>{ v.URL }</code></p>
+			<p class="muted">The device warns that the certificate is self-signed: check that its SHA-256 fingerprint is the one munsu serve printed before you go on.</p>
+		</section>
+	}
+}
+
+// pairPage asks before it pairs, so a link preview or prefetch cannot use the code up.
+templ pairPage(v pairView) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head("Pair this device", false)
+		<body class="login-body">
+			<main class="login">
+				@brand()
+				<h1>Pair this device</h1>
+				<p class="muted">This device gets its own sign-in to the workbench, which the machine running munsu can revoke.</p>
+				<form method="post" action="/pair" class="login-form">
+					<input type="hidden" name="code" value={ v.Code }/>
+					<label for="name">Device name</label>
+					<input id="name" name="name" maxlength="48" autocomplete="off" value={ v.Name } required/>
+					<button type="submit" class="primary">Pair</button>
+				</form>
+			</main>
+		</body>
+	</html>
+}
+
+// pairDone is a pairing that did not happen, with why.
+templ pairDone(title, msg string) {
+	<!DOCTYPE html>
+	<html lang="en">
+		@head(title, false)
+		<body class="login-body">
+			<main class="login">
+				@brand()
+				<h1>{ title }</h1>
+				<p class="error" role="alert">{ msg }</p>
+			</main>
+		</body>
+	</html>
+}
