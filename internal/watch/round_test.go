@@ -768,13 +768,45 @@ func TestHandinRequiredChecks(t *testing.T) {
 		t.Fatalf("ReadChecks(%s) = %+v, %v; want failed record", sha1, rec, err)
 	}
 
-	// Commit ready.txt and hand in -> checks pass and round 1 opens.
+	// Commit ready.txt and hand in, with a check that waits: the checks run off the flock, which
+	// another command takes meanwhile to record a hand-in, so their result is stale: no record,
+	// no round, a logged cause, and the hand-in stays pending.
 	s, err := f.sd("t1", "soldier-1").Seat()
 	noErr(t, err)
 	noErr(t, os.WriteFile(filepath.Join(s.Tree.Path, "ready.txt"), []byte("ok"), 0o600))
 	git(t, s.Tree.Path, "add", "ready.txt")
 	git(t, s.Tree.Path, "commit", "-m", "add ready.txt")
+	sha2 := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	noErr(t, task.Done(context.Background(), f.seatEnv("t1", "soldier-1"), "", []byte("with ready.txt")))
+	started, release := f.path("started"), f.path("release")
+	p := f.e.Config.Projects["p"]
+	marker := p.RequiredChecks
+	p.RequiredChecks = append(slices.Clone(marker), config.RequiredCheck{Name: "wait",
+		Command: []string{"sh", "-c", "touch " + started + "; while [ ! -e " + release + " ]; do sleep 0.02; done"}, Timeout: time.Minute})
+	f.e.Config.Projects["p"] = p
+	passed := make(chan struct{})
+	go func() { f.files(); close(passed) }()
+	for !exists(started) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	lk, err := store.TryLockTasks(f.e.Home, []string{"t1"})
+	if err != nil {
+		t.Fatalf("the task flock is held while the checks run: %v", err)
+	}
+	noErr(t, f.dir("t1").WriteHandedIn(sha1))
+	lk.Unlock()
+	noErr(t, os.WriteFile(release, nil, 0o600))
+	<-passed
+	if _, err := f.dir("t1").ReadChecks(sha2); err == nil || exists(f.dir("t1").Round()) ||
+		!slices.ContainsFunc(f.logs, func(l string) bool {
+			return strings.Contains(l, "stays pending") && strings.Contains(l, "discarded as stale")
+		}) {
+		t.Fatalf("a stale check run recorded %v, opened a round %v; logs %q", err == nil, exists(f.dir("t1").Round()), f.logs)
+	}
+
+	// The same hand-in with nothing moving -> checks pass and round 1 opens.
+	p.RequiredChecks = marker
+	f.e.Config.Projects["p"] = p
 	f.files()
 	if !exists(f.dir("t1").Round()) {
 		t.Fatal("round did not open after passing required checks")

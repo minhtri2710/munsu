@@ -353,51 +353,45 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdi
 	if err != nil {
 		return 0, taskdir.Round{}, stopped(e, id, err)
 	}
-	defer lk.Unlock()
-	t, err := loadLocked(e, id)
+	defer func() {
+		if lk != nil {
+			lk.Unlock()
+		}
+	}()
+	t, sha, err := reviewSha(ctx, e, id, by)
 	if err != nil {
 		return 0, taskdir.Round{}, err
 	}
-	s := t.HandinSeat()
-	if s == "" {
-		return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("task %s has no hand-in seat to review", id), Step: t.endStep(e.dead(t))}
-	}
-	var sha string
-	if t.Layout.ReviewOnDemand {
-		// Its readers run only now, so their passes are checked now, as a start checks the others'.
-		if err := t.verify(e, nil, true); err != nil {
+	if len(e.Config.RequiredChecks(t.Project)) > 0 && t.CheckGate(e, sha) != nil {
+		// The checks run off the flock, so the task can move on meanwhile: their result is
+		// recorded only while it is still the same run, hand-in and sha to review.
+		at, err := t.ChecksAt(sha)
+		if err != nil {
 			return 0, taskdir.Round{}, err
 		}
-		if sha, err = t.HandedIn(); err != nil {
+		lk.Unlock()
+		rec, rerr := t.RunRequiredChecks(ctx, e, sha)
+		if lk, err = lockFor(e, id, by, ""); err != nil {
+			return 0, taskdir.Round{}, stopped(e, id, err)
+		}
+		if rerr != nil {
+			return 0, taskdir.Round{}, rerr
+		}
+		now, nsha, err := reviewSha(ctx, e, id, by)
+		if err == nil && nsha != sha {
+			err = &StaleChecks{ID: id, Sha: sha, Why: "the sha to review moved to " + nsha}
+		}
+		if err == nil {
+			err = now.RecordChecks(e, at, rec)
+		}
+		if s := (*StaleChecks)(nil); errors.As(err, &s) {
+			return 0, taskdir.Round{}, &refusal.Refusal{Why: s.Error(), Step: "run munsu review " + id + " again", Cause: s}
+		}
+		if err != nil {
 			return 0, taskdir.Round{}, err
 		}
-		if sha == "" {
-			return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("%s has handed nothing in, so there is nothing to review", t.tag(s)), Step: fmt.Sprintf("wait for its hand-in with munsu inbox %s --wait, then run munsu review %s again", id, id)}
-		}
-	} else {
-		if sha, err = t.Tip(ctx, e, s); err != nil {
-			return 0, taskdir.Round{}, err
-		}
-		if sha == t.BaseSha {
-			return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("the head of %s is still the task's base sha %s, so there is nothing to review", t.tag(s), sha), Step: fmt.Sprintf("have it commit its work (munsu send %s TEXT), then run munsu review %s again", t.tag(s), id)}
-		}
-	}
-	rs, err := t.dir.Rounds()
-	if err != nil {
-		return 0, taskdir.Round{}, err
-	}
-	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != taskdir.RoundStalled && rs[n-1].Sha == sha {
-		return 0, taskdir.Round{}, &refusal.Refusal{Why: fmt.Sprintf("the head of task %s is still %s (%s)", id, sha, rs[n-1].Outcome), Step: "a managed review runs only after STALLED or a new hand-in commit"}
-	}
-	if len(e.Config.RequiredChecks(t.Project)) > 0 {
-		if err := t.CheckGate(e, sha); err != nil {
-			rec, rerr := t.RunRequiredChecks(ctx, e, sha)
-			if rerr != nil {
-				return 0, taskdir.Round{}, rerr
-			}
-			if !rec.Passed {
-				return 0, taskdir.Round{}, t.CheckGate(e, sha)
-			}
+		if t = now; !rec.Passed {
+			return 0, taskdir.Round{}, t.CheckGate(e, sha)
 		}
 	}
 	n, superseded, err = t.OpenRound(ctx, e, sha)
@@ -405,6 +399,47 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdi
 		wake = true
 	}
 	return n, superseded, err
+}
+
+// reviewSha loads task id under the flock its caller holds and returns the sha a review of it
+// opens a round on, or the refusal of that review before any check runs.
+func reviewSha(ctx context.Context, e Env, id, by string) (*Task, string, error) {
+	t, err := loadLocked(e, id)
+	if err != nil {
+		return nil, "", err
+	}
+	s := t.HandinSeat()
+	if s == "" {
+		return nil, "", &refusal.Refusal{Why: fmt.Sprintf("task %s has no hand-in seat to review", id), Step: t.endStep(e.dead(t))}
+	}
+	var sha string
+	if t.Layout.ReviewOnDemand {
+		// Its readers run only now, so their passes are checked now, as a start checks the others'.
+		if err := t.verify(e, nil, true); err != nil {
+			return nil, "", err
+		}
+		if sha, err = t.HandedIn(); err != nil {
+			return nil, "", err
+		}
+		if sha == "" {
+			return nil, "", &refusal.Refusal{Why: fmt.Sprintf("%s has handed nothing in, so there is nothing to review", t.tag(s)), Step: fmt.Sprintf("wait for its hand-in with munsu inbox %s --wait, then run munsu review %s again", id, id)}
+		}
+	} else {
+		if sha, err = t.Tip(ctx, e, s); err != nil {
+			return nil, "", err
+		}
+		if sha == t.BaseSha {
+			return nil, "", &refusal.Refusal{Why: fmt.Sprintf("the head of %s is still the task's base sha %s, so there is nothing to review", t.tag(s), sha), Step: fmt.Sprintf("have it commit its work (munsu send %s TEXT), then run munsu review %s again", t.tag(s), id)}
+		}
+	}
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return nil, "", err
+	}
+	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != taskdir.RoundStalled && rs[n-1].Sha == sha {
+		return nil, "", &refusal.Refusal{Why: fmt.Sprintf("the head of task %s is still %s (%s)", id, sha, rs[n-1].Outcome), Step: "a managed review runs only after STALLED or a new hand-in commit"}
+	}
+	return t, sha, nil
 }
 
 // dead maps each reader of t's open round that reads dead, and has no verdict, to its step. A

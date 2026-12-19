@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
@@ -143,11 +144,66 @@ func TestRequiredChecksGate(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
-	if _, err := tk.RunRequiredChecks(ctx, f.e, sha2); err == nil || !strings.Contains(err.Error(), "cut short") {
-		t.Fatalf("RunRequiredChecks on a cancelled run = %v, want cut short", err)
+	if _, err := RunChecks(ctx, f.e, "t1", sha2); err == nil || !strings.Contains(err.Error(), "cut short") {
+		t.Fatalf("RunChecks on a cancelled run = %v, want cut short", err)
 	}
 	if rec, err := tk.dir.ReadChecks(sha2); err != nil || !rec.Passed {
 		t.Fatalf("checks record after a cut run = %+v, %v; want the earlier pass kept", rec, err)
+	}
+}
+
+// TestRequiredChecksOffFlock: the checks run without the task flock, so another command takes it
+// meanwhile, and their result is recorded only if the task's run, rounds and hand-in are still
+// the ones they started under; a stale result is refused with its cause and records nothing.
+func TestRequiredChecksOffFlock(t *testing.T) {
+	t.Parallel()
+	check := func(e Env, sha string) error { _, err := RunChecks(context.Background(), e, "t1", sha); return err }
+	review := func(e Env, _ string) error { _, _, err := Review(context.Background(), e, "t1", ""); return err }
+	moved := func(tk *Task, sha string) error { return tk.dir.WriteHandedIn(sha) }
+	for _, tc := range []struct {
+		name string
+		run  func(e Env, sha string) error
+		// meanwhile runs under the task flock while the checks run.
+		meanwhile func(tk *Task, sha string) error
+		err       string
+	}{
+		{"check: the hand-in moves while the checks run", check, moved, "discarded as stale…hand-in…was recorded while they ran…munsu check --task t1 again"},
+		{"check: nothing moves while the checks run", check, func(*Task, string) error { return nil }, ""},
+		{"review: the hand-in moves while the checks run", review, moved, "discarded as stale…hand-in…was recorded while they ran…munsu review t1 again"},
+		{"review: nothing moves while the checks run", review, func(*Task, string) error { return nil }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			f.work(tk)
+			sha, err := tk.Tip(context.Background(), f.e, "soldier-1")
+			noErr(t, err)
+			dir := t.TempDir()
+			started, release := filepath.Join(dir, "started"), filepath.Join(dir, "release")
+			f.e.Config.Projects["p"] = config.Project{Path: f.primary, RequiredChecks: []config.RequiredCheck{{Name: "wait",
+				Command: []string{"sh", "-c", "touch " + started + "; while [ ! -e " + release + " ]; do sleep 0.02; done"}, Timeout: time.Minute}}}
+			done := make(chan error, 1)
+			go func() { done <- tc.run(f.e, sha) }()
+			for _, err := os.Stat(started); err != nil; _, err = os.Stat(started) {
+				time.Sleep(10 * time.Millisecond)
+			}
+			lk, err := store.TryLockTasks(f.e.Home, []string{"t1"})
+			if err != nil {
+				t.Fatalf("the task flock is held while the checks run: %v", err)
+			}
+			err = tc.meanwhile(tk, git(t, f.primary, "rev-parse", "HEAD"))
+			lk.Unlock()
+			noErr(t, err)
+			noErr(t, os.WriteFile(release, nil, 0o600))
+			err = <-done
+			want(t, err, tc.err)
+			_, rerr := tk.dir.ReadChecks(sha)
+			rs, _ := tk.dir.Rounds()
+			if recorded := rerr == nil; recorded != (tc.err == "") || len(rs) > 0 && tc.err != "" {
+				t.Fatalf("checks recorded %v (%v), rounds %v; want recorded %v and a stale run to open none", recorded, rerr, rs, tc.err == "")
+			}
+		})
 	}
 }
 

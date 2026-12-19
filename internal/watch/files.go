@@ -926,9 +926,13 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		return
 	}
 	dup, unread := false, false
+	var at task.ChecksAt
 	w.locked(ctx, t, func(t *task.Task) {
 		var err error
-		if dup, _, err = duplicate(t, h.Sha); err != nil {
+		if at, err = t.ChecksAt(h.Sha); err != nil {
+			w.unread(t, err)
+			unread = true
+		} else if dup, _, err = duplicate(t, h.Sha); err != nil {
 			w.unread(t, err)
 			unread = true
 		} else if dup {
@@ -947,6 +951,9 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	var held []plugin.Result
 	var notices []plugin.Notice
 	var cut error
+	// checks is the run of the required checks, recorded under the flock only if the task did not
+	// move on while they ran.
+	var checks *taskdir.CheckRecord
 	summary := w.seatDir(t, s).Body(req)
 	w.off(func() {
 		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.sys.tipWait)
@@ -968,15 +975,11 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 					cut = cerr
 				} else if cerr != nil {
 					refusal = cerr.Error()
-				} else if !rec.Passed {
-					if gerr := t.CheckGate(e, h.Sha); gerr != nil {
-						refusal = gerr.Error()
-					} else {
-						refusal = fmt.Sprintf("required checks failed for %s", h.Sha)
-					}
+				} else {
+					checks = &rec
 				}
 			}
-			if refusal == "" {
+			if refusal == "" && cut == nil && (checks == nil || checks.Passed) {
 				for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: hook.Done, Event: hook.Done.Event(t.UUID, req), Project: t.Project,
 					Context: t.DoneContext(e, s, h.Sha, summary)}) {
 					notices = append(notices, r.Notices...)
@@ -997,6 +1000,9 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	}
 	if refusal == "" && retry {
 		w.locked(ctx, t, func(t *task.Task) {
+			if !w.recordChecks(t, s, req, at, checks) {
+				return
+			}
 			w.pluginNotices(t, notices)
 			b := w.retry(t, s, req)
 			next := b.next.UTC().Truncate(time.Second)
@@ -1015,6 +1021,17 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 	}
 	delete(w.backs, req)
 	w.locked(ctx, t, func(t *task.Task) {
+		if checks != nil {
+			if !w.recordChecks(t, s, req, at, checks) {
+				return
+			}
+			if !checks.Passed {
+				refusal = fmt.Sprintf("required checks failed for %s", h.Sha)
+				if gerr := t.CheckGate(e, h.Sha); gerr != nil {
+					refusal = gerr.Error()
+				}
+			}
+		}
 		w.unhold(t, s, req)
 		w.pluginNotices(t, notices)
 		p := filepath.Join(w.seatDir(t, s).Handin(), req)
@@ -1062,6 +1079,21 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 			w.record(t, p, taskdir.Answer{Handin: h, Result: "ok"})
 		}
 	})
+}
+
+// recordChecks records rec, the required checks of seat s's hand-in req run since at, under
+// the flock; nil is no run. A run the task moved on from, or one whose record cannot be written,
+// is logged once and leaves the hand-in pending, so a later pass runs its checks again.
+func (w *watcher) recordChecks(t *task.Task, s, req string, at task.ChecksAt, rec *taskdir.CheckRecord) bool {
+	if rec == nil {
+		return true
+	}
+	err := t.RecordChecks(w.e, at, *rec)
+	if err == nil {
+		return true
+	}
+	w.once(t.ID, key{"checks", req}, fmt.Sprintf("%s/%s hand-in %s stays pending: %v", t.ID, s, req, err))
+	return false
 }
 
 // failedSha refuses hand-in req of seat s, to the seat and the lead, when a round failed its sha:

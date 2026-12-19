@@ -39,19 +39,53 @@ func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord,
 	if err := ValidateID(id); err != nil {
 		return taskdir.CheckRecord{}, err
 	}
+	// The flock is held only to read what the run is bound to and to record its result, so
+	// other commands and watcher passes on the task go on while the checks run.
 	lk, err := lockFor(e, id, "", "")
 	if err != nil {
 		return taskdir.CheckRecord{}, stopped(e, id, err)
 	}
-	defer lk.Unlock()
-	t, err := loadLocked(e, id)
+	t, at, err := checksOf(ctx, e, id, sha)
+	lk.Unlock()
 	if err != nil {
 		return taskdir.CheckRecord{}, err
+	}
+	if len(e.Config.RequiredChecks(t.Project)) == 0 {
+		return taskdir.CheckRecord{UUID: at.UUID, Sha: at.Sha, Passed: true, At: e.Sys.now().UTC()}, nil
+	}
+	rec, err := t.RunRequiredChecks(ctx, e, at.Sha)
+	if err != nil {
+		return rec, err
+	}
+	if lk, err = lockFor(e, id, "", ""); err != nil {
+		return taskdir.CheckRecord{}, stopped(e, id, err)
+	}
+	defer lk.Unlock()
+	t, now, err := checksOf(ctx, e, id, sha)
+	if err == nil && now.Sha != at.Sha {
+		err = &StaleChecks{ID: id, Sha: at.Sha, Why: "the sha to check moved to " + now.Sha}
+	}
+	if err == nil {
+		err = t.RecordChecks(e, at, rec)
+	}
+	if s := (*StaleChecks)(nil); errors.As(err, &s) {
+		return taskdir.CheckRecord{}, &refusal.Refusal{Why: s.Error(), Step: "run munsu check --task " + id + " again", Cause: s}
+	}
+	return rec, err
+}
+
+// checksOf loads task id under the flock its caller holds and what a run of its checks on sha
+// is bound to; an empty sha is the latest round's, else the unreviewed hand-in's, else the
+// hand-in seat's tip.
+func checksOf(ctx context.Context, e Env, id, sha string) (*Task, ChecksAt, error) {
+	t, err := loadLocked(e, id)
+	if err != nil {
+		return nil, ChecksAt{}, err
 	}
 	if sha == "" {
 		rs, err := t.dir.Rounds()
 		if err != nil {
-			return taskdir.CheckRecord{}, err
+			return nil, ChecksAt{}, err
 		}
 		switch {
 		case len(rs) > 0:
@@ -62,24 +96,88 @@ func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord,
 			} else if s := t.HandinSeat(); s != "" {
 				sha, err = t.Tip(ctx, e, s)
 				if err != nil {
-					return taskdir.CheckRecord{}, err
+					return nil, ChecksAt{}, err
 				}
 			}
 		}
 	}
 	if !taskdir.ValidSHA(sha) {
-		return taskdir.CheckRecord{}, &refusal.Refusal{
+		return nil, ChecksAt{}, &refusal.Refusal{
 			Why:  fmt.Sprintf("task %s: %q is not a valid 40-hex commit sha for required checks", id, esc.OneLine(sha)),
 			Step: "pass a full 40-hex commit sha, or hand in a commit first",
 		}
 	}
-	return t.RunRequiredChecks(ctx, e, sha)
+	at, err := t.ChecksAt(sha)
+	return t, at, err
+}
+
+// ChecksAt is what a run of required checks is bound to, read under the task flock: the task
+// run, the sha, and the round count and hand-in that the sha was current under.
+type ChecksAt struct {
+	UUID, Sha, HandedIn string
+	Rounds              int
+}
+
+// ChecksAt reads what a run of t's checks on sha is bound to; its caller holds the task flock.
+func (t *Task) ChecksAt(sha string) (ChecksAt, error) {
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return ChecksAt{}, err
+	}
+	h, err := t.HandedIn()
+	return ChecksAt{UUID: t.UUID, Sha: sha, HandedIn: h, Rounds: len(rs)}, err
+}
+
+// StaleChecks is a run of required checks whose task moved on while it ran: its result is
+// discarded, never recorded or acted on.
+type StaleChecks struct{ ID, Sha, Why string }
+
+func (s *StaleChecks) Error() string {
+	return fmt.Sprintf("required checks of task %s at %s were discarded as stale: %s while they ran", s.ID, s.Sha, s.Why)
+}
+
+// RecordChecks records rec, a run begun at at, in checks/<sha>.yaml and emits checks.passed or
+// checks.failed, while t, loaded under the task flock its caller holds, is still the task run,
+// round count and hand-in at names; otherwise it writes nothing and returns a *StaleChecks.
+func (t *Task) RecordChecks(e Env, at ChecksAt, rec taskdir.CheckRecord) error {
+	now, err := t.ChecksAt(at.Sha)
+	if err != nil {
+		return err
+	}
+	why := ""
+	switch {
+	case now.UUID != at.UUID:
+		why = "the task was stopped and started again"
+	case now.Rounds != at.Rounds:
+		why = fmt.Sprintf("round %d opened", now.Rounds)
+	case now.HandedIn != at.HandedIn:
+		why = "hand-in " + now.HandedIn + " was recorded"
+	}
+	if why != "" {
+		return &StaleChecks{ID: t.ID, Sha: at.Sha, Why: why}
+	}
+	if err := t.dir.WriteChecks(rec); err != nil {
+		return err
+	}
+	kind, detail := taskdir.EventChecksPassed, rec.Sha
+	if !rec.Passed {
+		kind = taskdir.EventChecksFailed
+		var failed []string
+		for _, r := range rec.Results {
+			if !r.OK {
+				failed = append(failed, fmt.Sprintf("%s (exit %d)", r.Name, r.ExitCode))
+			}
+		}
+		detail = fmt.Sprintf("%s: %s", rec.Sha, strings.Join(failed, ", "))
+	}
+	e.event(t.dir, taskdir.Event{Kind: kind, Detail: detail})
+	return nil
 }
 
 // RunRequiredChecks checks out the exact commit sha into an isolated shared clone under
-// e.Home.Tmp(), executes every configured required_check for t.Project with checkEnv, records
-// the SHA-bound evidence in checks/<sha>.yaml, and emits checks.passed or checks.failed. A ctx
-// that ends during the run records nothing and returns its error.
+// e.Home.Tmp() and executes every configured required_check for t.Project with checkEnv. It
+// takes no flock and writes nothing: RecordChecks records the result. A ctx that ends during
+// the run returns its error.
 func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdir.CheckRecord, error) {
 	if !taskdir.ValidSHA(sha) {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
@@ -143,30 +241,7 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 	if err := ctx.Err(); err != nil {
 		return taskdir.CheckRecord{}, fmt.Errorf("required checks of %s cut short: %w", sha, err)
 	}
-	rec := taskdir.CheckRecord{
-		UUID:    t.UUID,
-		Sha:     sha,
-		Passed:  allOK,
-		Results: results,
-		At:      e.Sys.now().UTC(),
-	}
-	if err := t.dir.WriteChecks(rec); err != nil {
-		return rec, err
-	}
-	kind := taskdir.EventChecksPassed
-	detail := sha
-	if !allOK {
-		kind = taskdir.EventChecksFailed
-		var failed []string
-		for _, r := range results {
-			if !r.OK {
-				failed = append(failed, fmt.Sprintf("%s (exit %d)", r.Name, r.ExitCode))
-			}
-		}
-		detail = fmt.Sprintf("%s: %s", sha, strings.Join(failed, ", "))
-	}
-	e.event(t.dir, taskdir.Event{Kind: kind, Detail: detail})
-	return rec, nil
+	return taskdir.CheckRecord{UUID: t.UUID, Sha: sha, Passed: allOK, Results: results, At: e.Sys.now().UTC()}, nil
 }
 
 // CheckGate verifies that every configured required_check for t.Project has a recorded passing
