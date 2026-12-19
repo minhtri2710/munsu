@@ -174,7 +174,7 @@ func (t *Task) RecordChecks(e Env, at ChecksAt, rec taskdir.CheckRecord) error {
 	return nil
 }
 
-// RunRequiredChecks checks out the exact commit sha into an isolated shared clone under
+// RunRequiredChecks checks out the exact commit sha into an isolated local clone under
 // e.Home.Tmp() and executes every configured required_check for t.Project with checkEnv. It
 // takes no flock and writes nothing: RecordChecks records the result. A ctx that ends during
 // the run returns its error.
@@ -213,8 +213,8 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 			Step: "ensure the commit is fetched into the primary repository before running required checks",
 		}
 	}
-	// A shared clone writes nothing into the primary's .git; it borrows the primary's objects for
-	// this run only.
+	// The clone writes nothing into the primary's .git and owns the objects it checks, so a gc in
+	// the primary cannot take them during the run.
 	p, _ := worktree.Core(worktree.Clone, g, tmpBase)
 	tree, err := p.Acquire(ctx, worktree.Spec{Primary: primary, Dest: filepath.Join(tmpBase, "tree"), Sha: sha, Reader: true})
 	if err != nil {

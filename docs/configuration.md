@@ -82,9 +82,9 @@ A missing user asset falls back to its embedded counterpart, but an invalid user
 
 - `direct`: writers share the primary checkout. In a direct task, only the hand-in seat commits.
 - `git-worktree`: seats get separate Git worktrees where configured. munsu runs each `git worktree add`/`remove` on one repo alone, under a lock file `~/.munsu/trees/.wt-<hash>.lock` keyed by the repo's git dir, so parallel tasks and seats never collide on `.git/worktrees`.
-- `clone`: seats get separate Git clones where configured.
+- `clone`: seats get separate Git clones where configured. Each is a local clone that owns its objects (hardlinked on one filesystem, copied across), so a branch delete and `git gc --prune=now` in the primary never take what a clone reads.
 
-A read role never reads the primary checkout, which a direct writer may move past the sha its round reviews. With no `worktree` of its own it gets a tree of its own at that sha every spawn: a `git-worktree` in a `git-worktree` project, else a temporary `clone --shared` under the task's trees, which adds no worktree or ref to the primary and goes when the reader is respawned or stopped; never a plugin's. A read role may set `worktree: clone` or `git-worktree` itself; `munsu check` and `munsu start` refuse `worktree: direct` or a plugin on a read role.
+A read role never reads the primary checkout, which a direct writer may move past the sha its round reviews. With no `worktree` of its own it gets a tree of its own at that sha every spawn: a `git-worktree` in a `git-worktree` project, else a temporary local clone under the task's trees, which adds no worktree or ref to the primary, writes nothing into its `.git` and goes when the reader is respawned or stopped; never a plugin's. A read role may set `worktree: clone` or `git-worktree` itself; `munsu check` and `munsu start` refuse `worktree: direct` or a plugin on a read role.
 
 These are core providers, not plugins. Additional providers and external integrations can use plugins, installed under `~/.munsu/plugins/<name>/` with a `plugin.yaml` manifest and an executable. See [`worktree.Core`](../internal/worktree/worktree.go) and [`plugin.Manifest`](../internal/plugin/plugin.go).
 
@@ -101,7 +101,7 @@ projects:
       - {name: test, command: [go, test, ./...], timeout: 10m}
 ```
 
-Each check runs in a temporary shared clone of the sha, with the seat's environment allow-list,
+Each check runs in a temporary local clone of the sha, with the seat's environment allow-list,
 not the lead's, a private `TMPDIR`, and no system or global git config. `timeout` defaults to
 2m. A hand-in runs them before its round opens; `munsu check --task <id> [--sha SHA]` runs them
 for the latest round's sha, or the hand-in's. The record, `checks/<sha>.yaml` in the task dir,

@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -472,34 +471,49 @@ func TestDirect(t *testing.T) {
 	}
 }
 
-func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
-	prim, _, second := primary(t)
-	dest := filepath.Join(tempDir(t), "reader")
-	g, _ := hostGit(t)
-	p, _ := Core("clone", g, filepath.Dir(dest))
-	if _, err := p.Acquire(context.Background(), Spec{Primary: prim, Dest: dest, Sha: second, Reader: true}); err != nil {
-		t.Fatal(err)
-	}
-	alt, err := os.ReadFile(filepath.Join(dest, ".git", "objects", "info", "alternates"))
-	if err != nil || strings.TrimSpace(string(alt)) != filepath.Join(prim, ".git", "objects") {
-		t.Fatalf("alternates %q (%v), want the primary's object store", alt, err)
-	}
-	inodes := func(root string) map[uint64]string {
-		m := map[uint64]string{}
-		filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
-			if err == nil && d.Type().IsRegular() {
-				fi, _ := d.Info()
-				m[fi.Sys().(*syscall.Stat_t).Ino] = path
+// TestCloneOwnsObjects: a reader's clone at a sha only a branch holds adds no ref and writes nothing
+// in the primary's .git, and still reads that commit once the branch is deleted and the primary
+// prunes with gc --prune=now.
+func TestCloneOwnsObjects(t *testing.T) {
+	prim, _, _ := primary(t)
+	git(t, prim, "switch", "-q", "-c", "gone")
+	noErr(t, os.WriteFile(filepath.Join(prim, "b.txt"), []byte("kept\n"), 0o644))
+	git(t, prim, "add", "b.txt")
+	git(t, prim, "commit", "-q", "-m", "gone")
+	sha := git(t, prim, "rev-parse", "HEAD")
+	git(t, prim, "switch", "-q", "main")
+	gitdir := func() string {
+		var b strings.Builder
+		filepath.WalkDir(filepath.Join(prim, ".git"), func(path string, d os.DirEntry, err error) error {
+			if fi, ierr := d.Info(); err == nil && ierr == nil && path != filepath.Join(prim, ".git", "index") {
+				fmt.Fprintln(&b, path, fi.Size(), fi.ModTime().UnixNano())
 			}
 			return nil
 		})
-		return m
+		return git(t, prim, "for-each-ref") + "\n" + b.String()
 	}
-	prims := inodes(filepath.Join(prim, ".git", "objects"))
-	for ino, path := range inodes(filepath.Join(dest, ".git")) {
-		if p, ok := prims[ino]; ok {
-			t.Errorf("%s is hardlinked to the primary's %s", path, p)
-		}
+	before := gitdir()
+	dest := filepath.Join(tempDir(t), "reader")
+	g, _ := hostGit(t)
+	p, _ := Core("clone", g, filepath.Dir(dest))
+	if _, err := p.Acquire(context.Background(), Spec{Primary: prim, Dest: dest, Sha: sha, Reader: true}); err != nil {
+		t.Fatal(err)
+	}
+	if after := gitdir(); after != before {
+		t.Fatalf("the clone changed the primary's .git:\n%s\nwant\n%s", after, before)
+	}
+	git(t, prim, "branch", "-q", "-D", "gone")
+	git(t, prim, "reflog", "expire", "--all", "--expire=now", "--expire-unreachable=now")
+	git(t, prim, "gc", "-q", "--prune=now")
+	if _, err := exec.Command("git", "-C", prim, "cat-file", "-e", sha).CombinedOutput(); err == nil {
+		t.Fatalf("the primary's gc kept %s; the row proves nothing", sha)
+	}
+	git(t, dest, "cat-file", "-e", sha)
+	if head := git(t, dest, "log", "-1", "--format=%H"); head != sha {
+		t.Fatalf("log -1 = %s, want %s", head, sha)
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, "b.txt")); err != nil || string(b) != "kept\n" {
+		t.Fatalf("b.txt = %q, %v", b, err)
 	}
 }
 

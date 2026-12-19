@@ -494,8 +494,12 @@ func (w gitWorktree) Release(ctx context.Context, t Tree) error {
 
 type clone struct{ core }
 
-// Acquire clones through alternates, so the clone never hardlinks the primary's objects
-// and writes only its own store, then checks out before the tree reaches a seat.
+// Acquire makes a local clone that owns every object it reads: on one filesystem git hardlinks
+// the primary's object files, which git never rewrites in place, so a gc --prune in the primary
+// drops only its own names and the clone keeps its inodes; across filesystems git copies them,
+// which an explicit --local would refuse with a cross-device link error.
+// The clone writes nothing into the primary's .git and adds no ref there, then checks out before
+// the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
 	left, link, err := checkDest(c.root, s.Dest)
@@ -512,7 +516,7 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 			return Tree{}, err
 		}
 	}
-	if _, err := c.in(s.Primary).Run(ctx, "clone", "--shared", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
+	if _, err := c.in(s.Primary).Run(ctx, "clone", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
 		return Tree{}, err
 	}
 	args := []string{"checkout", "-b", s.Branch, s.Base}
