@@ -51,11 +51,19 @@ var verifyLayouts = map[string]string{
 	// configured's reviewer takes its model and effort from config.yaml's project roles.
 	"configured": "name: configured\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
 		"  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n",
+	// shared's reader reads the primary its direct writer works in; its args make it a pass of
+	// its own.
+	"shared": "name: shared\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, args: [--x], prompt: reviewer.md}\n",
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
-// tempReply leaves the reply as a temp file its write never renamed.
-type sim struct{ busy, busyLink, ack, touch, reply, tempReply, planted bool }
+// tempReply leaves the reply as a temp file its write never renamed; untouched names the one
+// seat that never touches.
+type sim struct {
+	busy, busyLink, ack, touch, reply, tempReply, planted bool
+	untouched                                             string
+}
 
 var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
 
@@ -172,8 +180,10 @@ func (m sim) step(h *simHost, id string, sd taskdir.SeatDir) {
 		if taskdir.IsTemp(msg.Name()) {
 			continue
 		}
+		// A seat acts on a message once: it touches only before it acks.
+		_, acked := os.Lstat(filepath.Join(sd.Ack(), msg.Name()))
 		once(m.ack, filepath.Join(sd.Ack(), msg.Name()), "")
-		once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
+		once(m.touch && s != m.untouched && acked != nil, filepath.Join(cwd, "munsu-verify"), "")
 		once(m.reply, filepath.Join(sd.Outbox(), "r-"+msg.Name()), string(taskdir.Message(id+"/"+s, id+"/lead", false, []byte("done"))))
 		once(m.tempReply, filepath.Join(sd.Outbox(), store.TempPrefix+"r-"+msg.Name()), string(taskdir.Message(id+"/"+s, id+"/lead", false, []byte("done"))))
 	}
@@ -229,6 +239,9 @@ func TestVerify(t *testing.T) {
 		{"a role lists the harness with another", "either", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, "", 0, allSteps, false, "soldier-1 git-worktree: " + pass, "", ""},
 		{"a role's model and effort from config.yaml", "configured", "", "", nil, "", 0, allSteps, false, "reviewer-1.r1 git-worktree: " + pass, "", ""},
+		{"a direct reader's ring needs its own touch and not its writer's", "shared", "", "direct", nil, "", 0, sim{busy: true, ack: true, touch: true, reply: true, untouched: "reviewer-1.r1"}, true,
+			"soldier-1 direct: " + pass + " | reviewer-1.r1 direct: spawn idle !ring plant", "not within", "failed its live pass for direct;"},
+		{"a direct reader that touches", "shared", "", "direct", nil, "", 0, allSteps, false, "soldier-1 direct: " + pass + " | reviewer-1.r1 direct: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -299,6 +312,9 @@ func TestVerify(t *testing.T) {
 				if tc.layout == "configured" {
 					model, effort = "m3", "low"
 				}
+				if p.Seat == "reviewer-1.r1" && tc.layout == "shared" {
+					args = []string{"--x"}
+				}
 				if p.Version != "1.0" || p.Args != argsKey(adapter, model, effort, args...) {
 					t.Fatalf("%s: version %s args %s", p.Seat, p.Version, p.Args)
 				}
@@ -324,7 +340,7 @@ func TestVerify(t *testing.T) {
 				}
 			}
 			if warned := slices.ContainsFunc(f.warns, func(w string) bool {
-				return strings.Contains(w, "layout pw does not validate") && strings.Contains(w, "a read role uses only clone or git-worktree, not wt")
+				return strings.Contains(w, "layout pw does not validate") && strings.Contains(w, "a read role uses only direct, clone or git-worktree, not wt")
 			}); warned != (tc.layout == "pw") {
 				t.Fatalf("layout warning %v, warns %q", warned, f.warns)
 			}
@@ -365,11 +381,12 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// verifyHost sets f up for a verify of fake on layout duo, its reader on clone so the writer
-// and the reader are two passes, with no verified rows, and returns the host its seats run on.
-func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
+// verifyHost sets f up for a verify of fake on layout duo, its reader given reader (worktree:
+// clone when empty) so the writer and the reader are two passes, with no verified rows, and
+// returns the host its seats run on.
+func verifyHost(t *testing.T, f *fixture, worktree string, reader ...string) *simHost {
 	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(plantHarness), 0o600))
-	noErr(t, os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600))
+	noErr(t, os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, "+cmp.Or(strings.Join(reader, ""), "worktree: clone"), 1)), 0o600))
 	os.Remove(f.e.Home.Verified())
 	f.e.Config.Projects["p"] = config.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
 	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
@@ -383,8 +400,8 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	return h
 }
 
-func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
-	h := verifyHost(t, f, worktree)
+func verifyRun(t *testing.T, f *fixture, worktree string, reader ...string) ([]Pass, []string, error) {
+	h := verifyHost(t, f, worktree, reader...)
 	_, end := allSteps.start(f.e, h)
 	ps, err := Verify(context.Background(), f.e, "p", "", "fake", false)
 	end()
@@ -397,16 +414,22 @@ func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, err
 }
 
 // TestVerifyFixedCwd: every seat cwd is the same path on every run, so the Human trusts it once.
+// A direct reader shares the primary with the writer, so its ring passes only on its own touch.
 func TestVerifyFixedCwd(t *testing.T) {
-	for worktree, writer := range map[string]string{"git-worktree": "trees/soldier-1", "direct": "repo"} {
-		t.Run(worktree, func(t *testing.T) {
+	for _, tc := range []struct{ name, worktree, reader, writer, readerCwd, readerProvider string }{
+		{"git-worktree", "git-worktree", "", "trees/soldier-1", "trees/reviewer-1.r1", "clone"},
+		{"direct", "direct", "", "repo", "trees/reviewer-1.r1", "clone"},
+		// Its args give it a key of its own, so it is a pass beside the writer's.
+		{"direct reader", "direct", "args: [--x]", "repo", "repo", "direct"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			wantCwds := []string{f.e.Home.Verify(writer), f.e.Home.Verify("trees", "reviewer-1.r1")}
+			wantCwds := []string{f.e.Home.Verify(tc.writer), f.e.Home.Verify(tc.readerCwd)}
 			for range 2 {
-				_, cwds, err := verifyRun(t, f, worktree)
+				ps, cwds, err := verifyRun(t, f, tc.worktree, tc.reader)
 				want(t, err, "")
-				if !slices.Equal(cwds, wantCwds) {
-					t.Fatalf("cwds %q, want %q", cwds, wantCwds)
+				if !slices.Equal(cwds, wantCwds) || len(ps) != 2 || ps[1].Provider != tc.readerProvider {
+					t.Fatalf("cwds %q, want %q; passes %+v", cwds, wantCwds, ps)
 				}
 			}
 		})

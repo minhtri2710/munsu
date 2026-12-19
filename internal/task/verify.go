@@ -122,9 +122,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	if errs := LayoutErrors(e, l); len(errs) > 0 {
 		e.warn(fmt.Sprintf("layout %s does not validate, so munsu start refuses it: %s", l.Name, strings.Join(errs, "; ")))
 	}
-	// As start does, a read role gets a clone or git-worktree tree, never a plugin's.
+	// As start does, a read role gets a core tree, never a plugin's.
 	for name, r := range l.Roles {
-		if r.Access == layout.AccessRead && !worktree.CapsOf(r.Worktree).AtSeat {
+		if r.Access == layout.AccessRead && !slices.Contains(worktree.Names, r.Worktree) {
 			r.Worktree = ""
 			l.Roles[name] = r
 		}
@@ -182,8 +182,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		if access == layout.AccessNone {
 			access = layout.AccessWrite
 		}
+		// Each role keeps the provider its key names, which a reader's own layout picks.
 		roles[name] = layout.Role{Harness: config.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
-			Worktree: r.Worktree, Headless: headless}
+			Worktree: keys[name].Provider, Headless: headless}
 		prompts[name] = []byte(brief)
 		if keys[name].Writer {
 			prompts[name] = []byte(verifyCommit)
@@ -472,8 +473,16 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen)
 	})
 	if add("idle", idle) {
+		// A seat in the primary shares it with the others, so an earlier seat's file is no ack.
+		touch := filepath.Join(s.Tree.Path, "munsu-verify")
+		err := os.Remove(touch)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = nil
+		}
 		msg := NewUUID()
-		err := t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message(taskdir.Lead, t.tag(name), false, []byte(verifyAsk)), 0o600)
+		if err == nil {
+			err = t.dir.WriteFile(filepath.Join(t.SeatDir(name).Inbox(), msg), taskdir.Message(taskdir.Lead, t.tag(name), false, []byte(verifyAsk)), 0o600)
+		}
 		var id proc.Ident
 		if err == nil {
 			id, err = t.ident(name)
@@ -494,7 +503,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		if err == nil {
 			err = wait(func() bool {
 				_, acked := os.Lstat(filepath.Join(t.SeatDir(name).Ack(), msg))
-				_, touched := os.Lstat(filepath.Join(s.Tree.Path, "munsu-verify"))
+				_, touched := os.Lstat(touch)
 				return acked == nil && touched == nil && t.replied(name)
 			})
 		}

@@ -89,8 +89,8 @@ munsu plugin enable notify
 #   worktree    is chosen at acquire, for a seat whose role, project or defaults set
 #               worktree: <plugin>, and the seat keeps it for inspect and release;
 #               context.op acquire, with context.spec {primary, dest, branch, base, sha,
-#               reader}: a plugin makes a writer's tree only, a read role using clone or
-#               git-worktree, so reader is always false: it creates branch at base (a worker's
+#               reader}: a plugin makes a writer's tree only, a read role using direct,
+#               clone or git-worktree, so reader is always false: it creates branch at base (a worker's
 #               base is the hand-in seat's tip) and gets sha empty; acquire and inspect, with
 #               context.path, return the tree
 #               as path, git_dir and common_dir; release, with context.tree {path, git_dir,

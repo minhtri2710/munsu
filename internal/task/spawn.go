@@ -542,7 +542,7 @@ const tmpShape = "<8 hex digits>"
 
 // tree acquires a writer's tree once and verifies or adopts it after (full Adopt with fsck on
 // resume, VerifyFast on normal restart), and gives a reader a fresh tree at its round's sha
-// every spawn.
+// every spawn, or the primary itself once its HEAD is that sha.
 func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, adopt, fresh bool) error {
 	_, r, _ := t.role(name)
 	proj := e.Config.Projects[t.Project]
@@ -596,6 +596,11 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
+		if inPrimary {
+			if err := t.atRound(ctx, e, name, rd); err != nil {
+				return err
+			}
+		}
 		if s.Tree.Path != "" {
 			tree, err := t.owned(ctx, e, name, s)
 			if err == nil {
@@ -633,6 +638,25 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 	// Persisted without fsync so a mid-spawn failure still records s.Tree for cleanup;
 	// spawn's own WriteYAML performs the full fsynced commit.
 	return t.dir.WriteYAMLNoSync(t.SeatDir(name).SeatYAML(), s)
+}
+
+// atRound refuses a reader that reads the primary in place unless the primary's HEAD is the sha
+// its round reviews, so it never reviews another commit than the round names.
+func (t *Task) atRound(ctx context.Context, e Env, name string, rd taskdir.Round) error {
+	primary, err := t.primary(e)
+	if err != nil {
+		return err
+	}
+	head, err := e.Git(primary, e.Config.Projects[t.Project].CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+	if err != nil {
+		return t.gone(e, err)
+	}
+	if head == rd.Sha {
+		return nil
+	}
+	role, _, _ := t.role(name)
+	return &refusal.Refusal{Why: fmt.Sprintf("reader %s/%s reads the primary %s in place, and its HEAD %s is not round %d's sha %s", t.ID, name, primary, head, rd.N, rd.Sha),
+		Step: fmt.Sprintf("hand in again so a new round reviews HEAD, check out %s at %s in the primary, or set worktree: git-worktree on role %s in layout %s", cmp.Or(t.BaseBranch, "the base branch"), rd.Sha, role, t.Layout.Name)}
 }
 
 // clearLocks removes the tree's git lock files older than boot.

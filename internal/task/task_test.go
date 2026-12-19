@@ -2248,8 +2248,8 @@ func conclude(t *testing.T, f *fixture, tk *Task) {
 }
 
 // TestDirectTask: by default a writer works in the primary on the branch it has checked out,
-// which becomes the task's base, under its own committer identity; a reader keeps its own tree,
-// and neither a resume nor a fresh restart touches the primary.
+// which becomes the task's base, under its own committer identity; a reader reads the primary in
+// place with no committer identity, and neither a resume nor a fresh restart touches the primary.
 func TestDirectTask(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2276,7 +2276,7 @@ func TestDirectTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, _ := tk.seat("reviewer-1.r1")
-	if _, ok := f.execs["reviewer-1.r1"].env["GIT_COMMITTER_EMAIL"]; ok || r.Provider != "git-worktree" {
+	if _, ok := f.execs["reviewer-1.r1"].env["GIT_COMMITTER_EMAIL"]; ok || r.Provider != "direct" || r.Tree.Path != f.primary {
 		t.Fatalf("reader provider %s, env %v", r.Provider, f.execs["reviewer-1.r1"].env)
 	}
 	os.WriteFile(filepath.Join(f.primary, "wip.txt"), []byte("wip\n"), 0o644)

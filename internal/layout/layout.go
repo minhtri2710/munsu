@@ -281,8 +281,8 @@ func (l *Layout) Validate(f Facts) error {
 			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
 				bad("role %s: a read role takes no reports_to or can_spawn", name)
 			}
-			if r.Worktree != "" && !worktree.CapsOf(r.Worktree).AtSeat {
-				bad("role %s: a read role uses only clone or git-worktree, not %s", name, r.Worktree)
+			if r.Worktree != "" && !slices.Contains(worktree.Names, r.Worktree) {
+				bad("role %s: a read role uses only direct, clone or git-worktree, not %s", name, r.Worktree)
 			}
 		case AccessNone:
 		default:

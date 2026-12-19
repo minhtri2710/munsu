@@ -2369,7 +2369,7 @@ roles:
 			os.WriteFile(filepath.Join(f.primary, "cfg"), []byte("precious\n"), 0o644)
 			return StopOpts{}
 		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}, []string{none, `"untrack cfg" and `, `"cfg")`}},
-		{"a move to tasks/.done that fails after the readers' release, then the stop run again", nil, func(f *fixture) StopOpts {
+		{"a move to tasks/.done that fails after the release, then the stop run again", nil, func(f *fixture) StopOpts {
 			f.commit(f.primary, "b.txt")
 			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
@@ -2378,7 +2378,7 @@ roles:
 			os.MkdirAll(done, 0o500)
 			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
-			want(f.t, err, "the seats of t1 are stopped, the trees of t1/reviewer-1.r1 and t1/reviewer-2.r1 are released and every other tree is kept: rename ")
+			want(f.t, err, "the seats of t1 are stopped and every tree is kept: rename ")
 			os.Chmod(done, 0o700)
 			return StopOpts{}
 		}, "main", nil, []string{none, `"b.txt")`}},

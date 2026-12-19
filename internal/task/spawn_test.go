@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -259,23 +260,79 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 }
 
 // TestTreeReaderRound calls tree directly, since restart refuses an ended round's reader first.
+// A reader with no worktree of its own reads the primary in place only in a direct project
+// whose hand-in seat works there too, and then only while the primary's HEAD is its round's sha.
 func TestTreeReaderRound(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ seat, err string }{
-		{"reviewer-1.r1", "reader t1/reviewer-1.r1 is not in the open round"},
-		{"reviewer-1.r2", ""},
-	} {
-		f := newFixture(t)
-		tk := f.mustStart("t1")
-		f.work(tk)
-		for range 2 {
-			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
-				t.Fatal(err)
-			}
+	direct := func(f *fixture) { f.e.Config.Defaults.Worktree = "" }
+	layout := func(from, to string) func(f *fixture) {
+		return func(f *fixture) {
+			direct(f)
+			os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.Replace(duo, from, to, 1)), 0o600)
 		}
-		s, err := tk.seat(tc.seat)
-		noErr(t, err)
-		want(t, tk.tree(context.Background(), f.e, tc.seat, s, false, false), tc.err)
+	}
+	for _, tc := range []struct {
+		name, seat string
+		reviews    int
+		setup      func(f *fixture)
+		after      func(f *fixture, tk *Task)
+		provider   string
+		err        string
+	}{
+		{"a reader of an ended round", "reviewer-1.r1", 2, nil, nil, "", "reader t1/reviewer-1.r1 is not in the open round"},
+		{"a reader of the open round", "reviewer-1.r2", 2, nil, nil, "git-worktree", ""},
+		{"direct project and hand-in seat", "reviewer-1.r1", 1, direct, nil, "direct", ""},
+		{"direct reader once the primary moved past its round's sha", "reviewer-1.r1", 1, direct, func(f *fixture, tk *Task) { f.commit(f.primary, "late.txt") },
+			"", "reader t1/reviewer-1.r1 reads the primary…its HEAD…is not round 1's sha…hand in again…check out main at…worktree: git-worktree on role reviewer in layout duo"},
+		{"direct project, git-worktree hand-in seat", "reviewer-1.r1", 1, layout("prompt: soldier.md", "prompt: soldier.md, worktree: git-worktree"), nil, "git-worktree", ""},
+		{"direct project, reader set to git-worktree", "reviewer-1.r1", 1, layout("prompt: reviewer.md", "prompt: reviewer.md, worktree: git-worktree"), nil, "git-worktree", ""},
+		{"clone project", "reviewer-1.r1", 1, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, nil, "clone", ""},
+		{"plugin project", "reviewer-1.r1", 1, nil, func(f *fixture, tk *Task) {
+			p := f.e.Config.Projects["p"]
+			p.Worktree = "wt"
+			f.e.Config.Projects["p"] = p
+		}, "git-worktree", ""},
+		{"direct council", "advisor-1.r1", 0, func(f *fixture) {
+			direct(f)
+			f.e.Config.Defaults.Layout = "board"
+			os.WriteFile(f.e.Home.Layouts("board.yaml"), []byte(board), 0o600)
+		}, nil, "direct", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			tk := f.mustStart("t1")
+			if tc.reviews > 0 {
+				f.work(tk)
+			}
+			for range tc.reviews {
+				if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.after != nil {
+				tc.after(f, tk)
+			}
+			s, err := tk.seat(tc.seat)
+			noErr(t, err)
+			s.Provider = ""
+			err = tk.tree(context.Background(), f.e, tc.seat, s, false, false)
+			want(t, err, tc.err)
+			if r := (*refusal.Refusal)(nil); tc.err != "" {
+				if strings.Contains(tc.err, "HEAD") && !errors.As(err, &r) {
+					t.Fatalf("err %v is no refusal", err)
+				}
+				return
+			}
+			wts, _ := os.ReadDir(filepath.Join(f.primary, ".git", "worktrees"))
+			inPrimary := s.Tree.Path == f.primary && len(wts) == 0
+			if s.Provider != tc.provider || inPrimary != (tc.provider == "direct") {
+				t.Fatalf("reader provider %s tree %s, worktrees %d", s.Provider, s.Tree.Path, len(wts))
+			}
+		})
 	}
 }
 

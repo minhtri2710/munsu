@@ -81,8 +81,10 @@ A missing user asset falls back to its embedded counterpart, but an invalid user
 ## Worktree providers and plugins
 
 - `direct`: writers share the primary checkout. In a direct task, only the hand-in seat commits.
-- `git-worktree`: seats get separate Git worktrees where configured; this is also the default provider for reader roles without a provider override.
+- `git-worktree`: seats get separate Git worktrees where configured. munsu does not serialize parallel `git worktree add`/`remove` on one repo, so git's `.git/worktrees` updates can collide under heavy parallelism; prefer `direct` or `clone` for that.
 - `clone`: seats get separate Git clones where configured.
+
+A read role with no `worktree` of its own reads the primary checkout in place when the project's provider is `direct` and the hand-in role, if the layout has one, works there too, as in a council; it then starts only while the primary's `HEAD` is the sha its round reviews, and is refused otherwise with the steps to hand in again, check out that sha on the base branch, or give the role `worktree: git-worktree`. Otherwise it gets its own tree: a `clone` in a `clone` project, else a `git-worktree`, never a plugin's. A read role may set `worktree: direct`, `clone` or `git-worktree` itself.
 
 These are core providers, not plugins. Additional providers and external integrations can use plugins, installed under `~/.munsu/plugins/<name>/` with a `plugin.yaml` manifest and an executable. See [`worktree.Core`](../internal/worktree/worktree.go) and [`plugin.Manifest`](../internal/plugin/plugin.go).
 

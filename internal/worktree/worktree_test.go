@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -510,59 +509,6 @@ func TestContainmentRoot(t *testing.T) {
 		if _, err := os.Stat(registered); err != nil {
 			t.Fatalf("%s Release removed outside dir: %v", name, err)
 		}
-	}
-}
-
-func TestGitWorktreeConcurrentAcquireRelease(t *testing.T) {
-	ctx := context.Background()
-	prim, _, second := primary(t)
-	g, _ := hostGit(t)
-	treesDir := filepath.Join(tempDir(t), "trees")
-	noErr(t, os.MkdirAll(treesDir, 0o700))
-
-	if want := repoLockKey(filepath.Join(prim, ".git")); repoLockKey(prim) != want {
-		t.Fatalf("repoLockKey(%q) = %q, want %q", prim, repoLockKey(prim), want)
-	}
-
-	const n = 16
-	var wg sync.WaitGroup
-	errs := make([]error, n)
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			taskRoot := filepath.Join(treesDir, fmt.Sprintf("h%05d", i))
-			if err := os.MkdirAll(taskRoot, 0o700); err != nil {
-				errs[i] = err
-				return
-			}
-			p, _ := Core(GitWorktree, g, taskRoot)
-			dest := filepath.Join(taskRoot, "advisor-1.r1")
-			tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Sha: second, Reader: true})
-			if err != nil {
-				errs[i] = fmt.Errorf("acquire %d: %w", i, err)
-				return
-			}
-			if err := p.Release(ctx, tree); err != nil {
-				errs[i] = fmt.Errorf("release %d: %w", i, err)
-				return
-			}
-			if err := os.Remove(taskRoot); err != nil {
-				errs[i] = fmt.Errorf("rmdir %d: %w", i, err)
-			}
-		}()
-	}
-	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			t.Error(err)
-		}
-	}
-	if list := git(t, prim, "worktree", "list", "--porcelain"); strings.Count(list, "worktree ") != 1 {
-		t.Fatalf("leftover worktrees after concurrent release:\n%s", list)
-	}
-	if _, err := os.Stat(filepath.Join(prim, ".git", ".wt-")); !os.IsNotExist(err) {
-		t.Fatalf("lock file written inside primary repo")
 	}
 }
 

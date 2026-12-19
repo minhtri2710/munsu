@@ -79,7 +79,8 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
    `munsu start <id>` resumes a live task.
 2. Writers work in the project's checkout or, when configured, their own worktree or clone. The
    hand-in seat commits and runs `munsu done -m "summary"`.
-3. The watcher records the hand-in and opens a **round** on that sha with fresh reader seats;
+3. The watcher records the hand-in and opens a **round** on that sha with fresh reader seats, each
+   in the checkout or a tree of its own at that sha;
    with the default `writer` layout it opens none, and the hand-in waits **unreviewed**, never
    passed or delivered, until the lead runs `munsu review <id>`.
    Each reader ends with `munsu done PASS|FAIL|BLOCKED -m "reasons"`. The round waits for every
@@ -172,7 +173,9 @@ name. `munsu config show` prints the config as munsu reads it, `munsu config edi
   --project <project>` runs an adapter's live pass. `munsu start --harness` picks the harness for
   roles that set none.
 - **Worktree providers.** `direct` (writers share the project's checkout), `git-worktree` and
-  `clone` are built in.
+  `clone` are built in. In a `direct` project whose hand-in writer is direct, readers read the
+  checkout in place, at the round's sha; otherwise each reader gets its own tree
+  ([details](docs/configuration.md#worktree-providers-and-plugins)).
 - **Plugins.** An executable with a `plugin.yaml` manifest under `~/.munsu/plugins/<name>/`, enabled
   with `munsu plugin enable <name>`; `munsu plugin --help` documents the hook protocol. The
   built-in `github-delivery` plugin pushes a reviewed commit, opens a PR and tracks its checks
