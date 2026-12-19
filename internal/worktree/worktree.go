@@ -88,37 +88,6 @@ func Core(name string, g Git, root string) (Provider, bool) {
 	return nil, false
 }
 
-// verifyHeadFast resolves HEAD directly in Go for loose objects so VerifyFast avoids a git
-// subprocess on the common path. Any missing, packed, or ambiguous state returns false so the
-// caller falls back to git rev-parse --verify HEAD for exact error parity.
-func verifyHeadFast(t Tree) bool {
-	if t.GitDir == "" || t.CommonDir == "" {
-		return false
-	}
-	b, err := os.ReadFile(filepath.Join(t.GitDir, "HEAD"))
-	if err != nil {
-		return false
-	}
-	head := strings.TrimSpace(string(b))
-	sha := head
-	if ref, ok := strings.CutPrefix(head, "ref: "); ok {
-		ref = strings.TrimSpace(ref)
-		if ref == "" || strings.HasPrefix(ref, "/") || strings.Contains(ref, "..") {
-			return false
-		}
-		rb, err := os.ReadFile(filepath.Join(t.CommonDir, filepath.FromSlash(ref)))
-		if err != nil {
-			return false
-		}
-		sha = strings.TrimSpace(string(rb))
-	}
-	if !isHexSha(sha) {
-		return false
-	}
-	fi, err := os.Stat(filepath.Join(t.CommonDir, "objects", sha[:2], sha[2:]))
-	return err == nil && fi.Mode().IsRegular()
-}
-
 // VerifyFast checks that path is a registered worktree whose HEAD resolves to a valid commit,
 // without running a full-repo fsck. Normal restarts of an already-live seat use it; Adopt adds
 // fsck for resume and crash recovery.
@@ -126,9 +95,6 @@ func VerifyFast(ctx context.Context, g Git, p Provider, path string) (Tree, erro
 	t, err := p.Inspect(ctx, path)
 	if err != nil {
 		return Tree{}, err
-	}
-	if verifyHeadFast(t) {
-		return t, nil
 	}
 	ctx = context.WithoutCancel(ctx)
 	g.Dir = t.Path
@@ -328,19 +294,6 @@ var shaRE = sync.OnceValue(func() *regexp.Regexp {
 
 func (shaMatcher) MatchString(s string) bool { return shaRE().MatchString(s) }
 
-func isHexSha(s string) bool {
-	if len(s) != 40 && len(s) != 64 {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
-}
-
 var ErrNoGit = errors.New("git not found on the filtered PATH")
 
 var ErrNoDir = errors.New("git dir does not exist")
@@ -371,70 +324,7 @@ func (c core) in(dir string) Git {
 	return g
 }
 
-// inspectFast resolves GitDir and CommonDir directly in Go for a standard linked worktree
-// (where <path>/.git is a regular file containing "gitdir: <dir>" and <gitdir>/commondir points
-// to the shared git directory). Any non-standard layout returns ok=false so Inspect falls back
-// to git rev-parse.
-func inspectFast(path string) (Tree, bool) {
-	if path == "" {
-		return Tree{}, false
-	}
-	dotGit := filepath.Join(path, ".git")
-	fi, err := os.Lstat(dotGit)
-	if err != nil || !fi.Mode().IsRegular() || fi.Size() > 4096 {
-		return Tree{}, false
-	}
-	b, err := os.ReadFile(dotGit)
-	if err != nil {
-		return Tree{}, false
-	}
-	line := strings.TrimRight(string(b), "\r\n")
-	rawGitDir, ok := strings.CutPrefix(line, "gitdir: ")
-	if !ok || rawGitDir == "" || strings.ContainsAny(rawGitDir, "\r\n") {
-		return Tree{}, false
-	}
-	gitDir := rawGitDir
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(path, gitDir)
-	}
-	gitDir, err = filepath.EvalSymlinks(gitDir)
-	if err != nil {
-		return Tree{}, false
-	}
-	gitDir = filepath.Clean(gitDir)
-	if gfi, err := os.Stat(gitDir); err != nil || !gfi.IsDir() {
-		return Tree{}, false
-	}
-	if hfi, err := os.Stat(filepath.Join(gitDir, "HEAD")); err != nil || hfi.IsDir() {
-		return Tree{}, false
-	}
-	cb, err := os.ReadFile(filepath.Join(gitDir, "commondir"))
-	if err != nil {
-		return Tree{}, false
-	}
-	rawCommon := strings.TrimSpace(string(cb))
-	if rawCommon == "" || strings.ContainsAny(rawCommon, "\r\n") {
-		return Tree{}, false
-	}
-	commonDir := rawCommon
-	if !filepath.IsAbs(commonDir) {
-		commonDir = filepath.Join(gitDir, commonDir)
-	}
-	commonDir, err = filepath.EvalSymlinks(commonDir)
-	if err != nil {
-		return Tree{}, false
-	}
-	commonDir = filepath.Clean(commonDir)
-	if cfi, err := os.Stat(commonDir); err != nil || !cfi.IsDir() {
-		return Tree{}, false
-	}
-	return Tree{Path: path, GitDir: gitDir, CommonDir: commonDir}, true
-}
-
 func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
-	if t, ok := inspectFast(path); ok {
-		return t, nil
-	}
 	ctx = context.WithoutCancel(ctx)
 	out, err := c.in(path).Run(ctx, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {

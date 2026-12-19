@@ -565,30 +565,12 @@ func TestContainmentRoot(t *testing.T) {
 	}
 }
 
-func TestFastPaths(t *testing.T) {
+// TestFreshAndVerify: a fresh Acquire runs no for-each-ref, and VerifyFast passes a HEAD git
+// resolves, loose or packed, and refuses one it does not.
+func TestFreshAndVerify(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("inspectFast matches git rev-parse", func(t *testing.T) {
-		prim, _, second := primary(t)
-		dest := filepath.Join(tempDir(t), "tree")
-		git(t, prim, "worktree", "add", "-q", "-b", "munsu/fast-soldier-1", dest, second)
-
-		got, ok := inspectFast(dest)
-		if !ok {
-			t.Fatal("inspectFast returned false for linked worktree")
-		}
-		wantGitDir := git(t, dest, "rev-parse", "--path-format=absolute", "--git-dir")
-		wantCommonDir := git(t, dest, "rev-parse", "--path-format=absolute", "--git-common-dir")
-		want := Tree{Path: dest, GitDir: wantGitDir, CommonDir: wantCommonDir}
-		if got != want {
-			t.Fatalf("inspectFast = %+v, want %+v", got, want)
-		}
-		if _, ok := inspectFast(prim); ok {
-			t.Fatal("inspectFast returned true for primary repo (.git dir)")
-		}
-	})
-
-	t.Run("Acquire Fresh skips for-each-ref and rev-parse", func(t *testing.T) {
+	t.Run("Acquire Fresh skips for-each-ref", func(t *testing.T) {
 		prim, _, second := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
 		g, log := hostGit(t)
@@ -614,8 +596,8 @@ func TestFastPaths(t *testing.T) {
 		}
 		calls, _ := os.ReadFile(log)
 		lines := strings.Split(strings.TrimSpace(string(calls)), "\n")
-		if len(lines) != 1 || !strings.Contains(lines[0], "worktree add -b munsu/fresh-soldier-1") {
-			t.Fatalf("Acquire(Fresh=true) ran %d git calls, want only worktree add:\n%s", len(lines), calls)
+		if !strings.Contains(lines[0], "worktree add -b munsu/fresh-soldier-1") || strings.Contains(string(calls), "credential.helper= for-each-ref") {
+			t.Fatalf("Acquire(Fresh=true) ran, want worktree add and no for-each-ref:\n%s", calls)
 		}
 		if head := git(t, dest, "rev-parse", "HEAD"); head != second {
 			t.Fatalf("HEAD = %s, want %s", head, second)
@@ -628,46 +610,26 @@ func TestFastPaths(t *testing.T) {
 	t.Run("VerifyFast loose packed and corrupt HEAD", func(t *testing.T) {
 		prim, first, _ := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
-		g, log := hostGit(t)
+		g, _ := hostGit(t)
 		p, _ := Core(GitWorktree, g, filepath.Dir(dest))
 		if _, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/vf-soldier-1", Base: first, Fresh: true}); err != nil {
 			t.Fatal(err)
 		}
-
-		// Loose object: VerifyFast runs zero git subprocesses.
-		noErr(t, os.Truncate(log, 0))
 		if _, err := VerifyFast(ctx, g, p, dest); err != nil {
 			t.Fatalf("VerifyFast loose: %v", err)
 		}
-		if calls, _ := os.ReadFile(log); strings.TrimSpace(string(calls)) != "" {
-			t.Fatalf("VerifyFast loose ran git:\n%s", calls)
-		}
-
-		// Detached HEAD with loose object: still zero git subprocesses.
 		git(t, dest, "checkout", "-q", "--detach", first)
-		noErr(t, os.Truncate(log, 0))
 		if _, err := VerifyFast(ctx, g, p, dest); err != nil {
 			t.Fatalf("VerifyFast detached loose: %v", err)
 		}
-		if calls, _ := os.ReadFile(log); strings.TrimSpace(string(calls)) != "" {
-			t.Fatalf("VerifyFast detached loose ran git:\n%s", calls)
-		}
-
-		// Packed repo (packed-refs + packfile, no loose objects): falls back to git rev-parse and succeeds.
 		git(t, dest, "checkout", "-q", "munsu/vf-soldier-1")
 		git(t, prim, "gc", "-q", "--prune=now")
-		noErr(t, os.Truncate(log, 0))
 		if _, err := VerifyFast(ctx, g, p, dest); err != nil {
 			t.Fatalf("VerifyFast packed: %v", err)
 		}
-		if calls, _ := os.ReadFile(log); !strings.Contains(string(calls), "rev-parse --verify HEAD") {
-			t.Fatalf("VerifyFast packed did not fall back to rev-parse:\n%s", calls)
-		}
-
-		// Corrupt/missing HEAD: falls back to git rev-parse and fails with the same error.
 		noErr(t, os.WriteFile(filepath.Join(prim, ".git", "worktrees", "tree", "HEAD"), []byte("not-a-sha\n"), 0o644))
-		if _, err := VerifyFast(ctx, g, p, dest); err == nil || !strings.Contains(err.Error(), "git rev-parse --verify HEAD") {
-			t.Fatalf("VerifyFast corrupt HEAD = %v, want git rev-parse --verify HEAD error", err)
+		if _, err := VerifyFast(ctx, g, p, dest); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
+			t.Fatalf("VerifyFast corrupt HEAD = %v, want a git rev-parse error", err)
 		}
 	})
 }
