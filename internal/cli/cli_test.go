@@ -127,13 +127,52 @@ func newRig(t testing.TB, tty bool) *rig {
 			}), nil
 		},
 		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitPastNotices, sys: task.OS(), runner: atStart, cwd: cwd, environ: os.Environ()}
-	r.a.launchWatch = func(store.Home, []string, string) (int, <-chan error, error) {
+	r.a.launchWatch = func(store.Home, []string, string) (*os.Process, <-chan error, error) {
 		r.launched++
 		r.lock = nil
 		r.watcher(t)
-		return os.Getpid(), nil, nil
+		p, err := os.FindProcess(os.Getpid())
+		return p, nil, err
 	}
+	r.a.bgReady = 30 * time.Second
 	return r
+}
+
+// launchChild makes r's background watcher a child that sleeps, which ready makes the home's ready
+// watcher; once the test ends it asserts the child runs still, ready, or was ended, not.
+func launchChild(t *testing.T, r *rig, ready bool) {
+	noWatcher(t, r)
+	r.a.bgReady = 300 * time.Millisecond
+	r.a.launchWatch = func(store.Home, []string, string) (*os.Process, <-chan error, error) {
+		r.launched++
+		c := exec.Command("sleep", "30")
+		noErr(t, c.Start())
+		exited, reaped := make(chan error, 1), make(chan struct{})
+		go func() { exited <- c.Wait(); close(reaped) }()
+		t.Cleanup(func() {
+			select {
+			case <-reaped:
+				if ready {
+					t.Errorf("the ready watcher, pid %d, was ended", c.Process.Pid)
+				}
+			default:
+				if !ready {
+					t.Errorf("the watcher that was not ready, pid %d, runs still", c.Process.Pid)
+				}
+				c.Process.Kill()
+				<-reaped
+			}
+		})
+		if ready {
+			id, err := proc.Probe(c.Process.Pid)
+			noErr(t, err)
+			now := time.Now()
+			r.lock = nil
+			r.watcher(t)
+			write(t, r.h.WatchBeat(), beat.Beat{Ident: id, Ready: now, Time: now, Exe: beat.Exe{Ino: 1}})
+		}
+		return c.Process, exited, nil
+	}
 }
 
 // run runs munsu with the test process's env as it is now: cli tests set it with t.Setenv, and
@@ -443,6 +482,7 @@ func TestRefusals(t *testing.T) {
 		"release with no ready watcher":                        {"so the released messages wait for it; install its service with munsu service install"},
 		"service status in a seat":                             {"ask the lead with munsu send lead TEXT"},
 		"restart with no ready watcher":                        {"started a background watcher for this home", "logging to $HOME/.munsu/watch.log", "munsu service install"},
+		"restart whose background watcher is ready in time":    {"started a background watcher for this home"},
 		"start with no watcher and no service":                 {"started a background watcher for this home", "new1"},
 	}
 	for _, c := range []struct {
@@ -555,12 +595,19 @@ func TestRefusals(t *testing.T) {
 		{"restart with no ready watcher of a registered service", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "watcher is stopped…restart its service with munsu service restart", registeredStopped},
 		{"restart whose background watcher exits", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "could not start a background watcher: it exited before it was ready…read $HOME/.munsu/watch.log", func(t *testing.T, r *rig) {
 			noWatcher(t, r)
-			r.a.launchWatch = func(store.Home, []string, string) (int, <-chan error, error) {
+			r.a.launchWatch = func(store.Home, []string, string) (*os.Process, <-chan error, error) {
 				r.launched++
 				exited := make(chan error, 1)
 				exited <- errors.New("exit status 1")
-				return 1, exited, nil
+				return &os.Process{Pid: 1}, exited, nil
 			}
+		}},
+		// A watcher this command launched that is not ready in time is ended, never left running.
+		{"restart whose background watcher is never ready", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "could not start a background watcher: it was not ready within…so munsu stopped it, pid…read $HOME/.munsu/watch.log", func(t *testing.T, r *rig) {
+			launchChild(t, r, false)
+		}},
+		{"restart whose background watcher is ready in time", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", func(t *testing.T, r *rig) {
+			launchChild(t, r, true)
 		}},
 		{"restart with a ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, "", nil},
 		{"review with no ready watcher of a registered service", "tmux", "", []string{"review", "fix.login"}, "restart its service with munsu service restart", registeredStopped},

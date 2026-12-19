@@ -491,8 +491,9 @@ func (a *app) readyOr(launch bool) error {
 	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 }
 
-// bgReady bounds the wait for a background watcher to be ready.
-const bgReady = 30 * time.Second
+// bgStop bounds the wait for a launched watcher that was not ready to end after SIGTERM, and then
+// after SIGKILL.
+const bgStop = 5 * time.Second
 
 // background starts munsu watch for the home detached, logging to watch.log, and waits until it
 // is ready. Launches hold watch.log's flock, which no watcher takes, so of two starts at once only
@@ -519,15 +520,17 @@ func (a *app) background() error {
 	}
 	defer store.Unflock(lk)
 	var exited <-chan error
+	var p *os.Process
 	pid := 0
 	if held, err := store.Held(h.WatchLock(), 0); err != nil {
 		return fail("", err)
 	} else if !held {
-		if pid, exited, err = a.launchWatch(h, a.environ, logPath); err != nil {
+		if p, exited, err = a.launchWatch(h, a.environ, logPath); err != nil {
 			return fail("", err)
 		}
+		pid = p.Pid
 	}
-	for end := time.Now().Add(bgReady); ; time.Sleep(100 * time.Millisecond) {
+	for end := time.Now().Add(a.bgReady); ; time.Sleep(100 * time.Millisecond) {
 		w, b := beat.Readiness(h, proc.Probe, time.Now())
 		switch {
 		case w == beat.WatcherReady && pid != 0 && b.Ident.PID == pid:
@@ -535,12 +538,16 @@ func (a *app) background() error {
 			return nil
 		case w == beat.WatcherReady:
 			// Another watcher won watch.lock; the one launched here waits for it, so it ends.
-			if pid != 0 {
-				syscall.Kill(pid, syscall.SIGTERM)
+			if p != nil {
+				p.Signal(syscall.SIGTERM)
 			}
 			return nil
 		case time.Now().After(end):
-			return fail(fmt.Sprintf("it was not ready within %s (it is %s)", ui.Dur(bgReady), w), nil)
+			why := fmt.Sprintf("it was not ready within %s (it is %s)", ui.Dur(a.bgReady), w)
+			if p != nil {
+				why += stopLaunched(p, exited)
+			}
+			return fail(why, nil)
 		}
 		select {
 		case err := <-exited:
@@ -548,6 +555,25 @@ func (a *app) background() error {
 		default:
 		}
 	}
+}
+
+// stopLaunched ends watcher p, which this command launched and exited yields the end of: SIGTERM,
+// then SIGKILL once bgStop passes. p signals only its own process, never one that took its pid
+// after it was reaped. It says what became of the watcher.
+func stopLaunched(p *os.Process, exited <-chan error) string {
+	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGKILL} {
+		if err := p.Signal(sig); errors.Is(err, os.ErrProcessDone) {
+			return fmt.Sprintf(", and pid %d exited", p.Pid)
+		} else if err != nil {
+			return fmt.Sprintf(", and munsu could not stop pid %d: %v", p.Pid, err)
+		}
+		select {
+		case <-exited:
+			return fmt.Sprintf(", so munsu stopped it, pid %d", p.Pid)
+		case <-time.After(bgStop):
+		}
+	}
+	return fmt.Sprintf(", and pid %d still runs after SIGKILL; kill it", p.Pid)
 }
 
 func (a *app) serviceStep(w string, b beat.Beat) service.Step {

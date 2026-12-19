@@ -49,8 +49,10 @@ type app struct {
 	svc func() (*service.Service, error)
 	// launchWatch starts a background watcher for a lead's command when none runs and no
 	// service is registered; nil starts none.
-	launchWatch func(h store.Home, environ []string, logPath string) (pid int, exited <-chan error, err error)
-	sys         *task.Sys
+	launchWatch func(h store.Home, environ []string, logPath string) (p *os.Process, exited <-chan error, err error)
+	// bgReady bounds the wait for a background watcher to be ready.
+	bgReady time.Duration
+	sys     *task.Sys
 	// runner is how this process's plugin runs meet its signals, the dashboard's included.
 	runner    *plugin.Runner
 	core      []string
@@ -85,7 +87,7 @@ func Execute() int {
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	stdin := term.IsTerminal(int(os.Stdin.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && stdin, terminal: stdin,
-		width: w, host: pane.New, svc: service.OS, launchWatch: service.Background, inboxPoll: time.Second, waitInbox: task.WaitPastNotices, sys: sys, runner: runner, cwd: cwd, environ: os.Environ()}
+		width: w, host: pane.New, svc: service.OS, launchWatch: service.Background, bgReady: 30 * time.Second, inboxPoll: time.Second, waitInbox: task.WaitPastNotices, sys: sys, runner: runner, cwd: cwd, environ: os.Environ()}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)
 	}
