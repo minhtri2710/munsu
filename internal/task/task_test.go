@@ -1217,7 +1217,7 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		attach     int
 		err        string
 	}{
-		{"pane pid differs", "", 1, false, 0, 0, "ident pid"},
+		{"pane pid differs", "", 1, false, 0, 0, "ident pid…its launch is uncertain…munsu restart t1/soldier-1"},
 		{"pane pid matches", "", os.Getpid(), false, 0, 0, ""},
 		{"pane pid matches after a host error", "", os.Getpid(), false, 1, 0, ""},
 		{"pane pid matches, exec-seat yet to exec the harness while the host fails an ask", "execing", os.Getpid(), false, 2, 0, ""},
@@ -1228,8 +1228,9 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		{"seat process exited before the check", "reaped", 0, false, 0, 0, ""},
 		{"seat process exited before the check, reaped as it is probed", "reaping", 0, false, 0, 0, ""},
 		{"seat process exited, not yet reaped, another process in its pane", "defunct", 1, false, 0, 0, "ident pid"},
-		{"live pane that writes no ident, found by the pid its spawn returned", "", os.Getpid(), true, 0, os.Getpid(), "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
-		{"live pane that writes no ident, which the host cannot find", "", os.Getpid(), true, 0, 1, "look with munsu attach t1/soldier-1"},
+		{"live pane that writes no ident, found by the pid its spawn returned", "", os.Getpid(), true, 0, os.Getpid(),
+			"seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1; its launch is uncertain…munsu restart t1/soldier-1"},
+		{"live pane that writes no ident, which the host cannot find", "", os.Getpid(), true, 0, 1, "look with munsu attach t1/soldier-1; its launch is uncertain…munsu restart t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1296,6 +1297,23 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 			}
 			if tc.silent && f.host.asked > 3 {
 				t.Fatalf("the pane was asked about %d times in 1.1s", f.host.asked)
+			}
+			// A seat whose ident check failed while its harness may run has an uncertain launch,
+			// which no resume replays and whose step is its restart, never a start's respawn; one
+			// that started leaves no launch.
+			tk, lerr := Load(f.e, "t1")
+			noErr(t, lerr)
+			s, lerr := tk.seat("soldier-1")
+			noErr(t, lerr)
+			if failed := tc.err != ""; s.HasUncertainLaunch() != failed || !failed && s.Launch != nil || failed && strings.Contains(err.Error(), "which respawns it") {
+				t.Fatalf("launch %+v after %v", s.Launch, err)
+			}
+			if tc.silent {
+				spawned := len(f.host.spawned)
+				_, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
+				if s, _ = tk.seat("soldier-1"); err != nil || len(f.host.spawned) != spawned || !s.HasUncertainLaunch() {
+					t.Fatalf("resume of an uncertain launch: err %v, spawns %d->%d, launch %+v", err, spawned, len(f.host.spawned), s.Launch)
+				}
 			}
 		})
 	}
@@ -1824,6 +1842,10 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				if fs := SpawnFailures(err); len(fs) == 0 || fs[0].Seat != tc.seat {
 					t.Fatalf("spawn failures %v", fs)
+				}
+				// A seat that never ran clears its launch, so the resume or restart in step runs it.
+				if s, serr := tk.seat(tc.seat); serr != nil || s.Launch != nil {
+					t.Fatalf("launch %+v (%v) of a seat that never ran", s.Launch, serr)
 				}
 				last, _ := os.ReadFile(tk.SeatDir(tc.seat).Last())
 				if saved := strings.Contains(string(last), "cannot run fakeagent"); saved != strings.Contains(tc.cause, "cannot run fakeagent") || !saved && strings.TrimSpace(string(last)) != "" {

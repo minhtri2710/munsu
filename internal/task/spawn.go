@@ -40,6 +40,20 @@ const panePoll = 500 * time.Millisecond
 // hangupTick paces the reads of closed seats' groups in their hangup wait.
 const hangupTick = 50 * time.Millisecond
 
+// UncertainLaunch is a pane spawn whose ident check failed while its harness may run: its launch
+// is recorded uncertain, which a resume never replays, so only the lead's restart launches it
+// again. An ident written later clears it (CheckLaunch).
+type UncertainLaunch struct {
+	Seat string
+	Err  error
+}
+
+func (u *UncertainLaunch) Error() string {
+	return fmt.Sprintf("%v; its launch is uncertain, so no resume starts another harness beside it: once its pane is closed or proven idle, run munsu restart %s", u.Err, u.Seat)
+}
+
+func (u *UncertainLaunch) Unwrap() error { return u.Err }
+
 // errExitedBeforeIdent marks a seat whose pane exited before exec-seat wrote its ident, proving
 // the harness never ran so its Launch record can be cleared safely for resume.
 var errExitedBeforeIdent = errors.New("exited before it wrote its ident")
@@ -420,11 +434,18 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return err
 	}
 	if err := t.awaitIdent(e, host, name, proc.Ident{PID: pid}); err != nil {
+		// A pane that exited with no ident never ran its harness; any other failure leaves a
+		// harness that may run, so its launch is uncertain, which no resume replays.
 		if errors.Is(err, errExitedBeforeIdent) {
 			s.ClearLaunch()
 			_ = t.dir.WriteYAML(sd.SeatYAML(), s)
+			return err
 		}
-		return err
+		s.Launch.State = taskdir.LaunchUncertain
+		if werr := t.dir.WriteYAML(sd.SeatYAML(), s); werr != nil {
+			return errors.Join(err, werr)
+		}
+		return &UncertainLaunch{Seat: t.tag(name), Err: err}
 	}
 	s.ClearLaunch()
 	return t.dir.WriteYAML(sd.SeatYAML(), s)

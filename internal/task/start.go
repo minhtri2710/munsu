@@ -608,14 +608,21 @@ func (t *Task) unstarted(err error) error {
 		due, rerr = t.RoundDue()
 	}
 	var errs []error
+	// A seat whose launch is uncertain is one no start respawns; its own error names its restart.
+	respawns := rerr != nil || len(Unspawned(err)) > 0
 	for _, f := range SpawnFailures(err) {
 		at := ""
 		if open && rerr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
 			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, due.UTC().Format(time.RFC3339))
 		}
 		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
+		respawns = respawns || !errors.As(f, new(*UncertainLaunch))
 	}
-	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(append(errs, rerr), Unspawned(err)...)...), t.ID)
+	joined := errors.Join(append(append(errs, rerr), Unspawned(err)...)...)
+	if !respawns {
+		return fmt.Errorf("task %s is live, but %w", t.ID, joined)
+	}
+	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, joined, t.ID)
 }
 
 // written writes a new task and removes its dir on failure. Per-task files (roles, seat records,
