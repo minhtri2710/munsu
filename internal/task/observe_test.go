@@ -151,6 +151,19 @@ func TestObserve(t *testing.T) {
 	if st, _ := f.e.Watched(o); st != ObsGone {
 		t.Fatalf("pane closed: %q, want gone", st)
 	}
+	// An entry that cannot be read fails Discover and Observe closed, never reads its pane unowned.
+	noErr(t, os.WriteFile(tk.dir.ObservedYAML("bad"), []byte("pane: [\n"), 0o600))
+	h.fg[o.Pane] = o.Ident
+	if _, err := Discover(f.e); err == nil || !strings.Contains(err.Error(), "entry bad unreadable") || !strings.Contains(err.Error(), "t1") {
+		t.Fatalf("Discover past a corrupt entry = %v", err)
+	}
+	if _, _, err := Observe(f.e, "t1", "%2", "x"); err == nil || !strings.Contains(err.Error(), "entry bad unreadable") {
+		t.Fatalf("Observe past a corrupt entry = %v", err)
+	}
+	noErr(t, os.Remove(tk.dir.ObservedYAML("bad")))
+	if fs, err := Discover(f.e); err != nil || len(fs) != 5 {
+		t.Fatalf("Discover once it is removed = %d, %v", len(fs), err)
+	}
 	// A fifo a seat planted as an entry reads as unreadable, without a writer to unblock it.
 	noErr(t, syscall.Mkfifo(tk.dir.ObservedYAML("fifo"), 0o600))
 	if _, err := tk.Observed("fifo"); err == nil {

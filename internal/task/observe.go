@@ -104,9 +104,20 @@ func (e Env) panes() ([]Found, error) {
 			if !p.Lead.IsZero() && t.Lead == p.Lead {
 				f.Owner = "lead of " + t.ID
 			}
-			names, _ := t.ObservedNames()
+			// An entry that cannot be read could own this pane, so no pane is read as unowned past it.
+			names, err := t.ObservedNames()
+			if err != nil {
+				return nil, fmt.Errorf("task %s: observed entries unreadable: %w", t.ID, err)
+			}
 			for _, n := range names {
-				if o, err := t.Observed(n); err == nil && o.Pane == p.Addr && o.Ident.PID == p.Fg.PID && o.Ident.SameStart(p.Fg) {
+				o, err := t.Observed(n)
+				if errors.As(err, new(*refusal.Refusal)) {
+					continue // dropped since the listing
+				}
+				if err != nil {
+					return nil, fmt.Errorf("task %s: observed entry %s unreadable, so no pane can be told unowned; fix or remove it: %w", t.ID, n, err)
+				}
+				if o.Pane == p.Addr && o.Ident.PID == p.Fg.PID && o.Ident.SameStart(p.Fg) {
 					f.Owner = t.ID + "/" + n
 				}
 			}
