@@ -60,7 +60,8 @@ func hostGit(t *testing.T) (Git, string) {
 	noErr(t, os.WriteFile(filepath.Join(dir, "git"), []byte(script), 0o755))
 	t.Cleanup(func() {
 		calls, _ := os.ReadFile(log)
-		for _, c := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
+		for _, c := range strings.Fields(strings.ReplaceAll(string(calls), " ", "\x00")) {
+			c = strings.ReplaceAll(c, "\x00", " ")
 			if !strings.HasPrefix(c, strings.Join(GitArgv(), " ")+" ") {
 				t.Errorf("git call without the prefix: %q", c)
 			}
@@ -686,6 +687,93 @@ func TestFreshAndVerify(t *testing.T) {
 		noErr(t, os.WriteFile(filepath.Join(prim, ".git", "worktrees", "tree", "HEAD"), []byte("not-a-sha\n"), 0o644))
 		if _, err := VerifyFast(ctx, g, p, dest); err == nil || !strings.Contains(err.Error(), "git rev-parse") {
 			t.Fatalf("VerifyFast corrupt HEAD = %v, want a git rev-parse error", err)
+		}
+	})
+	// Inspect reads each tree as git does, checked against git's own answer, and refuses any
+	// other layout; VerifyFast refuses a tree git reads otherwise.
+	t.Run("Inspect parity and refusals", func(t *testing.T) {
+		prim, first, _ := primary(t)
+		dir := tempDir(t)
+		at := func(name string) string { return filepath.Join(dir, name) }
+		write := func(path, body string) { noErr(t, os.WriteFile(path, []byte(body), 0o644)) }
+		linked := func(name string) string {
+			git(t, prim, "worktree", "add", "-q", "--detach", at(name), first)
+			return at(name)
+		}
+		for _, tc := range []struct {
+			name      string
+			make      func() string
+			env       string
+			err, verr string
+		}{
+			{"primary", func() string { return prim }, "", "", ""},
+			{"linked worktree", func() string { return linked("linked") }, "", "", ""},
+			{"clone", func() string { git(t, dir, "clone", "-q", prim, at("clone")); return at("clone") }, "", "", ""},
+			{"relative gitdir", func() string {
+				git(t, prim, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "--detach", at("rel"), first)
+				if b, _ := os.ReadFile(filepath.Join(at("rel"), ".git")); filepath.IsAbs(strings.TrimPrefix(strings.TrimSpace(string(b)), "gitdir: ")) {
+					t.Fatalf("relative gitdir: .git is %q", b)
+				}
+				return at("rel")
+			}, "", "", ""},
+			{"symlinked path", func() string { noErr(t, os.Symlink(linked("target"), at("link"))); return at("link") }, "", "", ""},
+			{"submodule .git file", func() string {
+				git(t, prim, "-c", "protocol.file.allow=always", "submodule", "add", "-q", prim, "sub")
+				return filepath.Join(prim, "sub")
+			}, "", "", ""},
+			{"garbage .git file", func() string { p := linked("garbage"); write(filepath.Join(p, ".git"), "nonsense\n"); return p }, "", "is not a gitdir file", ""},
+			{"gitdir naming nothing", func() string {
+				p := linked("gone")
+				write(filepath.Join(p, ".git"), "gitdir: "+at("nowhere")+"\n")
+				return p
+			}, "", "names no git dir", ""},
+			{"missing commondir", func() string {
+				p := linked("nocommon")
+				write(filepath.Join(prim, ".git", "worktrees", "nocommon", "commondir"), "../../nowhere\n")
+				return p
+			}, "", "names no common dir", ""},
+			{"bare", func() string { git(t, dir, "clone", "-q", "--bare", prim, at("bare.git")); return at("bare.git") }, "", "is a bare repository", ""},
+			{"no .git", func() string { noErr(t, os.Mkdir(at("plain"), 0o755)); return at("plain") }, "", "has no .git", ""},
+			{"GIT_DIR set", func() string { return prim }, "GIT_DIR=" + filepath.Join(prim, ".git"), "GIT_DIR is set", ""},
+			{"GIT_DIR empty", func() string { return prim }, "GIT_DIR=", "GIT_DIR is set", ""},
+			{"GIT_COMMON_DIR set", func() string { return prim }, "GIT_COMMON_DIR=" + filepath.Join(prim, ".git"), "GIT_COMMON_DIR is set", ""},
+			{"another GIT_ variable", func() string { return prim }, "GIT_TERMINAL_PROMPT=0", "", ""},
+			{"core.worktree", func() string {
+				c := at("cw")
+				git(t, dir, "clone", "-q", prim, c)
+				git(t, c, "config", "core.worktree", linked("elsewhere"))
+				return c
+			}, "", "", "otherwise than munsu"},
+		} {
+			path := tc.make()
+			g, log := hostGit(t)
+			g.Env = append(g.Env, tc.env)
+			p, _ := Core(GitWorktree, g, dir)
+			noErr(t, os.WriteFile(log, nil, 0o644))
+			got, err := p.Inspect(ctx, path)
+			if calls, _ := os.ReadFile(log); len(calls) > 0 {
+				t.Errorf("%s: Inspect ran git: %s", tc.name, calls)
+			}
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Errorf("%s: Inspect = %+v, %v; want %q", tc.name, got, err, tc.err)
+				}
+				continue
+			}
+			want := strings.Split(git(t, path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"), "\n")
+			if err != nil || got != (Tree{Path: path, GitDir: want[0], CommonDir: want[1]}) {
+				t.Errorf("%s: Inspect = %+v, %v; want git's %q", tc.name, got, err, want)
+			}
+			_, verr := VerifyFast(ctx, g, p, path)
+			if calls, _ := os.ReadFile(log); strings.Count(string(calls), "\n") != 1 {
+				t.Errorf("%s: VerifyFast ran git %d times, want once: %s", tc.name, strings.Count(string(calls), "\n"), calls)
+			}
+			if tc.verr == "" && verr != nil || tc.verr != "" && (verr == nil || !strings.Contains(verr.Error(), tc.verr)) {
+				t.Errorf("%s: VerifyFast err %v, want %q", tc.name, verr, tc.verr)
+			}
+		}
+		if _, err := (core{root: dir}).Inspect(ctx, at("missing")); !errors.Is(err, ErrNoDir) {
+			t.Errorf("missing path: %v, want ErrNoDir", err)
 		}
 	})
 }

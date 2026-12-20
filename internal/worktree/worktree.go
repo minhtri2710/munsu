@@ -92,7 +92,8 @@ func Core(name string, g Git, root string) (Provider, bool) {
 
 // VerifyFast checks that path is a registered worktree whose HEAD resolves to a valid commit,
 // without running a full-repo fsck. Normal restarts of an already-live seat use it; Adopt adds
-// fsck for resume and crash recovery.
+// fsck for resume and crash recovery. Its one git process also proves git reads the tree as
+// Inspect does, so a tree git reads another way, as by core.worktree, is refused.
 func VerifyFast(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	t, err := p.Inspect(ctx, path)
 	if err != nil {
@@ -100,8 +101,13 @@ func VerifyFast(ctx context.Context, g Git, p Provider, path string) (Tree, erro
 	}
 	ctx = context.WithoutCancel(ctx)
 	g.Dir = t.Path
-	if _, err := g.Run(ctx, "rev-parse", "--verify", "HEAD"); err != nil {
+	out, err := g.Run(ctx, "rev-parse", "--verify", "HEAD", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+	if err != nil {
 		return Tree{}, err
+	}
+	top, _ := filepath.EvalSymlinks(t.Path)
+	if got := strings.Split(out, "\n"); len(got) != 4 || got[0] != top || got[1] != t.GitDir || got[2] != t.CommonDir {
+		return Tree{}, fmt.Errorf("git reads the tree at %s otherwise than munsu, which reads git dir %s and common dir %s: %q; munsu takes no core.worktree or git dir set elsewhere", t.Path, t.GitDir, t.CommonDir, out)
 	}
 	return t, nil
 }
@@ -326,17 +332,80 @@ func (c core) in(dir string) Git {
 	return g
 }
 
-func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
-	ctx = context.WithoutCancel(ctx)
-	out, err := c.in(path).Run(ctx, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
-	if err != nil {
+// Inspect reads path's git dir and common dir as git does, without git, in their absolute real
+// paths: path/.git is the git dir, or a file "gitdir: DIR" naming it, and the git dir's commondir
+// file, when there is one, names the common dir; a relative name is the dir holding it. Any other
+// layout is refused, a bare repo and a git dir or tree set in the environment included.
+func (c core) Inspect(_ context.Context, path string) (Tree, error) {
+	for _, v := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
+		if _, ok := store.LookupEnv(c.g.Env, v); ok {
+			return Tree{}, fmt.Errorf("%s is set in munsu's environment; unset it to use the tree at %s", v, path)
+		}
+	}
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return Tree{}, noDir(path)
+	} else if err != nil {
 		return Tree{}, err
 	}
-	dirs := strings.Split(out, "\n")
-	if len(dirs) != 2 {
-		return Tree{}, fmt.Errorf("git rev-parse in %s: unexpected output %q", path, out)
+	dotgit := filepath.Join(path, ".git")
+	fi, err := os.Stat(dotgit)
+	if errors.Is(err, fs.ErrNotExist) {
+		if isGitDir(path) {
+			return Tree{}, fmt.Errorf("%s is a bare repository, which has no tree", path)
+		}
+		return Tree{}, notRepo{fmt.Errorf("%s is not a git repository: it has no .git", path)}
+	} else if err != nil {
+		return Tree{}, err
 	}
-	return Tree{Path: path, GitDir: dirs[0], CommonDir: dirs[1]}, nil
+	gitDir := dotgit
+	if !fi.IsDir() {
+		raw, err := store.ReadNoFollow(dotgit, 4<<10)
+		if err != nil {
+			return Tree{}, err
+		}
+		named, ok := strings.CutPrefix(strings.TrimRight(string(raw), "\n"), "gitdir: ")
+		if !ok || named == "" || strings.ContainsAny(named, "\n\x00") {
+			return Tree{}, fmt.Errorf("%s is not a gitdir file: %q", dotgit, string(raw))
+		}
+		gitDir = named
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(path, gitDir)
+		}
+	}
+	if gitDir, err = realGitDir(gitDir); err != nil {
+		return Tree{}, fmt.Errorf("%s names no git dir: %w", dotgit, err)
+	}
+	common := gitDir
+	raw, err := store.ReadNoFollow(filepath.Join(gitDir, "commondir"), 4<<10)
+	if err == nil {
+		common = strings.TrimRight(string(raw), "\n")
+		if !filepath.IsAbs(common) {
+			common = filepath.Join(gitDir, common)
+		}
+		if common, err = realGitDir(common); err != nil {
+			return Tree{}, fmt.Errorf("%s names no common dir: %w", filepath.Join(gitDir, "commondir"), err)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Tree{}, err
+	}
+	return Tree{Path: path, GitDir: gitDir, CommonDir: common}, nil
+}
+
+// realGitDir is dir's real path when it holds a HEAD, as every git dir and common dir does.
+func realGitDir(dir string) (string, error) {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	if !isGitDir(real) {
+		return "", fmt.Errorf("%s has no HEAD", real)
+	}
+	return real, nil
+}
+
+func isGitDir(dir string) bool {
+	fi, err := os.Stat(filepath.Join(dir, "HEAD"))
+	return err == nil && fi.Mode().IsRegular()
 }
 
 type direct struct{ core }
