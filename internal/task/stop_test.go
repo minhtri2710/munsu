@@ -2458,6 +2458,77 @@ roles:
 	}
 }
 
+// TestKillAwaitsGroupEnd: Kill returns only once the group it SIGKILLed reads gone, so a respawn
+// that follows never finds the seat alive; a group still running past the wait, or one whose
+// processes cannot be read, refuses and names the seat.
+func TestKillAwaitsGroupEnd(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// reads is how many process reads after the SIGKILL still find the group, -1 for all.
+		reads   int
+		readErr bool
+		err     []string
+	}{
+		{"a group that ends on its kill", 0, false, nil},
+		{"a group that outlives its kill two reads", 2, false, nil},
+		{"a group that outlives the wait", -1, false, []string{"seat t1/soldier-1: ", "group 4242 still runs", "kill -KILL -4242"}},
+		{"a group whose processes cannot be read after its kill", 1, true, []string{"seat t1/soldier-1: ", "ps failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			id := proc.Ident{PID: 4242, Start: time.Unix(1_000_000, 0), Program: "fakeagent"}
+			noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").Ident(), id))
+			now := time.Unix(5_000_000, 0)
+			killed, left := false, tc.reads
+			alive := func() bool { return !killed || left != 0 }
+			f.e.Sys.now = func() time.Time { return now }
+			f.e.Sys.sleep = func(d time.Duration) { now = now.Add(d) }
+			f.e.Sys.hangupWait = 4 * hangupTick
+			f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+				if pid == id.PID && alive() {
+					return id, nil
+				}
+				return proc.Ident{}, proc.ErrNoProcess
+			}
+			f.e.Sys.pgid = func(int) (int, error) { return id.PID, nil }
+			f.e.Sys.procs = func() (map[int]proc.Proc, error) {
+				if killed && tc.readErr {
+					return nil, errors.New("ps failed")
+				}
+				ps := map[int]proc.Proc{}
+				if alive() {
+					ps[id.PID] = proc.Proc{Ident: id, PGID: id.PID}
+				}
+				if killed && left > 0 {
+					left--
+				}
+				return ps, nil
+			}
+			f.e.Sys.kill = func(pid int, _ syscall.Signal) error {
+				killed = killed || pid == -id.PID
+				return nil
+			}
+			err := tk.Kill(f.e, f.host, "soldier-1")
+			if !killed {
+				t.Fatalf("group %d never signalled: %v", id.PID, err)
+			}
+			if tc.err == nil {
+				want(t, err, "")
+				if alive() {
+					t.Fatalf("Kill returned with group %d still running", id.PID)
+				}
+				return
+			}
+			for _, tok := range tc.err {
+				want(t, err, tok)
+			}
+		})
+	}
+}
+
 // TestEndGroupGuard: a seat writes its ident, so ending its group signals nothing for pid 1 or 0,
 // whose group is every process or munsu's own, nor for a running pid that does not lead its group,
 // nor for a seat whose pane ran another process. A group whose leader is gone is proven by its

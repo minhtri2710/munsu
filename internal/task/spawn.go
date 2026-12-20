@@ -1266,14 +1266,15 @@ func (e Env) group(id proc.Ident, ok bool) ([]proc.Ident, error) {
 // ending is a closed seat's group and the program its proof found, both read before the close,
 // and what the last read of it found: whether its identity still proves its pid, whether a
 // member is still in its group, and the members left, by pid. foreign: its pane ran another
-// process, so nothing of the seat is signalled.
+// process, so nothing of the seat is signalled. killed: its end signalled its group or members,
+// which must then be gone before the seat counts as ended.
 type ending struct {
-	name, program  string
-	group          []proc.Ident
-	id             proc.Ident
-	ok, held, done bool
-	foreign        bool
-	left           []proc.Ident
+	name, program          string
+	group                  []proc.Ident
+	id                     proc.Ident
+	ok, held, done, killed bool
+	foreign                bool
+	left                   []proc.Ident
 }
 
 var errNotWithin = errors.New("not within")
@@ -1298,6 +1299,9 @@ func (s *Sys) waitFor(wait, tick time.Duration, f func() (bool, error)) error {
 // no member. It returns the seats of gs it did not end, with the first failure. A failed read
 // leaves its seat unended, ends the seats before it on their last read, and gives the seats
 // after it a wait of their own, so a closed seat is left unended only by a failure of its own.
+// A seat it signalled is ended only once a process read finds what it signalled gone or
+// defunct, within a second hangupWait: SIGKILL returns before the kernel ends a process, and a
+// respawn that read the seat still alive would skip it.
 func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	n := len(gs)
 	err := e.Sys.waitFor(e.Sys.hangupWait, hangupTick, func() (bool, error) {
@@ -1335,9 +1339,35 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	})
 	var unended []string
 	var first error
+	fail := func(g *ending, err error) {
+		unended, first = append(unended, g.name), cmp.Or[error](first, refusal.Lead("seat "+t.tag(g.name)+": ", err, ""))
+	}
+	var killed []*ending
 	for _, g := range gs[:n] {
 		if kerr := g.end(e, t.tag(g.name)); kerr != nil {
-			unended, first = append(unended, g.name), cmp.Or[error](first, refusal.Lead("seat "+t.tag(g.name)+": ", kerr, ""))
+			fail(g, kerr)
+		} else if g.killed {
+			killed = append(killed, g)
+		}
+	}
+	werr := e.Sys.waitFor(e.Sys.hangupWait, hangupTick, func() (bool, error) {
+		if len(killed) == 0 {
+			return true, nil
+		}
+		ps, err := e.Sys.procs()
+		if err != nil {
+			for _, g := range killed {
+				fail(g, err)
+			}
+			killed = nil
+			return true, nil
+		}
+		killed = slices.DeleteFunc(killed, func(g *ending) bool { return !g.runs(ps) })
+		return len(killed) == 0, nil
+	})
+	if werr != nil {
+		for _, g := range killed {
+			fail(g, &refusal.Refusal{Why: fmt.Sprintf("group %d still runs %s after its SIGKILL", g.id.PID, strings.TrimPrefix(werr.Error(), errNotWithin.Error()+" ")), Step: "end it with kill -KILL -" + strconv.Itoa(g.id.PID)})
 		}
 	}
 	if err != nil && !errors.Is(err, errNotWithin) {
@@ -1345,6 +1375,24 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 		return slices.Concat(unended, []string{gs[n].name}, rest), cmp.Or(first, err, rerr)
 	}
 	return unended, first
+}
+
+// runs is whether ps, a read after g's kill, still holds a live process the kill signalled: the
+// pid g's identity proves, or a member of g's snapshot still in its group or left by pid.
+func (g *ending) runs(ps map[int]proc.Proc) bool {
+	for _, p := range ps {
+		if p.Defunct {
+			continue
+		}
+		if g.ok && p.PID == g.id.PID && p.SameStart(g.id) {
+			return true
+		}
+		in := g.held && p.PGID == g.id.PID || slices.ContainsFunc(g.left, func(m proc.Ident) bool { return m.PID == p.PID })
+		if in && slices.ContainsFunc(g.group, func(m proc.Ident) bool { return m.PID == p.PID && p.SameStart(m) }) {
+			return true
+		}
+	}
+	return false
 }
 
 // end signals g's group and members, but never for pid 1 or 0, whose group is every process or
@@ -1375,5 +1423,6 @@ func (g *ending) end(e Env, tag string) error {
 			return err
 		}
 	}
+	g.killed = g.ok || g.held || len(g.left) > 0
 	return nil
 }
