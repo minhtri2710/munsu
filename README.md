@@ -226,6 +226,7 @@ rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 ## Documentation
 
 - [Architecture](docs/architecture.md): processes, package boundaries and core terms.
+- [What munsu changes on your machine](docs/footprint.md): every write outside your own commands, when it happens and how to undo it.
 - [State on disk](docs/state.md): what lives in `~/.munsu` and which process writes it.
 - [Runtime flows](docs/flows.md): starting tasks, delivering mail, review rounds and status.
 - [Configuration](docs/configuration.md): projects, hosts, harnesses, layouts and providers.

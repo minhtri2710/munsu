@@ -364,6 +364,32 @@ func TestPath(t *testing.T) {
 			t.Errorf("%s, want /x/.munsu/%s", tc[0], tc[1])
 		}
 	}
+	// docs/footprint.md names every top-level entry a Home path method makes: a method with no
+	// args, or only variadic ones, called bare.
+	doc, err := os.ReadFile("../../docs/footprint.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := reflect.ValueOf(h)
+	for i := range v.NumMethod() {
+		m := v.Type().Method(i)
+		if ft := m.Type; ft.NumIn() > 2 || ft.NumIn() == 2 && !ft.IsVariadic() || ft.NumOut() != 1 {
+			continue
+		}
+		var paths []string
+		switch out := v.Method(i).Call(nil)[0].Interface().(type) {
+		case string:
+			paths = []string{out}
+		case []string:
+			paths = out
+		}
+		for _, p := range paths {
+			top, _, _ := strings.Cut(strings.TrimPrefix(p, h.Root+"/"), "/")
+			if !strings.Contains(string(doc), "`"+top+"`") && !strings.Contains(string(doc), "`"+top+"/`") {
+				t.Errorf("Home.%s makes %s, which docs/footprint.md does not name", m.Name, top)
+			}
+		}
+	}
 }
 
 // TestInside: one blocking row and its nearest valid row per containment refusal.

@@ -1,0 +1,81 @@
+# What munsu changes on your machine
+
+This page lists every place outside your own commands where munsu writes. It covers what each moment writes, where it writes it, why, and how to undo it.
+It is derived from the code. A guard test in `internal/store` fails when the home gains a top-level entry this page does not name.
+
+munsu never changes your git config, never installs git hooks, and core munsu never pushes. Its own git calls pass
+`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper=`. A seat's git reads a munsu-made
+gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
+
+## By moment
+
+| Moment | What is written | Where | Why | Undo |
+| --- | --- | --- | --- | --- |
+| `munsu init`, or the first `munsu start` in an unrecorded repository | `config.yaml` with the project, host, worktree provider, layout and enabled plugins. The home dir is made 0700 and flocked while config is written. | `~/.munsu/` | The project record every later command reads | `munsu config edit`. After every task is stopped and the service is uninstalled, `rm -rf ~/.munsu` |
+| `munsu service install` | A launchd plist `munsu.watch.<hash>.plist` that is `launchctl enable`d and bootstrapped into `gui/<uid>`. On Linux it is a systemd user unit `munsu-watch-<hash>.service` that is `systemctl --user enable --now`d, which adds its `default.target.wants` link. The path is under the user database's home, never `$HOME`. | `~/Library/LaunchAgents/` or `~/.config/systemd/user/` | Keeps one watcher per home running across logins | `munsu service uninstall` unloads it and removes the file. Tasks, panes and config stay. |
+| The watcher runs, from the service or the background watcher `munsu start` launches when none is registered | `watch.lock`, `watch.pid`, `watch.beat`, `watch.wake`, `watch.needs` and `watch.log`. It also delivers mail, handles requests and records rounds inside `tasks/`. | `~/.munsu/` | Liveness, the wake signal, the service log and the sidebar count | Stop the watcher (`munsu service uninstall`, or `kill` the pid that start printed), then remove the files |
+| `munsu start` or `munsu spawn` | The task dir `tasks/<id>/` holds the task, layout, brief and role files and the seat dirs. Also `queue.yaml` and `queue.lock` for a start that waits, and `spawn.lock`. | `~/.munsu/` | The task's state, which the watcher and every command read | `munsu stop <id>`, then `munsu gc` |
+| | The pane host's record. tmux uses the socket `tmux.sock` with a tmux server whose session is `munsu`. herdr uses `herdr.yaml` and Rex uses `rex.yaml`, the workspace or session munsu owns. | `~/.munsu/` | Seats run in panes munsu can find again after a crash | Stopping the tasks closes the seats' panes. Remove the record once no munsu seat runs. |
+| | Each seat gets a private `TMPDIR` `t/<random>`. Each `cache_env` key a project sets gets `cache/<id>/<seat>/<KEY>`. | `~/.munsu/` | A seat's temp files and caches stay out of shared dirs | `munsu stop` removes them |
+| | With `worktree: git-worktree`, a branch `munsu/<id>-<seat>` and a linked worktree at `trees/<id>/<seat>`, registered in the primary's `.git/worktrees/`. Also the repo lock `trees/.wt-<hash>.lock`. | The primary's refs and `.git/worktrees/`, and `~/.munsu/trees/` | Each writer works on its own branch beside the primary | `munsu stop` removes the worktree. It deletes each branch whose commits a kept branch or the base holds, and keeps and names the others. |
+| | With `worktree: clone`, a local clone at `trees/<id>/<seat>` that owns its objects. Nothing is written in the primary. | `~/.munsu/trees/` | Full isolation from the primary's `.git` | `munsu stop` fetches what only the clone holds into the primary, then removes the clone |
+| | With `worktree: direct`, the default, writers commit on the primary's current branch, which must be clean at start. | The primary's working tree and branch | The simplest setup: no second tree | The commits are yours. `munsu stop` switches the primary back to `projects.<p>.base`, or `main`, when it is clean. |
+| | A restart of a seat removes stale `*.lock` files older than the last boot from that seat's git dir. | The seat tree's git dir, which for `git-worktree` is `.git/worktrees/<name>/` in the primary | A crash can leave git's own lock files behind | None needed: git remakes them |
+| Seat launch, every harness | `seats/<seat>/gitconfig` holds your `user.name`, `user.email` and `alias.*`, `credential.helper` reset and `gc.auto=0`. The seat's `rw/busy` hook-state file is written by the harness hooks. | `~/.munsu/tasks/<id>/` | The seat's git and its busy, idle and done state | It goes with the task |
+| Seat launch, `claude` | `cfg/claude-busy.json` is passed with `--settings`. Its hooks write `$MUNSU_BUSY`. An isolated seat, which is a reader or a writer without `project_config`, also gets `cfg/empty-mcp.json`. | `~/.munsu/tasks/<id>/seats/<seat>/cfg/` | Hook-reported busy state, and isolation for readers | It goes with the task |
+| Seat launch, `codex` | Nothing on disk. The `-c notify=...` and `--disable hooks` args write `$MUNSU_BUSY` on turn end. | | Hook-reported done state | |
+| Seat launch, `pi` or `omp` | `cfg/pi-busy.ts`, or `cfg/omp-busy.ts` and the `omp-*.yml` configs. omp also keeps its session in `cfg/sessions/`. | `~/.munsu/tasks/<id>/seats/<seat>/cfg/` | Hook-reported busy state, approval, deny lists and resume | It goes with the task |
+| Seat launch, the harness itself | Each harness keeps its own login, trust choices and transcripts where it always does, for example `~/.claude/`, `~/.claude.json` and `~/.codex/`. munsu does not redirect them. | The harness's own dirs | The harness's behavior, not munsu's | Use the harness's own tools |
+| `munsu review` | A clone seat's branch is fetched into the primary as `refs/heads/munsu/<id>-<seat>`. Each reader gets a detached tree at `trees/<id>/<reader>`, registered in the primary for `git-worktree`. | The primary's refs, and `~/.munsu/trees/` | A round reviews one sha that the primary holds | `munsu stop` releases the readers' trees and deletes branches as above |
+| Required checks (`munsu check --task <id>`, `munsu review`, and the watcher's hand-in gate) | A throwaway clone and `TMPDIR` in `t/checks-<id>-<random>/`, removed when the run ends. The record is `tasks/<id>/checks/<sha>.yaml`. | `~/.munsu/` | Checks run on the exact sha, away from every seat | The clone removes itself. The record goes with the task. |
+| `munsu stop` | It moves `tasks/<id>/` to `tasks/.done/<id>.<UTC seconds>/` and adds index entries under `tasks/.done/.by-id/`. It removes the seat's `t/` and `cache/` dirs and its trees. It deletes merged seat branches and keeps the hand-in seat's branch and any branch holding unmerged work. With an opt-in delivery plugin, its stop apply pushes or opens a PR on your remote. | `~/.munsu/`, the primary's refs, and your remote with a delivery plugin | It keeps a record you can read and keeps unmerged work | `munsu gc` removes old records. Delete a kept branch with `git branch -D` once you no longer need it. |
+| `munsu gc` | It deletes `tasks/.done/<record>` older than `--older`, through a `<record>.gc` rename. It moves an unindexed `tasks/.done` to `tasks/.done.unindexed[.<n>]`. | `~/.munsu/tasks/` | Bounds the stopped records | Not undoable: run `--dry-run` first |
+| `munsu skill --install` | `munsu/SKILL.md` in `~/.claude/skills/` when `~/.claude` exists, and in `~/.agents/skills/` when `~/.codex` or `~/.pi` exists. It replaces only a file it wrote that nobody has edited since. | `$HOME` | Teaches your coding agent to lead munsu | `rm ~/.claude/skills/munsu/SKILL.md ~/.agents/skills/munsu/SKILL.md` |
+| `munsu serve` | `api-receipts.yaml` and `api.lock`, for Idempotency-Key receipts. It reads `secrets/api-token` and `secrets/webhook-secret`, which you write. | `~/.munsu/` | The local HTTP API | Remove the files after serve exits |
+| `munsu serve --lan` | A self-signed `tls/cert.pem` and `tls/key.pem`, made on first use. `devices.yaml` and `devices.lock` hold paired devices as the SHA-256 of each token. | `~/.munsu/` | HTTPS and device sign-in on the LAN | `munsu device revoke`. Delete `tls/` to get a new certificate. |
+| `munsu harness verify` | Scratch repos and tasks in `verify/`, plus `verify.lock` and the results in `verified.yaml` | `~/.munsu/` | Records the harness versions that passed a live pass | Remove the scratch dirs once no verify runs. Remove `verified.yaml` to forget the results. |
+| `munsu config edit`, `munsu layout new` or `edit`, `munsu schedule add`, `munsu formula run` | `edits/` keeps a refused edit for retry. `layouts/` holds user layouts and copied prompts. `schedules/` holds a schedule and its state. `formula-runs/<run-id>/` holds a run's steps. | `~/.munsu/` | Your own config, written on request | The matching `rm` command, or delete the file |
+| A delivery plugin, if you enable one | A temporary bare repo under the system `TMPDIR`, removed after each push | `$TMPDIR/munsu-gitdelivery.*` or `munsu-delivery.*` | Pushes only the reviewed sha | It removes itself |
+
+## Files under ~/.munsu
+
+Every top-level entry of the home, as `store.Home` names it. You write some of them, marked "yours". munsu reads those and never writes them.
+
+| Entry | Written by |
+| --- | --- |
+| `config.yaml` | init, start, config edit, plugin enable |
+| `harnesses/` | yours: user harness adapters |
+| `layouts/` | layout new or edit, or yours |
+| `formulas/` | yours |
+| `formula-runs/` | formula run |
+| `schedules/` | schedule add, and the watcher's schedule state |
+| `prompts/` | yours |
+| `plugins/` | yours: third-party plugin manifests |
+| `secrets/` | yours: `api-token`, `webhook-secret`, `notify/ntfy-token` |
+| `edits/` | config edit |
+| `tasks/` | start, spawn, the watcher, stop and gc |
+| `trees/` | start, spawn, review and stop |
+| `t/` | seat launch and required checks |
+| `cache/` | seat launch with `cache_env` |
+| `verify/` | harness verify |
+| `verified.yaml` | harness verify |
+| `verify.lock` | harness verify |
+| `spawn.lock` | start, spawn and restart |
+| `queue.yaml` | start `--after`, or at capacity |
+| `queue.lock` | the queue and gc |
+| `tmux.sock` | the tmux host |
+| `herdr.yaml` | the herdr host |
+| `rex.yaml` | the Rex host |
+| `watch.lock` | the watcher |
+| `watch.pid` | the watcher |
+| `watch.beat` | the watcher |
+| `watch.log` | the service or the background watcher |
+| `watch.needs` | the watcher |
+| `watch.wake` | any command the watcher must act on |
+| `api-receipts.yaml` | serve |
+| `api.lock` | serve |
+| `devices.yaml` | serve --lan and device revoke |
+| `devices.lock` | serve --lan and device revoke |
+| `tls/` | serve --lan |
+
+[State on disk](state.md) describes the files inside `tasks/` and who reads them.
