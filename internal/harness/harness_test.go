@@ -871,6 +871,7 @@ func TestEmptyComposer(t *testing.T) {
 		{"draft in composer", box("❯ keep me"), false},
 		{"styled prompt with cursor", box("❯ \x1b[7m \x1b[0m"), true},
 		{"busy line above", append([]string{"✻ Working… (esc to interrupt)"}, box("❯")...), false},
+		{"lowercase cancel hint above", append([]string{"  ⎿  Running… (esc to cancel)"}, box("❯")...), false},
 		{"no herdr_empty configured", box("❯"), false},
 	} {
 		ad := a

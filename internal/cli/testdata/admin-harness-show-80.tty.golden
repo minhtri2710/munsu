@@ -15,7 +15,7 @@
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, CLAUDE_CODE_SEND_FEED… │
 │ composer        ─                                                            │
 │ herdr empty     "─" "\x1b[0m❯" "─"                                           │
-│ busy            "esc to interrupt" "Do you want to proceed?" "Esc to cancel" │
+│ busy            "esc to interrupt" "Do you want to proceed?" "Esc to cancel… │
 │ quiet ignore    '^[·✢✳*✶✻✽●] \S[^()]*… \((?:[^()]* · )?(?:(?:\d+h )?\d+m )?… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Isolate ────────────────────────────────────────────────────────────────────╮
