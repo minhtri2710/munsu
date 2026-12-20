@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -79,6 +81,30 @@ func TestDarwinTableMatchesPS(t *testing.T) {
 	}
 	if filepath.Base(selfP.Program) == "" {
 		t.Fatalf("procs()[self].Program is empty")
+	}
+
+	// A process that leads its own pty's foreground group is its terminal's foreground, read
+	// alike from kinfo and ps; a process with no terminal has none.
+	dir := t.TempDir()
+	pt2 := exec.Command("/usr/bin/script", "-q", "/dev/null", "/bin/sh", "-c", "echo $$ > "+dir+"/pid; exec /bin/sleep 30")
+	if err := pt2.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pt2.Process.Kill(); _ = pt2.Wait() })
+	var lead int
+	for i := 0; i < 100 && lead == 0; i++ {
+		b, _ := os.ReadFile(dir + "/pid")
+		lead, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+		time.Sleep(20 * time.Millisecond)
+	}
+	dg, derr := dt.tpgid(lead)
+	pg, perr := pt.tpgid(lead)
+	fg, ferr := Foreground(lead)
+	if lead == 0 || derr != nil || perr != nil || dg != lead || pg != lead || ferr != nil || fg.PID != lead || !SameProgram(fg.Program, "/bin/sleep") {
+		t.Fatalf("tpgid of a pty's foreground %d: kinfo %d, %v; ps %d, %v; Foreground %+v, %v", lead, dg, derr, pg, perr, fg, ferr)
+	}
+	if _, err := Foreground(cpid); err == nil {
+		t.Fatal("Foreground of a reaped child read a process")
 	}
 
 	// loadAvg() returns a parseable load average matching LoadAvg().

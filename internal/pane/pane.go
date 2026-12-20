@@ -74,6 +74,24 @@ type Caps struct {
 	// View reads a pane's screen to draw it: its rows with their colors, below up to lines of
 	// scrollback. Read keeps the text alone, which screen matching relies on.
 	View func(a Addr, id proc.Ident, lines int) (View, error)
+	// Panes lists the live panes of the Human's own server, which munsu did not launch, each with
+	// the process in its foreground, and Foreground probes that process of a's pane: ErrGone when
+	// the pane is gone, proc.ErrNoProcess when its process exited. Only tmux has them.
+	Panes      func() ([]Pane, error)
+	Foreground func(a Addr) (proc.Ident, error)
+}
+
+// Pane is a live pane on the Human's own server. Addr is its foreign address, ID the host's id
+// for it and Where its place, as session:window.pane. Lead is its lead address when it is tagged
+// as a lead's, and Seat says it is tagged as a seat's. Fg is the process in its foreground: the
+// program its shell runs now, or the shell at its prompt.
+type Pane struct {
+	Addr      Addr
+	ID, Where string
+	Cwd       string
+	Lead      Addr
+	Seat      bool
+	Fg        proc.Ident
 }
 
 // View is a pane's screen as a terminal draws it. Lines are its rows, scrollback first, each
@@ -127,37 +145,56 @@ const Doorbell = ": munsu message waiting, run munsu inbox"
 
 var (
 	ErrMismatch = error(&refusal.Refusal{Why: "process identity does not match the recorded seat", Step: "not signalled"})
-	ErrNoPane   = errors.New("not running in a pane of this host")
-	ErrGone     = errors.New("pane not found")
-	errBadTag   = errors.New("empty or malformed pane tag")
+	// ErrForeign refuses every call that would type into or close a pane munsu did not launch.
+	ErrForeign = error(&refusal.Refusal{Why: "munsu did not launch this pane, so it types nothing into it and never closes it", Step: "type in it yourself with munsu attach"})
+	ErrNoPane  = errors.New("not running in a pane of this host")
+	ErrGone    = errors.New("pane not found")
+	errBadTag  = errors.New("empty or malformed pane tag")
 )
 
-// Addr is a pane's address on its host: a seat's pane by its tag, or a lead's by the host's own
-// id for the pane Adopt found. Its text, "lead:<id>" for a lead, is how task.yaml records it.
+// Addr is a pane's address on its host: a seat's pane by its tag, a lead's by the host's own
+// id for the pane Adopt found, or a foreign pane, one on the Human's own server that munsu did not
+// launch, by the host's own id for it. Its text, "lead:<id>" for a lead and "pane:<id>" for a
+// foreign pane, is how task.yaml and an observed entry record it.
 type Addr struct {
-	lead bool
-	id   string
+	lead, foreign bool
+	id            string
 }
 
 func SeatAddr(tag string) Addr { return Addr{id: tag} }
 
 func LeadAddr(id string) Addr { return Addr{lead: true, id: id} }
 
-const leadPrefix = "lead:"
+func ForeignAddr(id string) Addr { return Addr{foreign: true, id: id} }
+
+const (
+	leadPrefix    = "lead:"
+	foreignPrefix = "pane:"
+)
 
 func (a Addr) String() string {
-	if a.lead {
+	switch {
+	case a.lead:
 		return leadPrefix + a.id
+	case a.foreign:
+		return foreignPrefix + a.id
 	}
 	return a.id
 }
 
 func (a Addr) IsZero() bool { return a == Addr{} }
 
+// Foreign reports whether a is a pane munsu did not launch.
+func (a Addr) Foreign() bool { return a.foreign }
+
 func (a Addr) MarshalText() ([]byte, error) { return []byte(a.String()), nil }
 
 func (a *Addr) UnmarshalText(b []byte) error {
-	a.id, a.lead = strings.CutPrefix(string(b), leadPrefix)
+	s := string(b)
+	*a = Addr{}
+	if a.id, a.lead = strings.CutPrefix(s, leadPrefix); !a.lead {
+		a.id, a.foreign = strings.CutPrefix(s, foreignPrefix)
+	}
 	return nil
 }
 
@@ -168,6 +205,8 @@ type deps struct {
 	probe func(pid int) (proc.Ident, error)
 	env   func(string) string
 	now   func() time.Time
+	// fg probes the process in the foreground of pid's terminal.
+	fg func(pid int) (proc.Ident, error)
 }
 
 var ErrNotInstalled = errors.New("pane host not installed")
@@ -195,7 +234,7 @@ func New(name string, h store.Home) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now}
+	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground}
 	switch name {
 	case Tmux:
 		sock := h.TmuxSock()

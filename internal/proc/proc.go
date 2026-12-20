@@ -52,6 +52,8 @@ type table interface {
 	procs() (map[int]Proc, error)
 	ancestry(pid int) ([]string, error)
 	loadAvg() ([]byte, error)
+	// tpgid is the foreground process group of pid's controlling terminal, 0 or less with none.
+	tpgid(pid int) (int, error)
 }
 
 const psWait = 10 * time.Second
@@ -63,6 +65,20 @@ var sys = newSys()
 func Probe(pid int) (Ident, error) { return sys.probe(pid) }
 
 func Procs() (map[int]Proc, error) { return sys.procs() }
+
+// Foreground probes the leader of the foreground process group of pid's terminal: the program a
+// shell in a pane runs now, or the shell itself at its prompt. It is ErrNoProcess when pid or
+// that leader is gone, and an error when pid has no terminal.
+func Foreground(pid int) (Ident, error) {
+	g, err := sys.tpgid(pid)
+	if err != nil {
+		return Ident{}, err
+	}
+	if g <= 0 {
+		return Ident{}, fmt.Errorf("process %d has no terminal", pid)
+	}
+	return sys.probe(g)
+}
 
 func Ancestry() ([]string, error) { return sys.ancestry(os.Getppid()) }
 
@@ -125,6 +141,21 @@ func (t psTable) ancestry(pid int) ([]string, error) {
 }
 
 func (t psTable) loadAvg() ([]byte, error) { return output(t.wait, "sysctl", "-n", "vm.loadavg") }
+
+func (t psTable) tpgid(pid int) (int, error) {
+	out, err := output(t.wait, "ps", "-o", "tpgid=", "-p", strconv.Itoa(pid))
+	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) && ee.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+		return 0, ErrNoProcess
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read process table: %w", err)
+	}
+	g, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		return 0, fmt.Errorf("read process table: unexpected ps output %q", out)
+	}
+	return g, nil
+}
 
 func output(wait time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), wait)

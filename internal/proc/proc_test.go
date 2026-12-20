@@ -420,7 +420,7 @@ func FuzzProcTable(f *testing.F) {
 			return
 		}
 		put(t, root, "7/stat", "7 ("+comm+") S 1 7 7 0 -1 4 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n")
-		want := procStat{comm: comm, exiting: true, ppid: 1, pgid: 7, ticks: 250}
+		want := procStat{comm: comm, exiting: true, ppid: 1, pgid: 7, tpgid: -1, ticks: 250}
 		if got, err := readStat(root, 7); err != nil || got != want {
 			t.Fatalf("readStat of comm %q = %+v, %v", comm, got, err)
 		}

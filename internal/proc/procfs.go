@@ -28,6 +28,11 @@ type procTable struct {
 
 func (t procTable) loadAvg() ([]byte, error) { return os.ReadFile(filepath.Join(t.root, "loadavg")) }
 
+func (t procTable) tpgid(pid int) (int, error) {
+	s, err := t.stat(t.root, pid)
+	return s.tpgid, err
+}
+
 // boot reads root's boot id and its btime, the wall-clock second the kernel now puts the boot at,
 // which moves whenever the wall clock is stepped.
 func boot(root string) (id string, btime int64, err error) {
@@ -56,6 +61,7 @@ type procStat struct {
 	zombie, exiting bool
 	ppid            int
 	pgid            int
+	tpgid           int
 	ticks           uint64
 }
 
@@ -71,19 +77,20 @@ func readStat(root string, pid int) (procStat, error) {
 	if open >= 0 && end > open {
 		f = strings.Fields(string(data[end+1:]))
 	}
-	// f[0] is field 3, state; f[1] field 4, ppid; f[2] field 5, pgrp; f[6] field 9, flags; f[19]
-	// field 22, starttime.
+	// f[0] is field 3, state; f[1] field 4, ppid; f[2] field 5, pgrp; f[5] field 8, tpgid; f[6]
+	// field 9, flags; f[19] field 22, starttime.
 	if len(f) < 20 {
 		return procStat{}, fmt.Errorf("read process table: unexpected stat %q", data)
 	}
 	ppid, perr := strconv.Atoi(f[1])
 	pgid, gerr := strconv.Atoi(f[2])
+	tpgid, terr0 := strconv.Atoi(f[5])
 	flags, ferr := strconv.ParseUint(f[6], 10, 64)
 	ticks, terr := strconv.ParseUint(f[19], 10, 64)
-	if err := errors.Join(perr, gerr, ferr, terr); err != nil {
+	if err := errors.Join(perr, gerr, terr0, ferr, terr); err != nil {
 		return procStat{}, fmt.Errorf("read process table: %w", err)
 	}
-	return procStat{string(data[open+1 : end]), f[0] == "Z", flags&pfExiting != 0, ppid, pgid, ticks}, nil
+	return procStat{string(data[open+1 : end]), f[0] == "Z", flags&pfExiting != 0, ppid, pgid, tpgid, ticks}, nil
 }
 
 func procErr(err error) error {

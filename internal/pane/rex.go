@@ -103,6 +103,9 @@ func gone(err error) bool {
 // process exited, with pid 0. A live block under the label running another process is not the
 // seat's: any client can relabel a block.
 func (r *rex) resolve(a Addr, id proc.Ident) (rblock, error) {
+	if a.foreign {
+		return rblock{}, ErrForeign
+	}
 	tag := a.id
 	if a.lead {
 		if a.id == "" {

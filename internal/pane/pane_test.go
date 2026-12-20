@@ -94,7 +94,7 @@ const tmuxBin = "/opt/tmux bin/tmux"
 // host error would. Each host also lists an untagged pane.
 func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (proc.Ident, error)) (Host, *fake) {
 	f := &fake{}
-	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }}
+	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }, probe}
 	if kind == "tmux" {
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
@@ -417,7 +417,7 @@ func TestHostStates(t *testing.T) {
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }}
+		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }, nil}
 		herdrRec, rexRec := owns(t, "herdr", "w9"), owns(t, "rex", "s9")
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
@@ -441,6 +441,7 @@ func TestHostStates(t *testing.T) {
 func TestCommands(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
 	resolveT := []string{tmuxBin, "-S", seatSock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
+	foreignT := []string{tmuxBin, "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{pane_id}"}
 	// The husk w9:p5 is listed first under the seat's tag; only w9:p2's process is the seat's.
 	resolveH := [][]string{{"herdr", "workspace", "list"}, {"herdr", "pane", "list", "--workspace", "w9"},
 		{"herdr", "pane", "process-info", "--pane", "w9:p5"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}}
@@ -608,6 +609,83 @@ func TestCommands(t *testing.T) {
 			return h.Ring(seatAt, seat)
 		}, append(resolveH, []string{"herdr", "pane", "run", "w9:p2", Doorbell})},
 		{"tmux", func(h Host) error { _, err := h.Read(seatAt, seat, 3); return err }, [][]string{resolveT, readT}},
+		// The Human's panes: a dead one, one on munsu's seat socket, and one whose foreground
+		// process is gone are left out; a lead's and a seat's tag are named. A foreign pane is
+		// focused and read by its id on its socket, and every call that would type into, ring or
+		// close it is refused before any host call; herdr and rex list no foreign pane.
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run := tx.run
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if a[1] == "list-panes" {
+					return []byte("%1\t0\t11\t" + sock + "\tmain:1.0\t\t\t/src/app\n%2\t1\t12\t" + sock + "\tmain:1.1\t\t\t/\n%3\t0\t13\t" + seatSock + "\tmunsu:0.0\t\tt1/x\t/\n" +
+						"%4\t0\t14\t" + sock + "\tmain:2.0\tab12\t\t/src\n%5\t0\t15\t" + sock + "\tmain:3.0\t\t\t/\n"), nil
+				}
+				return out, err
+			}
+			tx.fg = func(pid int) (proc.Ident, error) {
+				if pid == 15 {
+					return proc.Ident{}, proc.ErrNoProcess
+				}
+				return proc.Ident{PID: pid + 100, Start: start, Program: "claude"}, nil
+			}
+			ps, err := h.Can().Panes()
+			want := []Pane{{Addr: ForeignAddr("%1:" + sock), ID: "%1", Where: "main:1.0", Cwd: "/src/app", Fg: proc.Ident{PID: 111, Start: start, Program: "claude"}},
+				{Addr: ForeignAddr("%4:" + sock), ID: "%4", Where: "main:2.0", Cwd: "/src", Lead: LeadAddr("ab12:" + sock), Fg: proc.Ident{PID: 114, Start: start, Program: "claude"}}}
+			if err != nil || !reflect.DeepEqual(ps, want) {
+				return fmt.Errorf("Panes = %+v, %v; want %+v", ps, err, want)
+			}
+			return nil
+		}, [][]string{{tmuxBin, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{socket_path}\t#{session_name}:#{window_index}.#{pane_index}\t#{@munsu_lead}\t#{@munsu_seat}\t#{pane_current_path}"}}},
+		{"tmux", func(h Host) error {
+			at := ForeignAddr("%1:" + sock)
+			var round Addr
+			if err := round.UnmarshalText([]byte(at.String())); err != nil || round != at || !round.Foreign() || at.String() != "pane:%1:"+sock {
+				return fmt.Errorf("foreign address %q reads back as %+v, %v", at, round, err)
+			}
+			for name, err := range map[string]error{"Ring": h.Ring(at, seat), "Kill": h.Kill(at, seat), "Notify": h.Notify(at, "x"), "Type": h.Can().Type(at, seat, []byte("y"))} {
+				if !errors.Is(err, ErrForeign) {
+					return fmt.Errorf("%s of a foreign pane = %v, want ErrForeign", name, err)
+				}
+			}
+			if _, err := h.Spawn(at, "/", "/t", []string{"x"}); !errors.Is(err, ErrForeign) {
+				return fmt.Errorf("Spawn under a foreign address = %v, want ErrForeign", err)
+			}
+			tx := h.(*tmux)
+			run := tx.run
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if a[3] == "list-panes" {
+					return []byte("%0 0 10 %0\n%1 0 11 %1\n"), nil
+				}
+				return out, err
+			}
+			tx.fg = func(pid int) (proc.Ident, error) { return proc.Ident{PID: pid + 88, Program: "claude"}, nil }
+			if id, err := h.Can().Foreground(at); err != nil || id.PID != 99 {
+				return fmt.Errorf("Foreground = %+v, %v", id, err)
+			}
+			if _, err := h.Can().Foreground(ForeignAddr("%9:" + sock)); !errors.Is(err, ErrGone) {
+				return fmt.Errorf("Foreground of a closed pane = %v, want ErrGone", err)
+			}
+			got, err := h.AttachCmd(at, seat)
+			if want := shellJoin([]string{tmuxBin, "-S", sock, "select-window", "-t", "%1"}) + " && " + shellJoin([]string{tmuxBin, "-S", sock, "attach-session", "-t", "%1"}); err != nil || got != want {
+				return fmt.Errorf("AttachCmd = %q, %v; want %q", got, err, want)
+			}
+			return nil
+		}, [][]string{foreignT, foreignT, foreignT}},
+		{"herdr", func(h Host) error {
+			if _, err := h.Read(ForeignAddr("w1:p1"), seat, 3); !errors.Is(err, ErrForeign) || h.Can().Panes != nil {
+				return fmt.Errorf("herdr Read of a foreign pane = %v, Panes %v; want ErrForeign and no listing", err, h.Can().Panes != nil)
+			}
+			return nil
+		}, nil},
+		{"rex", func(h Host) error {
+			if err := h.Kill(ForeignAddr("b1"), seat); !errors.Is(err, ErrForeign) || h.Can().Foreground != nil {
+				return fmt.Errorf("rex Kill of a foreign pane = %v; want ErrForeign and no Foreground", err)
+			}
+			return nil
+		}, nil},
 		// A Read after Alive reads the pane Alive found, with no second listing; a pane that no
 		// longer holds the seat's tag is listed again, and one tmux cannot find reads gone.
 		{"tmux", func(h Host) error {

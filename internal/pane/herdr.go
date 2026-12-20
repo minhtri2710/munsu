@@ -108,6 +108,9 @@ func (h *herdr) panes(ws string) ([]hpane, error) {
 // whose process has id's pid, which it returns too. A pane under the label running another
 // process, as one herdr restores with a new shell after its server restarts, is not the seat's.
 func (h *herdr) resolve(a Addr, id proc.Ident) (hpane, int, error) {
+	if a.foreign {
+		return hpane{}, 0, ErrForeign
+	}
 	if a.lead {
 		if a.id == "" {
 			return hpane{}, 0, errBadTag

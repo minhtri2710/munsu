@@ -17,7 +17,9 @@ import (
 // tmux runs seats on a private server whose socket is in the munsu home, one window per seat
 // tagged @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
 // Kill closes it, and Spawn refuses while a live one holds its tag. The lead pane lives on the Human's server, tagged @munsu_lead; its address's id
-// is "<value>:<socket>".
+// is "<value>:<socket>". A foreign pane, one the Human runs there that munsu did not launch, is
+// addressed by its pane id, "<%id>:<socket>"; munsu reads and focuses it, and never types into or
+// closes it.
 type tmux struct {
 	deps
 	bin  string
@@ -63,12 +65,15 @@ func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
 // target is the server a's pane is on, the pane option that tags it, and its value.
 func (t *tmux) target(a Addr) (srv []string, opt, val string, err error) {
 	srv, opt, val = t.seats(), "@munsu_seat", a.id
-	if a.lead {
+	if a.lead || a.foreign {
 		v, sock, _ := strings.Cut(a.id, ":")
 		if sock == "" {
 			return nil, "", "", errBadTag
 		}
 		srv, opt, val = []string{t.bin, "-S", sock}, "@munsu_lead", v
+		if a.foreign {
+			opt = "pane_id"
+		}
 	}
 	if val == "" {
 		return nil, "", "", errBadTag
@@ -134,6 +139,9 @@ func pipeTo(p string) string {
 }
 
 func (t *tmux) Spawn(a Addr, cwd, transcript string, argv []string) (int, error) {
+	if a.foreign {
+		return 0, ErrForeign
+	}
 	// A pane left under this tag would shadow the new one: a dead one is closed, a live one that
 	// no kill proved the seat's is left to the Human.
 	if p, err := t.resolve(a); err == nil && p.dead {
@@ -180,7 +188,64 @@ func (t *tmux) Alive(a Addr, id proc.Ident) proc.State {
 }
 
 func (t *tmux) Can() Caps {
-	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view}
+	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view, Panes: t.panes, Foreground: t.foreground}
+}
+
+func (t *tmux) foreground(a Addr) (proc.Ident, error) {
+	p, err := t.resolve(a)
+	if err != nil {
+		return proc.Ident{}, err
+	}
+	if p.dead {
+		return proc.Ident{}, proc.ErrNoProcess
+	}
+	return t.fg(p.pid)
+}
+
+// human is the Human's own server: the one the caller's pane is on, else tmux's default.
+func (t *tmux) human() []string {
+	if sock := strings.Split(t.env("TMUX"), ",")[0]; sock != "" {
+		return []string{t.bin, "-S", sock}
+	}
+	return []string{t.bin}
+}
+
+// panes lists the live panes of the Human's server, none when no server runs there. A listing of
+// munsu's own seat server is never the Human's.
+func (t *tmux) panes() ([]Pane, error) {
+	out, err := t.tm(t.human(), "list-panes", "-a", "-F",
+		"#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{socket_path}\t#{session_name}:#{window_index}.#{pane_index}\t#{@munsu_lead}\t#{@munsu_seat}\t#{pane_current_path}")
+	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ps []Pane
+	for line := range strings.Lines(string(out)) {
+		f := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", 8)
+		if len(f) != 8 {
+			return nil, fmt.Errorf("tmux list-panes printed %q", line)
+		}
+		if f[1] == "1" || f[3] == t.sock {
+			continue
+		}
+		pid, err := strconv.Atoi(f[2])
+		if err != nil {
+			return nil, fmt.Errorf("tmux pane %s has pid %q", f[0], f[2])
+		}
+		p := Pane{Addr: ForeignAddr(f[0] + ":" + f[3]), ID: f[0], Where: f[4], Cwd: f[7], Seat: f[6] != ""}
+		if f[5] != "" {
+			p.Lead = LeadAddr(f[5] + ":" + f[3])
+		}
+		if p.Fg, err = t.fg(pid); errors.Is(err, proc.ErrNoProcess) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		ps = append(ps, p)
+	}
+	return ps, nil
 }
 
 // Read takes the pane's height, its tag and its capture in one tmux call, so no resize falls
@@ -292,6 +357,9 @@ const typeChunk = 2 << 10
 // pastes the bytes instead, unsanitized (-S) and with no newline replaced (-r), which only
 // those versions have. A NUL cannot be pasted, as no argument holds one.
 func (t *tmux) typeIn(a Addr, _ proc.Ident, input []byte) error {
+	if a.foreign {
+		return ErrForeign
+	}
 	p, err := t.resolve(a)
 	if err != nil {
 		return err
@@ -361,6 +429,9 @@ func (t *tmux) readJoined(a Addr, _ proc.Ident, lines int) ([]string, error) {
 const ringDead = "munsu-ring-dead"
 
 func (t *tmux) Ring(a Addr, _ proc.Ident) error {
+	if a.foreign {
+		return ErrForeign
+	}
 	p, err := t.resolve(a)
 	if err != nil {
 		return err
@@ -404,6 +475,9 @@ func (t *tmux) Ring(a Addr, _ proc.Ident) error {
 }
 
 func (t *tmux) Notify(a Addr, text string) error {
+	if a.foreign {
+		return ErrForeign
+	}
 	p, err := t.resolve(a)
 	if err != nil {
 		return err
@@ -413,6 +487,9 @@ func (t *tmux) Notify(a Addr, text string) error {
 }
 
 func (t *tmux) Kill(a Addr, id proc.Ident) error {
+	if a.foreign {
+		return ErrForeign
+	}
 	p, err := t.resolve(a)
 	if errors.Is(err, ErrGone) {
 		return nil

@@ -35,6 +35,7 @@ const (
 	lenComm       = 17
 	offPPID       = 560
 	offPGID       = 564
+	offTPGID      = 576
 
 	loadAvgSize   = 24
 	offLoadFscale = 16
@@ -93,6 +94,7 @@ type kinfo struct {
 	pid   int
 	ppid  int
 	pgid  int
+	tpgid int
 	start time.Time
 	stat  byte
 	flag  int32
@@ -106,6 +108,7 @@ func parseKinfo(b []byte) kinfo {
 	pid := int(int32(binary.LittleEndian.Uint32(b[offPID : offPID+4])))
 	ppid := int(int32(binary.LittleEndian.Uint32(b[offPPID : offPPID+4])))
 	pgid := int(int32(binary.LittleEndian.Uint32(b[offPGID : offPGID+4])))
+	tpgid := int(int32(binary.LittleEndian.Uint32(b[offTPGID : offTPGID+4])))
 	commBytes := b[offComm : offComm+lenComm]
 	if i := bytes.IndexByte(commBytes, 0); i >= 0 {
 		commBytes = commBytes[:i]
@@ -114,6 +117,7 @@ func parseKinfo(b []byte) kinfo {
 		pid:   pid,
 		ppid:  ppid,
 		pgid:  pgid,
+		tpgid: tpgid,
 		start: time.Unix(sec, 0).In(time.Local),
 		stat:  stat,
 		flag:  flag,
@@ -184,6 +188,11 @@ func readProcArgs(pid int) string {
 		p = p[i+1:]
 	}
 	return strings.TrimSpace(strings.Join(args, " "))
+}
+
+func (darwinTable) tpgid(pid int) (int, error) {
+	kp, err := readKinfoPID(pid)
+	return kp.tpgid, err
 }
 
 func (darwinTable) probe(pid int) (Ident, error) {
