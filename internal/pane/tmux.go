@@ -191,7 +191,12 @@ func (t *tmux) Can() Caps {
 	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view, Panes: t.panes, Foreground: t.foreground, Close: t.close}
 }
 
-// close kills foreign pane a after reading that fg is its foreground process still.
+// closeMismatch is what tmux prints when close's pane no longer is the one it read.
+const closeMismatch = "munsu-close-mismatch"
+
+// close kills foreign pane a after reading that fg is its foreground process still. tmux kills
+// it only while the pane is live, still has the pid read, and holds no lead or seat tag, in the
+// one call, so a pane tagged or respawned since is left open.
 func (t *tmux) close(a Addr, fg proc.Ident) error {
 	if !a.foreign {
 		return errors.New("close takes a pane munsu did not launch; a seat's pane closes with Kill")
@@ -200,11 +205,18 @@ func (t *tmux) close(a Addr, fg proc.Ident) error {
 	if err != nil {
 		return err
 	}
+	if p.dead {
+		return ErrMismatch
+	}
 	got, err := t.fg(p.pid)
 	if err != nil || got.PID != fg.PID || !got.SameStart(fg) {
 		return ErrMismatch
 	}
-	_, err = t.tm(p.srv, "kill-pane", "-t", p.id)
+	same := fmt.Sprintf("#{&&:#{==:#{pane_dead},0},#{&&:#{==:#{pane_pid},%d},#{&&:#{==:#{@munsu_lead},},#{==:#{@munsu_seat},}}}}", p.pid)
+	out, err := t.tm(p.srv, "if-shell", "-F", "-t", p.id, same, "kill-pane -t "+p.id, "display-message -p "+closeMismatch)
+	if err == nil && strings.Contains(string(out), closeMismatch) {
+		return ErrMismatch
+	}
 	return err
 }
 
@@ -221,17 +233,35 @@ func (t *tmux) foreground(a Addr) (proc.Ident, error) {
 
 // human is the Human's own server: the one the caller's pane is on, else tmux's default.
 func (t *tmux) human() []string {
-	if sock := strings.Split(t.env("TMUX"), ",")[0]; sock != "" {
+	if sock := t.callerSock(); sock != "" {
 		return []string{t.bin, "-S", sock}
 	}
 	return []string{t.bin}
 }
 
+// callerSock is the socket of the server the caller's pane is on: $TMUX is
+// "<socket>,<pid>,<session>", and the socket path may hold a comma.
+func (t *tmux) callerSock() string {
+	v := t.env("TMUX")
+	for range 2 {
+		i := strings.LastIndexByte(v, ',')
+		if i < 0 {
+			return ""
+		}
+		v = v[:i]
+	}
+	return v
+}
+
+// listed is a free-form pane format with its tabs and newlines read as "?", so no value splits
+// or forges a record of the listing.
+func listed(format string) string { return "#{s/[\t\n]/?/:" + format + "}" }
+
 // panes lists the live panes of the Human's server, none when no server runs there. A listing of
 // munsu's own seat server is never the Human's.
 func (t *tmux) panes() ([]Pane, error) {
 	out, err := t.tm(t.human(), "list-panes", "-a", "-F",
-		"#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{socket_path}\t#{session_name}:#{window_index}.#{pane_index}\t#{@munsu_lead}\t#{@munsu_seat}\t#{pane_current_path}")
+		"#{pane_id}\t#{pane_dead}\t#{pane_pid}\t"+listed("socket_path")+"\t"+listed("session_name")+":#{window_index}.#{pane_index}\t"+listed("@munsu_lead")+"\t"+listed("@munsu_seat")+"\t"+listed("pane_current_path"))
 	if e, ok := errors.AsType[*tmuxError](err); ok && e.noServer {
 		return nil, nil
 	}
@@ -547,7 +577,7 @@ func (t *tmux) attach(a Addr) ([][]string, error) {
 }
 
 func (t *tmux) Adopt() (Addr, error) {
-	pane, sock := t.env("TMUX_PANE"), strings.Split(t.env("TMUX"), ",")[0]
+	pane, sock := t.env("TMUX_PANE"), t.callerSock()
 	if pane == "" || sock == "" {
 		return Addr{}, ErrNoPane
 	}

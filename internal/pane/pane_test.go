@@ -442,6 +442,11 @@ func TestCommands(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
 	resolveT := []string{tmuxBin, "-S", seatSock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
 	foreignT := []string{tmuxBin, "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{pane_id}"}
+	// humanList reads each free-form value with its tabs and newlines as "?", so a cwd cannot forge
+	// a record.
+	humanList := "#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{s/[\t\n]/?/:socket_path}\t#{s/[\t\n]/?/:session_name}:#{window_index}.#{pane_index}\t#{s/[\t\n]/?/:@munsu_lead}\t#{s/[\t\n]/?/:@munsu_seat}\t#{s/[\t\n]/?/:pane_current_path}"
+	// closeIf kills pane %1 only while it is live, still has pid 11 and holds no lead or seat tag.
+	closeIf := []string{tmuxBin, "-S", sock, "if-shell", "-F", "-t", "%1", "#{&&:#{==:#{pane_dead},0},#{&&:#{==:#{pane_pid},11},#{&&:#{==:#{@munsu_lead},},#{==:#{@munsu_seat},}}}}", "kill-pane -t %1", "display-message -p munsu-close-mismatch"}
 	// The husk w9:p5 is listed first under the seat's tag; only w9:p2's process is the seat's.
 	resolveH := [][]string{{"herdr", "workspace", "list"}, {"herdr", "pane", "list", "--workspace", "w9"},
 		{"herdr", "pane", "process-info", "--pane", "w9:p5"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}}
@@ -637,7 +642,17 @@ func TestCommands(t *testing.T) {
 				return fmt.Errorf("Panes = %+v, %v; want %+v", ps, err, want)
 			}
 			return nil
-		}, [][]string{{tmuxBin, "list-panes", "-a", "-F", "#{pane_id}\t#{pane_dead}\t#{pane_pid}\t#{socket_path}\t#{session_name}:#{window_index}.#{pane_index}\t#{@munsu_lead}\t#{@munsu_seat}\t#{pane_current_path}"}}},
+		}, [][]string{{tmuxBin, "list-panes", "-a", "-F", humanList}}},
+		// $TMUX's socket path may hold a comma: the Human's server is all of it before the pid and
+		// session.
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			tx.env = func(k string) string { return map[string]string{"TMUX": "/tmp/a,b/sock,123,0"}[k] }
+			run := tx.run
+			tx.run = func(tty bool, a ...string) ([]byte, error) { run(tty, a...); return nil, nil }
+			_, err := h.Can().Panes()
+			return err
+		}, [][]string{{tmuxBin, "-S", "/tmp/a,b/sock", "list-panes", "-a", "-F", humanList}}},
 		{"tmux", func(h Host) error {
 			at := ForeignAddr("%1:" + sock)
 			var round Addr
@@ -674,12 +689,26 @@ func TestCommands(t *testing.T) {
 			if err := h.Can().Close(at, proc.Ident{PID: 99, Program: "claude"}); err != nil {
 				return fmt.Errorf("Close = %v", err)
 			}
+			// A pane tagged or respawned between the read and the kill: tmux leaves it open.
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				switch a[3] {
+				case "list-panes":
+					return []byte("%0 0 10 %0\n%1 0 11 %1\n"), nil
+				case "if-shell":
+					return []byte("munsu-close-mismatch\n"), nil
+				}
+				return out, err
+			}
+			if err := h.Can().Close(at, proc.Ident{PID: 99, Program: "claude"}); !errors.Is(err, ErrMismatch) {
+				return fmt.Errorf("Close of a pane tmux no longer matches = %v, want ErrMismatch", err)
+			}
 			got, err := h.AttachCmd(at, seat)
 			if want := shellJoin([]string{tmuxBin, "-S", sock, "select-window", "-t", "%1"}) + " && " + shellJoin([]string{tmuxBin, "-S", sock, "attach-session", "-t", "%1"}); err != nil || got != want {
 				return fmt.Errorf("AttachCmd = %q, %v; want %q", got, err, want)
 			}
 			return nil
-		}, [][]string{foreignT, foreignT, foreignT, foreignT, {tmuxBin, "-S", sock, "kill-pane", "-t", "%1"}, foreignT}},
+		}, [][]string{foreignT, foreignT, foreignT, foreignT, closeIf, foreignT, closeIf, foreignT}},
 		{"herdr", func(h Host) error {
 			if _, err := h.Read(ForeignAddr("w1:p1"), seat, 3); !errors.Is(err, ErrForeign) || h.Can().Panes != nil {
 				return fmt.Errorf("herdr Read of a foreign pane = %v, Panes %v; want ErrForeign and no listing", err, h.Can().Panes != nil)
