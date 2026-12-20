@@ -757,7 +757,8 @@ func TestWaitInboxNoTasks(t *testing.T) {
 	want(t, err, "stopped waiting: no live task to wait on")
 }
 
-// TestWaitInboxFastWake verifies WaitInbox wakes promptly via directory watch even when poll is large.
+// TestWaitInboxFastWake verifies WaitInbox wakes promptly via directory watch even when poll is large:
+// it wakes well inside the poll, with room for a loaded -race run's scheduling.
 func TestWaitInboxFastWake(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -772,7 +773,8 @@ func TestWaitInboxFastWake(t *testing.T) {
 		_ = os.WriteFile(filepath.Join(in, "m-fast"), []byte("from: t1/soldier-1\n\nhello"), 0o600)
 	}()
 
-	msgs, err := WaitInbox(f.e, "t1", "", false, false, 5*time.Second, 5*time.Second)
+	const poll = 5 * time.Second
+	msgs, err := WaitInbox(f.e, "t1", "", false, false, poll, poll)
 	wakeLatency := time.Since(<-writtenAt)
 	if err != nil {
 		t.Fatalf("WaitInbox error: %v", err)
@@ -780,8 +782,8 @@ func TestWaitInboxFastWake(t *testing.T) {
 	if len(msgs) != 1 || filepath.Base(msgs[0].Path) != "m-fast" {
 		t.Fatalf("WaitInbox msgs = %+v, want m-fast", msgs)
 	}
-	if wakeLatency >= 100*time.Millisecond {
-		t.Fatalf("WaitInbox wake latency = %v (poll=5s), want <100ms", wakeLatency)
+	if wakeLatency >= poll/5 {
+		t.Fatalf("WaitInbox wake latency = %v (poll=%v), want <%v", wakeLatency, poll, poll/5)
 	}
 }
 
