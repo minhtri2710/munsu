@@ -793,7 +793,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 }
 
 // SeatResume is what one resume did to a seat, read from its spawn's error and seat.yaml:
-// resumed (the same conversation), fresh (a new one), running (left as it was), uncertain (a
+// resumed (the same conversation), fresh (a new one), queued (a headless run the watcher has not started), running (left as it was), uncertain (a
 // launch no one could prove; Note is its restart) or failed (Note is the refusal's first line).
 type SeatResume struct {
 	Seat    string `json:"seat"`
@@ -836,6 +836,8 @@ func (t *Task) resumed(e Env, seats []string, gens map[string]int, err error) []
 			r.Outcome, r.Note = "failed", head(serr)
 		case st.Retired:
 			continue
+		case queued(t, name, st):
+			r.Outcome, r.Note = "queued", "the watcher starts its run"
 		case st.Gen != gens[name] && st.Resume && t.resumes(e, st):
 			r.Outcome = "resumed"
 			if st.Adopted != nil {
@@ -856,6 +858,14 @@ func (t *Task) resumed(e Env, seats []string, gens map[string]int, err error) []
 		out = append(out, r)
 	}
 	return out
+}
+
+// queued reports whether headless seat name, read as st, has no run yet and waits for the
+// watcher to start one, as the watcher reads it.
+func queued(t *Task, name string, st *taskdir.Seat) bool {
+	_, ierr := t.ident(name)
+	why, xerr := t.SeatDir(name).ExitWhy(st.Gen)
+	return xerr == nil && t.RunWaits(name, st, ierr, why)
 }
 
 // resumes reports whether st's harness takes its session back: an adapter with no

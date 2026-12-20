@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -27,6 +28,19 @@ func TestStartHeadlessWritesIdentAndClearsLaunch(t *testing.T) {
 
 	tk, err := Start(context.Background(), f.e, StartOpts{ID: "thl", Brief: "do it", Project: "p", Layout: "head"})
 	noErr(t, err)
+	// A resume reports the runs the watcher has not started as queued, not running.
+	resumeReport := func() string {
+		got, err := Start(context.Background(), f.e, StartOpts{ID: "thl"})
+		noErr(t, err)
+		var have []string
+		for _, r := range got.Resumed {
+			have = append(have, r.Seat+" "+r.Outcome)
+		}
+		return strings.Join(have, ", ")
+	}
+	if got := resumeReport(); got != "soldier-1 queued" {
+		t.Fatalf("resume report before any run = %q", got)
+	}
 	// Use OS Sys probe/kill for the real subprocess.
 	osSys := OS()
 	f.e.Sys.probe = osSys.probe
@@ -35,6 +49,9 @@ func TestStartHeadlessWritesIdentAndClearsLaunch(t *testing.T) {
 	wait, err := StartHeadless(context.Background(), f.e, tk, "soldier-1")
 	noErr(t, err)
 	noErr(t, wait())
+	if got := resumeReport(); !strings.HasPrefix(got, "soldier-1 running") {
+		t.Fatalf("resume report once its run started = %q", got)
+	}
 
 	id, err := tk.ident("soldier-1")
 	noErr(t, err)
