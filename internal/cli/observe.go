@@ -61,7 +61,7 @@ func (a *app) adoptCmd() *cobra.Command {
 		Long: "Take over the conversation the agent in pane <pane> of your own tmux server runs, its id or session:window.pane as munsu discover lists it, as a seat of task --task: a new seat of --role, a role munsu spawn spawns, or the seat --seat, whose process has ended, as munsu restart restarts it. " +
 			"The seat runs as every seat does, in its own tree with munsu's hooks and fence, and resumes that session; a reader's role is refused, since a round's readers start fresh. " +
 			"Adopt refuses an unverified harness, one with no session to resume, a pane mid-turn or showing a dialog, and a session it cannot name: claude's is read from claude's record of the pane's process, pi's needs --session, and pi resumes only in the dir it ran in, so a pi pane is adopted only as a writer of a direct project whose primary is that dir. " +
-			"The pane's process must end first: with --close adopt closes the pane, after reading it still runs the process it checked; without it adopt waits up to --wait for you to end it, and changes nothing if it is still running. --dry-run prints what it would do.",
+			"The pane's process must end first: with --close adopt closes the pane, after reading it still runs the process it checked; without it adopt waits up to --wait for you to end it. Either way it goes on only once that process is gone, and changes nothing while it still runs. A pane with a draft in its prompt is not idle. --dry-run prints what it would do.",
 		Example: `munsu adopt %3 --task fix.login --seat soldier-1 --dry-run
 munsu adopt %3 --task fix.login --seat soldier-1 --close
 munsu adopt main:1.0 --task fix.api --role soldier --session 0b6f…`,

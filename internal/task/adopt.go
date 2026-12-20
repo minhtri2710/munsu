@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -56,6 +57,14 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 	if (o.Role == "") == (o.Seat == "") {
 		return nil, &refusal.Refusal{Why: "adopt takes one of --role and --seat", Step: "pass --role <role> for a new seat, or --seat <seat> to take over that seat"}
 	}
+	// One claim at a time: no other adoption or observe takes this pane between the checks.
+	if !o.DryRun {
+		fl, err := e.lockForeign()
+		if err != nil {
+			return nil, err
+		}
+		defer fl.Close()
+	}
 	// The checks run under the task's flock twice: before the idle reads and the pane's end,
 	// which take seconds and hold no lock, and again as the seat is spawned.
 	var f Found
@@ -78,7 +87,14 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 	if o.DryRun {
 		return ad, nil
 	}
-	if err := e.endPane(f, o); err != nil {
+	// The idle reads held no lock: what refuses the seat now refuses it before the pane ends.
+	if _, err := e.underTask(o.ID, func(t *Task) (*Adoption, error) {
+		ad, _, err := e.adoptCheck(t, o, f)
+		return ad, err
+	}); err != nil {
+		return nil, fmt.Errorf("%w; pane %s is left as it was", err, f.ID)
+	}
+	if err := e.endPane(f, o, ad.Session); err != nil {
 		return nil, err
 	}
 	// The process is gone, and claude's record of its session with it: the second check takes
@@ -235,7 +251,11 @@ func (t *Task) adoptSeat(e Env, name string) error {
 		return err
 	}
 	live := s.Launch != nil && s.Launch.Gen == s.Gen
-	if id, err := t.ident(name); err == nil && !live {
+	id, err := t.ident(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return refusal.Lead("seat "+t.tag(name)+": ", err, "nothing changed")
+	}
+	if err == nil && !live {
 		host, herr := e.PaneHost(t, t.InPane(name))
 		if herr != nil {
 			return herr
@@ -262,22 +282,36 @@ func (t *Task) adoptVerified(e Env, a *harness.Adapter, role string) error {
 	if err != nil {
 		return refusal.Lead("harness "+a.Name+": ", err, "")
 	}
-	_, fail := a.Check(v, ver, t.passKey(e, a, role), VerifyCmd(a.Name, t.Layout.Name, t.Project, false))
+	warn, fail := a.Check(v, ver, t.passKey(e, a, role), VerifyCmd(a.Name, t.Layout.Name, t.Project, false))
 	if fail != nil {
 		return &refusal.Refusal{Why: "harness " + a.Name + ": " + fail.Note, Step: fail.Next(), Cause: fail}
+	}
+	if warn != nil {
+		e.warn(warn.Error())
 	}
 	return nil
 }
 
-// adoptCwd fills the dir ad's seat runs in. A harness that resumes only in the session's own dir
-// takes over a conversation only as a writer of a direct project whose primary is that dir.
+// adoptCwd fills the dir ad's seat runs in: a writer's tree, by the provider its seat records or
+// its role's default, the primary for a direct one, or a seat's own dir for a role with no tree. A
+// harness that resumes only in the session's own dir takes over a conversation only as a writer
+// in the primary of a direct project that is that dir.
 func (t *Task) adoptCwd(e Env, a *harness.Adapter, role string, ad *Adoption) error {
 	ss, _ := harness.SessionsOf(a)
-	direct := t.defaultProvider(e, role) == worktree.Direct
+	prov := t.defaultProvider(e, role)
+	if st, err := t.seat(ad.Seat); err == nil && st.Provider != "" {
+		prov = st.Provider
+	}
+	write := t.Layout.Roles[role].Access == layout.AccessWrite
+	direct := write && worktree.CapsOf(prov).InPrimary
 	primary := e.Config.Projects[t.Project].Path
-	ad.Cwd = "its own " + t.defaultProvider(e, role) + " tree"
-	if direct {
+	switch {
+	case direct:
 		ad.Cwd = primary
+	case write:
+		ad.Cwd = "its own " + prov + " tree"
+	default:
+		ad.Cwd = "its seat's own dir"
 	}
 	if !ss.CwdScoped {
 		return nil
@@ -299,8 +333,10 @@ func sameDir(a, b string) bool {
 	return aerr == nil && berr == nil && ra == rb
 }
 
-// adoptIdle refuses a pane that is not idle by screen: its adapter's ready marker, or its idle
-// composer, and no attention marker, on two reads adoptGap apart.
+// adoptIdle refuses a pane that is not idle by screen, on two reads adoptGap apart, each followed
+// by a read that its foreground is still the process checked: no attention marker, and its
+// composer proven empty where the adapter can prove it, else no busy marker and its ready marker.
+// A draft or a screen of another program is not idle.
 func (e Env) adoptIdle(a *harness.Adapter, f Found) error {
 	h, err := e.Host(pane.Tmux)
 	if err != nil {
@@ -314,43 +350,70 @@ func (e Env) adoptIdle(a *harness.Adapter, f Found) error {
 		if err != nil {
 			return err
 		}
+		if err := e.stillFg(h, f); err != nil {
+			return err
+		}
 		shown := sc.Shown()
 		if code, ok := a.Attention(shown, harness.Window{}); ok {
 			return &refusal.Refusal{Why: fmt.Sprintf("pane %s shows %s", f.ID, code), Step: "answer it in the pane, then adopt again"}
 		}
-		if harness.ShowsAny(shown, a.Composer.Busy) || len(a.ReadyMarkers) > 0 && !a.Ready(shown) {
-			return &refusal.Refusal{Why: "pane " + f.ID + " is mid-turn", Step: "wait for its turn to end, then adopt again"}
+		idle := !harness.ShowsAny(shown, a.Composer.Busy) && (len(a.ReadyMarkers) == 0 || a.Ready(shown))
+		if len(a.Composer.HerdrEmpty) > 0 {
+			idle = a.EmptyComposer(shown)
+		}
+		if !idle {
+			return &refusal.Refusal{Why: "pane " + f.ID + " is mid-turn or holds a draft", Step: "wait for its turn to end and clear its prompt, then adopt again"}
 		}
 	}
 	return nil
 }
 
+// stillFg refuses pane f once its foreground is not the process checked.
+func (e Env) stillFg(h pane.Host, f Found) error {
+	got, err := h.Can().Foreground(f.Addr)
+	if err == nil && got.PID == f.Fg.PID && got.SameStart(f.Fg) {
+		return nil
+	}
+	return &refusal.Refusal{Why: "pane " + f.ID + " runs another process than the one adopt checked; nothing changed", Step: "list it again with munsu discover"}
+}
+
 // endPane ends the adopted pane's process: closes its pane with --close, after reading it still
-// runs the process checked, or waits up to o.Wait for the Human to end it.
-func (e Env) endPane(f Found, o AdoptOpts) error {
+// runs the process checked, or waits up to o.Wait for the Human to end it. Either way it returns
+// only once that process itself is gone: a closed pane or another foreground, as a suspended job
+// leaves, proves nothing of it, and a second process on session sid would write one conversation
+// twice.
+func (e Env) endPane(f Found, o AdoptOpts, sid string) error {
 	h, err := e.Host(pane.Tmux)
 	if err != nil {
 		return err
 	}
-	c := h.Can()
+	wait, tick := o.Wait, panePoll
 	if o.Close {
-		if err := c.Close(f.Addr, f.Fg); errors.Is(err, pane.ErrMismatch) {
+		if err := h.Can().Close(f.Addr, f.Fg); errors.Is(err, pane.ErrMismatch) {
 			return &refusal.Refusal{Why: "pane " + f.ID + " runs another process than the one adopt checked; nothing changed", Step: "list it again with munsu discover"}
 		} else if err != nil && !errors.Is(err, pane.ErrGone) {
 			return err
 		}
+		wait, tick = e.Sys.hangupWait, hangupTick
+	}
+	err = e.Sys.waitFor(wait, tick, func() (bool, error) {
+		got, err := e.Sys.probe(f.Fg.PID)
+		if errors.Is(err, proc.ErrNoProcess) {
+			return true, nil
+		}
+		return err == nil && (!got.SameStart(f.Fg) || got.Defunct), err
+	})
+	switch {
+	case err == nil:
 		return nil
+	case !errors.Is(err, errNotWithin):
+		return refusal.Lead(fmt.Sprintf("pid %d of pane %s: ", f.Fg.PID, f.ID), err, "nothing spawned")
+	case o.Close:
+		return &refusal.Refusal{Why: fmt.Sprintf("pane %s is closed, and its pid %d still runs %s after; nothing spawned", f.ID, f.Fg.PID, wait),
+			Step: fmt.Sprintf("end it with kill %d, then adopt its conversation with munsu adopt --session %s", f.Fg.PID, sid)}
 	}
-	for end := e.Sys.now().Add(o.Wait); ; e.Sys.sleep(panePoll) {
-		got, err := c.Foreground(f.Addr)
-		if errors.Is(err, pane.ErrGone) || err == nil && (got.PID != f.Fg.PID || !got.SameStart(f.Fg)) {
-			return nil
-		}
-		if !e.Sys.now().Before(end) {
-			return &refusal.Refusal{Why: fmt.Sprintf("pane %s still runs pid %d after %s; nothing changed", f.ID, f.Fg.PID, o.Wait),
-				Step: "end it in its pane (/exit), then adopt again, or pass --close"}
-		}
-	}
+	return &refusal.Refusal{Why: fmt.Sprintf("pane %s still runs pid %d after %s; nothing changed", f.ID, f.Fg.PID, wait),
+		Step: "end it in its pane (/exit), then adopt again, or pass --close"}
 }
 
 // dropObserved removes the observed entries of t that watched f's process.
