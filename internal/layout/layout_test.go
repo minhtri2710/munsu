@@ -92,6 +92,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"negative review_timeout", roles(w, rd) + "watch: {review_timeout: -1m}\n", "watch silent_after and review_timeout…negative"},
 		{"negative silent_after", roles(w, rd) + "watch: {silent_after: -1m}\n", "watch silent_after and review_timeout…negative"},
 		{"unset watch durations", roles(w, rd) + "watch: {silent_after: 0s, review_timeout: 1m}\n", ""},
+		{"no_nudge is a flag", roles(w, rd) + "watch: {no_nudge: yes please}\n", "cannot unmarshal !!str"},
+		{"no_nudge on", roles(w, rd) + "watch: {no_nudge: true}\n", ""},
 		{"negative children max", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {max: -1}\n", "children max and depth…negative"},
 		{"negative children depth", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {depth: -1}\n", "children max and depth…negative"},
 		{"unset children max and depth", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {max: 0, depth: 1}\n", ""},

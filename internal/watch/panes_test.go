@@ -462,6 +462,80 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	})
+	// A seat whose turn ends while it owes its round's hand-in or verdict gets a reminder.
+	t.Run("turn end nudge", func(t *testing.T) {
+		t.Parallel()
+		type turn struct {
+			after time.Duration
+			do    func(f *fixture)
+		}
+		held := func(f *fixture) { noErr(t, task.Hold(f.e, "t1/soldier-1", true)) }
+		off := func(f *fixture) {
+			l := f.load("t1").Layout
+			l.Watch.NoNudge = true
+			noErr(t, store.WriteYAML(f.dir("t1").LayoutYAML(), l))
+		}
+		restart := func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }
+		round := func(f *fixture) { f.handIn("t1"); f.files() }
+		for _, tc := range []struct {
+			row, seat string
+			setup     func(f *fixture)
+			turns     []turn
+			nudges    int
+			lead      bool
+		}{
+			{"owed: a reminder a turn, two in all, then the lead", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {time.Minute, nil}}, 2, true},
+			{"owed: turn ends under a minute apart", "soldier-1", nil, []turn{{0, nil}, {30 * time.Second, nil}}, 1, false},
+			{"owed: a restarted watcher sends none again", "soldier-1", nil, []turn{{0, nil}, {0, restart}}, 1, false},
+			{"owed: a reader's verdict", "reviewer-1.r1", round, []turn{{0, nil}}, 1, false},
+			{"handed in", "soldier-1", round, []turn{{0, nil}}, 0, false},
+			{"a reader that voted", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
+			{"held", "soldier-1", held, []turn{{0, nil}}, 0, false},
+			{"its layout sets no_nudge", "soldier-1", off, []turn{{0, nil}}, 0, false},
+		} {
+			f := newFixture(t)
+			f.start("t1", "")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			gen := f.seat("t1", tc.seat).Gen
+			f.host.screen["t1/"+tc.seat] = []string{"working"}
+			for _, tu := range tc.turns {
+				f.clock = f.clock.Add(tu.after)
+				if tu.do != nil {
+					tu.do(f)
+				}
+				if tu.after > 0 || tu.do == nil {
+					hookAt(f, tc.seat, fmt.Sprintf("gen=%d state=done", gen))
+				}
+				f.panes()
+				// The seat reads what it got, so the next turn end is weighed.
+				for _, n := range f.inbox("t1", tc.seat) {
+					os.WriteFile(filepath.Join(f.sd("t1", tc.seat).Ack(), n), nil, 0o600)
+				}
+			}
+			var got []string
+			for _, n := range f.inbox("t1", tc.seat) {
+				if strings.HasPrefix(n, f.key("nudge", "t1", tc.seat)+"_") {
+					got = append(got, n)
+				}
+			}
+			lead := f.key("nudge", "t1", tc.seat, 1, "lead")
+			if len(got) != tc.nudges || slices.Contains(f.inbox("t1", "lead"), lead) != tc.lead {
+				t.Fatalf("%s: reminders %v, lead %v", tc.row, got, f.inbox("t1", "lead"))
+			}
+			step := map[bool]string{true: "munsu done PASS|FAIL|BLOCKED", false: "munsu done -m"}[strings.Contains(tc.seat, ".r")]
+			for i, n := range got {
+				text := f.read(filepath.Join(f.sd("t1", tc.seat).Inbox(), n))
+				if !strings.Contains(text, step) || !strings.Contains(text, "round 1") || !strings.Contains(text, fmt.Sprintf("reminder %d of 2", i+1)) {
+					t.Fatalf("%s: reminder %q", tc.row, text)
+				}
+			}
+			if tc.lead {
+				f.notice("t1", lead, []string{"t1/soldier-1", "round 1", "munsu attach t1/soldier-1"}, nil)
+			}
+		}
+	})
 	t.Run("council reader", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)

@@ -96,6 +96,9 @@ type Limits struct {
 type Watch struct {
 	SilentAfter   time.Duration `yaml:"silent_after,omitempty"`
 	ReviewTimeout time.Duration `yaml:"review_timeout,omitempty"`
+	// NoNudge turns off the reminder a seat gets when its turn ends while it owes a hand-in or
+	// a verdict.
+	NoNudge bool `yaml:"no_nudge,omitempty"`
 }
 
 type Children struct {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,8 +56,9 @@ type seen struct {
 	// markers on a screen other than the one it was set on.
 	away time.Time
 	// input is the mtime of the input hook line a flag already covers, so a line the flag was
-	// cleared past raises nothing again; peeked is the hook state's mtime young last read.
-	input, peeked time.Time
+	// cleared past raises nothing again; peeked is the hook state's mtime young last read;
+	// turn is the mtime of the last turn end nudge weighed.
+	input, peeked, turn time.Time
 }
 
 func (w *watcher) panes() {
@@ -369,11 +371,93 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case t.CanGoSilent(s, st, data) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
+	if !ok && hs.Ended && !hs.Failed && fi != nil {
+		w.nudge(t, s, st, sn, fi.ModTime())
+	}
 	// The key tells it once per generation, for any access, apart from silent's case above.
 	if !ok && !sn.closed && w.sys.now().Sub(sn.since) >= stuckAfter {
 		w.toLead(t, t.NoticeKey(task.NoticeStuck, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its start screen has not changed for over a minute and no hook state, ready marker or ack came; it may be a dialog munsu has no marker for, or a slow start. munsu presses nothing: look with munsu attach %[1]s.", tag, st.Gen))
 	}
 	return false
+}
+
+// nudgeCap is the reminders a seat gets per round; nudgeGap is how far apart the turn ends
+// they follow must be.
+const (
+	nudgeCap = 2
+	nudgeGap = time.Minute
+)
+
+// nudge weighs seat s's turn end at end, unless it weighed it already: while the seat owes its
+// round's hand-in or verdict, has no attention, hold or unacked mail, and its layout allows,
+// it gets a reminder, up to nudgeCap a round on turn ends nudgeGap apart, then the lead gets
+// one notice. The reminders in its inbox, keyed by the turn end, are the record, so a watcher
+// restart sends none again. Its doorbell rings behind the same guards as any mail, so it never
+// types into a pane someone types in.
+func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end time.Time) {
+	if end.Equal(sn.turn) || t.Layout.Watch.NoNudge {
+		return
+	}
+	sn.turn = end
+	round, what, ok := w.owes(t, s, st)
+	if !ok || exists(w.seatDir(t, s).Hold()) || len(w.unacked(box{t, s})) > 0 {
+		return
+	}
+	ents, err := os.ReadDir(w.seatDir(t, s).Inbox())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once(t.ID, key{"nudge", seatTag(t, s)}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", seatTag(t, s), err))
+		return
+	}
+	sent, last := 0, time.Time{}
+	pre := t.NoticeKey(task.NoticeNudge, s, round).String() + "_"
+	for _, d := range ents {
+		if ns, ok := strings.CutPrefix(d.Name(), pre); ok {
+			if at, err := strconv.ParseInt(ns, 10, 64); err == nil {
+				sent, last = sent+1, time.Unix(0, max(at, last.UnixNano()))
+			}
+		}
+	}
+	if sent > 0 && end.Sub(last) < nudgeGap {
+		return
+	}
+	tag := seatTag(t, s)
+	if sent >= nudgeCap {
+		w.toLead(t, t.NoticeKey(task.NoticeNudge, s, round, "lead"), fmt.Sprintf("seat %s ended its turn again without %s for round %d, after %d reminders; munsu sends it no more. Look with munsu attach %s.", tag, what, round, nudgeCap, tag))
+		return
+	}
+	step := "hand in with munsu done -m SUMMARY once your work is committed"
+	if what == "a verdict" {
+		step = "end with munsu done PASS|FAIL|BLOCKED -m REASONS"
+	}
+	w.notice(box{t, s}, t.NoticeKey(task.NoticeNudge, s, round, end.UnixNano()), fmt.Sprintf("your turn ended, and task %s still has no %s from you for round %d: %s. If you are waiting on an answer, go on waiting. (reminder %d of %d)", t.ID, strings.TrimPrefix(what, "a "), round, step, sent+1, nudgeCap))
+}
+
+// owes reports the round seat s, read as st, owes what for: a hand-in writer, the round its next
+// hand-in opens, while none is pending, reviewed or passed; a reader, its open round's verdict.
+// A round file that cannot be read owes nothing.
+func (w *watcher) owes(t *task.Task, s string, st *taskdir.Seat) (round int, what string, ok bool) {
+	r := t.Layout.Roles[st.Role]
+	if w.pending(t, s) {
+		return 0, "", false
+	}
+	if r.Access == layout.AccessRead {
+		rd, open, err := t.ReaderRound(s)
+		return rd.N, "a verdict", err == nil && open && !exists(w.seatDir(t, s).Verdict())
+	}
+	if !r.HandIn || r.Access != layout.AccessWrite {
+		return 0, "", false
+	}
+	rs, err := t.Dir().Rounds()
+	if err != nil {
+		return 0, "", false
+	}
+	if n := len(rs); n > 0 && rs[n-1].Outcome != taskdir.RoundFail {
+		return 0, "", false
+	}
+	if sha, err := t.Unreviewed(); err != nil || sha != "" {
+		return 0, "", false
+	}
+	return len(rs) + 1, "a hand-in", true
 }
 
 // lapsed marks seat s absent for why when the open round has passed review_timeout, whatever its
