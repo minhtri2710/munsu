@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -24,7 +25,7 @@ import (
 // Observed is observed/<name>.yaml: a pane on the Human's own server that munsu reads and focuses
 // and did not launch, with the process in its foreground when it was claimed. munsu types nothing
 // into it and never closes it: it has no ident, hook, fence or verified args, so it is no seat.
-// Once that pane's foreground is another process, the entry reads gone and is never bound again.
+// While that pane's foreground is another process, the entry reads gone; it is never bound to it.
 type Observed struct {
 	Host    string     `yaml:"host"`
 	Pane    pane.Addr  `yaml:"pane"`
@@ -139,6 +140,11 @@ func Observe(e Env, id, p, as string) (string, Observed, error) {
 	if as != "" && !validObserved(as) {
 		return "", Observed{}, &refusal.Refusal{Why: fmt.Sprintf("--as %q is not a valid name", as), Step: "use 1-24 lowercase letters and digits, starting with a letter, such as claude"}
 	}
+	fl, err := e.lockForeign()
+	if err != nil {
+		return "", Observed{}, err
+	}
+	defer fl.Close()
 	lk, err := lockFor(e, id, "", "")
 	if err != nil {
 		return "", Observed{}, stopped(e, id, err)
@@ -177,9 +183,14 @@ func Observe(e Env, id, p, as string) (string, Observed, error) {
 		for n := 2; slices.Contains(names, name); n++ {
 			name = f.Adapter + strconv.Itoa(n)
 		}
+		// An adapter's name need not be an observed one: a seat's, with its hyphen, never is.
+		if !validObserved(name) {
+			return "", Observed{}, &refusal.Refusal{Why: fmt.Sprintf("adapter %s gives no valid name for an observed pane", f.Adapter), Step: "name it with --as, 1-24 lowercase letters and digits, starting with a letter"}
+		}
 	} else if slices.Contains(names, name) {
 		return "", Observed{}, &refusal.Refusal{Why: id + "/" + name + " is observed already", Step: "name it another way with --as, or drop the old one with munsu observe --off " + id + "/" + name}
-	} else if t.isSeat(name) {
+	}
+	if t.isSeat(name) {
 		return "", Observed{}, &refusal.Refusal{Why: id + "/" + name + " names a seat", Step: "name it another way with --as"}
 	}
 	o := Observed{Host: pane.Tmux, Pane: f.Addr, Where: f.Where, Cwd: f.Cwd, Ident: f.Fg, Adapter: f.Adapter, At: e.Sys.now().UTC().Truncate(time.Second)}
@@ -187,6 +198,29 @@ func Observe(e Env, id, p, as string) (string, Observed, error) {
 		return "", Observed{}, err
 	}
 	return name, o, t.dir.WriteYAML(t.dir.ObservedYAML(name), o)
+}
+
+// foreignLockWait bounds lockForeign's wait: long enough for a child forked while the lock was
+// held to exec, which closes its copy of the descriptor, and far shorter than an adoption.
+const foreignLockWait = time.Second
+
+// lockForeign serializes the claims on panes of the Human's own server across tasks: an
+// observe's owner check and its write, and an adoption from its first check to its seat. It
+// waits foreignLockWait at most for a holder, which an adoption can be for minutes, and is taken
+// before any task's flock.
+func (e Env) lockForeign() (*os.File, error) {
+	open := func() (*os.File, error) {
+		return os.OpenFile(e.Home.ForeignLock(), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	}
+	f, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, open)
+	for end := time.Now().Add(foreignLockWait); errors.Is(err, syscall.EWOULDBLOCK) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		f, err = store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, open)
+	}
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, &refusal.Refusal{Why: "another munsu observe or adopt is claiming a pane of your tmux server; nothing changed", Step: "run this again once it ends"}
+	}
+	return f, err
 }
 
 // Unobserve removes observed entry addr, <id>/<name>; munsu never touched its pane.

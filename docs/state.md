@@ -25,6 +25,7 @@ Representative paths are shown below; not every host, seat or task creates every
   watch.log                      # service log
   watch.needs                    # hosts showing a sidebar needs-you count
   spawn.lock
+  foreign.lock                   # one observe or adopt claim at a time
   verify.lock
   queue.yaml                     # starts waiting for prerequisites or capacity
   queue.lock

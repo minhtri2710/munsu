@@ -293,7 +293,7 @@ func observed(e task.Env, t *task.Task) ([]Observed, string) {
 			err = cmp.Or(err, oerr)
 			continue
 		}
-		v := Observed{Name: n, Adapter: o.Adapter, Pane: o.Pane.String(), Where: esc.Strip(o.Where), Cwd: esc.Strip(o.Cwd), PID: o.Ident.PID}
+		v := Observed{Name: n, Adapter: esc.OneLine(o.Adapter), Pane: esc.OneLine(o.Pane.String()), Where: esc.Strip(o.Where), Cwd: esc.Strip(o.Cwd), PID: o.Ident.PID}
 		var serr error
 		if v.State, serr = e.Watched(o); serr != nil {
 			v.Error = esc.OneLine(serr.Error())
@@ -740,7 +740,9 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		}
 	})
 	v.SeatsUnreadable = seatsUnreadable(dir, cmp.Or(serr, qerr))
-	v.Observed, v.ObservedUnreadable = observed(e, t)
+	if !in.Compact {
+		v.Observed, v.ObservedUnreadable = observed(e, t)
+	}
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}

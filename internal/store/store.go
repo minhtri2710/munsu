@@ -54,6 +54,7 @@ func (h Home) TmuxSock() string    { return h.join("tmux.sock") }
 func (h Home) HerdrRecord() string { return h.join("herdr.yaml") }
 func (h Home) RexRecord() string   { return h.join("rex.yaml") }
 func (h Home) SpawnLock() string   { return h.join("spawn.lock") }
+func (h Home) ForeignLock() string { return h.join("foreign.lock") }
 func (h Home) QueueLock() string   { return h.join("queue.lock") }
 func (h Home) Queue() string       { return h.join("queue.yaml") }
 func (h Home) VerifyLock() string  { return h.join("verify.lock") }

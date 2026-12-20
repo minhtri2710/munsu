@@ -63,6 +63,7 @@ Every top-level entry of the home, as `store.Home` names it. You write some of t
 | `verified.yaml` | harness verify |
 | `verify.lock` | harness verify |
 | `spawn.lock` | start, spawn and restart |
+| `foreign.lock` | observe and adopt |
 | `queue.yaml` | start `--after`, or at capacity |
 | `queue.lock` | the queue and gc |
 | `tmux.sock` | the tmux host |

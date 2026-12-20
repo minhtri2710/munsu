@@ -270,7 +270,8 @@ func (d Dir) WriteFileExcl(p string, data []byte, perm fs.FileMode) error {
 func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
 	var data []byte
 	err := d.do(func(rt *os.Root, r []string) error {
-		f, err := rt.OpenFile(r[0], os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		// O_NONBLOCK: a fifo a seat planted fails the kind check below instead of blocking.
+		f, err := rt.OpenFile(r[0], os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return err
 		}

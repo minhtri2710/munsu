@@ -109,9 +109,9 @@ func (a *app) observeCmd() *cobra.Command {
 	var id, as string
 	var off bool
 	c := &cobra.Command{Use: "observe <pane>", Short: "Show an agent pane munsu did not launch in a task, read-only", Args: args(1, 1), GroupID: "seat",
-		Long: "Show the pane <pane> of your own tmux server, its id or session:window.pane as munsu discover lists it, in task --task as observed/<name>: munsu ls, the dashboard and the workbench list it as observed and munsu attach <id>/<name> focuses it. " +
+		Long: "Show the pane <pane> of your own tmux server, its id or session:window.pane as munsu discover lists it, in task --task as observed/<name>: munsu ls, the dashboard and the workbench list it as observed and munsu attach <id>/<name> selects its window. " +
 			"munsu did not launch it, so it is no seat: munsu types, rings, restarts and closes nothing there, and send, restart, stop --seat and hold refuse it. " +
-			"Once its pane runs another process in the foreground it reads gone, and it is never bound again. With --off, <pane> is <id>/<name>, whose entry is dropped; the pane is left as it is. Stopping the task drops its entries with it.",
+			"While its pane runs another process in the foreground it reads gone, and it is never bound to that process. With --off, <pane> is <id>/<name>, whose entry is dropped; the pane is left as it is. Stopping the task drops its entries with it.",
 		Example: `munsu observe %3 --task fix.login
 munsu observe main:1.0 --task fix.login --as claude
 munsu observe --off fix.login/claude`,

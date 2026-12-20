@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -13,11 +14,15 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// humanHost is the Human's tmux server: its panes, and each one's foreground process now.
+// humanHost is the fixture's host as the Human's tmux server too: its panes, the process in each
+// one's foreground, and, for adopt, the processes alive by pid, of which deaf keeps one its
+// pane's close hung up.
 type humanHost struct {
 	*fakeHost
 	panes  []pane.Pane
 	fg     map[pane.Addr]proc.Ident
+	procs  map[int]proc.Ident
+	deaf   bool
 	closed []string
 }
 
@@ -46,13 +51,17 @@ func TestObserve(t *testing.T) {
 			Fg: proc.Ident{PID: pid, Start: at, Program: "claude --resume"}}
 	}
 	shell := claude("%4", 44)
-	shell.Fg.Program = "-zsh"
+	shell.Fg.Program = "vim /tmp/claude"
 	seat, lead := claude("%5", 55), claude("%6", 66)
 	seat.Seat, lead.Lead = true, pane.LeadAddr("%6:/tmp/tmux-501/default")
 	setup := func(t *testing.T) (*fixture, *humanHost) {
 		f := newFixture(t)
 		f.mustStart("t1")
-		h := &humanHost{fakeHost: f.host, panes: []pane.Pane{claude("%1", 11), claude("%2", 22), shell, seat, lead}, fg: map[pane.Addr]proc.Ident{}}
+		// %3 runs a user adapter named as a seat is, soldier-1.
+		odd := claude("%3", 33)
+		odd.Fg.Program = "localagent"
+		noErr(t, os.WriteFile(f.e.Home.Harnesses("soldier-1.yaml"), []byte("name: soldier-1\nversion_cmd: [echo, \"1.0\"]\ncommand: [localagent]\n"), 0o600))
+		h := &humanHost{fakeHost: f.host, panes: []pane.Pane{claude("%1", 11), claude("%2", 22), odd, shell, seat, lead}, fg: map[pane.Addr]proc.Ident{}}
 		for _, p := range h.panes {
 			h.fg[p.Addr] = p.Fg
 		}
@@ -77,18 +86,18 @@ func TestObserve(t *testing.T) {
 		{"unknown task", "t2", "%1", "", "t2"},
 		{"bad name", "t1", "%1", "Bad-1", "not a valid name"},
 		{"a seat's name", "t1", "%1", "lead", "not a valid name"},
+		{"an adapter named as a seat, no --as", "t1", "%3", "", "no valid name…--as"},
+		{"an adapter named as a seat, named", "t1", "%3", "mine", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f, _ := setup(t)
 			name, o, err := Observe(f.e, tc.id, tc.pane, tc.as)
 			if tc.want != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("Observe = %v, want a refusal naming %q", err, tc.want)
-				}
+				want(t, err, tc.want)
 				return
 			}
-			if err != nil || name != cmp.Or(tc.as, "claude") || o.Ident.PID != 11 || o.Adapter != "claude" {
+			if err != nil || name != cmp.Or(tc.as, "claude") || o.Ident.PID != map[string]int{"%3": 33}[tc.pane]+map[bool]int{true: 11}[tc.pane != "%3"] {
 				t.Fatalf("Observe = %q %+v, %v", name, o, err)
 			}
 		})
@@ -113,7 +122,7 @@ func TestObserve(t *testing.T) {
 		t.Fatalf("observed entry reads %q, %v, %v", st, err, serr)
 	}
 	fs, _ := Discover(f.e)
-	if len(fs) != 4 || fs[0].Owner != "t1/claude" || fs[2].Owner != "a munsu seat" {
+	if len(fs) != 5 || fs[0].Owner != "t1/claude" || fs[3].Owner != "a munsu seat" {
 		t.Fatalf("Discover = %+v", fs)
 	}
 
@@ -142,6 +151,12 @@ func TestObserve(t *testing.T) {
 	if st, _ := f.e.Watched(o); st != ObsGone {
 		t.Fatalf("pane closed: %q, want gone", st)
 	}
+	// A fifo a seat planted as an entry reads as unreadable, without a writer to unblock it.
+	noErr(t, syscall.Mkfifo(tk.dir.ObservedYAML("fifo"), 0o600))
+	if _, err := tk.Observed("fifo"); err == nil {
+		t.Fatal("a fifo read as an observed entry")
+	}
+	noErr(t, os.Remove(tk.dir.ObservedYAML("fifo")))
 	if err := Unobserve(f.e, "t1/nope"); err == nil {
 		t.Fatal("dropped a missing entry")
 	}

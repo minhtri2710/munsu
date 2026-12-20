@@ -323,6 +323,11 @@ func TestLsGolden(t *testing.T) {
 			r.fixture(t)
 			if strings.HasPrefix(c.name, "ls-observed") {
 				humanPanes(true)(t, r)
+				// A seat may write the entry: a control sequence in it never reaches the terminal.
+				p := taskdir.Dir(r.h.Tasks("fix.login")).ObservedYAML("claude")
+				b, err := os.ReadFile(p)
+				noErr(t, err)
+				write(t, p, []byte(strings.Replace(string(b), "adapter: claude", "adapter: \"\\e[2Jclaude\"", 1)))
 			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())

@@ -353,7 +353,7 @@ func TestPath(t *testing.T) {
 	// The names are the home's on-disk layout.
 	for _, tc := range [][2]string{
 		{h.Config(), "config.yaml"}, {h.Verified(), "verified.yaml"}, {h.TmuxSock(), "tmux.sock"}, {h.HerdrRecord(), "herdr.yaml"},
-		{h.RexRecord(), "rex.yaml"}, {h.SpawnLock(), "spawn.lock"}, {h.VerifyLock(), "verify.lock"}, {h.WatchLock(), "watch.lock"},
+		{h.RexRecord(), "rex.yaml"}, {h.SpawnLock(), "spawn.lock"}, {h.ForeignLock(), "foreign.lock"}, {h.VerifyLock(), "verify.lock"}, {h.WatchLock(), "watch.lock"},
 		{h.WatchPID(), "watch.pid"}, {h.WatchBeat(), "watch.beat"}, {h.WatchLog(), "watch.log"}, {h.WatchNeeds(), "watch.needs"}, {h.WatchWake(), "watch.wake"},
 		{h.Done("a.1"), "tasks/.done/a.1"}, {h.Trees("a"), "trees/a"}, {h.Tmp("a"), "t/a"}, {h.Cache("a"), "cache/a"},
 		{h.Verify("a"), "verify/a"}, {h.Layouts("a"), "layouts/a"}, {h.Harnesses("a"), "harnesses/a"}, {h.Plugins("a"), "plugins/a"},
