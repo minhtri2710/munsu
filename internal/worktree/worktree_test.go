@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -700,6 +701,18 @@ func TestFreshAndVerify(t *testing.T) {
 			git(t, prim, "worktree", "add", "-q", "--detach", at(name), first)
 			return at(name)
 		}
+		// relative rewrites p's gitdir file and its git dir's commondir as relative names, as git
+		// 2.48+ writes them with worktree.useRelativePaths.
+		relative := func(p string) string {
+			real, err := filepath.EvalSymlinks(p)
+			noErr(t, err)
+			gd := filepath.Join(prim, ".git", "worktrees", filepath.Base(p))
+			rel, err := filepath.Rel(real, gd)
+			noErr(t, err)
+			write(filepath.Join(p, ".git"), "gitdir: "+rel+"\n")
+			write(filepath.Join(gd, "commondir"), "../..\n")
+			return p
+		}
 		for _, tc := range []struct {
 			name      string
 			make      func() string
@@ -709,19 +722,49 @@ func TestFreshAndVerify(t *testing.T) {
 			{"primary", func() string { return prim }, "", "", ""},
 			{"linked worktree", func() string { return linked("linked") }, "", "", ""},
 			{"clone", func() string { git(t, dir, "clone", "-q", prim, at("clone")); return at("clone") }, "", "", ""},
-			{"relative gitdir", func() string {
-				git(t, prim, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "--detach", at("rel"), first)
-				if b, _ := os.ReadFile(filepath.Join(at("rel"), ".git")); filepath.IsAbs(strings.TrimPrefix(strings.TrimSpace(string(b)), "gitdir: ")) {
-					t.Fatalf("relative gitdir: .git is %q", b)
-				}
-				return at("rel")
+			{"relative gitdir", func() string { return relative(linked("rel")) }, "", "", ""},
+			{"relative gitdir through a symlink a level up", func() string {
+				noErr(t, os.MkdirAll(at("deep/er"), 0o755))
+				noErr(t, os.Symlink(at("deep/er"), at("short")))
+				git(t, prim, "worktree", "add", "-q", "--detach", at("deep/er/tree"), first)
+				relative(at("deep/er/tree"))
+				return at("short/tree")
+			}, "", "", ""},
+			{"CRLF gitdir and commondir", func() string {
+				p := linked("crlf")
+				write(filepath.Join(p, ".git"), "gitdir: "+filepath.Join(prim, ".git", "worktrees", "crlf")+"\r\n")
+				write(filepath.Join(prim, ".git", "worktrees", "crlf", "commondir"), "../..\r\n")
+				return p
 			}, "", "", ""},
 			{"symlinked path", func() string { noErr(t, os.Symlink(linked("target"), at("link"))); return at("link") }, "", "", ""},
 			{"submodule .git file", func() string {
 				git(t, prim, "-c", "protocol.file.allow=always", "submodule", "add", "-q", prim, "sub")
 				return filepath.Join(prim, "sub")
 			}, "", "", ""},
-			{"garbage .git file", func() string { p := linked("garbage"); write(filepath.Join(p, ".git"), "nonsense\n"); return p }, "", "is not a gitdir file", ""},
+			{"garbage .git file", func() string { p := linked("garbage"); write(filepath.Join(p, ".git"), "nonsense-token\n"); return p }, "", "is not a gitdir file", ""},
+			{"empty gitdir", func() string { p := linked("empty"); write(filepath.Join(p, ".git"), "gitdir: \n"); return p }, "", "is not a gitdir file", ""},
+			{"two-line gitdir", func() string {
+				p := linked("twoline")
+				write(filepath.Join(p, ".git"), "gitdir: "+filepath.Join(prim, ".git", "worktrees", "twoline")+"\nnonsense-token\n")
+				return p
+			}, "", "is not a gitdir file", ""},
+			{"gitdir naming a dir with no HEAD", func() string {
+				p := linked("nohead")
+				noErr(t, os.Mkdir(at("nohead.git"), 0o755))
+				write(filepath.Join(p, ".git"), "gitdir: "+at("nohead.git")+"\n")
+				return p
+			}, "", "has no HEAD", ""},
+			{"garbage commondir", func() string {
+				p := linked("badcommon")
+				write(filepath.Join(prim, ".git", "worktrees", "badcommon", "commondir"), "nonsense-token\nmore\n")
+				return p
+			}, "", "is not a commondir file", ""},
+			{"a primary with no objects", func() string {
+				c := at("noobj")
+				git(t, dir, "clone", "-q", prim, c)
+				noErr(t, os.RemoveAll(filepath.Join(c, ".git", "objects")))
+				return c
+			}, "", "has no objects dir", ""},
 			{"gitdir naming nothing", func() string {
 				p := linked("gone")
 				write(filepath.Join(p, ".git"), "gitdir: "+at("nowhere")+"\n")
@@ -737,6 +780,7 @@ func TestFreshAndVerify(t *testing.T) {
 			{"GIT_DIR set", func() string { return prim }, "GIT_DIR=" + filepath.Join(prim, ".git"), "GIT_DIR is set", ""},
 			{"GIT_DIR empty", func() string { return prim }, "GIT_DIR=", "GIT_DIR is set", ""},
 			{"GIT_COMMON_DIR set", func() string { return prim }, "GIT_COMMON_DIR=" + filepath.Join(prim, ".git"), "GIT_COMMON_DIR is set", ""},
+			{"GIT_WORK_TREE set", func() string { return prim }, "GIT_WORK_TREE=" + prim, "GIT_WORK_TREE is set", ""},
 			{"another GIT_ variable", func() string { return prim }, "GIT_TERMINAL_PROMPT=0", "", ""},
 			{"core.worktree", func() string {
 				c := at("cw")
@@ -754,9 +798,33 @@ func TestFreshAndVerify(t *testing.T) {
 			if calls, _ := os.ReadFile(log); len(calls) > 0 {
 				t.Errorf("%s: Inspect ran git: %s", tc.name, calls)
 			}
+			if tc.env != "" {
+				// An acquire refuses the environment before git changes the primary.
+				for _, name := range []string{GitWorktree, Clone} {
+					ap, _ := Core(name, g, dir)
+					dest, branch := at("acq-"+name), "munsu/env-soldier-1"
+					list := git(t, prim, "worktree", "list", "--porcelain")
+					tree, err := ap.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: branch, Base: first, Fresh: true})
+					if tc.err == "" {
+						if err != nil {
+							t.Errorf("%s: %s Acquire: %v", tc.name, name, err)
+						}
+						noErr(t, ap.Release(ctx, tree))
+						exec.Command("git", "-C", prim, "branch", "-D", branch).Run()
+						continue
+					}
+					_, statErr := os.Lstat(dest)
+					if err == nil || !strings.Contains(err.Error(), tc.err) || !errors.Is(statErr, fs.ErrNotExist) ||
+						exec.Command("git", "-C", prim, "rev-parse", "--verify", "-q", "refs/heads/"+branch).Run() == nil ||
+						git(t, prim, "worktree", "list", "--porcelain") != list || git(t, prim, "branch", "--show-current") != "main" {
+						t.Errorf("%s: %s Acquire = %v, dest %v; want %q and the primary untouched", tc.name, name, err, statErr, tc.err)
+					}
+				}
+				noErr(t, os.WriteFile(log, nil, 0o644))
+			}
 			if tc.err != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.err) {
-					t.Errorf("%s: Inspect = %+v, %v; want %q", tc.name, got, err, tc.err)
+				if err == nil || !strings.Contains(err.Error(), tc.err) || strings.Contains(err.Error(), "nonsense-token") {
+					t.Errorf("%s: Inspect = %+v, %v; want %q, and no file body", tc.name, got, err, tc.err)
 				}
 				continue
 			}
@@ -774,6 +842,11 @@ func TestFreshAndVerify(t *testing.T) {
 		}
 		if _, err := (core{root: dir}).Inspect(ctx, at("missing")); !errors.Is(err, ErrNoDir) {
 			t.Errorf("missing path: %v, want ErrNoDir", err)
+		}
+		for _, p := range []string{at("plain"), at("noobj")} {
+			if _, err := (core{root: dir}).Inspect(ctx, p); !errors.Is(err, ErrNotRepo) {
+				t.Errorf("%s: %v, want ErrNotRepo", p, err)
+			}
 		}
 	})
 }

@@ -337,10 +337,8 @@ func (c core) in(dir string) Git {
 // file, when there is one, names the common dir; a relative name is the dir holding it. Any other
 // layout is refused, a bare repo and a git dir or tree set in the environment included.
 func (c core) Inspect(_ context.Context, path string) (Tree, error) {
-	for _, v := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
-		if _, ok := store.LookupEnv(c.g.Env, v); ok {
-			return Tree{}, fmt.Errorf("%s is set in munsu's environment; unset it to use the tree at %s", v, path)
-		}
+	if err := c.redirected(path); err != nil {
+		return Tree{}, err
 	}
 	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
 		return Tree{}, noDir(path)
@@ -363,32 +361,72 @@ func (c core) Inspect(_ context.Context, path string) (Tree, error) {
 		if err != nil {
 			return Tree{}, err
 		}
-		named, ok := strings.CutPrefix(strings.TrimRight(string(raw), "\n"), "gitdir: ")
-		if !ok || named == "" || strings.ContainsAny(named, "\n\x00") {
-			return Tree{}, fmt.Errorf("%s is not a gitdir file: %q", dotgit, string(raw))
+		named, ok := strings.CutPrefix(line(raw), "gitdir: ")
+		if !ok || named == "" || strings.ContainsAny(named, "\r\n\x00") {
+			// The file's body is the seat's to write, so the refusal names the file alone.
+			return Tree{}, fmt.Errorf("%s is not a gitdir file: want one line \"gitdir: DIR\"", dotgit)
 		}
-		gitDir = named
-		if !filepath.IsAbs(gitDir) {
-			gitDir = filepath.Join(path, gitDir)
+		if gitDir, err = relativeTo(path, named); err != nil {
+			return Tree{}, fmt.Errorf("%s names no git dir: %w", dotgit, err)
 		}
 	}
 	if gitDir, err = realGitDir(gitDir); err != nil {
 		return Tree{}, fmt.Errorf("%s names no git dir: %w", dotgit, err)
 	}
 	common := gitDir
-	raw, err := store.ReadNoFollow(filepath.Join(gitDir, "commondir"), 4<<10)
+	cfile := filepath.Join(gitDir, "commondir")
+	raw, err := store.ReadNoFollow(cfile, 4<<10)
 	if err == nil {
-		common = strings.TrimRight(string(raw), "\n")
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(gitDir, common)
+		named := line(raw)
+		if named == "" || strings.ContainsAny(named, "\r\n\x00") {
+			return Tree{}, fmt.Errorf("%s is not a commondir file: want one line naming a dir", cfile)
 		}
-		if common, err = realGitDir(common); err != nil {
-			return Tree{}, fmt.Errorf("%s names no common dir: %w", filepath.Join(gitDir, "commondir"), err)
+		if common, err = relativeTo(gitDir, named); err == nil {
+			common, err = realGitDir(common)
+		}
+		if err != nil {
+			return Tree{}, fmt.Errorf("%s names no common dir: %w", cfile, err)
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return Tree{}, err
 	}
+	// git takes a dir for a repository only with its objects and refs, which live in the common dir.
+	for _, d := range []string{"objects", "refs"} {
+		if fi, err := os.Stat(filepath.Join(common, d)); err != nil || !fi.IsDir() {
+			return Tree{}, notRepo{fmt.Errorf("%s is not a git repository: %s has no %s dir", path, common, d)}
+		}
+	}
 	return Tree{Path: path, GitDir: gitDir, CommonDir: common}, nil
+}
+
+// line is a metadata file's one line, its line end cut as git cuts it, LF or CRLF.
+func line(raw []byte) string {
+	return strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
+}
+
+// relativeTo is name, relative to dir when it is not absolute, from dir's real path: a ".."
+// in name climbs from where the file physically is, as git reads it.
+func relativeTo(dir, name string) (string, error) {
+	if filepath.IsAbs(name) {
+		return name, nil
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(real, name), nil
+}
+
+// redirected refuses a git dir or tree set in munsu's environment, which would point every git
+// call at another repository: an acquire checks it before its first git call, which would
+// otherwise change that repository and leave what it made unrecorded.
+func (c core) redirected(path string) error {
+	for _, v := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
+		if _, ok := store.LookupEnv(c.g.Env, v); ok {
+			return fmt.Errorf("%s is set in munsu's environment; unset it to use the tree at %s", v, path)
+		}
+	}
+	return nil
 }
 
 // realGitDir is dir's real path when it holds a HEAD, as every git dir and common dir does.
@@ -496,6 +534,9 @@ func unregister(ctx context.Context, g Git, dest string) error {
 // primary with its commits, is taken again below.
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
+	if err := w.redirected(s.Dest); err != nil {
+		return Tree{}, err
+	}
 	g := w.in(s.Primary)
 	left, _, err := checkDest(w.root, s.Dest)
 	if err != nil {
@@ -571,6 +612,9 @@ type clone struct{ core }
 // the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	ctx = context.WithoutCancel(ctx)
+	if err := c.redirected(s.Dest); err != nil {
+		return Tree{}, err
+	}
 	left, link, err := checkDest(c.root, s.Dest)
 	if err != nil {
 		return Tree{}, err
