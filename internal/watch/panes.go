@@ -408,19 +408,28 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end 
 		w.once(t.ID, key{"nudge", seatTag(t, s)}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", seatTag(t, s), err))
 		return
 	}
+	// A turn end any round's reminder names was weighed, as a restarted watcher finds after a
+	// round failed meanwhile; sent and last count this round's.
 	sent, last := 0, time.Time{}
-	pre := t.NoticeKey(task.NoticeNudge, s, round).String() + "_"
+	pre := t.NoticeKey(task.NoticeNudge, s).String() + "_"
 	for _, d := range ents {
-		if ns, ok := strings.CutPrefix(d.Name(), pre); ok {
-			if at, err := strconv.ParseInt(ns, 10, 64); err == nil {
-				sent, last = sent+1, time.Unix(0, max(at, last.UnixNano()))
-			}
+		rn, ns, _ := strings.Cut(strings.TrimPrefix(d.Name(), pre), "_")
+		at, err := strconv.ParseInt(ns, 10, 64)
+		if !strings.HasPrefix(d.Name(), pre) || err != nil {
+			continue
+		}
+		if at == end.UnixNano() {
+			return
+		}
+		if rn == strconv.Itoa(round) {
+			sent, last = sent+1, time.Unix(0, max(at, last.UnixNano()))
 		}
 	}
-	if sent > 0 && end.Sub(last) < nudgeGap {
+	tag := seatTag(t, s)
+	// The lead's notice follows the first turn end past the cap; the gap spaces only reminders.
+	if sent < nudgeCap && sent > 0 && end.Sub(last) < nudgeGap {
 		return
 	}
-	tag := seatTag(t, s)
 	if sent >= nudgeCap {
 		w.toLead(t, t.NoticeKey(task.NoticeNudge, s, round, "lead"), fmt.Sprintf("seat %s ended its turn again without %s for round %d, after %d reminders; munsu sends it no more. Look with munsu attach %s.", tag, what, round, nudgeCap, tag))
 		return
@@ -437,7 +446,8 @@ func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end 
 // A round file that cannot be read owes nothing.
 func (w *watcher) owes(t *task.Task, s string, st *taskdir.Seat) (round int, what string, ok bool) {
 	r := t.Layout.Roles[st.Role]
-	if w.pending(t, s) {
+	// A seat a stop left alive owes nothing to a task the lead is ending.
+	if w.pending(t, s) || t.StopAgain(s) != "" {
 		return 0, "", false
 	}
 	if r.Access == layout.AccessRead {

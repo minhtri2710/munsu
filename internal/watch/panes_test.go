@@ -477,24 +477,60 @@ func TestPanes(t *testing.T) {
 		}
 		restart := func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }
 		round := func(f *fixture) { f.handIn("t1"); f.files() }
+		// cut hands in a second sha while round 1 is open, which supersedes it.
+		cut := func(f *fixture) { round(f); f.clock = f.clock.Add(time.Second); round(f) }
+		replaced := func(f *fixture) { noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")) }
+		stale := func(f *fixture) { hookAt(f, "soldier-1", "gen=1 state=done") }
+		stopping := func(f *fixture) {
+			noErr(t, store.WriteYAML(f.dir("t1").StopPending(), map[string]string{"cmd": "munsu stop t1"}))
+		}
 		for _, tc := range []struct {
-			row, seat string
-			setup     func(f *fixture)
-			turns     []turn
-			nudges    int
-			lead      bool
+			row, layout, seat string
+			setup             func(f *fixture)
+			turns             []turn
+			nudges            int
+			lead              bool
 		}{
-			{"owed: a reminder a turn, two in all, then the lead", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {time.Minute, nil}}, 2, true},
-			{"owed: turn ends under a minute apart", "soldier-1", nil, []turn{{0, nil}, {30 * time.Second, nil}}, 1, false},
-			{"owed: a restarted watcher sends none again", "soldier-1", nil, []turn{{0, nil}, {0, restart}}, 1, false},
-			{"owed: a reader's verdict", "reviewer-1.r1", round, []turn{{0, nil}}, 1, false},
-			{"handed in", "soldier-1", round, []turn{{0, nil}}, 0, false},
-			{"a reader that voted", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
-			{"held", "soldier-1", held, []turn{{0, nil}}, 0, false},
-			{"its layout sets no_nudge", "soldier-1", off, []turn{{0, nil}}, 0, false},
+			{"owed: a reminder a turn, two in all, then the lead", "", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {time.Minute, nil}}, 2, true},
+			{"owed: turn ends under a minute apart", "", "soldier-1", nil, []turn{{0, nil}, {30 * time.Second, nil}}, 1, false},
+			{"owed: past both reminders, a turn end under a minute on", "", "soldier-1", nil, []turn{{0, nil}, {time.Minute, nil}, {30 * time.Second, nil}}, 2, true},
+			{"owed: a restarted watcher after a failed round, the same turn end", "", "soldier-1", nil, []turn{{0, nil}, {0, func(f *fixture) {
+				round(f)
+				f.vote("t1", "reviewer-1.r1", "FAIL")
+				f.vote("t1", "reviewer-2.r1", "FAIL")
+				f.files()
+				for _, n := range f.inbox("t1", "soldier-1") {
+					os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Ack(), n), nil, 0o600)
+				}
+				restart(f)
+			}}}, 1, false},
+			{"owed: a restarted watcher sends none again", "", "soldier-1", nil, []turn{{0, nil}, {0, restart}}, 1, false},
+			{"owed: a reader's verdict", "", "reviewer-1.r1", round, []turn{{0, nil}}, 1, false},
+			{"handed in", "", "soldier-1", round, []turn{{0, nil}}, 0, false},
+			{"a reader that voted", "", "reviewer-1.r1", func(f *fixture) { round(f); f.vote("t1", "reviewer-1.r1", "PASS") }, []turn{{0, nil}}, 0, false},
+			{"held", "", "soldier-1", held, []turn{{0, nil}}, 0, false},
+			{"its layout sets no_nudge", "", "soldier-1", off, []turn{{0, nil}}, 0, false},
+			{"owed: review_on_demand, nothing handed in", "lone", "soldier-1", nil, []turn{{0, nil}}, 1, false},
+			{"review_on_demand, handed in and unreviewed", "lone", "soldier-1", round, []turn{{0, nil}}, 0, false},
+			{"a hand-in its done hooks still hold", "", "soldier-1", func(f *fixture) {
+				noErr(t, errors.Join(os.MkdirAll(f.sd("t1", "soldier-1").Handin(), 0o700), os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Handin(), "r1"), nil, 0o600)))
+			}, []turn{{0, nil}}, 0, false},
+			{"owed: a council reader's verdict", "poll", "advisor-1.r1", nil, []turn{{0, nil}}, 1, false},
+			{"a reader whose round a new hand-in cut", "", "reviewer-1.r1", cut, []turn{{0, nil}}, 0, false},
+			{"a writer without hand_in", "trio", "helper-1", nil, []turn{{0, nil}}, 0, false},
+			{"owed: a replaced seat's new generation", "", "soldier-1", replaced, []turn{{0, nil}}, 1, false},
+			{"a replaced generation's turn end", "", "soldier-1", replaced, []turn{{0, stale}}, 0, false},
+			{"a stop that did not finish", "", "soldier-1", stopping, []turn{{0, nil}}, 0, false},
+			{"a round passed, its delivery up to plugins", "", "soldier-1", func(f *fixture) {
+				round(f)
+				f.vote("t1", "reviewer-1.r1", "PASS")
+				f.vote("t1", "reviewer-2.r1", "PASS")
+				f.files()
+			}, []turn{{0, nil}}, 0, false},
 		} {
 			f := newFixture(t)
-			f.start("t1", "")
+			os.WriteFile(f.e.Home.Layouts("lone.yaml"), []byte(strings.Replace(duo, "name: duo", "name: lone", 1)+"review_on_demand: true\n"), 0o600)
+			f.start("t1", tc.layout)
 			if tc.setup != nil {
 				tc.setup(f)
 			}
