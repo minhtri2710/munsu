@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -364,19 +365,24 @@ func TestBusyHooks(t *testing.T) {
 		event, kind string // kind is a notification's type, which a matcher of names must list
 		argv        []string
 		want        Busy
-		ended, kept bool // kept is the file written again, unchanged
+		ended, kept bool   // kept is the file written again, unchanged
+		seed        string // the state before the hook runs, "seed" when empty
 	}{
-		{"SessionStart", "", nil, Idle, false, false},
-		{"UserPromptSubmit", "", nil, Working, false, false},
-		{"Stop", "", nil, Idle, true, false},
-		{"StopFailure", "", nil, Unknown, true, false},
-		{"Notification", "elicitation_response", nil, Unknown, false, true},
-		{"Notification", "permission_prompt", nil, Unknown, false, false},
-		{"codex notify", "", append(argv, `{"type":"agent-turn-complete"}`), Idle, true, false},
+		{"SessionStart", "", nil, Idle, false, false, ""},
+		{"UserPromptSubmit", "", nil, Working, false, false, ""},
+		{"Stop", "", nil, Idle, true, false, ""},
+		{"StopFailure", "", nil, Unknown, true, false, ""},
+		{"PermissionRequest", "", nil, Working, false, false, ""},
+		{"Elicitation", "", nil, Working, false, false, ""},
+		{"Notification", "elicitation_response", nil, Unknown, false, true, ""},
+		{"Notification", "elicitation_response", nil, Working, false, false, "input"},
+		{"Notification", "permission_prompt", nil, Unknown, false, false, ""},
+		{"codex notify", "", append(argv, `{"type":"agent-turn-complete"}`), Idle, true, false, ""},
 	} {
 		busy := filepath.Join(t.TempDir(), "busy")
 		old := time.Now().Add(-time.Hour)
-		noErr(t, errors.Join(os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600), os.Chtimes(busy, old, old)))
+		seed := "gen=3 state=" + cmp.Or(tc.seed, "seed") + "\n"
+		noErr(t, errors.Join(os.WriteFile(busy, []byte(seed), 0o600), os.Chtimes(busy, old, old)))
 		argvs := [][]string{tc.argv}
 		if tc.argv == nil {
 			argvs = nil
@@ -398,8 +404,10 @@ func TestBusyHooks(t *testing.T) {
 		}
 		got, _ := os.ReadFile(busy)
 		fi, _ := os.Stat(busy)
-		if ParseBusy(got, 3) != tc.want || Ended(got, 3) != tc.ended || tc.kept != (string(got) == "gen=3 state=seed\n" && fi.ModTime().After(old)) {
-			t.Errorf("%s %s wrote %q, want %v ended %v kept %v", tc.event, tc.kind, got, tc.want, tc.ended, tc.kept)
+		// Only a permission or elicitation dialog reads as input; an answered one is busy again.
+		input := tc.event == "PermissionRequest" || tc.event == "Elicitation"
+		if hs := ParseHookState(got, 3); hs.Busy != tc.want || hs.Ended != tc.ended || hs.Input != input || tc.kept != (string(got) == seed && fi.ModTime().After(old)) {
+			t.Errorf("%s %s wrote %q, want %v ended %v input %v kept %v", tc.event, tc.kind, got, tc.want, tc.ended, input, tc.kept)
 		}
 	}
 	if len(ran) != all {
@@ -443,6 +451,8 @@ func TestParseBusy(t *testing.T) {
 		ended bool
 	}{
 		{"gen=3 state=busy\n", Working, false},
+		{"gen=3 state=input\n", Working, false},
+		{"gen=2 state=input\n", Unknown, false},
 		{"gen=3 state=idle", Idle, false},
 		{"gen=2 state=idle\n", Unknown, false},
 		{"gen=31 state=idle\n", Unknown, false},
@@ -458,6 +468,7 @@ func TestParseBusy(t *testing.T) {
 		{"gen=3 busy", Unknown, false},
 		{"gen=3 done", Unknown, false},
 		{hook("busy"), Working, false},
+		{hook("input"), Working, false},
 		{hook("idle"), Idle, false},
 		{hook("done"), Idle, true},
 		{hook("failed"), Unknown, true},
@@ -466,8 +477,9 @@ func TestParseBusy(t *testing.T) {
 		d := []byte(tt.data)
 		hs := ParseHookState(d, 3)
 		wantFailed := tt.ended && tt.want == Unknown
-		if hs.Busy != tt.want || hs.Ended != tt.ended || hs.Failed != wantFailed {
-			t.Errorf("ParseHookState(%q) = %+v, want {%v %v %v}", tt.data, hs, tt.want, tt.ended, wantFailed)
+		wantInput := tt.want == Working && strings.Contains(tt.data, "input")
+		if hs.Busy != tt.want || hs.Ended != tt.ended || hs.Failed != wantFailed || hs.Input != wantInput {
+			t.Errorf("ParseHookState(%q) = %+v, want {%v %v %v %v}", tt.data, hs, tt.want, tt.ended, wantFailed, wantInput)
 		}
 		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended || Failed(d, 3) != wantFailed {
 			t.Errorf("ParseBusy(%q) = %v ended %v failed %v, want %v %v", tt.data, got, ended, Failed(d, 3), tt.want, tt.ended)

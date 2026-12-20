@@ -55,6 +55,8 @@ An adapter describes how to find and launch a harness, start or resume a session
 
 The optional `headless` block lets a read role, or an opted-in hand-in writer, run without a pane. `args` replace the session flags, and `format` is one of `claude-stream-json`, `codex-jsonl`, `pi-jsonl` or `acp`. Use `acp` for any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio. munsu is its read-only client and sends the prompt over the protocol rather than through `prompt_arg` (see [architecture](architecture.md#headless-seats)). For example, `headless: {args: [acp], format: acp}` runs `<command> acp`.
 
+A seat reports its turns by writing `gen=$MUNSU_GEN state=<s>` to `$MUNSU_BUSY`; `<s>` is `busy`, `input`, `idle`, `done` or `failed`. `input` means a turn is waiting on a person. The watcher flags the seat `needs_input` from that line alone, with no screen marker, and the same code from a screen marker gives the same one notice. A later `busy`, `idle` or `done` line, or an ack, clears it. Only `claude` writes `input`: its `PermissionRequest` and `Elicitation` hooks run the moment a permission or MCP dialog opens. Its screen markers stay, because the resume dialog has no hook and because claude writes nothing when a person denies a permission. Every other seat is unchanged and gets `needs_input` from screen markers alone. `codex` runs with `--disable hooks` and writes only `done` at a turn's end, from `notify`. `omp` and `pi` write no `input`. A headless or `acp` seat has no pane for a person to answer in: munsu is the ACP client and refuses each permission request itself.
+
 ## Layouts and prompts
 
 | Location | Source |

@@ -5,8 +5,10 @@
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=done\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "StopFailure": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=failed\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
+    "PermissionRequest": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=input\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
+    "Elicitation": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=input\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "Notification": [
-      {"matcher": "elicitation_response", "hooks": [{"type": "command", "command": "touch -c \"$MUNSU_BUSY\""}]}
+      {"matcher": "elicitation_response", "hooks": [{"type": "command", "command": "IFS= read -r l < \"$MUNSU_BUSY\" 2>/dev/null; if [ \"$l\" = \"gen=$MUNSU_GEN state=input\" ]; then printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\"; else touch -c \"$MUNSU_BUSY\"; fi"}]}
     ]
   }
 }

@@ -870,7 +870,7 @@ func TestPanes(t *testing.T) {
 		os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, `["DIALOG?"]`, string(m), 1)), 0o600)
 		hook(f)
 	}
-	turn := state("gen=1 state=busy")
+	turn, input := state("gen=1 state=busy"), state("gen=1 state=input")
 	acked := func(f *fixture) {
 		p := filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1")
 		if err := errors.Join(os.WriteFile(p, nil, 0o600), os.Chtimes(p, f.clock, f.clock)); err != nil {
@@ -940,6 +940,12 @@ func TestPanes(t *testing.T) {
 		{"needs_input between turns clears once the state is written again", state("gen=1 state=done"), []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(state("gen=1 state=done")), []string{"working"}}}, "", 1, 1},
 		{"needs_input after an ack since, the dialog still showing", hook, []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(acked), []string{"DIALOG?"}}}, "needs_input", 1, 0},
 		{"a needs_input marker past the window", hook, []string{"working"}, []string{"DIALOG?"}, nil, "needs_input", 1, 0},
+		{"needs_input from an input hook state, no marker showing", hook, working, nil, []step{{later(input), working}, {later(), working}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state and its marker, one notice", hook, working, nil, []step{{later(input), dialog}, {later(), dialog}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state, then busy", hook, working, nil, []step{{later(input), working}, {later(turn), working}}, "", 1, 1},
+		{"needs_input from an input hook state, acked, a restarted watcher", hook, working, nil, []step{{later(input), working}, {later(acked), working}, {later(restart), working}}, "", 1, 1},
+		{"needs_input from an input hook state, the 1s pass", hook, working, nil, []step{{later(input, func(f *fixture) { f.files(); flagged("needs_input")(f) }), working}}, "needs_input", 1, 0},
+		{"needs_input from its marker, a later input hook state is no progress", hook, working, nil, []step{{later(), dialog}, {later(input), working}}, "needs_input", 1, 0},
 		{"needs_input off two reads ScreenClear apart, no hook state since", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear), working}}, "", 1, 1},
 		{"needs_input off two reads ScreenClear apart, the 1s pass", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear, second), working}}, "", 1, 1},
 		{"needs_input off two reads under ScreenClear apart", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear - time.Second), working}}, "needs_input", 1, 0},

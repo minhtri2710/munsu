@@ -457,15 +457,20 @@ type HookState struct {
 	Busy   Busy
 	Ended  bool
 	Failed bool
+	// Input is a turn that waits on a person: a dialog the harness reported itself.
+	Input bool
 }
 
-// ParseHookState reads rw/busy once for gen: "gen=<n> state=busy|idle|done|failed". done is idle
-// after a turn; failed, a turn an API error ended, leaves Busy Unknown. A foreign gen or bad data
-// returns the zero HookState.
+// ParseHookState reads rw/busy once for gen: "gen=<n> state=busy|input|idle|done|failed". done
+// is idle after a turn; input is a turn waiting on a person's answer, Working, so every ring and
+// idle wait holds as for busy; failed, a turn an API error ended, leaves Busy Unknown. A foreign
+// gen or bad data returns the zero HookState.
 func ParseHookState(data []byte, gen int) HookState {
 	switch state(data, gen) {
 	case "busy":
 		return HookState{Busy: Working}
+	case "input":
+		return HookState{Busy: Working, Input: true}
 	case "idle":
 		return HookState{Busy: Idle}
 	case "done":
@@ -476,8 +481,7 @@ func ParseHookState(data []byte, gen int) HookState {
 	return HookState{}
 }
 
-// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn;
-// failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
+// ParseBusy reads rw/busy as ParseHookState does: input is Working, done Idle, failed Unknown.
 func ParseBusy(data []byte, gen int) Busy { return ParseHookState(data, gen).Busy }
 
 func Ended(data []byte, gen int) bool { return ParseHookState(data, gen).Ended }

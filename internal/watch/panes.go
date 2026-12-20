@@ -54,6 +54,9 @@ type seen struct {
 	// away is the first of the unbroken proven reads that show none of a needs_input flag's
 	// markers on a screen other than the one it was set on.
 	away time.Time
+	// input is the mtime of the input hook line a flag already covers, so a line the flag was
+	// cleared past raises nothing again; peeked is the hook state's mtime young last read.
+	input, peeked time.Time
 }
 
 func (w *watcher) panes() {
@@ -127,10 +130,33 @@ func (w *watcher) young(t *task.Task, s string, ps *pass) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, false) })
 		return
 	}
-	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != ""
+	full := harness.ClearsWithScreen(r.st.Attention) && r.st.AttentionHash != "" || r.err == nil && r.st.Attention == "" && w.inputDue(t, s, r.st.Gen)
 	if r.err == nil && (full || w.sys.now().Sub(r.id.Start) < quick) {
 		w.job(hostJob(t.Host), pollKey(t, s), func() { w.poll(t, s, full) })
 	}
+}
+
+// inputDue reports a hook state of generation gen that turned input since young last read it
+// and that no flag covers yet, so its dialog is flagged on this pass, not the next pane pass.
+func (w *watcher) inputDue(t *task.Task, s string, gen int) bool {
+	sd := w.seatDir(t, s)
+	fi, err := os.Lstat(sd.Busy())
+	// A seat no poll has seen yet is polled by young anyway; seenOf would start its clocks.
+	sn := w.seen[seenKey(seatTag(t, s), gen)]
+	if err != nil || sn == nil || fi.ModTime().Equal(sn.peeked) {
+		return false
+	}
+	sn.peeked = fi.ModTime()
+	data, err := sd.ReadBusy()
+	return err == nil && w.raises(harness.ParseHookState(data, gen), fi, sn)
+}
+
+// raises reports an input hook line, as fi stats it, that may raise needs_input: one no flag
+// covered yet, written since this watcher started. claude writes nothing when a person denies
+// a permission, so a line from before is stale as often as not; a dialog it left showing is
+// still flagged by the screen's markers.
+func (w *watcher) raises(hs harness.HookState, fi os.FileInfo, sn *seen) bool {
+	return hs.Input && fi != nil && !fi.ModTime().Equal(sn.input) && !fi.ModTime().Before(w.born)
 }
 
 // paneRead is what a poll's host calls found off mu, for the seat generation and ident it read:
@@ -301,6 +327,13 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		sn.closed = true
 	}
 	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: hs.Ended})
+	// A dialog the harness reported, input, is needs_input when no code shows on the screen; the
+	// screen's markers and the hook raise it through the one attention path below.
+	if hs.Input && fi != nil && st.Attention != "" {
+		sn.input = fi.ModTime()
+	} else if !ok && w.raises(hs, fi, sn) {
+		code, ok = harness.NeedsInput, true
+	}
 	// An open window that is Ended lets every code's markers match.
 	_, shows := a.Attention(screen, harness.Window{Ended: true})
 	if !harness.ClearsWithScreen(st.Attention) || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
@@ -309,7 +342,8 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 		sn.away = w.sys.now()
 	}
 	if st.Attention != "" {
-		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
+		// A later input line is another dialog, not progress past this one.
+		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown && !hs.Input || w.acked(t, s, st.AttentionAt)
 		gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
 		switch {
 		case ok && code != st.Attention:
@@ -326,6 +360,8 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case ok:
 		if !w.attention(t, s, st, code, screen, "") {
 			sn.closed = hooked
+		} else if hs.Input && fi != nil {
+			sn.input = fi.ModTime()
 		}
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case hs.Failed:
