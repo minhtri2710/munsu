@@ -104,7 +104,7 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 			if err := t.dir.Mkdir(string(t.SeatDir(ad.Seat))); err != nil {
 				return ad, err
 			}
-			if err := t.addSeat(ctx, e, host, ad.Seat, 1, &taskdir.Seat{Role: o.Role, Harness: a.Name, Session: ad.Session, Ran: true, Adopted: ad.provenance()}); err != nil {
+			if _, err := t.addSeat(ctx, e, host, ad.Seat, 1, &taskdir.Seat{Role: o.Role, Harness: a.Name, Session: ad.Session, Ran: true, Adopted: ad.provenance()}); err != nil {
 				return ad, err
 			}
 		} else if err := t.restart(ctx, e, ad.Seat, false, a.Name, ad); err != nil {

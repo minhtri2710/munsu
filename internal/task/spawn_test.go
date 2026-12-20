@@ -92,6 +92,15 @@ func TestSpawnRefusals(t *testing.T) {
 		{"host over max_load, a seat's spawn", fit, func(f *fixture) { f.load(1, 2, nil) }, "worker-1", "worker", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu spawn t1 worker -m TEXT, TEXT being the text given to -m", "", 0},
 		{"host under max_load", fit, func(f *fixture) { f.load(1, 0.5, nil) }, "lead", "worker", "", "worker-2", 1},
 		{"restart while the host is over max_load", fit, func(f *fixture) { spawnWorker(f); f.load(1, 2, nil) }, "restart", "worker-2", "", "worker-2", 1},
+		// A task.yaml that cannot be saved records no seat, so Spawn names none: the watcher acks a
+		// named one as spawned. Its nearest valid row is "worker role, limits set".
+		{"task.yaml not saved", fit, func(f *fixture) {
+			// The seat's dir and seat.yaml write; the task dir takes no new task.yaml.
+			tk, _ := Load(f.e, "t1")
+			noErr(f.t, os.MkdirAll(string(tk.SeatDir("worker-2")), 0o700))
+			noErr(f.t, os.Chmod(string(tk.dir), 0o500))
+			f.t.Cleanup(func() { os.Chmod(string(tk.dir), 0o700) })
+		}, "lead", "worker", "task.yaml", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -110,6 +119,12 @@ func TestSpawnRefusals(t *testing.T) {
 			}
 			want(t, err, tc.err)
 			after, _ := Load(f.e, "t1")
+			if after == nil {
+				t.Fatal("task t1 no longer loads")
+			}
+			if tc.err != "" && tc.by != "restart" && seat != "" {
+				t.Fatalf("a refused spawn named seat %q", seat)
+			}
 			if tc.err != "" {
 				if !maps.Equal(before.Dynamic, after.Dynamic) || len(f.host.spawned) != spawned {
 					t.Fatalf("refusal recorded %v, spawned %v", after.Dynamic, f.host.spawned[spawned:])

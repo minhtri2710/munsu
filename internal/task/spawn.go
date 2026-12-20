@@ -126,28 +126,31 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 			return "", err
 		}
 	}
-	if err := t.addSeat(ctx, e, host, seat, depth, &taskdir.Seat{Role: role, Request: req}); err != nil {
-		return seat, err
+	if recorded, err := t.addSeat(ctx, e, host, seat, depth, &taskdir.Seat{Role: role, Request: req}); err != nil {
+		// Only a recorded seat respawns on resume; one that failed its record is no seat.
+		return map[bool]string{true: seat}[recorded], err
 	}
 	wake = true
 	return seat, nil
 }
 
 // addSeat records seat, a new dynamic seat at spawn depth depth whose seat.yaml is s, and spawns
-// it; a seat.yaml that names a session to resume, as munsu adopt writes, resumes it.
-func (t *Task) addSeat(ctx context.Context, e Env, host pane.Host, seat string, depth int, s *taskdir.Seat) error {
+// it; a seat.yaml that names a session to resume, as munsu adopt writes, resumes it. recorded is
+// whether task.yaml names the seat, so a resume respawns it.
+func (t *Task) addSeat(ctx context.Context, e Env, host pane.Host, seat string, depth int, s *taskdir.Seat) (recorded bool, err error) {
 	if t.Dynamic == nil {
 		t.Dynamic = map[string]int{}
 	}
 	t.Dynamic[seat] = depth
 	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
 	if err := cmp.Or(t.dir.WriteYAML(t.SeatDir(seat).SeatYAML(), s), t.save()); err != nil {
-		return err
+		delete(t.Dynamic, seat)
+		return false, err
 	}
 	if err := t.spawn(ctx, e, host, seat, false, false); err != nil {
-		return fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
+		return true, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
 	}
-	return nil
+	return true, nil
 }
 
 // spawnPlan checks that role spawns a seat into t for by, again being the command that retries
