@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type State int
@@ -62,7 +63,24 @@ var sys = newSys()
 
 // Probe reads pid's start and command line, the same source exec-seat records in ident before
 // it execs.
-func Probe(pid int) (Ident, error) { return sys.probe(pid) }
+func Probe(pid int) (Ident, error) { return bounded(sys.probe(pid)) }
+
+// MaxProgram is the most bytes of a command line an Ident keeps: an executable and its script
+// argument sit well inside it, and an Ident, which ident.yaml and observed entries hold, stays far
+// under the 64 KiB their readers cap. Probe and Foreground cut at it, on a rune boundary, so a
+// record and the read it is matched against hold the same program.
+const MaxProgram = 4 << 10
+
+func bounded(id Ident, err error) (Ident, error) {
+	if len(id.Program) > MaxProgram {
+		n := MaxProgram
+		for n > 0 && !utf8.RuneStart(id.Program[n]) {
+			n--
+		}
+		id.Program = id.Program[:n]
+	}
+	return id, err
+}
 
 func Procs() (map[int]Proc, error) { return sys.procs() }
 
@@ -77,7 +95,7 @@ func Foreground(pid int) (Ident, error) {
 	if g <= 0 {
 		return Ident{}, fmt.Errorf("process %d has no terminal", pid)
 	}
-	return sys.probe(g)
+	return bounded(sys.probe(g))
 }
 
 func Ancestry() ([]string, error) { return sys.ancestry(os.Getppid()) }

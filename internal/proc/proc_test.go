@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/testwait"
 )
@@ -78,6 +79,14 @@ func TestParseProcessTable(t *testing.T) {
 	if ps, err := fake.procs(); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
 		t.Fatalf("procs = %+v, %v", ps, err)
 	}
+	// A command line past MaxProgram is cut at a rune boundary, keeping the executable and its
+	// script, and still matches the process it came from.
+	long := "/usr/local/bin/node\x00/x/bin/pi\x00" + strings.Repeat("é\x00", MaxProgram)
+	proc("1000", "b1", "S", 0, 250, long, "")
+	if got, err := bounded(fake.probe(7)); err != nil || len(got.Program) > MaxProgram || !strings.HasPrefix(got.Program, "/usr/local/bin/node /x/bin/pi é") || !utf8.ValidString(got.Program) {
+		t.Fatalf("probe of a huge command line = %d bytes, %v", len(got.Program), err)
+	}
+	proc("1000", "b1", "S", 0, 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00", "")
 	rec.Program = "pi"
 	for _, r := range []struct {
 		name, btime, boot, state string
