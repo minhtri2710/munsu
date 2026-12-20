@@ -215,14 +215,26 @@ func parsePS(pid int, out []byte) (Ident, error) {
 }
 
 // SameProgram matches the recorded program against the first command token, or the second
-// when an interpreter runs a script (node /x/bin/pi): the second counts only as a script path.
+// when an interpreter runs a script (node /x/bin/pi): the second counts only as a script path
+// after an interpreter, so an editor open on a file named for a harness (vim /tmp/claude) is
+// not that harness.
 func SameProgram(command, recorded string) bool {
 	name := filepath.Base(recorded)
 	tok := strings.Fields(command)
-	return len(tok) > 0 && (filepath.Base(tok[0]) == name || len(tok) > 1 && scriptPath(tok[1]) && filepath.Base(tok[1]) == name)
+	return len(tok) > 0 && (filepath.Base(tok[0]) == name || len(tok) > 1 && interpreter(tok[0]) && scriptPath(tok[1]) && filepath.Base(tok[1]) == name)
 }
 
 func scriptPath(tok string) bool { return strings.Contains(tok, "/") && !strings.HasPrefix(tok, "-") }
+
+// interpreter is whether program runs a script its next argument names: a shell or a script
+// runtime, a version suffix (python3.12, node22) aside.
+func interpreter(program string) bool {
+	switch strings.TrimRight(filepath.Base(program), "0123456789.") {
+	case "sh", "bash", "dash", "zsh", "ksh", "node", "nodejs", "bun", "deno", "python", "perl", "ruby":
+		return true
+	}
+	return false
+}
 
 func Running(id Ident, probe func(int) (Ident, error)) State {
 	now, s := Now(id, probe)
@@ -249,7 +261,7 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	case SameProgram(got.Program, id.Program):
 		return id, Alive
 	}
-	if len(tok) > 1 && scriptPath(tok[1]) {
+	if len(tok) > 1 && interpreter(tok[0]) && scriptPath(tok[1]) {
 		tok = tok[1:]
 	}
 	id.Program = filepath.Base(tok[0])

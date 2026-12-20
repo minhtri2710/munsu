@@ -250,6 +250,7 @@ func TestAliveAndKill(t *testing.T) {
 	}{
 		{"matching ident kills", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), proc.Alive, "", "", false},
 		{"interpreter-run program matches", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), proc.Alive, "", "", false},
+		{"an editor on a file named for the program never signals", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim /tmp/claude"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
 		{"start time mismatch never signals", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), proc.Dead, "process identity does not match the recorded seat; not signalled", "", false},
 		{"program mismatch never signals", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
 		{"a script an interpreter runs is the program", seatAt, 4242, nil, is(proc.Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), proc.Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
