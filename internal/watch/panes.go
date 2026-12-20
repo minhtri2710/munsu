@@ -53,12 +53,14 @@ type seen struct {
 	hash    [32]byte
 	since   time.Time // the screen last changed, its quiet_ignore lines aside
 	// away is the first of the unbroken proven reads that show none of a needs_input flag's
-	// markers on a screen other than the one it was set on.
-	away time.Time
+	// markers on a screen other than the one it was set on, or, while the hook state is input,
+	// that the adapter proves back at its empty composer under the input line of mtime awayOf.
+	away, awayOf time.Time
 	// input is the mtime of the input hook line a flag already covers, so a line the flag was
-	// cleared past raises nothing again; peeked is the hook state's mtime young last read;
-	// turn is the mtime of the last turn end nudge weighed.
-	input, peeked, turn time.Time
+	// cleared past raises nothing again; over is the mtime of the input line its screen proved
+	// answered, so it holds no ring; peeked is the hook state's mtime young last read; turn is
+	// the mtime of the last turn end nudge weighed.
+	input, over, peeked, turn time.Time
 }
 
 func (w *watcher) panes() {
@@ -148,9 +150,13 @@ func (w *watcher) inputDue(t *task.Task, s string, gen int) bool {
 	if err != nil || sn == nil || fi.ModTime().Equal(sn.peeked) {
 		return false
 	}
-	sn.peeked = fi.ModTime()
 	data, err := sd.ReadBusy()
-	return err == nil && w.raises(harness.ParseHookState(data, gen), fi, sn)
+	// A line that may raise is read again each pass until a full poll covers it.
+	if err == nil && w.raises(harness.ParseHookState(data, gen), fi, sn) {
+		return true
+	}
+	sn.peeked = fi.ModTime()
+	return false
 }
 
 // raises reports an input hook line, as fi stats it, that may raise needs_input: one no flag
@@ -176,6 +182,22 @@ type paneRead struct {
 
 func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 	return gen == now && id.PID == nid.PID && id.SameStart(nid)
+}
+
+// hookState is seat s's hook state for generation gen and the mtime it was read at, stat before
+// read: an input line whose dialog sn proved gone (seen.over) reads as idle, since it waits on no
+// one.
+func (w *watcher) hookState(t *task.Task, s string, gen int, sn *seen) (harness.HookState, time.Time) {
+	var stamp time.Time
+	if fi, err := os.Lstat(w.seatDir(t, s).Busy()); err == nil {
+		stamp = fi.ModTime()
+	}
+	data, _ := w.seatDir(t, s).ReadBusy()
+	hs := harness.ParseHookState(data, gen)
+	if hs.Input && !stamp.IsZero() && sn != nil && stamp.Equal(sn.over) {
+		hs.Busy = harness.Idle
+	}
+	return hs, stamp
 }
 
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
@@ -338,15 +360,33 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	}
 	// An open window that is Ended lets every code's markers match.
 	_, shows := a.Attention(screen, harness.Window{Ended: true})
-	if !harness.ClearsWithScreen(st.Attention) || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
+	// claude writes nothing when a person denies a permission, and a dialog no marker matches
+	// changes the screen as it redraws, so while the hook state is input only the empty composer
+	// proves its dialog gone, flagged or not, even on the screen the flag was set on, as a dialog
+	// denied before the first read leaves. Each input line, another dialog, starts it again.
+	clears := harness.ClearsWithScreen(st.Attention) && st.AttentionHash != "" && st.AttentionHash != screenHash(screen)
+	var of time.Time
+	if hs.Input && fi != nil {
+		clears = (st.Attention == "" || harness.ClearsWithScreen(st.Attention)) && a.EmptyComposer(screen)
+		of = fi.ModTime()
+	}
+	if shows || !clears || !of.Equal(sn.awayOf) {
 		sn.away = time.Time{}
-	} else if sn.away.IsZero() {
-		sn.away = w.sys.now()
+	}
+	if !shows && clears && sn.away.IsZero() {
+		sn.away, sn.awayOf = w.sys.now(), of
+	}
+	gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
+	if gone && hs.Input && fi != nil {
+		sn.over = fi.ModTime()
 	}
 	if st.Attention != "" {
-		// A later input line is another dialog, not progress past this one.
-		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown && !hs.Input || w.acked(t, s, st.AttentionAt)
-		gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
+		// A later input line is another dialog, not progress past this one, nor is an ack before it.
+		since := st.AttentionAt
+		if hs.Input && fi != nil && fi.ModTime().After(since) {
+			since = fi.ModTime()
+		}
+		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown && !hs.Input || w.acked(t, s, since)
 		switch {
 		case ok && code != st.Attention:
 			// A code seat.yaml did not record is matched again in the same window next poll.
@@ -368,7 +408,7 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case hs.Failed:
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
-	case t.CanGoSilent(s, st, data) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
+	case t.CanGoSilent(s, st, data) && !(hs.Input && fi != nil && fi.ModTime().Equal(sn.over)) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 	if !ok && hs.Ended && !hs.Failed && fi != nil {
@@ -1065,12 +1105,13 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == proc.Unknown:
 		return wait
 	}
-	data, _ := w.seatDir(t, b.seat).ReadBusy()
-	hs := harness.ParseHookState(data, st.Gen)
+	sn := w.seen[seenKey(b.addr(), st.Gen)]
+	hs, stamp := w.hookState(t, b.seat, st.Gen, sn)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
+	// A dialog waits on a person, so even a steer never types into it.
 	hold := wait
 	if hs.Busy == harness.Working {
-		if !steer {
+		if !steer || hs.Input {
 			return busy
 		}
 		hold = busy
@@ -1083,7 +1124,6 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if err != nil || rerr != nil || st.Attention != "" {
 		return hold
 	}
-	sn := w.seen[seenKey(b.addr(), st.Gen)]
 	if !(hs.Busy != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return hold
 	}
@@ -1091,6 +1131,10 @@ func (w *watcher) ring(b box, steer bool) ringState {
 		return hold
 	}
 	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || !sameRun(st.Gen, id, now.Gen, nid) || now.Retired || now.Attention != "" || exists(w.seatDir(t, b.seat).Hold()) {
+		return hold
+	}
+	// A hook line written while the pane was read, as a dialog opening, is read on a later pass.
+	if _, again := w.hookState(t, b.seat, st.Gen, sn); !again.Equal(stamp) {
 		return hold
 	}
 	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })

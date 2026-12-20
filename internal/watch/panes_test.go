@@ -17,6 +17,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
@@ -981,6 +982,48 @@ func TestPanes(t *testing.T) {
 		hook(f)
 	}
 	turn, input := state("gen=1 state=busy"), state("gen=1 state=input")
+	// composed gives the fake harness a composer, empty as the screen ending in ">".
+	composed := func(f *fixture) {
+		os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"composer: {herdr_empty: [\">\"]}\n"), 0o600)
+		hook(f)
+	}
+	empty, asking := []string{"Interrupted", ">"}, []string{"Allow edit?", "> 1. Yes"}
+	rings := func(n int) func(f *fixture) {
+		return func(f *fixture) {
+			noErr(f.t, os.WriteFile(filepath.Join(f.sd("t1", "soldier-1").Inbox(), "m"), taskdir.Message("lead", "t1/soldier-1", false, []byte("x")), 0o600))
+			if f.files(); len(f.host.rings) != n {
+				f.t.Fatalf("rings %v, want %d", f.host.rings, n)
+			}
+		}
+	}
+	steers := func(f *fixture) {
+		if _, err := task.Send(f.e, "t1/soldier-1", []byte("x"), false, true); err != nil {
+			f.t.Fatal(err)
+		}
+		if f.files(); len(f.host.rings) != 0 {
+			f.t.Fatalf("a steer rang into the dialog: rings %v", f.host.rings)
+		}
+	}
+	// opens writes another dialog's input line while the ring reads the pane.
+	opens := func(f *fixture) {
+		f.host.onRead = map[string]func(){"t1/soldier-1": func() { after(time.Second, input)(f) }}
+		rings(0)(f)
+	}
+	// failing fails the pane read of the pass after an input line, then reads again.
+	failing := func(f *fixture) {
+		f.host.readFail = "t1/soldier-1"
+		f.files()
+		f.host.readFail = ""
+		f.files()
+		flagged("needs_input")(f)
+	}
+	quiet := func(f *fixture) {
+		for _, k := range f.inbox("t1", "lead") {
+			if strings.HasPrefix(k, f.key("silent", "t1", "soldier-1", 1)+"_") {
+				f.t.Fatalf("a cleared input line told silent: lead %v", f.inbox("t1", "lead"))
+			}
+		}
+	}
 	acked := func(f *fixture) {
 		p := filepath.Join(f.sd("t1", "soldier-1").Ack(), "m1")
 		if err := errors.Join(os.WriteFile(p, nil, 0o600), os.Chtimes(p, f.clock, f.clock)); err != nil {
@@ -1055,6 +1098,14 @@ func TestPanes(t *testing.T) {
 		{"needs_input from an input hook state, then busy", hook, working, nil, []step{{later(input), working}, {later(turn), working}}, "", 1, 1},
 		{"needs_input from an input hook state, acked, a restarted watcher", hook, working, nil, []step{{later(input), working}, {later(acked), working}, {later(restart), working}}, "", 1, 1},
 		{"needs_input from an input hook state, the 1s pass", hook, working, nil, []step{{later(input, func(f *fixture) { f.files(); flagged("needs_input")(f) }), working}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state, its composer empty ScreenClear apart", composed, working, nil, []step{{later(input), working}, {later(), empty}, {after(harness.ScreenClear), empty}, {rings(1), empty}, {after(layout.DefaultSilentAfter), empty}, {quiet, empty}}, "", 1, 1},
+		{"needs_input from an input hook state, its composer empty from the first read", composed, working, nil, []step{{later(input), empty}, {after(harness.ScreenClear), empty}, {rings(1), empty}}, "", 1, 1},
+		{"needs_input from an input hook state, another dialog's line on the clearing read", composed, working, nil, []step{{later(input), working}, {later(), empty}, {after(harness.ScreenClear, input), empty}, {rings(0), asking}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state, an ack before another dialog's line", composed, working, nil, []step{{later(input), working}, {later(acked, after(time.Second, input)), asking}, {rings(0), asking}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state proved gone, another dialog opens as the ring reads", composed, working, nil, []step{{later(input), working}, {later(), empty}, {after(harness.ScreenClear), empty}, {opens, asking}}, "needs_input", 2, 1},
+		{"an input hook state from before the watcher, a steer", composed, working, nil, []step{{later(input, after(time.Second, restart)), asking}, {steers, asking}}, "", 0, 0},
+		{"needs_input from an input hook state, the 1s pass after a failed read", hook, working, nil, []step{{later(input, failing), working}}, "needs_input", 1, 0},
+		{"needs_input from an input hook state, its dialog redrawn ScreenClear apart", composed, working, nil, []step{{later(input), working}, {later(), asking}, {after(harness.ScreenClear), append(asking, "")}, {rings(0), asking}}, "needs_input", 1, 0},
 		{"needs_input from its marker, a later input hook state is no progress", hook, working, nil, []step{{later(), dialog}, {later(input), working}}, "needs_input", 1, 0},
 		{"needs_input off two reads ScreenClear apart, no hook state since", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear), working}}, "", 1, 1},
 		{"needs_input off two reads ScreenClear apart, the 1s pass", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear, second), working}}, "", 1, 1},
