@@ -773,7 +773,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	if now, rerr := t.seats(); rerr == nil {
 		seats = now
 	}
-	t.Resumed = t.resumed(seats, gens, err)
+	t.Resumed = t.resumed(e, seats, gens, err)
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
@@ -803,7 +803,7 @@ type SeatResume struct {
 
 // resumed reports each of seats but a retired one, gens holding each one's generation before
 // the resume and err its spawns' joined error.
-func (t *Task) resumed(seats []string, gens map[string]int, err error) []SeatResume {
+func (t *Task) resumed(e Env, seats []string, gens map[string]int, err error) []SeatResume {
 	failed := map[string]*SpawnError{}
 	for _, f := range SpawnFailures(err) {
 		failed[f.Seat] = f
@@ -817,6 +817,16 @@ func (t *Task) resumed(seats []string, gens map[string]int, err error) []SeatRes
 			serr = nil
 		}
 		r := SeatResume{Seat: name}
+		// A launch record is read as the watcher reads it: an ident written late clears it, and a
+		// pending one whose starter died is uncertain. The caller holds the flock.
+		pending := false
+		if serr == nil && st.Launch != nil && st.Launch.Gen == st.Gen {
+			_, ierr := t.ident(name)
+			if _, changed := t.CheckLaunch(e, name, st, ierr); changed {
+				serr = t.dir.WriteYAML(t.SeatDir(name).SeatYAML(), st)
+			}
+			pending = st.Launch != nil && st.Launch.State != taskdir.LaunchUncertain
+		}
 		switch f := failed[name]; {
 		case f != nil && errors.As(f, new(*UncertainLaunch)), f == nil && serr == nil && st.HasUncertainLaunch():
 			r.Outcome, r.Note = "uncertain", "munsu restart "+t.tag(name)
@@ -826,20 +836,30 @@ func (t *Task) resumed(seats []string, gens map[string]int, err error) []SeatRes
 			r.Outcome, r.Note = "failed", head(serr)
 		case st.Retired:
 			continue
-		case st.Gen != gens[name] && st.Resume:
+		case st.Gen != gens[name] && st.Resume && t.resumes(e, st):
 			r.Outcome = "resumed"
 		case st.Gen != gens[name]:
 			r.Outcome = "fresh"
 		default:
-			// Left as it was: alive, flagged, or a reader with its verdict.
+			// Left as it was: alive, flagged, a reader with its verdict, or a launch another
+			// start is still making.
 			r.Outcome = "running"
 			if st.Attention != "" {
 				r.Note = "attention " + st.Attention
+			} else if pending {
+				r.Note = "launch pending"
 			}
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// resumes reports whether st's harness takes its session back: an adapter with no
+// session_resume, as codex's, starts a new conversation however the seat was respawned.
+func (t *Task) resumes(e Env, st *taskdir.Seat) bool {
+	a, err := harness.Load(st.Harness, e.Home.Harnesses())
+	return err == nil && len(a.SessionResume) > 0
 }
 
 // ErrRetired stops a seat request's action when its seat retired after the watcher consumed

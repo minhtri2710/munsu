@@ -1533,6 +1533,16 @@ func TestResume(t *testing.T) {
 	if got, _ := Load(f.e, "t1"); got.Lead != pane.LeadAddr("%9") {
 		t.Fatalf("lead not rebound: %s", got.Lead)
 	}
+	// An adapter with no session_resume starts a new conversation, so it is not resumed.
+	hp := f.e.Home.Harnesses("fake.yaml")
+	y, _ := os.ReadFile(hp)
+	noErr(t, os.WriteFile(hp, []byte(strings.Replace(string(y), "session_resume: [--resume, \"{session}\"]\n", "", 1)), 0o600))
+	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Alive}
+	if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	report(got, "soldier-1 fresh", "reviewer-1.r1 running", "reviewer-2.r1 running")
+	noErr(t, os.WriteFile(hp, y, 0o600))
 
 	f.host.spawned = nil
 	f.host.state["t1/reviewer-1.r1"] = proc.Unknown
@@ -1546,14 +1556,35 @@ func TestResume(t *testing.T) {
 	}
 	report(got, "soldier-1 running attention trust_gate", "reviewer-1.r1 failed seat t1/reviewer-1.r1: state unknown; not respawned", "reviewer-2.r1 running")
 
+	// A launch record reads as the watcher reads it: the ident decides, then its starter.
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Alive, "t1/reviewer-1.r1": proc.Alive}
 	w2.Attention = ""
-	w2.Launch = &taskdir.Launch{Gen: w2.Gen, State: taskdir.LaunchUncertain}
-	noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2))
-	if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
-		t.Fatalf("alive seats respawned %v: %v", f.host.spawned, err)
+	ident, err := os.ReadFile(tk.SeatDir("soldier-1").Ident())
+	noErr(t, err)
+	live, err := f.e.Sys.probe(os.Getpid())
+	noErr(t, err)
+	for _, tc := range []struct {
+		state string
+		owner proc.Ident
+		ident bool
+		want  string
+	}{
+		{taskdir.LaunchUncertain, proc.Ident{}, false, "soldier-1 uncertain munsu restart t1/soldier-1"},
+		{taskdir.LaunchPending, proc.Ident{}, false, "soldier-1 uncertain munsu restart t1/soldier-1"},
+		{taskdir.LaunchPending, live, false, "soldier-1 running launch pending"},
+		{taskdir.LaunchUncertain, proc.Ident{}, true, "soldier-1 running"},
+	} {
+		w2.Launch = &taskdir.Launch{Gen: w2.Gen, State: tc.state, Owner: tc.owner}
+		noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2))
+		os.Remove(tk.SeatDir("soldier-1").Ident())
+		if tc.ident {
+			noErr(t, os.WriteFile(tk.SeatDir("soldier-1").Ident(), ident, 0o600))
+		}
+		if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
+			t.Fatalf("%s %v: seats respawned %v: %v", tc.state, tc.ident, f.host.spawned, err)
+		}
+		report(got, tc.want, "reviewer-1.r1 running", "reviewer-2.r1 running")
 	}
-	report(got, "soldier-1 uncertain munsu restart t1/soldier-1", "reviewer-1.r1 running", "reviewer-2.r1 running")
 }
 
 func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
