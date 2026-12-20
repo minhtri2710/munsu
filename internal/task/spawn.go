@@ -92,29 +92,6 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	if err := retired(e, id+"/"+by); err != nil {
 		return "", err
 	}
-	r, ok := t.Layout.Roles[role]
-	lim, next := t.Layout.Limits, r.Count
-	for s := range t.Dynamic {
-		if n, ok := taskdir.ParseName(s); ok && n.Role == role && n.Round == 0 {
-			next = max(next, n.Index)
-		}
-	}
-	depth, maxDepth := t.Dynamic[by]+1, t.Layout.MaxDepth()
-	_, full := t.full()
-	switch {
-	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != layout.AccessRead && !r.HandIn }):
-		return "", fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
-	case !ok:
-		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s has no role %s", t.Layout.Name, role), Step: "spawn one of its roles"}
-	case r.Access == layout.AccessRead || r.HandIn:
-		return "", &refusal.Refusal{Why: fmt.Sprintf("role %s is a read or hand-in role, which is never spawned", role), Step: "spawn a worker role"}
-	case lim.MaxSeats == 0:
-		return "", &refusal.Refusal{Why: fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), Step: "set limits.max_seats with " + t.layoutEdit()}
-	case full != nil:
-		return "", full
-	case depth > maxDepth:
-		return "", &refusal.Refusal{Why: fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), Step: fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", id, role)}
-	}
 	again := "munsu spawn " + id + " " + role
 	switch {
 	case text == "":
@@ -124,14 +101,10 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 	default:
 		again += " -m " + ShellArg(text)
 	}
-	if err := e.headroom(again); err != nil {
-		return "", err
-	}
-	host, err := e.PaneHost(t, !r.Headless)
+	seat, depth, host, err := t.spawnPlan(e, role, by, again)
 	if err != nil {
 		return "", err
 	}
-	seat := taskdir.Name{Role: role, Index: next + 1}.String()
 	release, err := t.markSpawning(seat)
 	if err != nil {
 		return "", err
@@ -153,19 +126,64 @@ func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, 
 			return "", err
 		}
 	}
+	if err := t.addSeat(ctx, e, host, seat, depth, &taskdir.Seat{Role: role, Request: req}); err != nil {
+		return seat, err
+	}
+	wake = true
+	return seat, nil
+}
+
+// addSeat records seat, a new dynamic seat at spawn depth depth whose seat.yaml is s, and spawns
+// it; a seat.yaml that names a session to resume, as munsu adopt writes, resumes it.
+func (t *Task) addSeat(ctx context.Context, e Env, host pane.Host, seat string, depth int, s *taskdir.Seat) error {
 	if t.Dynamic == nil {
 		t.Dynamic = map[string]int{}
 	}
 	t.Dynamic[seat] = depth
 	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
-	if err := cmp.Or(t.dir.WriteYAML(t.SeatDir(seat).SeatYAML(), &taskdir.Seat{Role: role, Request: req}), t.save()); err != nil {
-		return "", err
+	if err := cmp.Or(t.dir.WriteYAML(t.SeatDir(seat).SeatYAML(), s), t.save()); err != nil {
+		return err
 	}
 	if err := t.spawn(ctx, e, host, seat, false, false); err != nil {
-		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
+		return fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
 	}
-	wake = true
-	return seat, nil
+	return nil
+}
+
+// spawnPlan checks that role spawns a seat into t for by, again being the command that retries
+// it, and names that seat, its spawn depth and its pane host.
+func (t *Task) spawnPlan(e Env, role, by, again string) (string, int, pane.Host, error) {
+	r, ok := t.Layout.Roles[role]
+	lim, next := t.Layout.Limits, r.Count
+	for s := range t.Dynamic {
+		if n, ok := taskdir.ParseName(s); ok && n.Role == role && n.Round == 0 {
+			next = max(next, n.Index)
+		}
+	}
+	depth, maxDepth := t.Dynamic[by]+1, t.Layout.MaxDepth()
+	_, full := t.full()
+	switch {
+	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != layout.AccessRead && !r.HandIn }):
+		return "", 0, nil, fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
+	case !ok:
+		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("layout %s has no role %s", t.Layout.Name, role), Step: "spawn one of its roles"}
+	case r.Access == layout.AccessRead || r.HandIn:
+		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("role %s is a read or hand-in role, which is never spawned", role), Step: "spawn a worker role"}
+	case lim.MaxSeats == 0:
+		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), Step: "set limits.max_seats with " + t.layoutEdit()}
+	case full != nil:
+		return "", 0, nil, full
+	case depth > maxDepth:
+		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), Step: fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", t.ID, role)}
+	}
+	if err := e.headroom(again); err != nil {
+		return "", 0, nil, err
+	}
+	host, err := e.PaneHost(t, !r.Headless)
+	if err != nil {
+		return "", 0, nil, err
+	}
+	return taskdir.Name{Role: role, Index: next + 1}.String(), depth, host, nil
 }
 
 // record writes each seat's role-only seat.yaml before any of them spawns, so mail to it queues
@@ -370,7 +388,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	}
 	// A headless run is one turn: each takes a fresh session.
 	if s.Resume = t.shouldResume(s, ran, false); !s.Resume {
-		s.Session = NewUUID()
+		s.Session, s.Adopted = NewUUID(), nil
 	}
 	s.Ran = s.Resume
 	s.Prompt = firstLine

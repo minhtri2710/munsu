@@ -79,6 +79,10 @@ type Caps struct {
 	// the pane is gone, proc.ErrNoProcess when its process exited. Only tmux has them.
 	Panes      func() ([]Pane, error)
 	Foreground func(a Addr) (proc.Ident, error)
+	// Close closes foreign pane a, which munsu adopt took a conversation from, only while fg is
+	// its foreground process still: ErrMismatch once another runs there. It is the one close of
+	// a pane munsu did not launch, run on the Human's explicit --close.
+	Close func(a Addr, fg proc.Ident) error
 }
 
 // Pane is a live pane on the Human's own server. Addr is its foreign address, ID the host's id
@@ -146,7 +150,7 @@ const Doorbell = ": munsu message waiting, run munsu inbox"
 var (
 	ErrMismatch = error(&refusal.Refusal{Why: "process identity does not match the recorded seat", Step: "not signalled"})
 	// ErrForeign refuses every call that would type into or close a pane munsu did not launch.
-	ErrForeign = error(&refusal.Refusal{Why: "munsu did not launch this pane, so it types nothing into it and never closes it", Step: "type in it yourself with munsu attach"})
+	ErrForeign = error(&refusal.Refusal{Why: "munsu did not launch this pane, so it types nothing into it and closes it only on munsu adopt --close", Step: "type in it yourself with munsu attach"})
 	ErrNoPane  = errors.New("not running in a pane of this host")
 	ErrGone    = errors.New("pane not found")
 	errBadTag  = errors.New("empty or malformed pane tag")

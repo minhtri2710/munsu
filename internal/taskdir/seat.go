@@ -160,6 +160,19 @@ type Seat struct {
 	// Launch records a pre-launch intent or uncertain launch outcome for generation Gen, so a
 	// crash between persisting intent and writing ident still fails closed on spend and recovery.
 	Launch *Launch `yaml:"launch,omitempty"`
+	// Adopted is where munsu adopt took Session from, while the seat resumes it.
+	Adopted *Adopted `yaml:"adopted,omitempty"`
+}
+
+// Adopted is the pane, one munsu did not launch, whose conversation a seat took over, and when.
+type Adopted struct {
+	Pane string    `yaml:"pane"`
+	At   time.Time `yaml:"at"`
+}
+
+// Note is the provenance a resume report shows.
+func (a *Adopted) Note() string {
+	return "adopted from " + a.Pane + " at " + a.At.UTC().Format(time.RFC3339)
 }
 
 const (

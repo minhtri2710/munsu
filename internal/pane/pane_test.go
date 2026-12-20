@@ -668,12 +668,18 @@ func TestCommands(t *testing.T) {
 			if _, err := h.Can().Foreground(ForeignAddr("%9:" + sock)); !errors.Is(err, ErrGone) {
 				return fmt.Errorf("Foreground of a closed pane = %v, want ErrGone", err)
 			}
+			if err := h.Can().Close(at, proc.Ident{PID: 98, Program: "claude"}); !errors.Is(err, ErrMismatch) {
+				return fmt.Errorf("Close of a pane another process holds = %v, want ErrMismatch", err)
+			}
+			if err := h.Can().Close(at, proc.Ident{PID: 99, Program: "claude"}); err != nil {
+				return fmt.Errorf("Close = %v", err)
+			}
 			got, err := h.AttachCmd(at, seat)
 			if want := shellJoin([]string{tmuxBin, "-S", sock, "select-window", "-t", "%1"}) + " && " + shellJoin([]string{tmuxBin, "-S", sock, "attach-session", "-t", "%1"}); err != nil || got != want {
 				return fmt.Errorf("AttachCmd = %q, %v; want %q", got, err, want)
 			}
 			return nil
-		}, [][]string{foreignT, foreignT, foreignT}},
+		}, [][]string{foreignT, foreignT, foreignT, foreignT, {tmuxBin, "-S", sock, "kill-pane", "-t", "%1"}, foreignT}},
 		{"herdr", func(h Host) error {
 			if _, err := h.Read(ForeignAddr("w1:p1"), seat, 3); !errors.Is(err, ErrForeign) || h.Can().Panes != nil {
 				return fmt.Errorf("herdr Read of a foreign pane = %v, Panes %v; want ErrForeign and no listing", err, h.Can().Panes != nil)

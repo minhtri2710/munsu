@@ -263,7 +263,7 @@ func (t *Task) notLaunched(name string) error {
 		return nil
 	}
 	return &refusal.Refusal{Why: t.ID + "/" + name + " is not a seat: munsu did not launch it, so it types, rings, restarts and closes nothing there",
-		Step: "it is observed alone: focus it with munsu attach " + t.ID + "/" + name}
+		Step: "focus it with munsu attach " + t.ID + "/" + name + ", or take its conversation over as a seat with munsu adopt"}
 }
 
 // Watched reads the state of observed entry o: whether the process it claimed still runs in its

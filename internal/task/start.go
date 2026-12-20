@@ -838,6 +838,9 @@ func (t *Task) resumed(e Env, seats []string, gens map[string]int, err error) []
 			continue
 		case st.Gen != gens[name] && st.Resume && t.resumes(e, st):
 			r.Outcome = "resumed"
+			if st.Adopted != nil {
+				r.Note = st.Adopted.Note()
+			}
 		case st.Gen != gens[name]:
 			r.Outcome = "fresh"
 		default:

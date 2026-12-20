@@ -3,6 +3,7 @@ version_cmd: [pi, --version]
 command: [pi]
 session_new: [--session-id, "{session}"]
 session_resume: [--session-id, "{session}"]
+session_store: pi
 # One turn with no pane: each assistant message_end carries its usage, agent_settled ends the run.
 headless:
   args: [-p, --mode, json, --session-id, "{session}"]

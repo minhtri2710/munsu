@@ -34,6 +34,16 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	if err != nil {
 		return err
 	}
+	if err := t.restart(ctx, e, name, fresh, harn, nil); err != nil {
+		return err
+	}
+	wake = true
+	return nil
+}
+
+// restart is Restart of seat name of t, whose flock the caller holds. With ad, the seat takes
+// over the session ad.Session, a conversation munsu adopt found in a pane it did not launch.
+func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn string, ad *Adoption) error {
 	roleName, r, err := t.role(name)
 	if err != nil {
 		return err
@@ -70,6 +80,9 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	s, err := t.seat(name)
 	if err != nil {
 		return err
+	}
+	if ad != nil {
+		s.Session, s.Ran, s.Adopted = ad.Session, true, ad.provenance()
 	}
 	// A resume refusal comes before the kill.
 	sp := t.harnessSpawn(name, s)
@@ -108,6 +121,5 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
 	}
 	t.revived(host, name)
-	wake = true
 	return nil
 }

@@ -77,6 +77,9 @@ type Adapter struct {
 	SessionNew    []string `yaml:"session_new,omitempty"`
 	SessionResume []string `yaml:"session_resume,omitempty"`
 	SessionDir    string   `yaml:"session_dir,omitempty"`
+	// SessionStore names where the harness keeps the conversations a process munsu did not
+	// launch runs, so munsu adopt can resume one: claude or pi.
+	SessionStore  string   `yaml:"session_store,omitempty"`
 	Approval      []string `yaml:",omitempty"`
 	DenyTools     []string `yaml:"deny_tools,omitempty"`
 	Isolate       Isolate  `yaml:",omitempty"`
@@ -162,6 +165,9 @@ func Load(name, userDir string) (*Adapter, error) {
 		if !slices.Contains(Codes, code) {
 			return nil, fmt.Errorf("%s: unknown attention code %q", at, code)
 		}
+	}
+	if _, ok := stores[a.SessionStore]; a.SessionStore != "" && !ok {
+		return nil, fmt.Errorf("%s: session_store %q is not claude or pi", at, a.SessionStore)
 	}
 	if a.Headless != nil && !slices.Contains(Formats, a.Headless.Format) {
 		return nil, fmt.Errorf("%s: headless format %q is not one of %s", at, a.Headless.Format, strings.Join(Formats, ", "))

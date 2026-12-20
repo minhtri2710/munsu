@@ -436,6 +436,36 @@ func (h *humanHost) Can() pane.Caps {
 	}}
 }
 func (*humanHost) Attach(pane.Addr, proc.Ident) error { return nil }
+func (*humanHost) Read(pane.Addr, proc.Ident, int) (pane.Screen, error) {
+	return pane.Screen{Lines: []string{"idle"}, Visible: 1}, nil
+}
+
+// adoptable is humanPanes(false) with pane %7 adoptable into fix.login's soldier role: claude, a
+// stand-in that runs echo for its version with a live pass, keeps a record of the pane's process
+// in session 5e551011-….
+func adoptable(t *testing.T, r *rig) {
+	humanPanes(false)(t, r)
+	const sid = "5e551011-0000-4000-8000-00000000abcd"
+	ad := "name: claude\nversion_cmd: [echo, \"1.0\"]\ncommand: [claude]\nsession_resume: [--resume, \"{session}\"]\nsession_store: claude\n"
+	write(t, r.h.Harnesses("claude.yaml"), []byte(ad))
+	a, err := harness.Load("claude", r.h.Harnesses())
+	noErr(t, err)
+	k := a.ArgsKey("", "", nil)
+	var rows string
+	for _, p := range []string{"direct", "git-worktree", "clone"} {
+		rows += "- {harness: claude, version: \"1.0\", provider: " + p + ", args: " + k + "}\n"
+	}
+	write(t, r.h.Verified(), []byte("rows:\n"+rows))
+	d := taskdir.Dir(r.h.Tasks("fix.login"))
+	l, err := layout.Load("solo", t.TempDir())
+	noErr(t, err)
+	s := l.Roles["soldier"]
+	s.Harness = config.Names{"claude"}
+	l.Roles["soldier"] = s
+	write(t, d.LayoutYAML(), l)
+	write(t, filepath.Join(r.home, ".claude", "sessions", "7.json"), []byte(fmt.Sprintf(`{"pid":7,"sessionId":%q,"procStart":%q,"kind":"interactive"}`, sid, time.Unix(7, 0).UTC().Format("Mon Jan _2 15:04:05 2006"))))
+	write(t, filepath.Join(r.home, ".claude", "projects", "-src", sid+".jsonl"), []byte("{}\n"))
+}
 
 // humanPanes makes r's tmux the Human's server too; with claim, fix.login observes pane %7 as
 // claude.
@@ -677,6 +707,11 @@ func TestRefusals(t *testing.T) {
 		{"attach to a gone observed pane", "tmux", "", []string{"attach", "fix.login/claude"}, "fix.login/claude is gone…munsu observe --off fix.login/claude", goneObserved},
 		{"attach to an observed pane", "tmux", "", []string{"attach", "fix.login/claude"}, "", humanPanes(true)},
 		{"drop an observed pane", "tmux", "", []string{"observe", "--off", "fix.login/claude"}, "", humanPanes(true)},
+		{"adopt without its task", "tmux", "", []string{"adopt", "%7", "--seat", "soldier-1"}, "adopt needs the task…--task <id>", humanPanes(false)},
+		{"adopt with both --role and --seat", "tmux", "", []string{"adopt", "%7", "--task", "fix.login", "--role", "soldier", "--seat", "soldier-1"}, "[role seat] were all set", humanPanes(false)},
+		{"adopt into a live seat", "tmux", "", []string{"adopt", "%7", "--task", "fix.login", "--seat", "soldier-1", "--dry-run"}, "seat fix.login/soldier-1 is live…munsu attach fix.login/soldier-1", adoptable},
+		{"adopt into an ended seat, dry", "tmux", "", []string{"adopt", "%7", "--task", "fix.login", "--seat", "soldier-2", "--dry-run"}, "", adoptable},
+		{"adopt a munsu seat's pane", "tmux", "", []string{"adopt", "%8", "--task", "fix.login", "--seat", "soldier-2", "--dry-run"}, "pane %8 is a munsu seat's", humanPanes(false)},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
 		{"send with a stale watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", staleWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},

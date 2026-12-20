@@ -4,6 +4,7 @@ min_version: "2.1.300"
 command: [claude]
 session_new: [--session-id, "{session}"]
 session_resume: [--resume, "{session}"]
+session_store: claude
 # One turn with no pane: stream-json needs --verbose under -p, and its last line is the result.
 headless:
   args: [-p, --output-format, stream-json, --verbose, --session-id, "{session}"]

@@ -16,8 +16,9 @@ import (
 // humanHost is the Human's tmux server: its panes, and each one's foreground process now.
 type humanHost struct {
 	*fakeHost
-	panes []pane.Pane
-	fg    map[pane.Addr]proc.Ident
+	panes  []pane.Pane
+	fg     map[pane.Addr]proc.Ident
+	closed []string
 }
 
 func (h *humanHost) Can() pane.Caps {
@@ -29,6 +30,7 @@ func (h *humanHost) Can() pane.Caps {
 		}
 		return proc.Ident{}, pane.ErrGone
 	}
+	c.Close = h.close
 	return c
 }
 

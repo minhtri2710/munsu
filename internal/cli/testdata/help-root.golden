@@ -25,6 +25,8 @@
     stop <id> [--flags]                 Retire a seat or a task
 
   SEATS
+    adopt <pane> [--flags]              Take over an agent pane's conversation
+                                        as a munsu seat
     attach <id>/<seat> [--flags]        Open a seat's pane
     discover [--flags]                  List the agent panes on your own tmux
                                         server

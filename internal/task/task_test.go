@@ -370,6 +370,7 @@ func newFixture(t *testing.T) *fixture {
 	sys.procs = func() (map[int]proc.Proc, error) { return nil, nil }
 	// Every seat here reads alive, so none would exit on the hangup.
 	sys.hangupWait = 0
+	sys.adoptGap = 0
 	return f
 }
 

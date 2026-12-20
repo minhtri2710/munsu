@@ -6,6 +6,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -52,6 +53,56 @@ munsu discover --json`,
 			})
 			return nil
 		}}
+}
+
+func (a *app) adoptCmd() *cobra.Command {
+	o := task.AdoptOpts{Wait: 5 * time.Minute}
+	c := &cobra.Command{Use: "adopt <pane>", Short: "Take over an agent pane's conversation as a munsu seat", Args: args(1, 1), GroupID: "seat",
+		Long: "Take over the conversation the agent in pane <pane> of your own tmux server runs, its id or session:window.pane as munsu discover lists it, as a seat of task --task: a new seat of --role, a role munsu spawn spawns, or the seat --seat, whose process has ended, as munsu restart restarts it. " +
+			"The seat runs as every seat does, in its own tree with munsu's hooks and fence, and resumes that session; a reader's role is refused, since a round's readers start fresh. " +
+			"Adopt refuses an unverified harness, one with no session to resume, a pane mid-turn or showing a dialog, and a session it cannot name: claude's is read from claude's record of the pane's process, pi's needs --session, and pi resumes only in the dir it ran in, so a pi pane is adopted only as a writer of a direct project whose primary is that dir. " +
+			"The pane's process must end first: with --close adopt closes the pane, after reading it still runs the process it checked; without it adopt waits up to --wait for you to end it, and changes nothing if it is still running. --dry-run prints what it would do.",
+		Example: `munsu adopt %3 --task fix.login --seat soldier-1 --dry-run
+munsu adopt %3 --task fix.login --seat soldier-1 --close
+munsu adopt main:1.0 --task fix.api --role soldier --session 0b6f…`,
+		RunE: func(c *cobra.Command, as []string) error {
+			if o.ID == "" {
+				return fmt.Errorf("adopt needs the task: run munsu adopt %s --task <id>", as[0])
+			}
+			o.Pane = as[0]
+			if !o.DryRun {
+				if err := a.ready(); err != nil {
+					return err
+				}
+			}
+			ad, err := task.Adopt(c.Context(), a.e, o)
+			if err != nil {
+				return err
+			}
+			addr := o.ID + "/" + ad.Seat
+			closes := map[bool]string{true: "closes pane " + ad.Where, false: "waits for pane " + ad.Where + " to end"}[ad.Closes]
+			a.emit(map[string]any{"seat": addr, "harness": ad.Harness, "session": ad.Session, "cwd": ad.Cwd, "pane": ad.Pane, "pid": ad.Fg.PID, "dry_run": o.DryRun}, func(w io.Writer) {
+				if o.DryRun {
+					fmt.Fprintf(w, "%s would resume %s session %s in %s; it %s (pid %d)\n", ui.Bold(addr), ad.Harness, ad.Session, ad.Cwd, closes, ad.Fg.PID)
+					return
+				}
+				fmt.Fprintf(w, "%s %s %s\n", ui.Bold(addr), ui.Good("adopted"), ui.Dim(fmt.Sprintf("(%s session %s, from %s)", ad.Harness, ad.Session, ad.Where)))
+			})
+			if !o.DryRun {
+				a.next("munsu attach " + addr)
+			}
+			return nil
+		}}
+	c.Flags().StringVar(&o.ID, "task", "", "the live task the seat joins")
+	c.Flags().StringVar(&o.Role, "role", "", "a role munsu spawn spawns, for a new seat")
+	c.Flags().StringVar(&o.Seat, "seat", "", "a seat of the task whose process has ended, to restart with the conversation")
+	c.Flags().StringVar(&o.Session, "session", "", "the session id, when munsu cannot read it from the pane's process")
+	c.Flags().BoolVar(&o.Close, "close", false, "close the pane once its process is still the one checked")
+	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "print what adopt would do, and change nothing")
+	c.Flags().DurationVar(&o.Wait, "wait", o.Wait, "how long to wait for the pane's process to end, without --close")
+	c.MarkFlagsMutuallyExclusive("role", "seat")
+	c.MarkFlagsOneRequired("role", "seat")
+	return c
 }
 
 func (a *app) observeCmd() *cobra.Command {

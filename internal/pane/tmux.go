@@ -188,7 +188,24 @@ func (t *tmux) Alive(a Addr, id proc.Ident) proc.State {
 }
 
 func (t *tmux) Can() Caps {
-	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view, Panes: t.panes, Foreground: t.foreground}
+	return Caps{ReadJoined: t.readJoined, Terminal: true, Type: t.typeIn, View: t.view, Panes: t.panes, Foreground: t.foreground, Close: t.close}
+}
+
+// close kills foreign pane a after reading that fg is its foreground process still.
+func (t *tmux) close(a Addr, fg proc.Ident) error {
+	if !a.foreign {
+		return errors.New("close takes a pane munsu did not launch; a seat's pane closes with Kill")
+	}
+	p, err := t.resolve(a)
+	if err != nil {
+		return err
+	}
+	got, err := t.fg(p.pid)
+	if err != nil || got.PID != fg.PID || !got.SameStart(fg) {
+		return ErrMismatch
+	}
+	_, err = t.tm(p.srv, "kill-pane", "-t", p.id)
+	return err
 }
 
 func (t *tmux) foreground(a Addr) (proc.Ident, error) {
