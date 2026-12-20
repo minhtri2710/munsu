@@ -235,7 +235,9 @@ type Task struct {
 
 	Layout *layout.Layout `yaml:"-"`
 	Queued *QueueItem     `yaml:"-"`
-	place  `yaml:"-"`
+	// Resumed is what the resume that returned this Task did to each seat; nil for any other start.
+	Resumed []SeatResume `yaml:"-"`
+	place   `yaml:"-"`
 	// claims holds the marker of each seat a claim of this Task has not released.
 	claims map[string]*os.File
 }

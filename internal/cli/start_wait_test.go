@@ -262,17 +262,22 @@ func TestStartWaitText(t *testing.T) {
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		plugin   bool   // a plugin notice waits and the council notice lands once it is acked
 		unborn   bool
-		failed   string // as TestStartWait's
-		code     int
-		wants    []string
-		nots     []string
-		err      string
+		// uncertain gives so1's soldier-1 a launch no one proved, which a resume leaves alone.
+		uncertain bool
+		failed    string // as TestStartWait's
+		code      int
+		wants     []string
+		nots      []string
+		err       string
 	}{
 		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "hello from sc1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "a plugin notice prints and the wait goes on", id: "sc1", plugin: true,
 			wants: []string{"sc1 resumed", "N-start", "hello from sc1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
-		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "never in your pane", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1"}},
+		{name: "without waiting the lead gets the inbox hint", id: "so1", wants: []string{"so1 resumed", "never in your pane", "Next: munsu inbox so1 --wait --timeout 5m"}, nots: []string{"hello from so1", "soldier-1  "}},
+		{name: "a resume reports each seat before next", id: "so1", uncertain: true, wants: []string{"so1 resumed", "never in your pane", "soldier-1  uncertain", "munsu restart so1/soldier-1", "Next: munsu inbox so1 --wait --timeout 5m"}},
+		{name: "a resume's report in json", id: "so1", args: []string{"--json"}, uncertain: true, wants: []string{`"resumed": [`, `"seat": "soldier-1"`, `"outcome": "uncertain"`, `"note": "munsu restart so1/soldier-1"`}},
+		{name: "a dry run reports no seat", id: "so1", args: []string{"--dry-run", "--json"}, uncertain: true, wants: []string{"\"valid\""}, nots: []string{"resumed", "uncertain"}},
 		{name: "dry-run skips even the parent inbox hint", id: "pc1", args: []string{"--dry-run"}, wants: []string{"pc1 valid"}, nots: []string{"boss/captain", "munsu inbox pc1 --wait"}},
 		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
 			wants: []string{"so1 resumed", "task so1 round 1: PASS.", "round 1 passed; integrate the passed sha " + strings.Repeat("1", 40) + " as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
@@ -308,6 +313,10 @@ func TestStartWaitText(t *testing.T) {
 			}
 			if tc.unborn {
 				r.unborn(t)
+			}
+			if tc.uncertain {
+				write(t, taskdir.Dir(r.h.Tasks("so1")).Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Gen: 1,
+					Launch: &taskdir.Launch{Gen: 1, State: taskdir.LaunchUncertain}})
 			}
 			if tc.failed != "" {
 				r.failWait(t, tc.failed)

@@ -155,10 +155,12 @@ munsu inbox --wait`,
 			seats, serr := t.Spawns()
 			err = errors.Join(err, serr)
 			seats = nonNil(seats)
-			res := &startResult{Task: t.ID, Layout: t.Layout.Name, Seats: seats, State: verb}
+			res := &startResult{Task: t.ID, Layout: t.Layout.Name, Seats: seats, State: verb, Resumed: t.Resumed}
 			if o.DryRun {
 				res.Plan = planOf(t.Layout)
 			}
+			// On stderr, before every later line, so a wait's output and the Next line come after.
+			a.resumeReport(t.Resumed)
 			line := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
 				if res.Plan != nil {
@@ -187,6 +189,26 @@ munsu inbox --wait`,
 	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+// resumeReport prints what a resume did to each seat, one aligned line each, on stderr.
+func (a *app) resumeReport(rs []task.SeatResume) {
+	if !a.tty || len(rs) == 0 {
+		return
+	}
+	w := 0
+	for _, r := range rs {
+		w = max(w, len(r.Seat))
+	}
+	var b strings.Builder
+	for _, r := range rs {
+		fmt.Fprintf(&b, "  %-*s  %-9s", w, r.Seat, r.Outcome)
+		if r.Note != "" {
+			b.WriteString("  " + ui.Dim(esc.Strip(r.Note)))
+		}
+		b.WriteString("\n")
+	}
+	lipgloss.Fprint(a.err, b.String())
 }
 
 func (a *app) validateStartFlags(c *cobra.Command, o task.StartOpts, wait bool, timeout time.Duration) error {
@@ -239,9 +261,11 @@ type startResult struct {
 	Messages []task.Message `json:"messages,omitzero"`
 	Next     string         `json:"next,omitempty"`
 	ResultTo string         `json:"result_to,omitempty"`
-	Seats    []string       `json:"seats"`
-	State    string         `json:"state"`
-	Task     string         `json:"task"`
+	// Resumed is what a resume did to each seat; a start that is not a resume has none.
+	Resumed []task.SeatResume `json:"resumed,omitempty"`
+	Seats   []string          `json:"seats"`
+	State   string            `json:"state"`
+	Task    string            `json:"task"`
 }
 
 // startPlan is what a dry run's resolved layout runs: each role's seats, and what a review

@@ -743,6 +743,12 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	}
 	// A round file that cannot be read leaves out the readers; convene returns its error.
 	seats, _ := t.seats()
+	gens := map[string]int{}
+	for _, s := range seats {
+		if st, err := t.seat(s); err == nil {
+			gens[s] = st.Gen
+		}
+	}
 	release, err := t.markSpawning(seats...)
 	if err != nil {
 		return nil, err
@@ -763,6 +769,11 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
 	release()
 	wake = true
+	// A council's first readers, which convene opened, are in the report too.
+	if now, rerr := t.seats(); rerr == nil {
+		seats = now
+	}
+	t.Resumed = t.resumed(seats, gens, err)
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
@@ -779,6 +790,56 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		}
 	}
 	return t, errors.Join(errs...)
+}
+
+// SeatResume is what one resume did to a seat, read from its spawn's error and seat.yaml:
+// resumed (the same conversation), fresh (a new one), running (left as it was), uncertain (a
+// launch no one could prove; Note is its restart) or failed (Note is the refusal's first line).
+type SeatResume struct {
+	Seat    string `json:"seat"`
+	Outcome string `json:"outcome"`
+	Note    string `json:"note,omitempty"`
+}
+
+// resumed reports each of seats but a retired one, gens holding each one's generation before
+// the resume and err its spawns' joined error.
+func (t *Task) resumed(seats []string, gens map[string]int, err error) []SeatResume {
+	failed := map[string]*SpawnError{}
+	for _, f := range SpawnFailures(err) {
+		failed[f.Seat] = f
+	}
+	head := func(err error) string { l, _, _ := strings.Cut(err.Error(), "\n"); return l }
+	out := []SeatResume{}
+	for _, name := range seats {
+		// As spawn, a seat.yaml not written yet is a seat of generation 0.
+		st, serr := t.seat(name)
+		if errors.Is(serr, fs.ErrNotExist) {
+			serr = nil
+		}
+		r := SeatResume{Seat: name}
+		switch f := failed[name]; {
+		case f != nil && errors.As(f, new(*UncertainLaunch)), f == nil && serr == nil && st.HasUncertainLaunch():
+			r.Outcome, r.Note = "uncertain", "munsu restart "+t.tag(name)
+		case f != nil:
+			r.Outcome, r.Note = "failed", head(f)
+		case serr != nil:
+			r.Outcome, r.Note = "failed", head(serr)
+		case st.Retired:
+			continue
+		case st.Gen != gens[name] && st.Resume:
+			r.Outcome = "resumed"
+		case st.Gen != gens[name]:
+			r.Outcome = "fresh"
+		default:
+			// Left as it was: alive, flagged, or a reader with its verdict.
+			r.Outcome = "running"
+			if st.Attention != "" {
+				r.Note = "attention " + st.Attention
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // ErrRetired stops a seat request's action when its seat retired after the watcher consumed

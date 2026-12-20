@@ -1479,6 +1479,19 @@ func TestResume(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
+	if tk.Resumed != nil {
+		t.Fatalf("a new task reports a resume: %+v", tk.Resumed)
+	}
+	report := func(got *Task, want ...string) {
+		t.Helper()
+		var have []string
+		for _, r := range got.Resumed {
+			have = append(have, strings.TrimSpace(r.Seat+" "+r.Outcome+" "+r.Note))
+		}
+		if !slices.Equal(have, want) {
+			t.Fatalf("resume report %q, want %q", have, want)
+		}
+	}
 	f.work(tk)
 	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
@@ -1496,9 +1509,11 @@ func TestResume(t *testing.T) {
 
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Dead, "t1/reviewer-1.r1": proc.Dead, "t1/reviewer-2.r1": proc.Dead}
 	f.host.spawned, f.host.lead = nil, pane.LeadAddr("%9")
-	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
+	got, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
+	if err != nil {
 		t.Fatal(err)
 	}
+	report(got, "soldier-1 resumed", "reviewer-1.r1 resumed", "reviewer-2.r1 running")
 	if !slices.Equal(f.host.spawned, []string{"t1/soldier-1", "t1/reviewer-1.r1"}) {
 		t.Fatalf("respawned %v; a reader with a verdict waits", f.host.spawned)
 	}
@@ -1524,18 +1539,21 @@ func TestResume(t *testing.T) {
 	f.host.state["t1/soldier-1"] = proc.Dead
 	w2.Attention = "trust_gate"
 	store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2)
-	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
+	got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
 	want(t, err, "seat t1/reviewer-1.r1: state unknown; not respawned")
 	if len(f.host.spawned) != 0 {
 		t.Fatalf("respawned %v; attention and unknown seats wait", f.host.spawned)
 	}
+	report(got, "soldier-1 running attention trust_gate", "reviewer-1.r1 failed seat t1/reviewer-1.r1: state unknown; not respawned", "reviewer-2.r1 running")
 
 	f.host.state = map[string]proc.State{"t1/soldier-1": proc.Alive, "t1/reviewer-1.r1": proc.Alive}
 	w2.Attention = ""
+	w2.Launch = &taskdir.Launch{Gen: w2.Gen, State: taskdir.LaunchUncertain}
 	noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w2))
-	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
+	if got, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("alive seats respawned %v: %v", f.host.spawned, err)
 	}
+	report(got, "soldier-1 uncertain munsu restart t1/soldier-1", "reviewer-1.r1 running", "reviewer-2.r1 running")
 }
 
 func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
@@ -1879,6 +1897,9 @@ func TestSpawnFailureResumes(t *testing.T) {
 			s, _ := tk.seat(tc.seat)
 			if x := f.execs[tc.seat]; !slices.Contains(f.host.spawned, "t1/"+tc.seat) || s.Resume || !slices.Equal(x.argv, []string{"fakeagent", "--session", s.Session, "--isolate", firstLine}) {
 				t.Fatalf("spawned %v; resumed after a failed first spawn: %+v %q", f.host.spawned, s, x.argv)
+			}
+			if i := slices.IndexFunc(tk.Resumed, func(r SeatResume) bool { return r.Seat == tc.seat }); i < 0 || tk.Resumed[i].Outcome != "fresh" {
+				t.Fatalf("resume report %+v, want %s fresh", tk.Resumed, tc.seat)
 			}
 		})
 	}
