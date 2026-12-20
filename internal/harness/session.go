@@ -83,32 +83,44 @@ func claudeFile(home, _, sid string) (string, error) {
 	if !sessionID.MatchString(sid) {
 		return "", fmt.Errorf("%q is not a session id", sid)
 	}
-	m, err := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", sid+".jsonl"))
-	if err != nil || len(m) == 0 {
-		return "", cmpErr(err, ErrNoSessionFile)
+	root := filepath.Join(home, ".claude", "projects")
+	dirs, err := os.ReadDir(root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
-	return m[0], nil
+	for _, d := range dirs {
+		if p := filepath.Join(root, d.Name(), sid+".jsonl"); d.IsDir() && regular(p) {
+			return p, nil
+		}
+	}
+	return "", ErrNoSessionFile
 }
 
-// piFile finds ~/.pi/agent/sessions/--<cwd, its slashes as dashes>--/<time>_<sid>.jsonl.
+// piFile finds ~/.pi/agent/sessions/--<cwd, its slashes as dashes>--/<time>_<sid>.jsonl, the
+// one file of that session there; the dir is read as named, never as a pattern.
 func piFile(home, cwd, sid string) (string, error) {
 	if !sessionID.MatchString(sid) {
 		return "", fmt.Errorf("%q is not a session id", sid)
 	}
 	dir := filepath.Join(home, ".pi", "agent", "sessions", "--"+strings.ReplaceAll(strings.Trim(cwd, "/"), "/", "-")+"--")
-	m, err := filepath.Glob(filepath.Join(dir, "*_"+sid+".jsonl"))
-	if err != nil || len(m) != 1 {
-		return "", cmpErr(err, ErrNoSessionFile)
+	ents, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
 	}
-	if fi, err := os.Lstat(m[0]); err != nil || !fi.Mode().IsRegular() {
+	var m []string
+	for _, d := range ents {
+		if strings.HasSuffix(d.Name(), "_"+sid+".jsonl") {
+			m = append(m, filepath.Join(dir, d.Name()))
+		}
+	}
+	if len(m) != 1 || !regular(m[0]) {
 		return "", ErrNoSessionFile
 	}
 	return m[0], nil
 }
 
-func cmpErr(err, or error) error {
-	if err != nil {
-		return err
-	}
-	return or
+// regular is whether p is a regular file itself, not a link, dir or device.
+func regular(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.Mode().IsRegular()
 }

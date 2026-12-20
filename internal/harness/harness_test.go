@@ -806,6 +806,47 @@ func TestResumeRefusal(t *testing.T) {
 	}
 }
 
+// TestSessionStores: adopt takes a session only while a regular file of the harness's own holds
+// it, each refusal beside its nearest valid row: claude's in any project, pi's in the dir of the
+// cwd as named, never read as a pattern.
+func TestSessionStores(t *testing.T) {
+	put := func(t *testing.T, p string) {
+		noErr(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		noErr(t, os.WriteFile(p, []byte("{}\n"), 0o600))
+	}
+	claudeAt := func(home, proj string) string { return filepath.Join(home, ".claude", "projects", proj, sid+".jsonl") }
+	piAt := func(home, dir string) string {
+		return filepath.Join(home, ".pi", "agent", "sessions", dir, "2026-12-01T00-00-00-000Z_"+sid+".jsonl")
+	}
+	for _, tc := range []struct {
+		name, store, cwd string
+		setup            func(t *testing.T, home string)
+		ok               bool
+	}{
+		{"claude, a transcript in another project", "claude", "/src", func(t *testing.T, h string) { put(t, claudeAt(h, "-elsewhere")) }, true},
+		{"claude, a dangling link named as the transcript", "claude", "/src", func(t *testing.T, h string) {
+			noErr(t, os.MkdirAll(filepath.Dir(claudeAt(h, "-src")), 0o700))
+			noErr(t, os.Symlink(filepath.Join(h, "gone"), claudeAt(h, "-src")))
+		}, false},
+		{"claude, a dir named as the transcript", "claude", "/src", func(t *testing.T, h string) { noErr(t, os.MkdirAll(claudeAt(h, "-src"), 0o700)) }, false},
+		{"pi, the transcript in its cwd's dir", "pi", "/src/[ab]", func(t *testing.T, h string) { put(t, piAt(h, "--src-[ab]--")) }, true},
+		{"pi, the transcript only in a dir the cwd matches as a pattern", "pi", "/src/[ab]", func(t *testing.T, h string) { put(t, piAt(h, "--src-a--")) }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			tc.setup(t, home)
+			ss, ok := SessionsOf(&Adapter{SessionStore: tc.store})
+			if !ok {
+				t.Fatalf("no store %s", tc.store)
+			}
+			p, err := ss.File(home, tc.cwd, sid)
+			if (err == nil) != tc.ok || !tc.ok && !errors.Is(err, ErrNoSessionFile) || tc.ok && !strings.HasSuffix(p, sid+".jsonl") {
+				t.Fatalf("File = %q, %v; want ok %v", p, err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestModels(t *testing.T) {
 	for _, c := range []struct {
 		name string
