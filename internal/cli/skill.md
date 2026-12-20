@@ -213,9 +213,11 @@ with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat r
 inside tmux, press the prefix twice, then `d`. To type in a seat's pane yourself, hold it first,
 or the watcher's ring lands in your text. On tmux it waits while a writable client's last key
 there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a read-only client, or one whose active pane is another, never holds it. A held ring tries again at the next {{.PollSecs}} s poll, draft or not. herdr and rex never wait.
+An agent the Human started in their own tmux, outside munsu, is not a seat: munsu has no ident, hook or fence for it. `munsu discover` lists those panes, and `munsu observe <pane> --task <id>` shows one in that task's `munsu ls` as `<id>/<name>`, `observed` while the process it found there runs, `gone` for good once it does not. munsu types nothing into it: send, hold, restart and `stop --seat` refuse it, and `munsu attach <id>/<name>` focuses it for the Human. Drop the entry with `munsu observe --off <id>/<name>`; stopping the task drops it too.
 ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}
+{{ex "munsu observe"}}
 ```
 
 ## Review

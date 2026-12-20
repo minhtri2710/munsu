@@ -1231,8 +1231,9 @@ munsu stop fix.login --discard --children stop`,
 
 func (a *app) attachCmd() *cobra.Command {
 	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Open a seat's pane", Args: a.pickArgs(1, 1), GroupID: "seat",
-		Long:    "Open a seat's pane in your terminal: tmux attaches your terminal to it, herdr and rex focus it. It neither holds the seat nor tells anyone. For a seat other than the lead, the watcher may still ring the pane while you type: run munsu hold <id>/<seat> first, and munsu hold --off <id>/<seat> after.",
-		Example: `munsu attach fix.login/soldier-1`,
+		Long: "Open a seat's pane in your terminal: tmux attaches your terminal to it, herdr and rex focus it. It neither holds the seat nor tells anyone. For a seat other than the lead, the watcher may still ring the pane while you type: run munsu hold <id>/<seat> first, and munsu hold --off <id>/<seat> after. <seat> may name a pane munsu observe shows, which attach opens while the process it claimed runs there.",
+		Example: `munsu attach fix.login/soldier-1
+munsu attach fix.login/claude`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Attach to which seat?", true, "")
 			if err != nil {
@@ -1248,6 +1249,9 @@ func (a *app) attachCmd() *cobra.Command {
 			}
 			tag := id + "/" + seat
 			at := pane.SeatAddr(tag)
+			if o, err := t.Observed(seat); err == nil {
+				return a.attachObserved(tag, o)
+			}
 			if seat == "lead" {
 				if at = t.Lead; at.IsZero() {
 					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
@@ -1291,6 +1295,25 @@ func (a *app) attachCmd() *cobra.Command {
 			}
 			return dead()
 		}}
+}
+
+// attachObserved focuses observed pane tag, o, while the process it claimed runs in it.
+func (a *app) attachObserved(tag string, o task.Observed) error {
+	state, err := a.e.Watched(o)
+	switch {
+	case err != nil:
+		return err
+	case state == task.ObsGone:
+		return fmt.Errorf("observed pane %s is gone: its pane closed or runs another process, and munsu never binds it again; drop it with munsu observe --off %[1]s", tag)
+	}
+	h, err := a.e.Host(o.Host)
+	if err != nil {
+		return err
+	}
+	if h.Can().Terminal && !a.terminal {
+		return fmt.Errorf("munsu attach on %s needs a terminal; read the pane with munsu discover, or run munsu attach %s from a terminal", o.Host, tag)
+	}
+	return h.Attach(o.Pane, o.Ident)
 }
 
 func (a *app) watchCmd() *cobra.Command {

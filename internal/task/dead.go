@@ -228,6 +228,9 @@ func (t *Task) NotSpawned(seat string) error {
 // failed before writing it, and start resumes it; a reader of a round not open yet is recorded
 // when its round opens.
 func (t *Task) unspawned(name string) error {
+	if err := t.notLaunched(name); err != nil {
+		return err
+	}
 	if _, dyn := t.Dynamic[name]; dyn {
 		return &refusal.Refusal{Why: t.ID + "/" + name + " never finished spawning", Step: "resume it with munsu start " + t.ID}
 	}

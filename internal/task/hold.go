@@ -115,7 +115,9 @@ func leadSeat(e Env, addr, cmd string) (*Task, string, *store.Lock, error) {
 	if err == nil {
 		// The role check keeps the name a seat's; the lead has no seat.yaml.
 		_, _, rerr := t.role(seat)
-		if _, serr := t.seat(seat); rerr != nil || serr != nil {
+		if nl := t.notLaunched(seat); nl != nil {
+			err = nl
+		} else if _, serr := t.seat(seat); rerr != nil || serr != nil {
 			err = fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
 		}
 	}

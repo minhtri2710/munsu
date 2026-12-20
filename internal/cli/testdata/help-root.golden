@@ -26,11 +26,15 @@
 
   SEATS
     attach <id>/<seat> [--flags]        Open a seat's pane
+    discover [--flags]                  List the agent panes on your own tmux
+                                        server
     exchange [command] [--flags]        Ask seats for one reply each, and
                                         collect them
     hold <id>/<seat> [--flags]          Stop ringing a seat's pane while you
                                         type in it
     inbox [<id>] [--flags]              Print and ack messages
+    observe <pane> [--flags]            Show an agent pane munsu did not launch
+                                        in a task, read-only
     release <id>/<seat> [--flags]       Deliver a seat's messages held by the
                                         mail cap
     restart <id>/<seat> [--flags]       Kill and respawn one seat

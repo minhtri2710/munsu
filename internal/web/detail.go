@@ -22,6 +22,13 @@ type seatRow struct {
 	Notes []string
 }
 
+// observedRow is a pane munsu observes: its name, state and where it runs.
+type observedRow struct {
+	Name, Adapter, State, Tone, Where, Cwd string
+	PID                                    int
+	Note                                   string
+}
+
 // verdictRow is one reader's verdict in a round; Dismissable offers the dismissal form.
 type verdictRow struct {
 	Seat, Verdict, Text, Dismissed, Unreadable string
@@ -44,7 +51,9 @@ type detailView struct {
 	// Events is the journal stream the page follows, "" when the host mounts none.
 	Events string
 	Seats  []seatRow
-	Rounds []roundRow
+	// Observed are the panes munsu reads and did not launch, which it never types into.
+	Observed []observedRow
+	Rounds   []roundRow
 	// Notes are what the page cannot show or the operator should know: unreadable seats or
 	// rounds, a watcher that is not running, a config.yaml that does not load, a stopped run.
 	Notes []string
@@ -108,7 +117,11 @@ func (s *server) view(e task.Env, cfgErr error, id string) (detailView, error) {
 	} else {
 		v.HandedIn = sha
 	}
-	for _, n := range []string{t.SeatsUnreadable, t.RoundsUnreadable, t.UnreviewedUnreadable, t.AllDeadNext} {
+	for _, o := range t.Observed {
+		v.Observed = append(v.Observed, observedRow{Name: o.Name, Adapter: o.Adapter, State: o.State, Tone: map[string]string{task.ObsLive: "quiet", task.ObsGone: "bad", task.ObsUnknown: "warn"}[o.State],
+			Where: o.Where, Cwd: o.Cwd, PID: o.PID, Note: o.Error})
+	}
+	for _, n := range []string{t.SeatsUnreadable, t.ObservedUnreadable, t.RoundsUnreadable, t.UnreviewedUnreadable, t.AllDeadNext} {
 		if n != "" {
 			v.Notes = append(v.Notes, n)
 		}

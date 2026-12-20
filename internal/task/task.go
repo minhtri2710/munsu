@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"crypto/rand"
 	_ "embed"
 	"errors"
@@ -476,6 +477,9 @@ func (e Env) deadWhy(t *Task, seat string, gen int, id proc.Ident) (string, erro
 
 func (t *Task) role(seat string) (string, layout.Role, error) {
 	name, err := t.Layout.SeatRole(seat)
+	if err != nil {
+		err = cmp.Or(t.notLaunched(seat), err)
+	}
 	return name, t.Layout.Roles[name], err
 }
 

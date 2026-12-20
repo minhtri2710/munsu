@@ -1,0 +1,90 @@
+{
+  "tasks": [
+    {
+      "id": "fix.login",
+      "project": "app",
+      "layout": "solo",
+      "lead": "lead:%1",
+      "state": "live",
+      "done": false,
+      "unacked": 1,
+      "unacked_next": "munsu inbox fix.login",
+      "seats": [
+        {
+          "name": "reviewer-1.r1",
+          "role": "reviewer",
+          "harness": "pi",
+          "state": "ended",
+          "unacked": 0,
+          "dynamic": false,
+          "hold": false,
+          "held": 0
+        },
+        {
+          "name": "soldier-1",
+          "role": "soldier",
+          "harness": "claude",
+          "state": "alive",
+          "unacked": 0,
+          "dynamic": false,
+          "hold": false,
+          "branch": "munsu/fix.login-soldier-1",
+          "held": 1,
+          "status": "tests red",
+          "percent": 40,
+          "next": [
+            "Merge the PR",
+            "Fix lint"
+          ]
+        },
+        {
+          "name": "soldier-2",
+          "role": "soldier",
+          "harness": "claude",
+          "state": "dead",
+          "unacked": 0,
+          "dynamic": true,
+          "hold": true,
+          "held": 0,
+          "dead_step": "revive it with munsu restart fix.login/soldier-2",
+          "status": "waiting"
+        }
+      ],
+      "observed": [
+        {
+          "name": "claude",
+          "adapter": "claude",
+          "state": "observed",
+          "pane": "pane:%7:/tmp/h",
+          "where": "main:0.0",
+          "cwd": "/src",
+          "pid": 7
+        }
+      ],
+      "rounds": [
+        {
+          "n": 1,
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "outcome": "PASS",
+          "reasons": [
+            {
+              "seat": "reviewer-1.r1",
+              "verdict": "PASS",
+              "text": "looks good",
+              "path": "$HOME/.munsu/tasks/fix.login/seats/reviewer-1.r1/files/req1.md"
+            }
+          ]
+        }
+      ],
+      "plugins": [
+        {
+          "name": "acme",
+          "state": "not in config",
+          "drift": "not active now; the snapshot still runs it"
+        }
+      ],
+      "older": []
+    }
+  ],
+  "watcher": "ready"
+}

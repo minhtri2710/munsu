@@ -87,9 +87,13 @@ type Task struct {
 	// ExchangesUnreadable is why its exchanges cannot be read.
 	ExchangesUnreadable string `json:"exchanges_unreadable,omitempty"`
 	// Usage sums what the seats' headless runs spent.
-	Usage  *taskdir.Usage `json:"usage,omitempty"`
-	Seats  []Seat         `json:"seats"`
-	Rounds []Round        `json:"rounds"`
+	Usage *taskdir.Usage `json:"usage,omitempty"`
+	Seats []Seat         `json:"seats"`
+	// Observed are the panes munsu reads and did not launch; ObservedUnreadable is why they
+	// cannot be read.
+	Observed           []Observed `json:"observed,omitempty"`
+	ObservedUnreadable string     `json:"observed_unreadable,omitempty"`
+	Rounds             []Round    `json:"rounds"`
 	// Unreviewed is the sha of the latest hand-in of a review_on_demand task when no round
 	// reviews it: handed in, not PASS; UnreviewedUnreadable is why that cannot be read.
 	Unreviewed           string `json:"unreviewed,omitempty"`
@@ -264,6 +268,42 @@ type Seat struct {
 	Revives     bool          `json:"-"`
 	Quiet       time.Duration `json:"-"`
 	SilentAfter time.Duration `json:"-"`
+}
+
+// Observed is an observed entry: a pane munsu did not launch, its state task.ObsLive while the
+// process it claimed runs in it, task.ObsGone once not, task.ObsUnknown when the host cannot say.
+type Observed struct {
+	Name    string `json:"name"`
+	Adapter string `json:"adapter"`
+	State   string `json:"state"`
+	Pane    string `json:"pane"`
+	Where   string `json:"where"`
+	Cwd     string `json:"cwd"`
+	PID     int    `json:"pid"`
+	Error   string `json:"error,omitempty"`
+}
+
+// observed reads t's observed entries, each state read from its host, and why they cannot be read.
+func observed(e task.Env, t *task.Task) ([]Observed, string) {
+	names, err := t.ObservedNames()
+	var out []Observed
+	for _, n := range names {
+		o, oerr := t.Observed(n)
+		if oerr != nil {
+			err = cmp.Or(err, oerr)
+			continue
+		}
+		v := Observed{Name: n, Adapter: o.Adapter, Pane: o.Pane.String(), Where: esc.Strip(o.Where), Cwd: esc.Strip(o.Cwd), PID: o.Ident.PID}
+		var serr error
+		if v.State, serr = e.Watched(o); serr != nil {
+			v.Error = esc.OneLine(serr.Error())
+		}
+		out = append(out, v)
+	}
+	if err != nil {
+		return out, esc.Strip(fmt.Sprintf("observed dir %s: %s", t.Dir().Observed(), esc.OneLine(err.Error())))
+	}
+	return out, ""
 }
 
 type Round struct {
@@ -700,6 +740,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		}
 	})
 	v.SeatsUnreadable = seatsUnreadable(dir, cmp.Or(serr, qerr))
+	v.Observed, v.ObservedUnreadable = observed(e, t)
 	if dead := t.AllDead(read); dead != nil {
 		v.AllDead, v.AllDeadNext = true, t.AllDeadStep(dead)
 	}

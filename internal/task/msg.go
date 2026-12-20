@@ -258,6 +258,9 @@ func (e Env) HoldNote(to string) string {
 // notSeat is send's refusal of a name that is no seat of the layout. A role's name is shown one
 // of its seats that takes mail and that route lets the sender reach, when the task has one.
 func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) error {
+	if err := t.notLaunched(seat); err != nil {
+		return err
+	}
 	if _, ok := t.Layout.Roles[seat]; ok {
 		why = fmt.Sprintf("%s is a role of layout %s, not a seat", seat, t.Layout.Name)
 		seats, _ := t.seats()

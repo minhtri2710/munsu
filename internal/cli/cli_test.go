@@ -309,6 +309,8 @@ func TestLsGolden(t *testing.T) {
 		{"ls-transcript.json.golden", false, 0, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
 		{"ls-compact.tty.golden", true, 80, false, []string{"ls", "--compact"}},
 		{"ls-compact.json.golden", false, 0, false, []string{"ls", "--compact"}},
+		{"ls-observed.tty.golden", true, 80, false, []string{"ls", "fix.login"}},
+		{"ls-observed.json.golden", false, 0, false, []string{"ls", "fix.login"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.color {
@@ -319,6 +321,9 @@ func TestLsGolden(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.a.width = c.width
 			r.fixture(t)
+			if strings.HasPrefix(c.name, "ls-observed") {
+				humanPanes(true)(t, r)
+			}
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
@@ -411,6 +416,46 @@ func unresolvedService(t *testing.T, r *rig) {
 func registeredStale(t *testing.T, r *rig) {
 	staleWatcher(t, r)
 	register(t, r)
+}
+
+// humanHost is the Human's tmux server beside the seats': pane %7 runs claude, %8 a seat.
+type humanHost struct {
+	fakeHost
+	fg map[pane.Addr]proc.Ident
+}
+
+func (h *humanHost) Can() pane.Caps {
+	return pane.Caps{Panes: func() ([]pane.Pane, error) {
+		return []pane.Pane{{Addr: pane.ForeignAddr("%7:/tmp/h"), ID: "%7", Where: "main:0.0", Cwd: "/src", Fg: h.fg[pane.ForeignAddr("%7:/tmp/h")]},
+			{Addr: pane.ForeignAddr("%8:/tmp/h"), ID: "%8", Where: "main:0.1", Seat: true, Fg: proc.Ident{PID: 8, Program: "claude"}}}, nil
+	}, Foreground: func(a pane.Addr) (proc.Ident, error) {
+		if id, ok := h.fg[a]; ok {
+			return id, nil
+		}
+		return proc.Ident{}, pane.ErrGone
+	}}
+}
+func (*humanHost) Attach(pane.Addr, proc.Ident) error { return nil }
+
+// humanPanes makes r's tmux the Human's server too; with claim, fix.login observes pane %7 as
+// claude.
+func humanPanes(claim bool) func(*testing.T, *rig) {
+	return func(t *testing.T, r *rig) {
+		h := &humanHost{fakeHost: r.host, fg: map[pane.Addr]proc.Ident{pane.ForeignAddr("%7:/tmp/h"): {PID: 7, Start: time.Unix(7, 0), Program: "claude"}}}
+		r.a.host = func(string, store.Home) (pane.Host, error) { return h, nil }
+		if claim {
+			if code := r.run("observe", "%7", "--task", "fix.login"); code != 0 {
+				t.Fatalf("observe exit %d: %s", code, r.err.String())
+			}
+		}
+	}
+}
+
+// goneObserved is humanPanes(true) once pane %7 runs another process.
+func goneObserved(t *testing.T, r *rig) {
+	humanPanes(true)(t, r)
+	h, _ := r.a.host("tmux", r.h)
+	h.(*humanHost).fg[pane.ForeignAddr("%7:/tmp/h")] = proc.Ident{PID: 70, Program: "zsh"}
 }
 
 func registeredStopped(t *testing.T, r *rig) {
@@ -620,6 +665,18 @@ func TestRefusals(t *testing.T) {
 			registeredStopped(t, r)
 			r.a.host = func(string, store.Home) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
+		{"discover from a seat", "tmux", "soldier-1", []string{"discover"}, "a seat cannot read the Human's panes", humanPanes(false)},
+		{"discover", "tmux", "", []string{"discover", "--json"}, "", humanPanes(false)},
+		{"observe a munsu seat's pane", "tmux", "", []string{"observe", "%8", "--task", "fix.login"}, "pane %8 is a munsu seat's", humanPanes(false)},
+		{"observe a pane observed already", "tmux", "", []string{"observe", "%7", "--task", "fix.login"}, "observed already, as fix.login/claude", humanPanes(true)},
+		{"observe without its task", "tmux", "", []string{"observe", "%7"}, "observe needs the task…--task <id>", humanPanes(false)},
+		{"observe an agent pane", "tmux", "", []string{"observe", "%7", "--task", "fix.login", "--as", "mine"}, "", humanPanes(false)},
+		{"send to an observed pane", "tmux", "", []string{"send", "fix.login/claude", "hi"}, "not a seat: munsu did not launch it…munsu attach fix.login/claude", humanPanes(true)},
+		{"restart of an observed pane", "tmux", "", []string{"restart", "fix.login/claude"}, "not a seat: munsu did not launch it", humanPanes(true)},
+		{"stop of an observed pane", "tmux", "", []string{"stop", "fix.login", "--seat", "claude"}, "not a seat: munsu did not launch it", humanPanes(true)},
+		{"attach to a gone observed pane", "tmux", "", []string{"attach", "fix.login/claude"}, "fix.login/claude is gone…munsu observe --off fix.login/claude", goneObserved},
+		{"attach to an observed pane", "tmux", "", []string{"attach", "fix.login/claude"}, "", humanPanes(true)},
+		{"drop an observed pane", "tmux", "", []string{"observe", "--off", "fix.login/claude"}, "", humanPanes(true)},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
 		{"send with a stale watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", staleWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},

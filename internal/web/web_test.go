@@ -15,6 +15,8 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -33,6 +35,8 @@ func workbench(t *testing.T) (*httptest.Server, *strings.Builder) {
 	noErr(t, os.MkdirAll(string(d), 0o700))
 	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "fix.login", UUID: "u-1", Project: "app", Host: "tmux"}))
 	noErr(t, os.WriteFile(d.LayoutYAML(), ly, 0o600))
+	noErr(t, os.MkdirAll(d.Observed(), 0o700))
+	noErr(t, store.WriteYAML(d.ObservedYAML("claude"), task.Observed{Host: "tmux", Pane: pane.ForeignAddr("%7:/tmp/h"), Where: "main:0.0", Adapter: "claude", Ident: proc.Ident{PID: 7}}))
 	bad := taskdir.Dir(h.Tasks("broken"))
 	noErr(t, os.MkdirAll(string(bad), 0o700))
 	noErr(t, os.WriteFile(bad.TaskYAML(), []byte("id: [\n"), 0o600))
@@ -112,7 +116,7 @@ func TestWorkbench(t *testing.T) {
 		{"same-origin sign-out ends the session", browser, call{"POST", "/logout", same, nil}, 303, nil, [2]string{"Location", "/login"}},
 		{"ended session is 401", browser, call{"GET", "/", map[string]string{"HX-Request": "true"}, nil}, 401, nil, [2]string{}},
 		{"task page reads the task while config.yaml does not load", client(t), call{"GET", "/tasks/fix.login", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
-			[]string{"fix.login", "config.yaml"}, [2]string{}},
+			[]string{"fix.login", "config.yaml", "Observed", `data-observed="claude"`, "pill-warn", ">unknown<"}, [2]string{}},
 		{"an action while config.yaml does not load says so", client(t), call{"POST", "/tasks/fix.login/review", map[string]string{"Authorization": "Bearer " + token, "HX-Request": "true"}, nil}, 500,
 			[]string{"config.yaml does not load", "Next step", "munsu doctor"}, [2]string{}},
 		{"an id no task can have is 404", client(t), call{"POST", "/tasks/BAD..id/review", map[string]string{"Authorization": "Bearer " + token}, nil}, 404,

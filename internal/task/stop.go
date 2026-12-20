@@ -585,6 +585,10 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	if err := o.why().write(t.dir); err != nil {
 		return t.afterRelease(o, ss, err)
 	}
+	// The panes it observed are the Human's, never the record's.
+	if err := t.dir.RemoveAll(t.dir.Observed()); err != nil {
+		return t.afterRelease(o, ss, err)
+	}
 	done, err := t.toDone(e)
 	if err != nil {
 		return t.afterRelease(o, ss, err)

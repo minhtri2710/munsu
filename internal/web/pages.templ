@@ -383,6 +383,29 @@ templ taskState(v detailView) {
 					}
 				</ul>
 			}
+			if len(v.Observed) > 0 {
+				<h3>Observed</h3>
+				<p class="muted">Panes munsu did not launch: it reads them and types nothing into them.</p>
+				<ul class="rows">
+					for _, o := range v.Observed {
+						<li class="row" data-observed={ o.Name }>
+							<div class="task-main">
+								<span class="task-id">{ o.Name }</span>
+								<span class={ "pill", "pill-" + o.Tone }>{ o.State }</span>
+							</div>
+							<dl class="task-meta">
+								<div><dt>adapter</dt><dd>{ o.Adapter }</dd></div>
+								<div><dt>pane</dt><dd>{ o.Where }</dd></div>
+								<div><dt>pid</dt><dd>{ strconv.Itoa(o.PID) }</dd></div>
+								<div><dt>cwd</dt><dd>{ o.Cwd }</dd></div>
+							</dl>
+							if o.Note != "" {
+								<p class="note">{ o.Note }</p>
+							}
+						</li>
+					}
+				</ul>
+			}
 		</section>
 		<section id="rounds" class="panel" aria-labelledby="rounds-h">
 			<h2 id="rounds-h">Review rounds</h2>

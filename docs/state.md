@@ -54,6 +54,7 @@ Representative paths are shown below; not every host, seat or task creates every
       handed-in                    # review_on_demand: the latest hand-in's SHA, unreviewed until a round opens on it
       events.jsonl               # append-only journal; moves into the stopped record
       delivery/<plugin>.yaml     # pinned SHA, last check and status; moves into the stopped record
+      observed/<name>.yaml       # a pane of the Human's tmux server munsu reads and did not launch; stop drops it
       seats/
         lead/
           inbox/

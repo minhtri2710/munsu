@@ -61,6 +61,20 @@ func Render(w io.Writer, s Snapshot, title string, labels map[string]string, r u
 
 func indent(depth int) int { return 4 * depth }
 
+// ObservedLine is an observed entry's line: its name and state, adapter, pane and pid; it reads
+// gone once its process left its pane.
+func ObservedLine(o Observed) string {
+	k := map[string]ui.Kind{task.ObsLive: ui.Info, task.ObsGone: ui.Failed}[o.State]
+	if o.State == task.ObsUnknown {
+		k = ui.Warning
+	}
+	line := ui.Bold(o.Name) + "  " + ui.Paint(k, o.State) + "  " + ui.Dim(strings.Join([]string{o.Adapter, o.Where, fmt.Sprintf("pid %d", o.PID), ui.Tilde(o.Cwd)}, " · "))
+	if o.Error != "" {
+		line += "  " + ui.Warn(o.Error)
+	}
+	return line
+}
+
 func Mark(s Seat) string {
 	k := SeatKind(s.State)
 	glyph := map[ui.Kind]string{ui.OK: "●", ui.Warning: "○", ui.Failed: "✕"}[k]
@@ -382,6 +396,16 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 					sn.Child(node(l, depth+3))
 				}
 				gn.Child(sn)
+			}
+			tn.Child(gn)
+		}
+		if len(t.Observed) > 0 || t.ObservedUnreadable != "" {
+			gn := node(ui.Bold("observed"), depth+1)
+			if t.ObservedUnreadable != "" {
+				gn.Child(node(ui.Mark(ui.Failed, t.ObservedUnreadable), depth+2))
+			}
+			for _, o := range t.Observed {
+				gn.Child(node(ObservedLine(o), depth+2))
 			}
 			tn.Child(gn)
 		}

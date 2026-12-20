@@ -129,6 +129,11 @@ func (d Dir) Hook(k string) string { return d.at("hooks", k) }
 
 func (d Dir) Seat(seat string) SeatDir { return SeatDir(d.at("seats", seat)) }
 
+// Observed holds observed/<name>.yaml, each a pane munsu reads and did not launch.
+func (d Dir) Observed() string { return d.at("observed") }
+
+func (d Dir) ObservedYAML(name string) string { return d.at("observed", name+".yaml") }
+
 // SeatNames lists the seat dirs in d, the lead's excepted; a dir whose name is not a seat name
 // munsu could have made is no seat. A missing seats dir holds none; one that cannot be read
 // returns its error, so no caller reads a task's seats as gone.
