@@ -366,7 +366,7 @@ func TestBusyHooks(t *testing.T) {
 		argv        []string
 		want        Busy
 		ended, kept bool   // kept is the file written again, unchanged
-		seed        string // the state before the hook runs, "seed" when empty
+		seed        string // the state before the hook runs, "seed" when empty; a whole line when it has gen=, "none" for no file
 	}{
 		{"SessionStart", "", nil, Idle, false, false, ""},
 		{"UserPromptSubmit", "", nil, Working, false, false, ""},
@@ -376,13 +376,20 @@ func TestBusyHooks(t *testing.T) {
 		{"Elicitation", "", nil, Working, false, false, ""},
 		{"Notification", "elicitation_response", nil, Unknown, false, true, ""},
 		{"Notification", "elicitation_response", nil, Working, false, false, "input"},
+		{"Notification", "elicitation_response", nil, Unknown, false, false, "gen=2 state=input"},
+		{"Notification", "elicitation_response", nil, Unknown, false, false, "none"},
 		{"Notification", "permission_prompt", nil, Unknown, false, false, ""},
 		{"codex notify", "", append(argv, `{"type":"agent-turn-complete"}`), Idle, true, false, ""},
 	} {
 		busy := filepath.Join(t.TempDir(), "busy")
 		old := time.Now().Add(-time.Hour)
 		seed := "gen=3 state=" + cmp.Or(tc.seed, "seed") + "\n"
-		noErr(t, errors.Join(os.WriteFile(busy, []byte(seed), 0o600), os.Chtimes(busy, old, old)))
+		if strings.HasPrefix(tc.seed, "gen=") {
+			seed = tc.seed + "\n"
+		}
+		if tc.seed != "none" {
+			noErr(t, errors.Join(os.WriteFile(busy, []byte(seed), 0o600), os.Chtimes(busy, old, old)))
+		}
 		argvs := [][]string{tc.argv}
 		if tc.argv == nil {
 			argvs = nil
@@ -398,14 +405,20 @@ func TestBusyHooks(t *testing.T) {
 		for _, argv := range argvs {
 			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = []string{GenEnv + "=3", BusyEnv + "=" + busy}
-			if out, err := cmd.CombinedOutput(); err != nil {
-				t.Fatalf("%s: %v %s", tc.event, err, out)
+			if out, err := cmd.CombinedOutput(); err != nil || len(out) > 0 {
+				t.Fatalf("%s %s: %v %s", tc.event, tc.seed, err, out)
 			}
 		}
 		got, _ := os.ReadFile(busy)
 		fi, _ := os.Stat(busy)
 		// Only a permission or elicitation dialog reads as input; an answered one is busy again.
 		input := tc.event == "PermissionRequest" || tc.event == "Elicitation"
+		if tc.seed == "none" || strings.HasPrefix(tc.seed, "gen=") {
+			if want := map[bool]string{true: "", false: seed}[tc.seed == "none"]; string(got) != want || fi != nil && !fi.ModTime().Equal(old) {
+				t.Errorf("%s %s on %q wrote %q or touched it", tc.event, tc.kind, tc.seed, got)
+			}
+			continue
+		}
 		if hs := ParseHookState(got, 3); hs.Busy != tc.want || hs.Ended != tc.ended || hs.Input != input || tc.kept != (string(got) == seed && fi.ModTime().After(old)) {
 			t.Errorf("%s %s wrote %q, want %v ended %v input %v kept %v", tc.event, tc.kind, got, tc.want, tc.ended, input, tc.kept)
 		}

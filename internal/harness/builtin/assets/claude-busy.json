@@ -8,7 +8,7 @@
     "PermissionRequest": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=input\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "Elicitation": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=input\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "Notification": [
-      {"matcher": "elicitation_response", "hooks": [{"type": "command", "command": "IFS= read -r l < \"$MUNSU_BUSY\" 2>/dev/null; if [ \"$l\" = \"gen=$MUNSU_GEN state=input\" ]; then printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\"; else touch -c \"$MUNSU_BUSY\"; fi"}]}
+      {"matcher": "elicitation_response", "hooks": [{"type": "command", "command": "IFS= read -r l 2>/dev/null < \"$MUNSU_BUSY\"; case \"$l\" in \"gen=$MUNSU_GEN state=input\") printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\";; \"gen=$MUNSU_GEN \"*) touch -c \"$MUNSU_BUSY\";; esac"}]}
     ]
   }
 }
