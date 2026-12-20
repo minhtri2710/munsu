@@ -2465,15 +2465,19 @@ func TestKillAwaitsGroupEnd(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
-		// reads is how many process reads after the SIGKILL still find the group, -1 for all.
+		// reads is how many process reads after the SIGKILL still find the group, -1 for all; the
+		// group holds 4243 too, forked after the snapshot.
 		reads   int
 		readErr bool
-		err     []string
+		// forkOnly: the seat's own pid ends on the kill, and only the fork outlives it.
+		forkOnly bool
+		err      []string
 	}{
-		{"a group that ends on its kill", 0, false, nil},
-		{"a group that outlives its kill two reads", 2, false, nil},
-		{"a group that outlives the wait", -1, false, []string{"seat t1/soldier-1: ", "group 4242 still runs", "kill -KILL -4242"}},
-		{"a group whose processes cannot be read after its kill", 1, true, []string{"seat t1/soldier-1: ", "ps failed"}},
+		{"a group that ends on its kill", 0, false, false, nil},
+		{"a group that outlives its kill two reads", 2, false, false, nil},
+		{"a group that outlives the wait", -1, false, false, []string{"seat t1/soldier-1: ", "pids 4242, 4243 still run", "ps -p"}},
+		{"a fork in the group that outlives the wait, the seat's pid gone", -1, false, true, []string{"seat t1/soldier-1: ", "pids 4243 still run"}},
+		{"a group whose processes cannot be read after its kill", 1, true, false, []string{"seat t1/soldier-1: ", "ps failed"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2483,7 +2487,7 @@ func TestKillAwaitsGroupEnd(t *testing.T) {
 			noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").Ident(), id))
 			now := time.Unix(5_000_000, 0)
 			killed, left := false, tc.reads
-			alive := func() bool { return !killed || left != 0 }
+			alive := func() bool { return !killed || left != 0 && !tc.forkOnly }
 			f.e.Sys.now = func() time.Time { return now }
 			f.e.Sys.sleep = func(d time.Duration) { now = now.Add(d) }
 			f.e.Sys.hangupWait = 4 * hangupTick
@@ -2501,6 +2505,9 @@ func TestKillAwaitsGroupEnd(t *testing.T) {
 				ps := map[int]proc.Proc{}
 				if alive() {
 					ps[id.PID] = proc.Proc{Ident: id, PGID: id.PID}
+				}
+				if killed && left != 0 {
+					ps[4243] = proc.Proc{Ident: proc.Ident{PID: 4243, Start: id.Start.Add(time.Second), Program: "sh"}, PGID: id.PID}
 				}
 				if killed && left > 0 {
 					left--

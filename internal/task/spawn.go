@@ -1365,12 +1365,18 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 			killed = nil
 			return true, nil
 		}
-		killed = slices.DeleteFunc(killed, func(g *ending) bool { return !g.runs(ps) })
+		killed = slices.DeleteFunc(killed, func(g *ending) bool { return len(g.runs(ps)) == 0 })
 		return len(killed) == 0, nil
 	})
 	if werr != nil {
+		ps, _ := e.Sys.procs()
 		for _, g := range killed {
-			fail(g, &refusal.Refusal{Why: fmt.Sprintf("group %d still runs %s after its SIGKILL", g.id.PID, strings.TrimPrefix(werr.Error(), errNotWithin.Error()+" ")), Step: "end it with kill -KILL -" + strconv.Itoa(g.id.PID)})
+			var pids []string
+			for _, p := range g.runs(ps) {
+				pids = append(pids, strconv.Itoa(p))
+			}
+			fail(g, &refusal.Refusal{Why: fmt.Sprintf("pids %s still run %s after their SIGKILL", strings.Join(pids, ", "), strings.TrimPrefix(werr.Error(), errNotWithin.Error()+" ")),
+				Step: "check each with ps -p <pid> before you end it by hand"})
 		}
 	}
 	if err != nil && !errors.Is(err, errNotWithin) {
@@ -1380,22 +1386,24 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	return unended, first
 }
 
-// runs is whether ps, a read after g's kill, still holds a live process the kill signalled: the
-// pid g's identity proves, or a member of g's snapshot still in its group or left by pid.
-func (g *ending) runs(ps map[int]proc.Proc) bool {
+// runs is what of ps, a read after g's kill, the kill signalled and still runs, not defunct, by
+// pid: any process of the group it signalled, a fork after the snapshot included, since a group
+// id stays in use while a member holds it, and each member it signalled by pid that keeps its
+// start.
+func (g *ending) runs(ps map[int]proc.Proc) []int {
+	var out []int
 	for _, p := range ps {
 		if p.Defunct {
 			continue
 		}
-		if g.ok && p.PID == g.id.PID && p.SameStart(g.id) {
-			return true
-		}
-		in := g.held && p.PGID == g.id.PID || slices.ContainsFunc(g.left, func(m proc.Ident) bool { return m.PID == p.PID })
-		if in && slices.ContainsFunc(g.group, func(m proc.Ident) bool { return m.PID == p.PID && p.SameStart(m) }) {
-			return true
+		group := (g.ok || g.held) && p.PGID == g.id.PID
+		left := slices.ContainsFunc(g.left, func(m proc.Ident) bool { return m.PID == p.PID && p.SameStart(m) })
+		if group || left {
+			out = append(out, p.PID)
 		}
 	}
-	return false
+	slices.Sort(out)
+	return out
 }
 
 // end signals g's group and members, but never for pid 1 or 0, whose group is every process or
