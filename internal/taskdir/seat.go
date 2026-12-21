@@ -362,7 +362,7 @@ func (d SeatDir) Read() SeatState {
 const BusyCap = 256
 
 // ReadBusy reads the rw/busy in d, which a harness hook writes.
-func (d SeatDir) ReadBusy() ([]byte, error) { return d.task().ReadFile(d.Busy(), BusyCap) }
+func (d SeatDir) ReadBusy() ([]byte, error) { return d.task().readNoFollow(d.Busy(), BusyCap) }
 
 const StatusCap = 200
 
@@ -397,7 +397,7 @@ const (
 // ExitWhy is the reason the watcher's first read of d's dead pane kept for generation gen in
 // exit, "" before one; err is why exit cannot be read.
 func (d SeatDir) ExitWhy(gen int) (string, error) {
-	data, err := d.task().ReadFile(d.Exit(), 256)
+	data, err := d.task().readNoFollow(d.Exit(), 256)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}

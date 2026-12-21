@@ -77,7 +77,7 @@ func (d Dir) ReadHandedIn() (string, error) {
 	if d == "" {
 		return "", nil
 	}
-	data, err := d.ReadFile(d.HandedIn(), 128)
+	data, err := d.readNoFollow(d.HandedIn(), 128)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -279,14 +280,45 @@ func (d Dir) openRegular(p string) (*os.File, error) {
 	return out, err
 }
 
-// ReadFile reads regular file p inside d through os.Root, refusing escaping symlinks and
-// files larger than max bytes (when max > 0).
-func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
+// readNoFollow reads regular file p inside d through os.Root using store.OpenNoFollowAt so
+// symlinks and non-regular files return store.ErrNotRegular refusals while staying confined to d.
+func (d Dir) readNoFollow(p string, max int64) ([]byte, error) {
 	f, err := d.openRegular(p)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	return readBounded(f, p, max)
+}
+
+// ReadFile reads regular file p inside d through os.Root, refusing escaping symlinks and
+// files larger than max bytes (when max > 0), and returning EISDIR for a directory.
+func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
+	var data []byte
+	err := d.do(func(rt *os.Root, r []string) error {
+		// O_NONBLOCK: a fifo a seat planted fails the kind check below instead of blocking.
+		f, err := rt.OpenFile(r[0], os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if fi.IsDir() {
+			return &fs.PathError{Op: "read", Path: r[0], Err: syscall.EISDIR}
+		}
+		if !fi.Mode().IsRegular() {
+			return &fs.PathError{Op: "read", Path: r[0], Err: fs.ErrInvalid}
+		}
+		data, err = readBounded(f, p, max)
+		return err
+	}, p)
+	return data, err
+}
+
+func readBounded(f *os.File, p string, max int64) ([]byte, error) {
 	if max > 0 {
 		b, err := io.ReadAll(io.LimitReader(f, max+1))
 		if err != nil {
@@ -301,7 +333,7 @@ func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
 }
 
 func (d Dir) readYAML(p string, max int64, v any) error {
-	data, err := d.ReadFile(p, max)
+	data, err := d.readNoFollow(p, max)
 	if err != nil {
 		return err
 	}
