@@ -108,6 +108,8 @@ func TestServeSetup(t *testing.T) {
 		{"LAN address without --lan", "", secret, "", 0o600, []string{"--listen", "192.168.1.20:7373"}, "only with --lan"},
 		{"--lan-host without --lan", "", secret, "", 0o600, []string{"--lan-host", "192.168.1.20"}, "only with --lan"},
 		{"--lan with a zoned --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "fe80::1%en0"}, "without a zone"},
+		{"--lan with an unspecified --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "0.0.0.0"}, "specific IP"},
+		{"secrets dir others can read", "", "", "", 0, []string{"--listen", "127.0.0.1:0"}, "private dir (mode 700)"},
 		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
 		{"symlinked token", "", "", "", 0, nil, "api-token"},
 		{"missing token is made", "", "", "", 0, nil, ""},
@@ -140,6 +142,10 @@ func TestServeSetup(t *testing.T) {
 				mode := map[bool]os.FileMode{true: 0o755, false: 0o700}[c.want != ""]
 				noErr(t, os.MkdirAll(r.h.TLS(), mode))
 				noErr(t, os.Chmod(r.h.TLS(), mode))
+			}
+			if strings.Contains(c.name, "secrets dir") {
+				noErr(t, os.MkdirAll(r.h.Secrets(), 0o755))
+				noErr(t, os.Chmod(r.h.Secrets(), 0o755))
 			}
 			if c.want == "" {
 				_, errs, at, stop := startServe(t, r, c.args...)

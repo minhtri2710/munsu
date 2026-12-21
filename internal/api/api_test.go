@@ -66,6 +66,17 @@ func TestRoutes(t *testing.T) {
 			}
 		})
 	}
+	// Empty credentials fail closed even against "Bearer ".
+	empty := Handler(store.Home{Root: t.TempDir()}, NewCreds(Keys{}), func() (task.Env, error) {
+		return task.Env{}, errors.New("unused")
+	}, log.New(io.Discard, "", 0))
+	req := httptest.NewRequest("GET", "/v1/health", nil)
+	req.Header.Set("Authorization", "Bearer ")
+	w := httptest.NewRecorder()
+	empty.ServeHTTP(w, req)
+	if w.Code != 401 {
+		t.Fatalf("empty token accepted: %d %s", w.Code, w.Body)
+	}
 }
 
 // doneRec is the dir of tasks/.done record name, listed in the index as a stop lists the record
@@ -296,6 +307,16 @@ func TestEventStream(t *testing.T) {
 	}
 	if resp := get("one"); resp.StatusCode != 400 {
 		t.Fatalf("Last-Event-ID one: %d", resp.StatusCode)
+	}
+	// HEAD on follow=1 writes SSE headers and returns without blocking in the stream loop.
+	headReq, err := http.NewRequestWithContext(t.Context(), "HEAD", srv.URL+"/v1/tasks/t1/events?follow=1", nil)
+	noErr(t, err)
+	headReq.Header.Set("Authorization", "Bearer operator-token")
+	headResp, err := srv.Client().Do(headReq)
+	noErr(t, err)
+	headResp.Body.Close()
+	if headResp.StatusCode != 200 || headResp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("HEAD follow=1: %d %v", headResp.StatusCode, headResp.Header)
 	}
 	resp := get("1")
 	defer resp.Body.Close()

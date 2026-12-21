@@ -78,9 +78,12 @@ func read(path string) ([]record, error) {
 	return f.Devices, err
 }
 
-// cached is the file's records, read again only when its stamp moved; s.mu is held. A stat
-// before the read can only make the cache newer than its stamp, which the next call rereads.
+// cached is the file's records, read again whenever its stamp moved or has not yet settled;
+// s.mu is held. A stat before the read can only make the cache newer than its stamp, and an
+// unsettled stamp is not remembered so two writes within one timestamp tick never serve a
+// stale device list (for example, a revoked token).
 func (s *Store) cached() ([]record, error) {
+	now := s.now()
 	fi, err := os.Lstat(s.home.Devices())
 	if errors.Is(err, fs.ErrNotExist) {
 		s.stamp, s.recs = store.Stamp{}, nil
@@ -89,14 +92,20 @@ func (s *Store) cached() ([]record, error) {
 	if err != nil {
 		return nil, err
 	}
-	if st := store.StampOf(fi); st != s.stamp {
-		recs, err := read(s.home.Devices())
-		if err != nil {
-			return nil, err
-		}
-		s.stamp, s.recs = st, recs
+	st := store.StampOf(fi)
+	if s.stamp != (store.Stamp{}) && st == s.stamp {
+		return s.recs, nil
 	}
-	return s.recs, nil
+	recs, err := read(s.home.Devices())
+	if err != nil {
+		return nil, err
+	}
+	if st.Settled(now) {
+		s.stamp, s.recs = st, recs
+	} else {
+		s.stamp, s.recs = store.Stamp{}, nil
+	}
+	return recs, nil
 }
 
 // Check returns the device whose token this is, and writes its last-seen when that is over a
@@ -205,7 +214,13 @@ func (s *Store) modify(fn func([]record) ([]record, error)) error {
 	if recs, err = fn(recs); err != nil {
 		return err
 	}
-	return store.WriteYAML(s.home.Devices(), file{Devices: recs})
+	if err := store.WriteYAML(s.home.Devices(), file{Devices: recs}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.stamp, s.recs = store.Stamp{}, nil
+	s.mu.Unlock()
+	return nil
 }
 
 // CleanName is a device name as munsu keeps it: printable, one line, at most 48 runes, "device"

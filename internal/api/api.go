@@ -91,12 +91,15 @@ func handler(s *server, creds *Creds) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		values := r.Header.Values("Authorization")
-		if len(values) == 1 {
-			scheme, value, _ := strings.Cut(values[0], " ")
-			h, want := sha256.Sum256([]byte(value)), sha256.Sum256([]byte(creds.Load().Token))
-			if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(h[:], want[:]) == 1 {
-				mux.ServeHTTP(w, r)
-				return
+		if creds != nil && len(values) == 1 {
+			scheme, value, ok := strings.Cut(values[0], " ")
+			token := creds.Load().Token
+			if ok && value != "" && token != "" {
+				h, want := sha256.Sum256([]byte(value)), sha256.Sum256([]byte(token))
+				if strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(h[:], want[:]) == 1 {
+					mux.ServeHTTP(w, r)
+					return
+				}
 			}
 		}
 		w.Header().Set("WWW-Authenticate", `Bearer realm="munsu"`)

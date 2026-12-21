@@ -100,6 +100,9 @@ func (a *app) mcpTools(role mcp.Role) map[string]mcp.Handler {
 				if p.All || p.Compact || p.Peek || len(p.Ack) == 0 {
 					return nil, errors.New("ack takes one or more message ids and no all, compact or peek")
 				}
+				if len(p.Ack) > 64 {
+					return nil, errors.New("ack takes at most 64 message ids")
+				}
 				done, err := task.Ack(a.e, p.ID, p.Ack)
 				if err != nil && len(done) == 0 {
 					return nil, err

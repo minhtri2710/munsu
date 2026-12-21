@@ -15,6 +15,7 @@ import (
 const (
 	sessionCookie = "munsu_session"
 	sessionTTL    = 12 * time.Hour
+	maxSessions   = 256
 	deviceCookie  = "munsu_device"
 	// deviceTTL is the device cookie's Max-Age, the most browsers keep.
 	deviceTTL = 400 * 24 * time.Hour
@@ -45,9 +46,20 @@ func (s *sessions) open(token string) (string, time.Time) {
 	defer s.mu.Unlock()
 	now := s.now()
 	for k, v := range s.ids {
-		if !now.Before(v.exp) {
+		if !now.Before(v.exp) || !s.auth(v.token) {
 			delete(s.ids, k)
 		}
+	}
+	for len(s.ids) >= maxSessions {
+		var oldestID string
+		var oldestExp time.Time
+		first := true
+		for k, v := range s.ids {
+			if first || v.exp.Before(oldestExp) {
+				oldestID, oldestExp, first = k, v.exp, false
+			}
+		}
+		delete(s.ids, oldestID)
 	}
 	exp := now.Add(sessionTTL)
 	s.ids[id] = session{exp, token}
@@ -57,8 +69,23 @@ func (s *sessions) open(token string) (string, time.Time) {
 func (s *sessions) valid(id string) bool {
 	s.mu.Lock()
 	v, ok := s.ids[id]
+	if !ok {
+		s.mu.Unlock()
+		return false
+	}
+	expired := !s.now().Before(v.exp)
+	if expired {
+		delete(s.ids, id)
+	}
 	s.mu.Unlock()
-	return ok && s.now().Before(v.exp) && s.auth(v.token)
+	if expired {
+		return false
+	}
+	if !s.auth(v.token) {
+		s.close(id)
+		return false
+	}
+	return true
 }
 
 func (s *sessions) close(id string) {
@@ -78,7 +105,7 @@ func cookie(r *http.Request, name string) string {
 func cookieID(r *http.Request) string { return cookie(r, sessionCookie) }
 
 // who is the principal authed admitted: a bearer, a sign-in session or a paired device.
-type who struct{ session, device string }
+type who struct{ session, device, bearer string }
 
 type whoKey struct{}
 
@@ -96,15 +123,18 @@ func (w who) key() string {
 	return w.session
 }
 
-// live reports whether a principal is still admitted: a session not ended, a device not revoked.
+// live reports whether a principal is still admitted: a session not ended, a device not revoked,
+// or a bearer token still accepted by the host.
 func (s *server) live(w who) bool {
 	switch {
 	case w.device != "":
 		return s.cfg.LAN != nil && s.cfg.LAN.Devices.Known(w.device)
 	case w.session != "":
 		return s.sessions.valid(w.session)
+	case w.bearer != "":
+		return s.cfg.Auth(w.bearer)
 	}
-	return true
+	return false
 }
 
 // local reports whether r may use the API token: always with LAN pairing off, where the host's
@@ -124,7 +154,7 @@ func (s *server) authed(next http.Handler) http.Handler {
 		if values := r.Header.Values("Authorization"); len(values) > 0 {
 			scheme, token, _ := strings.Cut(values[0], " ")
 			if local && len(values) == 1 && strings.EqualFold(scheme, "Bearer") && token != "" && s.cfg.Auth(token) {
-				admit(who{})
+				admit(who{bearer: token})
 				return
 			}
 			w.Header().Set("WWW-Authenticate", `Bearer realm="munsu"`)
@@ -172,8 +202,15 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, loginPage(false, true))
 		return
 	}
+	src := device.Source(r.RemoteAddr)
+	if s.loginFails.throttled(src) {
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, "too many failed sign-in tries from this address; wait a minute", http.StatusTooManyRequests)
+		return
+	}
 	token := strings.TrimSpace(r.PostForm.Get("token"))
 	if token == "" || !s.cfg.Auth(token) {
+		s.loginFails.fail(src)
 		s.render(w, r, http.StatusUnauthorized, loginPage(true, false))
 		return
 	}
@@ -191,10 +228,79 @@ func (s *server) open(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cfg.Open.Codes.Redeem(r.URL.Query().Get("code"), device.Source(r.RemoteAddr)); err != nil {
+		status := http.StatusUnauthorized
+		if errors.Is(err, device.ErrThrottled) {
+			status = http.StatusTooManyRequests
+			w.Header().Set("Retry-After", "60")
+		}
+		s.render(w, r, status, loginPage(false, false))
+		return
+	}
+	token := s.cfg.Open.Token()
+	if token == "" || !s.cfg.Auth(token) {
 		s.render(w, r, http.StatusUnauthorized, loginPage(false, false))
 		return
 	}
-	s.signIn(w, r, s.cfg.Open.Token())
+	s.signIn(w, r, token)
+}
+
+const (
+	loginMaxFails   = 5
+	loginFailWindow = time.Minute
+	loginMaxSources = 1024
+)
+
+type failLimiter struct {
+	mu    sync.Mutex
+	fails map[string][]time.Time
+	now   func() time.Time
+}
+
+func newFailLimiter() *failLimiter {
+	return &failLimiter{fails: map[string][]time.Time{}, now: time.Now}
+}
+
+func (l *failLimiter) sweep(now time.Time) {
+	for src, ts := range l.fails {
+		i := 0
+		for i < len(ts) && now.Sub(ts[i]) >= loginFailWindow {
+			i++
+		}
+		if i == len(ts) {
+			delete(l.fails, src)
+		} else {
+			l.fails[src] = ts[i:]
+		}
+	}
+}
+
+func (l *failLimiter) throttled(src string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.sweep(l.now())
+	return len(l.fails[src]) >= loginMaxFails
+}
+
+func (l *failLimiter) fail(src string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.sweep(now)
+	if _, exists := l.fails[src]; !exists {
+		for len(l.fails) >= loginMaxSources {
+			var oldestSrc string
+			var oldestTime time.Time
+			first := true
+			for k, ts := range l.fails {
+				last := ts[len(ts)-1]
+				if first || last.Before(oldestTime) {
+					oldestSrc, oldestTime, first = k, last, false
+				}
+			}
+			delete(l.fails, oldestSrc)
+		}
+	}
+	l.fails[src] = append(l.fails[src], now)
 }
 
 // signIn ends the session r holds, opens one bound to token and goes to the task list.

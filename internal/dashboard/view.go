@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -118,6 +119,9 @@ func doneLine(t snapshot.Task) string {
 	if t.Unreviewed != "" {
 		return ui.Dim("✓ done, " + ends + " · handed in " + t.Unreviewed[:min(len(t.Unreviewed), 12)] + ", unreviewed")
 	}
+	if len(t.Rounds) == 0 {
+		return ui.Dim("✓ done, " + ends)
+	}
 	return ui.Dim("✓ done, " + ends + " · latest round " + string(t.Rounds[len(t.Rounds)-1].Outcome))
 }
 
@@ -185,7 +189,7 @@ func (m *model) render() string {
 	if seats := seatsOf(m.shown()); len(seats) > 0 {
 		title += fmt.Sprintf(" %d/%d", slices.Index(seats, m.sel)+1, len(seats))
 	}
-	if q := m.find.Value(); q != "" {
+	if q := esc.OneLine(m.find.Value()); q != "" {
 		title += " /" + q
 	}
 	name, typing := strings.TrimSpace("Capture "+m.sel), m.ta.Focused()
@@ -254,7 +258,7 @@ func (m *model) seatRows(w int) ([]string, int, snapshot.Grove) {
 	case len(m.snap.Tasks) == 0:
 		return []string{ui.Dim(snapshot.NoTasks)}, 0, snapshot.Grove{}
 	case len(shown.Tasks) == 0:
-		return []string{ui.Dim("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0, snapshot.Grove{}
+		return []string{ui.Dim("nothing matches /" + esc.OneLine(m.find.Value()) + "; esc clears the filter")}, 0, snapshot.Grove{}
 	}
 	g := snapshot.Grow(m.d.Labels, shown, w-6, rows{m: m})
 	var lines []string

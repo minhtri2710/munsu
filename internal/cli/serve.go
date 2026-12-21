@@ -186,8 +186,10 @@ func (a *app) lanSetup(h store.Home, addr netip.AddrPort, lanHost string, logger
 		if host, err = advertise(); err != nil {
 			return nil, nil, fmt.Errorf("--lan found no address to advertise: %w; pass --lan-host", err)
 		}
-	case err == nil && ip.Zone() != "", err != nil && !hostName().MatchString(host):
-		return nil, nil, errors.New("--lan-host must be an IP address without a zone or a DNS name")
+	case err == nil && (ip.Zone() != "" || ip.IsUnspecified()), err != nil && !hostName().MatchString(host):
+		return nil, nil, errors.New("--lan-host must be a specific IP address without a zone or a DNS name")
+	case err == nil:
+		host = ip.Unmap().String()
 	}
 	cert, err := device.LoadCert(h, []string{host}, time.Now())
 	if err != nil {
@@ -232,12 +234,18 @@ func (a *app) printOpen(codes *device.Pairing, at net.Addr, tlsOn bool) error {
 	if err != nil {
 		return err
 	}
-	if ip := ap.Addr().Unmap(); ip.IsUnspecified() {
+	ip := ap.Addr().Unmap()
+	switch {
+	case ip.IsUnspecified():
 		loop := netip.IPv6Loopback()
 		if ip.Is4() {
 			loop = netip.MustParseAddr("127.0.0.1")
 		}
 		ap = netip.AddrPortFrom(loop, ap.Port())
+	case !ip.IsLoopback():
+		// Bound to one non-loopback address, so /open cannot be reached from loopback; mint
+		// no unusable code.
+		return nil
 	}
 	scheme := map[bool]string{true: "https", false: "http"}[tlsOn]
 	code, exp := codes.Mint()
@@ -273,11 +281,19 @@ func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, codes *device.Pa
 // exists. It never replaces what is there: a file of any kind, valid or not, is left for
 // loadKeys to check, so a bad one still refuses the start. The webhook secret is never made.
 func ensureAPIToken(h store.Home, logger *log.Logger) error {
+	dir := h.Secrets()
+	if fi, err := os.Lstat(dir); err == nil {
+		if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
+			return fmt.Errorf("%s must be a private dir (mode 700), not a link; run chmod 700 on it", dir)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	path := h.Secrets("api-token")
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err := os.MkdirAll(h.Secrets(), 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	var raw [32]byte
@@ -340,6 +356,9 @@ func readAPISecret(path string) (string, error) {
 	info, err := f.Stat()
 	if err != nil {
 		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%s must be a regular file", path)
 	}
 	if info.Mode().Perm()&0o077 != 0 {
 		return "", fmt.Errorf("%s must not be readable or writable by others; run chmod 600 on it", path)
