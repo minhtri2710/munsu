@@ -96,6 +96,7 @@ const (
 	codeInvalidRequest = -32600
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
+	codeInternal       = -32603
 )
 
 type Server struct {
@@ -121,15 +122,20 @@ func New(role Role, version string, handlers map[string]Handler) (*Server, error
 	return s, nil
 }
 
-// Decode is json.Unmarshal of a tool's arguments into v, refusing a key v has no field for.
+// Decode is json.Unmarshal of a tool's arguments into v, refusing a key v has no field for and
+// trailing JSON values after the first object.
 func Decode(args json.RawMessage, v any) error {
-	if len(args) == 0 || string(args) == "null" {
-		args = json.RawMessage("{}")
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte("{}")
 	}
-	d := json.NewDecoder(bytes.NewReader(args))
+	d := json.NewDecoder(bytes.NewReader(trimmed))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		return fmt.Errorf("arguments: %w", err)
+	}
+	if err := d.Decode(new(any)); err != io.EOF {
+		return errors.New("arguments: expected one JSON object")
 	}
 	return nil
 }
@@ -183,7 +189,10 @@ func reply(id json.RawMessage, result any, e *rpcError) []byte {
 	if len(id) == 0 {
 		id = json.RawMessage("null")
 	}
-	return marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: e})
+	if b := marshal(response{JSONRPC: "2.0", ID: id, Result: result, Error: e}); b != nil {
+		return b
+	}
+	return marshal(response{JSONRPC: "2.0", ID: id, Error: &rpcError{codeInternal, "internal error: response could not be encoded"}})
 }
 
 // Handle answers one JSON-RPC message, or returns nil for a notification or a response.
@@ -246,15 +255,22 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 		if err != nil {
 			return callResult{[]content{{"text", err.Error()}}, true}, nil
 		}
-		return callResult{[]content{{"text", string(marshal(v))}}, false}, nil
+		encoded := marshal(v)
+		if encoded == nil {
+			return callResult{[]content{{"text", "tool result could not be encoded as JSON"}}, true}, nil
+		}
+		return callResult{[]content{{"text", string(encoded)}}, false}, nil
 	}
 	return nil, &rpcError{codeMethodNotFound, "method not found: " + req.Method}
 }
 
-// Serve answers each line of in on out, one at a time, until in ends.
+// Serve answers each line of in on out, one at a time, until in ends or ctx is done.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	r := bufio.NewReaderSize(in, 64<<10)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		line, long, err := readLine(r)
 		var b []byte
 		if long {

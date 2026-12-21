@@ -190,4 +190,11 @@ func TestDismissSchemaIncludesFinding(t *testing.T) {
 	if !strings.Contains(string(b), `"finding":{"type":"string"}`) {
 		t.Fatalf("tools/list missing finding property in munsu_dismiss: %s", b)
 	}
+	var dst struct{ X int }
+	if err := Decode(json.RawMessage(`{"X":1}{"X":2}`), &dst); err == nil {
+		t.Error("Decode accepted trailing JSON object")
+	}
+	if err := Decode(json.RawMessage(`{"X":1}`), &dst); err != nil || dst.X != 1 {
+		t.Errorf("Decode valid object: %v %+v", err, dst)
+	}
 }

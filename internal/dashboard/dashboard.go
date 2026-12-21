@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,7 +42,10 @@ const every = time.Second
 
 type model struct {
 	d Deps
-	// feed follows the selected seat's headless runs, as munsu view does.
+	// feed follows the selected seat's headless runs, as munsu view does. feedMu serializes
+	// Follow+Snapshot pairs across concurrent fetch and pick commands so they cannot interleave
+	// and reset each other's seat offset.
+	feedMu          sync.Mutex
 	feed            snapshot.Feed
 	snap            snapshot.Snapshot
 	screen          []string
@@ -104,10 +108,17 @@ func Run(d Deps) error {
 	signal.Notify(sigs, d.Runner.Signals()...)
 	defer signal.Stop(sigs)
 	p := tea.NewProgram(newModel(d))
+	done := make(chan struct{})
+	defer close(done)
 	go func() {
-		for s := range sigs {
-			if s == syscall.SIGHUP {
-				p.Quit()
+		for {
+			select {
+			case <-done:
+				return
+			case s := <-sigs:
+				if s == syscall.SIGHUP {
+					p.Quit()
+				}
 			}
 		}
 	}()
@@ -138,8 +149,10 @@ func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgrou
 func (m *model) fetch() tea.Cmd {
 	sel := m.sel
 	return func() tea.Msg {
+		m.feedMu.Lock()
 		m.feed.Follow(sel)
 		s, err := m.d.Snapshot("", "", snapshot.In{Notices: true, Capture: sel, Feed: &m.feed})
+		m.feedMu.Unlock()
 		if err != nil {
 			return fetched{err: err}
 		}
@@ -159,10 +172,12 @@ func (m *model) read(sel string) []string {
 	if seat == "" {
 		return nil
 	}
+	m.feedMu.Lock()
 	m.feed.Follow(sel)
 	one, err := m.d.Snapshot(id, seat, snapshot.In{Feed: &m.feed})
+	m.feedMu.Unlock()
 	if err != nil {
-		return []string{err.Error()}
+		return []string{esc.Strip(err.Error())}
 	}
 	return screen(one, sel)
 }
@@ -200,7 +215,7 @@ func tail(path string, n int64) []string {
 		return nil
 	}
 	if err != nil {
-		return []string{err.Error()}
+		return []string{esc.Strip(err.Error())}
 	}
 	lines := strings.Split(esc.Strip(strings.TrimRight(string(b), "\n")), "\n")
 	if cut {
@@ -230,7 +245,7 @@ func (execFn) SetStderr(io.Writer) {}
 func (m *model) do(ok, in string, args ...string) tea.Cmd {
 	return func() tea.Msg {
 		if err := m.d.Run(in, args...); err != nil {
-			return ran{err.Error()}
+			return ran{esc.Strip(err.Error())}
 		}
 		return ran{ok}
 	}
@@ -396,7 +411,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		sel := m.sel
 		return tea.Exec(execFn(func() error { return m.d.Run("", "attach", sel) }), func(err error) tea.Msg {
 			if err != nil {
-				return ran{err.Error()}
+				return ran{esc.Strip(err.Error())}
 			}
 			return ran{}
 		})
@@ -406,8 +421,12 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.ta.Focus()
 	case key.Matches(k, keys.Next):
 		st := m.seat(m.sel)
-		i := int(k.String()[0] - '1')
-		if i >= len(st.Next) {
+		ks := k.String()
+		if len(ks) == 0 {
+			return nil
+		}
+		i := int(ks[0] - '1')
+		if i < 0 || i >= len(st.Next) {
 			m.note = fmt.Sprintf("%s has no Next line %d", m.sel, i+1)
 			return nil
 		}

@@ -341,6 +341,9 @@ func TestDoneLine(t *testing.T) {
 	if strings.Contains(got, "soldier-9") || strings.Count(got, "latest round PASS") != 2 {
 		t.Errorf("a done task draws its seats or rounds\n%s", got)
 	}
+	if s := doneLine(snapshot.Task{ID: "x", Done: true}); !strings.Contains(s, "done, awaiting stop") {
+		t.Errorf("doneLine with no rounds: %q", s)
+	}
 	for q, want := range map[string][]string{"scout": {"scout.q"}, "soldier-9": nil, "done": {"fix.done"}, "fix.": {"fix.login/soldier-1", "fix.login/reviewer-1.r1", "fix.child/soldier-1", "fix.done"}} {
 		r.press("/")
 		r.press(strings.Split(q, "")...)
