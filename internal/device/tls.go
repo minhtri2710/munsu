@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net"
 	"os"
@@ -88,17 +89,24 @@ func readCert(h store.Home, hosts []string, now time.Time) (Cert, error) {
 	if err != nil {
 		return Cert{}, err
 	}
+	defer kf.Close()
 	fi, err := kf.Stat()
-	kf.Close()
 	if err != nil {
 		return Cert{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return Cert{}, errors.New("the key is not a regular file")
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
 		return Cert{}, errors.New("the key is readable by others")
 	}
-	keyPEM, err := store.ReadNoFollow(h.TLS("key.pem"), 64<<10)
+	const maxKey = 64 << 10
+	keyPEM, err := io.ReadAll(io.LimitReader(kf, maxKey+1))
 	if err != nil {
 		return Cert{}, err
+	}
+	if len(keyPEM) > maxKey {
+		return Cert{}, errors.New("the key file is too large")
 	}
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {

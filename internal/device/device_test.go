@@ -152,6 +152,13 @@ func TestPairing(t *testing.T) {
 	if err := p.Redeem(good, "10.0.0.2"); err != nil {
 		t.Errorf("after the window: %v", err)
 	}
+	// Live codes stay bounded at maxCodes when minted repeatedly.
+	for range maxCodes + 10 {
+		p.Mint()
+	}
+	if len(p.codes) > maxCodes {
+		t.Errorf("live codes grew to %d, want <= %d", len(p.codes), maxCodes)
+	}
 }
 
 // TestLoadCert: the certificate is made once and reused, made again when it does not cover the

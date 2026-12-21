@@ -16,6 +16,10 @@ const PairTTL = 5 * time.Minute
 const (
 	maxFails   = 5
 	failWindow = time.Minute
+	// maxCodes and maxSources bound memory in Pairing even under repeated mints or failed
+	// tries from many distinct sources.
+	maxCodes   = 256
+	maxSources = 4096
 )
 
 var (
@@ -47,6 +51,17 @@ func (p *Pairing) Mint() (code string, expires time.Time) {
 	defer p.mu.Unlock()
 	now := p.now()
 	p.sweep(now)
+	for len(p.codes) >= maxCodes {
+		var oldest [32]byte
+		var oldestExp time.Time
+		first := true
+		for h, exp := range p.codes {
+			if first || exp.Before(oldestExp) {
+				oldest, oldestExp, first = h, exp, false
+			}
+		}
+		delete(p.codes, oldest)
+	}
 	expires = now.Add(p.ttl)
 	p.codes[sha256.Sum256([]byte(code))] = expires
 	return code, expires
@@ -68,6 +83,20 @@ func (p *Pairing) take(code, source string, use bool) error {
 	}
 	h := sha256.Sum256([]byte(code))
 	if _, ok := p.codes[h]; !ok || code == "" {
+		if _, exists := p.fails[source]; !exists {
+			for len(p.fails) >= maxSources {
+				var oldestSrc string
+				var oldestTime time.Time
+				first := true
+				for src, ts := range p.fails {
+					last := ts[len(ts)-1]
+					if first || last.Before(oldestTime) {
+						oldestSrc, oldestTime, first = src, last, false
+					}
+				}
+				delete(p.fails, oldestSrc)
+			}
+		}
 		p.fails[source] = append(p.fails[source], now)
 		return ErrCode
 	}
