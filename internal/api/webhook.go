@@ -12,10 +12,12 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -104,7 +106,7 @@ func (o *observer) scan() ([]loaded, error) {
 			continue
 		}
 		now := o.clock()
-		fi, serr := os.Stat(taskdir.Dir(o.env.Home.Tasks(name)).TaskYAML())
+		fi, serr := os.Lstat(taskdir.Dir(o.env.Home.Tasks(name)).TaskYAML())
 		if serr == nil {
 			at := store.StampOf(fi)
 			if unchanged(o.read[name], at) {
@@ -129,7 +131,7 @@ func (o *observer) poll(now time.Time, emit func(event)) error {
 func (o *observer) pollQueue(now time.Time, emit func(event)) error {
 	t0 := o.clock()
 	var at store.Stamp
-	if fi, err := os.Stat(o.env.Home.Queue()); err == nil {
+	if fi, err := os.Lstat(o.env.Home.Queue()); err == nil {
 		at = store.StampOf(fi)
 	}
 	if unchanged(o.queue, at) {
@@ -236,21 +238,79 @@ func ValidateWebhook(raw string) error {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return errors.New("use an absolute webhook URL without userinfo or a fragment")
 	}
-	ip, _ := netip.ParseAddr(u.Hostname())
-	if u.Scheme != "https" && !(u.Scheme == "http" && ip.IsLoopback()) {
+	ip, ipErr := netip.ParseAddr(u.Hostname())
+	if ipErr == nil {
+		ip = ip.Unmap()
+		if forbiddenWebhookAddr(ip) {
+			return errors.New("webhook address cannot be unspecified, link-local or multicast")
+		}
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && ipErr == nil && ip.IsLoopback()) {
 		return errors.New("use HTTPS, or HTTP on a literal loopback address")
 	}
 	return nil
 }
 
+// forbiddenWebhookAddr reports whether ip is never a valid outbound webhook destination
+// (unspecified, link-local including cloud metadata 169.254.169.254, or multicast).
+func forbiddenWebhookAddr(ip netip.Addr) bool {
+	return !ip.IsValid() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast()
+}
+
+// safeWebhookDial resolves address and refuses forbidden IPs, and refuses loopback IPs unless
+// the target URL named a literal loopback address, preventing DNS rebinding to loopback or
+// cloud metadata endpoints.
+func safeWebhookDial(dialer *net.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			ip = ip.Unmap()
+			if forbiddenWebhookAddr(ip) {
+				return nil, errors.New("webhook destination address is refused")
+			}
+			return dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		}
+		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, err
+		}
+		var lastErr error
+		for _, ip := range ips {
+			ip = ip.Unmap()
+			if forbiddenWebhookAddr(ip) || ip.IsLoopback() {
+				lastErr = errors.New("webhook destination resolved to a refused address")
+				continue
+			}
+			conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+			lastErr = err
+		}
+		if lastErr == nil {
+			lastErr = errors.New("webhook destination resolved to no usable address")
+		}
+		return nil, lastErr
+	}
+}
+
 func NewWebhooks(home store.Home, urls []string, creds *Creds, log *log.Logger) (*Webhooks, error) {
+	for i, u := range urls {
+		if err := ValidateWebhook(u); err != nil {
+			return nil, fmt.Errorf("webhook %d: %w", i+1, err)
+		}
+	}
 	ob, err := baseline(home, time.Now)
 	if err != nil {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
-	return &Webhooks{ob: ob, urls: urls, creds: creds, log: log, client: &http.Client{
+	transport.DialContext = safeWebhookDial(&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second})
+	return &Webhooks{ob: ob, urls: slices.Clone(urls), creds: creds, log: log, client: &http.Client{
 		Transport: transport, Timeout: 5 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}, nil
@@ -334,8 +394,15 @@ func (h *Webhooks) post(ctx context.Context, url string, body []byte) (retry boo
 	if err != nil {
 		return false, errors.New("cannot build HTTP request")
 	}
+	var secret string
+	if h.creds != nil {
+		secret = h.creds.Load().Secret
+	}
+	if secret == "" {
+		return false, errors.New("webhook signing secret is not set")
+	}
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(h.creds.Load().Secret))
+	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(stamp + "."))
 	mac.Write(body)
 	req.Header.Set("Content-Type", "application/json")

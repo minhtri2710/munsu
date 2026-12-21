@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -92,6 +93,9 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodHead {
+		return
+	}
 	tick, quiet := time.NewTicker(s.tick), time.Now()
 	defer tick.Stop()
 	// A stop appends task.stopped just after it moves the dir into its record, so a run seen
@@ -100,14 +104,28 @@ func (s *server) events(w http.ResponseWriter, r *http.Request) {
 	grace, stopped := stopGrace, false
 	for {
 		for _, ev := range page.Events {
-			data, _ := json.Marshal(ev)
-			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Kind, data)
+			data, err := json.Marshal(ev)
+			if err != nil {
+				s.log.Printf("encode event %d of task %s: %v", ev.Seq, id, err)
+				return
+			}
+			kind := strings.Map(func(r rune) rune {
+				if r == '\r' || r == '\n' || r == 0 {
+					return -1
+				}
+				return r
+			}, ev.Kind)
+			if _, err := fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, kind, data); err != nil {
+				return
+			}
 			after, quiet = ev.Seq, time.Now()
 			stopped = stopped || ev.Kind == taskdir.EventTaskStopped
 		}
 		off = page.Next
 		if time.Since(quiet) >= keepAlive {
-			fmt.Fprint(w, ": keep-alive\n\n")
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return
+			}
 			quiet = time.Now()
 		}
 		if !live && !page.More {

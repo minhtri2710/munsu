@@ -24,11 +24,25 @@ func TestWebhookURL(t *testing.T) {
 		{"http://localhost:9000/events", false},
 		{"https://user:pass@receiver.example/events", false},
 		{"https://receiver.example/events#fragment", false},
+		{"https://169.254.169.254/latest/meta-data", false},
+		{"https://0.0.0.0/events", false},
+		{"https://[fe80::1]/events", false},
+		{"https://224.0.0.1/events", false},
+		{"https://127.0.0.1:9443/events", true},
 		{"/events", false},
 	} {
 		if err := ValidateWebhook(c.url); (err == nil) != c.good {
 			t.Errorf("%s: %v, want accepted=%v", c.url, err, c.good)
 		}
+	}
+	h := store.Home{Root: t.TempDir()}
+	if _, err := NewWebhooks(h, []string{"https://169.254.169.254/meta"}, NewCreds(Keys{}), nil); err == nil {
+		t.Error("NewWebhooks accepted a link-local metadata URL")
+	}
+	wh, err := NewWebhooks(h, []string{"http://127.0.0.1:9000/events"}, NewCreds(Keys{}), nil)
+	noErr(t, err)
+	if retry, err := wh.post(t.Context(), "http://127.0.0.1:9000/events", []byte("{}")); retry || err == nil {
+		t.Errorf("post with empty signing secret: retry=%v err=%v, want non-retryable error", retry, err)
 	}
 }
 
