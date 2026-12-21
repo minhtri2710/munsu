@@ -18,12 +18,14 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -159,32 +161,63 @@ func TestRunBeatsFirst(t *testing.T) {
 			}
 		})
 	}
+	// A failed watch.beat write cancels the watcher's jobs and still waits for a running one: a due
+	// schedule's start, entered before the write fails, sees the cancellation, and until it is
+	// released the watcher has not returned, keeps watch.pid and holds watch.lock. The bubble's
+	// sleep is fake time and its Wait proves the watcher is blocked, not merely slow; a watcher
+	// that never returns, or a start never cancelled, is the bubble's deadlock, never a hang.
 	t.Run("watch.beat write error drains in-flight jobs before dropping watch.lock", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
-		f.start("t1", "")
-		dir := f.plugin("pager", "done", nil)
-		noErr(t, os.WriteFile(filepath.Join(dir, "done.sh"), []byte("sleep 0.15\ntouch "+filepath.Join(dir, "finished")+"\n"), 0o600))
-		f.handIn("t1")
-		var calls atomic.Int32
-		now := f.sys.now
-		f.sys.now = func() time.Time {
-			if calls.Add(1) == 3 {
-				_ = os.Remove(f.e.Home.WatchBeat())
-				_ = os.Mkdir(f.e.Home.WatchBeat(), 0o700)
+		noErr(t, errors.Join(os.MkdirAll(f.e.Home.Schedules(), 0o700),
+			store.WriteYAML(f.e.Home.Schedules("daily.yaml"), schedule.Spec{Name: "daily", Cron: "@daily", Project: "p", Brief: "review"}),
+			store.WriteYAML(f.e.Home.Schedules("daily.state.yaml"), schedule.State{FirstSeen: f.clock.AddDate(0, 0, -10)})))
+		synctest.Test(t, func(t *testing.T) {
+			entered, cancelled, release := make(chan string), make(chan struct{}), make(chan struct{})
+			var finished atomic.Bool
+			f.sys.sleep = time.Sleep
+			f.sys.startSchedule = func(ctx context.Context, _ schedule.Spec, id string) error {
+				entered <- id
+				<-ctx.Done()
+				close(cancelled)
+				<-release
+				finished.Store(true)
+				return nil
 			}
-			return now()
-		}
-		end, err := run(context.Background(), f.e, f.sys, false)
-		if end != Ran || err == nil {
-			t.Fatalf("run = (%v, %v), want (Ran, non-nil error)", end, err)
-		}
-		if exists(f.e.Home.WatchPID()) {
-			t.Fatal("watch.pid still exists after watch.beat error return")
-		}
-		if held, herr := store.Held(f.e.Home.WatchLock(), 0); herr != nil || held {
-			t.Fatalf("watch.lock held=%v err=%v after return", held, herr)
-		}
+			type result struct {
+				end End
+				err error
+			}
+			done := make(chan result, 1)
+			go func() { end, err := run(context.Background(), f.e, f.sys, false); done <- result{end, err} }()
+			free := sync.OnceFunc(func() { close(release) })
+			defer free()
+			if id := <-entered; !strings.HasPrefix(id, "daily.") {
+				t.Errorf("started %q, want the daily schedule's task", id)
+			}
+			// The first pass wrote its ready beat and sleeps; the next beat is due and cannot be written.
+			synctest.Wait()
+			noErr(t, errors.Join(os.Remove(f.e.Home.WatchBeat()), os.Mkdir(f.e.Home.WatchBeat(), 0o700)))
+			f.advance(panePoll)
+			<-cancelled
+			synctest.Wait()
+			select {
+			case r := <-done:
+				t.Fatalf("run returned %v, %v while its schedule job ran", r.end, r.err)
+			default:
+			}
+			if held, err := store.Held(f.e.Home.WatchLock(), 0); err != nil || !held || !exists(f.e.Home.WatchPID()) {
+				t.Fatalf("while the job runs: watch.lock held %v, %v; watch.pid there %v", held, err, exists(f.e.Home.WatchPID()))
+			}
+			free()
+			r := <-done
+			if r.end != Ran || r.err == nil || !strings.Contains(r.err.Error(), "watch.beat") || !finished.Load() {
+				t.Fatalf("run = (%v, %v), job finished %v; want Ran, the watch.beat write error, after the job", r.end, r.err, finished.Load())
+			}
+			if held, err := store.Held(f.e.Home.WatchLock(), 0); err != nil || held || exists(f.e.Home.WatchPID()) {
+				t.Fatalf("after return: watch.lock held %v, %v; watch.pid there %v", held, err, exists(f.e.Home.WatchPID()))
+			}
+		})
 	})
 }
 
