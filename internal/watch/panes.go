@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -42,26 +41,7 @@ const (
 	// unlogged. gcInterval throttles repeat git gc --auto calls per project root.
 	gcWait     = 10 * time.Minute
 	gcInterval = 10 * time.Minute
-	// stuckAfter is three times the slowest start in the Human-run proof logs (claude, about 19 s).
-	stuckAfter = 60 * time.Second
 )
-
-type seen struct {
-	started bool // a hook state or ready marker was seen
-	closed  bool // the attention window closed: started, or an ack of this generation
-	gone    bool // its exit was handled
-	hash    [32]byte
-	since   time.Time // the screen last changed, its quiet_ignore lines aside
-	// away is the first of the unbroken proven reads that show none of a needs_input flag's
-	// markers on a screen other than the one it was set on, or, while the hook state is input,
-	// that the adapter proves back at its empty composer under the input line of mtime awayOf.
-	away, awayOf time.Time
-	// input is the mtime of the input hook line a flag already covers, so a line the flag was
-	// cleared past raises nothing again; over is the mtime of the input line its screen proved
-	// answered, so it holds no ring; peeked is the hook state's mtime young last read; turn is
-	// the mtime of the last turn end nudge weighed.
-	input, over, peeked, turn time.Time
-}
 
 func (w *watcher) panes() {
 	w.mu.Lock()
@@ -152,19 +132,11 @@ func (w *watcher) inputDue(t *task.Task, s string, gen int) bool {
 	}
 	data, err := sd.ReadBusy()
 	// A line that may raise is read again each pass until a full poll covers it.
-	if err == nil && w.raises(harness.ParseHookState(data, gen), fi, sn) {
+	if err == nil && sn.raises(harness.ParseHookState(data, gen), fi.ModTime(), w.born) {
 		return true
 	}
 	sn.peeked = fi.ModTime()
 	return false
-}
-
-// raises reports an input hook line, as fi stats it, that may raise needs_input: one no flag
-// covered yet, written since this watcher started. claude writes nothing when a person denies
-// a permission, so a line from before is stale as often as not; a dialog it left showing is
-// still flagged by the screen's markers.
-func (w *watcher) raises(hs harness.HookState, fi os.FileInfo, sn *seen) bool {
-	return hs.Input && fi != nil && !fi.ModTime().Equal(sn.input) && !fi.ModTime().Before(w.born)
 }
 
 // paneRead is what a poll's host calls found off mu, for the seat generation and ident it read:
@@ -184,20 +156,15 @@ func sameRun(gen int, id proc.Ident, now int, nid proc.Ident) bool {
 	return gen == now && id.PID == nid.PID && id.SameStart(nid)
 }
 
-// hookState is seat s's hook state for generation gen and the mtime it was read at, stat before
-// read: an input line whose dialog sn proved gone (seen.over) reads as idle, since it waits on no
-// one.
+// hookState is seat s's hook state for generation gen as seen.hook weighs it, and the mtime it
+// was read at, stat before read.
 func (w *watcher) hookState(t *task.Task, s string, gen int, sn *seen) (harness.HookState, time.Time) {
 	var stamp time.Time
 	if fi, err := os.Lstat(w.seatDir(t, s).Busy()); err == nil {
 		stamp = fi.ModTime()
 	}
 	data, _ := w.seatDir(t, s).ReadBusy()
-	hs := harness.ParseHookState(data, gen)
-	if hs.Input && !stamp.IsZero() && sn != nil && stamp.Equal(sn.over) {
-		hs.Busy = harness.Idle
-	}
-	return hs, stamp
+	return sn.hook(harness.ParseHookState(data, gen), stamp), stamp
 }
 
 // poll checks one seat's pane, its host calls off mu and without the flock; then polled acts
@@ -343,142 +310,80 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if err := cmp.Or(err, ferr); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, key{"busy", tag}, fmt.Sprintf("read the hook state of %s: %v; its screen alone tells its turns", tag, err))
 	}
+	var stamp time.Time
+	if fi != nil {
+		stamp = fi.ModTime()
+	}
 	hs := harness.ParseHookState(data, st.Gen)
-	sn.started = sn.started || hs.Busy != harness.Unknown || hs.Ended || a.Ready(screen)
-	// The poll that closes the window still matches its own screen.
-	hooked := sn.closed
-	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
-		sn.closed = true
-	}
-	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: hs.Ended})
-	// A dialog the harness reported, input, is needs_input when no code shows on the screen; the
-	// screen's markers and the hook raise it through the one attention path below.
-	if hs.Input && fi != nil && st.Attention != "" {
-		sn.input = fi.ModTime()
-	} else if !ok && w.raises(hs, fi, sn) {
-		code, ok = harness.NeedsInput, true
-	}
+	open, _ := a.Attention(screen, harness.Window{Ended: hs.Ended})
+	shut, _ := a.Attention(screen, harness.Window{Hooked: true, Ended: hs.Ended})
 	// An open window that is Ended lets every code's markers match.
 	_, shows := a.Attention(screen, harness.Window{Ended: true})
-	// claude writes nothing when a person denies a permission, and a dialog no marker matches
-	// changes the screen as it redraws, so while the hook state is input only the empty composer
-	// proves its dialog gone, flagged or not, even on the screen the flag was set on, as a dialog
-	// denied before the first read leaves. Each input line, another dialog, starts it again.
-	clears := harness.ClearsWithScreen(st.Attention) && st.AttentionHash != "" && st.AttentionHash != screenHash(screen)
-	var of time.Time
-	if hs.Input && fi != nil {
-		clears = (st.Attention == "" || harness.ClearsWithScreen(st.Attention)) && a.EmptyComposer(screen)
-		of = fi.ModTime()
-	}
-	if shows || !clears || !of.Equal(sn.awayOf) {
-		sn.away = time.Time{}
-	}
-	if !shows && clears && sn.away.IsZero() {
-		sn.away, sn.awayOf = w.sys.now(), of
-	}
-	gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
-	if gone && hs.Input && fi != nil {
-		sn.over = fi.ModTime()
-	}
-	if st.Attention != "" {
-		// A later input line is another dialog, not progress past this one, nor is an ack before it.
-		since := st.AttentionAt
-		if hs.Input && fi != nil && fi.ModTime().After(since) {
-			since = fi.ModTime()
-		}
-		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && hs.Busy != harness.Unknown && !hs.Input || w.acked(t, s, since)
-		switch {
-		case ok && code != st.Attention:
-			// A code seat.yaml did not record is matched again in the same window next poll.
-			if !w.attention(t, s, st, code, screen, "") {
-				sn.closed = hooked
-			}
-		case !shows && (fresh || gone):
-			w.answered(t, s, st)
-		}
-		return false
-	}
+	p := sn.poll(pollObs{
+		hook:        hs,
+		stamp:       stamp,
+		screen:      screenRead{open: open, shut: shut, shows: shows, ready: a.Ready(screen), empty: a.EmptyComposer(screen), hash: screenHash(screen)},
+		flag:        flag{st.Attention, st.AttentionAt, st.AttentionHash},
+		start:       id.Start,
+		born:        w.born,
+		silentAfter: t.Layout.Watch.SilentAfter,
+		noNudge:     t.Layout.Watch.NoNudge,
+		acked:       func(since time.Time) bool { return w.acked(t, s, since) },
+		overdue:     func() bool { return reader && w.overdue(t) },
+		canSilent:   func() bool { return t.CanGoSilent(s, st, data) },
+	}, w.sys.now())
 	switch {
-	case ok:
-		if !w.attention(t, s, st, code, screen, "") {
-			sn.closed = hooked
-		} else if hs.Input && fi != nil {
-			sn.input = fi.ModTime()
-		}
-	case reader && w.lapsed(t, s, "review_timeout"):
-	case hs.Failed:
+	case p.raise != "":
+		sn.raised(p, w.attention(t, s, st, p.raise, screen, ""))
+	case p.answered:
+		w.answered(t, s, st)
+	case p.absent:
+		w.absent(t, s, "review_timeout")
+	case p.failed:
 		w.toLead(t, t.NoticeKey(task.NoticeFailed, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
-	case t.CanGoSilent(s, st, data) && !(hs.Input && fi != nil && fi.ModTime().Equal(sn.over)) && w.sys.now().Sub(sn.since) >= t.Layout.Watch.SilentAfter:
+	case p.silent:
 		w.toLead(t, t.NoticeKey(task.NoticeSilent, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
-	if !ok && hs.Ended && !hs.Failed && fi != nil {
-		w.nudge(t, s, st, sn, fi.ModTime())
+	if !p.nudge.IsZero() {
+		w.nudge(t, s, st, p.nudge)
 	}
-	// The key tells it once per generation, for any access, apart from silent's case above.
-	if !ok && !sn.closed && w.sys.now().Sub(sn.since) >= stuckAfter {
+	if p.stuck {
 		w.toLead(t, t.NoticeKey(task.NoticeStuck, s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its start screen has not changed for over a minute and no hook state, ready marker or ack came; it may be a dialog munsu has no marker for, or a slow start. munsu presses nothing: look with munsu attach %[1]s.", tag, st.Gen))
 	}
 	return false
 }
 
-// nudgeCap is the reminders a seat gets per round; nudgeGap is how far apart the turn ends
-// they follow must be.
-const (
-	nudgeCap = 2
-	nudgeGap = time.Minute
-)
-
-// nudge weighs seat s's turn end at end, unless it weighed it already: while the seat owes its
-// round's hand-in or verdict, has no attention, hold or unacked mail, and its layout allows,
-// it gets a reminder, up to nudgeCap a round on turn ends nudgeGap apart, then the lead gets
-// one notice. The reminders in its inbox, keyed by the turn end, are the record, so a watcher
-// restart sends none again. Its doorbell rings behind the same guards as any mail, so it never
-// types into a pane someone types in.
-func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, sn *seen, end time.Time) {
-	if end.Equal(sn.turn) || t.Layout.Watch.NoNudge {
-		return
-	}
-	sn.turn = end
+// nudge weighs seat s's turn end at end, which seen.poll passed on once: while the seat owes
+// its round's hand-in or verdict, has no hold or unacked mail, it gets a reminder, or the lead
+// a notice, as nudgeFor decides. The reminders in its inbox, keyed by the turn end, are the
+// record, so a watcher restart sends none again. Its doorbell rings behind the same guards as
+// any mail, so it never types into a pane someone types in.
+func (w *watcher) nudge(t *task.Task, s string, st *taskdir.Seat, end time.Time) {
 	round, what, ok := w.owes(t, s, st)
 	if !ok || exists(w.seatDir(t, s).Hold()) || len(w.unacked(box{t, s})) > 0 {
 		return
 	}
+	tag := seatTag(t, s)
 	ents, err := os.ReadDir(w.seatDir(t, s).Inbox())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		w.once(t.ID, key{"nudge", seatTag(t, s)}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", seatTag(t, s), err))
+		w.once(t.ID, key{"nudge", tag}, fmt.Sprintf("read the inbox of %s: %v; it gets no reminder", tag, err))
 		return
 	}
-	// A turn end any round's reminder names was weighed, as a restarted watcher finds after a
-	// round failed meanwhile; sent and last count this round's.
-	sent, last := 0, time.Time{}
-	pre := t.NoticeKey(task.NoticeNudge, s).String() + "_"
-	for _, d := range ents {
-		rn, ns, _ := strings.Cut(strings.TrimPrefix(d.Name(), pre), "_")
-		at, err := strconv.ParseInt(ns, 10, 64)
-		if !strings.HasPrefix(d.Name(), pre) || err != nil {
-			continue
-		}
-		if at == end.UnixNano() {
-			return
-		}
-		if rn == strconv.Itoa(round) {
-			sent, last = sent+1, time.Unix(0, max(at, last.UnixNano()))
-		}
+	names := make([]string, len(ents))
+	for i, d := range ents {
+		names[i] = d.Name()
 	}
-	tag := seatTag(t, s)
-	// The lead's notice follows the first turn end past the cap; the gap spaces only reminders.
-	if sent < nudgeCap && sent > 0 && end.Sub(last) < nudgeGap {
-		return
-	}
-	if sent >= nudgeCap {
+	act, sent := nudgeFor(names, t.NoticeKey(task.NoticeNudge, s).String()+"_", round, end)
+	switch act {
+	case nudgeLead:
 		w.toLead(t, t.NoticeKey(task.NoticeNudge, s, round, "lead"), fmt.Sprintf("seat %s ended its turn again without %s for round %d, after %d reminders; munsu sends it no more. Look with munsu attach %s.", tag, what, round, nudgeCap, tag))
-		return
+	case nudgeRemind:
+		step := "hand in with munsu done -m SUMMARY once your work is committed"
+		if what == "a verdict" {
+			step = "end with munsu done PASS|FAIL|BLOCKED -m REASONS"
+		}
+		w.notice(box{t, s}, t.NoticeKey(task.NoticeNudge, s, round, end.UnixNano()), fmt.Sprintf("your turn ended, and task %s still has no %s from you for round %d: %s. If you are waiting on an answer, go on waiting. (reminder %d of %d)", t.ID, strings.TrimPrefix(what, "a "), round, step, sent+1, nudgeCap))
 	}
-	step := "hand in with munsu done -m SUMMARY once your work is committed"
-	if what == "a verdict" {
-		step = "end with munsu done PASS|FAIL|BLOCKED -m REASONS"
-	}
-	w.notice(box{t, s}, t.NoticeKey(task.NoticeNudge, s, round, end.UnixNano()), fmt.Sprintf("your turn ended, and task %s still has no %s from you for round %d: %s. If you are waiting on an answer, go on waiting. (reminder %d of %d)", t.ID, strings.TrimPrefix(what, "a "), round, step, sent+1, nudgeCap))
 }
 
 // owes reports the round seat s, read as st, owes what for: a hand-in writer, the round its next
@@ -514,12 +419,17 @@ func (w *watcher) owes(t *task.Task, s string, st *taskdir.Seat) (round int, wha
 // pane: alive, dead or never started. absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
-	due, err := t.RoundDue()
-	if err != nil || w.sys.now().Before(due) {
+	if !w.overdue(t) {
 		return false
 	}
 	w.absent(t, s, why)
 	return true
+}
+
+// overdue reports t's open round past review_timeout; a round file that cannot be read is not.
+func (w *watcher) overdue(t *task.Task) bool {
+	due, err := t.RoundDue()
+	return err == nil && !w.sys.now().Before(due)
 }
 
 // exited handles a seat whose process is gone, as r read it. A pane the host kept, as tmux
@@ -593,8 +503,7 @@ func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
 }
 
 func (w *watcher) kept(t *task.Task, s string, a *harness.Adapter, sn *seen, rd pane.Screen) {
-	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))); h != sn.hash {
-		sn.hash, sn.since = h, w.sys.now()
+	if sn.show(sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))), w.sys.now()) {
 		w.save(t, s, rd)
 	}
 }
@@ -1108,33 +1017,29 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	sn := w.seen[seenKey(b.addr(), st.Gen)]
 	hs, stamp := w.hookState(t, b.seat, st.Gen, sn)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
-	// A dialog waits on a person, so even a steer never types into it.
-	hold := wait
-	if hs.Busy == harness.Working {
-		if !steer || hs.Input {
-			return busy
-		}
-		hold = busy
+	hold, stop := ringHold(hs, steer)
+	if stop {
+		return hold
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Harnesses())
 	var rd pane.Screen
 	var rerr error
 	w.off(func() { rd, rerr = host.Read(pane.SeatAddr(b.addr()), id, 0) })
-	screen := rd.Shown()
-	if err != nil || rerr != nil || st.Attention != "" {
-		return hold
+	r := ringRead{hook: hs, started: sn != nil && sn.started, read: err == nil && rerr == nil && st.Attention == "", stamp: stamp}
+	if r.read {
+		screen := rd.Shown()
+		r.ready = a.Ready(screen)
+		_, r.shows = a.Attention(screen, harness.Window{Ended: hs.Ended})
 	}
-	if !(hs.Busy != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
-		return hold
+	r.same = func() bool {
+		now, nid, err := w.seatDir(t, b.seat).ReadSeat()
+		return err == nil && sameRun(st.Gen, id, now.Gen, nid) && !now.Retired && now.Attention == "" && !exists(w.seatDir(t, b.seat).Hold())
 	}
-	if _, ok := a.Attention(screen, harness.Window{Ended: hs.Ended}); ok {
-		return hold
+	r.again = func() time.Time {
+		_, again := w.hookState(t, b.seat, st.Gen, sn)
+		return again
 	}
-	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || !sameRun(st.Gen, id, now.Gen, nid) || now.Retired || now.Attention != "" || exists(w.seatDir(t, b.seat).Hold()) {
-		return hold
-	}
-	// A hook line written while the pane was read, as a dialog opening, is read on a later pass.
-	if _, again := w.hookState(t, b.seat, st.Gen, sn); !again.Equal(stamp) {
+	if !r.rings() {
 		return hold
 	}
 	w.off(func() { err = host.Ring(pane.SeatAddr(b.addr()), id) })
