@@ -1,11 +1,14 @@
 package watch
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -92,22 +96,84 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		w.once(t.ID, key{"deliver", p}, err.Error())
 		return
 	}
-	// A header that runs past what HeadOf read may hold a from: line it did not see.
-	if !h.StampedBy(o.Sender) || !whole {
-		if err := tasks.Stamp(p, f, fi.ModTime(), o.Sender); err != nil {
+	if o.From != taskdir.Lead {
+		// Seat-originated mail must never be hard-linked from a seat-writable dir into an inbox:
+		// an open writable fd or second hard link in rw/ would let the seat rewrite the message's
+		// from: header after delivery. Copy and stamp from the already-open fd into a fresh inode
+		// inside the destination inbox instead.
+		if err := deliverStamped(tasks, f, dst, fi.ModTime(), o.Sender); err != nil && !errors.Is(err, fs.ErrExist) {
 			w.once(t.ID, key{"deliver", p}, err.Error())
 			return
 		}
-	}
-	// EEXIST is a pass that linked p and died before it removed p.
-	if err := tasks.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
-		w.once(t.ID, key{"deliver", p}, err.Error())
-		return
+	} else {
+		// A header that runs past what HeadOf read may hold a from: line it did not see.
+		if !h.StampedBy(o.Sender) || !whole {
+			if err := tasks.Stamp(p, f, fi.ModTime(), o.Sender); err != nil {
+				w.once(t.ID, key{"deliver", p}, err.Error())
+				return
+			}
+		}
+		// EEXIST is a pass that linked p and died before it removed p.
+		if err := tasks.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+			w.once(t.ID, key{"deliver", p}, err.Error())
+			return
+		}
 	}
 	if o.Capped {
 		w.sent[o.Sender] = append(w.sent[o.Sender], w.sys.now())
 	}
 	tasks.RemoveAll(p)
+}
+
+// deliverStamped writes a fresh inode inside dst's dir (contained in tasks), reading from f with
+// every header from: line replaced by a single leading "from: <sender>\n", preserving mtime at,
+// then links it to dst so an existing dst returns fs.ErrExist untouched.
+func deliverStamped(tasks taskdir.Dir, f *os.File, dst string, at time.Time, sender string) error {
+	rel, err := filepath.Rel(string(tasks), dst)
+	if err != nil {
+		return err
+	}
+	rt, err := tasks.Root()
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	tmp, name, err := store.CreateTempAt(rt, filepath.Dir(rel))
+	if err != nil {
+		return err
+	}
+	defer rt.Remove(name)
+	r, wr := bufio.NewReader(f), bufio.NewWriter(tmp)
+	_, err = wr.WriteString("from: " + sender + "\n")
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	for start, drop := true, false; err == nil; {
+		l, rerr := r.ReadSlice('\n')
+		if start && string(l) == "\n" {
+			if _, err = wr.Write(l); err == nil {
+				_, err = io.Copy(wr, r)
+			}
+			break
+		}
+		if start {
+			drop = bytes.HasPrefix(l, []byte("from: "))
+		}
+		if !drop {
+			_, err = wr.Write(l)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		start = rerr != bufio.ErrBufferFull
+		if start {
+			err = cmp.Or(err, rerr)
+		}
+	}
+	if err = cmp.Or(err, wr.Flush(), tmp.Sync(), tmp.Close(), rt.Chtimes(name, at, at)); err != nil {
+		return err
+	}
+	return store.LinkAt(rt, name, rel)
 }
 
 // keyPart is name as part of a notice key: a name that is not a uuid is keyed by its sha256, so a

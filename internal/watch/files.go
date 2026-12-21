@@ -163,19 +163,7 @@ func (w *watcher) readSeatCached(tag string, d taskdir.SeatDir) seatRead {
 		return seatRead{st: st, id: id, err: err}
 	}
 	if c, hit := w.seatSnap[tag]; hit && c.seatAt == sat && c.hasID == hasID && (!hasID || c.identAt == iat) {
-		stCopy := c.st
-		if c.st.Launch != nil {
-			l := *c.st.Launch
-			stCopy.Launch = &l
-		}
-		if c.st.Usage != nil {
-			u := *c.st.Usage
-			stCopy.Usage = &u
-		}
-		if c.st.Collecting != nil {
-			cl := *c.st.Collecting
-			stCopy.Collecting = &cl
-		}
+		stCopy := cloneSeat(c.st)
 		if !hasID {
 			return seatRead{st: &stCopy, err: fs.ErrNotExist}
 		}
@@ -183,24 +171,31 @@ func (w *watcher) readSeatCached(tag string, d taskdir.SeatDir) seatRead {
 	}
 	st, id, err := w.memo.readSeat(d)
 	if st != nil && (err == nil || errors.Is(err, fs.ErrNotExist)) {
-		stSave := *st
-		if st.Launch != nil {
-			l := *st.Launch
-			stSave.Launch = &l
-		}
-		if st.Usage != nil {
-			u := *st.Usage
-			stSave.Usage = &u
-		}
-		if st.Collecting != nil {
-			cl := *st.Collecting
-			stSave.Collecting = &cl
-		}
-		w.seatSnap[tag] = seatCache{seatAt: sat, st: stSave, identAt: iat, hasID: err == nil && hasID, id: id}
+		w.seatSnap[tag] = seatCache{seatAt: sat, st: cloneSeat(*st), identAt: iat, hasID: err == nil && hasID, id: id}
 	} else {
 		delete(w.seatSnap, tag)
 	}
 	return seatRead{st: st, id: id, err: err}
+}
+
+func cloneSeat(st taskdir.Seat) taskdir.Seat {
+	if st.Launch != nil {
+		l := *st.Launch
+		st.Launch = &l
+	}
+	if st.Usage != nil {
+		u := *st.Usage
+		st.Usage = &u
+	}
+	if st.Collecting != nil {
+		cl := *st.Collecting
+		st.Collecting = &cl
+	}
+	if st.Adopted != nil {
+		ad := *st.Adopted
+		st.Adopted = &ad
+	}
+	return st
 }
 
 // sidebar shows each seat's status beside its pane, and per host with a sidebar how many seats

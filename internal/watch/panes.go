@@ -279,8 +279,11 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	if state != proc.Alive {
 		sn.away = time.Time{}
 		if state == proc.Dead && !sn.gone && r.read {
-			sn.gone = true
-			kill = w.exited(t, s, st, a, r)
+			var kept bool
+			kill, kept = w.exited(t, s, st, a, r)
+			if kept {
+				sn.gone = true
+			}
 		}
 		if reader && full {
 			why := "review_timeout"
@@ -443,14 +446,16 @@ func (w *watcher) overdue(t *task.Task) bool {
 // reason is kept in seats/<s>/exit, so a restarted watcher, which finds the pane it closed gone,
 // still gives the one the lead was told. A reason that could not be kept leaves the pane open,
 // so a later read still finds it kept.
-func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Adapter, r *paneRead) (kill bool) {
-	why, kept := w.exitWhy(t, s, st.Gen)
+func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Adapter, r *paneRead) (kill, kept bool) {
+	why, ok := w.exitWhy(t, s, st.Gen)
+	kept = ok
 	rd, err, other := r.rd, r.err, r.other
 	last := rd.Shown()
 	if why == "" {
 		why = r.why
 		kept = kept && w.keep(t, s, st.Gen, why)
 	}
+	kill = kept && why != taskdir.RunsOther
 	head, next := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s), fmt.Sprintf("Restart it with munsu restart %s/%s", t.ID, s)
 	switch why {
 	case taskdir.PaneGone:
@@ -475,14 +480,14 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
 		w.attention(t, s, st, code, last, why)
-		return kept
+		return kill, kept
 	}
 	if st.Attention != "" {
 		st.ClearAttention()
 		w.saveSeat(t, s, st)
 	}
 	if t.Layout.Roles[st.Role].Access == layout.AccessRead && w.lapsed(t, s, "exit") {
-		return kept
+		return kill, kept
 	}
 	text := head + task.Evidence(last) + "\n" + next
 	if rd, open, _ := t.ReaderRound(s); open && stop == "" && t.Layout.Roles[st.Role].Access == layout.AccessRead {
@@ -491,7 +496,7 @@ func (w *watcher) exited(t *task.Task, s string, st *taskdir.Seat, a *harness.Ad
 		}
 	}
 	w.toLead(t, t.NoticeKey(task.NoticeExit, s, st.Gen), text)
-	return kept
+	return kill, kept
 }
 
 func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
@@ -642,6 +647,7 @@ func (w *watcher) saveSeat(t *task.Task, s string, st *taskdir.Seat) bool {
 		w.log(err.Error())
 		return false
 	}
+	delete(w.seatSnap, seatTag(t, s))
 	return true
 }
 

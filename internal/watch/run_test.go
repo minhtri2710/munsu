@@ -159,6 +159,33 @@ func TestRunBeatsFirst(t *testing.T) {
 			}
 		})
 	}
+	t.Run("watch.beat write error drains in-flight jobs before dropping watch.lock", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.start("t1", "")
+		dir := f.plugin("pager", "done", nil)
+		noErr(t, os.WriteFile(filepath.Join(dir, "done.sh"), []byte("sleep 0.15\ntouch "+filepath.Join(dir, "finished")+"\n"), 0o600))
+		f.handIn("t1")
+		var calls atomic.Int32
+		now := f.sys.now
+		f.sys.now = func() time.Time {
+			if calls.Add(1) == 3 {
+				_ = os.Remove(f.e.Home.WatchBeat())
+				_ = os.Mkdir(f.e.Home.WatchBeat(), 0o700)
+			}
+			return now()
+		}
+		end, err := run(context.Background(), f.e, f.sys, false)
+		if end != Ran || err == nil {
+			t.Fatalf("run = (%v, %v), want (Ran, non-nil error)", end, err)
+		}
+		if exists(f.e.Home.WatchPID()) {
+			t.Fatal("watch.pid still exists after watch.beat error return")
+		}
+		if held, herr := store.Held(f.e.Home.WatchLock(), 0); herr != nil || held {
+			t.Fatalf("watch.lock held=%v err=%v after return", held, herr)
+		}
+	})
 }
 
 // It is not parallel: Run logs through the default logger.

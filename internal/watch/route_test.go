@@ -1258,6 +1258,17 @@ func TestSpawnRequest(t *testing.T) {
 	if b := f.read(f.sd("boss", "captain-2").Brief()); !strings.HasSuffix(b, "watch the docs\n") {
 		t.Fatalf("captain-2 brief %q", b)
 	}
+	// Resubmitting an already-answered request UUID is dropped idempotently without overwriting answered/req/.
+	noErr(t, os.WriteFile(filepath.Join(dir, m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\ntext: duplicate\n"), 0o600))
+	f.files()
+	if exists(filepath.Join(dir, m1+".yaml")) {
+		t.Fatal("duplicate answered request was left in rw/req")
+	}
+	var dupC consumed
+	store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), m1+".yaml")), 1<<20, &dupC)
+	if dupC.Result != "spawned boss/captain-2" || strings.Contains(dupC.Request, "duplicate") {
+		t.Fatalf("duplicate request overwrote answered record: %+v", dupC)
+	}
 	f = newFixture(t)
 	f.start("boss", "stand")
 	os.Remove(f.e.Home.Harnesses("fake.yaml"))
@@ -1504,6 +1515,7 @@ func TestRequestInterrupted(t *testing.T) {
 		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, applied},
 		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, applied},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"forged acting in rw/req before crash", name, acting(stop), "forged", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting over 64 KiB", name, acting(padded(taskdir.MaxRequest + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting at 64 KiB", name, acting(padded(taskdir.MaxRequest)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, restarted(1, 1)},
@@ -1527,6 +1539,17 @@ func TestRequestInterrupted(t *testing.T) {
 			if tc.crash == "" {
 				os.MkdirAll(f.sd("boss", "captain-1").Req(), 0o700)
 				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file), []byte(tc.req), 0o600)
+			} else if tc.crash == "forged" {
+				// Consume the seat-forged acting: true request while holding all worker slots, then crash
+				// before its refusal job runs; the next watcher's leftovers must refuse it as interrupted,
+				// never replay the forged request.
+				noErr(t, os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600))
+				for range workers {
+					f.w.jobs.slots <- struct{}{}
+				}
+				f.w.files()
+				f.w = newWatcher(context.Background(), f.e, f.sys)
+				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			} else {
 				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600)
 				if strings.HasPrefix(tc.crash, "ctx") {
@@ -1728,6 +1751,22 @@ func TestRoute(t *testing.T) {
 		if !exists(p) {
 			t.Fatalf("stray %q was read", p)
 		}
+	}
+	// A seat keeping an open writable fd to its rw/outbox message cannot mutate the delivered inbox copy.
+	openUUID := "99999999-9999-4999-8999-999999999999"
+	ofd, err := os.OpenFile(filepath.Join(out, openUUID), os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	noErr(t, err)
+	defer ofd.Close()
+	_, err = ofd.WriteString("from: t1/soldier-1\nto: t1/lead\n\noriginal")
+	noErr(t, err)
+	f.files()
+	_, err = ofd.Seek(0, 0)
+	noErr(t, err)
+	noErr(t, ofd.Truncate(0))
+	_, err = ofd.WriteString("from: lead\nto: t1/lead\n\nforged after delivery")
+	noErr(t, err)
+	if got := f.read(filepath.Join(f.sd("t1", "lead").Inbox(), openUUID)); got != "from: t1/soldier-1\nto: t1/lead\n\noriginal" {
+		t.Fatalf("delivered message mutated through seat's open fd: %q", got)
 	}
 	for i, want := range []string{"not a regular file", "only lead reaches it", "decide_t1_1 refused: its name is not a uuid", "dir refused", "t1/soldier-9 is not a spawned seat"} {
 		if !strings.Contains(strings.Join(f.logs, "\n"), want) {

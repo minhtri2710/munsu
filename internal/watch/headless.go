@@ -94,16 +94,27 @@ func (w *watcher) headless(t *task.Task, s string, ps *pass) {
 	}
 }
 
+// hasHeadlessRole reports whether t's layout declares any headless role.
+func hasHeadlessRole(t *task.Task) bool {
+	for _, r := range t.Layout.Roles {
+		if r.Headless {
+			return true
+		}
+	}
+	return false
+}
+
 // fastStartHeadless scans tasks for headless seats that have no ident yet and dispatches their
 // off-mu launch jobs immediately, before w.files() spends time routing, locking, and checking
 // doorbells/sidebar across all other tasks. No task flock is taken here: startHeadlessOffMu
-// acquires the flock and re-validates task and seat state before launching.
+// acquires the flock and re-validates task and seat state before launching. Pre-flock seat reads
+// bypass ps.seats so w.try always re-checks seat.yaml/ident under the task flock.
 func (w *watcher) fastStartHeadless(ts []*task.Task, ps *pass) {
 	if w.ctx.Err() != nil {
 		return
 	}
 	for _, t := range ts {
-		if w.starting[t.ID] > 0 {
+		if w.starting[t.ID] > 0 || !hasHeadlessRole(t) {
 			continue
 		}
 		for _, s := range w.seatNames(ps, t.ID) {
@@ -114,7 +125,7 @@ func (w *watcher) fastStartHeadless(ts []*task.Task, ps *pass) {
 			if _, err := os.Lstat(w.seatDir(t, s).Ident()); !errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			r := w.readSeat(ps, t, s)
+			r := w.readSeatCached(seatTag(t, s), w.seatDir(t, s))
 			st, ierr := r.st, r.err
 			if st == nil || st.Role == "" || st.Retired {
 				continue
@@ -279,14 +290,21 @@ func (w *watcher) collectDead(k *task.Task, s string, gen int, id proc.Ident) {
 	if w.busy[what] {
 		return
 	}
+	w.busy[what] = true
 	w.starting[k.ID]++
-	w.job("headless collect "+tag, what, func() {
+	w.jobs.Go("headless collect "+tag, func() {
+		w.mu.Lock()
 		defer func() {
+			delete(w.busy, what)
 			w.starting[k.ID]--
 			if w.starting[k.ID] <= 0 {
 				delete(w.starting, k.ID)
 			}
+			w.mu.Unlock()
 		}()
+		if w.ctx.Err() != nil {
+			return
+		}
 		w.locked(w.ctx, k, func(t *task.Task) {
 			st, now, ierr := w.seatDir(t, s).ReadSeat()
 			if ierr != nil || st == nil || st.Role == "" || st.Retired || !sameRun(gen, id, st.Gen, now) {
@@ -315,6 +333,7 @@ func (w *watcher) collectDead(k *task.Task, s string, gen int, id proc.Ident) {
 // not keep, which a later pass tries again.
 func (w *watcher) collect(t *task.Task, s string, st *taskdir.Seat) (res harness.Result, data []byte, perr, err error) {
 	res, data, perr, err = t.Collect(w.e, s, st)
+	delete(w.seatSnap, seatTag(t, s))
 	if err != nil {
 		w.once(t.ID, key{"collect", seatTag(t, s)}, fmt.Sprintf("collect headless seat %s: %v", seatTag(t, s), err))
 	}
