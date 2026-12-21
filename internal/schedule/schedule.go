@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,8 +33,8 @@ type State struct {
 	Starting  time.Time `yaml:"starting,omitempty" json:"starting,omitempty"`
 }
 
-// Entry is one listed schedule. Error is why its spec does not load; such an entry has no
-// state or next fire, and run, pause and resume refuse it until it is fixed or removed.
+// Entry is one listed schedule. Error is why its spec or state does not load; such an entry has
+// no next fire, and run, pause and resume refuse an unloadable spec until it is fixed or removed.
 type Entry struct {
 	Spec  `yaml:",inline"`
 	State `yaml:",inline"`
@@ -132,7 +133,8 @@ func List(h store.Home, now time.Time) ([]Entry, error) {
 		}
 		st, err := ReadState(h, name, now)
 		if err != nil {
-			return nil, err
+			out = append(out, Entry{Spec: s, Error: err.Error()})
+			continue
 		}
 		c, _ := Parse(s.Cron)
 		base := st.LastFire
@@ -204,7 +206,7 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		st.Skipped = true
 		st.LastError = "skipped: previous task is still live"
 	} else {
-		st.LastTask = name + "." + now.Format("20060102-1504")
+		st.LastTask = nextTaskID(name, now, st.LastTask)
 		st.Starting = now
 		// Persist the claim before starting: a crash must not replay a due window.
 		if err := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); err != nil {
@@ -254,6 +256,62 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		return st, writeErr
 	}
 	return st, err
+}
+
+// nextTaskID chooses the task id for a fire of name at now. The primary form is
+// "<name>.<YYYYMMDD-HHMM>"; if that matches prev (for example on a forced re-run in the same
+// minute or during a DST fall-back repeated hour) or has already been disambiguated for this
+// minute, it advances a numeric suffix while staying within task.ValidateID's 40-char limit.
+func nextTaskID(name string, now time.Time, prev string) string {
+	stamp := now.Format("20060102-1504")
+	base := name + "." + stamp
+	compactStamp := now.Format("060102-1504")
+	// Check whether prev belongs to this minute (either full base or compact fallback form).
+	n := 0
+	switch {
+	case prev == base:
+		n = 2
+	case strings.HasPrefix(prev, base+"."):
+		if k, err := strconv.Atoi(strings.TrimPrefix(prev, base+".")); err == nil && k >= 2 {
+			n = k + 1
+		}
+	default:
+		if idx := strings.Index(prev, "."+compactStamp+"."); idx > 0 {
+			prefix := prev[:idx]
+			rest := prev[idx+1+len(compactStamp)+1:]
+			if strings.HasPrefix(name, prefix) || prefix == "s" {
+				if k, err := strconv.Atoi(rest); err == nil && k >= 2 {
+					n = k + 1
+				}
+			}
+		}
+	}
+	if n == 0 {
+		return base
+	}
+	for {
+		suffix := "." + strconv.Itoa(n)
+		if len(base)+len(suffix) <= 40 {
+			cand := base + suffix
+			if cand != prev && task.ValidateID(cand) == nil {
+				return cand
+			}
+		} else {
+			maxName := 40 - len(suffix) - 1 - len(compactStamp)
+			head := name
+			if len(head) > maxName {
+				head = strings.TrimRight(head[:maxName], ".-")
+				if head == "" {
+					head = "s"
+				}
+			}
+			cand := head + "." + compactStamp + suffix
+			if cand != prev && task.ValidateID(cand) == nil {
+				return cand
+			}
+		}
+		n++
+	}
 }
 
 func (e Engine) Pass(ctx context.Context) {
