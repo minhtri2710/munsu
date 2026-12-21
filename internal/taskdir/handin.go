@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"time"
 )
@@ -59,7 +58,7 @@ func (task Dir) KeepWait(d SeatDir, req string, w HandinWait) error {
 // Waits are the waits of d's pending hand-ins; a hand-in with no wait file has none. err is why
 // the hand-ins or a wait cannot be read, beside the waits that could.
 func (d SeatDir) Waits() (out []HandinWait, err error) {
-	ents, err := os.ReadDir(d.Handin())
+	ents, err := d.task().readDir(d.Handin())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}

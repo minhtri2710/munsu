@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,7 +139,7 @@ func (d Dir) ObservedYAML(name string) string { return d.at("observed", name+".y
 // munsu could have made is no seat. A missing seats dir holds none; one that cannot be read
 // returns its error, so no caller reads a task's seats as gone.
 func (d Dir) SeatNames() ([]string, error) {
-	ents, err := os.ReadDir(d.Seats())
+	ents, err := d.readDir(d.Seats())
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
@@ -289,6 +290,61 @@ func (d Dir) readNoFollow(p string, max int64) ([]byte, error) {
 	}
 	defer f.Close()
 	return readBounded(f, p, max)
+}
+
+// readDirAt lists directory rel inside rt, opening with O_DIRECTORY so non-directories fail
+// with an "open" PathError while staying confined to rt.
+func readDirAt(rt *os.Root, rel string) ([]fs.DirEntry, error) {
+	f, err := rt.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		// os.Root.OpenFile emits Op "openat", whereas os.ReadDir emits "open"; doctor, stop, and
+		// verify tests pin the "open <path>: not a directory" error format.
+		var pe *fs.PathError
+		if errors.As(err, &pe) && pe.Op == "openat" {
+			return nil, &fs.PathError{Op: "open", Path: pe.Path, Err: pe.Err}
+		}
+		return nil, err
+	}
+	defer f.Close()
+	ents, err := f.ReadDir(-1)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return cmp.Compare(a.Name(), b.Name()) })
+	return ents, nil
+}
+
+// readDir lists directory p inside d through os.Root so escaping symlinks are refused.
+func (d Dir) readDir(p string) ([]fs.DirEntry, error) {
+	var ents []fs.DirEntry
+	err := d.do(func(rt *os.Root, r []string) error {
+		var err error
+		ents, err = readDirAt(rt, r[0])
+		return err
+	}, p)
+	return ents, err
+}
+
+// lstat stats p inside d through os.Root without following a leaf symlink.
+func (d Dir) lstat(p string) (fs.FileInfo, error) {
+	var fi fs.FileInfo
+	err := d.do(func(rt *os.Root, r []string) error {
+		var err error
+		fi, err = rt.Lstat(r[0])
+		return err
+	}, p)
+	return fi, err
+}
+
+// stat stats p inside d through os.Root, following only symlinks that stay inside d.
+func (d Dir) stat(p string) (fs.FileInfo, error) {
+	var fi fs.FileInfo
+	err := d.do(func(rt *os.Root, r []string) error {
+		var err error
+		fi, err = rt.Stat(r[0])
+		return err
+	}, p)
+	return fi, err
 }
 
 // ReadFile reads regular file p inside d through os.Root, refusing escaping symlinks and
