@@ -139,31 +139,79 @@ func TestFire(t *testing.T) {
 				t.Fatalf("%s ids = %v, want %v", tc.name, got, tc.want)
 			}
 		}
-		// DST fall-back repeated local hour: two distinct instants format to the same YYYYMMDD-HHMM.
+		// DST fall-back repeated local hour: non-adjacent fires across the repeated hour
+		// (01:00 EDT -> 01:30 EDT -> 01:00 EST -> 01:30 EST) and the nearest non-repeated
+		// hour (02:00 EST) must produce distinct valid ids, with no tag outside the fold.
 		ny, err := time.LoadLocation("America/New_York")
 		if err != nil {
 			t.Fatal(err)
 		}
-		// 2026-11-01 01:30 EDT (05:30Z) and 01:30 EST (06:30Z).
-		first := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny)
-		second := first.Add(time.Hour)
-		if first.Format("20060102-1504") != second.Format("20060102-1504") {
-			t.Fatalf("expected repeated local wall time, got %s vs %s", first, second)
-		}
-		var dstIDs []string
-		for _, at := range []time.Time{first, second} {
-			e := Engine{
-				Home:  h,
-				Now:   func() time.Time { return at },
-				Live:  func(string) bool { return false },
-				Start: func(_ context.Context, _ Spec, id string) error { dstIDs = append(dstIDs, id); return nil },
+		for _, tc := range []struct {
+			name string
+			at   []time.Time
+			want []string
+		}{
+			{
+				name: "daily",
+				at: []time.Time{
+					time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny),  // 01:00 EDT (first pass)
+					time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny), // 01:30 EDT (intervening)
+					time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny),  // 01:00 EST (repeated)
+					time.Date(2026, 11, 1, 6, 0, 30, 0, time.UTC).In(ny), // 01:00 EST (same-minute rerun)
+					time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).In(ny), // 01:30 EST (repeated)
+					time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC).In(ny),  // 02:00 EST (nearest non-repeated)
+				},
+				want: []string{
+					"daily.20261101-0100",
+					"daily.20261101-0130",
+					"daily.20261101-0100r",
+					"daily.20261101-0100r.2",
+					"daily.20261101-0130r",
+					"daily.20261101-0200",
+				},
+			},
+			{
+				name: longName,
+				at: []time.Time{
+					time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny),  // 01:00 EDT
+					time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny),  // 01:00 EST (repeated, max-len name)
+					time.Date(2026, 11, 1, 6, 0, 15, 0, time.UTC).In(ny), // 01:00 EST (same-minute rerun)
+					time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC).In(ny),  // 02:00 EST (nearest non-repeated)
+				},
+				want: []string{
+					longName + ".20261101-0100",
+					longName + ".261101-0100r",
+					longName[:25] + ".261101-0100r.2",
+					longName + ".20261101-0200",
+				},
+			},
+		} {
+			var got []string
+			seen := map[string]bool{}
+			for _, at := range tc.at {
+				e := Engine{
+					Home: h,
+					Now:  func() time.Time { return at },
+					Live: func(string) bool { return false },
+					Start: func(_ context.Context, _ Spec, id string) error {
+						if err := task.ValidateID(id); err != nil {
+							t.Errorf("invalid task id %q: %v", id, err)
+						}
+						if seen[id] {
+							t.Errorf("duplicate task id %q at %s", id, at)
+						}
+						seen[id] = true
+						got = append(got, id)
+						return nil
+					},
+				}
+				if _, err := e.Fire(context.Background(), tc.name, true); err != nil {
+					t.Fatalf("DST Fire(%s, %s): %v", tc.name, at, err)
+				}
 			}
-			if _, err := e.Fire(context.Background(), "daily", true); err != nil {
-				t.Fatalf("DST Fire(%s): %v", at, err)
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Fatalf("DST %s ids = %v, want %v", tc.name, got, tc.want)
 			}
-		}
-		if len(dstIDs) != 2 || dstIDs[0] != "daily.20261101-0130" || dstIDs[1] != "daily.20261101-0130.2" {
-			t.Fatalf("DST ids = %v, want [daily.20261101-0130 daily.20261101-0130.2]", dstIDs)
 		}
 	})
 	t.Run("List degrades per entry on corrupt state file", func(t *testing.T) {

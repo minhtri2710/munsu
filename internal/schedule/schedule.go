@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -258,60 +259,60 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 	return st, err
 }
 
-// nextTaskID chooses the task id for a fire of name at now. The primary form is
-// "<name>.<YYYYMMDD-HHMM>"; if that matches prev (for example on a forced re-run in the same
-// minute or during a DST fall-back repeated hour) or has already been disambiguated for this
-// minute, it advances a numeric suffix while staying within task.ValidateID's 40-char limit.
+// repeatedLocalMinute reports whether now falls in the repeated wall-clock window after a
+// backwards zone offset transition (such as a DST fall-back).
+func repeatedLocalMinute(now time.Time) bool {
+	start, _ := now.ZoneBounds()
+	if start.IsZero() {
+		return false
+	}
+	_, curOff := now.Zone()
+	_, prevOff := start.Add(-time.Second).Zone()
+	if prevOff <= curOff {
+		return false
+	}
+	return now.Sub(start) < time.Duration(prevOff-curOff)*time.Second
+}
+
+// taskIDAt builds the seq-th (1-based) task id for a fire of name at now. Normal first fires use
+// "<name>.<YYYYMMDD-HHMM>"; repeated DST fall-back minutes append "r" to the timestamp so they
+// never collide with earlier fires from the first pass of the repeated hour, and seq >= 2 appends
+// ".<seq>". When that exceeds task.ValidateID's 40-char limit (for names near the 26-char cap),
+// it compacts the year to two digits and trims name from the right.
+func taskIDAt(name string, now time.Time, repeated bool, seq int) string {
+	tag := ""
+	if repeated {
+		tag = "r"
+	}
+	suffix := ""
+	if seq > 1 {
+		suffix = "." + strconv.Itoa(seq)
+	}
+	if full := name + "." + now.Format("20060102-1504") + tag + suffix; len(full) <= 40 {
+		return full
+	}
+	tail := "." + now.Format("060102-1504") + tag + suffix
+	head := name
+	if maxName := 40 - len(tail); len(head) > maxName {
+		head = strings.TrimRight(head[:maxName], ".-")
+	}
+	return head + tail
+}
+
+// nextTaskID chooses the task id for a fire of name at now, advancing seq when prev already
+// holds a canonical id for this minute.
 func nextTaskID(name string, now time.Time, prev string) string {
-	stamp := now.Format("20060102-1504")
-	base := name + "." + stamp
-	compactStamp := now.Format("060102-1504")
-	// Check whether prev belongs to this minute (either full base or compact fallback form).
-	n := 0
-	switch {
-	case prev == base:
-		n = 2
-	case strings.HasPrefix(prev, base+"."):
-		if k, err := strconv.Atoi(strings.TrimPrefix(prev, base+".")); err == nil && k >= 2 {
-			n = k + 1
-		}
-	default:
-		if idx := strings.Index(prev, "."+compactStamp+"."); idx > 0 {
-			prefix := prev[:idx]
-			rest := prev[idx+1+len(compactStamp)+1:]
-			if strings.HasPrefix(name, prefix) || prefix == "s" {
-				if k, err := strconv.Atoi(rest); err == nil && k >= 2 {
-					n = k + 1
-				}
-			}
+	repeated := repeatedLocalMinute(now)
+	first := taskIDAt(name, now, repeated, 1)
+	if prev == first {
+		return taskIDAt(name, now, repeated, 2)
+	}
+	if i := strings.LastIndexByte(prev, '.'); i >= 0 {
+		if k, err := strconv.Atoi(prev[i+1:]); err == nil && k >= 2 && k < math.MaxInt && prev == taskIDAt(name, now, repeated, k) {
+			return taskIDAt(name, now, repeated, k+1)
 		}
 	}
-	if n == 0 {
-		return base
-	}
-	for {
-		suffix := "." + strconv.Itoa(n)
-		if len(base)+len(suffix) <= 40 {
-			cand := base + suffix
-			if cand != prev && task.ValidateID(cand) == nil {
-				return cand
-			}
-		} else {
-			maxName := 40 - len(suffix) - 1 - len(compactStamp)
-			head := name
-			if len(head) > maxName {
-				head = strings.TrimRight(head[:maxName], ".-")
-				if head == "" {
-					head = "s"
-				}
-			}
-			cand := head + "." + compactStamp + suffix
-			if cand != prev && task.ValidateID(cand) == nil {
-				return cand
-			}
-		}
-		n++
-	}
+	return first
 }
 
 func (e Engine) Pass(ctx context.Context) {
