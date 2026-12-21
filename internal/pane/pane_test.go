@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1295,6 +1296,39 @@ func TestPaneRecordOwner(t *testing.T) {
 			}
 		})
 	}
+	t.Run("concurrent record.own preserves every server entry", func(t *testing.T) {
+		rec := herdrRecord(filepath.Join(t.TempDir(), "herdr.yaml"))
+		const workers = 12
+		start := make(chan struct{})
+		errs := make(chan error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				errs <- rec.own(fmt.Sprintf("/srv-%d.sock", i), fmt.Sprintf("w%d", i))
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("record.own: %v", err)
+			}
+		}
+		o, err := rec.read()
+		if err != nil || len(o.Owned) != workers {
+			t.Fatalf("record = %d entries, %v; want %d", len(o.Owned), err, workers)
+		}
+		for i := range workers {
+			srv, want := fmt.Sprintf("/srv-%d.sock", i), fmt.Sprintf("w%d", i)
+			if got, err := rec.lookup(srv); err != nil || got != want {
+				t.Fatalf("lookup(%q) = %q, %v; want %q", srv, got, err, want)
+			}
+		}
+	})
 }
 
 func TestAdopt(t *testing.T) {

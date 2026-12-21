@@ -312,7 +312,16 @@ func (r record) lookup(server string) (string, error) {
 	return "", err
 }
 
+// own records place as munsu's on server, serializing the read-modify-write through a lock file
+// beside r.path so concurrent spawns never clobber each other's entries.
 func (r record) own(server, place string) error {
+	lk, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(r.path+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	})
+	if err != nil {
+		return err
+	}
+	defer store.Unflock(lk)
 	o, err := r.read()
 	if err != nil {
 		return err

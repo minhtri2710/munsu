@@ -326,6 +326,9 @@ func TestAcquireInspectRelease(t *testing.T) {
 		{"clone", false, "leftover"},
 		{"clone", true, "leftover"},
 		{"clone", false, "leftover-commit"},
+		{"clone", false, "leftover-corrupt-gitdir"},
+		{"clone", false, "leftover-corrupt-ref"},
+		{"clone", false, "leftover-absent-branch"},
 	} {
 		prim, first, second := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
@@ -363,15 +366,32 @@ func TestAcquireInspectRelease(t *testing.T) {
 				git(t, prim, "worktree", "add", "-q", "--detach", bystander, second)
 				os.RemoveAll(bystander)
 			}
-			if tc.branch == "leftover-commit" {
+			switch tc.branch {
+			case "leftover-commit":
 				git(t, dest, "commit", "--allow-empty", "-q", "-m", "work")
 				tip = git(t, dest, "rev-parse", "HEAD")
+			case "leftover-corrupt-gitdir":
+				noErr(t, os.Remove(filepath.Join(dest, ".git", "HEAD")))
+			case "leftover-corrupt-ref":
+				noErr(t, os.WriteFile(filepath.Join(dest, ".git", "refs", "heads", spec.Branch), []byte("not-a-sha\n"), 0o644))
+			case "leftover-absent-branch":
+				git(t, dest, "checkout", "-q", "--detach", second)
+				git(t, dest, "branch", "-q", "-D", spec.Branch)
 			}
 		}
 		tree, err := p.Acquire(ctx, spec)
 		if tc.branch == "leftover-commit" && tc.provider == "clone" {
 			if err == nil || !strings.Contains(err.Error(), "holds commits") || git(t, dest, "rev-parse", "HEAD") != tip {
 				t.Errorf("clone with a commit only in it: err %v, want a refusal that leaves the commit %s", err, tip)
+			}
+			continue
+		}
+		if (tc.branch == "leftover-corrupt-gitdir" || tc.branch == "leftover-corrupt-ref") && tc.provider == "clone" {
+			if err == nil || !strings.Contains(err.Error(), "nothing removed") {
+				t.Errorf("%s: err %v, want fail-closed refusal", tc.branch, err)
+			}
+			if _, serr := os.Stat(dest); serr != nil {
+				t.Errorf("%s: dest removed on refusal: %v", tc.branch, serr)
 			}
 			continue
 		}

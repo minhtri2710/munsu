@@ -44,11 +44,14 @@ type acpClient struct {
 	// act gets an acpTool line for each tool call update, for Activity.
 	act io.Writer
 	id  int
-	// mu holds a write to the agent, and session, which a cancel reads.
-	mu sync.Mutex
+	// mu serializes writes to w and protects session, the only field shared between
+	// RunACP/call and cancel. cost, msgID, text, fresh and id are owned solely by the
+	// RunACP goroutine.
+	mu      sync.Mutex
+	session string
 
-	session, msgID string
-	text           strings.Builder
+	msgID string
+	text  strings.Builder
 	// fresh is a tool call since the last reply chunk: the next chunk starts a new reply.
 	fresh bool
 	// cost is the session's cost the last usage_update gave, unset for none; one in another
@@ -71,10 +74,16 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w, act: act}
 	c.sc.Buffer(nil, 8<<20)
 	returned := make(chan struct{})
-	stopCancel := context.AfterFunc(ctx, func() { c.cancel(r, grace, returned) })
+	cancelDone := make(chan struct{})
+	stopCancel := context.AfterFunc(ctx, func() {
+		defer close(cancelDone)
+		c.cancel(r, grace, returned)
+	})
 	defer func() {
 		close(returned)
-		stopCancel()
+		if !stopCancel() {
+			<-cancelDone
+		}
 	}()
 	var init struct {
 		ProtocolVersion int `json:"protocolVersion"`
@@ -114,7 +123,7 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 		} `json:"usage"`
 	}
 	text := []map[string]string{{"type": "text", "text": prompt}}
-	err := c.call("session/prompt", map[string]any{"sessionId": c.session, "prompt": text}, &done)
+	err := c.call("session/prompt", map[string]any{"sessionId": sess.SessionID, "prompt": text}, &done)
 	// A turn that fails still reports the cost its updates gave before.
 	var t tally
 	t.cost(c.cost, true)
@@ -141,27 +150,38 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 // grace passes or at once when it cannot ask, unless RunACP returns first.
 func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}) {
 	if c.mu.TryLock() {
+		select {
+		case <-done:
+			c.mu.Unlock()
+			return
+		default:
+		}
 		session := c.session
 		if session != "" {
-			c.w.SetWriteDeadline(time.Now().Add(grace))
+			_ = c.w.SetWriteDeadline(time.Now().Add(grace))
 			_ = c.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}})
 		}
 		c.mu.Unlock()
 		if session != "" {
+			timer := time.NewTimer(grace)
+			defer timer.Stop()
 			select {
 			case <-done:
 				return
-			case <-time.After(grace):
+			case <-timer.C:
 			}
 		}
 	}
+	// Set deadlines without taking c.mu: if RunACP is blocked in c.write holding c.mu (e.g. a
+	// full pipe to a hung agent), SetWriteDeadline is what unblocks it, and defer waits for
+	// cancelDone before RunACP returns so r and w stay open until cancel exits.
 	select {
 	case <-done:
 		return
 	default:
 	}
-	r.SetReadDeadline(time.Unix(1, 0))
-	c.w.SetWriteDeadline(time.Unix(1, 0))
+	_ = r.SetReadDeadline(time.Unix(1, 0))
+	_ = c.w.SetWriteDeadline(time.Unix(1, 0))
 }
 
 // call sends request method and reads the agent's messages until its answer, which it decodes
@@ -268,7 +288,10 @@ func (c *acpClient) update(m acpMsg) {
 			} `json:"cost"`
 		} `json:"update"`
 	}
-	if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.SessionID != c.session {
+	c.mu.Lock()
+	session := c.session
+	c.mu.Unlock()
+	if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.SessionID != session {
 		return
 	}
 	u := p.Update

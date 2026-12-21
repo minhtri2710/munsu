@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -755,6 +756,40 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	if got := e.list(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list %+v", got)
 	}
+	t.Run("concurrent reads and mutations are race-free", func(t *testing.T) {
+		e := newEnv(t)
+		e.install("a", "hooks: [start]", "commands: [ship]")
+		e.install("b", "hooks: [start]")
+		e.enable("a", "")
+		e.enable("b", "p")
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				for range 15 {
+					_ = e.p.Configured()
+					_ = e.p.Active("p")
+					_ = e.p.Disabled("a", "p")
+					_, _ = e.p.Declares("ship")
+					_ = e.p.Run(context.Background(), []string{"b"}, Call{Hook: hook.Start, Project: "p"})
+				}
+			}()
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 15 {
+				_ = e.p.Disable("a", "p")
+				_ = e.p.Enable("a", "p", core)
+			}
+		}()
+		close(start)
+		wg.Wait()
+	})
 }
 
 func TestListInstalled(t *testing.T) {

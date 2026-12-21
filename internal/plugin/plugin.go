@@ -320,7 +320,21 @@ func (p *Host) quarantine(name, cause string, judged config.Pin) error {
 }
 
 func (p *Host) Enable(name, project string, core []string) error {
-	if err := p.c.HasProject(project); err != nil {
+	p.mu.Lock()
+	err := p.c.HasProject(project)
+	var scopes []string
+	if err == nil {
+		scopes = []string{project}
+		if project == "" {
+			for _, s := range slices.Sorted(maps.Keys(p.c.Projects)) {
+				if !slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
+					scopes = append(scopes, s)
+				}
+			}
+		}
+	}
+	p.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	m, err := p.load(name)
@@ -332,17 +346,10 @@ func (p *Host) Enable(name, project string, core []string) error {
 			return broken{fmt.Errorf("plugin %s command %q collides with a core command", name, c)}
 		}
 	}
-	scopes := []string{project}
-	if project == "" {
-		scopes = append(scopes, slices.Sorted(maps.Keys(p.c.Projects))...)
-	}
 	for _, s := range scopes {
 		scope := " --project " + s
 		if s == "" {
 			scope = ""
-		}
-		if s != project && slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
-			continue
 		}
 		for _, o := range p.Active(s) {
 			om, _ := p.load(o)
@@ -376,7 +383,10 @@ func (p *Host) Enable(name, project string, core []string) error {
 }
 
 func (p *Host) Disable(name, project string) error {
-	if err := p.c.HasProject(project); err != nil {
+	p.mu.Lock()
+	err := p.c.HasProject(project)
+	p.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	return p.record(project, func(c *config.Config) { toggle(c, name, project, del, add) })
@@ -441,23 +451,35 @@ const (
 // Configured is the status of each plugin config.yaml enables or disables, for the defaults and
 // each project; it reads no plugins dir listing.
 func (p *Host) Configured() []Status {
+	type entry struct {
+		project string
+		names   []string
+		state   State
+	}
+	p.mu.Lock()
+	entries := []entry{
+		{"", slices.Clone(p.c.Plugins.Enabled), Enabled},
+		{"", slices.Clone(p.c.Plugins.Disabled), Disabled},
+	}
+	for _, name := range slices.Sorted(maps.Keys(p.c.Projects)) {
+		pc := p.c.Projects[name]
+		entries = append(entries,
+			entry{name, slices.Clone(pc.Plugins), Enabled},
+			entry{name, slices.Clone(pc.DisabledPlugins), Disabled},
+		)
+	}
+	p.mu.Unlock()
 	var out []Status
-	list := func(project string, names []string, state State) {
-		for _, n := range names {
-			s := Status{Name: n, Source: source(n), Project: project, State: state}
+	for _, e := range entries {
+		for _, n := range e.names {
+			s := Status{Name: n, Source: source(n), Project: e.project, State: e.state}
 			m, cause, _ := p.check(n)
-			if state == Enabled && cause != "" {
+			if e.state == Enabled && cause != "" {
 				s.State, s.Cause = Quarantined, cause
 			}
 			s.Commands = p.commands(n, m)
 			out = append(out, s)
 		}
-	}
-	list("", p.c.Plugins.Enabled, Enabled)
-	list("", p.c.Plugins.Disabled, Disabled)
-	for _, name := range slices.Sorted(maps.Keys(p.c.Projects)) {
-		list(name, p.c.Projects[name].Plugins, Enabled)
-		list(name, p.c.Projects[name].DisabledPlugins, Disabled)
 	}
 	return out
 }
@@ -513,6 +535,12 @@ func source(name string) string {
 }
 
 func (p *Host) Active(project string) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.activeLocked(project)
+}
+
+func (p *Host) activeLocked(project string) []string {
 	pc := p.c.Projects[project]
 	var out []string
 	for _, n := range slices.Concat(p.c.Plugins.Enabled, pc.Plugins) {
@@ -526,7 +554,9 @@ func (p *Host) Active(project string) []string {
 // Disabled reports whether name is inactive for project because the Human disabled it, there or
 // for all projects, not because it was never enabled.
 func (p *Host) Disabled(name, project string) bool {
-	return !slices.Contains(p.Active(project), name) &&
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !slices.Contains(p.activeLocked(project), name) &&
 		(slices.Contains(p.c.Plugins.Disabled, name) || slices.Contains(p.c.Projects[project].DisabledPlugins, name))
 }
 
@@ -663,12 +693,14 @@ func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 }
 
 func (p *Host) Declares(command string) (declared bool, unreadable []string) {
+	p.mu.Lock()
 	names := slices.Clone(p.c.Plugins.Enabled)
 	for _, project := range slices.Sorted(maps.Keys(p.c.Projects)) {
 		for _, n := range p.c.Projects[project].Plugins {
 			names = add(names, n)
 		}
 	}
+	p.mu.Unlock()
 	for _, n := range names {
 		m, err := p.load(n)
 		if m == nil {
@@ -737,8 +769,11 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Outp
 	if command {
 		args = append([]string{"command", c.Hook.String()}, c.Args...)
 	}
+	p.mu.Lock()
+	cfg := p.c.Projects[c.Project].PluginKeys[name]
+	p.mu.Unlock()
 	data, err := json.Marshal(map[string]any{"v": 1, args[0]: c.Hook.String(), "event": c.Event, "context": c.Context,
-		"config": p.c.Projects[c.Project].PluginKeys[name], "git_argv": worktree.GitArgv()})
+		"config": cfg, "git_argv": worktree.GitArgv()})
 	if err != nil {
 		return Output{}, "", err
 	}

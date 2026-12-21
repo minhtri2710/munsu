@@ -122,4 +122,42 @@ func TestRunACP(t *testing.T) {
 			}
 		})
 	}
+	// Cancel racing with session establishment, usage updates, and RunACP return must neither race
+	// nor deadlock across concurrent turns.
+	t.Run("cancel races with session, cost updates and return", func(t *testing.T) {
+		for i := range 20 {
+			toAgent, fromClient, err := os.Pipe()
+			noErr(t, err)
+			fromAgent, toClient, err := os.Pipe()
+			noErr(t, err)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				defer toClient.Close()
+				sc := bufio.NewScanner(toAgent)
+				for _, turn := range [][]string{{init}, {sess}, {say("x"), cost, ended}} {
+					if !sc.Scan() {
+						return
+					}
+					for _, l := range turn {
+						_, _ = io.WriteString(toClient, l+"\n")
+					}
+				}
+				for sc.Scan() {
+				}
+			}()
+			ctx, cancel := context.WithCancel(t.Context())
+			go func(delay time.Duration) {
+				time.Sleep(delay)
+				cancel()
+			}(time.Duration(i%5) * time.Millisecond)
+			var act bytes.Buffer
+			_, _ = RunACP(ctx, fromAgent, fromClient, &act, "/tree", "read the diff", 5*time.Millisecond)
+			cancel()
+			fromClient.Close()
+			fromAgent.Close()
+			toAgent.Close()
+			<-done
+		}
+	})
 }

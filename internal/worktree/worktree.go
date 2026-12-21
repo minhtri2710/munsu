@@ -657,14 +657,25 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 
 // keepsWork refuses while a writer's clone at dest holds a commit of the branch that the primary
 // lacks or that s.Base does not contain: the branch lives only in the clone, so vacating dest
-// would lose it.
+// would lose it. Any error reading dest or its git dir fails closed rather than treating an
+// unreadable or corrupt clone as having no work to keep; only a missing dest or a valid git dir
+// where the branch ref genuinely does not exist allows vacating dest.
 func (c clone) keepsWork(ctx context.Context, s Spec) error {
-	if _, err := os.Lstat(s.Dest); err != nil {
+	if _, err := os.Lstat(s.Dest); errors.Is(err, fs.ErrNotExist) {
 		return nil
+	} else if err != nil {
+		return err
 	}
-	tip, err := c.in(s.Primary).Run(ctx, "--git-dir", filepath.Join(s.Dest, ".git"), "rev-parse", "--verify", "-q", "refs/heads/"+s.Branch)
+	gitDir := filepath.Join(s.Dest, ".git")
+	tip, err := c.in(s.Primary).Run(ctx, "--git-dir", gitDir, "rev-parse", "--verify", "-q", "refs/heads/"+s.Branch)
 	if err != nil {
-		return nil
+		// git rev-parse --verify -q exits 1 with empty stderr solely when the ref does not exist;
+		// gitError wraps exit status with stderr when non-empty (dropping *exec.ExitError), so
+		// NoRef is false on broken-ref warnings and fatal errors (exit 128).
+		if NoRef(err) {
+			return nil
+		}
+		return fmt.Errorf("cannot verify whether the clone at %s holds commits of branch %s; nothing removed: %w", s.Dest, s.Branch, err)
 	}
 	if _, err := c.in(s.Primary).Run(ctx, "merge-base", "--is-ancestor", tip, s.Base); err != nil {
 		return fmt.Errorf("the clone at %s holds commits of branch %s that %s does not have; nothing removed", s.Dest, s.Branch, s.Base)
