@@ -17,7 +17,7 @@ func Argv(title, body string, sound bool) ([]string, error) {
 		if sound {
 			show += ` sound name "Glass"`
 		}
-		return []string{p, "-e", "on run argv", "-e", show, "-e", "end run", title, body}, err
+		return []string{p, "-e", "on run argv", "-e", show, "-e", "end run", "--", title, body}, err
 	}
 	p, err := lookPath("notify-send")
 	hint := "--hint=boolean:suppress-sound:true"

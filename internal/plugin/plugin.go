@@ -201,6 +201,7 @@ func (p *Host) execSum(path string) (string, error) {
 		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
 	defer f.Close()
+	now := time.Now()
 	fi, err := f.Stat()
 	if err != nil {
 		return "", fmt.Errorf("exec %s: %w", path, reason(err))
@@ -209,7 +210,7 @@ func (p *Host) execSum(path string) (string, error) {
 	p.mu.Lock()
 	c, ok := p.cache[path]
 	p.mu.Unlock()
-	if ok && c.stamp == stamp {
+	if ok && c.stamp == stamp && stamp.Settled(now) {
 		return c.sum, nil
 	}
 	h := sha256.New()
@@ -217,9 +218,11 @@ func (p *Host) execSum(path string) (string, error) {
 		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
 	s := hex.EncodeToString(h.Sum(nil))
-	p.mu.Lock()
-	p.cache[path] = cachedSum{stamp, s}
-	p.mu.Unlock()
+	if stamp.Settled(now) {
+		p.mu.Lock()
+		p.cache[path] = cachedSum{stamp, s}
+		p.mu.Unlock()
+	}
 	return s, nil
 }
 

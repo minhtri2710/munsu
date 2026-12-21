@@ -114,6 +114,19 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if err := Rename(dir, from, filepath.Join(dir, "empty")); !errors.Is(err, fs.ErrExist) || !strings.Contains(fmt.Sprint(err), "rename "+from+" "+filepath.Join(dir, "empty")) {
 		t.Errorf("rename onto an empty dir: %v, want fs.ErrExist naming both paths", err)
 	}
+	// Rename into a missing parent dir refuses with ErrNotExist instead of renaming onto root.
+	if err := Rename(dir, filepath.Join(to, "moved"), filepath.Join(dir, "no-such-parent", "x")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("rename into missing parent: %v, want fs.ErrNotExist", err)
+	}
+	// LockDir refuses a symlink rather than locking its target.
+	symDir := filepath.Join(dir, "symdir")
+	if err := os.Symlink(wd, symDir); err != nil {
+		t.Fatal(err)
+	}
+	if lk, err := LockDir(symDir); err == nil {
+		lk.Unlock()
+		t.Error("LockDir followed a symlink")
+	}
 	rdir, _ := filepath.EvalSymlinks(dir)
 	for d, want := range map[string]string{"w": "f", "e": "excl", "to": "moved", "from": "", "l": "linked", "x": "dup"} {
 		names, ok := synced[filepath.Join(rdir, d)]

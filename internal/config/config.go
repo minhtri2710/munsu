@@ -203,6 +203,9 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	if err := store.DecodeYAML(data, c); err != nil && err != io.EOF {
 		return nil, badConfig{fmt.Errorf("%s: %w", h.Config(), store.PlaceKeys(err, places)), false}
 	}
+	if c.MaxTasks < 0 {
+		return nil, badConfig{fmt.Errorf("%s: max_tasks %d must be >= 0; set a positive task limit, or remove it", h.Config(), c.MaxTasks), true}
+	}
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
 		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Config(), c.MaxLoad), true}
 	}

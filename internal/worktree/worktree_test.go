@@ -186,6 +186,7 @@ func TestRunLimit(t *testing.T) {
 		{"a real diff within the limit", g, 4 << 20, []string{"diff", "--stat", first, second}, "a.txt | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)", false, ""},
 		{"a git that never stops", fake("yes", "exec /usr/bin/yes 0123456789\n"), 100, nil, strings.Repeat("0123456789\n", 10)[:100], true, ""},
 		{"a git deaf to SIGPIPE", fake("deaf", "trap '' PIPE\nwhile :; do echo 0123456789 || :; done\n"), 100, nil, strings.Repeat("0123456789\n", 10)[:100], true, ""},
+		{"negative limit clamps to zero", fake("neg", "printf 'abc\\n'\n"), -5, nil, "", true, ""},
 		{"exactly the limit", fake("exact", "printf 'abc\\n'\n"), 4, nil, "abc", false, ""},
 		{"a git that fails", fake("fail", "echo partial; echo 'fatal: bad revision' >&2; exit 128\n"), 100, []string{"diff", "x"}, "", false, "git diff x: fatal: bad revision"},
 	} {
@@ -197,7 +198,7 @@ func TestRunLimit(t *testing.T) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.err)
 		case tc.err == "" && err != nil:
 			t.Errorf("%s: %v", tc.name, err)
-		case cut != tc.cut || tc.cut && (len(out) != tc.limit || !strings.HasPrefix(out, tc.out)) || !tc.cut && out != tc.out:
+		case cut != tc.cut || tc.cut && (len(out) != max(tc.limit, 0) || !strings.HasPrefix(out, tc.out)) || !tc.cut && out != tc.out:
 			t.Errorf("%s: cut %v, %d bytes %.80q, want cut %v and %.80q", tc.name, cut, len(out), out, tc.cut, tc.out)
 		case took > 3*time.Second:
 			t.Errorf("%s: returned after %s", tc.name, took)
@@ -455,6 +456,13 @@ func TestGitWorktreeConcurrent(t *testing.T) {
 	}
 	if locks, _ := filepath.Glob(filepath.Join(trees, ".wt-*.lock")); len(locks) != 1 {
 		t.Fatalf("lock files %v, want one beside the task roots", locks)
+	}
+	// checkDest refuses a leaf symlink outside root rather than reporting it as inside.
+	outside := tempDir(t)
+	outLink := filepath.Join(outside, "escape-link")
+	noErr(t, os.Symlink(outside, outLink))
+	if _, _, err := checkDest(trees, outLink); err == nil {
+		t.Fatal("checkDest accepted a leaf symlink outside root")
 	}
 }
 

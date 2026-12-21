@@ -64,8 +64,8 @@ func (a *Adapter) Prepare(s Spawn, rt *os.Root) error {
 // session, so a resume is not refused toward --fresh, which drops the seat's history.
 func hasSession(cfg, dir string) (bool, error) {
 	rel, err := filepath.Rel(cfg, dir)
-	if err != nil {
-		return false, nil
+	if err != nil || !filepath.IsLocal(rel) {
+		return false, fmt.Errorf("session dir %s is not inside %s", dir, cfg)
 	}
 	for _, e := range strings.Split(rel, string(filepath.Separator)) {
 		cfg = filepath.Join(cfg, e)

@@ -1,6 +1,7 @@
 package githubdelivery
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -148,7 +149,7 @@ func checks(cs []check) string {
 
 func push(ctx context.Context, primary, remote, ref string) error {
 	// Use the checkout's objects, not its hooks, fsmonitor, transport helpers or push URL rewrites.
-	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
+	env := []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
 	objects, err := run(ctx, primary, "git", env, append(worktree.GitArgv(), "rev-parse", "--path-format=absolute", "--git-path", "objects")...)
 	if err != nil {
 		return err
@@ -161,6 +162,7 @@ func push(ctx context.Context, primary, remote, ref string) error {
 	if _, err := run(ctx, dir, "git", env, "init", "-q", "--bare", "--template="); err != nil {
 		return err
 	}
+	objects = append(bytes.TrimSpace(objects), '\n')
 	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), objects, 0o600); err != nil {
 		return err
 	}

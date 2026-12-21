@@ -8,8 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // MaxBody caps a hand-in's body and a message's.
@@ -68,7 +66,7 @@ func (d SeatDir) Waits() (out []HandinWait, err error) {
 	var errs []error
 	for _, e := range ents {
 		var w HandinWait
-		switch werr := store.ReadYAML(filepath.Join(d.Retry(), e.Name()), 1<<20, &w); {
+		switch werr := d.task().readYAML(filepath.Join(d.Retry(), e.Name()), 1<<20, &w); {
 		case werr == nil:
 			out = append(out, w)
 		case !errors.Is(werr, fs.ErrNotExist):

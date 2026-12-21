@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -84,7 +85,7 @@ type spent struct {
 // Spent is the legs root's children have taken of its budget; none is 0.
 func (d Dir) Spent(root string) (int, error) {
 	var s spent
-	err := store.ReadYAML(d.ChainSpent(root), 4<<10, &s)
+	err := d.readYAML(d.ChainSpent(root), 4<<10, &s)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return 0, nil
@@ -112,21 +113,23 @@ func (b *BudgetError) Error() string {
 // root's dir, so siblings opened at once never take more than it holds. The take is written
 // before the child is, so a crash between them leaves the legs spent: the chain fails closed.
 func (d Dir) Spend(root Exchange, n int) error {
-	l, err := store.LockDir(d.at("exchanges", root.ID))
+	if n < 0 {
+		return fmt.Errorf("spend %d legs: must not be negative", n)
+	}
+	f, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return d.OpenFile(d.at("exchanges", root.ID), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	})
 	if err != nil {
 		return err
 	}
-	defer l.Unlock()
-	left, err := d.Left(root)
-	if err != nil {
-		return err
-	}
-	if n > left {
-		return &BudgetError{Left: left, Want: n}
-	}
+	defer store.Unflock(f)
 	s, err := d.Spent(root.ID)
 	if err != nil {
 		return err
+	}
+	left := root.Budget - len(root.To) - s
+	if n > left {
+		return &BudgetError{Left: left, Want: n}
 	}
 	return d.WriteYAML(d.ChainSpent(root.ID), spent{Legs: s + n})
 }
@@ -145,7 +148,7 @@ func (d Dir) OpenExchange(x Exchange) error {
 
 func (d Dir) ReadExchange(id string) (Exchange, error) {
 	var x Exchange
-	return x, store.ReadYAML(d.Exchange(id), 64<<10, &x)
+	return x, d.readYAML(d.Exchange(id), 64<<10, &x)
 }
 
 // Settle fills seat's slot of exchange id with l, once: a slot already filled is fs.ErrExist.
@@ -160,7 +163,7 @@ func (d Dir) Settle(id, seat string, l Leg) error {
 // ReadLeg is seat's settled leg of exchange id; an unsettled one is fs.ErrNotExist.
 func (d Dir) ReadLeg(id, seat string) (Leg, error) {
 	var l Leg
-	return l, store.ReadYAML(d.Leg(id, seat), 64<<10, &l)
+	return l, d.readYAML(d.Leg(id, seat), 64<<10, &l)
 }
 
 // Legs are x's settled legs by seat; a leg not in it is unsettled.

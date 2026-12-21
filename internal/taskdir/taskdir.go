@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -265,46 +264,51 @@ func (d Dir) WriteFileExcl(p string, data []byte, perm fs.FileMode) error {
 	return d.do(func(rt *os.Root, r []string) error { return store.WriteFileExclAt(rt, r[0], data, perm) }, p)
 }
 
+// openRegular opens regular file p inside d through os.Root without following symlinks or
+// blocking on a fifo.
+func (d Dir) openRegular(p string) (*os.File, error) {
+	var out *os.File
+	err := d.do(func(rt *os.Root, r []string) error {
+		f, err := store.OpenNoFollowAt(rt, r[0], p)
+		if err != nil {
+			return err
+		}
+		out = f
+		return nil
+	}, p)
+	return out, err
+}
+
 // ReadFile reads regular file p inside d through os.Root, refusing escaping symlinks and
 // files larger than max bytes (when max > 0).
 func (d Dir) ReadFile(p string, max int64) ([]byte, error) {
-	var data []byte
-	err := d.do(func(rt *os.Root, r []string) error {
-		// O_NONBLOCK: a fifo a seat planted fails the kind check below instead of blocking.
-		f, err := rt.OpenFile(r[0], os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := d.openRegular(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if max > 0 {
+		b, err := io.ReadAll(io.LimitReader(f, max+1))
 		if err != nil {
-			return err
+			return nil, err
 		}
-		defer f.Close()
-		fi, err := f.Stat()
-		if err != nil {
-			return err
+		if int64(len(b)) > max {
+			return nil, fmt.Errorf("%s is over %d bytes", p, max)
 		}
-		if fi.IsDir() {
-			return &fs.PathError{Op: "read", Path: r[0], Err: syscall.EISDIR}
-		}
-		if !fi.Mode().IsRegular() {
-			return &fs.PathError{Op: "read", Path: r[0], Err: fs.ErrInvalid}
-		}
-		if max > 0 {
-			b, err := io.ReadAll(io.LimitReader(f, max+1))
-			if err != nil {
-				return err
-			}
-			if int64(len(b)) > max {
-				return fmt.Errorf("%s is over %d bytes", p, max)
-			}
-			data = b
-			return nil
-		}
-		b, err := io.ReadAll(f)
-		if err != nil {
-			return err
-		}
-		data = b
-		return nil
-	}, p)
-	return data, err
+		return b, nil
+	}
+	return io.ReadAll(f)
+}
+
+func (d Dir) readYAML(p string, max int64, v any) error {
+	data, err := d.ReadFile(p, max)
+	if err != nil {
+		return err
+	}
+	if err := store.DecodeYAML(data, v); err != nil {
+		return &store.ParseError{Path: p, Err: err}
+	}
+	return nil
 }
 
 // WriteYAML is store.WriteYAML for p, a file inside d.

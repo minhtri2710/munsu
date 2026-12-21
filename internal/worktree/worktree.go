@@ -105,8 +105,11 @@ func VerifyFast(ctx context.Context, g Git, p Provider, path string) (Tree, erro
 	if err != nil {
 		return Tree{}, err
 	}
-	top, _ := filepath.EvalSymlinks(t.Path)
-	if got := strings.Split(out, "\n"); len(got) != 4 || got[0] != top || got[1] != t.GitDir || got[2] != t.CommonDir {
+	top, err := filepath.EvalSymlinks(t.Path)
+	if err != nil {
+		return Tree{}, err
+	}
+	if got := strings.Split(out, "\n"); len(got) != 4 || got[0] != top || got[1] != t.GitDir || got[2] != t.CommonDir || !ShaRE.MatchString(got[3]) {
 		return Tree{}, fmt.Errorf("git reads the tree at %s otherwise than munsu, which reads git dir %s and common dir %s: %q; munsu takes no core.worktree or git dir set elsewhere", t.Path, t.GitDir, t.CommonDir, out)
 	}
 	return t, nil
@@ -159,7 +162,8 @@ func (g Git) RunLimit(ctx context.Context, limit int, args ...string) (out strin
 	if err != nil {
 		return "", false, err
 	}
-	w := &capped{n: max(limit, 0) + 1, stop: stop}
+	limit = max(limit, 0)
+	w := &capped{n: limit + 1, stop: stop}
 	var stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = w, &stderr
 	err = proc.Run(cmd, time.Second)
@@ -461,10 +465,13 @@ func checkDest(root, dest string) (exists, link bool, err error) {
 	if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
 		return false, false, lerr
 	}
+	p, err := store.Inside(dest, root)
 	if lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		if err != nil && !strings.Contains(err.Error(), "is a link") {
+			return false, false, err
+		}
 		return true, true, nil
 	}
-	p, err := store.Inside(dest, root)
 	if errors.Is(lerr, fs.ErrNotExist) {
 		if p != "" && (err == nil || errors.Is(err, fs.ErrNotExist)) {
 			return false, false, nil
@@ -632,9 +639,9 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	if _, err := c.in(s.Primary).Run(ctx, "clone", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
 		return Tree{}, err
 	}
-	args := []string{"checkout", "-b", s.Branch, s.Base}
+	args := []string{"checkout", "-b", s.Branch, s.Base, "--"}
 	if s.Reader {
-		args = []string{"checkout", "--detach", s.Sha}
+		args = []string{"checkout", "--detach", s.Sha, "--"}
 	}
 	_, err = c.in(s.Dest).Run(ctx, args...)
 	var t Tree

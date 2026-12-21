@@ -295,6 +295,25 @@ func OpenNoFollow(path string) (*os.File, error) {
 	return regular(f, path, err)
 }
 
+// OpenNoFollowAt opens the regular file at rel inside rt without following symlinks (at rel or
+// escaping rt) or blocking on a fifo. Errors name full when provided.
+func OpenNoFollowAt(rt *os.Root, rel, full string) (*os.File, error) {
+	if full == "" {
+		full = filepath.Join(rt.Name(), rel)
+	}
+	// Check leaf symlink first so a leaf link (even one pointing outside rt) returns the
+	// standard notRegular refusal instead of a generic path-escape error, while intermediate
+	// symlinks escaping rt still fail through rt.Lstat / rt.OpenFile.
+	if fi, lerr := rt.Lstat(rel); lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return nil, notRegular(full, true)
+	}
+	f, err := rt.OpenFile(rel, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, notRegular(full, true)
+	}
+	return regular(f, full, err)
+}
+
 // OpenRegular opens the regular file at path, or the one a link at path leads to, without
 // blocking on a fifo. The kind is read from the open file, so the file checked is the file read.
 func OpenRegular(path string) (*os.File, error) {
@@ -487,7 +506,9 @@ func PlaceKeys(err error, places []Place) error {
 }
 
 func LockDir(dir string) (*Lock, error) {
-	f, err := LockFile(syscall.LOCK_EX, func() (*os.File, error) { return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY, 0) })
+	f, err := LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -841,8 +862,8 @@ func Rename(root, oldpath, newpath string) error {
 	if err != nil {
 		return err
 	}
-	_, to, err := inside(newpath, root)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	r2, to, err := inside(newpath, root)
+	if r2 == "" || (err != nil && !errors.Is(err, fs.ErrNotExist)) {
 		return err
 	}
 	rt, err := os.OpenRoot(r)

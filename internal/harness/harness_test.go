@@ -652,6 +652,17 @@ func TestPrepareStaysInRoot(t *testing.T) {
 			t.Errorf("%s: %d entries landed in the link's target", tc.name, len(ents))
 		}
 	}
+	// Resumable refuses a session_dir that escapes cfg via "..".
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, "s.jsonl"), []byte("{}\n"), 0o600))
+	cfg := filepath.Join(t.TempDir(), "cfg")
+	noErr(t, os.MkdirAll(cfg, 0o700))
+	relOut, err := filepath.Rel(cfg, outside)
+	noErr(t, err)
+	escAdapter := &Adapter{Name: "esc", SessionDir: "{cfg}/" + relOut}
+	if err := escAdapter.Resumable(Spawn{CfgDir: cfg, Resume: true}); err == nil || !strings.Contains(err.Error(), "not inside") {
+		t.Errorf("Resumable with escaping session_dir = %v, want containment refusal", err)
+	}
 }
 
 // TestPrepare: cfg/ gets only the assets the argv and env name, and nothing is written

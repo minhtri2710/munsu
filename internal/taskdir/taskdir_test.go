@@ -560,6 +560,35 @@ func TestChecksAndFindingDismissals(t *testing.T) {
 	if _, err := escapingSeat.ReadDismissals(); err == nil {
 		t.Fatal("ReadDismissals followed escaping seat symlink")
 	}
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "seat.yaml"), []byte("role: reviewer\nharness: claude\ngen: 1\n"), 0o600))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "ident"), []byte("pid: 1\n"), 0o600))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "exit"), []byte("1 it exited on its own\n"), 0o600))
+	if _, err := escapingSeat.Seat(); err == nil {
+		t.Fatal("Seat followed escaping seat symlink")
+	}
+	if _, err := escapingSeat.ReadIdent(); err == nil {
+		t.Fatal("ReadIdent followed escaping seat symlink")
+	}
+	if _, err := escapingSeat.ExitWhy(1); err == nil {
+		t.Fatal("ExitWhy followed escaping seat symlink")
+	}
+	// Negative Spend is refused; escaping exchanges/<root> symlink is refused by Spend/ReadExchange.
+	rootEx := Exchange{ID: "11111111-1111-4111-8111-111111111111", Budget: 3, To: []string{"a-1"}}
+	noErr(t, d.OpenExchange(rootEx))
+	if err := d.Spend(rootEx, -1); err == nil {
+		t.Fatal("Spend(-1) succeeded, want refusal")
+	}
+	if err := d.Spend(rootEx, 1); err != nil {
+		t.Fatalf("Spend(1) failed: %v", err)
+	}
+	escExID := "22222222-2222-4222-8222-222222222222"
+	noErr(t, os.Symlink(forgedDir, filepath.Join(d.Exchanges(), escExID)))
+	if err := d.Spend(Exchange{ID: escExID, Budget: 3}, 1); err == nil {
+		t.Fatal("Spend followed escaping exchange symlink")
+	}
+	if _, err := d.ReadExchange(escExID); err == nil {
+		t.Fatal("ReadExchange followed escaping exchange symlink")
+	}
 }
 
 func noErr(t testing.TB, err error) {

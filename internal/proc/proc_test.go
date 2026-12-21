@@ -363,6 +363,12 @@ func TestRun(t *testing.T) {
 	if err := Run(c, 500*time.Millisecond); !errors.Is(err, errFailing) {
 		t.Fatalf("Run with a failing stdin = %v, want %v", err, errFailing)
 	}
+	// A non-file stdin on a command that fails to start returns the start error without reading stdin or hanging.
+	c = exec.Command("/nonexistent-munsu-binary-for-test")
+	c.Stdin = badReader{}
+	if err := Run(c, 500*time.Millisecond); err == nil || errors.Is(err, errFailing) {
+		t.Fatalf("Run with non-file stdin and missing binary = %v, want start error", err)
+	}
 
 	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.
 	c = exec.Command("/bin/sh", "-c", "echo HEAD >&2; /usr/bin/yes x | /usr/bin/head -c 4194304 >&2; echo TAIL >&2; exit 3")

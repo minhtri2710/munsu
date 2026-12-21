@@ -529,7 +529,7 @@ func (t *tmux) Notify(a Addr, text string) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.tm(p.srv, "display-message", "-t", p.id, strings.ReplaceAll(text, "#", "##"))
+	_, err = t.tm(p.srv, "display-message", "-t", p.id, "--", strings.ReplaceAll(text, "#", "##"))
 	return err
 }
 

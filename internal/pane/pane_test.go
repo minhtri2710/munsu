@@ -865,7 +865,7 @@ func TestCommands(t *testing.T) {
 		{"rex", readLong("y���", false, "no character starts within 8 bytes"), nil},
 		{"rex", readLong("─", true, "not its 1000000"), nil},
 		{"tmux", func(h Host) error { return h.Notify(seatAt, "50# done") }, [][]string{resolveT,
-			tm("display-message", "-t", "%7", "50## done")}},
+			tm("display-message", "-t", "%7", "--", "50## done")}},
 		{"herdr", func(h Host) error { return h.Notify(LeadAddr("w9:p2"), "50# done") }, [][]string{{"herdr", "pane", "list"},
 			{"herdr", "notification", "show", "munsu", "--body", "50# done"}}},
 		// A rex lead's Notify is a desktop notification: nothing is written or keyed to its block.

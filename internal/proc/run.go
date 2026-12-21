@@ -133,19 +133,17 @@ func (e *Ends) Bytes() []byte {
 // stopped, grace counts from the stop, as exec's WaitDelay does, so a c deaf to its Cancel and
 // then killed is not held a further grace.
 func Run(c *exec.Cmd, grace time.Duration) (err error) {
-	var in *os.File
+	var inR, in *os.File
 	var fed chan struct{}
 	var inErr error
+	var inSrc io.Reader
 	if src := c.Stdin; src != nil {
 		if _, ok := src.(*os.File); !ok {
 			r, w, err := os.Pipe()
 			if err != nil {
 				return err
 			}
-			c.Stdin, in, fed = r, w, make(chan struct{})
-			defer r.Close()
-			// A write c did not take is not an error; a read of src that fails is.
-			go func() { io.Copy(w, &readErr{r: src, err: &inErr}); w.Close(); close(fed) }()
+			c.Stdin, inR, in, inSrc = r, r, w, src
 		}
 	}
 	var rs, ws []*os.File
@@ -162,6 +160,10 @@ func Run(c *exec.Cmd, grace time.Duration) (err error) {
 		if err != nil {
 			for _, f := range append(rs, ws...) {
 				f.Close()
+			}
+			if in != nil {
+				inR.Close()
+				in.Close()
 			}
 			return err
 		}
@@ -182,13 +184,21 @@ func Run(c *exec.Cmd, grace time.Duration) (err error) {
 		w.Close()
 	}
 	if in != nil {
-		c.Stdin.(*os.File).Close()
-		// On return c has exited or never started and its output is copied: what it did not read
-		// is no one's, so a write still blocked on a pipe a child holds stops then.
-		defer func() { in.SetWriteDeadline(time.Unix(1, 0)); <-fed; err = cmp.Or(err, inErr) }()
+		inR.Close()
 	}
 	if err != nil {
+		if in != nil {
+			in.Close()
+		}
 		return err
+	}
+	if in != nil {
+		fed = make(chan struct{})
+		// A write c did not take is not an error; a read of inSrc that fails is.
+		go func() { io.Copy(in, &readErr{r: inSrc, err: &inErr}); in.Close(); close(fed) }()
+		// On return c has exited and its output is copied: what it did not read is no one's, so a
+		// write still blocked on a pipe a child holds stops then.
+		defer func() { in.SetWriteDeadline(time.Unix(1, 0)); <-fed; err = cmp.Or(err, inErr) }()
 	}
 	// A copy whose writer fails closes its pipe, as exec does, so c gets EPIPE rather than
 	// blocking on a pipe no one reads; Run returns that error when c's own end does not fail.

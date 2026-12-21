@@ -1,6 +1,7 @@
 package gitdelivery
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -29,7 +30,7 @@ var (
 	taskUUID   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`) })
 	commitSHA  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-f0-9]{40}$`) })
 	taskSlug   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._-]+$`) })
-	gitBaseEnv = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null"}
+	gitBaseEnv = []string{"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
 )
 
 type call struct {
@@ -122,7 +123,8 @@ func validateRef(ref string) error {
 		return fmt.Errorf("ref %q must start with refs/", ref)
 	}
 	if strings.Contains(ref, "..") || strings.Contains(ref, "@{") || strings.Contains(ref, "//") ||
-		strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") {
+		strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") || strings.HasSuffix(ref, ".lock") ||
+		strings.Contains(ref, "/.") || strings.Contains(ref, ".lock/") {
 		return fmt.Errorf("invalid ref %q", ref)
 	}
 	for _, r := range ref {
@@ -155,6 +157,9 @@ func isLocalPath(s string) bool {
 // path against the repository, so one in the config or in primary's remote URL is joined to
 // primary; the push runs in a temp repository, where it would mean another place.
 func resolveRemote(ctx context.Context, primary, remote string) (string, error) {
+	if strings.HasPrefix(remote, "-") {
+		return "", fmt.Errorf("remote %q must not start with '-'", remote)
+	}
 	if isRemoteURL(remote) {
 		if path, ok := strings.CutPrefix(remote, "file://"); ok {
 			if _, err := os.Stat(path); err != nil {
@@ -216,6 +221,7 @@ func prepareBare(ctx context.Context, primary string) (string, func(), error) {
 		cleanup()
 		return "", nil, err
 	}
+	objects = append(bytes.TrimSpace(objects), '\n')
 	if err := os.WriteFile(filepath.Join(dir, "objects", "info", "alternates"), objects, 0o600); err != nil {
 		cleanup()
 		return "", nil, err

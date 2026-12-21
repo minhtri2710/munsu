@@ -197,11 +197,19 @@ func eventSeq(line []byte) int64 {
 // EventsSize is the journal's size in bytes, 0 for none: an offset that every event appended
 // later lies past.
 func (d Dir) EventsSize() (int64, error) {
-	fi, err := os.Lstat(d.Events())
+	f, err := d.openRegular(d.Events())
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}
-	return fi.Size(), err
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	return fi.Size(), nil
 }
 
 // ReadEvents are the journal's events with a seq past after, in order; a task with no journal
@@ -224,7 +232,7 @@ type EventPage struct {
 // EventPage reads the journal from byte offset on, a line start such as SeekEvents or an earlier
 // page's Next gives: its events with a seq past after, at most limit of them when limit > 0.
 func (d Dir) EventPage(offset, after int64, limit int) (EventPage, error) {
-	f, err := store.OpenNoFollow(d.Events())
+	f, err := d.openRegular(d.Events())
 	if errors.Is(err, fs.ErrNotExist) {
 		return EventPage{Next: offset}, nil
 	} else if err != nil {
@@ -241,7 +249,7 @@ func (d Dir) EventPage(offset, after int64, limit int) (EventPage, error) {
 // by bisection, since seq grows along the file; a read from it skips the history before after
 // without reading it.
 func (d Dir) SeekEvents(after int64) (int64, error) {
-	f, err := store.OpenNoFollow(d.Events())
+	f, err := d.openRegular(d.Events())
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	} else if err != nil {

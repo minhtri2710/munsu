@@ -91,8 +91,8 @@ func (a *Adapter) StartHeadlessProcess(ctx context.Context, r HeadlessRun) (func
 		turn, cancel := context.WithDeadline(ctx, r.RunDue(id))
 		res, err := RunACP(turn, pipes[3], pipes[2], r.Out, r.Cwd, r.Prompt, r.HangupWait)
 		cancel()
-		r.Out.Write(ACPLine(res, err))
-		r.Out.Sync()
+		_, werr := r.Out.Write(ACPLine(res, err))
+		serr := r.Out.Sync()
 		pipes[2].Close()
 		pipes[3].Close()
 		// The run's exit status is that of the teardown munsu sends once the turn ends, so the
@@ -101,7 +101,7 @@ func (a *Adapter) StartHeadlessProcess(ctx context.Context, r HeadlessRun) (func
 		if _, exited := proc.ExitCode(rerr); exited {
 			rerr = nil
 		}
-		return cmp.Or(err, rerr)
+		return cmp.Or(err, werr, serr, rerr)
 	}, nil
 }
 

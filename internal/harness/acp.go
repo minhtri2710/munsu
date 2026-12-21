@@ -71,8 +71,11 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w, act: act}
 	c.sc.Buffer(nil, 8<<20)
 	returned := make(chan struct{})
-	defer close(returned)
-	defer context.AfterFunc(ctx, func() { c.cancel(r, grace, returned) })()
+	stopCancel := context.AfterFunc(ctx, func() { c.cancel(r, grace, returned) })
+	defer func() {
+		close(returned)
+		stopCancel()
+	}()
 	var init struct {
 		ProtocolVersion int `json:"protocolVersion"`
 	}
@@ -141,7 +144,7 @@ func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}
 		session := c.session
 		if session != "" {
 			c.w.SetWriteDeadline(time.Now().Add(grace))
-			c.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}})
+			_ = c.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}})
 		}
 		c.mu.Unlock()
 		if session != "" {
@@ -151,6 +154,11 @@ func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}
 			case <-time.After(grace):
 			}
 		}
+	}
+	select {
+	case <-done:
+		return
+	default:
 	}
 	r.SetReadDeadline(time.Unix(1, 0))
 	c.w.SetWriteDeadline(time.Unix(1, 0))

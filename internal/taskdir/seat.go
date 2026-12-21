@@ -292,7 +292,7 @@ func (s *Seat) ClearAttention() { s.SetAttention("", time.Time{}, "") }
 // Seat reads d's seat.yaml; on an error the seat holds what decoded.
 func (d SeatDir) Seat() (*Seat, error) {
 	s := &Seat{}
-	err := store.ReadYAML(d.SeatYAML(), 1<<20, s)
+	err := d.task().readYAML(d.SeatYAML(), 1<<20, s)
 	if err == nil && s.Usage != nil {
 		if uerr := s.Usage.Check(); uerr != nil {
 			err = &store.ParseError{Path: d.SeatYAML(), Err: uerr}
@@ -303,7 +303,7 @@ func (d SeatDir) Seat() (*Seat, error) {
 
 func (d SeatDir) ReadIdent() (proc.Ident, error) {
 	var id proc.Ident
-	return id, store.ReadYAML(d.Ident(), 1<<20, &id)
+	return id, d.task().readYAML(d.Ident(), 1<<20, &id)
 }
 
 // ReadSeat reads d's seat.yaml, then its ident, and nothing more: the watcher's read on each
@@ -362,7 +362,7 @@ func (d SeatDir) Read() SeatState {
 const BusyCap = 256
 
 // ReadBusy reads the rw/busy in d, which a harness hook writes.
-func (d SeatDir) ReadBusy() ([]byte, error) { return store.ReadNoFollow(d.Busy(), BusyCap) }
+func (d SeatDir) ReadBusy() ([]byte, error) { return d.task().ReadFile(d.Busy(), BusyCap) }
 
 const StatusCap = 200
 
@@ -375,7 +375,7 @@ type SeatStatus struct {
 // ReadStatus reads the rw/status in d, which the seat may also write by hand.
 func (d SeatDir) ReadStatus() SeatStatus {
 	var s SeatStatus
-	if store.ReadYAML(d.Status(), 1<<10, &s) != nil {
+	if d.task().readYAML(d.Status(), 1<<10, &s) != nil {
 		return SeatStatus{}
 	}
 	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
@@ -397,7 +397,7 @@ const (
 // ExitWhy is the reason the watcher's first read of d's dead pane kept for generation gen in
 // exit, "" before one; err is why exit cannot be read.
 func (d SeatDir) ExitWhy(gen int) (string, error) {
-	data, err := store.ReadNoFollow(d.Exit(), 256)
+	data, err := d.task().ReadFile(d.Exit(), 256)
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", nil
 	}
