@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -32,8 +34,8 @@ type State struct {
 	Starting  time.Time `yaml:"starting,omitempty" json:"starting,omitempty"`
 }
 
-// Entry is one listed schedule. Error is why its spec does not load; such an entry has no
-// state or next fire, and run, pause and resume refuse it until it is fixed or removed.
+// Entry is one listed schedule. Error is why its spec or state does not load; such an entry has
+// no next fire, and run, pause and resume refuse an unloadable spec until it is fixed or removed.
 type Entry struct {
 	Spec  `yaml:",inline"`
 	State `yaml:",inline"`
@@ -132,7 +134,8 @@ func List(h store.Home, now time.Time) ([]Entry, error) {
 		}
 		st, err := ReadState(h, name, now)
 		if err != nil {
-			return nil, err
+			out = append(out, Entry{Spec: s, Error: err.Error()})
+			continue
 		}
 		c, _ := Parse(s.Cron)
 		base := st.LastFire
@@ -204,7 +207,15 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		st.Skipped = true
 		st.LastError = "skipped: previous task is still live"
 	} else {
-		st.LastTask = name + "." + now.Format("20060102-1504")
+		id, err := nextTaskID(name, now, st.LastTask)
+		if err != nil {
+			st.LastError = err.Error()
+			if writeErr := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); writeErr != nil {
+				return st, writeErr
+			}
+			return st, err
+		}
+		st.LastTask = id
 		st.Starting = now
 		// Persist the claim before starting: a crash must not replay a due window.
 		if err := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); err != nil {
@@ -254,6 +265,56 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		return st, writeErr
 	}
 	return st, err
+}
+
+// repeatedLocalMinute reports whether now falls in the repeated wall-clock window after a
+// backwards zone offset transition (such as a DST fall-back).
+func repeatedLocalMinute(now time.Time) bool {
+	start, _ := now.ZoneBounds()
+	if start.IsZero() {
+		return false
+	}
+	_, curOff := now.Zone()
+	_, prevOff := start.Add(-time.Second).Zone()
+	if prevOff <= curOff {
+		return false
+	}
+	return now.Sub(start) < time.Duration(prevOff-curOff)*time.Second
+}
+
+// taskIDAt builds the seq-th (1-based) task id for a fire of name at now. Normal first fires use
+// "<name>.<YYYYMMDD-HHMM>"; repeated DST fall-back minutes append "r" to the timestamp so they
+// never collide with earlier fires from the first pass of the repeated hour, and seq >= 2 appends
+// ".<seq>". Name is never trimmed, keeping the mapping injective across schedules.
+func taskIDAt(name string, now time.Time, repeated bool, seq int) string {
+	tag := ""
+	if repeated {
+		tag = "r"
+	}
+	suffix := ""
+	if seq > 1 {
+		suffix = "." + strconv.Itoa(seq)
+	}
+	return name + "." + now.Format("20060102-1504") + tag + suffix
+}
+
+// nextTaskID chooses the task id for a fire of name at now, advancing seq when prev already
+// holds a canonical id for this minute, and failing closed if the id does not pass ValidateID.
+func nextTaskID(name string, now time.Time, prev string) (string, error) {
+	repeated := repeatedLocalMinute(now)
+	seq := 1
+	if prev == taskIDAt(name, now, repeated, 1) {
+		seq = 2
+	} else if i := strings.LastIndexByte(prev, '.'); i >= 0 {
+		if k, err := strconv.Atoi(prev[i+1:]); err == nil && k >= 2 && k < math.MaxInt && prev == taskIDAt(name, now, repeated, k) {
+			seq = k + 1
+		}
+	}
+	id := taskIDAt(name, now, repeated, seq)
+	if err := task.ValidateID(id); err != nil {
+		return "", fmt.Errorf("schedule %s: generated task id %q is not valid: %w", name, id, err)
+	}
+	return id, nil
 }
 
 func (e Engine) Pass(ctx context.Context) {
