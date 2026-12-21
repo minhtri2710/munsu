@@ -499,8 +499,13 @@ func (a *app) request(req any) error {
 		return err
 	}
 	name := task.NewUUID() + ".yaml"
+	// The watcher reads only the real rw/req, so a request is never left where a link led.
 	d := taskdir.Dir(a.e.Home.Tasks(a.e.Task))
-	err = d.WriteFile(filepath.Join(d.Seat(a.e.Seat).ReqIn(), name), data, 0o600)
+	in, err := d.OpenReal(d.Seat(a.e.Seat).ReqIn(), false)
+	if err == nil {
+		err = store.WriteFileAt(in, name, data, 0o600)
+		in.Close()
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("%s and %s name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
 			task.TaskEnv, task.SeatEnv, esc.Strip(a.e.Task), esc.Strip(a.e.Seat))

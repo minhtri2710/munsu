@@ -350,6 +350,21 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	return readMax(f, path, max)
+}
+
+// ReadNoFollowAt is ReadNoFollow for rel inside rt, opened as OpenNoFollowAt opens it.
+func ReadNoFollowAt(rt *os.Root, rel string, max int64) ([]byte, error) {
+	path := filepath.Join(rt.Name(), rel)
+	f, err := OpenNoFollowAt(rt, rel, path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return readMax(f, path, max)
+}
+
+func readMax(f *os.File, path string, max int64) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -748,6 +763,27 @@ func ReadYAML(path string, max int64, v any) error {
 		return &ParseError{path, err}
 	}
 	return nil
+}
+
+// ReadYAMLAt is ReadYAML for rel inside rt, read as ReadNoFollowAt reads it.
+func ReadYAMLAt(rt *os.Root, rel string, max int64, v any) error {
+	data, err := ReadNoFollowAt(rt, rel, max)
+	if err != nil {
+		return err
+	}
+	if err := DecodeYAML(data, v); err != nil {
+		return &ParseError{filepath.Join(rt.Name(), rel), err}
+	}
+	return nil
+}
+
+// WriteYAMLAt is WriteYAML for name relative to rt, written as WriteFileAt writes it.
+func WriteYAMLAt(rt *os.Root, name string, v any) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return WriteFileAt(rt, name, data, 0o600)
 }
 
 // ParseError is a file that was read and does not decode, which ReadYAML tells from a read that

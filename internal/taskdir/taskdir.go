@@ -325,6 +325,70 @@ func (d Dir) readDir(p string) ([]fs.DirEntry, error) {
 	return ents, err
 }
 
+// ListIn lists the dir rt is open at by name, each entry's info read in rt.
+func ListIn(rt *os.Root) ([]fs.DirEntry, error) { return readDirAt(rt, ".") }
+
+// OpenReal opens p, a dir inside d, as a root at the dir that is at p, made first with the dirs
+// above it when mk is set. A root's own walk follows a link that stays inside d; here no element
+// of p below d may be a link. Each element is opened, then its own Lstat must be the dir opened,
+// so a link swapped in before or after the open fails, wrapping store.ErrLink, and the root never
+// reaches a dir a link led to. The caller closes it.
+func (d Dir) OpenReal(p string, mk bool) (*os.Root, error) {
+	var out *os.Root
+	err := d.do(func(rt *os.Root, r []string) error {
+		cur, at := rt, string(d)
+		for _, el := range strings.Split(r[0], string(filepath.Separator)) {
+			at = filepath.Join(at, el)
+			var err error
+			if mk {
+				if err = cur.Mkdir(el, 0o700); errors.Is(err, fs.ErrExist) {
+					err = nil
+				}
+			}
+			var next *os.Root
+			if err == nil {
+				next, err = RealDir(cur, el, at)
+			}
+			if cur != rt {
+				cur.Close()
+			}
+			if err != nil {
+				return err
+			}
+			cur = next
+		}
+		out = cur
+		return nil
+	}, p)
+	return out, err
+}
+
+// RealDir opens el, a name in cur at path at, as a root while el is a real dir: a link there, or
+// a dir that is not the one opened, fails.
+func RealDir(cur *os.Root, el, at string) (*os.Root, error) {
+	next, oerr := cur.OpenRoot(el)
+	fi, lerr := cur.Lstat(el)
+	err := cmp.Or(lerr, oerr)
+	switch {
+	case lerr == nil && fi.Mode()&fs.ModeSymlink != 0:
+		err = fmt.Errorf("%s %w", at, store.ErrLink)
+	case err == nil:
+		if st, serr := next.Stat("."); serr != nil || !os.SameFile(fi, st) {
+			err = cmp.Or(serr, fmt.Errorf("%s was replaced while munsu opened it", at))
+		}
+	}
+	if err == nil {
+		return next, nil
+	}
+	if next != nil {
+		next.Close()
+	}
+	if pe := (*fs.PathError)(nil); errors.As(err, &pe) {
+		err = &fs.PathError{Op: pe.Op, Path: at, Err: pe.Err}
+	}
+	return nil, err
+}
+
 // lstat stats p inside d through os.Root without following a leaf symlink.
 func (d Dir) lstat(p string) (fs.FileInfo, error) {
 	var fi fs.FileInfo

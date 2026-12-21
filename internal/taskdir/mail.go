@@ -176,8 +176,12 @@ func (d Dir) stampTo(p string, f *os.File, at time.Time, sender string, place fu
 // SendOrder lists a mail dir oldest first: a message's mtime is its send time, which the link
 // and renames that move it from an outbox to held/, released/ and an inbox keep. Ties go by
 // name; a temp file, or an entry gone before its stat, is left out.
-func SendOrder(dir string) ([]os.DirEntry, error) {
-	ents, err := os.ReadDir(dir)
+func SendOrder(dir string) ([]os.DirEntry, error) { return sendOrder(os.ReadDir(dir)) }
+
+// SendOrderIn is SendOrder of the dir rt is open at.
+func SendOrderIn(rt *os.Root) ([]os.DirEntry, error) { return sendOrder(ListIn(rt)) }
+
+func sendOrder(ents []os.DirEntry, err error) ([]os.DirEntry, error) {
 	at := map[string]time.Time{}
 	ents = slices.DeleteFunc(ents, func(d os.DirEntry) bool {
 		if IsTemp(d.Name()) {

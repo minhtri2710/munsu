@@ -1463,10 +1463,11 @@ func TestRequestInterrupted(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	const spawn, start, stop = "kind: spawn\nid: boss\nrole: captain\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: manage\nverb: stop\ntarget: gk\n"
-	// acting is a consumed file that began acting on req, as a seat could also write it.
-	acting := func(req string) string {
-		return "acting: true\nrequest: |\n  " + strings.ReplaceAll(strings.TrimSuffix(req, "\n"), "\n", "\n  ") + "\n"
+	// record is a consumed record of req, as the watcher writes it; acting is one whose action began.
+	record := func(acting bool, req string) string {
+		return fmt.Sprintf("acting: %t\nrequest: |\n  %s\n", acting, strings.ReplaceAll(strings.TrimSuffix(req, "\n"), "\n", "\n  "))
 	}
+	acting := func(req string) string { return record(true, req) }
 	padded := func(n int) string { return stop + "#" + strings.Repeat("x", n-len(stop)-2) + "\n" }
 	applied := func(f *fixture) bool {
 		pending, _ := filepath.Glob(taskdir.Dir(f.e.Home.Done("gk.*")).PendingApply())
@@ -1519,7 +1520,17 @@ func TestRequestInterrupted(t *testing.T) {
 		{"acting over 64 KiB", name, acting(padded(taskdir.MaxRequest + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting at 64 KiB", name, acting(padded(taskdir.MaxRequest)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, restarted(1, 1)},
-		{"restart never began", name, validReq, "", "refused|interrupted;", nil, restarted(0, 1)},
+		{"restart never began", name, record(false, validReq), "", "refused|interrupted;", nil, restarted(0, 1)},
+		{"stop whose Acting record cannot be written", name, stop, "fresh", "refused|could not record that it began|acted on nothing", func(f *fixture) {
+			req := f.sd("boss", "captain-1").Req()
+			noErr(f.t, os.Chmod(req, 0o500))
+			f.t.Cleanup(func() { os.Chmod(req, 0o700) })
+		}, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"stop whose Acting record is written", name, stop, "fresh", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"record published, its input not yet removed", name, validReq, "published", "refused|interrupted;", nil, func(f *fixture) bool {
+			left, _ := os.ReadDir(f.sd("boss", "captain-1").ReqIn())
+			return len(left) == 0 && !exists(filepath.Join(f.sd("boss", "captain-1").Req(), store.TempPrefix+"cut")) && restarted(0, 1)(f)
+		}},
 		{"spawn queued as the watcher stops", name, spawn, "ctx", "spawned|boss/captain-2", nil, func(f *fixture) bool {
 			return exists(string(f.sd("boss", "captain-2"))) && !exists(string(f.sd("boss", "captain-3")))
 		}},
@@ -1539,15 +1550,30 @@ func TestRequestInterrupted(t *testing.T) {
 			if tc.crash == "" {
 				os.MkdirAll(f.sd("boss", "captain-1").Req(), 0o700)
 				os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file), []byte(tc.req), 0o600)
+			} else if tc.crash == "fresh" {
+				noErr(t, os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600))
+			} else if tc.crash == "published" {
+				// A crash after the record was published and before the seat's file was removed.
+				noErr(t, errors.Join(os.MkdirAll(f.sd("boss", "captain-1").Req(), 0o700), os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file), []byte(record(false, tc.req)), 0o600),
+					os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600),
+					os.WriteFile(filepath.Join(f.sd("boss", "captain-1").Req(), store.TempPrefix+"cut"), []byte("kind: manage\n"), 0o600)))
 			} else if tc.crash == "forged" {
 				// Consume the seat-forged acting: true request while holding all worker slots, then crash
 				// before its refusal job runs; the next watcher's leftovers must refuse it as interrupted,
-				// never replay the forged request.
+				// never replay the forged request. The crashed watcher's queued jobs run once the
+				// test is over, so none stays blocked on a slot.
 				noErr(t, os.WriteFile(filepath.Join(f.sd("boss", "captain-1").ReqIn(), tc.file), []byte(tc.req), 0o600))
 				for range workers {
 					f.w.jobs.slots <- struct{}{}
 				}
 				f.w.files()
+				crashed := f.w
+				t.Cleanup(func() {
+					for range workers {
+						<-crashed.jobs.slots
+					}
+					crashed.jobs.Wait()
+				})
 				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			} else {
@@ -1612,7 +1638,7 @@ func TestRequestInterrupted(t *testing.T) {
 			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), tc.file)), 1<<20, &c)
 			store.ReadYAML(taskdir.Answered(filepath.Join(f.sd("boss", "captain-1").Req(), "done.yaml")), 1<<20, &done)
 			req := tc.req
-			if store.DecodeYAML([]byte(req), &in) == nil {
+			if tc.crash == "" && store.DecodeYAML([]byte(req), &in) == nil {
 				req = in.Request
 			}
 			tokens := strings.Split(tc.want, "|")
@@ -1840,36 +1866,56 @@ func TestRoute(t *testing.T) {
 
 func TestSeatDirContainment(t *testing.T) {
 	t.Parallel()
+	// link is "" for the real dir, "out" for a link out of the task and "in" for a relative link
+	// to another dir of the task, which os.Root follows. req is the watcher's consumed requests,
+	// which crash recovery reads.
 	for _, tc := range []struct {
-		name, dir string
-		link      bool
-		log       string
+		name, dir, link, log string
 	}{
-		{"outbox is a link out", "outbox", true, "rw/outbox is a link"},
-		{"outbox is a real dir", "outbox", false, "keep refused: its name is not a uuid"},
-		{"req is a link out", "req", true, "seats/soldier-1/req/keep: path escapes from parent"},
-		{"req is a real dir", "req", false, "the file name is not <uuid>.yaml"},
+		{"outbox is a link out", "rw/outbox", "out", "rw/outbox is a link"},
+		{"outbox is a real dir", "rw/outbox", "", "keep refused: its name is not a uuid"},
+		{"req is a link out", "rw/req", "out", "rw/req is a link"},
+		{"req is a link in the task", "rw/req", "in", "rw/req is a link"},
+		{"req is a real dir", "rw/req", "", "the file name is not <uuid>.yaml"},
+		{"consumed req is a link in the task", "req", "in", "soldier-1/req is a link"},
+		{"consumed req is a real dir", "req", "", "answered/req/keep refused: interrupted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "")
-			dir := f.path("t1", "seats", "soldier-1", "rw", tc.dir)
+			dir := f.path("t1", "seats", "soldier-1", tc.dir)
 			at := dir
-			if tc.link {
+			switch tc.link {
+			case "out":
 				at = filepath.Join(t.TempDir(), "outside")
-				os.MkdirAll(at, 0o700)
-				os.RemoveAll(dir)
-				os.Symlink(at, dir)
+			case "in":
+				at = f.path("t1", "keep")
+			}
+			if at != dir {
+				rel, err := filepath.Rel(filepath.Dir(dir), at)
+				noErr(t, errors.Join(err, os.MkdirAll(at, 0o700), os.RemoveAll(dir)))
+				if tc.link == "out" {
+					rel = at
+				}
+				noErr(t, os.Symlink(rel, dir))
 			}
 			os.WriteFile(filepath.Join(at, "keep"), []byte("from: t1/soldier-1\nto: t1/lead\n\nx"), 0o600)
 			noErr(t, os.MkdirAll(filepath.Join(at, "sub", "x"), 0o700))
 			f.files()
 			f.files()
+			linked := tc.link != ""
 			_, kerr := os.Lstat(filepath.Join(at, "keep"))
 			_, serr := os.Lstat(filepath.Join(at, "sub", "x"))
-			if (kerr == nil) != tc.link || (serr == nil) != tc.link || !strings.Contains(strings.Join(f.logs, "\n"), tc.log) {
+			if (kerr == nil) != linked || (serr == nil) != linked || !strings.Contains(strings.Join(f.logs, "\n"), tc.log) {
 				t.Fatalf("keep %v sub %v logs %v", kerr, serr, f.logs)
+			}
+			// A link leaves no record or answer of what it led to.
+			if kept, _ := os.ReadDir(f.sd("t1", "soldier-1").Req()); tc.dir == "rw/req" && linked && len(kept) != 0 {
+				t.Fatalf("a link left %v in req/", kept)
+			}
+			if kept, _ := os.ReadDir(filepath.Join(string(f.sd("t1", "soldier-1")), "answered", "req")); linked && len(kept) != 0 {
+				t.Fatalf("a link left the answers %v", kept)
 			}
 		})
 	}

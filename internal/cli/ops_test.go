@@ -732,31 +732,42 @@ func TestSeatAuthorityAndRequestTraversalRefusals(t *testing.T) {
 		args             []string
 		code             int
 		want             string
+		linked           bool
 	}{
-		{"gc refused in seat", "fix.login", "soldier-1", []string{"gc"}, 1, "only the lead can run munsu gc"},
-		{"gc allowed for lead", "", "", []string{"gc"}, 0, `"removed": []`},
-		{"config edit refused in seat", "fix.login", "soldier-1", []string{"config", "edit", "--file", "-"}, 1, "only the lead can edit config.yaml"},
-		{"config show allowed in seat", "fix.login", "soldier-1", []string{"config", "show"}, 0, `"defaults"`},
-		{"init refused in seat", "fix.login", "soldier-1", []string{"init"}, 1, "only the lead can run munsu init"},
-		{"plugin enable refused in seat", "fix.login", "soldier-1", []string{"plugin", "enable", "notify"}, 1, "only the lead can enable a plugin"},
-		{"plugin list allowed in seat", "fix.login", "soldier-1", []string{"plugin", "list"}, 0, "git-delivery"},
-		{"layout rm refused in seat", "fix.login", "soldier-1", []string{"layout", "rm", "mine"}, 1, "only the lead can remove a layout"},
-		{"layout list allowed in seat", "fix.login", "soldier-1", []string{"layout", "list"}, 0, "solo"},
-		{"layout new refused in seat", "fix.login", "soldier-1", []string{"layout", "new", "mine"}, 1, "only the lead can create a layout"},
-		{"layout new allowed for lead", "", "", []string{"layout", "new", "mine"}, 0, "mine"},
-		{"layout edit refused in seat", "fix.login", "soldier-1", []string{"layout", "edit", "solo", "--file", "-"}, 1, "only the lead can edit a layout"},
-		{"schedule pause refused in seat", "fix.login", "soldier-1", []string{"schedule", "pause", "daily"}, 1, "only the lead can schedule pause"},
-		{"schedule pause from the lead reaches the schedules", "", "", []string{"schedule", "pause", "daily"}, 1, "schedules: no such file"},
-		{"plugin disable refused in seat", "fix.login", "soldier-1", []string{"plugin", "disable", "notify"}, 1, "only the lead can disable a plugin"},
-		{"device list refused in seat", "fix.login", "soldier-1", []string{"device", "list"}, 1, "a seat cannot manage paired devices"},
-		{"device list allowed for lead", "", "", []string{"device", "list"}, 0, "[]"},
-		{"request traversal in MUNSU_TASK refused", "../escape", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid task id"},
-		{"request traversal in MUNSU_SEAT refused", "fix.login", "../escape", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid seat name"},
-		{"valid seat request writes inside task dir", "fix.login", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 0, `"request":`},
+		{"gc refused in seat", "fix.login", "soldier-1", []string{"gc"}, 1, "only the lead can run munsu gc", false},
+		{"gc allowed for lead", "", "", []string{"gc"}, 0, `"removed": []`, false},
+		{"config edit refused in seat", "fix.login", "soldier-1", []string{"config", "edit", "--file", "-"}, 1, "only the lead can edit config.yaml", false},
+		{"config show allowed in seat", "fix.login", "soldier-1", []string{"config", "show"}, 0, `"defaults"`, false},
+		{"init refused in seat", "fix.login", "soldier-1", []string{"init"}, 1, "only the lead can run munsu init", false},
+		{"plugin enable refused in seat", "fix.login", "soldier-1", []string{"plugin", "enable", "notify"}, 1, "only the lead can enable a plugin", false},
+		{"plugin list allowed in seat", "fix.login", "soldier-1", []string{"plugin", "list"}, 0, "git-delivery", false},
+		{"layout rm refused in seat", "fix.login", "soldier-1", []string{"layout", "rm", "mine"}, 1, "only the lead can remove a layout", false},
+		{"layout list allowed in seat", "fix.login", "soldier-1", []string{"layout", "list"}, 0, "solo", false},
+		{"layout new refused in seat", "fix.login", "soldier-1", []string{"layout", "new", "mine"}, 1, "only the lead can create a layout", false},
+		{"layout new allowed for lead", "", "", []string{"layout", "new", "mine"}, 0, "mine", false},
+		{"layout edit refused in seat", "fix.login", "soldier-1", []string{"layout", "edit", "solo", "--file", "-"}, 1, "only the lead can edit a layout", false},
+		{"schedule pause refused in seat", "fix.login", "soldier-1", []string{"schedule", "pause", "daily"}, 1, "only the lead can schedule pause", false},
+		{"schedule pause from the lead reaches the schedules", "", "", []string{"schedule", "pause", "daily"}, 1, "schedules: no such file", false},
+		{"plugin disable refused in seat", "fix.login", "soldier-1", []string{"plugin", "disable", "notify"}, 1, "only the lead can disable a plugin", false},
+		{"device list refused in seat", "fix.login", "soldier-1", []string{"device", "list"}, 1, "a seat cannot manage paired devices", false},
+		{"device list allowed for lead", "", "", []string{"device", "list"}, 0, "[]", false},
+		{"request traversal in MUNSU_TASK refused", "../escape", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid task id", false},
+		{"request traversal in MUNSU_SEAT refused", "fix.login", "../escape", []string{"spawn", "fix.login", "soldier"}, 1, "not a valid seat name", false},
+		{"valid seat request writes inside task dir", "fix.login", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 0, `"request":`, false},
+		{"request dir that is a link in the task refused", "fix.login", "soldier-1", []string{"spawn", "fix.login", "soldier"}, 1, "rw/req is a link", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			if tc.linked {
+				in := r.h.Tasks("fix.login", "seats", "soldier-1", "rw", "req")
+				noErr(t, errors.Join(os.MkdirAll(r.h.Tasks("fix.login", "elsewhere"), 0o700), os.RemoveAll(in), os.Symlink("../../../elsewhere", in)))
+				t.Cleanup(func() {
+					if left, _ := os.ReadDir(r.h.Tasks("fix.login", "elsewhere")); len(left) != 0 {
+						t.Errorf("a request landed where the link led: %v", left)
+					}
+				})
+			}
 			t.Setenv("MUNSU_TASK", tc.task)
 			t.Setenv("MUNSU_SEAT", tc.seat)
 			code := r.run(tc.args...)

@@ -106,6 +106,9 @@ func (d SeatDir) Status() string { return d.at("rw", "status") }
 // AnsweredHandin is answered/handin, where the watcher keeps the seat's answered hand-ins.
 func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
 
+// AnsweredReq is answered/req, where the watcher keeps the seat's answered requests.
+func (d SeatDir) AnsweredReq() string { return d.at("answered", "req") }
+
 // ReqIn is rw/req, where the seat's munsu writes its requests.
 func (d SeatDir) ReqIn() string { return d.at("rw", "req") }
 
