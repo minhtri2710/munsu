@@ -28,6 +28,8 @@ func TestWebhookURL(t *testing.T) {
 		{"https://0.0.0.0/events", false},
 		{"https://[fe80::1]/events", false},
 		{"https://224.0.0.1/events", false},
+		{"https://localhost:9443/events", false},
+		{"https://sub.localhost./events", false},
 		{"https://127.0.0.1:9443/events", true},
 		{"/events", false},
 	} {

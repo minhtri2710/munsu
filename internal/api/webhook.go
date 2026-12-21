@@ -19,6 +19,7 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -238,17 +239,27 @@ func ValidateWebhook(raw string) error {
 	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return errors.New("use an absolute webhook URL without userinfo or a fragment")
 	}
-	ip, ipErr := netip.ParseAddr(u.Hostname())
+	host := u.Hostname()
+	ip, ipErr := netip.ParseAddr(host)
 	if ipErr == nil {
 		ip = ip.Unmap()
 		if forbiddenWebhookAddr(ip) {
 			return errors.New("webhook address cannot be unspecified, link-local or multicast")
 		}
+	} else if isLocalhostName(host) {
+		return errors.New("use a literal loopback address (127.0.0.1 or [::1]), not localhost")
 	}
 	if u.Scheme != "https" && !(u.Scheme == "http" && ipErr == nil && ip.IsLoopback()) {
 		return errors.New("use HTTPS, or HTTP on a literal loopback address")
 	}
 	return nil
+}
+
+// isLocalhostName reports whether host is RFC 6761 localhost or a subdomain of it (with optional
+// trailing dot), which safeWebhookDial refuses as a DNS-resolved loopback address.
+func isLocalhostName(host string) bool {
+	h := strings.TrimSuffix(strings.ToLower(host), ".")
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
 // forbiddenWebhookAddr reports whether ip is never a valid outbound webhook destination
