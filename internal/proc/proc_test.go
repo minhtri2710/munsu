@@ -318,10 +318,15 @@ func (f failing) Write(p []byte) (int, error) {
 	return len(p) - 1, nil
 }
 
-// badReader is a reader that fails at once.
-type badReader struct{}
+// badReader is a reader that fails at once and counts reads.
+type badReader struct{ reads *int }
 
-func (badReader) Read([]byte) (int, error) { return 0, errFailing }
+func (b badReader) Read([]byte) (int, error) {
+	if b.reads != nil {
+		*b.reads++
+	}
+	return 0, errFailing
+}
 
 // TestRun: a command that exited 0 has all its own output, however late the copy reads it, and
 // Run returns about grace after it though a child holds the pipe; what the child writes later
@@ -364,10 +369,11 @@ func TestRun(t *testing.T) {
 		t.Fatalf("Run with a failing stdin = %v, want %v", err, errFailing)
 	}
 	// A non-file stdin on a command that fails to start returns the start error without reading stdin or hanging.
+	reads := 0
 	c = exec.Command("/nonexistent-munsu-binary-for-test")
-	c.Stdin = badReader{}
-	if err := Run(c, 500*time.Millisecond); err == nil || errors.Is(err, errFailing) {
-		t.Fatalf("Run with non-file stdin and missing binary = %v, want start error", err)
+	c.Stdin = badReader{reads: &reads}
+	if err := Run(c, 500*time.Millisecond); err == nil || errors.Is(err, errFailing) || reads != 0 {
+		t.Fatalf("Run with non-file stdin and missing binary = %v, reads = %d; want start error and 0 reads", err, reads)
 	}
 
 	// A failed command's stderr keeps its first and last 32 KiB, however much it writes.

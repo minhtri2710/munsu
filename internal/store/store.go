@@ -936,9 +936,12 @@ func resolve(path string) (string, error) {
 	return p, err
 }
 
+// ErrLink reports that a path checked for containment is itself a symbolic link.
+var ErrLink = errors.New("is a link")
+
 func notLink(p, named string) error {
 	if fi, err := os.Lstat(p); err != nil || fi.Mode()&fs.ModeSymlink != 0 {
-		return cmp.Or(err, fmt.Errorf("%s is a link", named))
+		return cmp.Or(err, fmt.Errorf("%s %w", named, ErrLink))
 	}
 	return nil
 }

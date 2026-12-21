@@ -467,7 +467,7 @@ func checkDest(root, dest string) (exists, link bool, err error) {
 	}
 	p, err := store.Inside(dest, root)
 	if lerr == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		if err != nil && !strings.Contains(err.Error(), "is a link") {
+		if err != nil && !errors.Is(err, store.ErrLink) {
 			return false, false, err
 		}
 		return true, true, nil

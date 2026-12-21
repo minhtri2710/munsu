@@ -240,7 +240,7 @@ func TestDeliveryValidation(t *testing.T) {
 		{"invalid target ref", func(r *call) { r.Config.TargetRef = "heads/no-refs-prefix" }, "invalid target ref", false},
 		{"dot-prefixed target ref component", func(r *call) { r.Config.TargetRef = "refs/heads/.hidden" }, "invalid target ref", false},
 		{"lock target ref component", func(r *call) { r.Config.TargetRef = "refs/heads/a.lock/b" }, "invalid target ref", false},
-		{"leading-dash remote", func(r *call) { r.Config.Remote = "--upload-pack=evil" }, "delivery failed", false},
+		{"leading-dash remote", func(r *call) { r.Config.Remote = "--upload-pack=evil" }, "must not start with '-'", false},
 		// Git reads a relative remote, configured or in primary's remote URL, from the repository.
 		{"relative remote path", func(r *call) { r.Config.Remote = "../remote.git" }, "delivered " + reviewedSHA[:7], true},
 		{"named remote with a relative url", func(r *call) {
