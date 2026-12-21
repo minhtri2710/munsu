@@ -22,6 +22,7 @@ type waker struct {
 	fd     int
 	stamp  store.Stamp
 	hasSt  bool
+	stop   func() bool
 	mu     sync.Mutex
 	closed bool
 }
@@ -33,6 +34,7 @@ func newWaker(ctx context.Context, h store.Home) *waker {
 	if err != nil {
 		return nil
 	}
+	syscall.CloseOnExec(kq)
 	var pipe [2]int
 	if err := syscall.Pipe(pipe[:]); err != nil {
 		_ = syscall.Close(kq)
@@ -56,14 +58,13 @@ func newWaker(ctx context.Context, h store.Home) *waker {
 	}
 	w := &waker{path: p, kq: kq, pipeR: pipe[0], pipeW: pipe[1], fd: -1}
 	w.attach()
-	go func() {
-		<-ctx.Done()
+	w.stop = context.AfterFunc(ctx, func() {
 		w.mu.Lock()
 		if !w.closed {
 			_, _ = syscall.Write(w.pipeW, []byte{1})
 		}
 		w.mu.Unlock()
-	}()
+	})
 	return w
 }
 
@@ -204,6 +205,9 @@ func (w *waker) drainPending() {
 func (w *waker) close() {
 	if w == nil {
 		return
+	}
+	if w.stop != nil {
+		w.stop()
 	}
 	w.mu.Lock()
 	if w.closed {

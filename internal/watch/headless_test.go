@@ -603,6 +603,30 @@ func TestHeadlessUncertainLaunch(t *testing.T) {
 	if err := task.Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""); err == nil || !strings.Contains(err.Error(), "not yet counted") {
 		t.Fatalf("restart under budget with uncertain launch: %v, want uncollected budget refusal", err)
 	}
+	// Pre-flock read in fastStartHeadless must not pollute ps.seats under w.try.
+	st.Launch.State = taskdir.LaunchPending
+	noErr(t, store.WriteYAML(r.SeatYAML(), st))
+	f.w.mu.Lock()
+	ps := &pass{}
+	f.w.fastStartHeadless([]*task.Task{tk}, ps)
+	f.w.mu.Unlock()
+	if len(ps.seats) != 0 {
+		t.Fatalf("fastStartHeadless polluted ps.seats with pre-flock state: %v", ps.seats)
+	}
+	// collectDead must decrement w.starting even when w.ctx is canceled before the job runs.
+	cctx, ccancel := context.WithCancel(context.Background())
+	cw := newWatcher(cctx, f.e, f.sys)
+	ccancel()
+	cw.mu.Lock()
+	cw.collectDead(tk, "reviewer-1.r1", st.Gen, proc.Ident{PID: 1})
+	cw.mu.Unlock()
+	cw.jobs.Wait()
+	cw.mu.Lock()
+	leftStarting, leftBusy := len(cw.starting), len(cw.busy)
+	cw.mu.Unlock()
+	if leftStarting != 0 || leftBusy != 0 {
+		t.Fatalf("collectDead leaked state on canceled ctx: starting=%d busy=%d", leftStarting, leftBusy)
+	}
 }
 
 // TestLingerFlockSafety: watcher.linger acquires the task flock before checking and killing, so

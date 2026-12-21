@@ -27,6 +27,7 @@ import (
 type consumed struct {
 	Request string `yaml:"request,omitempty"`
 	Acting  bool   `yaml:"acting,omitempty"`
+	Refused bool   `yaml:"refused,omitempty"`
 	Result  string `yaml:"result"`
 }
 
@@ -34,7 +35,7 @@ type consumed struct {
 // its action began; one that cannot be read is named by its error, never recorded as empty.
 func request(p string) string {
 	var c consumed
-	if store.ReadYAML(p, 1<<20, &c) == nil && c.Acting {
+	if store.ReadYAML(p, 1<<20, &c) == nil && (c.Acting || c.Refused) {
 		return c.Request
 	}
 	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
@@ -57,6 +58,15 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 	for _, d := range ents {
 		name := d.Name()
 		src, p := filepath.Join(w.seatDir(t, s).ReqIn(), name), filepath.Join(w.seatDir(t, s).Req(), name)
+		// Never clobber an in-flight consumed request (which may carry Acting: true) or replay
+		// an already-answered request with the same name.
+		if exists(p) {
+			continue
+		}
+		if exists(taskdir.Answered(p)) {
+			w.taskDir(t.ID).RemoveAll(src)
+			continue
+		}
 		act, q, data, why := w.validate(t, s, name, src)
 		if err := cmp.Or(w.taskDir(t.ID).Mkdir(filepath.Dir(p)), w.taskDir(t.ID).Rename(src, p)); err != nil {
 			w.once(t.ID, key{"request", src}, err.Error())
@@ -64,6 +74,14 @@ func (w *watcher) requests(t *task.Task, s string, ps *pass) {
 		}
 		if got, err := store.ReadNoFollow(p, taskdir.MaxRequest); why == nil && (err != nil || !bytes.Equal(got, data)) {
 			why = errors.New("the request changed while it was consumed")
+		}
+		// Neutralize any seat-authored "acting: true" payload in a refused request so a crash
+		// before the refusal job runs cannot make leftovers() replay it.
+		if why != nil {
+			var forged consumed
+			if store.ReadYAML(p, 1<<20, &forged) == nil && forged.Acting {
+				_ = w.taskDir(t.ID).WriteYAML(p, consumed{Request: forged.Request, Refused: true})
+			}
 		}
 		cmd := ""
 		if why == nil {
@@ -450,7 +468,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			switch err := store.ReadYAML(p, 1<<20, &c); {
 			case exists(taskdir.Answered(p)):
 				w.taskDir(t.ID).RemoveAll(p)
-			case err == nil && c.Acting:
+			case err == nil && c.Acting && !c.Refused:
 				w.replay(t, s, d.Name(), []byte(c.Request))
 			default:
 				w.answer(t, s, d.Name(), task.NoticeRefused, "", errors.New("interrupted"))

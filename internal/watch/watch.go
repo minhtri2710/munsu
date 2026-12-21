@@ -170,10 +170,12 @@ func (p *pool) drain(key string) {
 			p.mu.Unlock()
 			return
 		}
+		f := q[0]
+		q[0] = nil
 		p.queue[key] = q[1:]
 		p.mu.Unlock()
 		p.slots <- struct{}{}
-		q[0]()
+		f()
 		<-p.slots
 		p.all.Done()
 	}
@@ -318,8 +320,10 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	if err := store.WriteFile(h.WatchPID(), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
-	w := newWatcher(ctx, e, s)
+	wctx, wcancel := context.WithCancel(ctx)
+	w := newWatcher(wctx, e, s)
 	w.e.Warn = func(s string) { w.log("warning: " + s) }
+	defer wcancel()
 	defer func() {
 		if err := os.Remove(h.WatchPID()); err != nil {
 			w.log(err.Error())
@@ -328,6 +332,9 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 		w.runEnded = true
 		w.emu.Unlock()
 	}()
+	// Wait for all in-flight and must jobs before removing watch.pid and releasing watch.lock,
+	// even on an error return such as a failed watch.beat write.
+	defer w.jobs.Wait()
 	// The first beat follows only the self probe and watch.pid, before the config and plugin load
 	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,
 	// read a starting watcher as starting.
@@ -378,6 +385,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 				b.Ready = b.Time
 			}
 			if err := store.WriteYAML(h.WatchBeat(), b); err != nil {
+				wcancel()
 				return Ran, err
 			}
 		}
@@ -854,9 +862,12 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		syncDoneHookIndex(e, t.Dir())
 	}
 	w.jobs.Go("notice "+t.UUID, func() {
+		if ctx.Err() != nil {
+			return
+		}
 		cut := false
 		for _, r := range plugins.Run(ctx, active, c) {
-			cut = cut || ctx.Err() != nil && errors.Is(r.Failed, context.Canceled)
+			cut = cut || ctx.Err() != nil && r.Failed != nil
 			if r.Failed != nil {
 				w.sys.log.Print(r.Failed)
 			} else if r.Refuse != "" {

@@ -334,6 +334,18 @@ func TestExitReason(t *testing.T) {
 			if fi, err := os.Lstat(f.sd("t1", "soldier-1").Exit()); tc.unkept && (err != nil || fi.Mode() != exit.Mode()) {
 				t.Fatalf("an exit reason that could not be kept or read was replaced: %v %v", fi, err)
 			}
+			// When the exit file could not be kept, removing the obstruction lets the SAME watcher
+			// persist the exit reason and close the pane on the next poll (sn.gone was not latched).
+			if tc.row == "reason cannot be kept" {
+				noErr(t, os.Remove(f.sd("t1", "soldier-1").Exit()))
+				f.panes()
+				if !slices.Contains(f.host.killed, "t1/soldier-1") {
+					t.Fatal("pane stayed open after exit file obstruction cleared")
+				}
+				if why, err := f.sd("t1", "soldier-1").ExitWhy(1); err != nil || why != taskdir.ExitedOwn {
+					t.Fatalf("exit reason after retry = (%q, %v), want %q", why, err, taskdir.ExitedOwn)
+				}
+			}
 			f.host.readFail = ""
 			noErr(t, task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
 			f.host.screen["t1/soldier-1"] = []string{"READY"}

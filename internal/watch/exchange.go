@@ -57,7 +57,12 @@ func (w *watcher) exchanges(t *task.Task) {
 				w.once(t.ID, key{"exchange", id}, fmt.Sprintf("exchange %s of task %s: settle %s: %v", id, t.ID, s, err))
 				continue
 			}
-			legs[s], _ = dir.ReadLeg(id, s)
+			leg, rerr := dir.ReadLeg(id, s)
+			if rerr != nil {
+				w.once(t.ID, key{"exchange", id}, fmt.Sprintf("exchange %s of task %s: read leg %s: %v", id, t.ID, s, rerr))
+				continue
+			}
+			legs[s] = leg
 		}
 		to := w.requester(t, x.From)
 		told := true
