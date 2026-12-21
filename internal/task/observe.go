@@ -155,7 +155,7 @@ func Observe(e Env, id, p, as string) (string, Observed, error) {
 	if err != nil {
 		return "", Observed{}, err
 	}
-	defer fl.Close()
+	defer store.Unflock(fl)
 	lk, err := lockFor(e, id, "", "")
 	if err != nil {
 		return "", Observed{}, stopped(e, id, err)

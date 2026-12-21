@@ -260,11 +260,11 @@ func checkDelivery(e Env, id string, dir taskdir.Dir, add func(kind, next, forma
 		if !ok || ent.IsDir() {
 			continue
 		}
-		p := dir.Delivery(name)
-		var st delivery
-		if store.ReadYAML(p, 4<<10, &st) != nil {
+		st, err := readDelivery(dir, name)
+		if err != nil {
 			continue
 		}
+		p := dir.Delivery(name)
 		if st.Uncertain || (st.InFlight != nil && deadOwner(e, *st.InFlight)) {
 			add("uncertain_delivery", "verify externally, then clear uncertain in "+p+" to retry", "delivery plugin %s for task %s has an uncertain outcome", name, id)
 		}

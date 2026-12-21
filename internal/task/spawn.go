@@ -179,6 +179,11 @@ func (t *Task) spawnPlan(e Env, role, by, again string) (string, int, pane.Host,
 	case depth > maxDepth:
 		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), Step: fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", t.ID, role)}
 	}
+	if r.Headless {
+		if err := t.overBudget("no new headless seat of role " + role + " spawns"); err != nil {
+			return "", 0, nil, err
+		}
+	}
 	if err := e.headroom(again); err != nil {
 		return "", 0, nil, err
 	}
@@ -417,22 +422,33 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := t.gitconfig(ctx, e, rt, name); err != nil {
 		return err
 	}
-	if err := writeYAMLAt(rt, t.dir, sd.SeatYAML(), s); err != nil {
-		return err
-	}
 	// On initial fresh createStart, the seat dir was just created so none of the prior run's
 	// screen/ident files exist; skip five syscalls per seat.
-	if !fresh {
-		// The saved screen belongs to the run that wrote it.
+	clearOld := func() error {
+		if fresh {
+			return nil
+		}
 		for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()} {
 			if err := removeAt(rt, t.dir, f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
 		}
-	}
-	// A headless seat has no pane: the watcher runs it once its ident is gone.
-	if r.Headless {
 		return nil
+	}
+	// A headless seat removes the prior generation's ident and output before writing the new
+	// generation, so a crash or concurrent reader never pairs the new Gen with the old run's
+	// ident/output (RunWaits ignores Collected >= Gen if a crash lands before SeatYAML writes).
+	if r.Headless {
+		if err := clearOld(); err != nil {
+			return err
+		}
+		return writeYAMLAt(rt, t.dir, sd.SeatYAML(), s)
+	}
+	if err := writeYAMLAt(rt, t.dir, sd.SeatYAML(), s); err != nil {
+		return err
+	}
+	if err := clearOld(); err != nil {
+		return err
 	}
 	// Persist pre-launch intent before calling host.Spawn so a crash mid-spawn is detectable.
 	s.Launch = &taskdir.Launch{Gen: s.Gen, At: e.Sys.now().UTC(), Owner: e.selfIdent(), State: taskdir.LaunchPending}
@@ -846,9 +862,9 @@ func parseGlobalGitConfigFast(paths []string) ([][2]string, bool) {
 				hdr := strings.TrimSpace(s[1:end])
 				// Subsection headers like [includeIf "..."] or [user "sub"]: bail on include*,
 				// and ignore subsections of user/alias (user.name/email and alias.* have none).
-				if sp := strings.IndexAny(hdr, " \t\""); sp >= 0 {
+				if sp := strings.IndexAny(hdr, " \t\"."); sp >= 0 {
 					base := strings.ToLower(strings.TrimSpace(hdr[:sp]))
-					if base == "include" || base == "includeif" {
+					if base == "include" || base == "includeif" || base == "alias" {
 						return nil, false
 					}
 					section = ""

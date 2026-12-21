@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -546,7 +547,9 @@ func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
 			if !ok {
 				return fmt.Errorf("task %s has an unknown batch prerequisite %s", t.ID, id)
 			}
-			k.After = append(k.After, ref)
+			if !slices.Contains(k.After, ref) {
+				k.After = append(k.After, ref)
+			}
 		}
 		batch = append(batch, k)
 	}
@@ -652,16 +655,18 @@ func isAbandonedCreating(e Env, dir string) bool {
 	if _, err := os.Lstat(filepath.Join(dir, "task.yaml")); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
+	if held, err := store.Held(dir, syscall.O_DIRECTORY); err != nil || held {
+		return false
+	}
 	var owner proc.Ident
 	if err := store.ReadYAML(filepath.Join(dir, creatingMarker), 4<<10, &owner); err != nil {
 		return false
 	}
-	if owner.PID != 0 {
-		if _, s := proc.Now(owner, e.Sys.probe); s != proc.Dead {
-			return false
-		}
+	if owner.PID <= 0 || owner.Start.IsZero() {
+		return false
 	}
-	return true
+	_, s := proc.Now(owner, e.Sys.probe)
+	return s == proc.Dead
 }
 
 // abandonedCreating checks isAbandonedCreating, serializing under queue.lock unless dryRun.
@@ -687,7 +692,7 @@ func reclaimCreating(e Env, dir string) bool {
 }
 
 func makeStartDir(e Env, t *Task, o StartOpts) error {
-	if err := changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, o.queueUUID()); err != nil {
 			return nil, err
 		}
@@ -696,21 +701,20 @@ func makeStartDir(e Env, t *Task, o StartOpts) error {
 				err = os.Mkdir(string(t.dir), 0o700)
 			}
 			if err != nil {
-				return nil, taskExists(e, t.ID)
+				if errors.Is(err, fs.ErrExist) {
+					return nil, taskExists(e, t.ID)
+				}
+				return nil, err
 			}
 		}
+		// Write the ephemeral crash-reclaim marker while holding queue.lock so a crash after Mkdir
+		// never strands an un-reclaimable empty directory.
+		if err := t.dir.WriteYAMLNoSync(filepath.Join(string(t.dir), creatingMarker), e.selfIdent()); err != nil {
+			_ = store.RemoveAll(e.Home.Tasks(), string(t.dir))
+			return nil, err
+		}
 		return nil, nil
-	}); err != nil {
-		return err
-	}
-	// Ephemeral crash-reclaim marker before task.yaml exists; written without fsync outside
-	// queue.lock. Until it exists, isAbandonedCreating returns false so another start will not
-	// reclaim this dir.
-	if err := t.dir.WriteYAMLNoSync(filepath.Join(string(t.dir), creatingMarker), e.selfIdent()); err != nil {
-		_ = store.RemoveAll(e.Home.Tasks(), string(t.dir))
-		return err
-	}
-	return nil
+	})
 }
 
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
@@ -721,12 +725,14 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	}
 	var k queuedStart
 	err := changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
-		view := viewQueue(e, q)
 		for i := range q {
 			if q[i].Starting {
 				k = q[i]
 				return nil, nil
 			}
+		}
+		view := viewQueue(e, q)
+		for i := range q {
 			if view.status(q[i]).State != QueueReady {
 				continue
 			}

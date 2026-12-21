@@ -204,11 +204,24 @@ func TestStoppedMailAndGCWithIndex(t *testing.T) {
 		t.Fatalf("stale .mail marker survived: %v", err)
 	}
 
-	// GC removes old records and cleans their .by-id markers while keeping dot-prefixed index dirs.
+	// A stopped record whose directory flock is held (active delivery) is skipped by GC,
+	// then removed once the flock is released.
+	delivLock, err := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
+		return os.OpenFile(d1, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	})
+	noErr(t, err)
+	gone1, _, err := GC(f.e, 720*time.Hour, false)
+	noErr(t, err)
+	if len(gone1) != 1 || gone1[0].Task != "clean" {
+		t.Fatalf("GC while d1 locked removed %+v, want only clean", gone1)
+	}
+	store.Unflock(delivLock)
+
+	// GC removes remaining old record and cleans its .by-id marker while keeping dot-prefixed index dirs.
 	gone, _, err := GC(f.e, 720*time.Hour, false)
 	noErr(t, err)
-	if len(gone) != 2 {
-		t.Fatalf("GC removed %+v, want 2", gone)
+	if len(gone) != 1 || gone[0].Task != "old" {
+		t.Fatalf("GC removed %+v, want old", gone)
 	}
 	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "old", "old.1700000000")); !os.IsNotExist(err) {
 		t.Fatalf("GC left .by-id marker: %v", err)

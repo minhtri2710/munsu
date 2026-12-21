@@ -280,7 +280,7 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 // and takes back the hold it put on.
 func (tm *Terminal) open(e Env, t *Task) error {
 	s := &typing{start: e.Sys.now(), last: e.Sys.now()}
-	held, err := hold(e, tm.tag(), true, tm.mark)
+	held, err := hold(e, tm.tag(), tm.UUID, true, tm.mark)
 	if err != nil {
 		return err
 	}
@@ -290,7 +290,7 @@ func (tm *Terminal) open(e Env, t *Task) error {
 	}
 	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventTerminalTyping, Seat: tm.Seat, Time: s.start, Detail: detail}); err != nil {
 		if s.held {
-			_, herr := hold(e, tm.tag(), false, tm.mark)
+			_, herr := hold(e, tm.tag(), tm.UUID, false, tm.mark)
 			err = errors.Join(err, herr)
 		}
 		return fmt.Errorf("the journal of task %s cannot record the typing, so nothing was typed: %w", tm.ID, err)
@@ -343,7 +343,7 @@ func (tm *Terminal) end(e Env, end string) error {
 		dir = t.dir
 		if s.held {
 			note = "hold taken off"
-			if off, herr := hold(e, tm.tag(), false, tm.mark); herr != nil {
+			if off, herr := hold(e, tm.tag(), tm.UUID, false, tm.mark); herr != nil {
 				note, err = "hold not taken off: "+esc.OneLine(herr.Error()), herr
 			} else if !off {
 				note = "the hold was no longer the workbench's, as munsu hold took it over or off, so it was left as it is"

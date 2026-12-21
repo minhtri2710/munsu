@@ -788,7 +788,10 @@ func readInbox(e Env, boxes []inboxDir, all, peek bool) ([]Message, error) {
 					return msgs, err
 				}
 				err := b.dir.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
-				if errors.Is(err, fs.ErrExist) {
+				if errors.Is(err, fs.ErrNotExist) {
+					msgs = append(msgs, m)
+					break
+				} else if errors.Is(err, fs.ErrExist) {
 					if !all {
 						continue
 					}

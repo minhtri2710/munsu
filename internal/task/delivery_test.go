@@ -244,6 +244,20 @@ func TestDeliveryRetryAndRepin(t *testing.T) {
 	if _, err := RetryDelivery(context.Background(), f.e, "repin", "deliverer"); err == nil || !strings.Contains(err.Error(), "already has a live attempt in flight") {
 		t.Fatalf("RetryDelivery while in-flight = %v, want refusal", err)
 	}
+
+	// Unknown process state for InFlight fails closed in both DispatchDelivery and RetryDelivery.
+	unkEnv := f.e
+	unkSys := *f.e.Sys
+	unkSys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, errors.New("probe unavailable") }
+	unkEnv.Sys = &unkSys
+	noErr(t, DispatchDelivery(context.Background(), unkEnv, nil, now.Add(time.Hour)))
+	noErr(t, store.ReadYAML(filepath.Join(d, "delivery", "deliverer.yaml"), 4<<10, &st))
+	if st.InFlight == nil || st.Uncertain {
+		t.Fatalf("DispatchDelivery with proc.Unknown mutated InFlight: %+v", st)
+	}
+	if _, err := RetryDelivery(context.Background(), unkEnv, "repin", "deliverer"); err == nil || !strings.Contains(err.Error(), "process state is unknown") {
+		t.Fatalf("RetryDelivery with proc.Unknown = %v, want refusal", err)
+	}
 }
 
 // TestDeliverySymlinkConfinement verifies that replacing tasks/<id>/delivery with a symlink to an

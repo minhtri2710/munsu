@@ -86,6 +86,9 @@ func (e Env) selfIdent() proc.Ident {
 // Launch record for this generation, kept no reason it stopped, exited, and is neither retired nor
 // final.
 func (t *Task) RunWaits(name string, st *taskdir.Seat, identErr error, exited string) bool {
+	if st.Gen <= 0 || st.Collected >= st.Gen {
+		return false
+	}
 	if st.Launch != nil && st.Launch.Gen == st.Gen {
 		return false
 	}
@@ -277,8 +280,13 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 			if err := writeYAMLAtNoSync(rt, t.dir, sd.Ident(), id); err != nil {
 				return err
 			}
+			prev := s.Launch
 			s.ClearLaunch()
-			return writeYAMLAtNoSync(rt, t.dir, sd.SeatYAML(), s)
+			if err := writeYAMLAtNoSync(rt, t.dir, sd.SeatYAML(), s); err != nil {
+				s.Launch = prev
+				return err
+			}
+			return nil
 		},
 	})
 	if err != nil {
@@ -353,7 +361,7 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 	if err = t.TrimDiag(name, DiagCap); err != nil {
 		return res, data, perr, err
 	}
-	data, perr = store.ReadNoFollow(sd.HeadlessOut(), headlessCap)
+	data, perr = t.dir.ReadFile(sd.HeadlessOut(), headlessCap)
 	switch a, aerr := harness.Load(st.Harness, e.Home.Harnesses()); {
 	case perr != nil:
 	case aerr != nil:

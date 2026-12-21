@@ -180,7 +180,7 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	}
 	if state.InFlight != nil {
 		if state.InFlight.PID != 0 {
-			if _, s := proc.Now(*state.InFlight, e.Sys.probe); s == proc.Alive {
+			if _, s := proc.Now(*state.InFlight, e.Sys.probe); s != proc.Dead {
 				return nil
 			}
 		}
@@ -284,6 +284,7 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	}
 	if len(rslt) == 0 {
 		state.InFlight = nil
+		state.Checked = now
 		return t.dir.WriteYAML(path, state)
 	}
 	result := rslt[0]
@@ -396,6 +397,12 @@ func RetryDelivery(ctx context.Context, e Env, id, pluginName string) (DeliveryR
 		return DeliveryRetryResult{}, err
 	}
 
+	if t.Parent != "" || t.HandinSeat() == "" {
+		return DeliveryRetryResult{}, &refusal.Refusal{
+			Why:  fmt.Sprintf("task %s is not a root task with a hand-in seat, so delivery hooks do not run for it", id),
+			Step: "list root tasks with munsu ls",
+		}
+	}
 	if !slices.Contains(t.Plugins, pluginName) {
 		return DeliveryRetryResult{}, &refusal.Refusal{
 			Why:  fmt.Sprintf("task %s does not have plugin %s enabled", id, pluginName),
@@ -436,10 +443,16 @@ func RetryDelivery(ctx context.Context, e Env, id, pluginName string) (DeliveryR
 		return DeliveryRetryResult{}, err
 	}
 	if state.InFlight != nil && state.InFlight.PID != 0 {
-		if _, s := proc.Now(*state.InFlight, e.Sys.probe); s == proc.Alive {
+		switch _, s := proc.Now(*state.InFlight, e.Sys.probe); s {
+		case proc.Alive:
 			return DeliveryRetryResult{}, &refusal.Refusal{
 				Why:  fmt.Sprintf("delivery plugin %s for task %s already has a live attempt in flight (pid %d)", pluginName, id, state.InFlight.PID),
 				Step: "wait for the in-flight delivery attempt to finish, then check munsu ls " + id,
+			}
+		case proc.Unknown:
+			return DeliveryRetryResult{}, &refusal.Refusal{
+				Why:  fmt.Sprintf("delivery plugin %s for task %s has an in-flight attempt (pid %d) whose process state is unknown", pluginName, id, state.InFlight.PID),
+				Step: "verify externally whether that attempt finished, then retry delivery",
 			}
 		}
 	}
