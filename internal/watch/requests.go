@@ -1,0 +1,562 @@
+package watch
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// consumed is a consumed request in seats/<s>/req/: the moved file until its action begins,
+// which writes it with Acting set; its answer, with the result, is its copy in answered/req/.
+type consumed struct {
+	Request string `yaml:"request,omitempty"`
+	Acting  bool   `yaml:"acting,omitempty"`
+	Result  string `yaml:"result"`
+}
+
+// request is the text of consumed request p, which its callers hold in req/, as acted on once
+// its action began; one that cannot be read is named by its error, never recorded as empty.
+func request(p string) string {
+	var c consumed
+	if store.ReadYAML(p, 1<<20, &c) == nil && c.Acting {
+		return c.Request
+	}
+	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
+	if err != nil {
+		return "[the request cannot be read: " + esc.OneLine(err.Error()) + "]"
+	}
+	return string(data)
+}
+
+// requests validates each rw/req file, consumes it by a move under the flock, and runs a
+// valid one as a job. Requests are taken in the order the seat wrote them,
+// and every answer to the seat is posted by its task's jobs, after the flock, in that order.
+// Once Run's ctx ended none is consumed, so the shutdown starts no act: the next watcher does.
+func (w *watcher) requests(t *task.Task, s string, ps *pass) {
+	if w.ctx.Err() != nil {
+		return
+	}
+	st := w.readSeat(ps, t, s).st
+	ents, _ := w.memo.list(w.seatDir(t, s).ReqIn(), taskdir.SendOrder)
+	for _, d := range ents {
+		name := d.Name()
+		src, p := filepath.Join(w.seatDir(t, s).ReqIn(), name), filepath.Join(w.seatDir(t, s).Req(), name)
+		act, q, data, why := w.validate(t, s, name, src)
+		if err := cmp.Or(w.taskDir(t.ID).Mkdir(filepath.Dir(p)), w.taskDir(t.ID).Rename(src, p)); err != nil {
+			w.once(t.ID, key{"request", src}, err.Error())
+			continue
+		}
+		if got, err := store.ReadNoFollow(p, taskdir.MaxRequest); why == nil && (err != nil || !bytes.Equal(got, data)) {
+			why = errors.New("the request changed while it was consumed")
+		}
+		cmd := ""
+		if why == nil {
+			cmd = q.LeadCommand(t.Project)
+		}
+		if _, ok := reqUUID(name); ok && st.Retired {
+			w.unacted(t, s, name, cmd, nil)
+			continue
+		}
+		if why != nil {
+			w.must(t.UUID, func() {
+				w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
+					st, _ := w.seatDir(t, s).Seat()
+					if _, ok := reqUUID(name); ok && st.Retired {
+						w.unacted(t, s, name, "", nil)
+						return
+					}
+					w.answer(t, s, name, task.NoticeRefused, "", why)
+				})
+			})
+			continue
+		}
+		w.must(t.UUID, func() { w.act(t, s, name, cmd, data, act) })
+	}
+}
+
+// act, a job, writes consumed request name of seat s acting in place in req/, under the flock,
+// then runs its action and answers it. The action's plugin calls run on Run's ctx without its
+// cancel, bounded only by each hook's timeout, so a signal never turns a consumed request into a
+// refusal: an act that starts or runs after it is served. A request belongs to the task that
+// queued it: once a later task holds the id, an earlier request's hook having stopped t, it is not
+// acted on, and an action that ran is not answered; the watcher log names either.
+func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(ctx context.Context) (result task.NoticeKind, detail string, err error)) {
+	acting := false
+	w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
+		p := filepath.Join(w.seatDir(t, s).Req(), name)
+		if err := w.taskDir(t.ID).WriteYAML(p, consumed{Request: string(data), Acting: true}); err != nil {
+			w.once(t.ID, key{"record", p}, fmt.Sprintf("record %s: %v", p, err))
+		}
+		acting = true
+	})
+	if !acting {
+		w.log(fmt.Sprintf("request %s of %s/%s dropped: task %s is no longer the task %s that queued it", name, t.ID, s, t.ID, t.UUID))
+		return
+	}
+	result, detail, err := act(context.WithoutCancel(w.ctx))
+	answered := false
+	w.locked(context.WithoutCancel(w.ctx), t, func(t *task.Task) {
+		answered = true
+		st, _ := w.seatDir(t, s).Seat()
+		switch {
+		// The seat may retire while the action runs, and a restart may revive it after.
+		case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
+			w.unacted(t, s, name, cmd, err)
+		case err != nil:
+			w.answer(t, s, name, task.NoticeRefused, "", err)
+		default:
+			w.answer(t, s, name, result, detail, nil)
+		}
+	})
+	if !answered {
+		word := result.String()
+		if err != nil {
+			word, detail = "refused:", esc.OneLine(err.Error())
+		}
+		w.log(fmt.Sprintf("request %s of %s/%s unanswered, %s %s: task %s is no longer the task %s that queued it", name, t.ID, s, word, detail, t.ID, t.UUID))
+	}
+}
+
+func reqUUID(name string) (string, bool) {
+	n, ok := strings.CutSuffix(name, ".yaml")
+	return n, ok && taskdir.IsMail(n)
+}
+
+// unacted records a consumed request of a retired seat, named <uuid>.yaml, as undelivered, and
+// tells the lead of its task, as mail to a retired seat is undelivered. cause
+// is the error of an action that failed once the seat retired; it may have run in part. The pane
+// lead gets cmd, its own command for the request, or the step to read the kept file when the
+// request derives none; a seat leading the task gets no step.
+func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
+	st, _ := w.seatDir(t, s).Seat()
+	n, _ := reqUUID(name)
+	p := filepath.Join(w.seatDir(t, s).Req(), name)
+	why, line := "so munsu acted on nothing", fmt.Sprintf("request %s undelivered: the seat is retired", taskdir.Answered(p))
+	switch {
+	case errors.As(cause, new(began)):
+		why = "and its action began before a crash and may have run"
+		line += ", " + why
+		if !errors.Is(cause, task.ErrRetired) {
+			line += fmt.Sprintf(": %v", cause)
+		}
+	case cause != nil && !errors.Is(cause, task.ErrRetired):
+		why = "and its action failed, perhaps partway; the watcher log has the cause"
+		line += fmt.Sprintf(", and its action failed: %v", cause)
+	}
+	w.log(line)
+	c := consumed{Request: request(p), Result: "undelivered: the seat is retired, " + why}
+	w.record(t, p, c)
+	step := ""
+	switch {
+	case t.Parent != "":
+	case cmd != "":
+		step = "; to act on it yourself, run " + cmd
+	default:
+		step = "; read it there before you act on it yourself"
+	}
+	w.toLead(t, t.NoticeKey(task.NoticeUndelivered, s, st.Gen, n),
+		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, taskdir.Answered(p), step))
+}
+
+func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), q task.Request, data []byte, why error) {
+	data, err := store.ReadNoFollow(p, taskdir.MaxRequest)
+	if _, ok := reqUUID(name); ok && err != nil {
+		return nil, q, nil, err
+	}
+	q = task.DecodeRequest(data)
+	act, why = w.action(t, s, name, q, false)
+	return act, q, data, why
+}
+
+// action checks request name's name, then q as Validate does, and returns the action a valid
+// one runs as a job, holding mu but not the flock. A replay checks the request its consumed file
+// holds here too, and its start only resumes.
+func (w *watcher) action(t *task.Task, s, name string, q task.Request, replay bool) (act func(ctx context.Context) (result task.NoticeKind, detail string, err error), why error) {
+	req, ok := reqUUID(name)
+	if !ok {
+		return nil, errors.New("the file name is not <uuid>.yaml")
+	}
+	if r := q.Validate(w.e, t, s); r != nil {
+		return nil, r
+	}
+	switch q.Kind {
+	case task.RequestSpawn:
+		q := q.Spawn
+		return func(ctx context.Context) (task.NoticeKind, string, error) {
+			e, seat, err := w.e, "", error(nil)
+			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
+			if seat != "" && err != nil {
+				// The seat is recorded and respawns on resume, so it is spawned, not refused.
+				w.locked(ctx, t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
+				return task.NoticeSpawned, q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
+			}
+			return task.NoticeSpawned, q.ID + "/" + seat, err
+		}, nil
+	case task.RequestStart:
+		q := q.Start
+		return func(ctx context.Context) (task.NoticeKind, string, error) {
+			e, by := w.e, seatTag(t, s)
+			var c *task.Task
+			var err error
+			if replay {
+				w.off(func() { c, err = task.ResumeChild(ctx, e, by, q.ID) })
+			} else {
+				// A read council at the id is stopped first, and its lead told what went unread; a
+				// refused stop refuses the start.
+				if k, err := task.Load(e, q.ID); err == nil {
+					var r task.StopResult
+					w.off(func() { r, err = k.Retire(ctx, e) })
+					w.afterStop(k, r)
+					if err != nil {
+						return task.NoticeStarted, "", err
+					}
+				}
+				w.off(func() {
+					c, err = task.Child(ctx, e, by, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
+				})
+			}
+			if c != nil && err != nil {
+				// The child is recorded and its seats respawn on resume.
+				return task.NoticeStarted, q.ID + "; " + w.seatsFailed(t, req, q.ID, w.rounds(q.ID), err), nil
+			}
+			return task.NoticeStarted, q.ID, err
+		}, nil
+	}
+	m := q.Manage
+	return func(ctx context.Context) (task.NoticeKind, string, error) {
+		detail, err := w.manage(ctx, t, s, req, m)
+		return task.NoticeManaged, detail, err
+	}, nil
+}
+
+// rounds is how many rounds task id has, which keys its fail notices; a round file that cannot be
+// read is logged once and counts none.
+func (w *watcher) rounds(id string) (n int) {
+	if k, err := task.Load(w.e, id); err == nil {
+		w.locked(context.WithoutCancel(w.ctx), k, func(t *task.Task) {
+			rs, err := t.Dir().Rounds()
+			if err != nil {
+				w.unread(t, err)
+			}
+			n = len(rs)
+		})
+	}
+	return n
+}
+
+// manage runs the lead command's own code, off mu, for a valid manage request by seat s of task
+// by. Its detail names what it acted on; a review's names the round it opened, and the one it
+// ended. A review that opened a round and then failed answers managed, since the round is
+// recorded and its readers respawn on resume. A retire is logged, as the watcher acted. name is
+// the request's file name's uuid.
+func (w *watcher) manage(ctx context.Context, by *task.Task, s, name string, m task.ManageReq) (string, error) {
+	e, req := w.e, seatTag(by, s)
+	id, seat := m.TaskSeat()
+	switch m.Verb {
+	case layout.VerbReview:
+		var n int
+		var sup taskdir.Round
+		var err error
+		w.off(func() { n, sup, err = task.Review(ctx, e, id, req) })
+		if n == 0 {
+			return "", err
+		}
+		detail := fmt.Sprintf("review of %s: round %d opened", id, n)
+		if sup.N > 0 {
+			detail = fmt.Sprintf("review of %s: round %d ended %s, superseded by round %d", id, sup.N, sup.Outcome, n)
+		}
+		if err != nil {
+			return detail + "; " + w.seatsFailed(by, name, id, n, err), nil
+		}
+		return detail, nil
+	case layout.VerbRestart:
+		var err error
+		w.off(func() { err = task.Restart(ctx, e, id, seat, m.Fresh, m.Harness, req) })
+		if len(task.SpawnFailures(err)) > 0 {
+			return "", errors.New(w.seatsFailed(by, name, id, w.rounds(id), err))
+		}
+		return "restart of " + id + "/" + seat, err
+	case layout.VerbStop:
+	default:
+		return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
+	}
+	k, kerr := task.Load(e, id)
+	var r task.StopResult
+	var err error
+	w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{Seat: m.Seat, Requester: req}) })
+	if kerr != nil {
+		k = r.Moved
+	}
+	if k != nil {
+		w.afterStop(k, r)
+	}
+	what := id
+	if m.Seat != "" {
+		what += "/" + m.Seat
+	}
+	// A task in its record is stopped, so a failed apply, the one failure after the move, is
+	// part of the answer: its step, munsu stop again, is the seat's own.
+	var pend string
+	if r.Moved != nil && err != nil {
+		pend, err = esc.OneLine(err.Error()), nil
+		w.log(fmt.Sprintf("managed stop of %s by %s: %s", id, req, pend))
+	}
+	if r.Already {
+		did := "stop of " + what + ": already stopped"
+		if len(r.Applied) > 0 {
+			did += "; the pending stop apply of " + strings.Join(r.Applied, ", ") + " ran"
+		}
+		return did, err
+	}
+	if m.Seat != "" && err == nil {
+		w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
+	}
+	did := slices.Concat([]string{"stop of " + what}, r.Branches(), r.Unpassed)
+	if r.Switched != "" {
+		did = append(did, r.Switched)
+	}
+	if r.Moved != nil {
+		did = append(did, "its record is "+string(r.Moved.Dir()))
+	}
+	if pend != "" {
+		did = append(did, pend)
+	}
+	return strings.Join(did, "; "), err
+}
+
+// afterStop tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
+// each seat the stop ended never read, as an ended seat's undelivered notice does, and posts the
+// stop's notices into that lead's inbox: its stop apply hooks', and the release notices the stop
+// held, one whose to names a seat of t framed as sent to it. A root task's lead inbox moved with
+// it into its record, so all go there, and one ring, a must of its host, names it: munsu inbox
+// reads live tasks only.
+func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
+	// A --seat stop moves no record, and the ladder names its retired seat's unread mail.
+	if r.Moved == nil || len(r.Unread) == 0 && len(r.Notices) == 0 {
+		return
+	}
+	lb, err := w.leadBox(t)
+	if err != nil {
+		w.log(fmt.Sprintf("task %s stopped with unread mail or notices, and no lead is told: %v", t.ID, err))
+		return
+	}
+	if t.Parent == "" {
+		lb = box{r.Moved, taskdir.Lead}
+	}
+	for _, u := range r.Unread {
+		_, s, _ := strings.Cut(u.Seat, "/")
+		w.notice(lb, t.NoticeKey(task.NoticeUndeliveredStopped, s), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, %s.", u.Seat, t.ID, u.Where()))
+	}
+	posted := len(r.Unread) > 0
+	for _, n := range r.Moved.Route(w.e, r.Notices) {
+		switch {
+		case n.Refused != "":
+			w.refuse(t, n, true)
+		case n.To == r.Moved && n.Seat != taskdir.Lead:
+			posted = w.post(lb, n.Key, plugin.Readdress(n.Text, n.Seat)) || posted
+		default:
+			posted = w.post(lb, n.Key, n.Text) || posted
+		}
+	}
+	if !posted || t.Parent != "" || t.Lead.IsZero() {
+		return
+	}
+	if host, err := w.e.Host(t.Host); err == nil {
+		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.SeatDir(taskdir.Lead).Inbox() + "/"
+		w.must(hostJob(t.Host), func() { w.off(func() { host.Notify(t.Lead, text) }) })
+	}
+}
+
+// replay acts again on request name, whose action began before a crash and may have run, so
+// it is answered with what it did. A spawn or stop finds what it already did: the seat spawned
+// for the request, or the stopped task. A start only resumes its child, checked live and
+// descending from the seat under the flocks the resume holds; a start whose child is gone, a
+// review or a restart would act twice, so it is refused as perhaps run.
+func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
+	q := task.DecodeRequest(data)
+	act, why := w.action(t, s, name, q, true)
+	switch {
+	case why != nil:
+		w.answer(t, s, name, task.NoticeRefused, "", why)
+	case q.Kind == task.RequestManage && q.Manage.Verb != layout.VerbStop:
+		w.answer(t, s, name, task.NoticeRefused, "", errors.New("interrupted, perhaps after it ran"))
+	default:
+		w.job(t.UUID, key{}, func() {
+			w.act(t, s, name, q.LeadCommand(t.Project), data, func(ctx context.Context) (result task.NoticeKind, detail string, err error) {
+				result, detail, err = act(ctx)
+				if q.Kind == task.RequestStart && errors.Is(err, task.ErrNotDescendant) {
+					err = errors.New("interrupted, perhaps after it ran")
+				}
+				if err != nil {
+					err = began{err}
+				}
+				return result, detail, err
+			})
+		})
+	}
+}
+
+// began is the error of a replayed action, which began before a crash and may have run.
+type began struct{ error }
+
+// answer writes the result into the consumed request and sends it to the requester. A refusal,
+// err, reaches the seat as the first line of its reason, since every step a seat cannot run is
+// the lead's. Then comes the refusal's own step, which the seat runs itself, or with none the
+// step to ask the seat it reports to; the lead's log keeps the whole text.
+func (w *watcher) answer(t *task.Task, s, name string, result task.NoticeKind, detail string, err error) {
+	p, text := filepath.Join(w.seatDir(t, s).Req(), name), result.String()+" "+detail
+	if err != nil {
+		w.log(fmt.Sprintf("request %s refused: %s", taskdir.Answered(p), err))
+		why, own := refusal.Reason(err)
+		why, _, _ = strings.Cut(esc.Strip(why), "\n")
+		text = "refused: " + why + "; " + cmp.Or(esc.Strip(own), task.Step(t.Layout.Up(s), "ask %s"))
+	}
+	c := consumed{Request: request(p), Result: esc.Strip(strings.TrimSpace(text))}
+	w.record(t, p, c)
+	w.notice(box{t, s}, t.NoticeKey(result, s, keyPart(strings.TrimSuffix(name, ".yaml"))), fmt.Sprintf("request %q: %s", name, c.Result))
+}
+
+// leftovers is the crash recovery for task t, which the first pass to take t's flock runs before
+// the rest of t: a consumed request not answered is replayed once its action began, and refused
+// ("interrupted") before that. Consumed hand-ins not answered are re-delivered, and an open round
+// its verdicts decide is tallied, by the pass itself. The notices of a decided round that a
+// restart silenced are posted (silenced).
+// The caller holds the flock.
+func (w *watcher) leftovers(t *task.Task) {
+	for _, s := range w.seatsOf(t.ID) {
+		ents, err := os.ReadDir(w.seatDir(t, s).Req())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.once(t.ID, key{"leftovers", seatTag(t, s)}, fmt.Sprintf("%s/%s: its consumed requests are not recovered: %v", t.ID, s, err))
+		}
+		for _, d := range ents {
+			p := filepath.Join(w.seatDir(t, s).Req(), d.Name())
+			var c consumed
+			switch err := store.ReadYAML(p, 1<<20, &c); {
+			case exists(taskdir.Answered(p)):
+				w.taskDir(t.ID).RemoveAll(p)
+			case err == nil && c.Acting:
+				w.replay(t, s, d.Name(), []byte(c.Request))
+			default:
+				w.answer(t, s, d.Name(), task.NoticeRefused, "", errors.New("interrupted"))
+			}
+		}
+	}
+	w.silenced(t)
+}
+
+// recover is the rest of that crash recovery, before the first file pass: the notice hooks a
+// marker holds are queued again, as the notice first queued them, a live task's or a tasks/.done
+// record's, where a marker moves with its task or a stop's notice wrote it; then stop apply
+// events with no terminal result are re-delivered, on Run's ctx, until it ends; the next watcher
+// re-delivers the rest. A start reads hooks/ of each record, which gc removes, and loads only a
+// record that holds a marker. Each stop runs off mu, so jobs, the notice hooks queued here
+// included, run while it waits; recover returns after the last, so the first pass still follows.
+func (w *watcher) recover() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	hookRecs, herr := task.DoneHooks(w.e)
+	pendingRecs, perr := task.DonePendingApply(w.e)
+	if err := cmp.Or(herr, perr); err != nil {
+		w.log(fmt.Sprintf("%v; the notice hooks and stop applies of stopped tasks wait for the next watcher start", err))
+	}
+	ts, ok := w.tasks()
+	if !ok {
+		w.log("the notice hooks of live tasks wait for the next watcher start")
+	}
+	for _, name := range hookRecs {
+		d := taskdir.Dir(w.e.Home.Done(name))
+		f, err := os.Open(d.Hooks())
+		if errors.Is(err, fs.ErrNotExist) {
+			task.ClearDoneHookIndex(w.e, name)
+			continue
+		}
+		if err != nil {
+			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", name, err))
+			continue
+		}
+		ms, rerr := f.Readdirnames(1)
+		_ = f.Close()
+		if rerr != nil && !errors.Is(rerr, io.EOF) && len(ms) == 0 {
+			w.log(fmt.Sprintf("record %s: its notice hooks wait for the next watcher start: %v", name, rerr))
+			continue
+		}
+		if len(ms) == 0 {
+			task.ClearDoneHookIndex(w.e, name)
+			continue
+		}
+		if t, err := task.LoadRecord(w.e, name); err != nil {
+			w.log(fmt.Sprintf("record %s: its notice hooks do not run again: %v", name, err))
+		} else {
+			ts = append(ts, t)
+		}
+	}
+	for _, t := range ts {
+		ents, err := os.ReadDir(t.Dir().Hooks())
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			w.log(fmt.Sprintf("task %s: its notice hooks wait for the next watcher start: %v", t.ID, err))
+		}
+		removed := false
+		for _, d := range ents {
+			// A marker write a crash cut short left its temp file.
+			if taskdir.IsTemp(d.Name()) {
+				t.Dir().Remove(t.Dir().Hook(d.Name()))
+				removed = true
+				continue
+			}
+			text, err := store.ReadNoFollow(t.Dir().Hook(d.Name()), 1<<20)
+			k, ok := task.ParseNoticeKey(d.Name())
+			if err == nil && !ok {
+				err = errors.New("it is not a notice key")
+			}
+			if err != nil {
+				w.log(fmt.Sprintf("notice %s: no hook runs: %v", d.Name(), err))
+				t.Dir().Remove(t.Dir().Hook(d.Name()))
+				removed = true
+				continue
+			}
+			w.remote(t, k, string(text))
+		}
+		if removed {
+			syncDoneHookIndex(w.e, t.Dir())
+		}
+	}
+	done := map[string]bool{}
+	for _, name := range pendingRecs {
+		id, _, ok := taskdir.ParseRecord(name)
+		if !ok || done[id] {
+			continue
+		}
+		done[id] = true
+		if w.ctx.Err() != nil {
+			return
+		}
+		if _, err := os.Lstat(string(w.taskDir(id))); errors.Is(err, fs.ErrNotExist) {
+			ctx, e := w.ctx, w.e
+			var r task.StopResult
+			var err error
+			w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{}) })
+			if r.Moved != nil {
+				w.afterStop(r.Moved, r)
+			}
+			if err != nil {
+				w.log(err.Error())
+			}
+		}
+	}
+}
