@@ -2,12 +2,15 @@ package cli
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -37,7 +40,7 @@ func (a *app) serveCmd() *cobra.Command {
 	var endpoints []string
 	c := &cobra.Command{
 		Use: "serve", Short: "Serve the local HTTP API and outbound webhooks", GroupID: "admin",
-		Long: "Serve the bearer-authenticated HTTP API under /v1/ and the browser workbench at / on loopback until Ctrl-C or SIGTERM. Store the API token in ~/.munsu/secrets/api-token; the workbench's sign-in page takes the same token once and keeps a session cookie. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.\n\n" +
+		Long: "Serve the bearer-authenticated HTTP API under /v1/ and the browser workbench at / on loopback until Ctrl-C or SIGTERM. serve makes the API token in ~/.munsu/secrets/api-token on its first start (a private file; one that exists is never replaced) and prints a one-time link that signs this machine's browser in, good for 5 minutes; the workbench's sign-in page takes the same token once and keeps a session cookie. Each --webhook is an outbound receiver for task lifecycle events; with any receiver, also store a signing secret in ~/.munsu/secrets/webhook-secret. SIGHUP rereads both; serve keeps the old ones if the new ones are invalid. Run the watcher separately.\n\n" +
 			"--lan serves the workbench to phones and other devices on the LAN, over HTTPS only, on 0.0.0.0:7373 unless --listen says otherwise. serve keeps a self-signed certificate in ~/.munsu/tls/, made on first use, and prints its SHA-256 fingerprint and a one-time pairing code as a QR code that works for 5 minutes; the workbench's Devices page on this machine mints more. A paired device gets its own sign-in; munsu device list shows them and munsu device revoke ends one. The API token and /v1/ still answer only on loopback.",
 		Example: `munsu serve
 munsu serve --listen 127.0.0.1:7374 --webhook https://example.com/munsu
@@ -61,12 +64,15 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				}
 			}
 			h := a.e.Home
+			logger := log.New(a.err, "munsu serve: ", log.LstdFlags)
+			if err := ensureAPIToken(h, logger); err != nil {
+				return err
+			}
 			keys, err := loadKeys(h, len(endpoints) > 0)
 			if err != nil {
 				return err
 			}
 			creds := api.NewCreds(keys)
-			logger := log.New(a.err, "munsu serve: ", log.LstdFlags)
 			var hooks *api.Webhooks
 			if len(endpoints) > 0 {
 				if hooks, err = api.NewWebhooks(h, endpoints, creds, logger); err != nil {
@@ -81,7 +87,8 @@ munsu serve --lan --lan-host 192.168.1.20`,
 				}
 			}
 			runner := plugin.CallerRunner()
-			handler, err := serveHandler(h, creds, lanCfg, func() (task.Env, error) {
+			codes := device.NewPairing(pairTTL)
+			handler, err := serveHandler(h, creds, lanCfg, codes, func() (task.Env, error) {
 				cfg, err := config.Load(h)
 				if err != nil {
 					return task.Env{}, err
@@ -123,6 +130,10 @@ munsu serve --lan --lan-host 192.168.1.20`,
 					ln.Close()
 					return err
 				}
+			}
+			if err := a.printOpen(codes, ln.Addr(), tlsCfg != nil); err != nil {
+				ln.Close()
+				return err
 			}
 			return serveHTTP(ctx, ln, tlsCfg, handler, hooks, logger)
 		},
@@ -213,14 +224,38 @@ func (a *app) printPairing(lan *web.LAN, tc *tls.Config, at net.Addr) error {
 	return err
 }
 
+// printOpen mints the one-click sign-in code and prints its link to the terminal only: the code
+// is a secret the logger never sees. The link names a loopback address the browser on this
+// machine reaches, whatever address serve listens on.
+func (a *app) printOpen(codes *device.Pairing, at net.Addr, tlsOn bool) error {
+	ap, err := netip.ParseAddrPort(at.String())
+	if err != nil {
+		return err
+	}
+	if ip := ap.Addr().Unmap(); ip.IsUnspecified() {
+		loop := netip.IPv6Loopback()
+		if ip.Is4() {
+			loop = netip.MustParseAddr("127.0.0.1")
+		}
+		ap = netip.AddrPortFrom(loop, ap.Port())
+	}
+	scheme := map[bool]string{true: "https", false: "http"}[tlsOn]
+	code, exp := codes.Mint()
+	_, err = fmt.Fprintf(a.out, "Open the workbench: %s://%s/open?code=%s\n  works once, until %s; /login takes the API token otherwise\n\n", scheme, ap, code, exp.Format("15:04:05"))
+	return err
+}
+
 // serveHandler mounts the API under /v1/ and the workbench everywhere else; both check the
 // API token creds holds now, so a SIGHUP reload reaches both. With lan, /v1/ refuses every
-// request from an address other than loopback.
-func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
-	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger), Auth: func(token string) bool {
-		got, want := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(creds.Load().Token))
-		return subtle.ConstantTimeCompare(got[:], want[:]) == 1
-	}})
+// request from an address other than loopback. codes are the one-time codes of the workbench's
+// /open link.
+func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, codes *device.Pairing, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
+	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger),
+		Open: &web.LocalOpen{Codes: codes, Token: func() string { return creds.Load().Token }},
+		Auth: func(token string) bool {
+			got, want := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(creds.Load().Token))
+			return subtle.ConstantTimeCompare(got[:], want[:]) == 1
+		}})
 	if err != nil {
 		return nil, err
 	}
@@ -232,6 +267,40 @@ func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, load func() (tas
 	mux.Handle("/v1/", v1)
 	mux.Handle("/", wb)
 	return mux, nil
+}
+
+// ensureAPIToken makes secrets/api-token, 32 random bytes as hex in a private file, when none
+// exists. It never replaces what is there: a file of any kind, valid or not, is left for
+// loadKeys to check, so a bad one still refuses the start. The webhook secret is never made.
+func ensureAPIToken(h store.Home, logger *log.Logger) error {
+	path := h.Secrets("api-token")
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err := os.MkdirAll(h.Secrets(), 0o700); err != nil {
+		return err
+	}
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(hex.EncodeToString(raw[:]) + "\n")
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(path)
+		return err
+	}
+	logger.Printf("made a new API token in %s", path)
+	return nil
 }
 
 // loadKeys reads the API token and, for webhooks, the signing secret, both as readAPISecret

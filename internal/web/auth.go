@@ -177,6 +177,28 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusUnauthorized, loginPage(true, false))
 		return
 	}
+	s.signIn(w, r, token)
+}
+
+// open is the one-click sign-in link serve prints: from a local address only, a one-time code
+// that is live opens a session bound to the API token in force now, and the code is used up. A
+// wrong, expired or used code, or a request from the LAN, opens nothing, and the LAN's request
+// leaves the code alone. The code is in the URL, so the response says not to cache it or send
+// it on as a referrer (secure sets both).
+func (s *server) open(w http.ResponseWriter, r *http.Request) {
+	if !s.local(r) {
+		s.render(w, r, http.StatusUnauthorized, loginPage(false, true))
+		return
+	}
+	if err := s.cfg.Open.Codes.Redeem(r.URL.Query().Get("code"), device.Source(r.RemoteAddr)); err != nil {
+		s.render(w, r, http.StatusUnauthorized, loginPage(false, false))
+		return
+	}
+	s.signIn(w, r, s.cfg.Open.Token())
+}
+
+// signIn ends the session r holds, opens one bound to token and goes to the task list.
+func (s *server) signIn(w http.ResponseWriter, r *http.Request, token string) {
 	if old := cookieID(r); old != "" {
 		s.sessions.close(old)
 	}

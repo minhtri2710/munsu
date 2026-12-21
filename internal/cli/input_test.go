@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -108,7 +109,8 @@ func TestServeSetup(t *testing.T) {
 		{"--lan-host without --lan", "", secret, "", 0o600, []string{"--lan-host", "192.168.1.20"}, "only with --lan"},
 		{"--lan with a zoned --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "fe80::1%en0"}, "without a zone"},
 		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
-		{"missing token", "", "", "", 0, nil, "api-token"},
+		{"symlinked token", "", "", "", 0, nil, "api-token"},
+		{"missing token is made", "", "", "", 0, nil, ""},
 		{"weak token", "", "weak", "", 0o600, nil, "32-128 URL-safe"},
 		{"public token", "", secret, "", 0o644, nil, "chmod 600"},
 		{"missing webhook secret", "", secret, "", 0o600, []string{"--webhook", "https://example.com"}, "webhook-secret"},
@@ -125,6 +127,11 @@ func TestServeSetup(t *testing.T) {
 			if c.webhookSecret != "" {
 				write(t, r.h.Secrets("webhook-secret"), []byte(c.webhookSecret))
 			}
+			if c.name == "symlinked token" {
+				write(t, r.h.Secrets("real"), []byte(secret+"\n"))
+				noErr(t, os.Chmod(r.h.Secrets("real"), 0o600))
+				noErr(t, os.Symlink(r.h.Secrets("real"), r.h.Secrets("api-token")))
+			}
 			advertise = device.LANHost
 			if strings.Contains(c.name, "none to advertise") {
 				advertise = func() (string, error) { return "", errors.New("no interface") }
@@ -135,15 +142,35 @@ func TestServeSetup(t *testing.T) {
 				noErr(t, os.Chmod(r.h.TLS(), mode))
 			}
 			if c.want == "" {
-				_, _, at, stop := startServe(t, r, c.args...)
+				_, errs, at, stop := startServe(t, r, c.args...)
 				stop()
 				if at == "" {
 					t.Fatalf("serve %v did not listen", c.args)
+				}
+				if c.name == "missing token is made" {
+					p := r.h.Secrets("api-token")
+					info, err := os.Lstat(p)
+					noErr(t, err)
+					dir, err := os.Stat(r.h.Secrets())
+					noErr(t, err)
+					b, _ := os.ReadFile(p)
+					if info.Mode().Perm() != 0o600 || dir.Mode().Perm() != 0o700 || !regexp.MustCompile(`^[0-9a-f]{64}\n$`).Match(b) ||
+						!strings.Contains(errs.String(), p) || strings.Contains(errs.String(), strings.TrimSpace(string(b))) {
+						t.Errorf("made token: file %v, dir %v, %q, log %q", info.Mode(), dir.Mode(), b, errs)
+					}
+					if _, err := os.Lstat(r.h.Secrets("webhook-secret")); err == nil {
+						t.Error("serve made a webhook secret")
+					}
 				}
 				return
 			}
 			code := r.run(append([]string{"serve"}, c.args...)...)
 			got := r.err.String()
+			if c.name == "symlinked token" {
+				if b, _ := os.ReadFile(r.h.Secrets("real")); string(b) != secret+"\n" {
+					t.Errorf("serve rewrote the token's target: %q", b)
+				}
+			}
 			for _, tok := range strings.Split(c.want, "…") {
 				i := strings.Index(got, tok)
 				if code != 1 || i < 0 {

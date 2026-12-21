@@ -2,13 +2,19 @@
 
 `munsu serve` is an opt-in foreground process for one munsu home. It does not replace
 `munsu watch` or the watcher service, which must be ready to start tasks. Outside a seat,
-create an operator token once, without overwriting it on subsequent starts:
+`munsu serve` makes the operator token on its first start: 32 random bytes as hex in
+`~/.munsu/secrets/api-token` (the dir mode 700, the file mode 600). It never replaces a file that is
+there; one that is invalid, readable by others or a symlink still refuses the start. To choose your own
+token, write it first:
 
 ```sh
 mkdir -p -m 700 ~/.munsu/secrets
 (umask 077; set -C; openssl rand -hex 32 > ~/.munsu/secrets/api-token)
 munsu serve
 ```
+
+A SIGHUP reload never makes the token: a missing or invalid one keeps the current credentials. The
+webhook secret below is never made for you.
 
 The listener is plain HTTP on `127.0.0.1:7373` by default. `--listen` only accepts a literal
 loopback address and port (IPv6 example: `[::1]:7373`). Every `/v1/` route requires

@@ -33,7 +33,7 @@ gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
 | `munsu stop` | It moves `tasks/<id>/` to `tasks/.done/<id>.<UTC seconds>/` and adds index entries under `tasks/.done/.by-id/`. It removes the seat's `t/` and `cache/` dirs and its trees. It deletes merged munsu branches and refuses while one holds unmerged work; `--discard` deletes those too and names the `git branch` that restores each. A branch a seat made under another name is kept. | `~/.munsu/` and the primary's refs | It keeps a record you can read | `munsu gc` removes old records. Restore a deleted branch with the command stop named. |
 | `munsu gc` | It deletes `tasks/.done/<record>` older than `--older`, through a `<record>.gc` rename. It moves an unindexed `tasks/.done` to `tasks/.done.unindexed[.<n>]`. | `~/.munsu/tasks/` | Bounds the stopped records | Not undoable: run `--dry-run` first |
 | `munsu skill --install` | `munsu/SKILL.md` in `~/.claude/skills/` when `~/.claude` exists, and in `~/.agents/skills/` when `~/.codex` or `~/.pi` exists. It replaces only a file it wrote that nobody has edited since. | `$HOME` | Teaches your coding agent to lead munsu | `rm ~/.claude/skills/munsu/SKILL.md ~/.agents/skills/munsu/SKILL.md` |
-| `munsu serve` | `api-receipts.yaml` and `api.lock`, for Idempotency-Key receipts. It reads `secrets/api-token` and `secrets/webhook-secret`, which you write. | `~/.munsu/` | The local HTTP API | Remove the files after serve exits |
+| `munsu serve` | `api-receipts.yaml` and `api.lock`, for Idempotency-Key receipts. It makes `secrets/api-token` (mode 600, in a mode 700 dir) when none exists and never replaces one. It reads `secrets/webhook-secret`, which you write. It keeps the one-click sign-in codes in memory only. | `~/.munsu/` | The local HTTP API | Remove the files after serve exits. Delete `secrets/api-token` to get a new token at the next start. |
 | `munsu serve --lan` | A self-signed `tls/cert.pem` and `tls/key.pem`, made on first use. `devices.yaml` and `devices.lock` hold paired devices as the SHA-256 of each token. | `~/.munsu/` | HTTPS and device sign-in on the LAN | `munsu device revoke`. Delete `tls/` to get a new certificate. |
 | `munsu harness verify` | Scratch repos and tasks in `verify/`, plus `verify.lock` and the results in `verified.yaml` | `~/.munsu/` | Records the harness versions that passed a live pass | Remove the scratch dirs once no verify runs. Remove `verified.yaml` to forget the results. |
 | `munsu config edit`, `munsu layout new` or `edit`, `munsu schedule add`, `munsu formula run` | `edits/` keeps a refused edit for retry. `layouts/` holds user layouts and copied prompts. `schedules/` holds a schedule and its state. `formula-runs/<run-id>/` holds a run's steps. | `~/.munsu/` | Your own config, written on request | The matching `rm` command, or delete the file |
@@ -53,7 +53,7 @@ Every top-level entry of the home, as `store.Home` names it. You write some of t
 | `schedules/` | schedule add, and the watcher's schedule state |
 | `prompts/` | yours |
 | `plugins/` | yours: third-party plugin manifests |
-| `secrets/` | yours: `api-token`, `webhook-secret`, `notify/ntfy-token` |
+| `secrets/` | yours: `webhook-secret`, `notify/ntfy-token`; `api-token` is made by `munsu serve` when missing |
 | `edits/` | config edit |
 | `tasks/` | start, spawn, the watcher, stop and gc |
 | `trees/` | start, spawn, review and stop |

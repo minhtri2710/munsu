@@ -191,6 +191,80 @@ func TestWorkbench(t *testing.T) {
 	}
 }
 
+// TestOpen: /open signs a local address in once with a live code and is refused otherwise, each
+// refusal beside its nearest valid row; a refusal from the LAN leaves the code alone, and a
+// session it opened ends with the token it was bound to.
+func TestOpen(t *testing.T) {
+	home := store.Home{Root: t.TempDir()}
+	codes := device.NewPairing(time.Minute)
+	current := token
+	lan := &LAN{Devices: device.NewStore(home), Pairing: device.NewPairing(time.Minute), URL: "https://192.168.1.20:7373"}
+	handler, err := New(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") }, LAN: lan,
+		Auth: func(s string) bool { return s == current }, Log: log.New(io.Discard, "", 0),
+		Open: &LocalOpen{Codes: codes, Token: func() string { return current }}})
+	noErr(t, err)
+	get := func(from, code string, session *http.Cookie) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/open?code="+code, nil)
+		req.RemoteAddr = from
+		if session != nil {
+			req = httptest.NewRequest("GET", "/", nil)
+			req.RemoteAddr = from
+			req.Header.Set("HX-Request", "true")
+			req.AddCookie(session)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		return w
+	}
+	code, _ := codes.Mint()
+	for _, c := range []struct {
+		name, from, code string
+		status           int
+		cookie           bool
+	}{
+		{"wrong code", "127.0.0.1:5000", "wrong", 401, false},
+		{"empty code", "127.0.0.1:5000", "", 401, false},
+		{"live code from the LAN", "192.168.1.50:5000", code, 401, false},
+		{"live code from loopback", "[::1]:5000", code, 303, true},
+		{"used code", "127.0.0.1:5000", code, 401, false},
+	} {
+		w := get(c.from, c.code, nil)
+		h := w.Header()
+		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && w.Header().Get("Location") != "/" ||
+			h.Get("Referrer-Policy") != "no-referrer" || h.Get("Cache-Control") != "no-store" {
+			t.Errorf("%s: %d %v %v; want %d, cookie %v, no-referrer and no-store", c.name, w.Code, w.Result().Cookies(), h, c.status, c.cookie)
+		}
+		if c.cookie {
+			ck := w.Result().Cookies()[0]
+			if ck.Name != sessionCookie || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value == code {
+				t.Errorf("%s: cookie %+v", c.name, ck)
+			}
+			if got := get("127.0.0.1:5000", "", ck).Code; got != 200 {
+				t.Errorf("session from /open: %d, want 200", got)
+			}
+			current = "rotated-token-0123456789abcdef0123"
+			if got := get("127.0.0.1:5000", "", ck).Code; got != 401 {
+				t.Errorf("session after the token rotated: %d, want 401", got)
+			}
+		}
+	}
+
+	// New refuses an Open missing a field, beside the nearest valid one.
+	for _, c := range []struct {
+		name string
+		open *LocalOpen
+		want string
+	}{
+		{"no Token", &LocalOpen{Codes: codes}, "Open needs Codes and Token"},
+		{"Codes and Token", &LocalOpen{Codes: codes, Token: func() string { return token }}, ""},
+	} {
+		_, err := New(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, nil }, Auth: func(string) bool { return false }, Log: log.New(io.Discard, "", 0), Open: c.open})
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: New = %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
 func noErr(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {

@@ -35,7 +35,7 @@ func TestServeHandler(t *testing.T) {
 	const old, next = "old-token-000000000000000000000000", "new-token-000000000000000000000000"
 	r := newRig(t, false)
 	creds := api.NewCreds(api.Keys{Token: old})
-	h, err := serveHandler(r.h, creds, nil, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
+	h, err := serveHandler(r.h, creds, nil, device.NewPairing(device.PairTTL), func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
 	noErr(t, err)
 	get := func(path, auth string) (int, string, string) {
 		req := httptest.NewRequest("GET", path, nil)
@@ -88,6 +88,29 @@ func TestServeHandler(t *testing.T) {
 	if got := signIn(old); got != 303 || withSession() != 200 {
 		t.Errorf("sign-in with the current token: %d, want 303 and a session that admits", got)
 	}
+	// The one-click link: a live code opens a session once, a used or unknown code opens none, and
+	// a reload ends the session it opened.
+	codes := device.NewPairing(device.PairTTL)
+	h, err = serveHandler(r.h, creds, nil, codes, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
+	noErr(t, err)
+	open := func(code string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/open?code="+code, nil))
+		if cs := w.Result().Cookies(); len(cs) > 0 {
+			session = cs[0]
+		}
+		return w
+	}
+	code, _ := codes.Mint()
+	if w := open("wrong"); w.Code != 401 || len(w.Result().Cookies()) > 0 {
+		t.Errorf("open with a wrong code: %d %v", w.Code, w.Result().Cookies())
+	}
+	if w := open(code); w.Code != 303 || w.Header().Get("Location") != "/" || withSession() != 200 {
+		t.Errorf("open with a live code: %d, want 303 to / and a session that admits", w.Code)
+	}
+	if w := open(code); w.Code != 401 || len(w.Result().Cookies()) > 0 {
+		t.Errorf("open with a used code: %d %v", w.Code, w.Result().Cookies())
+	}
 	// A reload ends the sessions the old token opened, and one the new token opens admits.
 	creds.Store(api.Keys{Token: next})
 	if got := withSession(); got != 401 {
@@ -103,7 +126,7 @@ func TestServeLANHandler(t *testing.T) {
 	const tok = "lan-token-0000000000000000000000000"
 	r := newRig(t, false)
 	lan := &web.LAN{Devices: device.NewStore(r.h), Pairing: device.NewPairing(device.PairTTL), URL: "https://192.168.1.20:7373"}
-	h, err := serveHandler(r.h, api.NewCreds(api.Keys{Token: tok}), lan, func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
+	h, err := serveHandler(r.h, api.NewCreds(api.Keys{Token: tok}), lan, device.NewPairing(device.PairTTL), func() (task.Env, error) { return task.Env{}, errors.New("unused") }, log.New(io.Discard, "", 0))
 	noErr(t, err)
 	for _, c := range []struct {
 		name, from string
@@ -193,7 +216,13 @@ func TestServeListeners(t *testing.T) {
 	if def := r.a.serveCmd().Flags().Lookup("listen").DefValue; !netip.MustParseAddrPort(def).Addr().IsLoopback() {
 		t.Errorf("--listen defaults to %s, not loopback", def)
 	}
-	_, _, at, stop := startServe(t, r, "--listen", "127.0.0.1:0")
+	out0, errs0, at, stop := startServe(t, r, "--listen", "127.0.0.1:0")
+	if m := regexp.MustCompile(`(http://127\.0\.0\.1:\d+)/open\?code=([A-Z2-7]{26})`).FindStringSubmatch(out0.String()); m == nil || m[1] != at ||
+		strings.Contains(errs0.String(), m[2]) {
+		t.Errorf("default serve printed no open link for %s, or logged its code: %s", at, out0)
+	} else if res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(m[0]); err != nil || res.StatusCode != 303 || len(res.Cookies()) == 0 {
+		t.Errorf("printed open link: %v %v", res, err)
+	}
 	if u, err := url.Parse(at); err != nil || u.Scheme != "http" || !netip.MustParseAddrPort(u.Host).Addr().IsLoopback() {
 		t.Errorf("default serve listens on %q, want http on loopback", at)
 	}
@@ -208,6 +237,9 @@ func TestServeListeners(t *testing.T) {
 		t.Fatalf("serve --lan printed no QR code, link or fingerprint, or listens on %q:\n%s", at, text)
 	}
 	code := link[1]
+	if !regexp.MustCompile(`https://127\.0\.0\.1:\d+/open\?code=[A-Z2-7]{26}`).MatchString(text) {
+		t.Errorf("serve --lan printed no local open link:\n%s", text)
+	}
 
 	pem, err := os.ReadFile(r.h.TLS("cert.pem"))
 	noErr(t, err)

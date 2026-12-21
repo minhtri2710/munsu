@@ -7,10 +7,12 @@ xterm.js and its fit addon) are embedded in the binary, so it loads nothing from
 action calls the same `task` functions as the matching command, so it has the same checks,
 refusals and caps; a refusal shows its why and its next step.
 
-Start it as the [HTTP API](api.md) is started, with the API token in `~/.munsu/secrets/api-token`:
+Start it as the [HTTP API](api.md) is started. The first start makes the API token in
+`~/.munsu/secrets/api-token`, and every start prints a one-click link:
 
 ```sh
 munsu serve        # http://127.0.0.1:7373/
+# Open the workbench: http://127.0.0.1:7373/open?code=...
 ```
 
 The workbench opens no seat pane without a ready watcher; run it as `munsu service install` or
@@ -20,10 +22,17 @@ The workbench opens no seat pane without a ready watcher; run it as `munsu servi
 ## Signing in
 
 Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` takes another literal
-loopback address). Open `/`: a page navigation without a session goes to `/login`, where you paste
-the API token once. A valid token opens a session in a `munsu_session` cookie (`HttpOnly`,
+loopback address). Open the link serve printed: `GET /open?code=<code>` takes a one-time code that works for 5
+minutes, only from a loopback address, opens the session below and goes to `/`. The code is not the API
+token, which never appears in a URL. A wrong, expired or used code, or a request from the LAN, gets `401`
+and no cookie, and a request from the LAN leaves the code alone. `/open` is never cached and sends no
+referrer. With `--lan`, serve prints the link for `https://127.0.0.1:<port>` beside the pairing code.
+
+Otherwise (after the session ends, or in another browser) open `/`: a page navigation without a
+session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session` cookie (`HttpOnly`,
 `SameSite=Strict`, `Secure` over TLS, 12 hours). The session lives in serve's memory, so a restart of
-serve or **Sign out** ends it, and the token itself is not kept. A request that sends
+serve or **Sign out** ends it, and the token itself is not kept. A session is bound to the token that opened it, so a SIGHUP reload that
+rotates the token ends it. A request that sends
 `Authorization: Bearer <api-token>` is admitted without a session. Any other request without
 credentials (an htmx call, a `fetch`, a post) gets `401`.
 

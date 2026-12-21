@@ -40,6 +40,15 @@ type Config struct {
 	// LAN, when set, turns on pairing of devices on the LAN; nil leaves every request as a
 	// loopback-only host serves it.
 	LAN *LAN
+	// Open, when set, serves GET /open, the one-click sign-in link of a local address.
+	Open *LocalOpen
+}
+
+// LocalOpen is the one-click sign-in: the live one-time codes /open takes, and the API token in
+// force now, which a session it opens is bound to so a reload that rotates the token ends it.
+type LocalOpen struct {
+	Codes *device.Pairing
+	Token func() string
 }
 
 // LAN is device pairing: the paired devices, the live pairing codes and the https://host:port
@@ -66,6 +75,9 @@ func New(c Config) (http.Handler, error) {
 	}
 	if l := c.LAN; l != nil && (l.Devices == nil || l.Pairing == nil || l.URL == "") {
 		return nil, errors.New("web: LAN needs Devices, Pairing and URL")
+	}
+	if o := c.Open; o != nil && (o.Codes == nil || o.Token == nil) {
+		return nil, errors.New("web: Open needs Codes and Token")
 	}
 	s := &server{cfg: c, sessions: newSessions(c.Auth), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
 	private := http.NewServeMux()
@@ -102,6 +114,9 @@ func New(c Config) (http.Handler, error) {
 		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r)))
 	})
 	mux.HandleFunc("POST /login", s.login)
+	if c.Open != nil {
+		mux.HandleFunc("GET /open", s.open)
+	}
 	if c.LAN != nil {
 		mux.HandleFunc("GET /pair", s.pairPage)
 		mux.HandleFunc("POST /pair", s.pair)
