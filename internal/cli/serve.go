@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -281,26 +283,25 @@ func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, codes *device.Pa
 // exists. It never replaces what is there: a file of any kind, valid or not, is left for
 // loadKeys to check, so a bad one still refuses the start. The webhook secret is never made.
 func ensureAPIToken(h store.Home, logger *log.Logger) error {
-	dir := h.Secrets()
-	if fi, err := os.Lstat(dir); err == nil {
-		if !fi.IsDir() || fi.Mode().Perm()&0o077 != 0 {
-			return fmt.Errorf("%s must be a private dir (mode 700), not a link; run chmod 700 on it", dir)
+	if _, err := os.Lstat(h.Secrets()); errors.Is(err, fs.ErrNotExist) {
+		if err := os.MkdirAll(h.Secrets(), 0o700); err != nil {
+			return err
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
+	}
+	rt, err := openSecrets(h)
+	if err != nil {
 		return err
 	}
+	defer rt.Close()
 	path := h.Secrets("api-token")
-	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := rt.Lstat("api-token"); !errors.Is(err, fs.ErrNotExist) {
 		return nil
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := rt.OpenFile("api-token", os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return nil
 	}
@@ -312,21 +313,50 @@ func ensureAPIToken(h store.Home, logger *log.Logger) error {
 		err = cerr
 	}
 	if err != nil {
-		os.Remove(path)
+		rt.Remove("api-token")
 		return err
 	}
 	logger.Printf("made a new API token in %s", path)
 	return nil
 }
 
-// loadKeys reads the API token and, for webhooks, the signing secret, both as readAPISecret
-// checks them.
+// openSecrets opens secrets/ for its reads and writes only while it is a private dir and no
+// link: the mode is read from the opened dir, which is the one the Lstat saw, so a dir swapped
+// in after the check is refused, not read. It makes and repairs nothing.
+func openSecrets(h store.Home) (*os.Root, error) {
+	dir := h.Secrets()
+	private := fmt.Errorf("%s must be a private dir (mode 700), not a link; run chmod 700 on it", dir)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, private
+	}
+	rt, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if got, err := rt.Stat("."); err != nil || !os.SameFile(fi, got) || got.Mode().Perm()&0o077 != 0 {
+		rt.Close()
+		return nil, cmp.Or(err, private)
+	}
+	return rt, nil
+}
+
+// loadKeys reads, through openSecrets, the API token and, for webhooks, the signing secret, both
+// as readAPISecret checks them.
 func loadKeys(h store.Home, webhooks bool) (api.Keys, error) {
-	token, err := readAPISecret(h.Secrets("api-token"))
+	rt, err := openSecrets(h)
+	if err != nil {
+		return api.Keys{}, err
+	}
+	defer rt.Close()
+	token, err := readAPISecret(rt, h.Secrets("api-token"))
 	if err != nil || !webhooks {
 		return api.Keys{Token: token}, err
 	}
-	secret, err := readAPISecret(h.Secrets("webhook-secret"))
+	secret, err := readAPISecret(rt, h.Secrets("webhook-secret"))
 	if err == nil && secret == token {
 		err = errors.New("api-token and webhook-secret must be different")
 	}
@@ -347,8 +377,8 @@ func reloadKeys(h store.Home, webhooks bool, creds *api.Creds, logger *log.Logge
 
 var apiSecret = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9._~-]{32,128}$`) })
 
-func readAPISecret(path string) (string, error) {
-	f, err := store.OpenNoFollow(path)
+func readAPISecret(rt *os.Root, path string) (string, error) {
+	f, err := store.OpenNoFollowAt(rt, filepath.Base(path), path)
 	if err != nil {
 		return "", fmt.Errorf("%w; create a private secret with openssl rand -hex 32", err)
 	}

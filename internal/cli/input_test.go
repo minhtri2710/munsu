@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"log"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"strings"
@@ -110,6 +112,7 @@ func TestServeSetup(t *testing.T) {
 		{"--lan with a zoned --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "fe80::1%en0"}, "without a zone"},
 		{"--lan with an unspecified --lan-host", "", secret, "", 0o600, []string{"--lan", "--listen", "127.0.0.1:0", "--lan-host", "0.0.0.0"}, "specific IP"},
 		{"secrets dir others can read", "", "", "", 0, []string{"--listen", "127.0.0.1:0"}, "private dir (mode 700)"},
+		{"secrets dir a link to a private dir", "", "", "", 0, []string{"--listen", "127.0.0.1:0"}, "not a link"},
 		{"webhook remote HTTP", "", secret, secret, 0o600, []string{"--webhook", "http://example.com"}, "use HTTPS"},
 		{"symlinked token", "", "", "", 0, nil, "api-token"},
 		{"missing token is made", "", "", "", 0, nil, ""},
@@ -143,9 +146,15 @@ func TestServeSetup(t *testing.T) {
 				noErr(t, os.MkdirAll(r.h.TLS(), mode))
 				noErr(t, os.Chmod(r.h.TLS(), mode))
 			}
-			if strings.Contains(c.name, "secrets dir") {
+			if c.name == "secrets dir others can read" {
 				noErr(t, os.MkdirAll(r.h.Secrets(), 0o755))
 				noErr(t, os.Chmod(r.h.Secrets(), 0o755))
+			}
+			if c.name == "secrets dir a link to a private dir" {
+				real := filepath.Join(r.h.Root, "real-secrets")
+				write(t, filepath.Join(real, "api-token"), []byte(secret+"\n"))
+				noErr(t, os.Chmod(real, 0o700))
+				noErr(t, os.Symlink(real, r.h.Secrets()))
 			}
 			if c.want == "" {
 				_, errs, at, stop := startServe(t, r, c.args...)
@@ -217,27 +226,66 @@ func TestServeReload(t *testing.T) {
 			}
 		}
 	}()
+	const mid, secret = "mid-token-000000000000000000000000", "new-secret-00000000000000000000000"
+	keys := creds.Load()
+	// dir is what secrets/ is: a private dir unless it names "open", "link" or "missing". A row
+	// that refuses keeps keys, the credentials the last row that loaded left in use.
 	for _, c := range []struct {
-		name, token, secret string
-		mode                os.FileMode
-		want, kept          string
+		name, dir, token, secret string
+		mode                     os.FileMode
+		webhooks                 bool
+		want                     *api.Keys
+		kept                     string
 	}{
-		{"token missing", "", next, 0o600, old, "kept"},
-		{"token too short", "short", "new-secret-00000000000000000000000", 0o600, old, "32-128 URL-safe"},
-		{"token readable by others", next, "new-secret-00000000000000000000000", 0o644, old, "chmod 600"},
-		{"token and secret the same", next, next, 0o600, old, "must be different"},
-		{"token and secret valid", next, "new-secret-00000000000000000000000", 0o600, next, "reloaded"},
+		{"token missing", "", "", next, 0o600, true, nil, "kept"},
+		{"token too short", "", "short", secret, 0o600, true, nil, "32-128 URL-safe"},
+		{"token readable by others", "", next, secret, 0o644, true, nil, "chmod 600"},
+		{"token and secret the same", "", next, next, 0o600, true, nil, "must be different"},
+		{"secrets dir others can read", "open", next, secret, 0o600, true, nil, "private dir (mode 700)"},
+		{"secrets dir a link to a private dir", "link", next, secret, 0o600, true, nil, "not a link"},
+		{"secrets dir missing", "missing", "", "", 0, true, nil, "kept"},
+		{"token valid alone, without webhooks", "", mid, "", 0o600, false, &api.Keys{Token: mid}, "reloaded"},
+		{"secrets dir others can read, without webhooks", "open", next, "", 0o600, false, nil, "private dir (mode 700)"},
+		{"token and secret valid", "", next, secret, 0o600, true, &api.Keys{Token: next, Secret: secret}, "reloaded"},
 	} {
-		os.Remove(r.h.Secrets("api-token"))
-		if c.token != "" {
-			write(t, r.h.Secrets("api-token"), []byte(c.token+"\n"))
-			noErr(t, os.Chmod(r.h.Secrets("api-token"), c.mode))
+		real := filepath.Join(r.h.Root, "real-secrets")
+		noErr(t, errors.Join(os.RemoveAll(r.h.Secrets()), os.RemoveAll(real)))
+		dir := r.h.Secrets()
+		if c.dir == "link" {
+			dir = real
 		}
-		write(t, r.h.Secrets("webhook-secret"), []byte(c.secret))
+		if c.dir != "missing" {
+			noErr(t, os.MkdirAll(dir, 0o700))
+		}
+		if c.token != "" {
+			write(t, filepath.Join(dir, "api-token"), []byte(c.token+"\n"))
+			noErr(t, os.Chmod(filepath.Join(dir, "api-token"), c.mode))
+		}
+		if c.secret != "" {
+			write(t, filepath.Join(dir, "webhook-secret"), []byte(c.secret))
+		}
+		switch c.dir {
+		case "open":
+			noErr(t, os.Chmod(dir, 0o755))
+		case "link":
+			noErr(t, os.Symlink(real, r.h.Secrets()))
+		}
+		if c.want != nil {
+			keys = *c.want
+		}
 		logs.Reset()
-		reloadKeys(r.h, true, creds, logger)
-		if got := creds.Load().Token; got != c.want || !strings.Contains(logs.String(), c.kept) {
-			t.Errorf("%s: token %q, log %q; want %q and %q", c.name, got, logs.String(), c.want, c.kept)
+		reloadKeys(r.h, c.webhooks, creds, logger)
+		if got := creds.Load(); got != keys || !strings.Contains(logs.String(), c.kept) {
+			t.Errorf("%s: keys %+v, log %q; want %+v and %q", c.name, got, logs.String(), keys, c.kept)
+		}
+		if c.token != "" && strings.Contains(logs.String(), c.token) || c.secret != "" && strings.Contains(logs.String(), c.secret) {
+			t.Errorf("%s: the log shows a credential: %q", c.name, logs.String())
+		}
+		if _, err := os.Lstat(r.h.Secrets()); c.dir == "missing" && !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: reload made secrets/: %v", c.name, err)
+		}
+		if fi, err := os.Stat(dir); c.dir == "open" && (err != nil || fi.Mode().Perm() != 0o755) {
+			t.Errorf("%s: reload repaired secrets/: %v", c.name, err)
 		}
 	}
 	close(stop)
