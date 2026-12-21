@@ -721,6 +721,19 @@ func TestRefusals(t *testing.T) {
 			})
 		}
 	}
+	t.Run("gone fails closed on WatcherUnknown", func(t *testing.T) {
+		t.Parallel()
+		h, _ := home(t)
+		s := New("darwin", t.TempDir(), uid, func(time.Duration, ...string) error { return nil })
+		label := Label(uid, h.Root)
+		if !s.gone(h, label, 0) {
+			t.Fatal("gone = false when watch.beat is absent (WatcherStopped)")
+		}
+		noErr(t, os.WriteFile(h.WatchBeat(), []byte("{"), 0o600))
+		if s.gone(h, label, 0) {
+			t.Fatal("gone = true when watch.beat is corrupt (WatcherUnknown), want false")
+		}
+	})
 }
 
 func noErr(t testing.TB, err error) {
