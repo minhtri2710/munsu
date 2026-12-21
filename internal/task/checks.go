@@ -83,17 +83,21 @@ func checksOf(ctx context.Context, e Env, id, sha string) (*Task, ChecksAt, erro
 		return nil, ChecksAt{}, err
 	}
 	if sha == "" {
+		unrev, err := t.Unreviewed()
+		if err != nil {
+			return nil, ChecksAt{}, err
+		}
 		rs, err := t.dir.Rounds()
 		if err != nil {
 			return nil, ChecksAt{}, err
 		}
 		switch {
+		case unrev != "":
+			sha = unrev
 		case len(rs) > 0:
 			sha = rs[len(rs)-1].Sha
 		default:
-			if h, err := t.HandedIn(); err == nil && h != "" {
-				sha = h
-			} else if s := t.HandinSeat(); s != "" {
+			if s := t.HandinSeat(); s != "" {
 				sha, err = t.Tip(ctx, e, s)
 				if err != nil {
 					return nil, ChecksAt{}, err

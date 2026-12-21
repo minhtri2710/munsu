@@ -590,6 +590,7 @@ func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 // that is not <task>/<seat> is refused.
 func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 	chain := []*Task{t}
+	seen := map[string]bool{t.ID: true}
 	for range 32 {
 		if t.Parent == "" {
 			return chain, nil
@@ -598,6 +599,9 @@ func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 		if !ok {
 			return nil, t.badParent()
 		}
+		if seen[id] {
+			return nil, fmt.Errorf("task %s: parent cycle through task %s", chain[0].ID, id)
+		}
 		if id == top {
 			return chain, nil
 		}
@@ -605,6 +609,7 @@ func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 		if t, err = Load(e, id); err != nil {
 			return nil, err
 		}
+		seen[id] = true
 		chain = append(chain, t)
 	}
 	return nil, fmt.Errorf("task %s: the parent chain is over 32 links", chain[0].ID)
@@ -646,6 +651,9 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 		}
 		ids := []string{pid}
 		for _, k := range slices.Backward(a) {
+			if k.ID == pid || slices.Contains(ids, k.ID) {
+				return nil, nil
+			}
 			if k.ID != id || rec == "" {
 				ids = append(ids, k.ID)
 			}

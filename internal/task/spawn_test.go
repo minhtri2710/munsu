@@ -467,6 +467,23 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	if _, err := os.Lstat(batchDir); !os.IsNotExist(err) {
 		t.Fatalf("abandoned .creating dir survived EnqueueBatch: %v", err)
 	}
+
+	// A .creating dir whose flock is held or whose owner lacks a start time is never reclaimed.
+	heldDir := f.e.Home.Tasks("held1")
+	noErr(t, os.MkdirAll(heldDir, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(heldDir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+	lk, err := store.LockTasks(f.e.Home, []string{"held1"})
+	noErr(t, err)
+	defer lk.Unlock()
+	if isAbandonedCreating(f.e, heldDir) {
+		t.Fatal("isAbandonedCreating returned true while dir flock is held")
+	}
+	zeroDir := f.e.Home.Tasks("zero1")
+	noErr(t, os.MkdirAll(zeroDir, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(zeroDir, creatingMarker), proc.Ident{PID: 99999}))
+	if isAbandonedCreating(f.e, zeroDir) {
+		t.Fatal("isAbandonedCreating returned true for owner with zero Start")
+	}
 }
 
 // TestStartHeadlessPostStartFailureUncertain: when StartHeadless fails after proc.Start launched
@@ -507,6 +524,23 @@ func TestStartHeadlessPostStartFailureUncertain(t *testing.T) {
 	noErr(t, err)
 	if !s.HasUncertainLaunch() {
 		t.Fatalf("Launch after post-start failure = %+v, want LaunchUncertain", s.Launch)
+	}
+
+	// Dynamic headless seat spawn respects the task's cost budget (blocking vs nearest valid).
+	wr := tk.Layout.Roles["soldier"]
+	wr.HandIn = false
+	tk.Layout.Roles["worker"] = wr
+	tk.Layout.Limits.MaxSeats, tk.Layout.Limits.MaxCostUSD = 4, 1.0
+	s.Collected = s.Gen
+	s.Usage = &taskdir.Usage{Runs: 1, CostUSD: 1.5}
+	noErr(t, tk.dir.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s))
+	if _, _, _, err := tk.spawnPlan(f.e, "worker", taskdir.Lead, "munsu spawn t1 worker"); err == nil || !strings.Contains(err.Error(), "max_cost_usd") {
+		t.Fatalf("spawnPlan over budget = %v, want max_cost_usd refusal", err)
+	}
+	s.Usage.CostUSD = 0.5
+	noErr(t, tk.dir.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s))
+	if _, _, _, err := tk.spawnPlan(f.e, "worker", taskdir.Lead, "munsu spawn t1 worker"); err != nil {
+		t.Fatalf("spawnPlan under budget = %v, want nil", err)
 	}
 }
 

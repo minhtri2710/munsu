@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 func TestStartHeadlessWritesIdentAndClearsLaunch(t *testing.T) {
@@ -68,5 +70,24 @@ func TestStartHeadlessWritesIdentAndClearsLaunch(t *testing.T) {
 	}
 	if _, err := os.Stat(tk.SeatDir("soldier-1").HeadlessErr()); err != nil {
 		t.Fatalf("headless.err missing: %v", err)
+	}
+	// RunWaits is false for unspawned (Gen 0) and already-collected (Collected >= Gen) seats,
+	// and true for a spawned uncollected seat (Gen 1, Collected 0).
+	if tk.RunWaits("soldier-1", &taskdir.Seat{Role: "soldier", Gen: 0}, os.ErrNotExist, "") {
+		t.Fatal("RunWaits returned true for unspawned Gen 0 seat")
+	}
+	if tk.RunWaits("soldier-1", &taskdir.Seat{Role: "soldier", Gen: 1, Collected: 1}, os.ErrNotExist, "") {
+		t.Fatal("RunWaits returned true for already-collected generation")
+	}
+	if !tk.RunWaits("soldier-1", &taskdir.Seat{Role: "soldier", Gen: 1, Collected: 0}, os.ErrNotExist, "") {
+		t.Fatal("RunWaits returned false for spawned uncollected seat")
+	}
+	// Collect reads headless.out confined via os.Root, rejecting an escaping symlink.
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, "out"), []byte("{\"type\":\"result\",\"result\":\"forged\"}\n"), 0o600))
+	noErr(t, os.Remove(tk.SeatDir("soldier-1").HeadlessOut()))
+	noErr(t, os.Symlink(filepath.Join(outside, "out"), tk.SeatDir("soldier-1").HeadlessOut()))
+	if _, _, perr, _ := tk.Collect(f.e, "soldier-1", s); perr == nil {
+		t.Fatal("Collect accepted symlinked headless.out escaping task dir")
 	}
 }

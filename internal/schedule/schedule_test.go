@@ -61,4 +61,39 @@ func TestFire(t *testing.T) {
 			}
 		})
 	}
+	t.Run("concurrent skip during start does not double-log or alter starter state", func(t *testing.T) {
+		h := store.Home{Root: t.TempDir()}
+		if err := os.MkdirAll(h.Schedules(), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.WriteYAML(h.Schedules("min.yaml"), Spec{Name: "min", Cron: "* * * * *", Project: "app", Brief: "x"}); err != nil {
+			t.Fatal(err)
+		}
+		t1 := time.Date(2026, 1, 2, 9, 0, 0, 0, time.UTC)
+		t2 := t1.Add(time.Minute)
+		if err := store.WriteYAML(h.Schedules("min.state.yaml"), State{FirstSeen: t1.Add(-time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		var logs []string
+		e1 := Engine{Home: h, Now: func() time.Time { return t1 }, Live: func(string) bool { return false }, Log: func(s string) { logs = append(logs, s) }}
+		e1.Start = func(ctx context.Context, _ Spec, _ string) error {
+			e2 := Engine{Home: h, Now: func() time.Time { return t2 }, Live: func(string) bool { return false }, Log: func(s string) { logs = append(logs, s) }}
+			st2, err := e2.Fire(ctx, "min", false)
+			if err != nil || !st2.Skipped {
+				t.Fatalf("concurrent Fire = (%+v, %v), want skipped", st2, err)
+			}
+			return nil
+		}
+		st1, err := e1.Fire(context.Background(), "min", false)
+		if err != nil || st1.Skipped {
+			t.Fatalf("starter Fire = (%+v, %v), want Skipped=false", st1, err)
+		}
+		if skips := strings.Count(strings.Join(logs, "\n"), "skipped=true"); skips != 1 {
+			t.Fatalf("skip logged %d times in %v, want 1", skips, logs)
+		}
+		persisted, err := ReadState(h, "min", t2)
+		if err != nil || !persisted.Starting.IsZero() || !persisted.Skipped {
+			t.Fatalf("persisted state = (%+v, %v), want Starting cleared and Skipped kept", persisted, err)
+		}
+	})
 }

@@ -554,7 +554,7 @@ func (s *Service) ready(h store.Home, label string, old int) (beat.Beat, error) 
 
 func (s *Service) gone(h store.Home, label string, old int) bool {
 	w, b := beat.Readiness(h, proc.Probe, s.now())
-	return w == beat.WatcherStopped || b.Service != label || old != 0 && b.Ident.PID != old
+	return w == beat.WatcherStopped || w != beat.WatcherUnknown && (b.Service != label || old != 0 && b.Ident.PID != old)
 }
 
 func (s *Service) wait(d time.Duration, ok func() bool) error {

@@ -173,11 +173,19 @@ func unbudgeted(e Env, t *Task, seat string) error {
 	}
 	for _, id := range ids {
 		p, err := t.dir.ReadExchange(id)
-		if err != nil || !slices.Contains(p.To, seat) || p.Expired(e.Sys.now()) {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if _, err := t.dir.ReadLeg(id, seat); !errors.Is(err, fs.ErrNotExist) {
+		if err != nil {
+			return fmt.Errorf("exchange %s: %w", id, err)
+		}
+		if !slices.Contains(p.To, seat) || p.Expired(e.Sys.now()) {
 			continue
+		}
+		if _, err := t.dir.ReadLeg(id, seat); err == nil {
+			continue
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("exchange %s leg %s: %w", id, seat, err)
 		}
 		root := p
 		if p.Root != "" {
@@ -219,7 +227,11 @@ func ReplyExchange(e Env, id, text string) error {
 	case len(text) > taskdir.ExchangeText:
 		return fmt.Errorf("the reply is over the %d KiB cap; write it to a file in your tree and reply with its path", taskdir.ExchangeText>>10)
 	}
-	dir := placeOf(e.Home, e.Task).dir
+	pl, err := e.place(e.Task)
+	if err != nil {
+		return err
+	}
+	dir := pl.dir
 	x, err := taskdir.Exchange{}, fs.ErrNotExist
 	if taskdir.IsMail(id) {
 		x, err = dir.ReadExchange(id)

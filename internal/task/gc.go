@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -104,10 +105,6 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 			Step: "ask the lead to run munsu gc",
 		}
 	}
-	recs, err := doneAll(e)
-	if err != nil {
-		return nil, nil, err
-	}
 	dir := e.Home.Done()
 	if !dry {
 		lk, err := lockFile(e.Home.QueueLock())
@@ -115,6 +112,10 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 			return nil, nil, err
 		}
 		defer store.Unflock(lk)
+	}
+	recs, err := doneAll(e)
+	if err != nil {
+		return nil, nil, err
 	}
 	q, err := readQueue(e.Home)
 	if err != nil {
@@ -193,11 +194,26 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 			held, why[r.name] = append(held, r.name), "its stop apply of "+strings.Join(pa.Plugins, ", ")+" is pending"
 			continue
 		}
+		// A running delivery hook holds the record's dir flock (deliverDone, RetryDelivery).
+		recLock, lerr := store.LockFile(syscall.LOCK_EX|syscall.LOCK_NB, func() (*os.File, error) {
+			return os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+		})
+		if errors.Is(lerr, syscall.EWOULDBLOCK) || errors.Is(lerr, fs.ErrNotExist) {
+			continue
+		}
+		if lerr != nil {
+			stuck = append(stuck, lerr.Error())
+			continue
+		}
 		unacked[r.name] = count(t)
-		if !dry {
+		if dry {
+			store.Unflock(recLock)
+		} else {
 			trash := p + trashSuffix
-			if err := store.Rename(e.Home.Tasks(), p, trash); err != nil {
-				stuck = append(stuck, err.Error())
+			rerr := store.Rename(e.Home.Tasks(), p, trash)
+			store.Unflock(recLock)
+			if rerr != nil {
+				stuck = append(stuck, rerr.Error())
 				break
 			}
 			if remove(trash) {

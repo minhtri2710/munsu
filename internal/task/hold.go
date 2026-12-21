@@ -15,15 +15,16 @@ import (
 // Hold puts a seat on hold, or with on false takes it off: while held the watcher
 // never rings its pane, and its mail waits unacked.
 func Hold(e Env, addr string, on bool) error {
-	_, err := hold(e, addr, on, nil)
+	_, err := hold(e, addr, "", on, nil)
 	return err
 }
 
 // hold is Hold under the task flock for a placer that marks its hold with mark: on, it puts the
 // seat on hold only if it is not on hold already; off, it takes off only a hold that still holds
-// mark, so a munsu hold since, which writes an empty hold, keeps it. done reports whether it put
-// or took off the hold. A nil mark is munsu hold's, whose hold and --off are unconditional.
-func hold(e Env, addr string, on bool, mark []byte) (done bool, err error) {
+// mark, so a munsu hold since, which writes an empty hold, keeps it. When uuid is set, hold acts
+// only on that task incarnation. done reports whether it put or took off the hold. A nil mark is
+// munsu hold's, whose hold and --off are unconditional.
+func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error) {
 	wake := false
 	defer func() {
 		if wake {
@@ -35,6 +36,9 @@ func hold(e Env, addr string, on bool, mark []byte) (done bool, err error) {
 		return false, err
 	}
 	defer lk.Unlock()
+	if uuid != "" && t.UUID != uuid {
+		return false, ErrStopped
+	}
 	p := t.SeatDir(seat).Hold()
 	if on {
 		if _, err := os.Lstat(p); mark != nil && !errors.Is(err, fs.ErrNotExist) {

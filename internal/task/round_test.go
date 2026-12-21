@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -406,5 +407,22 @@ func TestDismissFinding(t *testing.T) {
 	noErr(t, err)
 	if !c2.Passed {
 		t.Fatalf("after F1 and f1 = %+v, want Passed=true", c2)
+	}
+
+	// Round 4: an unreadable FAIL body (e.g. escaping symlink) fails closed instead of allowing
+	// blanket dismissal.
+	noErr(t, tk.dir.AppendRounds(
+		taskdir.Round{N: 4, Sha: sha, Outcome: taskdir.RoundOpen},
+		taskdir.Round{N: 4, Sha: sha, Outcome: taskdir.RoundFail},
+	))
+	noErr(t, tk.dir.Mkdir(tk.SeatDir("reviewer-1.r4").Files()))
+	noErr(t, tk.dir.Mkdir(string(tk.SeatDir("reviewer-2.r4"))))
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, "q1.md"), []byte("FINDING F1: a\nFINDING F2: b\n"), 0o600))
+	noErr(t, os.Symlink(filepath.Join(outside, "q1.md"), tk.SeatDir("reviewer-1.r4").Body("q1")))
+	noErr(t, tk.SeatDir("reviewer-1.r4").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q1"}))
+	noErr(t, tk.SeatDir("reviewer-2.r4").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "q2"}))
+	if _, err := Dismiss(f.e, "t1", "reviewer-1.r4", sha, "try blanket"); err == nil {
+		t.Fatal("Dismiss succeeded with symlinked unreadable FAIL body, want fail-closed error")
 	}
 }

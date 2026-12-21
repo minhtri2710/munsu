@@ -91,6 +91,16 @@ func TestChildRefusals(t *testing.T) {
 		o              StartOpts
 		err            string
 	}{
+		{"self-parent cycle refused without deadlock", "children: {layouts: [duo, post], depth: 2}\n", func(f *fixture) {
+			f.kid("boss/captain-1", "k1", "post")
+			k, _ := Load(f.e, "k1")
+			k.Parent = "k1/captain-1"
+			noErr(t, k.save())
+			if lk, err := lockFor(f.e, "k1", "k1/captain-1", ""); err == nil {
+				lk.Unlock()
+				t.Fatal("lockFor accepted self-parent cycle")
+			}
+		}, "k1/captain-1", StartOpts{ID: "k2", Layout: "duo"}, "parent cycle through task k1"},
 		{"bad id", "children: {layouts: [duo]}\n", nil, "", StartOpts{ID: "Kid_1"}, `task id "Kid_1" is not valid`},
 		{"valid id", "children: {layouts: [duo]}\n", nil, "", StartOpts{}, ""},
 		{"no children block", "", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts []`},

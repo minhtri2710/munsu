@@ -176,6 +176,21 @@ func TestRequiredChecksGate(t *testing.T) {
 	if rec, err := tk.dir.ReadChecks(sha2); err != nil || !rec.Passed {
 		t.Fatalf("checks record after a cut run = %+v, %v; want the earlier pass kept", rec, err)
 	}
+
+	// With an empty sha, RunChecks prefers a newer unreviewed hand-in over an older round's sha.
+	p.RequiredChecks = p.RequiredChecks[:1]
+	f.e.Config.Projects["p"] = p
+	noErr(t, os.WriteFile(filepath.Join(s.Tree.Path, "ok.txt"), []byte("v3"), 0o600))
+	git(t, s.Tree.Path, "add", "ok.txt")
+	git(t, s.Tree.Path, "commit", "-m", "v3")
+	sha3, err := tk.Tip(context.Background(), f.e, "soldier-1")
+	noErr(t, err)
+	noErr(t, tk.TakeHandin(f.e, sha3))
+	rec4, err := RunChecks(context.Background(), f.e, "t1", "")
+	noErr(t, err)
+	if rec4.Sha != sha3 || !rec4.Passed {
+		t.Fatalf("RunChecks(empty sha) = %+v, want sha=%s passed", rec4, sha3)
+	}
 }
 
 // TestRequiredChecksOffFlock: the checks run without the task flock, so another command takes it

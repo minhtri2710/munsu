@@ -95,6 +95,8 @@ func TestParseGlobalGitConfigFast(t *testing.T) {
 	}{
 		{"include section", "[include]\n\tpath = ~/.other\n[user]\n\tname = A\n"},
 		{"includeIf subsection", "[includeIf \"gitdir:~/work/\"]\n\tpath = ~/.work\n"},
+		{"dotted include", "[include.work]\n\tpath = ~/.work\n"},
+		{"alias subsection", "[alias \"sub\"]\n\tx = status\n"},
 		{"quoted value", "[alias]\n\tq = \"!echo hi\"\n"},
 		{"line continuation", "[alias]\n\tml = !echo a \\\n\tb\n"},
 	} {

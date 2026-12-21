@@ -63,7 +63,7 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 		if err != nil {
 			return nil, err
 		}
-		defer fl.Close()
+		defer store.Unflock(fl)
 	}
 	// The checks run under the task's flock twice: before the idle reads and the pane's end,
 	// which take seconds and hold no lock, and again as the seat is spawned.
@@ -118,6 +118,9 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 			}
 			defer release()
 			if err := t.dir.Mkdir(string(t.SeatDir(ad.Seat))); err != nil {
+				return ad, err
+			}
+			if err := t.dir.Remove(t.SeatDir(ad.Seat).Brief()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return ad, err
 			}
 			if _, err := t.addSeat(ctx, e, host, ad.Seat, 1, &taskdir.Seat{Role: o.Role, Harness: a.Name, Session: ad.Session, Ran: true, Adopted: ad.provenance()}); err != nil {
@@ -370,7 +373,11 @@ func (e Env) adoptIdle(a *harness.Adapter, f Found) error {
 
 // stillFg refuses pane f once its foreground is not the process checked.
 func (e Env) stillFg(h pane.Host, f Found) error {
-	got, err := h.Can().Foreground(f.Addr)
+	fg := h.Can().Foreground
+	if fg == nil {
+		return &refusal.Refusal{Why: "pane host tmux cannot read a pane's foreground process; nothing changed", Step: "check tmux"}
+	}
+	got, err := fg(f.Addr)
 	if err == nil && got.PID == f.Fg.PID && got.SameStart(f.Fg) {
 		return nil
 	}
@@ -389,7 +396,11 @@ func (e Env) endPane(f Found, o AdoptOpts, sid string) error {
 	}
 	wait, tick := o.Wait, panePoll
 	if o.Close {
-		if err := h.Can().Close(f.Addr, f.Fg); errors.Is(err, pane.ErrMismatch) {
+		closePane := h.Can().Close
+		if closePane == nil {
+			return &refusal.Refusal{Why: "pane host tmux cannot close a foreign pane; nothing changed", Step: "end it in its pane (/exit), then adopt without --close"}
+		}
+		if err := closePane(f.Addr, f.Fg); errors.Is(err, pane.ErrMismatch) {
 			return &refusal.Refusal{Why: "pane " + f.ID + " runs another process than the one adopt checked; nothing changed", Step: "list it again with munsu discover"}
 		} else if err != nil && !errors.Is(err, pane.ErrGone) {
 			return err

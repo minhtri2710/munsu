@@ -78,15 +78,19 @@ func (t *Task) validDismissal(rd taskdir.Round, seat string, m taskdir.Mark, x t
 }
 
 // readerFindings reads the structured finding IDs declared in seat's FAIL hand-in body m.Rest.
-func (t *Task) readerFindings(seat string, m taskdir.Mark) []string {
+// A missing body file has no structured findings; any other read error fails closed.
+func (t *Task) readerFindings(seat string, m taskdir.Mark) ([]string, error) {
 	if m.Rest == "" {
-		return nil
+		return nil, nil
 	}
 	data, err := t.dir.ReadFile(t.SeatDir(seat).Body(m.Rest), taskdir.MaxBody)
-	if err != nil {
-		return nil
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
-	return taskdir.ParseFindings(string(data))
+	if err != nil {
+		return nil, err
+	}
+	return taskdir.ParseFindings(string(data)), nil
 }
 
 // dismissed is whether the lead dismissed reader seat's FAIL m in round rd: either a valid
@@ -94,7 +98,10 @@ func (t *Task) readerFindings(seat string, m taskdir.Mark) []string {
 // structured finding ID in the reader's FAIL body has a valid per-finding dismissal naming t's
 // uuid, rd, its sha and m's hand-in. One that cannot be read dismisses nothing.
 func (t *Task) dismissed(rd taskdir.Round, seat string, m taskdir.Mark) bool {
-	findings := t.readerFindings(seat, m)
+	findings, err := t.readerFindings(seat, m)
+	if err != nil {
+		return false
+	}
 	if len(findings) <= 1 {
 		if x, err := t.SeatDir(seat).ReadDismissal(); err == nil && t.validDismissal(rd, seat, m, x) {
 			return true
@@ -195,7 +202,10 @@ func DismissFinding(e Env, id, seat, sha, finding, reason string) (Dismissed, er
 	if m.Verdict != taskdir.VerdictFail {
 		return Dismissed{}, &refusal.Refusal{Why: fmt.Sprintf("%s/%s's verdict is %s, not FAIL", id, seat, cmp.Or(string(m.Verdict), "none")), Step: "only a FAIL is dismissed; munsu ls " + id + " shows each verdict"}
 	}
-	findings := t.readerFindings(seat, m)
+	findings, err := t.readerFindings(seat, m)
+	if err != nil {
+		return Dismissed{}, fmt.Errorf("read %s/%s's FAIL body: %w", id, seat, err)
+	}
 	if finding != "" {
 		if len(findings) == 0 {
 			return Dismissed{}, &refusal.Refusal{
@@ -212,7 +222,7 @@ func DismissFinding(e Env, id, seat, sha, finding, reason string) (Dismissed, er
 	} else if len(findings) > 1 {
 		var remaining []string
 		for _, f := range findings {
-			if x, ferr := t.SeatDir(seat).ReadFindingDismissal(f); ferr != nil || !t.validDismissal(rd, seat, m, x) {
+			if x, ferr := t.SeatDir(seat).ReadFindingDismissal(f); ferr != nil || x.Finding != f || !t.validDismissal(rd, seat, m, x) {
 				remaining = append(remaining, f)
 			}
 		}
@@ -837,21 +847,23 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		}
 	}
 	var errs []error
-	for _, name := range t.Readers(n - 1) {
-		s, err := t.seat(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err == nil {
-			err = t.Kill(e, host, name)
-		}
-		if err == nil && s.Tree.Path != "" {
-			var tree worktree.Tree
-			if tree, err = t.owned(ctx, e, name, s); err == nil {
-				err = t.release(ctx, e, name, s, tree, t.deliver(e))
+	if n > 1 {
+		for _, name := range t.Readers(n - 1) {
+			s, err := t.seat(name)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
 			}
+			if err == nil {
+				err = t.Kill(e, host, name)
+			}
+			if err == nil && s.Tree.Path != "" {
+				var tree worktree.Tree
+				if tree, err = t.owned(ctx, e, name, s); err == nil {
+					err = t.release(ctx, e, name, s, tree, t.deliver(e))
+				}
+			}
+			errs = append(errs, err)
 		}
-		errs = append(errs, err)
 	}
 	if err := errors.Join(errs...); err != nil {
 		return n, superseded, err

@@ -143,6 +143,21 @@ func TestExchange(t *testing.T) {
 			}
 		})
 	}
+	t.Run("unreadable exchange fails closed in unbudgeted", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		trioT4(f, nil)
+		tk, err := Load(f.e, "t4")
+		noErr(t, err)
+		root, err := OpenExchange(f.e, ExchangeOpts{To: []string{"t4/soldier-1"}, Text: "r", Return: taskdir.ReturnEach, Budget: 2})
+		noErr(t, err)
+		noErr(t, os.WriteFile(tk.dir.Exchange(root.ID), []byte("{"), 0o600))
+		e := f.e
+		e.Task, e.Seat = "t4", "soldier-1"
+		if _, err := OpenExchange(e, ExchangeOpts{To: []string{"helper-1"}, Text: "q", Return: taskdir.ReturnEach}); err == nil {
+			t.Fatal("OpenExchange succeeded past corrupt exchange, want fail-closed error")
+		}
+	})
 }
 
 // TestReplyExchange: a lead's exchange asks t4/soldier-1 by a deadline; each refusal row is
