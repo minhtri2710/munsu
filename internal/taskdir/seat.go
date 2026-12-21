@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -340,17 +339,18 @@ type SeatState struct {
 
 func (d SeatDir) Read() SeatState {
 	var s SeatState
+	task := d.task()
 	st, err := d.Seat()
 	s.Seat, s.SeatErr = *st, err
 	s.Ident, s.IdentErr = d.ReadIdent()
-	_, s.HoldErr = os.Lstat(d.Hold())
-	held, err := os.ReadDir(d.Held())
+	_, s.HoldErr = task.lstat(d.Hold())
+	held, err := task.readDir(d.Held())
 	s.Held, s.HeldErr = len(held), err
 	s.Busy, s.BusyErr = d.ReadBusy()
-	_, s.DoneErr = os.Lstat(d.Done())
+	_, s.DoneErr = task.lstat(d.Done())
 	s.Hold, s.Done = s.HoldErr == nil, s.DoneErr == nil
 	s.Status = d.ReadStatus()
-	if fi, err := os.Stat(d.Last()); err == nil {
+	if fi, err := task.stat(d.Last()); err == nil {
 		s.Last = fi.ModTime()
 	} else {
 		s.LastErr = err

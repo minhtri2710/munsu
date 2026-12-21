@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -185,25 +186,41 @@ func (d Dir) Legs(x Exchange) (map[string]Leg, error) {
 // ExchangeIDs lists the exchanges in d by id, the closed ones too when closed is set; a name
 // that is no uuid is no exchange.
 func (d Dir) ExchangeIDs(closed bool) ([]string, error) {
-	ents, err := os.ReadDir(d.Exchanges())
-	if errors.Is(err, fs.ErrNotExist) {
+	if d == "" {
 		return nil, nil
 	}
 	var ids []string
-	for _, e := range ents {
-		if !e.IsDir() || !IsMail(e.Name()) {
-			continue
+	err := d.do(func(rt *os.Root, r []string) error {
+		ents, err := readDirAt(rt, r[0])
+		if err != nil {
+			return err
 		}
-		if _, cerr := os.Lstat(d.ExchangeClosed(e.Name())); closed || errors.Is(cerr, fs.ErrNotExist) {
-			ids = append(ids, e.Name())
+		for _, e := range ents {
+			if !e.IsDir() || !IsMail(e.Name()) {
+				continue
+			}
+			if closed {
+				ids = append(ids, e.Name())
+				continue
+			}
+			if _, cerr := rt.Lstat(filepath.Join(r[0], e.Name(), "closed")); errors.Is(cerr, fs.ErrNotExist) {
+				ids = append(ids, e.Name())
+			}
 		}
+		return nil
+	}, d.Exchanges())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
 	}
 	return ids, err
 }
 
 // IsClosed is whether exchange id is closed.
 func (d Dir) IsClosed(id string) (bool, error) {
-	_, err := os.Lstat(d.ExchangeClosed(id))
+	if d == "" {
+		return false, nil
+	}
+	_, err := d.lstat(d.ExchangeClosed(id))
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}

@@ -116,10 +116,23 @@ func (h Head) StampedBy(sender string) bool {
 }
 
 // Stamp replaces outbox message p, read through f, with a copy whose header's one from line
-// names sender, keeping p's mtime at, which SendOrder reads as its send time. p is inside d. The
-// header has no cap, so it is streamed: ReadSlice splits a line longer than r's buffer, and a
-// line's first chunk says whether it is a from line.
+// names sender, keeping p's mtime at, which SendOrder reads as its send time. p is inside d.
 func (d Dir) Stamp(p string, f *os.File, at time.Time, sender string) error {
+	return d.stampTo(p, f, at, sender, store.RenameAt)
+}
+
+// StampLink writes a fresh inode inside dst's dir, read through f with every header from: line
+// replaced by a single leading "from: <sender>\n" and mtime at preserved, then links it to dst
+// so an existing dst returns fs.ErrExist untouched. dst is inside d.
+func (d Dir) StampLink(dst string, f *os.File, at time.Time, sender string) error {
+	return d.stampTo(dst, f, at, sender, store.LinkAt)
+}
+
+// stampTo streams f into a temp file beside p inside d, rewriting the header's from: lines to a
+// single leading sender line and keeping mtime at, then commits it with place (RenameAt or LinkAt).
+// The header has no cap, so it is streamed: ReadSlice splits a line longer than r's buffer, and a
+// line's first chunk says whether it is a from line.
+func (d Dir) stampTo(p string, f *os.File, at time.Time, sender string, place func(*os.Root, string, string) error) error {
 	return d.do(func(rt *os.Root, rels []string) error {
 		tmp, name, err := store.CreateTempAt(rt, filepath.Dir(rels[0]))
 		if err != nil {
@@ -156,7 +169,7 @@ func (d Dir) Stamp(p string, f *os.File, at time.Time, sender string) error {
 		if err = cmp.Or(err, wr.Flush(), tmp.Sync(), tmp.Close(), rt.Chtimes(name, at, at)); err != nil {
 			return err
 		}
-		return store.RenameAt(rt, name, rels[0])
+		return place(rt, name, rels[0])
 	}, p)
 }
 

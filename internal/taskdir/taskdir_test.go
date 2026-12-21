@@ -74,6 +74,22 @@ func TestWritesStayInTaskDir(t *testing.T) {
 		{"put into an inbox swapped for a link", swap, func(d string) error {
 			return Dir(d).Put(filepath.Join(d, "seats/b/inbox"), "k", []byte("x"), time.Now())
 		}, "escapes"},
+		{"stamplink into the inbox", func(string, string) error { return nil }, func(d string) error {
+			f, err := os.Open(filepath.Join(d, "seats/a/outbox/m"))
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return Dir(d).StampLink(filepath.Join(d, "seats/b/inbox/m"), f, time.Unix(1700000000, 0), "t1/a")
+		}, ""},
+		{"stamplink into an inbox swapped for a link", swap, func(d string) error {
+			f, err := os.Open(filepath.Join(d, "seats/a/outbox/m"))
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			return Dir(d).StampLink(filepath.Join(d, "seats/b/inbox/m"), f, time.Unix(1700000000, 0), "t1/a")
+		}, "escapes"},
 		{"write in a task dir swapped for a link", func(d, o string) error {
 			return errors.Join(os.Rename(d, d+".real"), os.Symlink(o, d), os.MkdirAll(filepath.Join(o, "seats/b/inbox"), 0o700))
 		}, write, "escapes"},
@@ -588,6 +604,61 @@ func TestChecksAndFindingDismissals(t *testing.T) {
 	}
 	if _, err := d.ReadExchange(escExID); err == nil {
 		t.Fatal("ReadExchange followed escaping exchange symlink")
+	}
+	// SeatDir.Read, SeatDir.Waits, Dir.IsClosed, Dir.ExchangeIDs, Dir.RoundOpened, and Dir.SeatNames
+	// stay confined to os.Root and preserve missing-dir / EISDIR contracts.
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "hold"), nil, 0o600))
+	noErr(t, os.MkdirAll(filepath.Join(forgedDir, "held"), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "held", "m1"), []byte("x"), 0o600))
+	noErr(t, os.MkdirAll(filepath.Join(forgedDir, "rw"), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "rw", "done"), []byte("x"), 0o600))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "last.txt"), []byte("x"), 0o600))
+	noErr(t, os.WriteFile(filepath.Join(forgedDir, "closed"), nil, 0o600))
+	if ss := escapingSeat.Read(); ss.Hold || ss.Held != 0 || ss.Done || !ss.Last.IsZero() ||
+		ss.HoldErr == nil || ss.HeldErr == nil || ss.DoneErr == nil || ss.LastErr == nil {
+		t.Fatalf("Read followed escaping seat symlink: %+v", ss)
+	}
+	if _, err := d.IsClosed(escExID); err == nil {
+		t.Fatal("IsClosed followed escaping exchange symlink")
+	}
+	if _, err := d.RoundOpened(); err == nil {
+		t.Fatal("RoundOpened followed escaping round symlink")
+	}
+	// StampLink creates a fresh inode with mtime preserved and returns fs.ErrExist on collision.
+	srcPath := filepath.Join(string(d), "src.msg")
+	dstPath := filepath.Join(string(d), "dst.msg")
+	stampAt := time.Unix(1700001234, 0).UTC()
+	noErr(t, os.WriteFile(srcPath, []byte("from: forged\nto: t1/lead\n\nhello\n"), 0o600))
+	sf, err := os.Open(srcPath)
+	noErr(t, err)
+	defer sf.Close()
+	noErr(t, d.StampLink(dstPath, sf, stampAt, "t1/soldier-1"))
+	if err := d.StampLink(dstPath, sf, stampAt, "t1/other"); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second StampLink = %v, want fs.ErrExist", err)
+	}
+	sfi, err := os.Stat(srcPath)
+	noErr(t, err)
+	dfi, err := os.Stat(dstPath)
+	noErr(t, err)
+	if os.SameFile(sfi, dfi) || !dfi.ModTime().Equal(stampAt) || read(t, dstPath) != "from: t1/soldier-1\nto: t1/lead\n\nhello\n" {
+		t.Fatalf("StampLink inode/mtime/body mismatch: same=%v mtime=%v body=%q", os.SameFile(sfi, dfi), dfi.ModTime(), read(t, dstPath))
+	}
+	// Missing task dir returns empty slices / false for ExchangeIDs, SeatNames, IsClosed.
+	missing := Dir(filepath.Join(root, "gone"))
+	if ids, err := missing.ExchangeIDs(false); err != nil || len(ids) != 0 {
+		t.Fatalf("missing ExchangeIDs = (%v, %v), want (nil, nil)", ids, err)
+	}
+	if closed, err := missing.IsClosed(rootEx.ID); err != nil || closed {
+		t.Fatalf("missing IsClosed = (%v, %v), want (false, nil)", closed, err)
+	}
+	if names, err := missing.SeatNames(); err != nil || len(names) != 0 {
+		t.Fatalf("missing SeatNames = (%v, %v), want (nil, nil)", names, err)
+	}
+	// Replacing exchanges/ with an escaping symlink fails closed in ExchangeIDs.
+	noErr(t, os.RemoveAll(d.Exchanges()))
+	noErr(t, os.Symlink(forgedDir, d.Exchanges()))
+	if _, err := d.ExchangeIDs(false); err == nil {
+		t.Fatal("ExchangeIDs followed escaping exchanges symlink")
 	}
 }
 

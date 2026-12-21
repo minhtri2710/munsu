@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -108,7 +107,10 @@ func (d Dir) AppendRounds(rs ...Round) error {
 
 // RoundOpened is when the latest round opened: the round file's mtime.
 func (d Dir) RoundOpened() (time.Time, error) {
-	fi, err := os.Stat(d.Round())
+	if d == "" {
+		return time.Time{}, fs.ErrNotExist
+	}
+	fi, err := d.stat(d.Round())
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -289,19 +291,7 @@ func (d SeatDir) ReadFindingDismissal(finding string) (Dismissal, error) {
 
 // ReadDismissals reads all per-finding dismissals for the seat in filename order.
 func (d SeatDir) ReadDismissals() ([]Dismissal, error) {
-	var names []string
-	err := d.task().do(func(rt *os.Root, r []string) error {
-		ents, err := fs.ReadDir(rt.FS(), r[0])
-		if err != nil {
-			return err
-		}
-		for _, e := range ents {
-			if !e.IsDir() && strings.HasSuffix(e.Name(), ".yaml") {
-				names = append(names, e.Name())
-			}
-		}
-		return nil
-	}, d.Dismissals())
+	ents, err := d.task().readDir(d.Dismissals())
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
@@ -309,8 +299,11 @@ func (d SeatDir) ReadDismissals() ([]Dismissal, error) {
 		return nil, err
 	}
 	var out []Dismissal
-	for _, name := range names {
-		raw, err := hex.DecodeString(strings.TrimSuffix(name, ".yaml"))
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		raw, err := hex.DecodeString(strings.TrimSuffix(e.Name(), ".yaml"))
 		if err != nil || !ValidFindingID(string(raw)) {
 			continue
 		}
