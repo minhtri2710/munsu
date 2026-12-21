@@ -44,11 +44,14 @@ type acpClient struct {
 	// act gets an acpTool line for each tool call update, for Activity.
 	act io.Writer
 	id  int
-	// mu serializes writes to w and protects session, the only field shared between
-	// RunACP/call and cancel. cost, msgID, text, fresh and id are owned solely by the
-	// RunACP goroutine.
+	// mu serializes writes to w and protects session for cancel (RunACP is the sole writer of
+	// session; cancel reads it under mu). dmu guards closed and coordinates deadline updates
+	// between cancel and RunACP's return without ever being held across I/O. cost, msgID, text,
+	// fresh and id are owned solely by the RunACP goroutine.
 	mu      sync.Mutex
 	session string
+	dmu     sync.Mutex
+	closed  bool
 
 	msgID string
 	text  strings.Builder
@@ -82,6 +85,10 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 	defer func() {
 		close(returned)
 		if !stopCancel() {
+			c.dmu.Lock()
+			c.closed = true
+			_ = w.SetWriteDeadline(time.Unix(1, 0))
+			c.dmu.Unlock()
 			<-cancelDone
 		}
 	}()
@@ -150,15 +157,18 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 // grace passes or at once when it cannot ask, unless RunACP returns first.
 func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}) {
 	if c.mu.TryLock() {
-		select {
-		case <-done:
-			c.mu.Unlock()
-			return
-		default:
-		}
 		session := c.session
 		if session != "" {
-			_ = c.w.SetWriteDeadline(time.Now().Add(grace))
+			c.dmu.Lock()
+			closed := c.closed
+			if !closed {
+				_ = c.w.SetWriteDeadline(time.Now().Add(grace))
+			}
+			c.dmu.Unlock()
+			if closed {
+				c.mu.Unlock()
+				return
+			}
 			_ = c.write(map[string]any{"jsonrpc": "2.0", "method": "session/cancel", "params": map[string]any{"sessionId": session}})
 		}
 		c.mu.Unlock()
@@ -175,13 +185,12 @@ func (c *acpClient) cancel(r *os.File, grace time.Duration, done <-chan struct{}
 	// Set deadlines without taking c.mu: if RunACP is blocked in c.write holding c.mu (e.g. a
 	// full pipe to a hung agent), SetWriteDeadline is what unblocks it, and defer waits for
 	// cancelDone before RunACP returns so r and w stay open until cancel exits.
-	select {
-	case <-done:
-		return
-	default:
+	c.dmu.Lock()
+	if !c.closed {
+		_ = r.SetReadDeadline(time.Unix(1, 0))
+		_ = c.w.SetWriteDeadline(time.Unix(1, 0))
 	}
-	_ = r.SetReadDeadline(time.Unix(1, 0))
-	_ = c.w.SetWriteDeadline(time.Unix(1, 0))
+	c.dmu.Unlock()
 }
 
 // call sends request method and reads the agent's messages until its answer, which it decodes
@@ -288,10 +297,7 @@ func (c *acpClient) update(m acpMsg) {
 			} `json:"cost"`
 		} `json:"update"`
 	}
-	c.mu.Lock()
-	session := c.session
-	c.mu.Unlock()
-	if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.SessionID != session {
+	if m.Method != "session/update" || json.Unmarshal(m.Params, &p) != nil || p.SessionID != c.session {
 		return
 	}
 	u := p.Update

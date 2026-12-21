@@ -122,42 +122,75 @@ func TestRunACP(t *testing.T) {
 			}
 		})
 	}
-	// Cancel racing with session establishment, usage updates, and RunACP return must neither race
-	// nor deadlock across concurrent turns.
-	t.Run("cancel races with session, cost updates and return", func(t *testing.T) {
-		for i := range 20 {
-			toAgent, fromClient, err := os.Pipe()
-			noErr(t, err)
-			fromAgent, toClient, err := os.Pipe()
-			noErr(t, err)
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				defer toClient.Close()
-				sc := bufio.NewScanner(toAgent)
-				for _, turn := range [][]string{{init}, {sess}, {say("x"), cost, ended}} {
-					if !sc.Scan() {
-						return
-					}
-					for _, l := range turn {
-						_, _ = io.WriteString(toClient, l+"\n")
+	// A cancel callback blocked writing session/cancel into a full agent stdin pipe must be
+	// unblocked and finished before RunACP returns, never writing to w after RunACP returns.
+	t.Run("cancel finishes before RunACP returns", func(t *testing.T) {
+		toAgent, fromClient, err := os.Pipe()
+		noErr(t, err)
+		fromAgent, toClient, err := os.Pipe()
+		noErr(t, err)
+		defer toAgent.Close()
+		defer fromAgent.Close()
+		promptRead, sendEnded, drain := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		agentDone := make(chan string, 1)
+		go func() {
+			defer toClient.Close()
+			sc := bufio.NewScanner(toAgent)
+			for i, turn := range [][]string{{init}, {sess}} {
+				if !sc.Scan() {
+					t.Errorf("agent stopped before turn %d", i)
+					agentDone <- ""
+					return
+				}
+				for _, l := range turn {
+					_, _ = io.WriteString(toClient, l+"\n")
+				}
+			}
+			if !sc.Scan() {
+				agentDone <- ""
+				return
+			}
+			close(promptRead)
+			<-sendEnded
+			_, _ = io.WriteString(toClient, say("PASS ok")+"\n"+ended+"\n")
+			<-drain
+			rest, _ := io.ReadAll(toAgent)
+			agentDone <- string(rest)
+		}()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go func() {
+			<-promptRead
+			// Fill fromClient's kernel pipe buffer so cancel's write of session/cancel blocks.
+			for _, chunk := range [][]byte{bytes.Repeat([]byte(" "), 4096), []byte(" ")} {
+				for {
+					_ = fromClient.SetWriteDeadline(time.Now().Add(10 * time.Millisecond))
+					if _, err := fromClient.Write(chunk); err != nil {
+						break
 					}
 				}
-				for sc.Scan() {
-				}
-			}()
-			ctx, cancel := context.WithCancel(t.Context())
-			go func(delay time.Duration) {
-				time.Sleep(delay)
-				cancel()
-			}(time.Duration(i%5) * time.Millisecond)
-			var act bytes.Buffer
-			_, _ = RunACP(ctx, fromAgent, fromClient, &act, "/tree", "read the diff", 5*time.Millisecond)
+			}
+			_ = fromClient.SetWriteDeadline(time.Time{})
 			cancel()
-			fromClient.Close()
-			fromAgent.Close()
-			toAgent.Close()
-			<-done
+			time.Sleep(50 * time.Millisecond)
+			close(sendEnded)
+		}()
+		var act bytes.Buffer
+		began := time.Now()
+		r, err := RunACP(ctx, fromAgent, fromClient, &act, "/tree", "read the diff", 2*time.Second)
+		if err != nil || r.Text != "PASS ok" {
+			t.Fatalf("RunACP = %+v, %v; want PASS ok", r, err)
+		}
+		if took := time.Since(began); took > time.Second {
+			t.Fatalf("RunACP waited %v for blocked cancel instead of unblocking it", took)
+		}
+		// Drain toAgent before closing fromClient: if cancel were still blocked in w.Write,
+		// draining would let it write session/cancel after RunACP already returned.
+		close(drain)
+		time.Sleep(50 * time.Millisecond)
+		fromClient.Close()
+		if after := <-agentDone; strings.Contains(after, "session/cancel") {
+			t.Fatalf("cancel wrote session/cancel to w after RunACP returned")
 		}
 	})
 }
