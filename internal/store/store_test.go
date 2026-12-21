@@ -161,6 +161,27 @@ func TestWriteFileExclAt(t *testing.T) {
 	if err := WriteFileExclAt(rt, "gone/f", nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("write into a missing dir: %v", err)
 	}
+
+	// RenameNoReplace keeps whatever is at its target, an empty dir or a link included, and moves
+	// onto a free name.
+	if err := errors.Join(os.Mkdir(filepath.Join(dir, "stage"), 0o700), os.Mkdir(filepath.Join(dir, "empty"), 0o700),
+		os.Symlink("nowhere", filepath.Join(dir, "link"))); err != nil {
+		t.Fatal(err)
+	}
+	for _, to := range []string{"empty", "link", "done"} {
+		if err := RenameNoReplace(dir, "stage", to); !errors.Is(err, fs.ErrExist) {
+			t.Fatalf("rename onto %s: %v, want fs.ErrExist", to, err)
+		}
+	}
+	if err := RenameNoReplace(dir, "stage", "free"); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(dir, "free")); err != nil || !fi.IsDir() {
+		t.Fatalf("free after rename: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "stage")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("stage after rename: %v, want gone", err)
+	}
 }
 
 func TestReadNoFollow(t *testing.T) {

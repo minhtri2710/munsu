@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"os/exec"
@@ -2563,14 +2564,51 @@ func TestStartDirRace(t *testing.T) {
 	}
 }
 
+// TestSeatClaimFails: a start whose seat claim fails takes back its own dir and frees the id,
+// also when an entry in it cannot be removed, which leaves a hidden dir still marked as the
+// start's; a dir that replaced its own before the claim is not its own, and stays.
 func TestSeatClaimFails(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t)
-	at(f.e.Sys, beforeSeatClaim, func() { os.WriteFile(f.e.Home.Tasks("t1", "spawning"), nil, 0o600) })
-	_, err := f.start("t1")
-	want(t, err, "spawning")
-	if _, err := os.Lstat(f.e.Home.Tasks("t1")); !os.IsNotExist(err) {
-		t.Fatalf("tasks/t1: %v, want none", err)
+	for _, tc := range []string{"claim fails", "an entry cannot be removed", "dir replaced"} {
+		t.Run(tc, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			t1 := f.e.Home.Tasks("t1")
+			t.Cleanup(func() {
+				filepath.WalkDir(f.e.Home.Tasks(), func(p string, d fs.DirEntry, err error) error {
+					if err == nil && d.IsDir() {
+						os.Chmod(p, 0o700)
+					}
+					return nil
+				})
+			})
+			at(f.e.Sys, beforeSeatClaim, func() {
+				switch tc {
+				case "an entry cannot be removed":
+					noErr(t, errors.Join(os.MkdirAll(filepath.Join(t1, "stuck"), 0o700), os.WriteFile(filepath.Join(t1, "stuck", "x"), nil, 0o600), os.Chmod(filepath.Join(t1, "stuck"), 0o500)))
+				case "dir replaced":
+					noErr(t, errors.Join(os.Rename(t1, f.e.Home.Tasks(".moved")), os.Mkdir(t1, 0o700), os.WriteFile(filepath.Join(t1, "keep"), nil, 0o600)))
+				}
+				os.WriteFile(filepath.Join(t1, "spawning"), nil, 0o600)
+			})
+			_, err := f.start("t1")
+			want(t, err, "spawning")
+			if tc == "dir replaced" {
+				if left, _ := os.ReadDir(t1); len(left) != 2 {
+					t.Fatalf("tasks/t1 holds %v, want the replacement kept", left)
+				}
+				return
+			}
+			if _, err := os.Lstat(t1); !os.IsNotExist(err) {
+				t.Fatalf("tasks/t1: %v, want none", err)
+			}
+			hidden, _ := filepath.Glob(f.e.Home.Tasks(".start.t1.*", creatingMarker))
+			if (len(hidden) == 1) != (tc == "an entry cannot be removed") {
+				t.Fatalf("marked hidden dirs %v", hidden)
+			}
+			f.e.Sys.hook = func(point) {}
+			f.mustStart("t1")
+		})
 	}
 }
 

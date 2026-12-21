@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -682,39 +685,201 @@ func abandonedCreating(e Env, dir string, dryRun bool) bool {
 	return abandoned
 }
 
-// reclaimCreating removes an abandoned tasks/<id> directory that holds a .creating marker with
-// no task.yaml and a dead creator process. It returns true when the directory was removed.
+// reclaimCreating takes back dir, an abandoned tasks/<id> or staged dir that holds a .creating
+// marker with no task.yaml and a dead creator process, as discard does. It returns true once
+// nothing is at dir.
 func reclaimCreating(e Env, dir string) bool {
+	rt, err := os.OpenRoot(e.Home.Tasks())
+	if err != nil {
+		return false
+	}
+	defer rt.Close()
+	st, err := taskdir.RealDir(rt, filepath.Base(dir), dir)
+	if err != nil {
+		return false
+	}
+	defer st.Close()
 	if !isAbandonedCreating(e, dir) {
 		return false
 	}
-	return store.RemoveAll(e.Home.Tasks(), dir) == nil
+	freed, _ := discard(e.Home.Tasks(), dir, st)
+	return freed
 }
 
-func makeStartDir(e Env, t *Task, o StartOpts) error {
-	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+// stagePrefix starts the name of a dir a start of task id stages or takes back: a dot dir no
+// scan reads as a task, which makeStartDir reclaims once its marker's owner is dead.
+func stagePrefix(id string) string { return ".start." + id + "." }
+
+// discard takes back dir, a dir in tasks that st is open at and that holds a start's .creating
+// marker. A dir at a task id is first renamed to a free staging name, so the id is free at once
+// and nothing half removed is ever read as a task; then task.yaml goes, then all in it but the
+// marker, then the marker, then the dir. A removal cut short leaves the dir still marked and with
+// no task.yaml, hidden when the rename took, which a later start of the id reclaims once the
+// marker's owner is dead. A dir at dir that is not st's, a replacement or a link, is left as it
+// is. freed is whether nothing is at dir.
+func discard(tasks, dir string, st *os.Root) (freed bool, err error) {
+	name := filepath.Base(dir)
+	if !pinned(st, dir) {
+		return false, fmt.Errorf("%s was replaced, so munsu leaves it", dir)
+	}
+	var hide error
+	if !strings.HasPrefix(name, ".") {
+		hidden := ""
+		for range 100 {
+			hidden = stagePrefix(name) + strconv.FormatUint(uint64(rand.Uint32()), 10)
+			if hide = store.RenameNoReplace(tasks, name, hidden); !errors.Is(hide, fs.ErrExist) {
+				break
+			}
+		}
+		if hide == nil {
+			if !pinned(st, filepath.Join(tasks, hidden)) {
+				// A swap between the check and the rename moved what is not munsu's: it goes back.
+				err = fmt.Errorf("%s was replaced, so munsu leaves it", dir)
+				if uerr := store.RenameNoReplace(tasks, hidden, name); uerr != nil {
+					return false, fmt.Errorf("%w at %s: %w", err, filepath.Join(tasks, hidden), uerr)
+				}
+				return false, err
+			}
+			freed, dir = true, filepath.Join(tasks, hidden)
+		}
+	}
+	if err := st.Remove("task.yaml"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return freed, errors.Join(hide, err)
+	}
+	ents, err := taskdir.ListIn(st)
+	if err != nil {
+		return freed, errors.Join(hide, err)
+	}
+	for _, d := range ents {
+		if d.Name() == creatingMarker {
+			continue
+		}
+		if err := st.RemoveAll(d.Name()); err != nil {
+			return freed, errors.Join(hide, err)
+		}
+	}
+	if err := st.Remove(creatingMarker); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return freed, errors.Join(hide, err)
+	}
+	if pinned(st, dir) {
+		err = os.Remove(dir)
+	}
+	return err == nil || freed, errors.Join(hide, err)
+}
+
+// makeStartDir makes tasks/<id> under queue.lock: a hidden dir is made beside it holding the
+// .creating marker of this process, then renamed onto the id only while nothing is there, so a
+// crash at any step leaves either no tasks/<id> or one a later start reclaims once this process
+// is dead. What is at the id already stays unless reclaimCreating proves it abandoned.
+// The dir it made is returned open, so that a start that fails takes back only it; the caller
+// closes it.
+func makeStartDir(e Env, t *Task, o StartOpts) (made *os.Root, err error) {
+	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		if err := reserved(q, t.ID, o.queueUUID()); err != nil {
 			return nil, err
 		}
-		if err := os.Mkdir(string(t.dir), 0o700); err != nil {
-			if errors.Is(err, fs.ErrExist) && reclaimCreating(e, string(t.dir)) {
-				err = os.Mkdir(string(t.dir), 0o700)
+		if _, err := os.Lstat(string(t.dir)); err == nil {
+			if !reclaimCreating(e, string(t.dir)) {
+				return nil, taskExists(e, t.ID)
 			}
-			if err != nil {
-				if errors.Is(err, fs.ErrExist) {
-					return nil, taskExists(e, t.ID)
-				}
-				return nil, err
-			}
-		}
-		// Write the ephemeral crash-reclaim marker while holding queue.lock so a crash after Mkdir
-		// never strands an un-reclaimable empty directory.
-		if err := t.dir.WriteYAMLNoSync(filepath.Join(string(t.dir), creatingMarker), e.selfIdent()); err != nil {
-			_ = store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
+		tasks := filepath.Dir(string(t.dir))
+		prefix := stagePrefix(t.ID)
+		if old, err := filepath.Glob(filepath.Join(tasks, prefix+"*")); err == nil {
+			for _, d := range old {
+				if n := strings.TrimPrefix(filepath.Base(d), prefix); n != "" && strings.Trim(n, "0123456789") == "" {
+					reclaimCreating(e, d)
+				}
+			}
+		}
+		stage, err := os.MkdirTemp(tasks, prefix)
+		if err != nil {
+			return nil, err
+		}
+		// A seat writes in tasks/ and can swap the staged dir while munsu works: the dir is pinned
+		// once, real and empty, so the marker goes only into it, and only it is published.
+		st, err := openStage(tasks, stage)
+		if err != nil {
+			return nil, fmt.Errorf("task %s is not made: %w", t.ID, err)
+		}
+		owner, err := e.Sys.probe(os.Getpid())
+		if err == nil && (owner.PID <= 0 || owner.Start.IsZero()) {
+			err = errors.New("its start time is unknown")
+		}
+		if err != nil {
+			err = fmt.Errorf("this munsu cannot read its own process, which marks task %s as being created: %w", t.ID, err)
+		} else {
+			// proc.Now judges life by pid and start time alone; dropping the command line keeps the
+			// marker inside isAbandonedCreating's read limit however long it is.
+			owner.Program = ""
+			err = store.WriteYAMLAt(st, creatingMarker, owner)
+		}
+		if err == nil && !pinned(st, stage) {
+			err = fmt.Errorf("%s was replaced while munsu made task %s", stage, t.ID)
+		}
+		if err == nil {
+			err = store.RenameNoReplace(tasks, filepath.Base(stage), t.ID)
+			if errors.Is(err, fs.ErrExist) {
+				err = taskExists(e, t.ID)
+			} else if err == nil && !pinned(st, string(t.dir)) {
+				// A swap between the check and the rename: what it moved was not the pinned dir, so
+				// it goes back to the staged name and stays, as anything not munsu's does.
+				err = fmt.Errorf("%s was replaced while munsu made task %s", stage, t.ID)
+				if uerr := store.RenameNoReplace(tasks, t.ID, filepath.Base(stage)); uerr != nil {
+					err = fmt.Errorf("%w, and what replaced it stays at %s: %w", err, t.dir, uerr)
+				}
+			}
+		}
+		if err != nil {
+			unstage(st, stage)
+			st.Close()
+			return nil, err
+		}
+		made = st
 		return nil, nil
 	})
+	return made, err
+}
+
+// openStage opens stage, a dir in tasks just made, as a root while it is a real dir and empty.
+func openStage(tasks, stage string) (*os.Root, error) {
+	rt, err := os.OpenRoot(tasks)
+	if err != nil {
+		return nil, err
+	}
+	defer rt.Close()
+	st, err := taskdir.RealDir(rt, filepath.Base(stage), stage)
+	if err != nil {
+		return nil, err
+	}
+	if ents, err := taskdir.ListIn(st); err != nil || len(ents) > 0 {
+		st.Close()
+		return nil, cmp.Or(err, fmt.Errorf("%s was replaced while munsu made it", stage))
+	}
+	return st, nil
+}
+
+// pinned is whether the dir at path is the one st is open at, never a link.
+func pinned(st *os.Root, path string) bool {
+	fi, err := os.Lstat(path)
+	own, serr := st.Stat(".")
+	return err == nil && serr == nil && os.SameFile(fi, own)
+}
+
+// unstage removes what munsu put in the staged dir st, its marker and a write's temp file, and
+// then the dir at stage while it is st's and empty: a dir or link a seat put there stays.
+func unstage(st *os.Root, stage string) {
+	ents, _ := taskdir.ListIn(st)
+	for _, d := range ents {
+		if d.Name() == creatingMarker || taskdir.IsTemp(d.Name()) {
+			st.Remove(d.Name())
+		}
+	}
+	if pinned(st, stage) {
+		os.Remove(stage)
+	}
 }
 
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates

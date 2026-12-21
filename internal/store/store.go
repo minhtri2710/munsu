@@ -13,9 +13,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"go.yaml.in/yaml/v3"
@@ -928,6 +930,52 @@ func RenameAt(rt *os.Root, from, to string) error {
 		syncDir(rt, filepath.Dir(from))
 	}
 	return nil
+}
+
+// RenameNoReplace moves from to to, names in dir, only while nothing is at to: an existing to,
+// an empty dir or a link included, is fs.ErrExist and stays as it was, which rename(2) does not
+// promise for an empty dir. dir is opened without following a link, then fsynced.
+func RenameNoReplace(dir, from, to string) error {
+	for _, n := range []string{from, to} {
+		if n != filepath.Base(n) || !filepath.IsLocal(n) {
+			return fmt.Errorf("%s is not a name in %s", n, dir)
+		}
+	}
+	d, err := os.OpenFile(dir, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	errno := syscall.ENOSYS
+	if trap, flag := renameExcl(); trap != 0 {
+		p0, err := syscall.BytePtrFromString(from)
+		if err != nil {
+			return err
+		}
+		p1, err := syscall.BytePtrFromString(to)
+		if err != nil {
+			return err
+		}
+		fd := d.Fd()
+		_, _, errno = syscall.Syscall6(trap, fd, uintptr(unsafe.Pointer(p0)), fd, uintptr(unsafe.Pointer(p1)), flag, 0)
+	}
+	if errno != 0 {
+		return &os.LinkError{Op: "rename", Old: filepath.Join(dir, from), New: filepath.Join(dir, to), Err: errno}
+	}
+	d.Sync()
+	return nil
+}
+
+// renameExcl is the syscall that renames between dir fds without replacing the target, and its
+// flag: renameatx_np with RENAME_EXCL on darwin, renameat2 with RENAME_NOREPLACE on linux. The
+// numbers are golang.org/x/sys/unix's, which munsu does not require directly; trap is 0 where
+// none is known, so the rename fails closed.
+func renameExcl() (trap, flag uintptr) {
+	if runtime.GOOS == "darwin" {
+		return 488, 0x4
+	}
+	return map[string]uintptr{"amd64": 316, "arm64": 276, "386": 353, "arm": 382, "loong64": 276, "riscv64": 276,
+		"ppc64": 357, "ppc64le": 357, "s390x": 347, "mips": 4351, "mipsle": 4351, "mips64": 5311, "mips64le": 5311}[runtime.GOARCH], 0x1
 }
 
 // inside returns the resolved root and path relative to it. The error wraps fs.ErrNotExist

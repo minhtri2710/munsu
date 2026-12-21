@@ -409,9 +409,13 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if err := os.MkdirAll(e.Home.Tasks(), 0o700); err != nil {
 		return nil, err
 	}
-	if err := makeStartDir(e, t, o); err != nil {
+	made, err := makeStartDir(e, t, o)
+	if err != nil {
 		return nil, err
 	}
+	defer made.Close()
+	// A start that fails before its task is written takes back only the dir it made.
+	undo := func() { discard(e.Home.Tasks(), string(t.dir), made) }
 	wake := false
 	defer func() {
 		if wake {
@@ -420,18 +424,18 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	}()
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
-		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		undo()
 		return nil, err
 	}
 	defer lk.Unlock()
 	e.Sys.hook(beforeSeatClaim)
 	release, err := t.markSpawning(t.Layout.Seats()...)
 	if err != nil {
-		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		undo()
 		return nil, err
 	}
 	defer release()
-	if err := t.written(e, direct, o.Brief, p.ly, p.prompts); err != nil {
+	if err := t.written(e, direct, o.Brief, p.ly, p.prompts, undo); err != nil {
 		if errors.Is(err, errQueueCapacity) && o.queued == nil {
 			if err := queueStart(e, t, o, p.harness, true); err != nil {
 				return nil, err
@@ -625,14 +629,14 @@ func (t *Task) unstarted(err error) error {
 	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, joined, t.ID)
 }
 
-// written writes a new task and removes its dir on failure. Per-task files (roles, seat records,
-// layout.yaml, brief.md) are written before taking spawn.lock while t.dir is exclusively held by
-// the task flock; capacity/direct/child checks and an atomic no-sync task.yaml write (which makes
+// written writes a new task and runs undo, which takes back its dir, on failure. Per-task files
+// (roles, seat records, layout.yaml, brief.md) are written before taking spawn.lock while t.dir
+// is exclusively held by the task flock; capacity/direct/child checks and an atomic no-sync task.yaml write (which makes
 // the task visible to Scan/countLiveTasks) run under spawn.lock, and task.yaml + t.dir are
 // fsynced immediately after releasing spawn.lock while the per-task flock is still held.
-func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
+func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte, undo func()) error {
 	if err := t.writePrep(b, ly, prompts); err != nil {
-		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		undo()
 		return err
 	}
 	child := t.Parent != ""
@@ -650,7 +654,7 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		err = t.fits(e)
 	}
 	if err != nil {
-		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		undo()
 	}
 	if lf != nil {
 		store.Unflock(lf)
@@ -659,7 +663,7 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		return err
 	}
 	if err := t.syncTaskYAML(); err != nil {
-		store.RemoveAll(e.Home.Tasks(), string(t.dir))
+		undo()
 		return err
 	}
 	_ = t.dir.Remove(filepath.Join(string(t.dir), creatingMarker))

@@ -419,15 +419,105 @@ func TestCheckLaunchPaneCrash(t *testing.T) {
 func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+	probe := func(pid int) (proc.Ident, error) {
 		if pid == 99999 {
 			return proc.Ident{}, proc.ErrNoProcess
 		}
 		return proc.Ident{PID: pid, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}, nil
 	}
+	f.e.Sys.probe = probe
 	dir := f.e.Home.Tasks("t1")
 	noErr(t, os.MkdirAll(dir, 0o700))
 	noErr(t, store.WriteYAML(filepath.Join(dir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+
+	// A start that dies while staging, its probe of itself the last step before the marker, has
+	// published nothing at tasks/<id>; one whose probe of itself fails refuses and leaves nothing.
+	// A seat that swaps the staged dir for a link to another dir of tasks/ while the probe runs
+	// gets neither the marker there nor the link published as the task; the dir the seat moved
+	// away is left empty, and the link stays.
+	errCrash := errors.New("crash")
+	victim, moved := f.e.Home.Tasks(".victim"), f.e.Home.Tasks(".moved")
+	noErr(t, errors.Join(os.Mkdir(victim, 0o700), os.WriteFile(filepath.Join(victim, "keep"), []byte("x"), 0o600)))
+	var seen []string
+	for _, mode := range []string{"crash", "fails", "swapped"} {
+		staged := ""
+		f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+			if pid != os.Getpid() {
+				return probe(pid)
+			}
+			if _, err := os.Lstat(f.e.Home.Tasks("s1")); !os.IsNotExist(err) {
+				t.Fatalf("tasks/s1 while staging: %v, want none", err)
+			}
+			m, _ := filepath.Glob(f.e.Home.Tasks(".start.s1.*"))
+			if m = slices.DeleteFunc(m, func(d string) bool { return slices.Contains(seen, d) }); len(m) != 1 {
+				t.Fatalf("new staged dirs = %v, want one", m)
+			}
+			staged = m[0]
+			seen = append(seen, staged)
+			switch mode {
+			case "crash":
+				panic(errCrash)
+			case "swapped":
+				noErr(t, errors.Join(os.Rename(staged, moved), os.Symlink(filepath.Base(victim), staged)))
+				return probe(pid)
+			}
+			return proc.Ident{}, errors.New("ps failed")
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil && r != errCrash {
+					panic(r)
+				}
+			}()
+			_, err := f.start("s1")
+			want(t, err, map[string]string{"fails": "ps failed", "swapped": "was replaced"}[mode])
+		}()
+		if _, err := os.Lstat(f.e.Home.Tasks("s1")); !os.IsNotExist(err) {
+			t.Fatalf("tasks/s1 after %s: %v, want none", mode, err)
+		}
+		if _, err := os.Lstat(staged); os.IsNotExist(err) != (mode == "fails") {
+			t.Fatalf("staged dir after %s: %v", mode, err)
+		}
+	}
+	if v, _ := os.ReadDir(victim); len(v) != 1 || v[0].Name() != "keep" {
+		t.Fatalf("the dir the link led to holds %v, want only keep", v)
+	}
+	if m, err := os.ReadDir(moved); err != nil || len(m) != 0 {
+		t.Fatalf("the staged dir moved away holds %v (%v), want it empty", m, err)
+	}
+	// The crash's unmarked staged dir stays, as do a staged dir whose owner lives and a foreign
+	// unmarked dir at a staging name; one whose owner is dead goes with the next start of its id.
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		switch pid {
+		case 99999:
+			return proc.Ident{}, proc.ErrNoProcess
+		case 4242:
+			return proc.Ident{PID: pid, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}, nil
+		}
+		return probe(pid)
+	}
+	unmarked, _ := filepath.Glob(f.e.Home.Tasks(".start.s1.*"))
+	live, dead := f.e.Home.Tasks(".start.s1.1"), f.e.Home.Tasks(".start.s1.2")
+	for d, owner := range map[string]int{live: 4242, dead: 99999} {
+		noErr(t, os.Mkdir(d, 0o700))
+		noErr(t, store.WriteYAML(filepath.Join(d, creatingMarker), proc.Ident{PID: owner, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+	}
+	foreign := f.e.Home.Tasks(".start.s1.x")
+	noErr(t, os.Mkdir(foreign, 0o700))
+	noErr(t, store.WriteYAML(filepath.Join(foreign, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
+	f.mustStart("s1")
+	if _, err := os.Lstat(f.e.Home.Tasks("s1", creatingMarker)); !os.IsNotExist(err) {
+		t.Fatalf(".creating marker survived after Start: %v", err)
+	}
+	for _, d := range append(unmarked, live, foreign) {
+		if _, err := os.Lstat(d); err != nil {
+			t.Fatalf("%s after start: %v, want it kept", d, err)
+		}
+	}
+	if _, err := os.Lstat(dead); !os.IsNotExist(err) {
+		t.Fatalf("staged dir of a dead owner after start: %v, want none", err)
+	}
+	f.e.Sys.probe = probe
 
 	// DryRun must not delete the abandoned .creating directory.
 	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", DryRun: true})
@@ -468,6 +558,22 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 		t.Fatalf("abandoned .creating dir survived EnqueueBatch: %v", err)
 	}
 
+	// A reclaim whose removal is cut short still frees the id: what stays is hidden and still
+	// marked as the dead start's, so a later start of the id reclaims it.
+	stuck := f.e.Home.Tasks("st1")
+	noErr(t, errors.Join(os.MkdirAll(filepath.Join(stuck, "seats", "x"), 0o700), store.WriteYAML(filepath.Join(stuck, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}), os.Chmod(filepath.Join(stuck, "seats"), 0o500)))
+	t.Cleanup(func() {
+		m, _ := filepath.Glob(f.e.Home.Tasks("*", "seats"))
+		h, _ := filepath.Glob(f.e.Home.Tasks(".start.st1.*", "seats"))
+		for _, d := range append(m, h...) {
+			os.Chmod(d, 0o700)
+		}
+	})
+	f.mustStart("st1")
+	if m, _ := filepath.Glob(f.e.Home.Tasks(".start.st1.*", creatingMarker)); len(m) != 1 {
+		t.Fatalf("marked hidden dirs %v, want the one a cut-short reclaim left", m)
+	}
+
 	// A .creating dir whose flock is held or whose owner lacks a start time is never reclaimed.
 	heldDir := f.e.Home.Tasks("held1")
 	noErr(t, os.MkdirAll(heldDir, 0o700))
@@ -483,6 +589,25 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	noErr(t, store.WriteYAML(filepath.Join(zeroDir, creatingMarker), proc.Ident{PID: 99999}))
 	if isAbandonedCreating(f.e, zeroDir) {
 		t.Fatal("isAbandonedCreating returned true for owner with zero Start")
+	}
+
+	// A marker the real makeStartDir publishes for a MaxProgram command line stays readable: kept
+	// while its owner lives, reclaimed once it is dead.
+	long := f.e.Home.Tasks("long1")
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) {
+		id, err := probe(pid)
+		id.Program = strings.Repeat("x", proc.MaxProgram)
+		return id, err
+	}
+	made, err := makeStartDir(f.e, &Task{ID: "long1", dir: taskdir.Dir(long)}, StartOpts{})
+	noErr(t, err)
+	made.Close()
+	if isAbandonedCreating(f.e, long) {
+		t.Fatal("isAbandonedCreating returned true for a live owner with a MaxProgram command")
+	}
+	f.e.Sys.probe = func(int) (proc.Ident, error) { return proc.Ident{}, proc.ErrNoProcess }
+	if !reclaimCreating(f.e, long) {
+		t.Fatal("reclaimCreating kept a dead owner's marker for a MaxProgram command")
 	}
 }
 
