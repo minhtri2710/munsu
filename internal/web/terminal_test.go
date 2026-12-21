@@ -496,14 +496,15 @@ func TestSeatTerminalViews(t *testing.T) {
 		}},
 		{"one view leaves while another starts typing", 2, task.TypingIdle, func(p []page) {
 			typeIn(p[0])
-			done := make(chan struct{})
-			go func() {
-				defer close(done)
-				post("input", p[1].id)
-			}()
-			leave(p[0])
-			<-done
-			typeIn(p[1])
+			// The input's config load follows its view's registration as a typer, so the first
+			// view leaves at a known point: after the second typer registered, before it types.
+			left := 0
+			hook := func() { left = post("leave", p[0].id) }
+			r.beforeLoad.Store(&hook)
+			if code := post("input", p[1].id); code != 204 || left != 204 || !held() {
+				t.Fatalf("input: %d, leave %d, held %v", code, left, held())
+			}
+			p[0].drop()
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
