@@ -121,8 +121,9 @@ func (ts *terms) leave(e task.Env, id, end string) (*task.Terminal, error) {
 	typed := st.typers[id]
 	delete(st.typers, id)
 	if st.views--; st.views > 0 {
+		endTyping := typed && len(st.typers) == 0
 		ts.mu.Unlock()
-		if typed && len(st.typers) == 0 {
+		if endTyping {
 			return st.tm, st.tm.EndTyping(e, end)
 		}
 		return st.tm, nil

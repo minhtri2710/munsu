@@ -494,6 +494,17 @@ func TestSeatTerminalViews(t *testing.T) {
 			defer func() { noErr(t, os.WriteFile(r.h.Config(), cfg, 0o600)) }()
 			leave(p[0])
 		}},
+		{"one view leaves while another starts typing", 2, task.TypingIdle, func(p []page) {
+			typeIn(p[0])
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				post("input", p[1].id)
+			}()
+			leave(p[0])
+			<-done
+			typeIn(p[1])
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			before := len(ends())

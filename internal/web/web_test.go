@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -156,6 +157,20 @@ func TestWorkbench(t *testing.T) {
 	if strings.Contains(logs.String(), token) {
 		t.Error("logs hold the token")
 	}
+	// Repeated failed sign-in attempts from one address are throttled with 429; the table above
+	// already recorded one failed try from loopback, so loginMaxFails-1 more reach the limit.
+	brute := client(t)
+	for i := range loginMaxFails - 2 {
+		if res, _ := do(t, brute, srv.URL, call{"POST", "/login", same, url.Values{"token": {"bad"}}}); res.StatusCode != 401 {
+			t.Fatalf("failed login %d: %d, want 401", i+1, res.StatusCode)
+		}
+	}
+	if res, _ := do(t, brute, srv.URL, call{"POST", "/login", same, url.Values{"token": {"bad"}}}); res.StatusCode != 401 {
+		t.Fatalf("final pre-throttle login: %d, want 401", res.StatusCode)
+	}
+	if res, _ := do(t, brute, srv.URL, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 429 || res.Header.Get("Retry-After") == "" {
+		t.Errorf("throttled login: %d Retry-After=%q, want 429", res.StatusCode, res.Header.Get("Retry-After"))
+	}
 
 	// A content-addressed asset is cached for a year; another hash for the same path is not served.
 	res, body := do(t, client(t), srv.URL, call{"GET", assetURL("vendor/htmx/htmx.min.js"), nil, nil})
@@ -247,6 +262,47 @@ func TestOpen(t *testing.T) {
 				t.Errorf("session after the token rotated: %d, want 401", got)
 			}
 		}
+	}
+
+	// A followed journal stream ends once its session signs out.
+	ended := make(chan struct{})
+	evHandler, err := New(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
+		Auth: func(s string) bool { return s == token }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond,
+		Events: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			if fl, ok := w.(http.Flusher); ok {
+				fl.Flush()
+			}
+			<-r.Context().Done()
+			close(ended)
+		})})
+	noErr(t, err)
+	evSrv := httptest.NewServer(evHandler)
+	defer evSrv.Close()
+	evClient := client(t)
+	evSame := map[string]string{"Origin": evSrv.URL, "Sec-Fetch-Site": "same-origin"}
+	if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/login", evSame, url.Values{"token": {token}}}); res.StatusCode != 303 {
+		t.Fatalf("ev sign-in: %d", res.StatusCode)
+	}
+	evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer evCancel()
+	evReq, err := http.NewRequestWithContext(evCtx, "GET", evSrv.URL+"/tasks/t1/events?follow=1", nil)
+	noErr(t, err)
+	evReq.Header.Set("Accept", "text/event-stream")
+	evRes, err := evClient.Do(evReq)
+	noErr(t, err)
+	defer evRes.Body.Close()
+	if evRes.StatusCode != 200 {
+		t.Fatalf("ev stream: %d", evRes.StatusCode)
+	}
+	if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/logout", evSame, nil}); res.StatusCode != 303 {
+		t.Fatalf("ev logout: %d", res.StatusCode)
+	}
+	select {
+	case <-ended:
+	case <-time.After(3 * time.Second):
+		t.Error("journal stream stayed open after sign-out")
 	}
 
 	// New refuses an Open missing a field, beside the nearest valid one.

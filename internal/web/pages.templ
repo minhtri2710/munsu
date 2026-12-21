@@ -1,6 +1,9 @@
 package web
 
-import "strconv"
+import (
+	"net/url"
+	"strconv"
+)
 
 type navItem struct {
 	Key, Label, Href string
@@ -310,7 +313,7 @@ templ taskState(v detailView) {
 					<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/inbox") }>Lead inbox</a>
 				}
 				if v.HandedIn != "" {
-					<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/handin/" + v.HandedIn) }>Latest hand-in { short(v.HandedIn) }</a>
+					<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/handin/" + url.PathEscape(v.HandedIn)) }>Latest hand-in { short(v.HandedIn) }</a>
 				}
 			</p>
 			<dl class="task-meta">
@@ -354,8 +357,8 @@ templ taskState(v detailView) {
 								<span class={ "pill", "pill-" + s.Tone }>{ s.State }</span>
 								if v.Live {
 									<span class="seat-links">
-										<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/seats/" + s.Name + "/inbox") }>Inbox</a>
-										<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/seats/" + s.Name + "/terminal") }>Terminal</a>
+										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/inbox") }>Inbox</a>
+										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/terminal") }>Terminal</a>
 									</span>
 								}
 							</div>
@@ -418,7 +421,7 @@ templ taskState(v detailView) {
 							<div class="task-main">
 								<span class="task-id">round { strconv.Itoa(rd.N) }</span>
 								<span class={ "pill", "pill-" + rd.Tone }>{ rd.Outcome }</span>
-								<a class="link mono" title={ rd.Sha } href={ templ.SafeURL("/tasks/" + v.ID + "/handin/" + rd.Sha) }>{ short(rd.Sha) }</a>
+								<a class="link mono" title={ rd.Sha } href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/handin/" + url.PathEscape(rd.Sha)) }>{ short(rd.Sha) }</a>
 							</div>
 							if len(rd.Verdicts) > 0 {
 								<ul class="verdicts">

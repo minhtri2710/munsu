@@ -9,6 +9,7 @@ package web
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -64,6 +65,7 @@ type LAN struct {
 type server struct {
 	cfg        Config
 	sessions   *sessions
+	loginFails *failLimiter
 	terms      *terms
 	poll, idle time.Duration
 }
@@ -79,7 +81,7 @@ func New(c Config) (http.Handler, error) {
 	if o := c.Open; o != nil && (o.Codes == nil || o.Token == nil) {
 		return nil, errors.New("web: Open needs Codes and Token")
 	}
-	s := &server{cfg: c, sessions: newSessions(c.Auth), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
+	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
 	private.HandleFunc("POST /tasks", s.start)
@@ -99,7 +101,7 @@ func New(c Config) (http.Handler, error) {
 	private.HandleFunc("POST /send", s.send)
 	private.HandleFunc("GET /tasks/{id}/handin/{sha}", s.handin)
 	if c.Events != nil {
-		private.Handle("GET /tasks/{id}/events", c.Events)
+		private.Handle("GET /tasks/{id}/events", s.liveEvents(c.Events))
 	}
 	private.HandleFunc("GET /devices", s.devices)
 	private.HandleFunc("POST /devices/pair", s.mint)
@@ -127,6 +129,40 @@ func New(c Config) (http.Handler, error) {
 
 const csp = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
 	"font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+
+// liveEvents runs the mounted journal handler and cancels its request context if the principal
+// is revoked, logged out or rotated while an event stream is open.
+func (s *server) liveEvents(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("follow") != "1" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p := whoOf(r)
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
+			tick := time.NewTicker(s.poll)
+			defer tick.Stop()
+			for {
+				select {
+				case <-done:
+					return
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+					if !s.live(p) {
+						cancel()
+						return
+					}
+				}
+			}
+		}()
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
 
 // secure sets the headers every workbench response carries; an asset overrides Cache-Control.
 func secure(next http.Handler) http.Handler {
