@@ -237,10 +237,15 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		if !current.FirstSeen.Equal(st.FirstSeen) || current.LastTask != st.LastTask || !current.Starting.Equal(claim) {
 			return st, err
 		}
+		save := st
 		if !current.LastFire.Equal(st.LastFire) || current.Skipped {
 			current.Starting = time.Time{}
-			st = current
+			save = current
 		}
+		if writeErr := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), save); writeErr != nil {
+			return st, writeErr
+		}
+		return st, err
 	}
 	if st.Skipped && e.Log != nil {
 		e.Log(fmt.Sprintf("schedule %s: task=%s skipped=%t error=%s", name, st.LastTask, st.Skipped, st.LastError))
