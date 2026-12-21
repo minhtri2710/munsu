@@ -207,7 +207,15 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 		st.Skipped = true
 		st.LastError = "skipped: previous task is still live"
 	} else {
-		st.LastTask = nextTaskID(name, now, st.LastTask)
+		id, err := nextTaskID(name, now, st.LastTask)
+		if err != nil {
+			st.LastError = err.Error()
+			if writeErr := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); writeErr != nil {
+				return st, writeErr
+			}
+			return st, err
+		}
+		st.LastTask = id
 		st.Starting = now
 		// Persist the claim before starting: a crash must not replay a due window.
 		if err := store.WriteYAML(e.Home.Schedules(name+".state.yaml"), st); err != nil {
@@ -277,8 +285,7 @@ func repeatedLocalMinute(now time.Time) bool {
 // taskIDAt builds the seq-th (1-based) task id for a fire of name at now. Normal first fires use
 // "<name>.<YYYYMMDD-HHMM>"; repeated DST fall-back minutes append "r" to the timestamp so they
 // never collide with earlier fires from the first pass of the repeated hour, and seq >= 2 appends
-// ".<seq>". When that exceeds task.ValidateID's 40-char limit (for names near the 26-char cap),
-// it compacts the year to two digits and trims name from the right.
+// ".<seq>". Name is never trimmed, keeping the mapping injective across schedules.
 func taskIDAt(name string, now time.Time, repeated bool, seq int) string {
 	tag := ""
 	if repeated {
@@ -288,31 +295,26 @@ func taskIDAt(name string, now time.Time, repeated bool, seq int) string {
 	if seq > 1 {
 		suffix = "." + strconv.Itoa(seq)
 	}
-	if full := name + "." + now.Format("20060102-1504") + tag + suffix; len(full) <= 40 {
-		return full
-	}
-	tail := "." + now.Format("060102-1504") + tag + suffix
-	head := name
-	if maxName := 40 - len(tail); len(head) > maxName {
-		head = strings.TrimRight(head[:maxName], ".-")
-	}
-	return head + tail
+	return name + "." + now.Format("20060102-1504") + tag + suffix
 }
 
 // nextTaskID chooses the task id for a fire of name at now, advancing seq when prev already
-// holds a canonical id for this minute.
-func nextTaskID(name string, now time.Time, prev string) string {
+// holds a canonical id for this minute, and failing closed if the id does not pass ValidateID.
+func nextTaskID(name string, now time.Time, prev string) (string, error) {
 	repeated := repeatedLocalMinute(now)
-	first := taskIDAt(name, now, repeated, 1)
-	if prev == first {
-		return taskIDAt(name, now, repeated, 2)
-	}
-	if i := strings.LastIndexByte(prev, '.'); i >= 0 {
+	seq := 1
+	if prev == taskIDAt(name, now, repeated, 1) {
+		seq = 2
+	} else if i := strings.LastIndexByte(prev, '.'); i >= 0 {
 		if k, err := strconv.Atoi(prev[i+1:]); err == nil && k >= 2 && k < math.MaxInt && prev == taskIDAt(name, now, repeated, k) {
-			return taskIDAt(name, now, repeated, k+1)
+			seq = k + 1
 		}
 	}
-	return first
+	id := taskIDAt(name, now, repeated, seq)
+	if err := task.ValidateID(id); err != nil {
+		return "", fmt.Errorf("schedule %s: generated task id %q is not valid: %w", name, id, err)
+	}
+	return id, nil
 }
 
 func (e Engine) Pass(ctx context.Context) {

@@ -102,20 +102,26 @@ func TestFire(t *testing.T) {
 		if err := os.MkdirAll(h.Schedules(), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		longName := strings.Repeat("a", 26)
-		for _, name := range []string{"daily", longName} {
+		fitRerun := strings.Repeat("a", 24)  // 24 + 14 + 2 = 40 (nearest valid same-minute rerun)
+		overRerun := strings.Repeat("a", 25) // 25 + 14 + 2 = 41 (refuses same-minute rerun; never trims)
+		fitFold := strings.Repeat("b", 25)   // 25 + 15 = 40 (nearest valid DST repeated hour)
+		overFold := strings.Repeat("b", 26)  // 26 + 15 = 41 (refuses DST repeated hour; never trims)
+		for _, name := range []string{"daily", fitRerun, overRerun, fitFold, overFold} {
 			if err := store.WriteYAML(h.Schedules(name+".yaml"), Spec{Name: name, Cron: "@hourly", Project: "app", Brief: "x"}); err != nil {
 				t.Fatal(err)
 			}
 		}
-		// Three forced runs in the same minute for both a normal name and a 26-char max-length name.
+		// Forced runs in the same minute: normal name advances .2/.3; 24-char fits .2; 25-char fails closed without trimming.
 		now := time.Date(2026, 1, 2, 9, 0, 10, 0, time.UTC)
 		for _, tc := range []struct {
-			name string
-			want []string
+			name    string
+			fires   int
+			want    []string
+			wantErr bool
 		}{
-			{"daily", []string{"daily.20260102-0900", "daily.20260102-0900.2", "daily.20260102-0900.3"}},
-			{longName, []string{longName + ".20260102-0900", longName + ".260102-0900.2", longName + ".260102-0900.3"}},
+			{"daily", 3, []string{"daily.20260102-0900", "daily.20260102-0900.2", "daily.20260102-0900.3"}, false},
+			{fitRerun, 2, []string{fitRerun + ".20260102-0900", fitRerun + ".20260102-0900.2"}, false},
+			{overRerun, 2, []string{overRerun + ".20260102-0900"}, true},
 		} {
 			var got []string
 			e := Engine{
@@ -130,37 +136,45 @@ func TestFire(t *testing.T) {
 					return nil
 				},
 			}
-			for range tc.want {
-				if _, err := e.Fire(context.Background(), tc.name, true); err != nil {
-					t.Fatalf("Fire(%s): %v", tc.name, err)
-				}
+			var lastErr error
+			for range tc.fires {
+				_, lastErr = e.Fire(context.Background(), tc.name, true)
+			}
+			if (lastErr != nil) != tc.wantErr {
+				t.Fatalf("Fire(%s) err = %v, wantErr = %t", tc.name, lastErr, tc.wantErr)
 			}
 			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 				t.Fatalf("%s ids = %v, want %v", tc.name, got, tc.want)
 			}
+			if tc.wantErr {
+				st, err := ReadState(h, tc.name, now)
+				if err != nil || st.LastTask != tc.want[0] || st.LastError == "" {
+					t.Fatalf("%s state after refused rerun = (%+v, %v), want LastTask=%q and LastError set", tc.name, st, err, tc.want[0])
+				}
+			}
 		}
 		// DST fall-back repeated local hour: non-adjacent fires across the repeated hour
 		// (01:00 EDT -> 01:30 EDT -> 01:00 EST -> 01:30 EST) and the nearest non-repeated
-		// hour (02:00 EST) must produce distinct valid ids, with no tag outside the fold.
+		// hour (02:00 EST) produce distinct valid ids; 25-char fits "r" (40 chars), 26-char fails closed.
 		ny, err := time.LoadLocation("America/New_York")
 		if err != nil {
 			t.Fatal(err)
 		}
+		t0100EDT := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny)
+		t0130EDT := time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny)
+		t0100EST := time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny)
+		t0100EST2 := time.Date(2026, 11, 1, 6, 0, 30, 0, time.UTC).In(ny)
+		t0130EST := time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).In(ny)
+		t0200EST := time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC).In(ny)
 		for _, tc := range []struct {
-			name string
-			at   []time.Time
-			want []string
+			name    string
+			at      []time.Time
+			want    []string
+			wantErr bool
 		}{
 			{
 				name: "daily",
-				at: []time.Time{
-					time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny),  // 01:00 EDT (first pass)
-					time.Date(2026, 11, 1, 5, 30, 0, 0, time.UTC).In(ny), // 01:30 EDT (intervening)
-					time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny),  // 01:00 EST (repeated)
-					time.Date(2026, 11, 1, 6, 0, 30, 0, time.UTC).In(ny), // 01:00 EST (same-minute rerun)
-					time.Date(2026, 11, 1, 6, 30, 0, 0, time.UTC).In(ny), // 01:30 EST (repeated)
-					time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC).In(ny),  // 02:00 EST (nearest non-repeated)
-				},
+				at:   []time.Time{t0100EDT, t0130EDT, t0100EST, t0100EST2, t0130EST, t0200EST},
 				want: []string{
 					"daily.20261101-0100",
 					"daily.20261101-0130",
@@ -171,23 +185,20 @@ func TestFire(t *testing.T) {
 				},
 			},
 			{
-				name: longName,
-				at: []time.Time{
-					time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny),  // 01:00 EDT
-					time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(ny),  // 01:00 EST (repeated, max-len name)
-					time.Date(2026, 11, 1, 6, 0, 15, 0, time.UTC).In(ny), // 01:00 EST (same-minute rerun)
-					time.Date(2026, 11, 1, 7, 0, 0, 0, time.UTC).In(ny),  // 02:00 EST (nearest non-repeated)
-				},
-				want: []string{
-					longName + ".20261101-0100",
-					longName + ".261101-0100r",
-					longName[:25] + ".261101-0100r.2",
-					longName + ".20261101-0200",
-				},
+				name: fitFold,
+				at:   []time.Time{t0100EDT, t0100EST, t0200EST},
+				want: []string{fitFold + ".20261101-0100", fitFold + ".20261101-0100r", fitFold + ".20261101-0200"},
+			},
+			{
+				name:    overFold,
+				at:      []time.Time{t0100EDT, t0100EST},
+				want:    []string{overFold + ".20261101-0100"},
+				wantErr: true,
 			},
 		} {
 			var got []string
 			seen := map[string]bool{}
+			var lastErr error
 			for _, at := range tc.at {
 				e := Engine{
 					Home: h,
@@ -205,9 +216,10 @@ func TestFire(t *testing.T) {
 						return nil
 					},
 				}
-				if _, err := e.Fire(context.Background(), tc.name, true); err != nil {
-					t.Fatalf("DST Fire(%s, %s): %v", tc.name, at, err)
-				}
+				_, lastErr = e.Fire(context.Background(), tc.name, true)
+			}
+			if (lastErr != nil) != tc.wantErr {
+				t.Fatalf("DST Fire(%s) err = %v, wantErr = %t", tc.name, lastErr, tc.wantErr)
 			}
 			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
 				t.Fatalf("DST %s ids = %v, want %v", tc.name, got, tc.want)
