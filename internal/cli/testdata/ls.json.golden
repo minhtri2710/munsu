@@ -2,6 +2,7 @@
   "tasks": [
     {
       "id": "fix.login",
+      "uuid": "u1",
       "project": "app",
       "layout": "solo",
       "lead": "lead:%1",

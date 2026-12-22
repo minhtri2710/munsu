@@ -14,11 +14,14 @@
   TASKS
     dashboard [--flags]                 Live view of tasks and seats; keys run
                                         attach, send, review, restart and stop
+    dispatch <id> [--flags]             Compare machines for a new task, or
+                                        start it on one
     formula [command] [--flags]         Define and run dependency workflows
     ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds, a seat's
                                         scrollback and screen, or its transcript
     machine <name> -- <cmd> [--flags]   Run a task command on a configured SSH
                                         machine
+    offer [--flags]                     Say what this home could start now
     queue [command] [--flags]           Show tasks waiting to start
     spawn <id> <role> [--flags]         Add a seat
     start <id> [--flags]                Create or resume a task

@@ -64,7 +64,7 @@ func (k Skipped) Line() string {
 
 type Task struct {
 	ID      string `json:"id"`
-	UUID    string `json:"-"`
+	UUID    string `json:"uuid,omitempty"`
 	Project string `json:"project"`
 	Layout  string `json:"layout"`
 	Lead    string `json:"lead"`

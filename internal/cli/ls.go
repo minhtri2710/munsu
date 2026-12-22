@@ -12,6 +12,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -72,7 +73,7 @@ func (a *app) runLs(opts lsOpts) error {
 
 func (a *app) lsCmd() *cobra.Command {
 	var tr, compact, spend bool
-	var since string
+	var since, uuid string
 	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript",
 		Long: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript: every task, with <id> one task, with <id>/<seat> one seat.", Args: args(0, 1), Annotations: opens(openReport), GroupID: "task",
 		Example: `munsu ls
@@ -86,9 +87,14 @@ munsu ls fix.login --compact
 # only what changed since the read that printed the cursor, with the next cursor; unchanged keeps it
 munsu ls fix.login --since <cursor>
 # what the task's headless runs spent, by seat, harness, round and run
-munsu ls fix.login --spend`,
+munsu ls fix.login --spend
+# where the run a start gave this uuid is: live, queued, failed, stopped, starting or absent
+munsu ls fix.login --uuid 0f8fad5b-d9cb-469f-a165-70867728950e`,
 		RunE: func(c *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
+			if c.Flags().Changed("uuid") {
+				return a.lsRun(id, uuid, seat != "" || tr || compact || spend || c.Flags().Changed("since"))
+			}
 			return a.runLs(lsOpts{
 				id:       id,
 				seat:     seat,
@@ -102,8 +108,25 @@ munsu ls fix.login --spend`,
 	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's transcript instead of its capture")
 	c.Flags().BoolVar(&compact, "compact", false, "print state, seats, the latest round, spend, errors and steps alone; of one task, with a cursor for --since")
 	c.Flags().BoolVar(&spend, "spend", false, "of one task, print what its headless runs spent by seat, harness, round and run")
+	c.Flags().StringVar(&uuid, "uuid", "", "of one task, print only where its run with this uuid is; it matches no other run of the id")
 	c.Flags().StringVar(&since, "since", "", "of one task, print only the compact sections that changed since the read that printed this cursor")
 	return c
+}
+
+// lsRun is ls <id> --uuid: where that one run is, absent being an answer and not an error.
+func (a *app) lsRun(id, uuid string, other bool) error {
+	switch {
+	case id == "" || other:
+		return errors.New("--uuid finds one run of one task and prints alone; run munsu ls <id> --uuid UUID")
+	case !task.ValidUUID(uuid):
+		return fmt.Errorf("--uuid %q is not a lowercase UUID", uuid)
+	}
+	r, err := task.FindRun(a.e, id, uuid)
+	if err != nil {
+		return err
+	}
+	a.emit(r, func(w io.Writer) { fmt.Fprintln(w, ui.Bold(r.ID), r.UUID, r.State) })
+	return nil
 }
 
 // lsSpend is ls <id> --spend: the task's spend from its seats' counts and its journal, live or

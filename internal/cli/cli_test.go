@@ -1488,6 +1488,56 @@ func TestStartEmptyBrief(t *testing.T) {
 				t.Errorf("%v: exit %d, want %d and %q: %s", tc.args, code, tc.code, tc.want, got)
 			}
 		}
+		// A --uuid names a run no task, queued start or record of the id has.
+		const live, old, run = "0f8fad5b-d9cb-469f-a165-70867728950a", "0f8fad5b-d9cb-469f-a165-70867728950b", "0f8fad5b-d9cb-469f-a165-70867728950c"
+		write(t, taskdir.Dir(r.h.Tasks("first")).TaskYAML(), task.Task{ID: "first", UUID: live, Project: "app", Host: "tmux", BaseBranch: "main"})
+		rec := taskdir.Dir(doneRec(t, r.h, "next.100")).TaskYAML()
+		taskDir(t, r.h.Done("next.100"), "next", "solo", nil)
+		write(t, rec, task.Task{ID: "next", UUID: old, Project: "app", Host: "tmux", BaseBranch: "main"})
+		start := func(id, uuid string) []string {
+			return []string{"start", id, "--project", "app", "-m", "x", "--after", "first", "--uuid", uuid}
+		}
+		for _, tc := range []struct {
+			args []string
+			code int
+			want string
+		}{
+			{start("next", strings.ToUpper(run)), 1, "not a lowercase UUID"},
+			{[]string{"start", "first", "--uuid", run}, 1, "--uuid is for a new task"},
+			{start("first", live), 1, "is live already"},
+			{start("first", run), 1, "task first exists"},
+			{start("next", old), 1, "is stopped already"},
+			{[]string{"ls", "next", "--uuid", run}, 0, `"state": "absent"`},
+			{start("next", run), 0, `"uuid": "` + run},
+			{start("next", run), 1, "is queued already"},
+			{[]string{"ls", "next", "--uuid", run}, 0, `"state": "queued"`},
+			{[]string{"ls", "next", "--uuid", old}, 0, `"state": "stopped"`},
+			{[]string{"ls", "first", "--uuid", live}, 0, `"state": "live"`},
+			{[]string{"ls", "first", "--uuid", "x"}, 1, "not a lowercase UUID"},
+			{[]string{"ls", "first", "--uuid", live, "--compact"}, 1, "prints alone"},
+			{[]string{"queue", "cancel", "next"}, 0, "cancelled"},
+		} {
+			code := r.run(append(tc.args, "--json")...)
+			if got := r.out.String() + r.err.String(); code != tc.code || !strings.Contains(got, tc.want) {
+				t.Errorf("%v: exit %d, want %d and %q: %s", tc.args, code, tc.code, tc.want, got)
+			}
+		}
+		write(t, rec, []byte("id: ["))
+		if code := r.run("ls", "next", "--uuid", run); code != 1 || !strings.Contains(r.err.String(), "cannot be read") {
+			t.Errorf("a record that may be the run: exit %d: %s%s", code, r.out.String(), r.err.String())
+		}
+		noErr(t, os.RemoveAll(r.h.Done("next.100")))
+		// A start that holds its task's dir may be the run, so it is not absent.
+		noErr(t, os.MkdirAll(r.h.Tasks("busy"), 0o700))
+		lk, err := store.LockTasks(r.h, []string{"busy"})
+		noErr(t, err)
+		if code := r.run("ls", "busy", "--uuid", run); code != 0 || !strings.Contains(r.out.String(), `"state": "starting"`) {
+			t.Errorf("a start in progress: exit %d: %s%s", code, r.out.String(), r.err.String())
+		}
+		lk.Unlock()
+		if code := r.run("ls", "busy", "--uuid", run); code != 1 || !strings.Contains(r.err.String(), "is not a task") {
+			t.Errorf("a dir no start holds: exit %d: %s%s", code, r.out.String(), r.err.String())
+		}
 		if code := r.run("start", "next", "--project", "app", "-m", "x", "--after", "first"); code != 0 {
 			t.Fatal(r.err.String())
 		}
@@ -1495,6 +1545,9 @@ func TestStartEmptyBrief(t *testing.T) {
 		t.Setenv("MUNSU_SEAT", "soldier-1")
 		if code := r.run("queue", "cancel", "next"); code != 1 || !strings.Contains(r.err.String(), "only the lead can cancel") {
 			t.Fatalf("seat cancel exit %d: %s", code, r.err.String())
+		}
+		if code := r.run("start", "kid", "-m", "x", "--uuid", run); code != 1 || !strings.Contains(r.err.String(), "submitted by the lead") {
+			t.Errorf("a seat's --uuid: exit %d: %s", code, r.err.String())
 		}
 	})
 }

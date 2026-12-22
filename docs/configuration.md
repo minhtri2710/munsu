@@ -208,3 +208,30 @@ Prerequisites must be on the same machine; the local dashboard, watcher and HTTP
 aggregate remote homes. There is no automatic machine selection or repository sync. When the
 local command ends or the connection drops, the remote command is stopped too; if that
 happened during a change, check the selected machine before retrying.
+
+To compare the machines for a new task, then start it on the one you choose:
+
+```sh
+munsu dispatch fix.login --project app -m "fix the login redirect" --need resume
+munsu dispatch fix.login --project app -m "fix the login redirect" --need resume --on builder
+```
+
+Without `--on`, `munsu dispatch` asks each machine for `munsu offer` and lists it as eligible, not
+eligible or unknown, with every reason; nothing starts. A machine is eligible only when it says
+that it records the project, its watcher is ready, its load and budgets allow a start, and every
+role the start launches has an installed harness that supports each `--need` in the role's mode.
+Unknown never counts as eligible, so a machine whose munsu has no `offer` command is not. A full
+`max_tasks` is eligible, and the start queues there. When a budget is set there, a role that runs
+in a pane is not eligible, since its spend is not metered. An offer carries its time, is advisory
+and reserves nothing.
+
+With `--on`, munsu asks that machine again and, if it is eligible, sends the start once. That
+machine decides under its own limits and keeps the only record of the task. munsu reports the
+start as `started`, `queued` or `refused`; when the answer was lost it looks the run up once by its
+UUID, which can also show it `failed` in the queue or `stopped`. Otherwise the outcome is
+`unknown`: munsu exits non-zero, does not retry and tries no other machine. Run the
+`munsu machine <name> -- ls <id> --uuid <uuid>` command it prints before you dispatch the task
+again, as nothing stops a second dispatch of the same work to another machine.
+
+The brief is part of the remote command line, as it is with `munsu machine`, so other users of
+either host may see it in the process list. Put no secret in a brief.
