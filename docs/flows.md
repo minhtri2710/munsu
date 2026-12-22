@@ -68,6 +68,22 @@ For roles with no harness set in the layout or config, `formula run` records the
 
 All steps enter the task queue together; `munsu queue` shows waiting steps and their prerequisites. The watcher starts each step once all its dependencies are done and capacity allows. Review and integrate its work as usual, then run `munsu stop <task-id>` to complete the step. A hand-in alone does not complete it. If a stop plugin leaves work pending, the step waits until you retry the stop successfully. A discarded or cancelled step or a start that creates no task fails; dependent steps are blocked, but independent branches continue. If a task was created and only a seat failed to start, fix the cause and resume it with `munsu start <task-id>`. Dependencies control ordering, not artifact transfer or branch merging. The queue survives watcher restarts; editing the formula does not change an instantiated run. Status reads the queue and task records; after `munsu gc` deletes a stopped record, status can no longer report that step as completed.
 
+### Bounded repair
+
+`repair: N` on a task step (0, the default, is off; at most 8) lets the watcher restart the step's writer on a commit that failed. It needs a layout with `review_on_demand: true` and a headless hand-in role, a check or review step of the task step with `trigger: true`, an approval step of it, and no step that branches on the fail of those gates.
+
+```yaml
+steps:
+  - {id: build, repair: 3, layout: headless, brief: Fix the loader}
+  - {id: ci, kind: check, of: build, trigger: true}
+  - {id: rv, kind: review, of: build, needs: [ci], trigger: true}
+  - {id: go, kind: approval, of: build, needs: [rv]}
+```
+
+A repair follows a FAIL of a triggered check or review on the current hand-in, or a hand-in the required checks refused. The writer's brief is the task brief plus the failed commit and the check output and reviewer text, quoted as data, redacted and cut. Each repair is claimed in the run before the writer is restarted and counted against N over all attempts of the step; a claim whose restart was interrupted or failed is never replayed. The gates then judge the new commit from the start, and only you approve it.
+
+Repair waits, without using a claim, while the writer is on hold, a round is open, the writer's run or hand-in is not settled, or a budget refuses it. It ends, with one notice to you, at the limit, on a finding an earlier round already held, on two unstructured FAILs in a row from one reader, when the writer hands in nothing new, when its tree is dirty or its branch moved past the failed commit, or when the failed commit holds the same files as one repaired before. A repair starts as soon as a FAIL is in, so to stop one put the writer on hold with `munsu hold <task>/<seat>`, or dismiss a wrong finding before the watcher claims it. `munsu formula status` and the run page show how many repairs are used and why one waits or ended.
+
 ## Route mail and ring a doorbell
 
 ```mermaid
