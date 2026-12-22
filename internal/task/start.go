@@ -763,6 +763,7 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		}
 	}
 	var pending []string
+	alive := map[string]bool{}
 	for _, name := range spawns {
 		if !t.capped(e, name) {
 			continue
@@ -771,9 +772,21 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
-		if !t.resumeSkips(name, st) {
-			pending = append(pending, name)
+		if t.resumeSkips(name, st) {
+			continue
 		}
+		if id, err := t.ident(name); err == nil {
+			switch t.SeatAlive(e, host, name, id) {
+			case proc.Alive:
+				alive[name] = true
+				continue
+			case proc.Unknown:
+				return nil, unknownSeat(t, name)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, refusal.Lead("seat "+t.tag(name)+": ", err, "not respawned")
+		}
+		pending = append(pending, name)
 	}
 	if err := t.ensureAdmission(e, pending, "seats do not resume"); err != nil {
 		return nil, err
@@ -793,7 +806,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	}
 	var errs []error
 	for _, s := range seats {
-		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true, false)))
+		if !alive[s] {
+			errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true, false)))
+		}
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
 	release()

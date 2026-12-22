@@ -77,8 +77,9 @@ type BudgetScope struct {
 
 type capScope struct {
 	BudgetScope
-	since time.Time
-	key   string
+	since         time.Time
+	key           string
+	unknownRecord string
 }
 
 func (t *Task) budgetRun() string {
@@ -159,12 +160,15 @@ func (c capScope) refusal() error {
 	if c.State == BudgetUnder {
 		return nil
 	}
+	if c.unknownRecord != "" {
+		return budgetStop(strings.TrimSpace(c.Scope+" "+c.key), "unknown spend in stopped record "+c.unknownRecord+"; missing usage will not be collected", sinceStep)
+	}
 	why := "unknown spend (unmetered or incomplete)"
 	step := "inspect munsu ls --spend and adjust the cap or since in config.yaml"
 	switch c.State {
 	case BudgetPending:
 		why = "a pending generation is not yet counted"
-		step = "wait for collection; inspect pending runs with munsu ls --spend"
+		step = "wait for collection or inspect munsu ls --spend; for a hung or uncertain run, verify its identity externally and stop the task with munsu stop <id>"
 	case BudgetTokensSpent:
 		why = fmt.Sprintf("max_tokens %d reached", c.MaxTokens)
 	case BudgetCostSpent:
@@ -194,9 +198,36 @@ func (t *Task) countFor(caps []capScope, at time.Time) error {
 				return err
 			}
 		}
+		if !at.IsZero() && slices.ContainsFunc(costs, func(seat seatCost) bool {
+			u := seat.Spent
+			return u != nil && (u.Uncollected > 0 || c.MaxTokens > 0 && u.TokensIncomplete > 0 || c.MaxCostUSD > 0 && u.CostIncomplete > 0)
+		}) {
+			caps[i].Unknown = true
+			caps[i].unknownRecord = filepath.Base(string(t.dir))
+		}
 		caps[i].count(costs)
 	}
 	return nil
+}
+
+const sinceStep = "verify the process has ended before setting since later than the record's stop second in config.yaml; this excludes every earlier stopped run as well"
+
+func (t *Task) warnStoppedBudget(e Env) {
+	caps := t.scopes(e, nil)
+	if !slices.ContainsFunc(caps, func(c capScope) bool { return c.Scope != "task" }) {
+		return
+	}
+	_, sec, _ := doneName(filepath.Base(string(t.dir)))
+	if err := t.countFor(caps, time.Unix(sec, 0)); err != nil {
+		e.warn(fmt.Sprintf("cannot read stopped spend in %s: %v", t.dir, err))
+		return
+	}
+	for _, c := range caps {
+		if c.unknownRecord != "" {
+			c.finish()
+			e.warn(c.refusal().Error())
+		}
+	}
 }
 
 func doneStamp(e Env) (store.Stamp, error) {
@@ -212,31 +243,39 @@ func doneStamp(e Env) (store.Stamp, error) {
 
 type budgetSnapshot struct {
 	stamp store.Stamp
-	names []string
+	names map[string]bool
 }
 
-// Read every record in the window, not just the readable, indexed records
-// used by paged listings. Never treat a damaged index as zero spend.
+// Read every stopped record in the window before the spawn lock. If the
+// directory changes, the lock holder only needs the new names.
 func stoppedSpend(e Env, caps []capScope) (snap budgetSnapshot, err error) {
 	now := time.Now()
 	snap.stamp, err = doneStamp(e)
 	if err != nil {
 		return snap, err
 	}
+	if !snap.stamp.Settled(now) {
+		snap.stamp = store.Stamp{}
+	}
+	snap.names = map[string]bool{}
+	return snap, snap.addStopped(e, caps, nil)
+}
+
+func (snap budgetSnapshot) addStopped(e Env, caps []capScope, live map[TaskRef]bool) error {
 	rt, err := openDone(e)
 	if rt == nil {
-		return snap, err
+		return err
 	}
 	defer rt.Close()
 	names, err := readRootDirNames(rt, ".")
 	if err != nil {
-		return snap, err
+		return err
 	}
 	slices.Sort(names)
-	if !snap.stamp.Settled(now) {
-		snap.names = names
-	}
 	for _, name := range names {
+		if snap.names[name] {
+			continue
+		}
 		id, sec, ok := doneName(name)
 		if !ok {
 			continue
@@ -247,24 +286,37 @@ func stoppedSpend(e Env, caps []capScope) (snap budgetSnapshot, err error) {
 		}) {
 			continue
 		}
-		if _, err := rt.Lstat(filepath.Join(doneByIDDir, id, name)); err != nil {
-			return snap, err
+		if err := countStopped(e, caps, rt, id, name, at, live); err != nil {
+			if _, moved := rt.Lstat(name); errors.Is(moved, fs.ErrNotExist) {
+				continue
+			}
+			return fmt.Errorf("stopped record %s (repair it or move since past its stop): %w", name, err)
 		}
-		if !doneDir(rt, name) {
-			return snap, fmt.Errorf("cannot read stopped record %s", name)
-		}
-		t, err := LoadRecord(e, name)
-		if err != nil {
-			return snap, err
-		}
-		if err := t.countFor(caps, at); err != nil {
-			return snap, err
-		}
+		snap.names[name] = true
 	}
-	return snap, nil
+	return nil
 }
 
-func countLive(e Env, caps []capScope, owner *Task) error {
+func countStopped(e Env, caps []capScope, rt *os.Root, id, name string, at time.Time, live map[TaskRef]bool) error {
+	if _, err := rt.Lstat(filepath.Join(doneByIDDir, id, name)); err != nil {
+		return err
+	}
+	if !doneDir(rt, name) {
+		return fmt.Errorf("not a record directory")
+	}
+	t, err := LoadRecord(e, name)
+	if err != nil {
+		return err
+	}
+	if live[TaskRef{id, t.UUID}] {
+		return nil
+	}
+	return t.countFor(caps, at)
+}
+
+var errBudgetMove = errors.New("task moved during admission")
+
+func countLive(e Env, caps []capScope, owner *Task, seen map[TaskRef]bool) error {
 	entries, err := os.ReadDir(e.Home.Tasks())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -275,40 +327,36 @@ func countLive(e Env, caps []capScope, owner *Task) error {
 			continue
 		}
 		t, err := loadLocked(e, id)
+		if err == nil {
+			if owner != nil && owner.ID == id && owner.UUID == t.UUID {
+				t.Admitted = owner.Admitted
+			}
+			err = t.countFor(caps, time.Time{})
+		}
+		if !IsTask(e.Home, id) {
+			return fmt.Errorf("%s: %w", id, errBudgetMove)
+		}
 		if err != nil {
-			return err
+			return fmt.Errorf("task %s: %w", id, err)
 		}
-		if owner != nil && owner.ID == t.ID && owner.UUID == t.UUID {
-			t.Admitted = owner.Admitted
-		}
-		if err := t.countFor(caps, time.Time{}); err != nil {
-			return err
+		if seen != nil {
+			seen[TaskRef{id, t.UUID}] = true
 		}
 	}
 	return nil
 }
 
 func liveSpend(e Env, caps []capScope, snap budgetSnapshot, owner *Task) error {
-	if err := countLive(e, caps, owner); err != nil {
+	live := map[TaskRef]bool{}
+	if err := countLive(e, caps, owner, live); err != nil {
 		return err
 	}
 	now, err := doneStamp(e)
 	if err != nil {
 		return err
 	}
-	// A stop atomically moves a live run into .done. Recheck membership
-	// only when two changes could share the directory stamp.
-	if snap.names != nil && now == snap.stamp {
-		ds, err := os.ReadDir(e.Home.Done())
-		if err != nil {
-			return err
-		}
-		if !slices.EqualFunc(ds, snap.names, func(d fs.DirEntry, name string) bool { return d.Name() == name }) {
-			return errors.New("stopped records changed during admission; try again")
-		}
-	}
 	if now != snap.stamp {
-		return errors.New("stopped records changed during admission; try again")
+		return snap.addStopped(e, caps, live)
 	}
 	return nil
 }
@@ -373,12 +421,15 @@ func (t *Task) admit(e Env, seats []string, what string, publish func() error) e
 	shared := len(caps) > 0 && caps[0].Scope != "task" && caps[0].Scope != "seat"
 	var stamp budgetSnapshot
 	unread := func(err error) error {
+		if errors.Is(err, errBudgetMove) {
+			return budgetStop(caps[0].Scope, err.Error(), "try again")
+		}
 		return budgetStop(caps[0].Scope, "unknown spend: "+err.Error(), "repair the unreadable record or run munsu doctor")
 	}
 	if shared {
 		// Live spend alone can refuse (never admit) without scanning .done.
 		live := slices.Clone(caps)
-		if err := countLive(e, live, t); err != nil {
+		if err := countLive(e, live, t, nil); err != nil {
 			return unread(err)
 		}
 		for _, c := range live {
@@ -417,7 +468,7 @@ func (t *Task) admit(e Env, seats []string, what string, publish func() error) e
 	if publish == nil && slices.ContainsFunc(caps, func(c capScope) bool { return c.Scope == "task" || c.Scope == "seat" }) {
 		costs, err := t.seatCosts()
 		if err != nil {
-			return unread(err)
+			return unread(fmt.Errorf("task %s: %w", t.ID, err))
 		}
 		for i := range caps {
 			if caps[i].Scope == "task" || caps[i].Scope == "seat" {

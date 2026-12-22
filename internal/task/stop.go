@@ -595,6 +595,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	}
 	rec := *t
 	rec.dir = taskdir.Dir(done)
+	rec.warnStoppedBudget(e)
 	e.event(rec.dir, taskdir.Event{Kind: taskdir.EventTaskStopped, Detail: string(o.why())})
 	if pending {
 		rec.dir.Remove(rec.dir.StopPending())
@@ -728,6 +729,15 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return nil, nil, t.unkilled(o, ss, closed, unended, err)
 	}
 	for _, name := range names {
+		// Count the last turn before archiving. A launch without an ident
+		// cannot be proven ended and remains unknown, not free.
+		if st := ss[name]; t.Headless(name) && st.Collected < st.Gen {
+			if _, err := t.ident(name); err == nil {
+				if _, _, _, err := t.Collect(e, name, st); err != nil {
+					e.warn(fmt.Sprintf("cannot collect %s before stop: %v", t.tag(name), err))
+				}
+			}
+		}
 		// The Human's shell lives in the primary, which a direct seat works in.
 		if path, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && !ss[name].Caps().InPrimary && err == nil {
 			trees = append(trees, path)

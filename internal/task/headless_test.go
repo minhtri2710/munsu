@@ -8,7 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"go.yaml.in/yaml/v3"
@@ -182,6 +184,7 @@ func TestBatchAdmission(t *testing.T) {
 	noErr(t, err)
 	f.e.Config.Budgets.Workspace.MaxTokens = 1
 	noErr(t, tk.ResumeRoundReaders(ctx, f.e, 1))
+	sys := f.e.Sys
 	f.e.Sys = OS()
 	for _, name := range readers {
 		wait, err := StartHeadless(ctx, f.e, tk, name)
@@ -189,8 +192,29 @@ func TestBatchAdmission(t *testing.T) {
 		noErr(t, wait())
 		check(2)
 	}
+	// A cap enabled after launch must not turn a no-op into a new reservation.
+	tk.Admitted = nil
+	noErr(t, tk.save())
+	probe := f.e.Sys.probe
+	ids := map[int]proc.Ident{}
+	for _, name := range readers {
+		id, err := tk.ident(name)
+		noErr(t, err)
+		ids[id.PID] = id
+	}
+	f.e.Sys.probe = func(pid int) (proc.Ident, error) { return ids[pid], nil }
+	live, err := Start(ctx, f.e, StartOpts{ID: tk.ID})
+	noErr(t, err)
+	if len(live.Admitted) > 0 {
+		t.Fatalf("alive reader: %v", live.Admitted)
+	}
+	f.e.Sys.probe = probe
+	_, err = Start(ctx, f.e, StartOpts{ID: tk.ID})
+	want(t, err, "workspace budget")
 	// A collected reader with no verdict needs a new generation on resume.
 	f.e.Config.Budgets.Workspace.MaxTokens = 100
+	sys.probe = probe
+	f.e.Sys = sys
 	for _, name := range readers {
 		st, err := tk.seat(name)
 		noErr(t, err)
@@ -302,6 +326,98 @@ func TestInterruptedAdmission(t *testing.T) {
 			if st.Gen != 1 {
 				t.Fatalf("gen=%d", st.Gen)
 			}
+			if op == "spawn" {
+				writeTurn(t, f, tk, name, true)
+				_, err := Stop(ctx, f.e, tk.ID, StopOpts{Seat: name, Discard: true})
+				noErr(t, err)
+				st, err = tk.seat(name)
+				noErr(t, err)
+				if !st.Retired || st.Collected != st.Gen || st.Usage == nil || st.Usage.Runs != 1 {
+					t.Fatalf("retired seat: %+v", st)
+				}
+			}
+		})
+	}
+}
+
+func writeTurn(t *testing.T, f *fixture, tk *Task, name string, whole bool) {
+	t.Helper()
+	sd := tk.SeatDir(name)
+	id, err := f.e.Sys.probe(os.Getpid())
+	noErr(t, err)
+	noErr(t, tk.dir.WriteYAML(sd.Ident(), id))
+	out := `{"type":"result","result":"ok","usage":{"input_tokens":7,"output_tokens":3},"total_cost_usd":0.5}`
+	if !whole {
+		out = out[:15]
+	}
+	noErr(t, os.WriteFile(sd.HeadlessOut(), []byte(out+"\n"), 0600))
+}
+
+func TestStopAdmission(t *testing.T) {
+	for _, kind := range []string{"whole", "cut", "uncertain"} {
+		t.Run(kind, func(t *testing.T) {
+			f := headlessFixture(t)
+			ctx := context.Background()
+			cap := &f.e.Config.Budgets.Workspace
+			cap.MaxTokens = 11
+			start := func(id string) (*Task, error) {
+				return Start(ctx, f.e, StartOpts{ID: id, Project: "p", Brief: "work", Layout: "head"})
+			}
+			tk, err := start("first")
+			noErr(t, err)
+			name := "soldier-1"
+			sd := tk.SeatDir(name)
+			if kind == "uncertain" {
+				st, err := tk.seat(name)
+				noErr(t, err)
+				st.Launch = &taskdir.Launch{State: taskdir.LaunchUncertain, Gen: st.Gen}
+				noErr(t, tk.dir.WriteYAML(sd.SeatYAML(), st))
+			} else {
+				writeTurn(t, f, tk, name, kind == "whole")
+			}
+			want(t, Restart(ctx, f.e, tk.ID, name, false, "", ""), "pending")
+			stop := func() error { _, err := Stop(ctx, f.e, tk.ID, StopOpts{Discard: true}); return err }
+			if kind == "whole" {
+				path := filepath.Join(filepath.Dir(f.primary), "bin", "lsof")
+				f.setenv("PATH", filepath.Dir(path)+":"+f.e.getenv("PATH"))
+				noErr(t, os.WriteFile(path, []byte("#!/bin/sh\nexit 1\n"), 0700))
+				want(t, stop(), "lsof")
+				noErr(t, os.Remove(path))
+			}
+			caps := tk.scopes(f.e, nil)
+			snap, err := stoppedSpend(f.e, caps)
+			noErr(t, err)
+			noErr(t, stop())
+			noErr(t, liveSpend(f.e, caps, snap, nil))
+			caps[0].finish()
+			records, err := Records(f.e, tk.ID)
+			noErr(t, err)
+			rec := filepath.Base(records[0].Dir)
+			if kind == "whole" {
+				if c := caps[0]; c.State != BudgetUnder || c.Spent.Runs != 1 || c.Spent.InputTokens != 7 {
+					t.Fatalf("concurrent stop: %+v", c)
+				}
+				cap.MaxTokens = 10
+				_, err := start("next")
+				want(t, err, "max_tokens 10")
+				cap.MaxTokens = 11
+			} else {
+				_, err := start("next")
+				want(t, err, rec)
+				for _, text := range []string{err.Error(), strings.Join(f.warns, " ")} {
+					for _, token := range []string{rec, "workspace", "since", "earlier stopped"} {
+						if !strings.Contains(text, token) {
+							t.Errorf("%q missing %s", text, token)
+						}
+					}
+				}
+				if kind == "uncertain" && caps[0].Spent.Uncollected != 1 {
+					t.Fatal("counted uncertain launch")
+				}
+				cap.Since = records[0].At.Add(time.Second)
+			}
+			_, err = start("next")
+			noErr(t, err)
 		})
 	}
 }

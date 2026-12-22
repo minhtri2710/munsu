@@ -22,9 +22,11 @@ projects:
     budget: {max_cost_usd: 50}
 ```
 
-Each budget takes either or both caps (zero or absent means unset). Spend spans all retained live and stopped records for the workspace, project or individual formula run including retries; task and seat totals are per task UUID and seat name, across generations. A `since` timestamp excludes only runs stopped before it; a spanning run counts whole. Removing records with `gc` also releases their spend; check `gc --dry-run` first. The project's lead-only `harness verify` is outside task accounting and can itself cost money.
+Each budget takes either or both caps (zero or absent means unset). Spend spans all retained live and stopped records for the workspace, project or individual formula run including retries; task and seat totals are per task UUID and seat name, across generations. A `since` timestamp skips records stopped before it without reading their contents; a spanning run counts whole. Removing records with `gc` also releases their spend; check `gc --dry-run` first. The project's lead-only `harness verify` is outside task accounting and can itself cost money.
 
 Admission checks recorded usage before a start, round, resume, restart or spawn, not during a turn. A whole admitted batch may overshoot; an edit does not revoke an admitted batch. At or above either cap, or with unreadable, unmetered, pending or incomplete usage for that cap, no competing operation starts. Inspect `munsu ls <id> --spend`; wait for collection, fix unreadable records or adjust the cap or its window. A previously queued generation without admission needs `munsu restart <id>/<seat>`. Queue entries and automatic review gates wait rather than spending retries. Another admission check runs after 30 seconds or ten times the previous launch check, whichever is longer, or when `config.yaml` changes. Layout limits below remain separate headless-only task limits.
+
+If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher enforce its timeout or run `munsu stop <id>`. For an uncertain launch with no ident, verify externally that the process ended before stopping the task; munsu cannot prove that from its records. Stop collects an identified turn after ending it. A cut result or a launch that could not be collected leaves the affected budget unknown, not zero. A stopped record cannot be collected later. After checking the actual cost, set `since` **later than the stop second** in the affected budget to exclude the record. This excludes **every earlier stopped run too**.
 
 ## Schedules
 

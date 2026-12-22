@@ -311,6 +311,10 @@ func (t *Task) resumeSkips(name string, s *taskdir.Seat) bool {
 	return s.Attention != "" || s.Retired || verr == nil || r.Headless && (r.Access == layout.AccessWrite || t.Admitted[name] == s.Gen && s.Collected < s.Gen) && s.Gen > 0
 }
 
+func unknownSeat(t *Task, name string) error {
+	return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: state unknown", t.ID, name), Step: "not respawned"}
+}
+
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
 // never respawned. fresh is true only during initial createStart, where startBase already
 // proved no seat branch exists.
@@ -343,7 +347,7 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		case proc.Alive:
 			return nil
 		case proc.Unknown:
-			return &refusal.Refusal{Why: fmt.Sprintf("seat %s/%s: state unknown", t.ID, name), Step: "not respawned"}
+			return unknownSeat(t, name)
 		}
 		// A resumed seat's pane may still be open, its pid running another program.
 		if resume {
