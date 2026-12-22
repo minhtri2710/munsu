@@ -1,0 +1,7 @@
+name: ledger
+version: 1
+exec: ledger
+hooks: [done, doctor]
+commands: [ledger]
+config: {file: string}
+platforms: [darwin, linux]

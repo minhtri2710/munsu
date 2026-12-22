@@ -35,6 +35,7 @@ import (
 	"github.com/minhtri2710/munsu/plugins/gitdelivery"
 	"github.com/minhtri2710/munsu/plugins/githubdelivery"
 	"github.com/minhtri2710/munsu/plugins/notify"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 func IsBuiltin(name string) bool {
@@ -578,10 +579,10 @@ type Notice struct {
 	Event  string    `json:"-"`
 }
 
+// Output is a plugin's answer, its notices framed and stamped by the host in place of the wire's.
 type Output struct {
-	hook.Response
-	Notices []Notice `json:"notices"`
-	worktree.Tree
+	sdk.Response
+	Notices []Notice
 }
 
 func (p *Host) ActiveForHook(project string, h hook.Hook) []string {
@@ -772,9 +773,17 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call) (Outp
 	p.mu.Lock()
 	cfg := p.c.Projects[c.Project].PluginKeys[name]
 	p.mu.Unlock()
-	data, err := json.Marshal(map[string]any{"v": 1, args[0]: c.Hook.String(), "event": c.Event, "context": c.Context,
-		"config": cfg, "git_argv": worktree.GitArgv()})
-	if err != nil {
+	req := sdk.Request{V: sdk.Version, Event: c.Event, GitArgv: worktree.GitArgv()}
+	if command {
+		req.Command = c.Hook.String()
+	} else {
+		req.Hook = c.Hook.String()
+	}
+	var cerr, xerr error
+	req.Config, cerr = json.Marshal(cfg)
+	req.Context, xerr = json.Marshal(c.Context)
+	data, err := json.Marshal(req)
+	if err := cmp.Or(cerr, xerr, err); err != nil {
 		return Output{}, "", err
 	}
 	rn.live.RLock()
@@ -952,7 +961,7 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 			return o, fmt.Sprintf("output field %q is not allowed for %s", k, kind)
 		}
 	}
-	if err := json.Unmarshal(data, &o); err != nil {
+	if err := json.Unmarshal(data, &o.Response); err != nil {
 		if te := (*json.UnmarshalTypeError)(nil); errors.As(err, &te) {
 			return o, fmt.Sprintf("malformed output: field %q of %s has %s where %s is wanted", te.Field, who, jsonWord(te.Value), jsonWord(te.Type.Kind().String()))
 		}
@@ -972,9 +981,10 @@ func decode(name string, h hook.Hook, data []byte) (Output, string) {
 	if o.Then != "" && o.Then != ThenStop {
 		return o, fmt.Sprintf("then %q is not %s", o.Then, ThenStop)
 	}
-	for i := range o.Notices {
-		o.Notices[i].Text, o.Notices[i].Plugin = frame(name, o.Notices[i].Text), name
+	for _, n := range o.Response.Notices {
+		o.Notices = append(o.Notices, Notice{Kind: n.Kind, To: n.To, Text: frame(name, n.Text), Plugin: name})
 	}
+	o.Response.Notices = nil
 	return o, ""
 }
 
@@ -1029,29 +1039,30 @@ type provider struct {
 	notices                   func([]Notice)
 }
 
-func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
+func (v provider) op(ctx context.Context, arg sdk.WorktreeContext) (worktree.Tree, error) {
 	m, cause, pin := v.p.check(v.name)
-	arg["op"] = op
-	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.CallEvent(v.uuid, v.seat, op), Project: v.project, Context: arg})
+	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: hook.Worktree, Event: hook.Worktree.CallEvent(v.uuid, v.seat, arg.Op), Project: v.project, Context: arg})
 	v.notices(r.Notices)
 	if r.Failed != nil {
-		return worktree.Tree{}, v.p.Crash(r, op)
+		return worktree.Tree{}, v.p.Crash(r, arg.Op)
 	}
 	if !r.OK {
-		return worktree.Tree{}, &refusal.Refusal{Why: fmt.Sprintf("plugin %s worktree %s: %q", v.name, op, r.Refuse)}
+		return worktree.Tree{}, &refusal.Refusal{Why: fmt.Sprintf("plugin %s worktree %s: %q", v.name, arg.Op, r.Refuse)}
 	}
-	return r.Tree, nil
+	return worktree.Tree{Path: r.Path, GitDir: r.GitDir, CommonDir: r.CommonDir}, nil
 }
 
 func (v provider) Acquire(ctx context.Context, s worktree.Spec) (worktree.Tree, error) {
-	return v.op(ctx, "acquire", map[string]any{"spec": s})
+	spec := sdk.WorktreeSpec(s)
+	return v.op(ctx, sdk.WorktreeContext{Op: "acquire", Spec: &spec})
 }
 
 func (v provider) Release(ctx context.Context, t worktree.Tree) error {
-	_, err := v.op(ctx, "release", map[string]any{"tree": t})
+	tree := sdk.WorktreeTree(t)
+	_, err := v.op(ctx, sdk.WorktreeContext{Op: "release", Tree: &tree})
 	return err
 }
 
 func (v provider) Inspect(ctx context.Context, path string) (worktree.Tree, error) {
-	return v.op(ctx, "inspect", map[string]any{"path": path})
+	return v.op(ctx, sdk.WorktreeContext{Op: "inspect", Path: path})
 }

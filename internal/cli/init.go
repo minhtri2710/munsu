@@ -27,6 +27,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/minhtri2710/munsu/sdk"
 	"github.com/spf13/cobra"
 )
 
@@ -434,7 +435,7 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 		active := slices.DeleteFunc(a.e.Plugins.Active(p), func(n string) bool { return only != "" && n != only })
 		enabled = enabled || len(active) > 0
 		for _, r := range a.e.Plugins.Run(ctx, active, plugin.Call{Hook: hook.Doctor, Event: hook.Doctor.Event(task.NewUUID(), "run"), Project: p,
-			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
+			Context: sdk.DoctorContext{Project: p, Primary: c.Projects[p].Path}}) {
 			for _, n := range jsonNotices(a.e.CallerNotices(r.Notices)) {
 				notices = append(notices, doctorNotice{p, n})
 			}

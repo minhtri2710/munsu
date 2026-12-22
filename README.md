@@ -207,6 +207,7 @@ name. `munsu config show` prints the config as munsu reads it, `munsu config edi
   clone ([details](docs/configuration.md#worktree-providers-and-plugins)).
 - **Plugins.** An executable with a `plugin.yaml` manifest under `~/.munsu/plugins/<name>/`, enabled
   with `munsu plugin enable <name>`; `munsu plugin --help` documents the hook protocol. The
+  [`sdk`](sdk) package holds its types for a plugin in Go, with a [tested example](sdk/example). The
   built-in `github-delivery` plugin pushes a reviewed commit, opens a PR and tracks its checks
   (see [GitHub delivery](docs/configuration.md#github-delivery)); the first-party `notify` plugin
   sends notices to the desktop or an ntfy topic.

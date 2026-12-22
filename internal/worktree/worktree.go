@@ -24,20 +24,20 @@ import (
 )
 
 type Tree struct {
-	Path      string `json:"path"`
-	GitDir    string `json:"git_dir"`
-	CommonDir string `json:"common_dir"`
+	Path      string
+	GitDir    string
+	CommonDir string
 }
 
 // Base and Sha are rev-parsed full hex.
 type Spec struct {
-	Primary string `json:"primary"`
-	Dest    string `json:"dest"`
-	Branch  string `json:"branch"`
-	Base    string `json:"base"`
-	Sha     string `json:"sha"`
-	Reader  bool   `json:"reader"`
-	Fresh   bool   `json:"fresh,omitempty"`
+	Primary string
+	Dest    string
+	Branch  string
+	Base    string
+	Sha     string
+	Reader  bool
+	Fresh   bool
 }
 
 type Provider interface {
