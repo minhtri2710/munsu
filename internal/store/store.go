@@ -757,14 +757,21 @@ func (t typeErrors) Error() string {
 }
 
 func ReadYAML(path string, max int64, v any) error {
+	_, err := ReadYAMLData(path, max, v)
+	return err
+}
+
+// ReadYAMLData also returns the bytes decoded, even on a parse error, so a
+// caller can bind an action to that exact read.
+func ReadYAMLData(path string, max int64, v any) ([]byte, error) {
 	data, err := ReadNoFollow(path, max)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := DecodeYAML(data, v); err != nil {
-		return &ParseError{path, err}
+		return data, &ParseError{path, err}
 	}
-	return nil
+	return data, nil
 }
 
 // ReadYAMLAt is ReadYAML for rel inside rt, read as ReadNoFollowAt reads it.

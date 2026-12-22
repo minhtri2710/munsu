@@ -2,11 +2,15 @@ package schedule
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -44,7 +48,7 @@ func TestFire(t *testing.T) {
 				}
 				return os.Remove(path)
 			}}
-			if _, err := e.Fire(context.Background(), "daily", false); err != nil {
+			if _, err := e.Fire(context.Background(), "daily", false, nil); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(path); tt.removed {
@@ -60,6 +64,71 @@ func TestFire(t *testing.T) {
 			if tt.initial != "" && string(got) != tt.initial || tt.initial == "" && !strings.Contains(string(got), "first_seen: 2026-01-02T09:00:00Z") {
 				t.Fatalf("state %q", got)
 			}
+		})
+	}
+	for _, change := range []string{"unchanged", "changed", "re-added", "already fired", "no state", "broken edited", "broken unchanged"} {
+		t.Run(change, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			env := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {}}}}
+			s := Spec{Name: "daily", Cron: "@daily", Project: "app", Brief: "x"}
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			must(Add(env, s))
+			if change == "no state" {
+				must(os.Remove(h.Schedules("daily.state.yaml")))
+			}
+			if strings.HasPrefix(change, "broken") {
+				must(os.WriteFile(h.Schedules("daily.yaml"), []byte("["), 0600))
+			}
+			entries, err := List(h, time.Now())
+			must(err)
+			shown := entries[0].Version
+			var starts atomic.Int32
+			e := Engine{Home: h, Now: time.Now, Live: func(string) bool { return false }, Start: func(context.Context, Spec, string) error { starts.Add(1); return nil }}
+			fire := func() error { _, err := e.Fire(t.Context(), s.Name, true, &shown); return err }
+			stale := func(err error) {
+				t.Helper()
+				var r *refusal.Refusal
+				if !errors.As(err, &r) || r.Step == "" || !strings.Contains(r.Why, "changed") {
+					t.Fatalf("want stale refusal, got %v", err)
+				}
+			}
+			switch change {
+			case "changed":
+				must(Pause(h, s.Name, &shown))
+			case "re-added":
+				must(Remove(h, s.Name, &shown))
+				must(Add(env, s))
+			case "already fired":
+				must(fire())
+			case "broken edited":
+				must(os.WriteFile(h.Schedules("daily.yaml"), []byte("[["), 0600))
+			case "broken unchanged":
+				must(Remove(h, s.Name, &shown))
+				return
+			default:
+				results := make(chan error, 2)
+				for range 2 {
+					go func() { results <- fire() }()
+				}
+				first, second := <-results, <-results
+				if first != nil {
+					first, second = second, first
+				}
+				must(first)
+				stale(second)
+				if starts.Load() != 1 {
+					t.Fatalf("starts = %d", starts.Load())
+				}
+				return
+			}
+			stale(fire())
+			stale(Resume(h, s.Name, &shown))
+			stale(Remove(h, s.Name, &shown))
 		})
 	}
 	t.Run("concurrent skip during start does not double-log or alter starter state", func(t *testing.T) {
@@ -79,13 +148,13 @@ func TestFire(t *testing.T) {
 		e1 := Engine{Home: h, Now: func() time.Time { return t1 }, Live: func(string) bool { return false }, Log: func(s string) { logs = append(logs, s) }}
 		e1.Start = func(ctx context.Context, _ Spec, _ string) error {
 			e2 := Engine{Home: h, Now: func() time.Time { return t2 }, Live: func(string) bool { return false }, Log: func(s string) { logs = append(logs, s) }}
-			st2, err := e2.Fire(ctx, "min", false)
+			st2, err := e2.Fire(ctx, "min", false, nil)
 			if err != nil || !st2.Skipped {
 				t.Fatalf("concurrent Fire = (%+v, %v), want skipped", st2, err)
 			}
 			return nil
 		}
-		st1, err := e1.Fire(context.Background(), "min", false)
+		st1, err := e1.Fire(context.Background(), "min", false, nil)
 		if err != nil || st1.Skipped {
 			t.Fatalf("starter Fire = (%+v, %v), want Skipped=false", st1, err)
 		}
@@ -138,7 +207,7 @@ func TestFire(t *testing.T) {
 			}
 			var lastErr error
 			for range tc.fires {
-				_, lastErr = e.Fire(context.Background(), tc.name, true)
+				_, lastErr = e.Fire(context.Background(), tc.name, true, nil)
 			}
 			if (lastErr != nil) != tc.wantErr {
 				t.Fatalf("Fire(%s) err = %v, wantErr = %t", tc.name, lastErr, tc.wantErr)
@@ -216,7 +285,7 @@ func TestFire(t *testing.T) {
 						return nil
 					},
 				}
-				_, lastErr = e.Fire(context.Background(), tc.name, true)
+				_, lastErr = e.Fire(context.Background(), tc.name, true, nil)
 			}
 			if (lastErr != nil) != tc.wantErr {
 				t.Fatalf("DST Fire(%s) err = %v, wantErr = %t", tc.name, lastErr, tc.wantErr)

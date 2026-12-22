@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -16,7 +15,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v3"
 )
 
 func (a *app) scheduleCmd() *cobra.Command {
@@ -37,33 +35,7 @@ func (a *app) scheduleCmd() *cobra.Command {
 			}
 			s.Brief = string(b)
 		}
-		if err := s.Validate(); err != nil {
-			return err
-		}
-		if err := a.e.Config.HasProject(s.Project); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(a.e.Home.Schedules(), 0o700); err != nil {
-			return err
-		}
-		lock, err := store.LockDir(a.e.Home.Schedules())
-		if err != nil {
-			return err
-		}
-		defer lock.Unlock()
-		rt, err := os.OpenRoot(a.e.Home.Schedules())
-		if err != nil {
-			return err
-		}
-		defer rt.Close()
-		b, err := yaml.Marshal(s)
-		if err != nil {
-			return err
-		}
-		if err = store.WriteFileExclAt(rt, s.Name+".yaml", b, 0o600); err != nil {
-			return err
-		}
-		if err = store.WriteYAML(a.e.Home.Schedules(s.Name+".state.yaml"), schedule.State{FirstSeen: time.Now()}); err != nil {
+		if err := schedule.Add(a.e, s); err != nil {
 			return err
 		}
 		a.emit(s, func(w io.Writer) { fmt.Fprintf(w, "schedule %s added\n", esc.Strip(s.Name)) })
@@ -109,55 +81,28 @@ func (a *app) scheduleCmd() *cobra.Command {
 		if start == nil {
 			start = schedule.TaskStarter(a.e)
 		}
-		st, err := (schedule.Engine{Home: a.e.Home, Now: time.Now, Start: start, Live: func(id string) bool { return task.IsTask(a.e.Home, id) }}).Fire(cmd.Context(), name, true)
+		st, err := (schedule.Engine{Home: a.e.Home, Now: time.Now, Start: start, Live: func(id string) bool { return task.IsTask(a.e.Home, id) }}).Fire(cmd.Context(), name, true, nil)
 		a.emit(st, func(w io.Writer) {
 			fmt.Fprintf(w, "schedule %s task=%s skipped=%t %s\n", esc.Strip(name), esc.Strip(st.LastTask), st.Skipped, esc.Strip(st.LastError))
 		})
 		return err
 	}}
-	// edit runs change on schedule name under the schedules lock and reports it as action.
-	edit := func(action, short string, change func(name string) error) *cobra.Command {
+	// edit runs change on schedule name and reports it as action.
+	edit := func(action, short string, change func(store.Home, string, *string) error) *cobra.Command {
 		return &cobra.Command{Use: action + " <name>", Short: short, Long: short + ": <name> is its name, as munsu schedule ls lists it.", Example: "munsu schedule " + action + " daily", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			if err := a.leadOnly("schedule " + action); err != nil {
 				return err
 			}
 			name := as[0]
-			if err := schedule.ValidateName(name); err != nil {
-				return err
-			}
-			lock, err := store.LockDir(a.e.Home.Schedules())
-			if err != nil {
-				return err
-			}
-			defer lock.Unlock()
-			if err := change(name); err != nil {
+			if err := change(a.e.Home, name, nil); err != nil {
 				return err
 			}
 			a.emit(map[string]any{"name": name, "action": action}, func(w io.Writer) { fmt.Fprintf(w, "schedule %s %s\n", esc.Strip(name), action) })
 			return nil
 		}}
 	}
-	// rm needs no spec that loads: it is how a stored schedule that no longer loads goes away.
-	rm := edit("rm", "Remove a schedule", func(name string) error {
-		if err := os.Remove(a.e.Home.Schedules(name + ".yaml")); err != nil {
-			return err
-		}
-		if err := os.Remove(a.e.Home.Schedules(name + ".state.yaml")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	})
-	paused := func(p bool) func(string) error {
-		return func(name string) error {
-			spec, err := schedule.Load(a.e.Home, name)
-			if err != nil {
-				return err
-			}
-			spec.Paused = p
-			return store.WriteYAML(a.e.Home.Schedules(name+".yaml"), spec)
-		}
-	}
-	return group("schedule", "Cron scheduled automations", "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", add, ls, rm, edit("pause", "Pause a schedule", paused(true)), edit("resume", "Resume a schedule", paused(false)), run)
+	rm := edit("rm", "Remove a schedule", schedule.Remove)
+	return group("schedule", "Cron scheduled automations", "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", add, ls, rm, edit("pause", "Pause a schedule", schedule.Pause), edit("resume", "Resume a schedule", schedule.Resume), run)
 }
 
 // scheduleFix is the step past entry e, whose spec does not load: rm when rm takes its name,

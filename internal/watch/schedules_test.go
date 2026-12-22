@@ -100,7 +100,7 @@ func TestSchedules(t *testing.T) {
 							return errors.New("unexpected replay")
 						}}
 						if tt.force || tt.next {
-							second, secondErr = engine.Fire(context.Background(), "daily", tt.force)
+							second, secondErr = engine.Fire(context.Background(), "daily", tt.force, nil)
 						} else {
 							engine.Pass(context.Background())
 						}

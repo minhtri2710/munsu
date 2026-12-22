@@ -2,6 +2,7 @@ package schedule
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,8 +12,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"go.yaml.in/yaml/v3"
 )
 
 type Spec struct {
@@ -37,10 +40,11 @@ type State struct {
 // Entry is one listed schedule. Error is why its spec or state does not load; such an entry has
 // no next fire, and run, pause and resume refuse an unloadable spec until it is fixed or removed.
 type Entry struct {
-	Spec  `yaml:",inline"`
-	State `yaml:",inline"`
-	Next  time.Time `json:"next_fire"`
-	Error string    `yaml:"-" json:"error,omitempty"`
+	Spec    `yaml:",inline"`
+	State   `yaml:",inline"`
+	Version string    `yaml:"-" json:"-"`
+	Next    time.Time `json:"next_fire"`
+	Error   string    `yaml:"-" json:"error,omitempty"`
 }
 
 func ValidateName(name string) error {
@@ -69,18 +73,57 @@ func (s Spec) Validate() error {
 	return nil
 }
 
+func Add(e task.Env, s Spec) error {
+	if err := s.Validate(); err != nil {
+		return err
+	}
+	if err := e.Config.HasProject(s.Project); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(e.Home.Schedules(), 0o700); err != nil {
+		return err
+	}
+	lock, err := store.LockDir(e.Home.Schedules())
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	rt, err := os.OpenRoot(e.Home.Schedules())
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	b, err := yaml.Marshal(s)
+	if err != nil {
+		return err
+	}
+	if err = store.WriteFileExclAt(rt, s.Name+".yaml", b, 0o600); err != nil {
+		return err
+	}
+	if err = store.WriteYAML(e.Home.Schedules(s.Name+".state.yaml"), State{FirstSeen: time.Now()}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func Load(h store.Home, name string) (Spec, error) {
+	s, _, err := readSpec(h, name)
+	return s, err
+}
+
+func readSpec(h store.Home, name string) (Spec, []byte, error) {
 	var s Spec
 	if err := ValidateName(name); err != nil {
-		return s, err
+		return s, nil, err
 	}
-	if err := store.ReadYAML(h.Schedules(name+".yaml"), 1<<20, &s); err != nil {
-		return s, err
+	data, err := store.ReadYAMLData(h.Schedules(name+".yaml"), 1<<20, &s)
+	if err != nil {
+		return s, data, err
 	}
 	if s.Name != name {
-		return s, fmt.Errorf("schedule %s: name does not match filename", name)
+		return s, data, fmt.Errorf("schedule %s: name does not match filename", name)
 	}
-	return s, s.Validate()
+	return s, data, s.Validate()
 }
 
 func Names(h store.Home) ([]string, error) {
@@ -102,49 +145,134 @@ func Names(h store.Home) ([]string, error) {
 }
 
 func ReadState(h store.Home, name string, now time.Time) (State, error) {
-	st, _, err := readState(h, name, now)
+	if err := ValidateName(name); err != nil {
+		return State{}, err
+	}
+	st, _, _, err := readState(h, name, now)
 	return st, err
 }
 
-// readState is ReadState, fresh when name has no state file yet and st is first seen at now.
-func readState(h store.Home, name string, now time.Time) (st State, fresh bool, err error) {
-	if err := ValidateName(name); err != nil {
-		return st, false, err
-	}
-	err = store.ReadYAML(h.Schedules(name+".state.yaml"), 1<<20, &st)
+func readState(h store.Home, name string, now time.Time) (st State, data []byte, fresh bool, err error) {
+	data, err = store.ReadYAMLData(h.Schedules(name+".state.yaml"), 1<<20, &st)
 	if errors.Is(err, fs.ErrNotExist) {
 		st.FirstSeen = now
-		return st, true, nil
+		return st, nil, true, nil
 	}
-	return st, false, err
+	return st, data, false, err
+}
+
+// snapshot binds even malformed YAML to its bytes. Missing state is distinct
+// from an empty file and independent of the provisional first-seen time.
+func snapshot(h store.Home, name string, now time.Time) (Entry, bool, error) {
+	s, spec, err := readSpec(h, name)
+	s.Name = name
+	entry := Entry{Spec: s}
+	if spec == nil {
+		return entry, false, err
+	}
+	st, state, fresh, stateErr := readState(h, name, now)
+	if state != nil || fresh {
+		key := fmt.Appendf(nil, "%s:%x:%t:%x", name, sha256.Sum256(spec), fresh, sha256.Sum256(state))
+		entry.Version = fmt.Sprintf("%x", sha256.Sum256(key))
+	}
+	if err != nil {
+		return entry, fresh, err
+	}
+	if stateErr != nil {
+		return entry, fresh, stateErr
+	}
+	entry.State = st
+	c, _ := Parse(s.Cron)
+	base := st.LastFire
+	if base.IsZero() {
+		base = st.FirstSeen
+	}
+	entry.Next = c.Next(base)
+	return entry, fresh, nil
 }
 
 func List(h store.Home, now time.Time) ([]Entry, error) {
+	lock, err := store.LockDir(h.Schedules())
+	if errors.Is(err, fs.ErrNotExist) {
+		return []Entry{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer lock.Unlock()
 	names, err := Names(h)
 	if err != nil {
 		return nil, err
 	}
 	out := []Entry{}
 	for _, name := range names {
-		s, err := Load(h, name)
+		entry, _, err := snapshot(h, name, now)
 		if err != nil {
-			s.Name = name
-			out = append(out, Entry{Spec: s, Error: err.Error()})
-			continue
+			entry.Error = err.Error()
 		}
-		st, err := ReadState(h, name, now)
-		if err != nil {
-			out = append(out, Entry{Spec: s, Error: err.Error()})
-			continue
-		}
-		c, _ := Parse(s.Cron)
-		base := st.LastFire
-		if base.IsZero() {
-			base = st.FirstSeen
-		}
-		out = append(out, Entry{Spec: s, State: st, Next: c.Next(base)})
+		out = append(out, entry)
 	}
 	return out, nil
+}
+
+func (e Entry) check(expected *string) error {
+	if expected != nil && (e.Version == "" || *expected != e.Version) {
+		return &refusal.Refusal{Why: "schedule " + e.Name + " changed, fired or was removed since it was shown", Step: "refresh schedules and review it again"}
+	}
+	return nil
+}
+
+func Pause(h store.Home, name string, expected *string) error {
+	paused := true
+	return edit(h, name, expected, &paused)
+}
+
+func Resume(h store.Home, name string, expected *string) error {
+	paused := false
+	return edit(h, name, expected, &paused)
+}
+
+func Remove(h store.Home, name string, expected *string) error {
+	return edit(h, name, expected, nil)
+}
+
+// Removal needs no decodable spec or state. A nil expected is an unbound CLI edit.
+func edit(h store.Home, name string, expected *string, paused *bool) error {
+	if err := ValidateName(name); err != nil {
+		return err
+	}
+	lock, err := store.LockDir(h.Schedules())
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+	var spec Spec
+	if expected != nil {
+		entry, _, loadErr := snapshot(h, name, time.Now())
+		if err := entry.check(expected); err != nil {
+			return err
+		}
+		if paused != nil && loadErr != nil {
+			return loadErr
+		}
+		spec = entry.Spec
+	} else if paused != nil {
+		spec, err = Load(h, name)
+		if err != nil {
+			return err
+		}
+	}
+	if paused != nil {
+		spec.Paused = *paused
+		return store.WriteYAML(h.Schedules(name+".yaml"), spec)
+	}
+	if err := os.Remove(h.Schedules(name + ".yaml")); err != nil {
+		return err
+	}
+	if err := os.Remove(h.Schedules(name + ".state.yaml")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 type Starter func(context.Context, Spec, string) error
@@ -166,7 +294,7 @@ type Engine struct {
 
 const startLease = 15 * time.Minute
 
-func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error) {
+func (e Engine) Fire(ctx context.Context, name string, force bool, expected *string) (State, error) {
 	var st State
 	lock, err := store.LockDir(e.Home.Schedules())
 	if err != nil {
@@ -177,21 +305,16 @@ func (e Engine) Fire(ctx context.Context, name string, force bool) (State, error
 			lock.Unlock()
 		}
 	}()
-	s, err := Load(e.Home, name)
-	if err != nil {
-		return st, err
-	}
 	now := e.Now()
-	st, fresh, err := readState(e.Home, name, now)
+	entry, fresh, err := snapshot(e.Home, name, now)
+	if checkErr := entry.check(expected); checkErr != nil {
+		return st, checkErr
+	}
 	if err != nil {
 		return st, err
 	}
-	c, _ := Parse(s.Cron)
-	base := st.LastFire
-	if base.IsZero() {
-		base = st.FirstSeen
-	}
-	next := c.Next(base)
+	s, next := entry.Spec, entry.Next
+	st = entry.State
 	if !force && (s.Paused || next.IsZero() || next.After(now)) {
 		if !fresh {
 			return st, nil
@@ -326,7 +449,7 @@ func (e Engine) Pass(ctx context.Context) {
 		return
 	}
 	for _, name := range names {
-		if _, err := e.Fire(ctx, name, false); err != nil && e.Log != nil {
+		if _, err := e.Fire(ctx, name, false, nil); err != nil && e.Log != nil {
 			e.Log("schedule " + name + ": " + err.Error())
 		}
 	}

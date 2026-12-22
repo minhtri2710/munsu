@@ -62,7 +62,8 @@ var layers = map[string][]string{
 	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
 		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/store",
 		"internal/taskdir", "internal/worktree", "sdk"},
-	"internal/schedule": {"internal/store", "internal/task"},
+	// Schedule actions refuse stale views with a why and a step.
+	"internal/schedule": {"internal/refusal", "internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
 	"internal/formula": {"internal/refusal", "internal/store", "internal/task"},
 	"internal/api":     {"internal/beat", "internal/proc", "internal/refusal", "internal/store", "internal/task", "internal/taskdir"},
