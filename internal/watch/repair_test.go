@@ -18,65 +18,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
-// The reviewer's reply by what the writer's commit holds: n is its lines of work.txt.
-const (
-	passAtTwo = `[ $n -ge 2 ] && r='PASS done' || r='FAIL\nFINDING F1: work.txt:1 too short, token sk-live-SECRET123456'`
-	newEach   = `r="FAIL\\nFINDING F$n: work.txt:1 still short"`
-	sameEach  = `r='FAIL\nFINDING F1: work.txt:1 still short'`
-)
-
-type repairRig struct {
-	*fixture
-	run, task string
-}
-
-// refusesSecond is a check that fails the writer's second commit alone.
-const refusesSecond = `[ $(($(wc -l < work.txt))) -ne 2 ]`
-
-// newRepair runs a formula whose build step repairs, its writer adding a line to work.txt on each
-// run and its reviewer answering by reply.
-func newRepair(t *testing.T, repair, reply string, setup func(f *fixture)) repairRig {
-	t.Helper()
-	f := newFixture(t)
-	bin := filepath.Join(filepath.Dir(f.primary), "bin")
-	noErr(t, os.MkdirAll(bin, 0o700))
-	agent := "#!/bin/sh\n" +
-		"if [ \"$MUNSU_SEAT\" = soldier-1 ]; then\n" +
-		"  cp \"$MUNSU_BRIEF\" \"$(dirname \"$0\")/brief-$MUNSU_GEN\"\n" +
-		"  [ -e \"$(dirname \"$0\")/quiet\" ] || { echo line >> work.txt && git add work.txt && git commit -qm work && printf 'sha: %s\\ngen: %s\\nbody: did it\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\"; }\n" +
-		"  r=done\nelse\n  n=$(($(wc -l < work.txt)))\n  " + reply + "\nfi\n" +
-		"printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"%s\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}\\n' \"$r\"\n"
-	v, err := os.ReadFile(f.e.Home.Verified())
-	noErr(t, err)
-	noErr(t, os.MkdirAll(f.e.Home.Formulas(), 0o700))
-	for p, body := range map[string]string{
-		filepath.Join(bin, "fakeagent"): agent,
-		f.e.Home.Layouts("hw.yaml"):     "name: hw\nreview_on_demand: true\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md, headless: true}\n",
-		f.e.Home.Verified():             string(v) + "- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + ", headless: true}\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + ", headless: true, writer: true}\n",
-		f.e.Home.Formulas("rp.yaml"): "name: rp\nsteps:\n  - {id: build, layout: hw, repair: " + repair + ", brief: work}\n" +
-			"  - {id: ci, kind: check, of: build, trigger: true}\n  - {id: rv, kind: review, of: build, needs: [ci], trigger: true}\n" +
-			"  - {id: go, kind: approval, of: build, needs: [rv]}\n  - {id: ship, needs: [rv], layout: duo, brief: ship}\n",
-	} {
-		noErr(t, os.WriteFile(p, []byte(body), 0o700))
-	}
-	for i, kv := range f.e.Environ {
-		if v, ok := strings.CutPrefix(kv, "PATH="); ok {
-			f.e.Environ[i] = "PATH=" + bin + ":" + v
-		}
-	}
-	p := f.e.Config.Projects["p"]
-	p.RequiredChecks = []config.RequiredCheck{{Name: "ready", Command: []string{"test", "-f", "work.txt"}}}
-	f.e.Config.Projects["p"] = p
-	if setup != nil {
-		setup(f)
-	}
-	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
-	f.w.e = f.e
-	r, err := formula.Instantiate(f.e, "rp", nil, task.StartOpts{Project: "p"})
-	noErr(t, err)
-	return repairRig{f, r.ID, r.Steps[0].Task}
-}
-
 func (r repairRig) step(id string) formula.RunStep {
 	r.t.Helper()
 	run, err := formula.ReadRun(r.e, r.run)
@@ -175,6 +116,63 @@ func (r repairRig) heldFail() {
 	})
 }
 
+// unrepaired is what the run with no repair key left at the base this slice was built on.
+const unrepaired = `id: UUID
+formula: rp
+project: p
+lead: lead:%1
+steps:
+    - id: build
+      layout: hw
+      brief: work
+      attempts:
+        - "n": 1
+          task: RUN.1
+          uuid: UUID
+          queued: true
+    - id: ci
+      trigger: true
+      kind: check
+      of: build
+      attempts:
+        - "n": 1
+          task: RUN.1
+          uuid: UUID
+          sha: SHA
+          outcome: pass
+    - id: rv
+      trigger: true
+      kind: review
+      needs:
+        - ci
+      of: build
+      attempts:
+        - "n": 1
+          task: RUN.1
+          uuid: UUID
+          sha: SHA
+          outcome: fail
+      fired:
+        - run: UUID
+          step: rv
+          task: RUN.1
+          uuid: UUID
+          sha: SHA
+          kind: review
+    - id: go
+      kind: approval
+      needs:
+        - rv
+      of: build
+    - id: ship
+      needs:
+        - rv
+      layout: duo
+      brief: ship
+answers ok
+notices decide,handin
+`
+
 func TestRepair(t *testing.T) {
 	t.Parallel()
 	row := func(name string, f func(t *testing.T)) {
@@ -205,8 +203,26 @@ func TestRepair(t *testing.T) {
 		for range 3 {
 			r.files()
 		}
-		if s := r.step("build"); len(s.Repairs) != 1 || r.step("go").Outcome != formula.OutcomeRejected {
-			t.Fatalf("after the rejection: %+v", s.Repairs)
+		if s := r.step("build"); len(s.Repairs) != 1 || r.step("go").Outcome != formula.OutcomeRejected || s.Repairing.State != formula.RepairPassed || strings.Contains(s.Repairing.Note, "awaits") {
+			t.Fatalf("after the rejection: %v %+v", s.Repairs, s.Repairing)
+		}
+	})
+	row("a gate the approval still needs is not awaiting approval", func(t *testing.T) {
+		// With no required checks the check nothing triggers never passes.
+		r := newRepair(t, "2", passAtTwo, func(f *fixture) {
+			p := f.e.Config.Projects["p"]
+			p.RequiredChecks = nil
+			f.e.Config.Projects["p"] = p
+			noErr(t, os.WriteFile(f.e.Home.Formulas("rp.yaml"), []byte("name: rp\nsteps:\n  - {id: build, layout: hw, repair: 2, brief: work}\n"+
+				"  - {id: ci, kind: check, of: build}\n  - {id: rv, kind: review, of: build, trigger: true}\n"+
+				"  - {id: go, kind: approval, of: build, needs: [ci, rv]}\n"), 0o600))
+		})
+		s := r.until("a repaired pass", func(s formula.RunStep) bool { return s.Repairing.State == formula.RepairPassed })
+		for range 3 {
+			r.files()
+		}
+		if r.step("go").State != formula.StateWaiting || strings.Contains(s.Repairing.Note, "awaits") || len(r.notices()) != 0 {
+			t.Fatalf("go %+v, note %q, notices %q", r.step("go"), s.Repairing.Note, r.notices())
 		}
 	})
 	row("the limit", func(t *testing.T) {
@@ -350,20 +366,88 @@ func TestRepair(t *testing.T) {
 			}
 		}
 	})
-	row("repair unset restarts nothing", func(t *testing.T) {
-		r := newRepair(t, "0", sameEach, nil)
+	// What the same run left before repair existed.
+	row("repair unset leaves the run, answers and notices as before", func(t *testing.T) {
+		r := newRepair(t, "", sameEach, nil)
 		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {
 			r.files()
 			return r.step("rv").Outcome == formula.OutcomeFail
 		}, "the review never failed")
+		for range 10 {
+			r.files()
+		}
+		if got := r.records(); got != unrepaired || r.seat(r.task, "soldier-1").Gen != 1 {
+			t.Fatalf("records\n%s", got)
+		}
+	})
+	// Each of these follows the claim: none launches again.
+	row("a hold, a dismissal and a restart by the lead after the claim", func(t *testing.T) {
+		r := newRepair(t, "3", sameEach, nil)
+		r.heldFail()
+		noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.primary), "bin", "quiet"), nil, 0o600))
+		sha := r.step("rv").Sha
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		s := r.until("the claim", func(s formula.RunStep) bool { return len(s.Repairs) == 1 })
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", true))
+		_, err := task.DismissFinding(r.e, r.task, "reviewer-1.r1", sha, "F1", "wrong")
+		noErr(t, err)
+		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {
+			r.files()
+			s = r.step("build")
+			return !exists(r.sd(r.task, "soldier-1").Brief()) && r.step("rv").Outcome == formula.OutcomePass
+		}, "the dismissal never removed the brief")
+		if len(s.Repairs) != 1 || s.Repairing.State == formula.RepairPassed || r.seat(r.task, "soldier-1").Gen != 2 {
+			t.Fatalf("after the hold and the dismissal: %+v claims %v", s.Repairing, s.Repairs)
+		}
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		noErr(t, task.Restart(context.Background(), r.e, r.task, "soldier-1", false, "", ""))
+		for range 10 {
+			r.files()
+		}
+		if s := r.step("build"); len(s.Repairs) != 1 || r.seat(r.task, "soldier-1").Gen != 3 {
+			t.Fatalf("after the lead's restart: claims %v, generation %d", s.Repairs, r.seat(r.task, "soldier-1").Gen)
+		}
+	})
+	row("a review the lead opens and a stop after the claim", func(t *testing.T) {
+		r := newRepair(t, "3", sameEach, nil)
+		r.heldFail()
+		noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.primary), "bin", "quiet"), nil, 0o600))
+		sha := r.step("rv").Sha
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		r.until("the claim", func(s formula.RunStep) bool { return len(s.Repairs) == 1 })
+		noErr(t, r.dir(r.task).AppendRounds(taskdir.Round{N: 2, Sha: sha, Outcome: taskdir.RoundOpen}))
 		for range 5 {
 			r.files()
 		}
-		var run map[string]any
+		if s := r.step("build"); len(s.Repairs) != 1 || r.seat(r.task, "soldier-1").Gen != 2 {
+			t.Fatalf("with the lead's round open: claims %v", s.Repairs)
+		}
+		_, err := task.Stop(context.Background(), r.e, r.task, task.StopOpts{Discard: true})
+		noErr(t, err)
+		for range 5 {
+			r.files()
+		}
+		if run, err := formula.ReadRun(r.e, r.run); err != nil || len(run.Steps[0].Repairs) != 1 || exists(r.path(r.task)) {
+			t.Fatalf("after the stop: %v", err)
+		}
+	})
+	row("an exit reason that cannot be kept waits", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		var run formula.Run
 		noErr(t, store.ReadYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), 1<<20, &run))
-		raw := r.read(r.e.Home.FormulaRuns(r.run, "run.yaml"))
-		if strings.Contains(raw, "repair") || r.step("build").Repairing != nil || r.seat(r.task, "soldier-1").Gen != 1 || len(r.notices()) != 0 {
-			t.Fatalf("run.yaml %s", raw)
+		run.Steps[0].Repairs = []formula.Repair{{UUID: run.Steps[0].Attempts[0].UUID, Sha: r.step("rv").Sha, Tree: strings.Repeat("0", 40), Gen: 1}}
+		noErr(t, store.WriteYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), run))
+		// Generation 2 was recorded and its run neither started nor ended.
+		st := r.seat(r.task, "soldier-1")
+		st.Gen = 2
+		noErr(t, store.WriteYAML(r.sd(r.task, "soldier-1").SeatYAML(), st))
+		if p := r.step("build").Repairing; p.State != formula.RepairRunning || !strings.Contains(p.Note, "start or end") || len(r.notices()) != 0 {
+			t.Fatalf("with no end recorded: %+v", p)
+		}
+		noErr(t, r.sd(r.task, "soldier-1").KeepExit(2, taskdir.ExitedOwn))
+		if p := r.step("build").Repairing; p.State != formula.RepairEnded || !strings.Contains(p.Note, "no new commit") {
+			t.Fatalf("once it is kept: %+v", p)
 		}
 	})
 	row("a dirty tree ends it", func(t *testing.T) {

@@ -42,10 +42,11 @@ func RepairLayout(e Env, project, name string) error {
 	return &refusal.Refusal{Why: fmt.Sprintf("repair needs layout %s to have review_on_demand: true and a headless hand-in role", l.Name), Step: "name such a layout on the step, or drop its repair"}
 }
 
-// Writer is t's headless hand-in writer as an automatic repair reads it. Ended is that the turn
-// of generation Gen is over: collected, or its exit reason kept. Busy is a turn not over or a
-// hand-in not answered. LastGen is the generation that handed LastSha in. Reserved is the generation admitted for it, Briefed that it has a seat
-// brief, which only a repair writes, and LastSha the latest answered hand-in, Refused or not.
+// Writer is t's headless hand-in writer as an automatic repair reads it. Gen is its generation
+// and Reserved the one admitted for it. Busy is that the turn of Gen is not over, neither
+// collected nor its exit reason kept, or that a hand-in is not answered. Held is munsu hold.
+// Briefed is that it has a seat brief, which only a repair writes. LastSha is the latest answered
+// hand-in, LastGen the generation that handed it in, and Refused that the watcher refused it.
 type Writer struct {
 	Seat                string
 	Gen, Reserved       int

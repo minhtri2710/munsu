@@ -174,11 +174,12 @@ func TestBrokenConfigViews(t *testing.T) {
 	const runID = "838a01ea-7517-4c05-a4f8-c92aba805da1"
 	sha := strings.Repeat("a", 40)
 	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "fix", Steps: []formula.RunStep{
-		{Step: formula.Step{ID: "build", Brief: "fix"}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Queued: true}}},
-		{Step: formula.Step{ID: "test", Kind: formula.KindCheck, Of: "build"}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Sha: sha, Outcome: formula.OutcomePass}}},
+		{Step: formula.Step{ID: "build", Brief: "fix", Repair: 2}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Queued: true}}, Repairs: []formula.Repair{{UUID: "u1", Sha: sha, Tree: sha, Gen: 1}}},
+		{Step: formula.Step{ID: "test", Kind: formula.KindCheck, Of: "build", Trigger: true}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Sha: sha, Outcome: formula.OutcomePass}}},
+		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build", Needs: []string{"test"}}},
 	}})
 	var run formula.Run
-	if code := r.run("formula", "status", runID, "--json"); code != 0 || !strings.Contains(r.err.String(), "warning: config.yaml") || json.Unmarshal(r.out.Bytes(), &run) != nil || run.ID != runID || len(run.Steps) != 2 || run.Steps[1].State != formula.StateRunning || run.Steps[1].Outcome != "" || !strings.Contains(run.Steps[1].Error, "config.yaml") {
+	if code := r.run("formula", "status", runID, "--json"); code != 0 || !strings.Contains(r.err.String(), "warning: config.yaml") || json.Unmarshal(r.out.Bytes(), &run) != nil || run.ID != runID || len(run.Steps) != 3 || run.Steps[0].Repairing == nil || *run.Steps[0].Repairing != (formula.RepairStatus{Used: 1, Max: 2, State: formula.RepairWaiting, Note: run.Steps[0].Repairing.Note}) || !strings.Contains(run.Steps[0].Repairing.Note, "cannot be judged") || run.Steps[1].State != formula.StateRunning || run.Steps[1].Outcome != "" || !strings.Contains(run.Steps[1].Error, "config.yaml") {
 		t.Errorf("formula status exit %d: %s %s", code, r.out.String(), r.err.String())
 	}
 	r.a.tty = true

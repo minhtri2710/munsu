@@ -308,3 +308,103 @@ steps:
 		t.Fatalf("after the approval: %+v", s.Steps)
 	}
 }
+
+// TestFormulaRepair runs a bounded repair through the built CLI and a real watcher: the fake
+// writer adds a line on each run and the reviewer passes a commit once it has want of them.
+func TestFormulaRepair(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	for _, tc := range []struct {
+		name         string
+		want, repair int
+		kill         bool
+		state        string
+	}{
+		{"fails, is repaired under a cap and awaits approval", 2, 2, false, "passed"},
+		{"the limit is reached", 9, 1, false, "ended"},
+		{"the watcher is killed after the claim", 2, 2, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, "tmux")
+			h := munsuOf(r.home)
+			r.write(h.Layouts("hw.yaml"), hwLayout("hw", 1, true))
+			r.must("harness", "verify", "fake", "--project", "app", "--layout", "hw", "--headless")
+			r.write(h.Config(), fmt.Sprintf(`defaults: {host: tmux, worktree: git-worktree, layout: solo}
+budgets: {task: {max_tokens: 100000}}
+projects:
+  app:
+    path: %s
+    required_checks: [{name: file, command: [test, -f, g.txt], timeout: 15s}]
+`, r.repo))
+			r.write(h.Formulas("rp.yaml"), fmt.Sprintf(`name: rp
+steps:
+  - id: build
+    layout: hw
+    repair: %d
+    brief: |-
+      soldier: echo line >> g.txt && git add g.txt && git commit -qm g && munsu done -m g
+      reviewer: if [ $(($(wc -l < g.txt))) -ge %d ]; then printf 'PASS fine' > "$FAKE_DIR/reply"; else printf '%%s' "FAIL\\nFINDING F$(($(wc -l < g.txt))): g.txt:1 short" > "$FAKE_DIR/reply"; fi
+  - {id: ci, kind: check, of: build, trigger: true}
+  - {id: rv, kind: review, of: build, needs: [ci], trigger: true}
+  - {id: go, kind: approval, of: build, needs: [rv]}
+`, tc.repair, tc.want))
+			type step struct {
+				ID, Task, State, Outcome, Sha string
+				Repair                        *struct {
+					Used, Max   int
+					State, Note string
+				} `json:"repair_status"`
+			}
+			type run struct {
+				ID    string
+				Steps []step
+			}
+			var f run
+			noErr(t, json.Unmarshal([]byte(r.must("formula", "run", "rp", "--project", "app")), &f))
+			status := func() run {
+				var s run
+				noErr(t, json.Unmarshal([]byte(r.must("formula", "status", f.ID)), &s))
+				return s
+			}
+			id := f.Steps[0].Task
+			if tc.kill {
+				r.waitFor("the claim", 3*time.Minute, func() bool { p := status().Steps[0].Repair; return p != nil && p.Used == 1 })
+				r.killWatcher()
+				// However far the restart got, it is one launch: finished, or told as interrupted.
+				r.waitFor("the repair to settle", 3*time.Minute, func() bool {
+					p := status().Steps[0].Repair
+					return p.State == "passed" || p.State == "ended"
+				})
+				st, err := r.seatDir(id, "soldier-1").Seat()
+				noErr(t, err)
+				// The restart finished, or it never reached the writer's next generation. A kill between
+				// the launch record and its ident leaves an uncertain launch instead, which settles
+				// only by the lead's restart: that fails the wait above, to be read as itself.
+				p := status().Steps[0].Repair
+				finished := p.State == "passed" && st.Gen == 2
+				interrupted := p.State == "ended" && st.Gen == 1 && strings.Contains(p.Note, "interrupted")
+				if p.Used != 1 || !finished && !interrupted {
+					t.Fatalf("repair %+v at generation %d\n%s", p, st.Gen, r.evidence())
+				}
+				return
+			}
+			r.waitFor("repair "+tc.state, 4*time.Minute, func() bool {
+				p := status().Steps[0].Repair
+				return p != nil && p.State == tc.state
+			})
+			s := status()
+			if p := s.Steps[0].Repair; p.Used != 1 || p.Max != tc.repair {
+				t.Fatalf("repairs %+v", p)
+			}
+			if tc.state == "passed" && (s.Steps[3].State != "running" || s.Steps[3].Outcome != "" || s.Steps[3].Sha == "") {
+				t.Fatalf("approval %+v", s.Steps[3])
+			}
+			st, err := r.seatDir(id, "soldier-1").Seat()
+			noErr(t, err)
+			if st.Gen != 2 {
+				t.Fatalf("writer at generation %d", st.Gen)
+			}
+		})
+	}
+}

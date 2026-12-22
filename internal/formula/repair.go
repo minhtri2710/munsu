@@ -200,13 +200,25 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 		if hand == "" {
 			return nil
 		}
+		// A claimed commit that passes had its FAIL dismissed: nothing repaired it.
+		if s.claim(a.UUID, hand) != nil || w.Busy {
+			return nil
+		}
+		// The run says so only once it recorded every triggered gate's pass, so the approval
+		// after them reads as awaiting the lead.
 		for _, g := range gates {
-			if o, _ := judge(e, g.kind(), t, hand); o != OutcomePass {
+			if at := r.Steps[stepIndex(r.Steps, g.ID)]; at.State != StateDone || at.Outcome != OutcomePass || at.Sha != hand {
 				return nil
 			}
 		}
-		p.Sha, p.State, p.kind = hand, RepairPassed, "passed"
-		p.Note = "the repaired commit passes and awaits your approval; see munsu formula status " + r.ID
+		p.Sha, p.State, p.Note = hand, RepairPassed, "the repaired commit passes its triggered gates"
+		// Only an approval step running at this commit awaits the lead: another gate it needs may
+		// still be out, or the lead has decided.
+		if slices.ContainsFunc(r.Steps, func(g RunStep) bool {
+			return g.Of == s.ID && g.kind() == KindApproval && g.State == StateRunning && g.Sha == hand
+		}) {
+			p.kind, p.Note = "passed", "the repaired commit passes and awaits your approval; see munsu formula status "+r.ID
+		}
 		return nil
 	}
 	p.Sha = sha

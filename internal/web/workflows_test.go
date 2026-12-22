@@ -18,6 +18,29 @@ import (
 // refusal (a moved hand-in, another attempt, a form without its binding, a forged or replaced
 // request, a cross-origin post, no session) sits beside the decision that holds, which runs
 // once; reading a run decides nothing.
+// repairing writes a run of one claimed repair of 2 on build.2, whose review failed its hand-in
+// and whose writer is still at the claimed generation.
+func repairing(t *testing.T, h store.Home) formula.Run {
+	t.Helper()
+	sha := strings.Repeat("c", 40)
+	run := formula.Run{ID: task.NewUUID(), Formula: "fix", Project: "app", Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "b", Repair: 2}, Attempts: []formula.Attempt{{N: 1, Task: "build.2", UUID: "u2", Queued: true}}},
+		{Step: formula.Step{ID: "rv", Kind: formula.KindReview, Of: "build", Trigger: true}},
+		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build", Needs: []string{"rv"}}},
+	}}
+	run.Steps[0].Repairs = []formula.Repair{{UUID: "u2", Sha: sha, Tree: sha, Gen: 1}}
+	noErr(t, os.MkdirAll(h.FormulaRuns(run.ID), 0o700))
+	noErr(t, store.WriteYAML(h.FormulaRuns(run.ID, "run.yaml"), run))
+	d := taskdir.Dir(h.Tasks("build.2"))
+	noErr(t, os.MkdirAll(string(d.Seat("writer-1")), 0o700))
+	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "build.2", UUID: "u2", Project: "app", Workflow: run.ID + "/build"}))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: hw\nreview_on_demand: true\nroles:\n  writer: {count: 1, access: write, hand_in: true, headless: true, worktree: git-worktree}\n  reviewer: {count: 1, access: read}\n"), 0o600))
+	noErr(t, store.WriteYAML(d.Seat("writer-1").SeatYAML(), taskdir.Seat{Role: "writer", Gen: 1, Collected: 1}))
+	noErr(t, d.WriteHandedIn(sha))
+	noErr(t, os.WriteFile(d.Round(), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"), 0o600))
+	return run
+}
+
 func TestWorkflows(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)
@@ -134,6 +157,10 @@ func TestWorkflows(t *testing.T) {
 	}
 	if bad := unsafeIDs(body); len(bad) > 0 {
 		t.Errorf("run page ids %v", bad)
+	}
+	fix := repairing(t, r.h)
+	if _, body := do(t, browser, r.srv, call{"GET", "/workflows/" + fix.ID, nil, nil}); !strings.Contains(body, "data-repair>1 of 2 used, due: a repair is in progress or was interrupted<") {
+		t.Errorf("run page lacks the repair: %s", body)
 	}
 
 	anon := client(t)
