@@ -1,9 +1,7 @@
 package task
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -24,17 +22,11 @@ type SeatCapabilities struct {
 
 // SeatCapabilities reads seat name's harness from its seat.yaml and its mode from its role.
 func (t *Task) SeatCapabilities(e Env, name string) (SeatCapabilities, error) {
-	_, r, err := t.role(name)
+	s, err := t.spawned(name)
 	if err != nil {
 		return SeatCapabilities{}, err
 	}
-	s, err := t.seat(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return SeatCapabilities{}, &refusal.Refusal{Why: "seat " + t.tag(name) + " was never spawned, so no harness is recorded for it", Step: "list the task's seats with munsu ls " + t.ID}
-	}
-	if err != nil {
-		return SeatCapabilities{}, err
-	}
+	_, r, _ := t.role(name)
 	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return SeatCapabilities{}, err

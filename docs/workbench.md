@@ -60,6 +60,7 @@ own cookie instead (see [below](#devices)).
 | --- | --- |
 | `/` | Tasks |
 | `/tasks/{id}` | One task |
+| `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
@@ -79,8 +80,8 @@ seconds and notes how many task records it could not read. **Start a task** is
 The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a
 watcher that is not running, a config that does not load), and:
 
-- **Seats**: state, role, harness, provider, tree and branch, with links to the seat's **Inbox** and
-  **Terminal**. A seat the workbench holds while the lead types is noted (see
+- **Seats**: state, role, harness, provider, tree and branch, with links to the
+  [seat's page](#one-seat) (**Inspect**), its **Inbox** and its **Terminal**. A seat the workbench holds while the lead types is noted (see
   [Seat terminal](#seat-terminal)).
 - **Rounds**: each round's sha (a link to its [hand-in](#hand-ins)), outcome and each reader's
   verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
@@ -100,6 +101,26 @@ Action results show in the page, not as a new one, with the status the CLI's out
 `400` for a form that is incomplete or does not parse, `404` for an unknown task, `409` for a
 refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
 detail is only in serve's log.
+
+### One seat
+
+`/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat>` for the live run, else the newest stopped
+record, or with `?uuid=` that run's alone. It shows the seat's generations with their launch policy,
+outcome, spend and count of denied requests, and what munsu can do with its harness, with the reason
+for each thing it cannot, such as fork and rewind. What no record holds reads **unknown**. It shows
+no conversation id, argument or tool payload; see [Seat sessions](api.md#seat-sessions).
+
+On a live task it also offers:
+
+- **Put on hold** and **Take off hold**: `munsu hold [--off] <id>/<seat>`. While you type in the seat's
+  terminal its hold stays on, and taking it off here is refused with `409`. A key that failed to
+  reach the pane can still count as typing until you close that terminal page.
+- **Release held messages**, while the mail cap holds some: `munsu release <id>/<seat>`.
+- **Restart**, once you check that it ends the current generation: `munsu restart <id>/<seat>`, with
+  **start a new conversation** for `--fresh`. It needs a ready watcher.
+
+Each posts the run and generation the page shows, as `--uuid` and `--gen`. If the seat has moved on
+since, it is refused with `409` and nothing changes; a form without both is `400`.
 
 ### Seat terminal
 

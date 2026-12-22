@@ -112,7 +112,7 @@
     });
   }
 
-  // The task page's state section, and a workflow run's, carries data-sig, which changes with its
+  // The task page's state section, a seat's, and a workflow run's, carries data-sig, which changes with its
   // state; the task page's carries data-live while the task is live. When the sig changes, a
   // refusal or a stop preview the page shows answers a state that is gone, so it goes. Once the
   // task stops (no data-live, or an inbox section marked data-ended), the forms only a live task
@@ -120,7 +120,7 @@
   var sig = null;
   function settle() {
     var state = document.getElementById("task-state");
-    var signed = state || document.getElementById("workflow-state");
+    var signed = state || document.getElementById("seat-state") || document.getElementById("workflow-state");
     if (signed) {
       var now = signed.dataset.sig;
       if (sig !== null && now !== sig) {

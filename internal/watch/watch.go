@@ -30,6 +30,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 const (
@@ -855,7 +856,7 @@ func (w *watcher) remote(t *task.Task, k task.NoticeKey, text string) {
 		return
 	}
 	c := plugin.Call{Hook: hook.Notice, Event: hook.Notice.Event(t.UUID, k.String()), Project: t.Project,
-		Context: hook.NoticeContext{Task: k.ID, Project: about.Project, Seat: seat, Kind: k.Kind.String(), Key: k.String(), NeedsHuman: k.Kind.NeedsHuman(),
+		Context: sdk.NoticeContext{Task: k.ID, Project: about.Project, Seat: seat, Kind: k.Kind.String(), Key: k.String(), NeedsHuman: k.Kind.NeedsHuman(),
 			SeatText: esc.Strip(text)}}
 	err = cmp.Or(t.Dir().Mkdir(t.Dir().Hooks()), t.Dir().WriteFile(mark, []byte(text), 0o600))
 	if err != nil {

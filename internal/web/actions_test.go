@@ -368,6 +368,14 @@ func TestTaskActions(t *testing.T) {
 			noErr(t, store.WriteYAML(tk.Dir().TaskYAML(), tk))
 		}
 	}
+	// at posts to seat soldier-1's sub path, from a page that showed uuid and gen.
+	at := func(sub, uuid, gen string, more ...string) call {
+		f := url.Values{"uuid": {uuid}, "gen": {gen}}
+		for _, k := range more {
+			f.Set(k, "1")
+		}
+		return call{"POST", "/tasks/fix.login/seats/soldier-1/" + sub, hx, f}
+	}
 	pending := func() string { return filepath.Join(live().SeatDir("soldier-1").Handin(), "req-1") }
 
 	for _, c := range []struct {
@@ -463,6 +471,37 @@ func TestTaskActions(t *testing.T) {
 				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"}}))
 		}, board, 200, []string{in("ready"), "data-queued=\"next.one\" data-in=\"queued\"", "queued ready", "data-queued=\"bad.one\"", "queued failed", "its seat did not spawn", "queued</dt><dd>2<"},
 			[]string{"data-task=\"next.one\"", "href=\"/tasks/next.one\""}},
+		{"task page links each seat's page on its run", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
+			[]string{"href=\"/tasks/fix.login/seats/soldier-1?uuid={run}\""}, nil},
+		{"seat page shows its generation, policy and capabilities", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil} }, 200,
+			[]string{"<!doctype html>", "data-gen=\"1\"", "data-session=\"1\" data-outcome=\"open\"", "pane · write", "spent</dt><dd>unknown", "requests denied</dt><dd>unknown", "data-capability=\"fork\" data-state=\"unsupported\"",
+				"name=\"uuid\" value=\"{run}\"", "name=\"gen\" value=\"1\"", "hx-get=\"/tasks/fix.login/seats/soldier-1?uuid={run}\"", "Put on hold"},
+			[]string{"data-held", "Release held", "fakeagent"}},
+		{"seat page refresh is its state alone", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=" + run, hx, nil} }, 200, []string{"id=\"seat-state\""}, []string{"<!doctype html>"}},
+		{"seat page of another run is 404", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=other", nil, nil} }, 404, []string{"No such task", "has no run other"}, nil},
+		{"seat page of no seat is refused", nil, func() call { return call{"GET", "/tasks/fix.login/seats/nobody", nil, nil} }, 409, []string{"has no seat nobody"}, nil},
+		{"hold with no generation is 400", nil, func() call { return at("hold", run, "") }, 400, []string{"no run and generation"}, nil},
+		{"hold with no run is 400", nil, func() call { return at("hold", "", "1") }, 400, []string{"no run and generation"}, nil},
+		{"hold from a page of another run is refused", nil, func() call { return at("hold", "other", "1") }, 409, []string{">Why<", "not run other"}, nil},
+		{"hold from a page of another generation is refused", nil, func() call { return at("hold", run, "2") }, 409, []string{"generation 1 now, not 2"}, nil},
+		{"refused holds left the seat off hold", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", hx, nil} }, 200, []string{"Put on hold"}, []string{"data-held"}},
+		{"hold from the page puts it on", nil, func() call { return at("hold", run, "1") }, 200, []string{"soldier-1 is on hold"}, nil},
+		{"seat page shows the hold and its held mail", func() {
+			held := live().SeatDir("soldier-1").Held()
+			noErr(t, os.MkdirAll(held, 0o700))
+			noErr(t, os.WriteFile(filepath.Join(held, "m1"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("hi\n")), 0o600))
+		}, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", hx, nil} }, 200, []string{"data-held", "Take off hold", "1 message held", "Release held messages"}, nil},
+		{"hold off from the page takes it off", nil, func() call { return at("hold", run, "1", "off") }, 200, []string{"soldier-1 is off hold"}, nil},
+		{"release from a page of another generation is refused", nil, func() call { return at("release", run, "2") }, 409, []string{"generation 1 now, not 2"}, nil},
+		{"release from the page releases", nil, func() call { return at("release", run, "1") }, 200, []string{"released 1 held message", "the watcher delivers them"}, nil},
+		{"release with none held says so", nil, func() call { return at("release", run, "1") }, 200, []string{"had no held messages"}, nil},
+		{"restart unconfirmed is 400", nil, func() call { return at("restart", run, "1", "fresh") }, 400, []string{"ends the seat"}, nil},
+		{"restart with the watcher down is refused", r.down, func() call { return at("restart", run, "1", "confirm", "fresh") }, 409, []string{"watcher is stopped"}, nil},
+		{"restart from a page of another run is refused", func() { r.up(t) }, func() call { return at("restart", "other", "1", "confirm", "fresh") }, 409, []string{"not run other"}, nil},
+		{"restart from the page starts a generation", nil, func() call { return at("restart", run, "1", "confirm", "fresh") }, 200, []string{"soldier-1 restarted"}, nil},
+		{"the same restart again is refused", nil, func() call { return at("restart", run, "1", "confirm", "fresh") }, 409, []string{"generation 2 now, not 1"}, nil},
+		{"seat page shows both generations", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", hx, nil} }, 200,
+			[]string{"data-gen=\"2\"", "data-session=\"2\" data-outcome=\"open\"", "data-session=\"1\" data-outcome=\"replaced\""}, []string{"data-session=\"3\""}},
 		{"stop preview while a seat reads unknown is refused", func() { r.host.setUnknown(true) }, func() call {
 			return call{"POST", "/tasks/fix.login/stop/preview", hx, url.Values{}}
 		}, 409, []string{">Why<", "identity unknown", ">Next step<", "munsu attach"}, nil},
@@ -484,6 +523,9 @@ func TestTaskActions(t *testing.T) {
 		{"a stopped run opened by its uuid stays on that run", nil, func() call { return call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "hx-get=\"/tasks/fix.login?uuid={run}\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\""},
 			[]string{"/stop/preview", "/review\"", "action=\"/send\""}},
+		{"a stopped run's seat page is read-only", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=" + run, nil, nil} }, 200,
+			[]string{"read-only", "data-session=\"2\" data-outcome=\"stopped\""}, []string{"soldier-1/restart", "soldier-1/hold", "soldier-1/terminal"}},
+		{"hold of a stopped run is 404", nil, func() call { return at("hold", run, "2") }, 404, []string{"No such task"}, nil},
 		{"activity keeps the stopped run's events", nil, func() call { return call{"GET", "/activity?task=fix.login&kind=task.stopped", nil, nil} }, 200,
 			[]string{"data-run=\"{run}\"", "task.stopped"}, []string{"No event matches"}},
 		{"agents lists no seat once the run stops", nil, agents, 200, []string{"No live seat", "Seats of live runs: 0<"}, []string{"data-agent="}},
@@ -559,6 +601,8 @@ func TestTaskActions(t *testing.T) {
 		{"POST", "/tasks/fix.login/review", same, nil},
 		{"POST", "/tasks/fix.login/dismiss", same, url.Values{"seat": {reader}}},
 		{"GET", "/tasks/fix.login/events?follow=1", map[string]string{"Accept": "text/event-stream"}, nil},
+		{"GET", "/tasks/fix.login/seats/soldier-1", map[string]string{"HX-Request": "true"}, nil},
+		at("hold", "x", "1"), at("release", "x", "1"), at("restart", "x", "1", "confirm"),
 	} {
 		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
 			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)

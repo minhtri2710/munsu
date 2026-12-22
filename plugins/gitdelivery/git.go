@@ -21,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 //go:embed plugin.yaml
@@ -34,7 +35,7 @@ var (
 )
 
 type call struct {
-	Context hook.DeliveryContext `json:"context"`
+	Context sdk.DeliveryContext `json:"context"`
 	Config  struct {
 		Remote       string `json:"remote"`
 		BranchPrefix string `json:"branch_prefix"`
@@ -50,7 +51,7 @@ func Main(_ hook.Hook, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	status, complete := req.deliver(ctx)
-	return json.NewEncoder(out).Encode(hook.Response{OK: true, Status: status, Complete: complete})
+	return json.NewEncoder(out).Encode(sdk.Response{OK: true, Status: status, Complete: complete})
 }
 
 func (req call) deliver(ctx context.Context) (string, bool) {

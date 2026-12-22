@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 // pendingApply is tasks/.done/<id>.<seconds>/pending-apply.yaml: the stop apply calls with
@@ -34,7 +35,7 @@ type pendingApply struct {
 func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
 	var ran, failed, why, enable, off []string
 	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: hook.Stop, Event: p.Event, Project: t.Project,
-		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
+		Context: sdk.StopContext{Task: t.ID, Discard: p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
 		switch {
 		case r.OK:

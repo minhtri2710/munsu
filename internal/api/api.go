@@ -83,6 +83,7 @@ func handler(s *server, creds *Creds) http.Handler {
 		list(w, r)
 	})
 	mux.HandleFunc("/v1/tasks/{id}", route(http.MethodGet, s.get))
+	mux.HandleFunc("/v1/tasks/{id}/seats/{seat}", route(http.MethodGet, s.seat))
 	mux.HandleFunc("/v1/tasks/{id}/events", route(http.MethodGet, s.events))
 	mux.HandleFunc("/v1/activity", route(http.MethodGet, s.activity))
 	mux.HandleFunc("/v1/cost", route(http.MethodGet, s.cost))
@@ -231,6 +232,16 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.taskError(w, err, nil)
+}
+
+// seat serves task.Inspect: the live run's seat, else its newest record's, or that of run uuid.
+func (s *server) seat(w http.ResponseWriter, r *http.Request) {
+	in, err := task.Inspect(task.Env{Home: s.home}, r.PathValue("id")+"/"+r.PathValue("seat"), r.URL.Query().Get("uuid"))
+	if err != nil {
+		s.taskError(w, err, nil)
+		return
+	}
+	send(w, http.StatusOK, in)
 }
 
 func (s *server) env(w http.ResponseWriter) (task.Env, bool) {

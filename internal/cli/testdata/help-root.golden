@@ -35,6 +35,8 @@
     hold <id>/<seat> [--flags]          Stop ringing a seat's pane while you
                                         type in it
     inbox [<id>] [--flags]              Print and ack messages
+    inspect <id>/<seat> [--flags]       Show one seat's generations, hold and
+                                        capabilities
     observe <pane> [--flags]            Show an agent pane munsu did not launch
                                         in a task, read-only
     release <id>/<seat> [--flags]       Deliver a seat's messages held by the

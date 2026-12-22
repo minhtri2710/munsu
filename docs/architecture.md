@@ -61,6 +61,7 @@ A `headless` block with `format: acp` runs an [Agent Client Protocol](https://ag
 | [`internal/pane`](../internal/pane), [`internal/harness`](../internal/harness), [`internal/proc`](../internal/proc) | Host operations, harness launch and screen signals, and process identity. |
 | [`internal/config`](../internal/config), [`internal/layout`](../internal/layout), [`internal/asset`](../internal/asset) | Settings, layout schema, and user/embedded asset lookup. |
 | [`internal/snapshot`](../internal/snapshot), [`internal/dashboard`](../internal/dashboard) | Shared status model and Bubble Tea dashboard. |
+| [`sdk`](../sdk), [`sdk/example`](../sdk/example) | The plugin wire types, shared by the host, the first-party plugins and outside plugins in Go, and an example plugin. |
 | [`internal/plugin`](../internal/plugin), [`internal/plugin/hook`](../internal/plugin/hook), [`plugins/notify`](../plugins/notify), [`plugins/githubdelivery`](../plugins/githubdelivery) | Executable plugin protocol, its hook names, and first-party notification and GitHub PR delivery plugins. |
 | [`internal/desktop`](../internal/desktop), [`internal/ui`](../internal/ui), [`internal/esc`](../internal/esc), [`internal/refusal`](../internal/refusal) | Desktop notifications, terminal formatting and escape handling, and errors with suggested next steps. |
 | [`internal/testwait`](../internal/testwait) | Polling helper for tests. |

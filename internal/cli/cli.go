@@ -200,7 +200,7 @@ munsu dashboard`,
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.evidenceCmd(), a.dismissCmd(), a.deliveryCmd(), a.restartCmd(),
 		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.discoverCmd(), a.observeCmd(), a.adoptCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.deviceCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
-		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
+		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.inspectCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
 	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()

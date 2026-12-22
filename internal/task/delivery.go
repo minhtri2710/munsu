@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 type delivery struct {
@@ -277,7 +278,7 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 	}
 	rslt := e.Plugins.Run(ctx, []string{name}, plugin.Call{Hook: hook.Delivery,
 		Event: hook.Delivery.Event(t.UUID, "poll"), Project: t.Project,
-		Context: hook.DeliveryContext{Task: t.ID, UUID: t.UUID, SHA: state.SHA, BaseBranch: t.BaseBranch,
+		Context: sdk.DeliveryContext{Task: t.ID, UUID: t.UUID, SHA: state.SHA, BaseBranch: t.BaseBranch,
 			Primary: e.Config.Projects[t.Project].Path, Live: live}})
 	if ctx.Err() != nil {
 		state.Uncertain = true

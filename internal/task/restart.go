@@ -16,6 +16,12 @@ import (
 // and --harness picks another harness from the role's list. by is the seat of a manage
 // request (lockFor), or "" for the lead's own restart.
 func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by string) error {
+	return RestartAt(ctx, e, id, name, Pin{}, fresh, harn, by)
+}
+
+// RestartAt is Restart of the seat while it is at pin, read under the task flock: a restart
+// asked for a run or a generation that is gone kills and spawns nothing.
+func RestartAt(ctx context.Context, e Env, id, name string, pin Pin, fresh bool, harn, by string) error {
 	if err := ValidateID(id); err != nil {
 		return err
 	}
@@ -32,6 +38,9 @@ func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by s
 	defer lk.Unlock()
 	t, err := loadLocked(e, id)
 	if err != nil {
+		return err
+	}
+	if err := t.pinned(name, pin); err != nil {
 		return err
 	}
 	if err := t.restart(ctx, e, name, fresh, harn, nil); err != nil {

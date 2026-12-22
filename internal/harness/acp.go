@@ -22,6 +22,9 @@ const acpVersion = 1
 const (
 	acpResult = "acp_result"
 	acpTool   = "acp_tool"
+	// acpDenied is the type of the line a run's client writes for each request of the agent it
+	// denied, for Activity alone: the count is ACPLine's. It holds nothing of what was asked.
+	acpDenied = "acp_denied"
 )
 
 // acpMsg is one JSON-RPC 2.0 message: a request has a method and an id, a notification a
@@ -44,6 +47,8 @@ type acpClient struct {
 	// act gets an acpTool line for each tool call update, for Activity.
 	act io.Writer
 	id  int
+	// denials counts the agent's requests munsu denied.
+	denials int
 	// mu serializes writes to w and protects session for cancel (RunACP is the sole writer of
 	// session; cancel reads it under mu). dmu guards closed and coordinates deadline updates
 	// between cancel and RunACP's return without ever being held across I/O. cost, msgID, text,
@@ -72,9 +77,11 @@ type acpClient struct {
 // output that ends early is an error. Once ctx ends, a prompt in flight is sent session/cancel and
 // gets grace to end its turn; then, or at once with none in flight, every read and write of the
 // agent stops, so a hung agent holds RunACP no longer. Each tool call update writes a line of its
-// kind and status alone to act, the run's live activity.
-func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt string, grace time.Duration) (Result, error) {
+// kind and status alone to act, the run's live activity, and each denied request an acpDenied one.
+// The result counts those requests, whether or not act took their lines.
+func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt string, grace time.Duration) (res Result, err error) {
 	c := &acpClient{ctx: ctx, sc: bufio.NewScanner(r), w: w, act: act}
+	defer func() { res.Denied = &c.denials }()
 	c.sc.Buffer(nil, 8<<20)
 	returned := make(chan struct{})
 	cancelDone := make(chan struct{})
@@ -130,7 +137,7 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 		} `json:"usage"`
 	}
 	text := []map[string]string{{"type": "text", "text": prompt}}
-	err := c.call("session/prompt", map[string]any{"sessionId": sess.SessionID, "prompt": text}, &done)
+	err = c.call("session/prompt", map[string]any{"sessionId": sess.SessionID, "prompt": text}, &done)
 	// A turn that fails still reports the cost its updates gave before.
 	var t tally
 	t.cost(c.cost, true)
@@ -142,7 +149,7 @@ func RunACP(ctx context.Context, r, w *os.File, act io.Writer, cwd, prompt strin
 	default:
 		t.tokens(u.Input, u.Output, u.CachedRead, u.CachedWrite)
 	}
-	res := Result{Usage: t.done()}
+	res = Result{Usage: t.done()}
 	if err == nil && done.StopReason != "end_turn" {
 		err = fmt.Errorf("the turn ended with %s", done.StopReason)
 	}
@@ -256,8 +263,9 @@ func (c *acpClient) write(m map[string]any) error {
 // refuses any other request: munsu offers the agent no file system or terminal.
 func (c *acpClient) answer(m acpMsg) error {
 	if m.Method != "session/request_permission" {
-		return c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID,
+		err := c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID,
 			"error": map[string]any{"code": -32601, "message": "munsu runs this agent read-only and offers no " + m.Method}})
+		return c.denied(err)
 	}
 	var p struct {
 		Options []struct {
@@ -274,7 +282,17 @@ func (c *acpClient) answer(m acpMsg) error {
 			}
 		}
 	}
-	return c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"outcome": outcome}})
+	err := c.send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"outcome": outcome}})
+	return c.denied(err)
+}
+
+// denied counts a request whose denial was sent, err nil, and writes its acpDenied line.
+func (c *acpClient) denied(err error) error {
+	if err == nil {
+		c.denials++
+		io.WriteString(c.act, `{"type":"`+acpDenied+"\"}\n")
+	}
+	return err
 }
 
 // update takes a session/update of the session: a reply chunk, a tool call, which ends the reply
@@ -338,7 +356,8 @@ func ACPLine(res Result, err error) []byte {
 		Cost       float64  `json:"total_cost_usd"`
 		Usage      usage    `json:"usage"`
 		Incomplete []string `json:"incomplete,omitempty"`
-	}{Type: acpResult, Result: res.Text, Cost: u.CostUSD, Usage: usage{u.InputTokens, u.OutputTokens}}
+		Denied     *int     `json:"denied,omitempty"`
+	}{Type: acpResult, Result: res.Text, Cost: u.CostUSD, Usage: usage{u.InputTokens, u.OutputTokens}, Denied: res.Denied}
 	if !u.Tokens {
 		l.Incomplete = append(l.Incomplete, "tokens")
 	}
