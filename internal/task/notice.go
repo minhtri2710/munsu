@@ -65,6 +65,7 @@ var (
 	NoticeHeld               = declare(NoticeKind{word: "held", hooks: true, seated: true, human: true})
 	NoticeSpawn              = declare(NoticeKind{word: "spawn", hooks: true, seated: true})
 	NoticeClose              = declare(NoticeKind{word: "close", hooks: true})
+	NoticeRepair             = declare(NoticeKind{word: "repair"})
 	NoticeLate               = declare(NoticeKind{word: "late", seated: true})
 	NoticeHandin             = declare(NoticeKind{word: "handin", seated: true})
 	NoticeRetrying           = declare(NoticeKind{word: "retrying", seated: true})
