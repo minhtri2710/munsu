@@ -63,6 +63,40 @@ test.describe("sign-in", () => {
   });
 });
 
+test.describe("search", () => {
+  test("finds a brief, live and stopped, and opens its task", async ({ page, rig }, info) => {
+    const id = "search." + info.project.name;
+    const word = "quokka-" + info.project.name;
+    rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", `Wait. ${word} <b>bold</b>`, "--wait=false");
+    try {
+      await signIn(page, rig);
+      await page.getByRole("link", { name: "Search tasks" }).click();
+      await expect(page).toHaveURL(rig.base + "/search");
+      await expect(page.getByText("Conversations with agents are not searched here")).toBeVisible();
+      await checkView(page, info, "search-form");
+
+      await page.getByLabel("Text").fill(word);
+      await page.getByRole("button", { name: "Search" }).click();
+      const hit = page.locator('[data-hit="brief"]');
+      await expect(hit).toContainText("live");
+      await expect(hit).toContainText(word + " <b>bold</b>");
+      await checkView(page, info, "search-hit");
+      await hit.getByRole("link", { name: id }).click();
+      await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?uuid=`));
+      await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
+    } finally {
+      rig.munsu("stop", id);
+    }
+
+    await page.goto(rig.base + "/search?q=" + word);
+    const hit = page.locator('[data-hit="brief"]');
+    await expect(hit).toContainText("stopped");
+    await hit.getByRole("link", { name: id }).click();
+    await expect(page).toHaveURL(new RegExp(`/tasks/${id}\\?uuid=`));
+    await expect(page.getByRole("heading", { level: 1 })).toContainText(id);
+  });
+});
+
 test.describe("other views", () => {
   test("devices, inbox and a missing page", async ({ page, rig, allowed }, info) => {
     await signIn(page, rig);

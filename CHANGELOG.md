@@ -24,6 +24,7 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
 - `munsu search <text>` finds text in the briefs, mail, hand-ins, reviews, check results and
   journals of live and stopped tasks, and with `--conversations` in agent conversations. It is
   lead only, reads in bounded pages with no index, and redacts secrets by pattern.
+- The workbench has a Search page over the same records, without agent conversations.
 - `scripts/release.sh <tag>` builds stamped darwin and linux binaries of an existing tag.
 - The workbench has a task board from queue to delivery, review and agent lists, a live
   activity feed and a cost page for headless runs. The API adds `/v1/activity` and `/v1/cost`.

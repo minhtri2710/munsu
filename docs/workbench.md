@@ -100,6 +100,21 @@ page cannot run or remove a changed schedule. Review the refreshed list before t
 Confirming **Remove** deletes the definition and state, not tasks already started. A broken
 schedule can still be removed if its files can be read and its name is valid.
 
+### Search
+
+`/search` (in the sidebar, the go-to palette and on the task board) finds a line of text in the
+briefs, mail, hand-ins, reviews, check results and journals of live and stopped tasks, filtered by
+project, task and kind. It reads what [`munsu search`](flows.md#search-task-text) reads, with the
+same matching, redaction and limits, except that it never searches conversations with agents: a
+request for them, or with any other parameter, is refused with 400. Search those in a terminal with
+`munsu search --conversations`.
+
+A hit shows its run, kind, seat, time where known and an excerpt, and links to the task page of
+that run. **Older results** goes on where a page ended; a page with no hit and that link has not
+searched everything. The page does not refresh itself. serve runs at most two searches at once and
+answers a third with 503, ends a read when the browser goes away, and logs no query or excerpt. The
+query is in the page's address, so it stays in the browser's history.
+
 ### One task
 
 The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a

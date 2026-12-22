@@ -30,7 +30,7 @@
   // pageEntries are the fixed pages and what this page links to: its seats' terminals and
   // inboxes, its hand-ins, its lead inbox.
   function pageEntries() {
-    var out = [entry("Tasks", "/", "Page"), entry("Reviews", "/reviews", "Page"), entry("Agents", "/agents", "Page"), entry("Workflows", "/workflows", "Page"), entry("Schedules", "/schedules", "Page"), entry("Activity", "/activity", "Page"), entry("Cost", "/cost", "Page"), entry("Start a task", "/#start", "Action"),
+    var out = [entry("Tasks", "/", "Page"), entry("Reviews", "/reviews", "Page"), entry("Agents", "/agents", "Page"), entry("Workflows", "/workflows", "Page"), entry("Schedules", "/schedules", "Page"), entry("Activity", "/activity", "Page"), entry("Cost", "/cost", "Page"), entry("Search", "/search", "Page"), entry("Start a task", "/#start", "Action"),
       entry("Inbox of every task", "/inbox", "Page"), entry("Devices", "/devices", "Page")];
     var seen = {};
     document.querySelectorAll(".content a.link[href^='/']").forEach(function (a) {

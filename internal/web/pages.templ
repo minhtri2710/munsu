@@ -23,6 +23,7 @@ var nav = []navItem{
 	{"schedules", "Schedules", "/schedules", true},
 	{"activity", "Activity", "/activity", true},
 	{"cost", "Cost", "/cost", true},
+	{"search", "Search", "/search", true},
 	{"inbox", "Inbox", "/inbox", false},
 	{"devices", "Devices", "/devices", false},
 }
@@ -149,7 +150,7 @@ templ overlays() {
 templ tasksPage(v boardView, projects []string) {
 	@shell("Tasks", "tasks") {
 		@startForm(projects, v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On())
-		<p class="links"><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a><a class="link" href="/schedules">Schedules</a></p>
+		<p class="links"><a class="link" href="/search">Search tasks</a><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a><a class="link" href="/schedules">Schedules</a></p>
 		@boardFilters(v, "/")
 		<label class="filter" data-task-filter>
 			<span class="visually-hidden">Filter tasks</span>

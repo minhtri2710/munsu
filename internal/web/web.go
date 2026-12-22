@@ -71,6 +71,8 @@ type server struct {
 	loginFails *failLimiter
 	terms      *terms
 	poll, idle time.Duration
+	// searches holds a slot for each search serve reads for.
+	searches chan struct{}
 }
 
 // New returns the workbench handler. It refuses a Config missing any field.
@@ -84,7 +86,7 @@ func New(c Config) (http.Handler, error) {
 	if o := c.Open; o != nil && (o.Codes == nil || o.Token == nil) {
 		return nil, errors.New("web: Open needs Codes and Token")
 	}
-	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
+	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
 	private.HandleFunc("GET /reviews", s.reviews)
@@ -117,6 +119,7 @@ func New(c Config) (http.Handler, error) {
 		private.Handle("GET /activity/events", s.liveEvents(c.Activity))
 	}
 	private.HandleFunc("GET /cost", s.cost)
+	private.HandleFunc("GET /search", s.search)
 	private.HandleFunc("GET /schedules", s.schedules)
 	private.HandleFunc("POST /schedules", s.addSchedule)
 	private.HandleFunc("POST /schedules/{name}/{action}", s.changeSchedule)

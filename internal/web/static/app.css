@@ -259,7 +259,9 @@ h2 { margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; colo
 .journal-kind { color: var(--strong); font-family: var(--mono); }
 .journal-who { color: var(--text-2); }
 .journal-detail { flex-basis: 100%; color: var(--text-2); overflow-wrap: anywhere; }
-.activity-rows .journal-row, .cost-rows .journal-row { align-items: center; }
+.activity-rows .journal-row, .cost-rows .journal-row, .search-rows .journal-row { align-items: center; }
+/* A page of hits is bounded, so it scrolls with the page. */
+.search-rows { max-height: none; }
 .cost-num { font: 600 13px/20px var(--mono); color: var(--strong); font-variant-numeric: tabular-nums; }
 
 .empty { padding: 40px 16px; text-align: center; color: var(--text-2); display: flex; flex-direction: column; gap: 6px; }

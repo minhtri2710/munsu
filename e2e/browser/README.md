@@ -47,7 +47,8 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   second time, and Revoke ends the device's sign-in.
 - `specs/views.spec.js` covers sign-in (refused, then accepted), the Devices page without
   `--lan`, the inbox of every task, a missing page and, on the desktop, the keyboard shortcuts
-  (`?`, `g t`, `g i`, `/`, Ctrl K and Esc).
+  (`?`, `g t`, `g i`, `/`, Ctrl K and Esc). It also searches for a word in a task's brief, live
+  and stopped, and opens the hit's task page.
 
 ## Prerequisites
 

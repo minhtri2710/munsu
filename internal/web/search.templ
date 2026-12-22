@@ -1,0 +1,76 @@
+package web
+
+import (
+	"net/url"
+	"time"
+)
+
+// searchPage is the search form and the hits of one page: live runs first, then stopped ones
+// newest first, each linking to the task page of its run. It never searches conversations and
+// does not refresh itself.
+templ searchPage(v searchView) {
+	@shell("Search", "search") {
+		<form class="board-filters" method="get" action="/search" role="search" aria-label="Search">
+			<label>
+				<span>Text</span>
+				<input type="search" name="q" value={ v.Query.Text } maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="a word or phrase"/>
+			</label>
+			@pick("project", "Project", v.Query.Project, v.Projects, "every project")
+			<label>
+				<span>Task</span>
+				<input name="task" value={ v.Query.Task } maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="every task"/>
+			</label>
+			@pick("kind", "Kind", v.Kind(), searchKinds, "every kind")
+			<div class="form-actions">
+				<button type="submit" class="quiet">Search</button>
+				if v.Page != nil {
+					<a class="link" href="/search">Clear</a>
+				}
+			</div>
+		</form>
+		<p class="muted">
+			Conversations with agents are not searched here; <code>munsu search --conversations</code> searches them in a terminal.
+		</p>
+		if v.Page != nil {
+			<section class="panel journal" aria-labelledby="search-h">
+				<h2 id="search-h">Hits</h2>
+				for _, n := range v.Page.Notes {
+					<p class="note">{ n }</p>
+				}
+				<ol class="journal-rows search-rows">
+					for _, h := range v.Page.Hits {
+						<li class="journal-row" data-hit={ h.Kind }>
+							<a class="link mono" href={ templ.SafeURL(pinned("/tasks/"+url.PathEscape(h.Task), h.UUID)) }>{ h.Task }</a>
+							if h.Live {
+								<span class="journal-who">live</span>
+							} else {
+								<span class="journal-who">stopped</span>
+							}
+							<span class="journal-who">{ h.Project }</span>
+							<span class="journal-kind">{ h.Kind }</span>
+							if h.Seat != "" {
+								<span class="journal-who">{ h.Seat }</span>
+							}
+							if !h.At.IsZero() {
+								<time class="journal-time" datetime={ h.At.Format(time.RFC3339) }>{ h.At.UTC().Format("2006-01-02 15:04:05") }</time>
+							}
+							<span class="journal-detail">{ h.Excerpt }</span>
+						</li>
+					}
+				</ol>
+				if len(v.Page.Hits) == 0 {
+					if v.Older != "" {
+						<p class="muted" data-none>No hit so far, and more is left to search.</p>
+					} else {
+						<p class="muted" data-none>No hit.</p>
+					}
+				}
+				if v.Older != "" {
+					<nav class="links pager" aria-label="Search pages">
+						<a class="link" href={ templ.SafeURL(v.Older) }>Older results</a>
+					</nav>
+				}
+			</section>
+		}
+	}
+}
