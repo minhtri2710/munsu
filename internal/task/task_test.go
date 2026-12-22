@@ -864,6 +864,12 @@ func TestStartRefusals(t *testing.T) {
 			p.Layout = "duo"
 			f.e.Config.Projects["p"] = p
 		}, "t1", ""},
+		{"cap that refuses a pane layout", 0, func(f *fixture) {
+			f.e.Config.Budgets.Workspace.MaxTokens = 1
+		}, "t1", "workspace budget: unknown spend for unmetered pane in t1; use a headless layout"},
+		{"cap on another project", 0, func(f *fixture) {
+			f.e.Config.Projects["q"] = config.Project{Budget: config.Budget{MaxTokens: 1}}
+		}, "t1", ""},
 		{"prompts file present", 0, func(f *fixture) {
 			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			os.MkdirAll(f.e.Home.Prompts(), 0o700)

@@ -1815,7 +1815,8 @@ func TestStopReusedID(t *testing.T) {
 		t.Fatalf("newest record %+v, want task %s: %v", r, last, err)
 	}
 	// Each run's journal moves into its own record and ends with its stop.
-	if evs, err := r.Dir().ReadEvents(0); err != nil || len(evs) != 2 || evs[0].Kind != taskdir.EventTaskStarted || evs[1].Kind != taskdir.EventTaskStopped || evs[1].Detail != string(StopCommand) {
+	if evs, err := r.Dir().ReadEvents(0); err != nil || len(evs) != 3 || evs[0].Kind != taskdir.EventTaskStarted || evs[1].Kind != taskdir.EventSeatLaunched || evs[1].Seat != "soldier-1" || evs[1].Gen != 1 ||
+		evs[2].Kind != taskdir.EventTaskStopped || evs[2].Detail != string(StopCommand) {
 		t.Fatalf("record events %+v: %v", evs, err)
 	}
 }

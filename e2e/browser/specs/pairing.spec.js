@@ -32,6 +32,7 @@ test("pair a device, then revoke it", async ({ page, rig, browser, allowed }, in
     await expect(phone).toHaveURL(rig.lanBase + "/");
     await expect(phone.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
     expect(phoneErrors, "the paired device's page errors").toEqual([]);
+    expect(await phone.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBe(0);
 
     // The code works once: a second pairing with it is refused.
     const again = await device.request.post(rig.lanBase + "/pair", {

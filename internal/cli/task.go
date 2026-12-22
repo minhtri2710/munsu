@@ -1170,6 +1170,7 @@ munsu dismiss fix.login/reviewer-2.r1 --sha <sha> --finding F1 -m "intentional r
 func (a *app) restartCmd() *cobra.Command {
 	var fresh bool
 	var harn string
+	var pin func() (task.Pin, error)
 	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat",
 		Long: "Kill and respawn the seat <seat> of task <id>: a new generation, its session resumed unless --fresh, that keeps its unread mail.", Args: a.pickArgs(1, 1), GroupID: "seat",
 		Example: `munsu restart fix.login/soldier-1
@@ -1177,6 +1178,10 @@ munsu restart fix.login/soldier-1 --fresh
 munsu restart fix.login/soldier-1 --harness claude`,
 		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Restart which seat?", true, "")
+			if err != nil {
+				return err
+			}
+			p, err := pin()
 			if err != nil {
 				return err
 			}
@@ -1190,7 +1195,7 @@ munsu restart fix.login/soldier-1 --harness claude`,
 			if err := a.ready(); err != nil {
 				return err
 			}
-			if err := a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(c.Context(), a.e, id, seat, fresh, harn, "") }); err != nil {
+			if err := a.spin("restarting "+id+"/"+seat, func() error { return task.RestartAt(c.Context(), a.e, id, seat, p, fresh, harn, "") }); err != nil {
 				return err
 			}
 			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good("restarted")) })
@@ -1199,6 +1204,7 @@ munsu restart fix.login/soldier-1 --harness claude`,
 		}}
 	c.Flags().BoolVar(&fresh, "fresh", false, "start a new harness session")
 	c.Flags().StringVar(&harn, "harness", "", "another harness from the role's list")
+	pin = a.pinFlags(c)
 	return c
 }
 

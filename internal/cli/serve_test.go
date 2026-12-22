@@ -105,8 +105,8 @@ func TestServeHandler(t *testing.T) {
 	if w := open("wrong"); w.Code != 401 || len(w.Result().Cookies()) > 0 {
 		t.Errorf("open with a wrong code: %d %v", w.Code, w.Result().Cookies())
 	}
-	if w := open(code); w.Code != 303 || w.Header().Get("Location") != "/" || withSession() != 200 {
-		t.Errorf("open with a live code: %d, want 303 to / and a session that admits", w.Code)
+	if w := open(code); w.Code != 200 || !strings.Contains(w.Body.String(), `content="0;url=/"`) || withSession() != 200 {
+		t.Errorf("open with a live code: %d, want a refresh to / and a session that admits", w.Code)
 	}
 	if w := open(code); w.Code != 401 || len(w.Result().Cookies()) > 0 {
 		t.Errorf("open with a used code: %d %v", w.Code, w.Result().Cookies())
@@ -216,11 +216,35 @@ func TestServeListeners(t *testing.T) {
 	if def := r.a.serveCmd().Flags().Lookup("listen").DefValue; !netip.MustParseAddrPort(def).Addr().IsLoopback() {
 		t.Errorf("--listen defaults to %s, not loopback", def)
 	}
+	// The desktop launcher holds a pipe open. Only a pipe qualifies, and EOF alone
+	// must stop serve even when the launcher cannot send a signal.
+	for _, pipe := range []bool{false, true} {
+		a := *r.a
+		a.out, a.err, a.environ = io.Discard, &lockedBuf{}, os.Environ()
+		in, w, err := os.Pipe()
+		noErr(t, err)
+		defer in.Close()
+		a.in = in
+		if !pipe {
+			dev, err := os.Open(os.DevNull)
+			noErr(t, err)
+			defer dev.Close()
+			a.in = dev
+		}
+		noErr(t, w.Close())
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		a.ctx = ctx
+		code := a.run([]string{"serve", "--listen", "127.0.0.1:0", "--parent-stdin"})
+		if a.ctx.Err() != nil || pipe && code != 0 || !pipe && (code == 0 || !strings.Contains(a.err.(*lockedBuf).String(), "pipe")) {
+			t.Errorf("parent pipe %t: exit %d: %v", pipe, code, a.err)
+		}
+		cancel()
+	}
 	out0, errs0, at, stop := startServe(t, r, "--listen", "127.0.0.1:0")
 	if m := regexp.MustCompile(`(http://127\.0\.0\.1:\d+)/open\?code=([A-Z2-7]{26})`).FindStringSubmatch(out0.String()); m == nil || m[1] != at ||
 		strings.Contains(errs0.String(), m[2]) {
 		t.Errorf("default serve printed no open link for %s, or logged its code: %s", at, out0)
-	} else if res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(m[0]); err != nil || res.StatusCode != 303 || len(res.Cookies()) == 0 {
+	} else if res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(m[0]); err != nil || res.StatusCode != 200 || len(res.Cookies()) == 0 {
 		t.Errorf("printed open link: %v %v", res, err)
 	}
 	if u, err := url.Parse(at); err != nil || u.Scheme != "http" || !netip.MustParseAddrPort(u.Host).Addr().IsLoopback() {

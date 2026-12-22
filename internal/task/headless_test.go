@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -269,12 +271,20 @@ func TestQueueBudgetWait(t *testing.T) {
 	if len(q) != 1 || q[0].State != QueueBlocked || !strings.Contains(strings.Join(q[0].Blocked, " "), "workflow "+run) {
 		t.Fatalf("budget wait: %+v", q)
 	}
-	f.e.Config.Budgets.Workflow.MaxTokens = 6
+	// Writing the same settings again is no reason to try: an attempt would move the retry time.
+	retryAt := func() time.Time {
+		t.Helper()
+		q, err := readQueue(f.e.Home)
+		noErr(t, err)
+		return q[0].BudgetWait.RetryAt
+	}
+	refused := retryAt()
+	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
 	noErr(t, DispatchQueue(ctx, f.e))
-	if IsTask(f.e.Home, k.ID) {
+	if IsTask(f.e.Home, k.ID) || !retryAt().Equal(refused) {
 		t.Fatal("queue retried before deadline")
 	}
-	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	f.e.Config.Budgets.Workflow.MaxTokens = 6
 	noErr(t, DispatchQueue(ctx, f.e))
 	tk, err := LoadAs(f.e, k.ID, k.UUID)
 	noErr(t, err)
@@ -288,6 +298,27 @@ func TestQueueBudgetWait(t *testing.T) {
 	}
 	if tk.Workflow != "" || tk.BudgetRun != run || tk.Admitted["soldier-1"] != 1 {
 		t.Fatalf("binding: %+v", tk)
+	}
+	// A quarantine writes the pins of the config a wait is judged against; -race sees a shared read.
+	f.fakePlugin("gate", "hooks: [done]", map[string]string{"done": "{}"})
+	wait := BudgetTimer(f.e)(ErrBudget)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.e.Plugins.Run(ctx, []string{"gate"}, plugin.Call{Hook: hook.Done, Event: hook.Done.Event(k.UUID, "race"), Project: "p"})
+	}()
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+		if !wait.Waiting(f.e) {
+			t.Fatal("a quarantine ended the wait")
+		}
+	}
+	if f.e.Plugins.Quarantine("gate") == "" {
+		t.Fatal("no quarantine ran")
 	}
 }
 

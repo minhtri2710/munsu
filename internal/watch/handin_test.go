@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -98,6 +99,17 @@ func TestOpenRoundCrashResumesReaders(t *testing.T) {
 		noErr(t, os.MkdirAll(string(f.sd("t1", r)), 0o700))
 		noErr(t, tk.Dir().WriteYAML(f.sd("t1", r).SeatYAML(), &taskdir.Seat{Role: "reviewer"}))
 	}
+
+	// A cap added since the crash refuses the readers: the hand-in waits and the lead is told.
+	f.e.Config.Budgets.Workspace.MaxTokens = 1
+	f.files()
+	f.files()
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r1")+"_") })
+	if got := f.handins("t1", "soldier-1"); !slices.Equal(got, []string{""}) || len(closes) != 1 || f.seat("t1", tk.Readers(1)[0]).Gen != 0 {
+		t.Fatalf("under a cap: hand-ins %q, lead %v", got, f.inbox("t1", "lead"))
+	}
+	f.e.Config.Budgets.Workspace.MaxTokens = 0
+	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
 
 	f.files()
 	for _, r := range tk.Readers(1) {

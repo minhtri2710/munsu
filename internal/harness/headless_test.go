@@ -67,7 +67,7 @@ func TestParseHeadless(t *testing.T) {
 		{"pi error then a retry that answers", FormatPi, piFailed + strings.SplitN(piRun, "\n", 7)[6], "PASS the diff is sound", "", Usage{1060, 30, 0.0025, true, true}},
 		{"pi message with no usage, then one with", FormatPi, `{"type":"message_end","message":{"role":"assistant","content":[]}}` + "\n" + strings.SplitN(piRun, "\n", 7)[6], "PASS the diff is sound", "", Usage{1050, 30, 0.0025, false, false}},
 		{"pi aborted", FormatPi, `{"type":"agent_settled","aborted":true}`, "", "aborted", Usage{}},
-		{"acp turn", FormatACP, string(ACPLine(Result{"PASS the diff is sound", Usage{100, 4, 0.25, true, true}}, nil)), "PASS the diff is sound", "", Usage{100, 4, 0.25, true, true}},
+		{"acp turn", FormatACP, string(ACPLine(Result{Text: "PASS the diff is sound", Usage: Usage{100, 4, 0.25, true, true}}, nil)), "PASS the diff is sound", "", Usage{100, 4, 0.25, true, true}},
 		{"acp turn that failed", FormatACP, string(ACPLine(Result{Usage: Usage{CostUSD: 0.1, Cost: true}}, errors.New("session/prompt failed: overloaded"))), "", "the run failed: session/prompt failed: overloaded", Usage{0, 0, 0.1, false, true}},
 		{"acp run that never ended its turn", FormatACP, "agent stderr\n", "", "no result line", Usage{}},
 		{"pi cut before it settles", FormatPi, strings.Split(piRun, "\n{\"type\":\"agent_settled\"")[0], "", "no result line", Usage{2050, 50, 0.0125, true, true}},
@@ -102,7 +102,8 @@ not json ` + secret + `
 {"type":"tool_execution_end","toolName":"bash","result":"` + secret + `","isError":true}
 ` + piRun, []string{"tool bash", "tool bash failed", "session started", "reply", "message ended, 100 in · 20 out tokens", "reply", "message ended, 50 in · 30 out tokens", "settled"}},
 		{"acp", FormatACP, `{"type":"acp_tool","kind":"execute","status":"in_progress"}
-` + string(ACPLine(Result{secret, Usage{100, 4, 0.25, true, false}}, nil)), []string{"tool execute in_progress", "ended, 100 in · 4 out tokens"}},
+{"type":"acp_denied"}
+` + string(ACPLine(Result{Text: secret, Usage: Usage{100, 4, 0.25, true, false}}, nil)), []string{"tool execute in_progress", "munsu denied a request", "ended, 100 in · 4 out tokens"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var got []string

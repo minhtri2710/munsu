@@ -19,6 +19,19 @@ The workbench opens no seat pane without a ready watcher; run it as `munsu servi
 `munsu watch` does (see [Deployment](deployment.md#watcher)). To use it from a phone, see
 [Phones on the LAN](deployment.md#phones-on-the-lan).
 
+## Installing the workbench
+
+Use a fixed port (the default is 7373) and a browser that supports installing web apps. Open
+the loopback address or a trusted HTTPS origin. An untrusted certificate can prevent the
+service worker from installing even when the page opens. Over HTTPS a browser tab does not
+start an offline cache: only opening the installed app in standalone mode starts one. Support
+for installation varies by browser. A different port is another origin;
+installing from a temporary port leaves the app pointing at it the next time you start serve.
+
+Only versioned static files are available offline. Pages, task data, API replies, sign-in and
+pairing links are never saved by the worker. An open journal or activity view resumes from its
+cursor after a network interruption. No offline action is queued for delivery.
+
 ## Signing in
 
 Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` takes another literal
@@ -29,8 +42,10 @@ and no cookie, and a request from the LAN leaves the code alone. `/open` is neve
 referrer. With `--lan`, serve prints the link for `https://127.0.0.1:<port>` beside the pairing code.
 
 Otherwise (after the session ends, or in another browser) open `/`: a page navigation without a
-session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session` cookie (`HttpOnly`,
-`SameSite=Strict`, `Secure` over TLS, 12 hours). The session lives in serve's memory, so a restart of
+session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session_<port>` cookie (`HttpOnly`,
+`SameSite=Strict`, `Secure` over TLS, 12 hours). Including the listener port in the name prevents
+two local servers signing each other out. It is not a security boundary: browsers send cookies
+to all ports on the same host. The session lives in serve's memory, so a restart of
 serve or **Sign out** ends it, and the token itself is not kept. A session is bound to the token that opened it, so a SIGHUP reload that
 rotates the token ends it. A request that sends
 `Authorization: Bearer <api-token>` is admitted without a session. Any other request without
@@ -45,6 +60,7 @@ own cookie instead (see [below](#devices)).
 | --- | --- |
 | `/` | Tasks |
 | `/tasks/{id}` | One task |
+| `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
@@ -64,8 +80,8 @@ seconds and notes how many task records it could not read. **Start a task** is
 The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a
 watcher that is not running, a config that does not load), and:
 
-- **Seats**: state, role, harness, provider, tree and branch, with links to the seat's **Inbox** and
-  **Terminal**. A seat the workbench holds while the lead types is noted (see
+- **Seats**: state, role, harness, provider, tree and branch, with links to the
+  [seat's page](#one-seat) (**Inspect**), its **Inbox** and its **Terminal**. A seat the workbench holds while the lead types is noted (see
   [Seat terminal](#seat-terminal)).
 - **Rounds**: each round's sha (a link to its [hand-in](#hand-ins)), outcome and each reader's
   verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
@@ -86,6 +102,26 @@ Action results show in the page, not as a new one, with the status the CLI's out
 refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
 detail is only in serve's log.
 
+### One seat
+
+`/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat>` for the live run, else the newest stopped
+record, or with `?uuid=` that run's alone. It shows the seat's generations with their launch policy,
+outcome, spend and count of denied requests, and what munsu can do with its harness, with the reason
+for each thing it cannot, such as fork and rewind. What no record holds reads **unknown**. It shows
+no conversation id, argument or tool payload; see [Seat sessions](api.md#seat-sessions).
+
+On a live task it also offers:
+
+- **Put on hold** and **Take off hold**: `munsu hold [--off] <id>/<seat>`. While you type in the seat's
+  terminal its hold stays on, and taking it off here is refused with `409`. A key that failed to
+  reach the pane can still count as typing until you close that terminal page.
+- **Release held messages**, while the mail cap holds some: `munsu release <id>/<seat>`.
+- **Restart**, once you check that it ends the current generation: `munsu restart <id>/<seat>`, with
+  **start a new conversation** for `--fresh`. It needs a ready watcher.
+
+Each posts the run and generation the page shows, as `--uuid` and `--gen`. If the seat has moved on
+since, it is refused with `409` and nothing changes; a form without both is `400`.
+
 ### Seat terminal
 
 A running pane seat of a live task opens in xterm.js, for tmux and herdr hosts. The page streams the
@@ -94,10 +130,17 @@ reach the seat byte for byte, and a key bar of **Esc**, **Tab**, **Ctrl-C**, the
 covers what a phone keyboard lacks. [Seat terminal](api.md#seat-terminal) has the details of how
 input is delivered.
 
+- **Interrupted typing.** A refused batch discards queued keys and pauses input until you
+  choose **Resume typing**. A lost connection discards them and closes the writable view;
+  **Reopen terminal** starts a fresh one. Check the screen before typing again: an in-flight
+  batch might already have reached the seat. A restart ends the old pane view; keys never
+  carry into the new generation. Read-only views can reconnect automatically.
 - **Auto-hold.** The first key puts the seat on hold, as `munsu hold` does, so the watcher rings no
   doorbell into your typing. The hold comes off about 5 seconds after the last key, when the page
   is left or loses its connection, when the session ends, or when the task stops. It takes off
   only a hold the typing put on; a hold you placed with `munsu hold` stays.
+  If you remove the hold with `munsu hold --off`, the watcher can ring until the next key
+  puts the hold back.
 - **Journal.** Each typing session appends `terminal.typing` at its first key and `terminal.typed`
   at its end, with how it ended, the bytes and posts typed, its length and what happened to the
   hold. The text typed is never recorded.

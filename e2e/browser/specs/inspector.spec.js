@@ -1,0 +1,63 @@
+// A seat's page at each viewport: its generation, policy and capabilities, a hold the CLI sees, an
+// action from a page of another generation refused in place, and a confirmed restart, which the
+// page follows without a reload.
+import { test, expect, signIn, mark, checkView } from "../fixtures.js";
+
+test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page, rig, allowed }, info) => {
+  const id = "inspect." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.", "--wait=false");
+  const inspect = () => rig.json("inspect", id + "/soldier-1");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id);
+  await expect(page.locator('[data-seat="soldier-1"] .pill')).toHaveText("alive", { timeout: 60_000 });
+  await page.locator('[data-seat="soldier-1"]').getByRole("link", { name: "Inspect" }).click();
+  await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1?uuid=${inspect().uuid}`);
+  const state = page.locator("#seat-state");
+  const outcome = page.locator("#outcome");
+  await expect(state).toHaveAttribute("data-gen", "1");
+  await expect(page.locator('[data-session="1"]')).toContainText("pane · write");
+  await expect(page.locator('[data-session="1"]')).toContainText("unknown");
+  await expect(page.locator('[data-capability="fork"]')).toHaveAttribute("data-state", "unsupported");
+  await expect(page.locator('[data-capability="rewind"]')).toHaveAttribute("data-state", "unsupported");
+  await checkView(page, info, "seat");
+  const kept = await mark(page);
+
+  // The hold the page puts on is munsu's own, and comes off the same way.
+  await page.getByRole("button", { name: "Put on hold" }).click();
+  await expect(outcome).toContainText("is on hold");
+  expect(inspect().hold, "munsu inspect shows the hold").toBe(true);
+  await expect(state.locator("[data-held]")).toBeVisible();
+  await page.getByRole("button", { name: "Take off hold" }).click();
+  await expect(outcome).toContainText("is off hold");
+  expect(inspect().hold, "munsu inspect shows the hold came off").toBe(false);
+
+  // A page that shows another generation than the seat's changes nothing. The boxes checked before
+  // a refresh stay checked.
+  const restart = page.locator("form").filter({ has: page.getByRole("button", { name: "Restart" }) });
+  await restart.getByText("end generation 1").click();
+  await restart.getByText("start a new conversation").click();
+  await page.evaluate(() => { document.getElementById("seat-state").dataset.seen = "1"; });
+  await expect(page.locator("#seat-state:not([data-seen])")).toBeVisible({ timeout: 30_000 });
+  await expect(restart.locator('[name="confirm"]')).toBeChecked();
+  allowed.push(/status of 409 .*\/restart\)$/);
+  await restart.evaluate((f) => { f.querySelector('[name="gen"]').value = "7"; });
+  await restart.getByRole("button", { name: "Restart" }).click();
+  await expect(outcome.locator(".outcome-refused")).toContainText("generation 1 now, not 7");
+  expect(inspect().gen, "a refused restart started a generation").toBe(1);
+  await checkView(page, info, "seat-refused");
+
+  await restart.evaluate((f) => { f.querySelector('[name="gen"]').value = "1"; });
+  await restart.getByRole("button", { name: "Restart" }).click();
+  await expect(outcome).toContainText("restarted", { timeout: 60_000 });
+  await expect(state).toHaveAttribute("data-gen", "2");
+  await expect(page.locator('[data-session="1"]')).toHaveAttribute("data-outcome", "replaced");
+  await expect(restart.locator('[name="confirm"]')).not.toBeChecked();
+  expect(await kept.same(), "the seat page reloaded").toBe(true);
+  await checkView(page, info, "seat-restarted");
+
+  // Once the task stops the page stays on that run, read-only.
+  rig.munsu("stop", id, "--discard");
+  await expect(state).toContainText("read-only", { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: "Restart" })).toHaveCount(0);
+  await checkView(page, info, "seat-stopped");
+});

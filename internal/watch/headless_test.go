@@ -213,15 +213,23 @@ func TestHeadlessReader(t *testing.T) {
 					t.Fatalf("event %d has seq %d", i, ev.Seq)
 				}
 				kind := ev.Kind + " " + ev.Seat + ev.Detail
+				if p := ev.Policy; p != nil {
+					kind = fmt.Sprintf("%s %s gen=%d %s %s %s isolated=%v resumed=%v", ev.Kind, ev.Seat, ev.Gen, ev.Harness, p.Mode, p.Access, p.Isolated, p.Resumed)
+				}
+				// Only a run munsu is the client of tells what was denied, here nothing.
+				if ev.Usage != nil && (ev.Denied != nil) != tc.acp || ev.Denied != nil && *ev.Denied != 0 {
+					t.Fatalf("event %+v has denials %v", ev, ev.Denied)
+				}
 				if u := ev.Usage; u != nil {
 					kind += fmt.Sprintf(" r%d gen=%d %s %d/%d $%g incomplete=%d,%d", ev.Round, ev.Gen, ev.Harness, u.InputTokens, u.OutputTokens, u.CostUSD, u.TokensIncomplete, u.CostIncomplete)
 				}
 				kinds = append(kinds, kind)
 			}
-			wantKinds, completed := []string{"task.started ", "round.opened " + rd[0].Sha}, "headless.completed reviewer-1.r1 r1 gen=1 "+st.Harness+" 7/3 $0.5 incomplete=0,0"
+			launched := "seat.launched reviewer-1.r1 gen=1 " + st.Harness + " headless read isolated=true resumed=false"
+			wantKinds, completed := []string{"task.started ", "seat.launched soldier-1 gen=1 fake pane write isolated=true resumed=false", "round.opened " + rd[0].Sha, launched}, "headless.completed reviewer-1.r1 r1 gen=1 "+st.Harness+" 7/3 $0.5 incomplete=0,0"
 			switch {
 			case tc.restart:
-				wantKinds = append(wantKinds, completed, strings.Replace(completed, "gen=1", "gen=2", 1))
+				wantKinds = append(wantKinds, completed, strings.Replace(launched, "gen=1", "gen=2", 1), strings.Replace(completed, "gen=1", "gen=2", 1))
 			case tc.hang && tc.done == "":
 				wantKinds = append(wantKinds, "headless.completed reviewer-1.r1failed r1 gen=1 "+st.Harness+" 0/0 $0.5 incomplete=1,0")
 			case tc.hang:

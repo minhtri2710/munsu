@@ -42,6 +42,7 @@ successful reload use the new ones. Ctrl-C or `SIGTERM` stops serve.
 | `GET /v1/tasks` | `200` with `tasks` (live only) and `skipped` (unreadable live task records). |
 | `GET /v1/tasks/{id}` | `200` with the live task, or its newest stopped record. |
 | `GET /v1/tasks/{id}/events` | `200` with the task's journal (see [Task events](#task-events)). |
+| `GET /v1/tasks/{id}/seats/{seat}` | `200` with one seat's run, generations, hold and capabilities (see [Seat sessions](#seat-sessions)). |
 | `POST /v1/tasks` | Start from `{"id":"fix.login","project":"app","brief":"Fix the redirect"}` (optional `layout` and `harness`); `201` with the live task and its `Location`, or `202` with the queued task when capacity is full. |
 | `POST /v1/tasks/{id}/stop` | Stop with `{"uuid":"<current task UUID>"}`; `200` with the stopped task. No discard or child overrides. |
 
@@ -65,13 +66,38 @@ printf 'Authorization: Bearer %s\n' "$(cat ~/.munsu/secrets/api-token)" |
   curl -fsS -H @- http://127.0.0.1:7373/v1/tasks
 ```
 
+### Seat sessions
+
+`GET /v1/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat> --json`: the live run's seat, else
+the newest stopped record's, or with `?uuid=` that run's alone. It is read from `seat.yaml` and the
+task's journal and runs no harness.
+
+- `uuid` and `gen` name the run and the seat's generation, one more for each start of its harness.
+  Give both to `munsu hold`, `release` or `restart` as `--uuid` and `--gen`, and the command is
+  refused, changing nothing, once either has moved on.
+- `sessions` is up to 100 generations, newest first, with `omitted` the count of older ones. Each
+  has `gen`, `harness`, `launched`, `policy`, `outcome`, and `why`, `ended`, `usage` and `denied`
+  where a record holds them. `outcome` is `completed` or `failed` (a headless run munsu counted),
+  `replaced` (a later generation followed and how this one ended is not recorded), `exited`,
+  `retired`, `stopped`, `uncertain` (its launch was cut short), `waiting` (its harness has not
+  started) or `open` (it started and no end is recorded, which does not say that it lives).
+- An absent field is unknown, not zero. `launch_unknown` marks a generation with no
+  `seat.launched` event, from before munsu recorded them or cut off by a crash.
+- `denied` is a count alone: munsu records neither the tool nor what it was asked. Conversation
+  ids and arguments are left out too.
+- `capabilities` is what munsu can do with the seat's harness, as `munsu harness capabilities`
+  prints it; `capabilities_unknown` takes its place when the adapter no longer loads.
+
+A run or task that is not there is `404`; a seat the task does not have, or that was never spawned,
+is `409`.
+
 ### Task events
 
 `GET /v1/tasks/{id}/events` reads the task's append-only journal, `events.jsonl` (see
 [state](state.md)): the live task's, or the newest stopped record's when the id is not live. Each
-event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, and a `headless.completed` event also has `gen`, `harness` and `usage`; `seq` starts at 1
+event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, a `seat.launched` event also has `gen`, `harness` and `policy` (`mode`, `access`, `isolated`, `resumed`, and `model` and `effort` when set), and a `headless.completed` event also has `gen`, `harness`, `usage` and, for an ACP run that wrote its result, failed or not, `denied`, how many requests munsu denied; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
-`task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`,
+`task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`, `seat.launched`,
 `headless.completed`, `checks.passed`, `checks.failed`, `delivery.retried`, `terminal.typing`, `terminal.typed` (see [Seat terminal](#seat-terminal)) and `task.stopped`; ignore kinds you do not know. A task started before the
 journal existed has no events.
 

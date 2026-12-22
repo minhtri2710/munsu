@@ -1,6 +1,7 @@
 package task
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,14 +17,15 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"go.yaml.in/yaml/v3"
 )
 
 // ErrBudget means admission refused before a chargeable effect. A queue waits
 // on this rather than recording a failed launch or consuming a retry.
 var ErrBudget = errors.New("budget refused admission")
 
-// ErrRoundBudget only marks a refusal before any round mutation. A
-// generation mismatch after AppendRounds must never undo a launch claim.
+// ErrRoundBudget only marks a refusal before a round or its readers change
+// anything. A generation mismatch after AppendRounds must never undo a claim.
 var ErrRoundBudget = errors.New("budget refused before opening round")
 
 func beforeRound(err error) error {
@@ -36,33 +38,42 @@ func beforeRound(err error) error {
 // BudgetWait is a pre-effect refusal. Neither time nor a config edit
 // authorizes a launch; they only let the watcher try admission again.
 type BudgetWait struct {
-	Reason  string      `yaml:"reason"`
-	RetryAt time.Time   `yaml:"retry_at"`
-	Config  store.Stamp `yaml:"config"`
+	Reason  string    `yaml:"reason"`
+	RetryAt time.Time `yaml:"retry_at"`
+	// Config is the digest of the settings the refusing admission read (configDigest).
+	Config string `yaml:"config"`
 }
 
-func configStamp(e Env) store.Stamp {
-	fi, err := os.Lstat(e.Home.Config())
-	if err != nil {
-		return store.Stamp{}
+// configDigest names by content the settings an admission reads: budgets, defaults and projects.
+// It never reads the whole config, whose plugin pins a quarantine writes in place. A reload
+// replaces e.Config, and yaml sorts map keys, so equal settings give one digest.
+func configDigest(e Env) string {
+	var read struct {
+		Budgets  config.Budgets
+		Defaults config.Defaults
+		Projects map[string]config.Project
 	}
-	return store.StampOf(fi)
+	if c := e.Config; c != nil {
+		read.Budgets, read.Defaults, read.Projects = c.Budgets, c.Defaults, c.Projects
+	}
+	// Marshal cannot fail: a loaded config holds only plain fields and values the decoder made.
+	data, _ := yaml.Marshal(read)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func (w *BudgetWait) String() string {
-	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or on a config edit"
+	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or once config.yaml's budgets, defaults or projects change"
 }
 
 func (w *BudgetWait) Waiting(e Env) bool {
-	return w != nil && time.Now().Before(w.RetryAt) && configStamp(e) == w.Config
+	return w != nil && time.Now().Before(w.RetryAt) && configDigest(e) == w.Config
 }
 
-// BudgetTimer snapshots the config before the operation: an edit during a
-// long admission scan must wake the wait too.
+// BudgetTimer times an admission with e, whose wait holds for e's config only.
 func BudgetTimer(e Env) func(error) *BudgetWait {
-	stamp, began := configStamp(e), time.Now()
+	began := time.Now()
 	return func(err error) *BudgetWait {
-		return &BudgetWait{Reason: err.Error(), RetryAt: time.Now().Add(max(30*time.Second, 10*time.Since(began))).UTC(), Config: stamp}
+		return &BudgetWait{Reason: err.Error(), RetryAt: time.Now().Add(max(30*time.Second, 10*time.Since(began))).UTC(), Config: configDigest(e)}
 	}
 }
 

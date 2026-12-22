@@ -112,7 +112,7 @@ func TestLANAuth(t *testing.T) {
 		t.Errorf("device cookie %+v; want HttpOnly, Secure, SameSite=Strict, a long Max-Age", phone)
 	}
 	login := l.do(lanReq{method: "POST", path: "/login", from: loopPeer, form: url.Values{"token": {token}}})
-	session := cookieNamed(login, sessionCookie)
+	session := cookieNamed(login, sessionCookiePrefix+"0")
 	if login.Code != 303 || session == nil {
 		t.Fatalf("loopback sign-in: %d", login.Code)
 	}
@@ -146,7 +146,7 @@ func TestLANAuth(t *testing.T) {
 		if c.code == 303 && w.Header().Get("Location") != "/login" {
 			t.Errorf("%s: Location %q", c.name, w.Header().Get("Location"))
 		}
-		if strings.HasPrefix(c.name, "LAN sign-in with") && cookieNamed(w, sessionCookie) != nil {
+		if strings.HasPrefix(c.name, "LAN sign-in with") && cookieNamed(w, sessionCookiePrefix+"0") != nil {
 			t.Errorf("%s set a session cookie", c.name)
 		}
 	}

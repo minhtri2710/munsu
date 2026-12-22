@@ -8,14 +8,28 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // Hold puts a seat on hold, or with on false takes it off: while held the watcher
 // never rings its pane, and its mail waits unacked.
-func Hold(e Env, addr string, on bool) error {
-	_, err := hold(e, addr, "", on, nil)
+func Hold(e Env, addr string, on bool) error { return HoldAt(e, addr, Pin{}, on) }
+
+// HoldAt is Hold of the seat while it is at pin, read under the task flock.
+func HoldAt(e Env, addr string, pin Pin, on bool) error {
+	t, seat, lk, err := leadSeat(e, addr, "hold")
+	if err != nil {
+		return err
+	}
+	if err = t.pinned(seat, pin); err == nil {
+		_, err = t.holdLocked(seat, on, nil)
+	}
+	lk.Unlock()
+	if err == nil {
+		store.WakeWatch(e.Home)
+	}
 	return err
 }
 
@@ -25,20 +39,25 @@ func Hold(e Env, addr string, on bool) error {
 // only on that task incarnation. done reports whether it put or took off the hold. A nil mark is
 // munsu hold's, whose hold and --off are unconditional.
 func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error) {
-	wake := false
-	defer func() {
-		if wake {
-			store.WakeWatch(e.Home)
-		}
-	}()
 	t, seat, lk, err := leadSeat(e, addr, "hold")
 	if err != nil {
 		return false, err
 	}
-	defer lk.Unlock()
+	defer func() {
+		lk.Unlock()
+		if done {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	if uuid != "" && t.UUID != uuid {
 		return false, ErrStopped
 	}
+	return t.holdLocked(seat, on, mark)
+}
+
+// holdLocked changes the hold under the caller's task flock. The caller wakes the watcher
+// after unlocking if the hold changed.
+func (t *Task) holdLocked(seat string, on bool, mark []byte) (bool, error) {
 	p := t.SeatDir(seat).Hold()
 	if on {
 		if _, err := os.Lstat(p); mark != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -47,7 +66,6 @@ func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error)
 		if err := t.dir.WriteFile(p, mark, 0o600); err != nil {
 			return false, err
 		}
-		wake = true
 		return true, nil
 	}
 	if mark != nil {
@@ -62,13 +80,15 @@ func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error)
 	if err := t.dir.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	wake = true
 	return true, nil
 }
 
 // Release hands a seat's held messages back to the watcher, which delivers them past the
 // mail cap. It returns how many it released.
-func Release(e Env, addr string) (int, error) {
+func Release(e Env, addr string) (int, error) { return ReleaseAt(e, addr, Pin{}) }
+
+// ReleaseAt is Release of the seat while it is at pin, read under the task flock.
+func ReleaseAt(e Env, addr string, pin Pin) (int, error) {
 	wake := false
 	defer func() {
 		if wake {
@@ -80,6 +100,9 @@ func Release(e Env, addr string) (int, error) {
 		return 0, err
 	}
 	defer lk.Unlock()
+	if err := t.pinned(seat, pin); err != nil {
+		return 0, err
+	}
 	sd := t.SeatDir(seat)
 	ents, err := taskdir.SendOrder(sd.Held())
 	if errors.Is(err, fs.ErrNotExist) {
@@ -122,7 +145,7 @@ func leadSeat(e Env, addr, cmd string) (*Task, string, *store.Lock, error) {
 		if nl := t.notLaunched(seat); nl != nil {
 			err = nl
 		} else if _, serr := t.seat(seat); rerr != nil || serr != nil {
-			err = fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
+			err = &refusal.Refusal{Why: "task " + id + " has no seat " + seat, Step: "list its seats with munsu ls " + id}
 		}
 	}
 	if err != nil {

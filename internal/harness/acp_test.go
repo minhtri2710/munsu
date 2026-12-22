@@ -110,6 +110,20 @@ func TestRunACP(t *testing.T) {
 			if called := strings.Contains(fmt.Sprint(tc.turns), "tool_call"); called != strings.Contains(act.String(), `"kind":"edit"`) || strings.Contains(act.String(), "title") {
 				t.Fatalf("activity %q", act.String())
 			}
+			// Each request the client denied is counted, with nothing of what it asked, and the
+			// result line carries the count alone; output with no result line, and another
+			// format's, tells none.
+			asked := strings.Count(fmt.Sprint(tc.turns), "session/request_permission") + strings.Count(fmt.Sprint(tc.turns), "fs/write_text_file")
+			end := string(ACPLine(r, err))
+			if got, _ := ParseHeadless(FormatACP, []byte(end)); r.Denied == nil || *r.Denied != asked || got.Denied == nil || *got.Denied != asked ||
+				strings.Count(act.String(), acpDenied) != asked || strings.Contains(act.String(), "write_text_file") {
+				t.Fatalf("denied %v, read back %v, want %d; activity %q", r.Denied, got.Denied, asked, act.String())
+			}
+			for format, out := range map[string]string{FormatACP: act.String(), FormatClaude: strings.Replace(end, acpResult, "result", 1)} {
+				if got, _ := ParseHeadless(format, []byte(out)); got.Denied != nil {
+					t.Fatalf("%s output %q tells %d denied", format, out, *got.Denied)
+				}
+			}
 			all := strings.Join(sent, "\n")
 			want := append([]string{`"method":"initialize"`, `"writeTextFile":false`, `"terminal":false`}, tc.sent...)
 			if tc.err == "" {

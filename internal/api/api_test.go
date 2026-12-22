@@ -112,6 +112,10 @@ func TestTaskReadAndGuards(t *testing.T) {
 		}
 	}
 
+	sd := taskdir.Dir(h.Tasks("live-one")).Seat("soldier-1")
+	noErr(t, os.MkdirAll(string(sd), 0o700))
+	noErr(t, store.WriteYAML(sd.SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Gen: 1}))
+
 	cfg := &config.Config{Projects: map[string]config.Project{"app": {Path: t.TempDir()}}}
 	handler := Handler(h, NewCreds(Keys{Token: "operator-token"}), func() (task.Env, error) {
 		return task.Env{Home: h, Config: cfg}, nil
@@ -136,6 +140,11 @@ func TestTaskReadAndGuards(t *testing.T) {
 		{"GET", "/v1/tasks/live-one/events?after=1&limit=1", "", 200, `"more":false`},
 		{"GET", "/v1/tasks/live-one/events?uuid=u-stopped", "", 404, "task not found"},
 		{"GET", "/v1/tasks/stopped-one/events?uuid=u-stopped", "", 200, `{"events":[],"more":false,"uuid":"u-stopped"}`},
+		{"GET", "/v1/tasks/live-one/seats/soldier-1", "", 200, `"uuid":"u-live","seat":"soldier-1","gen":1,"sessions":[{"gen":1,"harness":"claude","launch_unknown":true,"outcome":"waiting"`},
+		{"GET", "/v1/tasks/live-one/seats/soldier-1?uuid=u-live", "", 200, `"state":"live"`},
+		{"GET", "/v1/tasks/live-one/seats/soldier-1?uuid=u-stopped", "", 404, "task not found"},
+		{"GET", "/v1/tasks/live-one/seats/nobody", "", 409, "has no seat nobody"},
+		{"POST", "/v1/tasks/live-one/seats/soldier-1", "", 405, "method not allowed"},
 		{"GET", "/v1/activity?limit=1", "", 200, `"task":"live-one","uuid":"u-live","project":"app","live":true,"seq":2`},
 		{"GET", "/v1/activity?task=live-one&kind=task.started", "", 200, `"seq":1,`},
 		{"GET", "/v1/activity?kind=task.exploded", "", 400, "not an event kind"},

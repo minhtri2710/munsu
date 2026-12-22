@@ -109,6 +109,7 @@ func TestWorkbench(t *testing.T) {
 		{"wrong bearer is 401", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer wrong"}, nil}, 401, []string{"bearer"}, [2]string{"WWW-Authenticate", "Bearer"}},
 		{"valid bearer lists tasks", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
 			[]string{`data-task="fix.login"`, "pill-live", ">live<", "solo", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
+		{"worker is public and revalidated", client(t), call{"GET", "/sw.js", nil, nil}, 200, []string{assetURL("app.js")}, [2]string{"Cache-Control", "no-cache"}},
 		{"sign-in page is public", client(t), call{"GET", "/login", nil, nil}, 200, []string{`name="token"`}, [2]string{}},
 		{"wrong token is refused", browser, call{"POST", "/login", same, url.Values{"token": {"wrong-token"}}}, 401, []string{"not valid"}, [2]string{}},
 		{"cross-origin sign-in is refused", browser, call{"POST", "/login", cross, url.Values{"token": {token}}}, 403, nil, [2]string{}},
@@ -142,7 +143,7 @@ func TestWorkbench(t *testing.T) {
 		if c.name == "same-origin sign-in opens a session" {
 			var ck *http.Cookie
 			for _, x := range res.Cookies() {
-				if x.Name == sessionCookie {
+				if x.Name == sessionCookiePrefix+res.Request.URL.Port() {
 					ck = x
 				}
 			}
@@ -159,6 +160,30 @@ func TestWorkbench(t *testing.T) {
 	if strings.Contains(logs.String(), token) {
 		t.Error("logs hold the token")
 	}
+	// Cookies do not include the port. A desktop launch and a fixed-port serve must
+	// stay signed in independently in one browser, including when one signs out.
+	other, _ := workbench(t)
+	for _, tc := range []struct {
+		base, method, path string
+		status             int
+	}{
+		{srv.URL, "POST", "/login", 303},
+		{other.URL, "POST", "/login", 303},
+		{srv.URL, "GET", "/", 200},
+		{other.URL, "GET", "/", 200},
+		{other.URL, "POST", "/logout", 303},
+		{other.URL, "GET", "/", 401},
+		{srv.URL, "GET", "/", 200},
+	} {
+		in := call{method: tc.method, path: tc.path, header: map[string]string{"HX-Request": "true", "Origin": tc.base}}
+		if tc.path == "/login" {
+			in.form = url.Values{"token": {token}}
+		}
+		if res, _ := do(t, browser, tc.base, in); res.StatusCode != tc.status {
+			t.Errorf("two serves: %s %s%s: %d, want %d", tc.method, tc.base, tc.path, res.StatusCode, tc.status)
+		}
+	}
+
 	// Repeated failed sign-in attempts from one address are throttled with 429; the table above
 	// already recorded one failed try from loopback, so loginMaxFails-1 more reach the limit.
 	brute := client(t)
@@ -242,18 +267,18 @@ func TestOpen(t *testing.T) {
 		{"wrong code", "127.0.0.1:5000", "wrong", 401, false},
 		{"empty code", "127.0.0.1:5000", "", 401, false},
 		{"live code from the LAN", "192.168.1.50:5000", code, 401, false},
-		{"live code from loopback", "[::1]:5000", code, 303, true},
+		{"live code from loopback", "[::1]:5000", code, 200, true},
 		{"used code", "127.0.0.1:5000", code, 401, false},
 	} {
 		w := get(c.from, c.code, nil)
 		h := w.Header()
-		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && w.Header().Get("Location") != "/" ||
+		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && (!strings.Contains(w.Body.String(), `content="0;url=/"`) || strings.Contains(w.Body.String(), code)) ||
 			h.Get("Referrer-Policy") != "no-referrer" || h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: %d %v %v; want %d, cookie %v, no-referrer and no-store", c.name, w.Code, w.Result().Cookies(), h, c.status, c.cookie)
 		}
 		if c.cookie {
 			ck := w.Result().Cookies()[0]
-			if ck.Name != sessionCookie || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value == code {
+			if ck.Name != sessionCookiePrefix+"0" || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value == code {
 				t.Errorf("%s: cookie %+v", c.name, ck)
 			}
 			if got := get("127.0.0.1:5000", "", ck).Code; got != 200 {

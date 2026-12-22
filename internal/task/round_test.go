@@ -165,6 +165,18 @@ func TestReviewSupersedes(t *testing.T) {
 			}
 			evs, err := tk.dir.ReadEvents(0)
 			closed := slices.IndexFunc(evs, func(ev taskdir.Event) bool { return ev.Kind == taskdir.EventRoundClosed && ev.Round == 1 })
+			// The new round's readers launch after it opens, once each, and nothing else follows.
+			var launched []string
+			for len(evs) > 0 && evs[len(evs)-1].Kind == taskdir.EventSeatLaunched && evs[len(evs)-1].Round == 2 {
+				launched, evs = append(launched, evs[len(evs)-1].Seat), evs[:len(evs)-1]
+			}
+			wantLaunched := tk.Readers(2)
+			if tc.killFails != "" {
+				wantLaunched = nil
+			}
+			if !slices.Equal(slices.Sorted(slices.Values(launched)), slices.Sorted(slices.Values(wantLaunched))) {
+				t.Fatalf("round 2 launched %v, want %v", launched, wantLaunched)
+			}
 			if last := evs[len(evs)-1]; err != nil || last.Kind != taskdir.EventRoundOpened || last.Round != 2 || (closed >= 0) != (tc.decided == "") ||
 				closed >= 0 && evs[closed].Detail != tc.want+" superseded" {
 				t.Fatalf("events %+v: %v", evs, err)

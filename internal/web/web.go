@@ -95,6 +95,10 @@ func New(c Config) (http.Handler, error) {
 	private.HandleFunc("POST /tasks/{id}/stop", s.stopConfirm)
 	private.HandleFunc("POST /tasks/{id}/review", s.review)
 	private.HandleFunc("POST /tasks/{id}/dismiss", s.dismiss)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}", s.inspect)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/hold", s.holdSeat)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/release", s.releaseSeat)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/restart", s.restartSeat)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal", s.terminal)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
@@ -126,6 +130,7 @@ func New(c Config) (http.Handler, error) {
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /static/{hash}/{path...}", serveAsset)
+	mux.HandleFunc("GET /sw.js", serveWorker)
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r)))
 	})

@@ -34,6 +34,9 @@ templ head(title string, term bool) {
 		<meta name="color-scheme" content="dark light"/>
 		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'/>
 		<title>{ title } · munsu</title>
+		<meta name="theme-color" content="#121214"/>
+		<link rel="manifest" href={ assetURL("app.webmanifest") }/>
+		<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
 		<link rel="stylesheet" href={ assetURL("app.css") }/>
 		if term {
@@ -748,12 +751,13 @@ templ taskState(v detailView) {
 							<div class="task-main">
 								<span class="task-id">{ s.Name }</span>
 								<span class={ "pill", "pill-" + s.Tone }>{ s.State }</span>
-								if v.Live {
-									<span class="seat-links">
-										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/inbox") }>Inbox</a>
-										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/terminal") }>Terminal</a>
-									</span>
-								}
+								<span class="seat-links">
+									<a class="link" href={ templ.SafeURL(pinned(seatPath(v.ID, s.Name), v.UUID)) }>Inspect</a>
+									if v.Live {
+										<a class="link" href={ templ.SafeURL(seatPath(v.ID, s.Name) + "/inbox") }>Inbox</a>
+										<a class="link" href={ templ.SafeURL(seatPath(v.ID, s.Name) + "/terminal") }>Terminal</a>
+									}
+								</span>
 							</div>
 							<dl class="task-meta">
 								if s.Role != "" {
