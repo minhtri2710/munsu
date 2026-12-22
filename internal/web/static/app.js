@@ -3,8 +3,9 @@
 (function () {
   "use strict";
 
-  if ("serviceWorker" in navigator) {
-    // The workbench still runs online if the browser won't install a worker (e.g. untrusted TLS).
+  // A paired browser may have accepted a self-signed certificate for this tab only.
+  // Don't request a worker over HTTPS until opened as an installed app.
+  if ("serviceWorker" in navigator && (location.protocol === "http:" || matchMedia("(display-mode: standalone)").matches)) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   }
 

@@ -23,7 +23,9 @@ The workbench opens no seat pane without a ready watcher; run it as `munsu servi
 
 Use a fixed port (the default is 7373) and a browser that supports installing web apps. Open
 the loopback address or a trusted HTTPS origin. An untrusted certificate can prevent the
-service worker from installing even when the page opens. A different port is another origin;
+service worker from installing even when the page opens. Over HTTPS a browser tab does not
+start an offline cache: only opening the installed app in standalone mode starts one. Support
+for installation varies by browser. A different port is another origin;
 installing from a temporary port leaves the app pointing at it the next time you start serve.
 
 Only versioned static files are available offline. Pages, task data, API replies, sign-in and
