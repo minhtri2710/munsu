@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -42,7 +44,7 @@ func RepairLayout(e Env, project, name string) error {
 
 // Writer is t's headless hand-in writer as an automatic repair reads it. Ended is that the turn
 // of generation Gen is over: collected, or its exit reason kept. Busy is a turn not over or a
-// hand-in not answered. Reserved is the generation admitted for it, Briefed that it has a seat
+// hand-in not answered. LastGen is the generation that handed LastSha in. Reserved is the generation admitted for it, Briefed that it has a seat
 // brief, which only a repair writes, and LastSha the latest answered hand-in, Refused or not.
 type Writer struct {
 	Seat                string
@@ -50,6 +52,7 @@ type Writer struct {
 	Held, Busy, Briefed bool
 	Refused             bool
 	LastSha             string
+	LastGen                int
 }
 
 // RepairWriter reads t's hand-in writer without the task flock: its generation, whether it is on
@@ -69,16 +72,24 @@ func (t *Task) RepairWriter() (Writer, error) {
 	if err != nil {
 		return w, err
 	}
-	_, berr := os.Lstat(d.Brief())
-	w.Briefed = berr == nil
-	_, herr := os.Lstat(d.Hold())
-	w.Held = herr == nil
+	// A marker that cannot be looked at is never read as absent.
+	there := func(p string) bool {
+		_, lerr := os.Lstat(p)
+		if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
+			err = cmp.Or(err, lerr)
+		}
+		return lerr == nil
+	}
+	w.Briefed, w.Held = there(d.Brief()), there(d.Hold())
+	done := there(d.Done())
+	if err != nil {
+		return w, err
+	}
 	pending, err := os.ReadDir(d.Handin())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return w, err
 	}
-	_, derr := os.Lstat(d.Done())
-	w.Busy = s.Collected < s.Gen && why == "" || len(pending) > 0 || derr == nil
+	w.Busy = s.Collected < s.Gen && why == "" || len(pending) > 0 || done
 
 	answered, err := os.ReadDir(d.AnsweredHandin())
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -100,7 +111,7 @@ func (t *Task) RepairWriter() (Writer, error) {
 		if err := store.ReadYAML(taskdir.Answered(d.Handin()+"/"+latest), 1<<20, &a); err != nil {
 			return w, err
 		}
-		w.LastSha = a.Sha
+		w.LastSha, w.LastGen = a.Sha, a.Gen
 		w.Refused = strings.HasPrefix(a.Result, "refused: ")
 	}
 	return w, nil
@@ -225,9 +236,9 @@ func (t *Task) RepeatedFail(sha string) (string, error) {
 // within n bytes, and every line marked.
 func quoted(s string, n int) string {
 	s = redact(esc.Strip(s))
-	if len(s) > n {
-		s = strings.ToValidUTF8(s[:n/2], "") + "\n[cut]\n" + strings.ToValidUTF8(s[len(s)-n/2:], "")
-	}
+	ends := &proc.Ends{N: n / 2}
+	_, _ = ends.Write([]byte(s))
+	s = strings.ToValidUTF8(string(ends.Bytes()), "")
 	return "> " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n> ") + "\n"
 }
 
@@ -393,6 +404,10 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 	if _, open, err := t.CurrentRound(); err != nil || open || w.Held || w.Busy {
 		return cmp.Or(err, ErrRepairWait)
 	}
+	// A generation past the hand-in's with no claim is the lead's own restart.
+	if w.Gen > w.LastGen {
+		return nil
+	}
 	if failing, err := a.Failing(t); err != nil || !failing {
 		return err
 	}
@@ -429,9 +444,13 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 		return err
 	}
 	claimed := false
-	err = t.restart(ctx, e, w.Seat, false, "", nil, func() error {
+	// ctx can end up to the claim; from there the restart is finished.
+	err = t.restart(context.WithoutCancel(ctx), e, w.Seat, false, "", nil, func() error {
 		if err := t.dir.WriteFile(t.SeatDir(w.Seat).Brief(), text, 0o600); err != nil {
 			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return errors.Join(err, t.unbrief(w.Seat))
 		}
 		if err := a.Claim(tree, w.Gen); err != nil {
 			return errors.Join(err, t.unbrief(w.Seat))
@@ -447,6 +466,20 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 	return err
 }
 
+func (t *Task) repairKey(sha, kind string) NoticeKey {
+	return t.NoticeKey(NoticeRepair, "", sha, kind)
+}
+
+// Told is whether the lead's inbox holds the repair notice of sha and kind.
+func (t *Task) Told(e Env, sha, kind string) bool {
+	to, seat, err := t.LeadBox(e)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(to.SeatDir(seat).Inbox(), t.repairKey(sha, kind).String()))
+	return err == nil
+}
+
 // TellLead posts a repair notice about t to its lead, once per sha and kind.
 func (t *Task) TellLead(e Env, sha, kind, text string) error {
 	to, seat, err := t.LeadBox(e)
@@ -454,7 +487,7 @@ func (t *Task) TellLead(e Env, sha, kind, text string) error {
 		return err
 	}
 	var last time.Time
-	linked, err := to.Post(seat, t.NoticeKey(NoticeRepair, "", sha, kind), text, e.Sys.now(), &last)
+	linked, err := to.Post(seat, t.repairKey(sha, kind), text, e.Sys.now(), &last)
 	if linked {
 		store.WakeWatch(e.Home)
 	}

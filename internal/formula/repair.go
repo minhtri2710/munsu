@@ -159,10 +159,16 @@ func (r *Run) repairs(e task.Env) {
 			p.State, p.Note = RepairWaiting, fmt.Sprintf("repair of task %s cannot be judged: %v", a.Task, err)
 			continue
 		}
-		if p.State == RepairDue || p.kind != "" || p.tidy {
+		if p.State == RepairDue || p.kind != "" && !told(e, a, p) || p.tidy {
 			s.launch = &Launch{Run: r.ID, Step: s.ID, Task: a.Task, UUID: a.UUID, Sha: p.Sha, Kind: KindTask}
 		}
 	}
+}
+
+// told is whether the lead has the notice of p's end or pass, so no job posts it again.
+func told(e task.Env, a Attempt, p *RepairStatus) bool {
+	t, err := task.LoadAs(e, a.Task, a.UUID)
+	return err == nil && t.Told(e, p.Sha, p.kind)
 }
 
 func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
@@ -235,6 +241,8 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	switch {
 	case len(s.Repairs) >= s.Repair:
 		ended("limit", fmt.Sprintf("%d of %d repairs are used", len(s.Repairs), s.Repair))
+	case w.Gen > w.LastGen:
+		p.State, p.Note = RepairEnded, "you restarted the writer after it handed this commit in, so it is yours; repair goes on from its next hand-in"
 	case repeated != "":
 		ended("repeated", repeated)
 	case w.Held:
@@ -308,6 +316,7 @@ func (l Launch) repair(ctx context.Context, e task.Env) error {
 			return nil
 		}
 		if err != nil || p.State != RepairDue && p.kind == "" {
+			// The tidying was the whole job.
 			return err
 		}
 	}
