@@ -33,6 +33,9 @@ var layers = map[string][]string{
 	"internal/qr":          {},
 	// mcp speaks the protocol and enforces each role's tool scope; the CLI binds the tools' work.
 	"internal/mcp": {},
+	// sdk is the plugin wire contract, importable by plugins outside the module; example is one.
+	"sdk":         {},
+	"sdk/example": {"sdk"},
 	// proc owns processes: identity, the process table, running and exec'ing commands.
 	"internal/proc":  {},
 	"internal/store": {"internal/refusal"},
@@ -47,14 +50,14 @@ var layers = map[string][]string{
 	"internal/pane":     {"internal/desktop", "internal/harness", "internal/proc", "internal/refusal", "internal/store"},
 	"internal/service":  {"internal/beat", "internal/pane", "internal/proc", "internal/store"},
 	// First-party plugins see only the hook protocol and low-level helpers, never tasks.
-	"plugins/gitdelivery":    {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree"},
-	"plugins/githubdelivery": {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree"},
-	"plugins/notify":         {"internal/desktop", "internal/plugin/hook", "internal/proc", "internal/store"},
+	"plugins/gitdelivery":    {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree", "sdk"},
+	"plugins/githubdelivery": {"internal/esc", "internal/plugin/hook", "internal/proc", "internal/worktree", "sdk"},
+	"plugins/notify":         {"internal/desktop", "internal/plugin/hook", "internal/proc", "internal/store", "sdk"},
 	"internal/plugin": {"internal/asset", "internal/config", "internal/esc", "internal/plugin/hook", "internal/proc", "internal/refusal",
-		"internal/store", "internal/worktree", "plugins/gitdelivery", "plugins/githubdelivery", "plugins/notify"},
+		"internal/store", "internal/worktree", "plugins/gitdelivery", "plugins/githubdelivery", "plugins/notify", "sdk"},
 	"internal/task": {"internal/asset", "internal/beat", "internal/config", "internal/esc", "internal/harness", "internal/layout",
 		"internal/pane", "internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/store",
-		"internal/taskdir", "internal/worktree"},
+		"internal/taskdir", "internal/worktree", "sdk"},
 	"internal/schedule": {"internal/store", "internal/task"},
 	// formula runs workflows on the queue; its gates refuse with a why and a step (refusal).
 	"internal/formula": {"internal/refusal", "internal/store", "internal/task"},
@@ -73,12 +76,12 @@ var layers = map[string][]string{
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",
 		"internal/plugin", "internal/plugin/hook", "internal/proc", "internal/refusal", "internal/schedule", "internal/store",
-		"internal/task", "internal/taskdir", "internal/worktree"},
+		"internal/task", "internal/taskdir", "internal/worktree", "sdk"},
 	// The CLI is the composition root.
 	"internal/cli": {"internal/api", "internal/asset", "internal/beat", "internal/config", "internal/dashboard", "internal/device", "internal/esc",
 		"internal/formula", "internal/harness", "internal/layout", "internal/mcp", "internal/pane", "internal/plugin",
 		"internal/plugin/hook", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/service", "internal/snapshot",
-		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree"},
+		"internal/store", "internal/task", "internal/taskdir", "internal/ui", "internal/watch", "internal/web", "internal/worktree", "sdk"},
 }
 
 // hostFree packages are embedded by hosts other than the CLI, so they may not import these

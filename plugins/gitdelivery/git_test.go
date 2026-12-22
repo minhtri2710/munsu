@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 func gitRun(t *testing.T, dir string, args ...string) string {
@@ -63,7 +64,7 @@ func setupRepos(t *testing.T) (primary, remote, baseSHA, reviewedSHA string) {
 	return primary, remote, baseSHA, reviewedSHA
 }
 
-func invokeMain(t *testing.T, req call) hook.Response {
+func invokeMain(t *testing.T, req call) sdk.Response {
 	t.Helper()
 	in, err := json.Marshal(req)
 	if err != nil {
@@ -73,7 +74,7 @@ func invokeMain(t *testing.T, req call) hook.Response {
 	if err := Main(hook.Delivery, bytes.NewReader(in), &out); err != nil {
 		t.Fatalf("Main: %v", err)
 	}
-	var resp hook.Response
+	var resp sdk.Response
 	if err := json.Unmarshal(out.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response %q: %v", out.String(), err)
 	}
@@ -97,7 +98,7 @@ func TestDeliveryPushAndIdempotentRetry(t *testing.T) {
 	gitRun(t, primary, "config", "core.fsmonitor", "touch "+filepath.Join(primary, "fsmonitor-ran"))
 
 	var req call
-	req.Context = hook.DeliveryContext{
+	req.Context = sdk.DeliveryContext{
 		Task:       "fix-auth",
 		UUID:       "12345678-1234-4234-8123-123456789abc",
 		SHA:        reviewedSHA,
@@ -136,7 +137,7 @@ func TestDeliveryRemoteUnavailableThenRestored(t *testing.T) {
 	}
 
 	var req call
-	req.Context = hook.DeliveryContext{
+	req.Context = sdk.DeliveryContext{
 		Task:       "retry-task",
 		UUID:       "22345678-1234-4234-8123-123456789abc",
 		SHA:        reviewedSHA,
@@ -180,7 +181,7 @@ func TestDeliveryNamedRemoteAndNonFastForward(t *testing.T) {
 	gitRun(t, primary, "push", "-q", remote, divergeSHA+":refs/heads/custom/target")
 
 	var req call
-	req.Context = hook.DeliveryContext{
+	req.Context = sdk.DeliveryContext{
 		Task:       "t1",
 		UUID:       "32345678-1234-4234-8123-123456789abc",
 		SHA:        reviewedSHA,
@@ -213,7 +214,7 @@ func TestDeliveryValidation(t *testing.T) {
 	primary, remote, _, reviewedSHA := setupRepos(t)
 	valid := func() call {
 		var req call
-		req.Context = hook.DeliveryContext{
+		req.Context = sdk.DeliveryContext{
 			Task:       "t1",
 			UUID:       "12345678-1234-4234-8123-123456789abc",
 			SHA:        reviewedSHA,

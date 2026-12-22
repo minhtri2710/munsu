@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/sdk"
 )
 
 //go:embed plugin.yaml
@@ -52,8 +53,8 @@ type config struct {
 // call reads only names and needs_human from the context: the notice text under seat_text never
 // leaves the machine, and only a notice that needs the Human makes a sound.
 type call struct {
-	Context hook.NoticeContext `json:"context"`
-	Config  config             `json:"config"`
+	Context sdk.NoticeContext `json:"context"`
+	Config  config            `json:"config"`
 }
 
 func Main(h hook.Hook, in io.Reader, out io.Writer) error {
@@ -68,19 +69,19 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", c.Context.NeedsHuman)
 	if h == hook.Doctor {
 		if err != nil {
-			return json.NewEncoder(out).Encode(hook.Response{Refuse: refusal(err)})
+			return json.NewEncoder(out).Encode(sdk.Response{Refuse: refusal(err)})
 		}
 		checks := []string{"each configured channel is usable; nothing was sent"}
 		if c.Config.Mute {
 			checks = append(checks, "muted: notices send nothing")
 		}
-		return json.NewEncoder(out).Encode(hook.Response{OK: true, Checks: checks})
+		return json.NewEncoder(out).Encode(sdk.Response{OK: true, Checks: checks})
 	}
 	if err != nil {
 		return err
 	}
 	if c.Config.Mute {
-		return json.NewEncoder(out).Encode(hook.Response{OK: true})
+		return json.NewEncoder(out).Encode(sdk.Response{OK: true})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
@@ -94,7 +95,7 @@ func Main(h hook.Hook, in io.Reader, out io.Writer) error {
 	if err := errors.Join(errs...); err != nil {
 		return err
 	}
-	return json.NewEncoder(out).Encode(hook.Response{OK: true})
+	return json.NewEncoder(out).Encode(sdk.Response{OK: true})
 }
 
 type ownFix struct{ error }
