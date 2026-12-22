@@ -199,17 +199,21 @@ func TestSeatTerminal(t *testing.T) {
 	// A session's hold is the workbench's, as the task page says, until munsu hold takes it over
 	// during the session: then the session's end leaves it on. munsu hold --off takes it off.
 	// The sole stream runs its idle check before each View. Park it inside View so
-	// the two page reads cannot outlast the typing session before the takeover.
-	entered, resumeView := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(resumeView) })
-	t.Cleanup(release)
-	gate := func() { close(entered); <-resumeView }
-	r.host.beforeView.Store(&gate)
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("stream did not reach the takeover gate")
+	// the typing session cannot idle out before the takeover or the stop.
+	park := func() func() {
+		entered, resumeView := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(resumeView) })
+		t.Cleanup(release)
+		gate := func() { close(entered); <-resumeView }
+		r.host.beforeView.Store(&gate)
+		select {
+		case <-entered:
+		case <-time.After(10 * time.Second):
+			t.Fatal("stream did not reach the screen gate")
+		}
+		return release
 	}
+	release := park()
 	if code, _ := input(browser, same, view, "k"); code != 204 || !held() || !task.HeldByWorkbench(tk.Dir(), "soldier-1") {
 		t.Fatalf("input: %d, held %v", code, held())
 	}
@@ -400,6 +404,7 @@ func TestSeatTerminal(t *testing.T) {
 	}
 
 	// A dead pane refuses keys with the step that revives it; the stream says so too.
+	release = park()
 	if code, _ := input(browser, same, view, "v"); code != 204 {
 		t.Fatalf("input before the pane died: %d", code)
 	}
@@ -411,13 +416,14 @@ func TestSeatTerminal(t *testing.T) {
 	if code, body := input(browser, same, view, "v"); code != 409 || !strings.Contains(body, "not running") || !strings.Contains(body, "munsu restart "+seat) {
 		t.Errorf("input into a dead pane: %d %s", code, body)
 	}
-	next(t, ch, "notice", "not running")
 
 	// A stopped task ends the stream; its record's journal gets the session's end.
 	stop := url.Values{"uuid": {tk.UUID}}
 	if res, body := do(t, browser, r.srv, call{"POST", "/tasks/term.t/stop", hx, stop}); res.StatusCode != 200 {
 		t.Fatalf("stop: %d %s", res.StatusCode, body)
 	}
+	release()
+	next(t, ch, "notice", "not running")
 	next(t, ch, "end", "stopped")
 	cancel()
 	if res, body := do(t, browser, r.srv, call{"GET", base, hx, nil}); res.StatusCode != 409 || !strings.Contains(body, "is stopped") {
@@ -425,6 +431,21 @@ func TestSeatTerminal(t *testing.T) {
 	}
 	rec, err := task.Stopped(e, "term.t")
 	noErr(t, err)
+	testwait.Until(t, 10*time.Second, 20*time.Millisecond, func() bool {
+		evs, err := rec.Dir().ReadEvents(0)
+		noErr(t, err)
+		var start, end taskdir.Event
+		for _, ev := range evs {
+			switch ev.Kind {
+			case taskdir.EventTerminalTyping:
+				start = ev
+			case taskdir.EventTerminalTyped:
+				end = ev
+			}
+		}
+		return start.Seq > 0 && end.Seq > start.Seq && strings.Contains(end.Detail, "the task stopped") &&
+			strings.Contains(end.Detail, "1 byte in 1 send") && (strings.Contains(end.Detail, "ended "+task.TypingLeft) || strings.Contains(end.Detail, "ended "+task.TypingIdle))
+	}, "the stopped record to journal the last typing session's end")
 	raw, err := os.ReadFile(rec.Dir().Events())
 	noErr(t, err)
 	if strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "ended "+task.TypingLeft+": 1 byte in 1 send") {
