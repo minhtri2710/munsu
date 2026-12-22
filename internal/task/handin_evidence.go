@@ -97,7 +97,7 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 			r.Deliveries = append(r.Deliveries, DeliveryEvidence{d.Plugin, redact(d.Status), d.Complete, d.Uncertain, d.InFlight})
 		}
 	}
-	if len(r.Deliveries) == 0 {
+	if len(t.Plugins) > 0 && len(r.Deliveries) == 0 {
 		r.Partial = append(r.Partial, "no delivery recorded for this SHA")
 	}
 	if len(v.Rounds) == 0 {
