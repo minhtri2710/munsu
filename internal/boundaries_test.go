@@ -24,6 +24,8 @@ var layers = map[string][]string{
 	".": {"internal/cli"},
 	// The desktop launcher opens the bundled serve, never a second host implementation.
 	"cmd/munsu-desktop": {"internal/desktop"},
+	// The paired client speaks HTTPS; it cannot load host packages.
+	"cmd/munsu-client": {"internal/esc"},
 	// Leaves: they know nothing of the module.
 	"internal/refusal":     {},
 	"internal/esc":         {},

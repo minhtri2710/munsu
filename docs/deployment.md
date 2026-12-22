@@ -59,6 +59,8 @@ shuts down then too. An expired redirect left behind is cleaned up at the next l
 
 ## Phones on the LAN
 
+The [Windows client](../cmd/munsu-client/README.md) uses the same pairing for activity and send.
+
 The [browser workbench](workbench.md) that `munsu serve` offers at `/` is described there. `munsu serve` listens only on loopback unless you pass `--lan`. Without it, a `--listen` address
 that is not loopback is refused. `munsu serve --lan` opens the workbench to phones and other
 devices on the same network:
