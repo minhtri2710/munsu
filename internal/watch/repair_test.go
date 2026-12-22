@@ -361,7 +361,7 @@ func TestRepair(t *testing.T) {
 		r := newRepair(t, "2", passAtTwo, nil)
 		for layout, ok := range map[string]bool{"hw": true, "duo": false} {
 			noErr(t, os.WriteFile(r.e.Home.Formulas("l.yaml"), []byte("name: l\nsteps:\n  - {id: a, layout: "+layout+", repair: 1, brief: x}\n  - {id: rv, kind: review, of: a, trigger: true}\n  - {id: go, kind: approval, of: a, needs: [rv]}\n"), 0o600))
-			if _, err := formula.Instantiate(r.e, "l", nil, task.StartOpts{Project: "p"}); (err == nil) != ok || !ok && !strings.Contains(err.Error(), "headless hand-in role") {
+			if _, err := formula.Instantiate(r.e, "l", nil, formula.RunOptions{StartOpts: task.StartOpts{Project: "p"}}); (err == nil) != ok || !ok && !strings.Contains(err.Error(), "headless hand-in role") {
 				t.Fatalf("layout %s: %v", layout, err)
 			}
 		}

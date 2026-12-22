@@ -71,7 +71,7 @@ func newRepair(t *testing.T, repair, reply string, setup func(f *fixture)) repai
 	}
 	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
 	f.w.e = f.e
-	r, err := formula.Instantiate(f.e, "rp", nil, task.StartOpts{Project: "p"})
+	r, err := formula.Instantiate(f.e, "rp", nil, formula.RunOptions{StartOpts: task.StartOpts{Project: "p"}})
 	noErr(t, err)
 	return repairRig{f, r.ID, r.Steps[0].Task}
 }

@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -179,6 +180,59 @@ func TestSettleTransitions(t *testing.T) {
 		err := r.settle(func(task.TaskRef) task.QueueProgress { return task.QueueProgress{State: task.QueueDone} }, handin, nil)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+func TestInstantiate(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	e := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {Path: h.Root}}}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+	noErr(t, os.MkdirAll(h.Formulas(), 0700))
+	path := h.Formulas("ship.yaml")
+	noErr(t, os.WriteFile(path, []byte("name: ship\nsteps: [{id: build, brief: first}, {id: test, brief: next, needs: [build]}]\n"), 0600))
+	d, err := Load(h, "ship")
+	noErr(t, err)
+	id := task.NewUUID()
+	run := func(id, digest string) error {
+		_, err := Instantiate(e, "ship", nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}, ID: id, Digest: digest})
+		return err
+	}
+	noErr(t, store.WriteYAML(path, d))
+	current, err := Load(h, "ship")
+	noErr(t, err)
+	for _, tc := range []struct{ id, digest, want string }{{"../bad", current.Digest, "invalid"}, {id, d.Digest, "changed"}, {id, current.Digest, ""}} {
+		if tc.want != "" {
+			if err := run(tc.id, tc.digest); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want %q, got %v", tc.want, err)
+			}
+			if _, err := os.Stat(h.FormulaRuns()); !os.IsNotExist(err) {
+				t.Fatalf("runs after refusal: %v", err)
+			}
+			continue
+		}
+		noErr(t, os.WriteFile(h.Queue(), []byte("["), 0600))
+		if err := run(id, tc.digest); err == nil {
+			t.Fatal("accepted broken queue")
+		}
+		noErr(t, os.Remove(h.Queue()))
+		results := make(chan error, 2)
+		for range 2 {
+			go func() { results <- run(id, tc.digest) }()
+		}
+		first, second := <-results, <-results
+		if first != nil {
+			first, second = second, first
+		}
+		noErr(t, first)
+		if !errors.Is(second, ErrRunExists) || !errors.Is(run(id, d.Digest), ErrRunExists) {
+			t.Fatalf("duplicate run: %v", second)
+		}
+		runs, n, err := Runs(e, 2)
+		noErr(t, err)
+		q, err := task.Queue(e)
+		noErr(t, err)
+		if n != 1 || runs[0].ID != id || runs[0].Err != nil || len(q) != 2 || q[0].ID != runs[0].Run.Steps[0].Task || q[1].ID != runs[0].Run.Steps[1].Task {
+			t.Fatalf("runs %+v queue %+v", runs, q)
 		}
 	}
 }

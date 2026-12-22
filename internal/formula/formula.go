@@ -2,6 +2,7 @@ package formula
 
 import (
 	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -23,9 +24,10 @@ var (
 )
 
 type Definition struct {
-	Name  string              `yaml:"name" json:"name"`
-	Vars  map[string]Variable `yaml:"vars,omitempty" json:"vars,omitempty"`
-	Steps []Step              `yaml:"steps" json:"steps"`
+	Digest string              `yaml:"-" json:"-"`
+	Name   string              `yaml:"name" json:"name"`
+	Vars   map[string]Variable `yaml:"vars,omitempty" json:"vars,omitempty"`
+	Steps  []Step              `yaml:"steps" json:"steps"`
 }
 
 type Variable struct {
@@ -119,7 +121,8 @@ func Load(h store.Home, name string) (Definition, error) {
 		return d, fmt.Errorf("invalid formula name %q; use lowercase letters, digits and hyphens", name)
 	}
 	path := h.Formulas(name + ".yaml")
-	err := store.ReadYAML(path, 1<<20, &d)
+	data, err := store.ReadYAMLData(path, 1<<20, &d)
+	d.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
 	if errors.Is(err, fs.ErrNotExist) {
 		return d, fmt.Errorf("no formula %q; create %s or run munsu formula list", name, path)
 	}

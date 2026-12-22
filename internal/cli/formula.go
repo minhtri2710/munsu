@@ -15,7 +15,7 @@ import (
 )
 
 func (a *app) formulaCmd() *cobra.Command {
-	var opts task.StartOpts
+	var opts formula.RunOptions
 	var vars []string
 	run := &cobra.Command{Use: "run <name>", Short: "Instantiate a formula for the watcher to run",
 		Long: `Instantiate the formula <name>, as munsu formula list names it, for the watcher to run; it prints the run's id.

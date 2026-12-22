@@ -144,10 +144,37 @@ func attemptTask(prefix string, i, n int) string {
 	return id
 }
 
+var (
+	ErrRunExists = errors.New("formula run already exists")
+	ErrChanged   = errors.New("formula changed; open the form again")
+)
+
+type RunOptions struct {
+	task.StartOpts
+	ID, Digest string
+}
+
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
 // batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
-func Instantiate(e task.Env, name string, assignments []string, opts task.StartOpts) (*Run, error) {
+func Instantiate(e task.Env, name string, assignments []string, opts RunOptions) (*Run, error) {
+	id := opts.ID
+	if id == "" {
+		id = task.NewUUID()
+	} else {
+		if !ValidRunID(id) {
+			return nil, fmt.Errorf("invalid formula run ID %q", id)
+		}
+		// Replays still name the original run after the formula has changed.
+		if _, err := os.Lstat(e.Home.FormulaRuns(id)); err == nil {
+			return nil, ErrRunExists
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
 	d, err := Load(e.Home, name)
+	if opts.Digest != "" && opts.Digest != d.Digest {
+		return nil, ErrChanged
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +185,6 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 	if p, ok := e.Config.Projects[opts.Project]; !ok || p.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", opts.Project)
 	}
-	id := task.NewUUID()
 	r := &Run{ID: id, Formula: name, Project: opts.Project}
 	harnesses := make(map[string]string)
 	var layouts []string
@@ -196,7 +222,9 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 		return nil, err
 	}
 	dir := e.Home.FormulaRuns(id)
-	if err := os.Mkdir(dir, 0o700); err != nil {
+	if err := os.Mkdir(dir, 0o700); errors.Is(err, fs.ErrExist) {
+		return nil, ErrRunExists
+	} else if err != nil {
 		return nil, err
 	}
 	lk, err := lockRun(e, id)
