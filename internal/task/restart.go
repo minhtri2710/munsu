@@ -3,7 +3,9 @@ package task
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -43,7 +45,7 @@ func RestartAt(ctx context.Context, e Env, id, name string, pin Pin, fresh bool,
 	if err := t.pinned(name, pin); err != nil {
 		return err
 	}
-	if err := t.restart(ctx, e, name, fresh, harn, nil); err != nil {
+	if err := t.restart(ctx, e, name, fresh, harn, nil, nil); err != nil {
 		return err
 	}
 	wake = true
@@ -52,7 +54,9 @@ func RestartAt(ctx context.Context, e Env, id, name string, pin Pin, fresh bool,
 
 // restart is Restart of seat name of t, whose flock the caller holds. With ad, the seat takes
 // over the session ad.Session, a conversation munsu adopt found in a pane it did not launch.
-func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn string, ad *Adoption) error {
+// before, when set, runs once the restart is admitted and before anything is killed; its error
+// takes the admission back.
+func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn string, ad *Adoption, before func() error) error {
 	roleName, r, err := t.role(name)
 	if err != nil {
 		return err
@@ -104,8 +108,15 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if err != nil {
 		return err
 	}
+	admitted := maps.Clone(t.Admitted)
 	if err := t.admitRestart(e, name); err != nil {
 		return err
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			t.Admitted = admitted
+			return errors.Join(err, t.save())
+		}
 	}
 	release, err := t.markSpawning(name)
 	if err != nil {
