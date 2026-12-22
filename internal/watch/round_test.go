@@ -22,6 +22,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
+	"go.yaml.in/yaml/v3"
 )
 
 func TestRoundSuperseded(t *testing.T) {
@@ -295,6 +296,21 @@ func TestRoundUnopened(t *testing.T) {
 		t.Fatalf("lead %v", f.inbox("t2", "lead"))
 	}
 	f.notice("t2", closes[0], []string{"workspace budget", "The hand-in stays pending", "config.yaml"}, []string{"first pass"})
+	// Equal settings written another way, with a comment and another key order, start no attempt.
+	was := f.read(f.e.Home.Config())
+	var keys map[string]any
+	noErr(t, yaml.Unmarshal([]byte(was), &keys))
+	sorted, err := yaml.Marshal(keys)
+	noErr(t, err)
+	if string(sorted) == was {
+		t.Fatal("the rewrite changes nothing")
+	}
+	noErr(t, os.WriteFile(f.e.Home.Config(), append([]byte("# same settings\n"), sorted...), 0o600))
+	if !f.w.reload() {
+		t.Fatal("config does not load")
+	}
+	f.files()
+	want(1, "")
 	// An edit that drops the cap lands while the next attempt's checks run: that attempt is
 	// refused by the config it loaded, and the pass that loads the edit opens the round.
 	f.e.Config.Budgets.Workspace.MaxTokens = 0

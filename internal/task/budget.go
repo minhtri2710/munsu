@@ -40,20 +40,29 @@ func beforeRound(err error) error {
 type BudgetWait struct {
 	Reason  string    `yaml:"reason"`
 	RetryAt time.Time `yaml:"retry_at"`
-	// Config is the digest of the config the refusing admission read.
+	// Config is the digest of the settings the refusing admission read (configDigest).
 	Config string `yaml:"config"`
 }
 
-// configDigest names e's loaded config by content. A reload replaces e.Config, never changes it,
-// and yaml sorts map keys, so equal settings give one digest.
+// configDigest names by content the settings an admission reads: budgets, defaults and projects.
+// It never reads the whole config, whose plugin pins a quarantine writes in place. A reload
+// replaces e.Config, and yaml sorts map keys, so equal settings give one digest.
 func configDigest(e Env) string {
+	var read struct {
+		Budgets  config.Budgets
+		Defaults config.Defaults
+		Projects map[string]config.Project
+	}
+	if c := e.Config; c != nil {
+		read.Budgets, read.Defaults, read.Projects = c.Budgets, c.Defaults, c.Projects
+	}
 	// Marshal cannot fail: a loaded config holds only plain fields and values the decoder made.
-	data, _ := yaml.Marshal(e.Config)
+	data, _ := yaml.Marshal(read)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func (w *BudgetWait) String() string {
-	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or once config.yaml's settings change"
+	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or once config.yaml's budgets, defaults or projects change"
 }
 
 func (w *BudgetWait) Waiting(e Env) bool {

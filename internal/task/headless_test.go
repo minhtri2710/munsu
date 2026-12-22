@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/plugin/hook"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -286,6 +288,27 @@ func TestQueueBudgetWait(t *testing.T) {
 	}
 	if tk.Workflow != "" || tk.BudgetRun != run || tk.Admitted["soldier-1"] != 1 {
 		t.Fatalf("binding: %+v", tk)
+	}
+	// A quarantine writes the pins of the config a wait is judged against; -race sees a shared read.
+	f.fakePlugin("gate", "hooks: [done]", map[string]string{"done": "{}"})
+	wait := BudgetTimer(f.e)(ErrBudget)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f.e.Plugins.Run(ctx, []string{"gate"}, plugin.Call{Hook: hook.Done, Event: hook.Done.Event(k.UUID, "race"), Project: "p"})
+	}()
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+		if !wait.Waiting(f.e) {
+			t.Fatal("a quarantine ended the wait")
+		}
+	}
+	if f.e.Plugins.Quarantine("gate") == "" {
+		t.Fatal("no quarantine ran")
 	}
 }
 

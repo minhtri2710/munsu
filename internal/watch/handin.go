@@ -640,7 +640,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 	w.once(t.ID, k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
 	when := "the round opens on the first pass after that is fixed"
 	if errors.Is(err, task.ErrRoundBudget) {
-		when = "the watcher asks the budget again after a wait, or once config.yaml's settings change"
+		when = "the watcher asks the budget again after a wait, or once config.yaml's budgets, defaults or projects change"
 	}
 	w.toLead(t, t.CloseKey(n, sha),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; %s.", t.ID, n, sha, esc.Strip(err.Error()), when))
