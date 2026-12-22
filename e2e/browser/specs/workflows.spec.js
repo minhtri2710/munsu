@@ -1,4 +1,4 @@
-// A formula run from the CLI, read and decided in the browser at each viewport: the list counts
+// A formula run and decided in the browser at each viewport: the list counts
 // the decision it awaits, the run page shows the graph and its seat's hand-in; a decision whose
 // binding moved is refused, the bound one asks for its confirmation, which approves, and the
 // approved branch launches.
@@ -7,23 +7,33 @@ import path from "node:path";
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
 
 const formulaYAML = `name: wfweb
+vars: {topic: {}}
 steps:
   - id: build
     layout: webloop
     brief: "soldier: echo wf > wf.txt && git add wf.txt && git commit -qm wf && munsu done -m wf"
   - {id: go, kind: approval, of: build}
-  - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: webloop, brief: "Wait."}
+  - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: webloop, brief: "Wait for \${topic}."}
 `;
 
 test("a workflow run awaits the lead, who approves it", async ({ page, rig, allowed }, info) => {
   fs.mkdirSync(path.join(rig.munsuHome, "formulas"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(rig.munsuHome, "formulas", "wfweb.yaml"), formulaYAML, { mode: 0o600 });
-  const run = rig.json("formula", "run", "wfweb", "--project", "app");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/workflows");
+  await page.getByRole("link", { name: "Run wfweb" }).click();
+  await page.getByLabel("topic").fill("shipping");
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("app");
+  await checkView(page, info, "workflow-form");
+  const run = { id: await page.locator('input[name="id"]').inputValue() };
+  await page.getByRole("button", { name: "Run workflow" }).click();
+  await page.getByRole("link", { name: "Open run" }).click();
+  await expect(page).toHaveURL(rig.base + "/workflows/" + run.id);
   const status = () => rig.json("formula", "status", run.id);
   await rig.waitFor("the build hand-in", 90_000, () => status().steps[1].sha);
   const build = status().steps[0].task;
 
-  await signIn(page, rig);
+  expect(status().steps[2].brief).toBe("Wait for shipping.");
   await page.goto(rig.base + "/workflows");
   const row = page.locator(`[data-workflow="${run.id}"]`);
   await expect(row).toContainText("awaiting you");
@@ -63,4 +73,77 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   for (const id of [build, ship]) {
     if (id && rig.task(id)) rig.munsu("stop", id, "--discard");
   }
+});
+
+test("a failed workflow step can be retried twice on one page", async ({ page, rig }, info) => {
+  const formulas = path.join(rig.munsuHome, "formulas");
+  fs.mkdirSync(formulas, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(formulas, "retryweb.yaml"), `name: retryweb
+steps:
+  - {id: build, brief: Wait.}
+  - {id: test, needs: [build], brief: Wait for build.}
+`, { mode: 0o600 });
+  const run = rig.json("formula", "run", "retryweb", "--project", "app");
+  const build = run.steps[0].task;
+  const step = () => rig.json("formula", "status", run.id).steps[1];
+  const queued = (id) => rig.json("queue").find((job) => job.id === id);
+  await rig.waitFor("the first task to be live", 30_000, () => rig.task(build));
+  await signIn(page, rig);
+  await page.goto(rig.base + "/workflows/" + run.id);
+  const kept = await mark(page);
+  const row = page.locator('[data-step="test"]');
+  const outcome = page.locator("#outcome");
+  let previous;
+  for (const attempt of [2, 3]) {
+    const waiting = step().task;
+    expect(queued(waiting)?.after).toContain(build);
+    rig.munsu("queue", "cancel", waiting);
+    await expect(row).toHaveAttribute("data-state", "failed", { timeout: 10_000 });
+    await row.getByRole("button", { name: "Retry test" }).click();
+    if (previous) await page.waitForFunction((el) => !el.isConnected, previous);
+    await expect(outcome).toContainText("Retry queued");
+    previous = await outcome.locator(".outcome").elementHandle();
+    await expect(row).toHaveAttribute("data-state", "pending", { timeout: 10_000 });
+    expect(step().attempts).toHaveLength(attempt);
+    expect(step().task).not.toBe(waiting);
+  }
+  expect(await kept.same(), "Retry reloaded the run page").toBe(true);
+  await checkView(page, info, "workflow-retried");
+  rig.munsu("queue", "cancel", step().task);
+  rig.munsu("stop", build, "--discard");
+});
+
+test("a schedule can be paused, resumed, run and removed", async ({ page, rig }, info) => {
+  await signIn(page, rig);
+  await page.locator(".content").getByRole("link", { name: "Schedules" }).click();
+  const name = "daily-" + info.project.name;
+  const summary = page.locator("summary").filter({ hasText: "Add a schedule" });
+  if (await summary.evaluate((el) => !el.parentElement.open)) await summary.click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByLabel("Cron").fill("0 9 1 jan *");
+  await page.getByRole("combobox", { name: "Project", exact: true }).selectOption("app");
+  await page.getByLabel("Brief").fill("Wait.");
+  await checkView(page, info, "schedule-add");
+  await page.getByRole("button", { name: "Add schedule" }).click();
+  const row = page.locator('[data-schedule="' + name + '"]');
+  await row.getByRole("button", { name: "Pause" }).click();
+  await expect(page.locator("#outcome")).toContainText("Paused " + name);
+  await expect(row.locator(".pill")).toHaveText("paused");
+  await expect(page.getByLabel("Brief")).toHaveValue("Wait.");
+  await row.getByRole("button", { name: "Resume" }).click();
+  await expect(page.locator("#outcome")).toContainText("Resumed " + name);
+  await expect(row.locator(".pill")).toHaveText("active");
+  await row.getByRole("button", { name: "Run now" }).click();
+  await expect(page.locator("#outcome")).toContainText("Started " + name);
+  const task = row.getByRole("link");
+  await expect(task).toContainText(name);
+  const id = await task.innerText();
+  await checkView(page, info, "schedule-run");
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.locator("#outcome")).toContainText("Remove " + name + "?");
+  await checkView(page, info, "schedule-remove");
+  await page.getByRole("button", { name: "Confirm removal" }).click();
+  await expect(row).toHaveCount(0);
+  expect(rig.task(id)).toBeTruthy();
+  rig.munsu("stop", id, "--discard");
 });

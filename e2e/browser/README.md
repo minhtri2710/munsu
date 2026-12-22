@@ -36,6 +36,10 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
 - `specs/loop.spec.js` also starts a task from the CLI, opens its page, previews a stop, then runs
   `munsu stop` from the CLI: the pill, journal and actions follow it live, the stale preview
   goes, and the send form is gone, with no reload.
+- `specs/workflows.spec.js` runs a formula from the browser, checks the rendered variable,
+  refuses a moved decision, approves a hand-in and follows the selected branch. It also cancels
+  a waiting task with the CLI and retries its workflow step twice on the same page, then adds,
+  pauses, resumes, runs and removes a schedule and checks that the task it started remains live.
 - `specs/inspector.spec.js` opens a seat's page, puts it on and off hold, has a restart from another
   generation refused, restarts it for real and stops the task, with no reload.
 - `specs/pairing.spec.js` uses `munsu serve --lan` (HTTPS, self-signed) on loopback. The Devices
