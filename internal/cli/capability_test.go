@@ -23,7 +23,7 @@ func TestHarnessCapabilities(t *testing.T) {
 	}{
 		{"every adapter", nil, false, 0, []string{`"harness": "claude"`, `"harness": "mine"`, `"installed": true`, `"harness": "broken"`, `"invalid": `}},
 		{"every adapter as text", nil, true, 0, []string{"claude", "headless", "mine", "invalid", "colour"}},
-		{"one adapter", []string{"claude"}, false, 0, []string{`"pane": [`, `"headless": [`, `"name": "fork"`}},
+		{"one adapter", []string{"claude"}, false, 0, []string{`"headless_format": "claude-stream-json"`, `"pane": [`, `"headless": [`, `"name": "fork"`}},
 		{"one adapter as text", []string{"mine"}, true, 0, []string{"resume", "unsupported", "no headless block"}},
 		{"a pane seat", []string{"fix.login/soldier-1"}, false, 0, []string{`"uuid": "u1"`, `"gen": 3`, `"harness": "claude"`, `"mode": "pane"`}},
 		{"a pane seat as text", []string{"fix.login/soldier-1"}, true, 0, []string{"generation 3", "claude", "steer"}},
@@ -70,7 +70,7 @@ func TestHarnessCapabilities(t *testing.T) {
 	write(t, d.LayoutYAML(), []byte("name: solo\nroles:\n  soldier: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md, headless: true}\n"))
 	for _, stopped := range []bool{false, true} {
 		if stopped {
-			noErr(t, os.MkdirAll(r.h.Tasks(".done"), 0o700))
+			write(t, r.h.Done(".by-id", "fix.login", "fix.login.1000"), []byte{})
 			noErr(t, os.Rename(r.h.Tasks("fix.login"), r.h.Tasks(".done", "fix.login.1000")))
 		}
 		if code := r.run("harness", "capabilities", "fix.login/reviewer-1.r1"); code != 0 || !strings.Contains(r.out.String(), `"mode": "headless"`) {

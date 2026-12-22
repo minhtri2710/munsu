@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/spf13/cobra"
@@ -170,6 +171,16 @@ func TestBrokenConfigViews(t *testing.T) {
 	if p := s.Tasks[0].Plugins; len(p) != 1 || p[0].State != "unknown" || p[0].Cause != "config.yaml does not load" {
 		t.Errorf("plugin rows %+v", p)
 	}
+	const runID = "838a01ea-7517-4c05-a4f8-c92aba805da1"
+	sha := strings.Repeat("a", 40)
+	write(t, r.h.FormulaRuns(runID, "run.yaml"), formula.Run{ID: runID, Project: "app", Formula: "fix", Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "fix"}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Queued: true}}},
+		{Step: formula.Step{ID: "test", Kind: formula.KindCheck, Of: "build"}, Attempts: []formula.Attempt{{N: 1, Task: "fix.login", UUID: "u1", Sha: sha, Outcome: formula.OutcomePass}}},
+	}})
+	var run formula.Run
+	if code := r.run("formula", "status", runID, "--json"); code != 0 || !strings.Contains(r.err.String(), "warning: config.yaml") || json.Unmarshal(r.out.Bytes(), &run) != nil || run.ID != runID || len(run.Steps) != 2 || run.Steps[1].State != formula.StateRunning || run.Steps[1].Outcome != "" || !strings.Contains(run.Steps[1].Error, "config.yaml") {
+		t.Errorf("formula status exit %d: %s %s", code, r.out.String(), r.err.String())
+	}
 	r.a.tty = true
 	if code := r.run("doctor"); code != 1 {
 		t.Fatalf("doctor exit %d: %s%s", code, r.out.String(), r.err.String())
@@ -220,7 +231,7 @@ func TestOpenModes(t *testing.T) {
 	want := map[string]openMode{"munsu check": openHome, "munsu config edit": openEdit, "munsu dashboard": openReport, "munsu device list": openHome, "munsu device revoke": openHome,
 		"munsu doctor": openReport, "munsu done": openWarn,
 		"munsu exchange open": openWarn, "munsu exchange reply": openWarn, "munsu exchange trace": openReport,
-		"munsu formula list": openHome, "munsu formula show": openHome, "munsu formula status": openHome,
+		"munsu formula list": openHome, "munsu formula show": openHome, "munsu formula status": openWarn,
 		"munsu help": openNone, "munsu inbox": openWarn, "munsu ls": openReport, "munsu mcp serve": openWarn, "munsu send": openWarn, "munsu serve": openHome, "munsu skill": openNone,
 		"munsu status": openWarn, "munsu dismiss": openWarn, "munsu view": openReport, "munsu watch": openReport}
 	if !maps.Equal(got, want) {
