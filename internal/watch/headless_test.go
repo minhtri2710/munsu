@@ -244,6 +244,32 @@ func TestHeadlessReader(t *testing.T) {
 			if err != nil || !slices.Equal(kinds, wantKinds) {
 				t.Fatalf("events %q, want %q: %v", kinds, wantKinds, err)
 			}
+			// Search reads a reply handed in as the review it became, and one never handed in, with
+			// the exit notice that says why, only as conversation.
+			found := func(text string, conversations bool) (kinds []string) {
+				p, err := task.Search(context.Background(), f.e, task.SearchQuery{Text: text, Conversations: conversations})
+				noErr(t, err)
+				for _, x := range p.Hits {
+					kinds = append(kinds, x.Kind)
+				}
+				slices.Sort(kinds)
+				return slices.Compact(kinds)
+			}
+			switch {
+			case tc.done == "" && tc.verdict != "":
+				if got := found("sound", false); !slices.Contains(got, task.SearchReview) {
+					t.Fatalf("promoted reply found as %q", got)
+				}
+			case tc.exit != "":
+				reply := tc.reply
+				if tc.hang {
+					// A turn that hangs leaves no reply, only the reason in the notice.
+					reply = "cannot be read"
+				}
+				if got, all := found(reply, false), found(reply, true); got != nil || !slices.Equal(all, []string{task.SearchConversation}) {
+					t.Fatalf("%q, never handed in, found as %q, with conversations %q", reply, got, all)
+				}
+			}
 			// Its run records break the seat's total down whole, by harness and round, failures included.
 			tk, err := task.Load(f.e, "t1")
 			noErr(t, err)

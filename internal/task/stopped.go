@@ -440,8 +440,9 @@ func doneAll(e Env) ([]doneEntry, error) {
 
 // doneNewest is every record dir in tasks/.done that its .by-id index lists, newest first, ties
 // by name: one read of tasks/.done, then a look at each record's entry, lazily, so a page of the
-// newest costs one look per record it passes, not a read of every id's index dir.
-func doneNewest(e Env) (iter.Seq[doneEntry], error) {
+// newest costs one look per record it passes, not a read of every id's index dir. keep, when not
+// nil, drops a record before that look.
+func doneNewest(e Env, keep func(doneEntry) bool) (iter.Seq[doneEntry], error) {
 	rt, err := openDone(e)
 	if rt == nil {
 		return func(func(doneEntry) bool) {}, err
@@ -454,7 +455,9 @@ func doneNewest(e Env) (iter.Seq[doneEntry], error) {
 	var recs []doneEntry
 	for _, name := range names {
 		if id, sec, ok := doneName(name); ok {
-			recs = append(recs, doneEntry{name, id, time.Unix(sec, 0).UTC()})
+			if r := (doneEntry{name, id, time.Unix(sec, 0).UTC()}); keep == nil || keep(r) {
+				recs = append(recs, r)
+			}
 		}
 	}
 	slices.SortFunc(recs, func(a, b doneEntry) int {
@@ -487,7 +490,7 @@ type Archived struct {
 // names once and looks up the index entry of only the records it passes, loading only the
 // page's, so a newest page costs one dir read however many tasks stopped.
 func Archive(e Env, off, n int) (page []Archived, more bool, err error) {
-	recs, err := doneNewest(e)
+	recs, err := doneNewest(e, nil)
 	if err != nil {
 		return nil, false, err
 	}
