@@ -52,7 +52,7 @@ type Writer struct {
 	Held, Busy, Briefed bool
 	Refused             bool
 	LastSha             string
-	LastGen                int
+	LastGen             int
 }
 
 // RepairWriter reads t's hand-in writer without the task flock: its generation, whether it is on
