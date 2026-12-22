@@ -21,12 +21,11 @@ import (
 )
 
 // Terminal is one seat of a live task as the lead's workbench shows it and types into it, with
-// the typing session open on it. A session begins with its first input: unless the seat is on
-// hold already, it puts the seat on hold as munsu hold does, so the watcher never rings the pane
-// while the lead types; EndTyping takes off only a hold the session put on and munsu hold has not
-// taken over since. Each session's start and end go to the task's journal with counts, never the
-// text. Once Close ends it, nothing more is typed through it. Its methods are safe for concurrent
-// use.
+// the typing session open on it. A session begins with its first input. Before each input it
+// puts the seat on hold unless already held, so the watcher cannot ring into that input.
+// EndTyping takes off only a hold the session put on and munsu hold has not taken over since.
+// Each session's start and end go to the task's journal with counts, never the text. Once
+// Close ends it, nothing more is typed through it. Its methods are safe for concurrent use.
 type Terminal struct {
 	ID, Seat, UUID string
 	Gen            int // fixed for a pane; headless follows successive runs
@@ -246,8 +245,8 @@ func (tm *Terminal) Typing() bool {
 }
 
 // Type types input into the seat's pane, as its keys, only while the pane's process is the
-// seat's own. The session's first input opens it: the seat goes on hold unless it is on hold
-// already, and terminal.typing goes to the journal; input that cannot open it types nothing.
+// seat's own. The first input opens the session and records terminal.typing. If munsu hold
+// --off removed the hold, the next input restores it before typing or types nothing.
 func (tm *Terminal) Type(e Env, input []byte) error {
 	if err := leadTerminal(e); err != nil {
 		return err
@@ -297,9 +296,14 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 	}
 	if tm.typing == nil {
 		wake, err = tm.open(e, t)
-		if err != nil {
-			return err
+	} else {
+		wake, err = t.holdLocked(tm.Seat, true, tm.mark)
+		if wake {
+			tm.typing.held = true
 		}
+	}
+	if err != nil {
+		return err
 	}
 	err = host.Can().Type(at, id, input)
 	if errors.Is(err, proc.ErrNoProcess) || errors.Is(err, pane.ErrGone) {

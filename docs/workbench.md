@@ -118,6 +118,8 @@ input is delivered.
   doorbell into your typing. The hold comes off about 5 seconds after the last key, when the page
   is left or loses its connection, when the session ends, or when the task stops. It takes off
   only a hold the typing put on; a hold you placed with `munsu hold` stays.
+  If you remove the hold with `munsu hold --off`, the watcher can ring until the next key
+  puts the hold back.
 - **Journal.** Each typing session appends `terminal.typing` at its first key and `terminal.typed`
   at its end, with how it ended, the bytes and posts typed, its length and what happened to the
   hold. The text typed is never recorded.

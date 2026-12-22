@@ -519,9 +519,33 @@ func TestSeatTerminal(t *testing.T) {
 		return !held() && len(j) == 2 && j[1].Kind == taskdir.EventTerminalTyped
 	}, "typing to end after restart")
 
-	// Pause Restart while it owns the flock; Type cannot reach the pane during or after it.
 	tm, err := task.OpenTerminal(e, seat)
 	noErr(t, err)
+	// With no stream polling for idle, remove each kind of hold mid-session. The next
+	// key restores the workbench's own hold without opening a second session.
+	for _, leadHold := range []bool{false, true} {
+		if leadHold {
+			noErr(t, task.Hold(e, seat, true))
+		}
+		n := len(journal())
+		noErr(t, tm.Type(e, []byte("a")))
+		if !held() || task.HeldByWorkbench(newRun.Dir(), "soldier-1") == leadHold {
+			t.Fatalf("wrong initial hold, lead hold %v", leadHold)
+		}
+		noErr(t, task.Hold(e, seat, false))
+		noErr(t, tm.Type(e, []byte("b")))
+		before += "ab"
+		if !task.HeldByWorkbench(newRun.Dir(), "soldier-1") || r.host.typedInto(seat) != before {
+			t.Fatalf("input after hold --off, lead hold %v", leadHold)
+		}
+		ended, err := tm.EndIdle(e, 0)
+		noErr(t, err)
+		if !ended || held() || len(journal()) != n+2 {
+			t.Fatalf("idle after hold --off, lead hold %v", leadHold)
+		}
+	}
+
+	// Pause Restart while it owns the flock; Type cannot reach the pane during or after it.
 	locked, resume := make(chan struct{}), make(chan struct{})
 	re := e
 	re.Host = func(string) (pane.Host, error) {
