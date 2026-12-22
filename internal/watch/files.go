@@ -75,7 +75,11 @@ func (w *watcher) files() (active, contended bool) {
 	w.leadPanes(ready)
 	w.sidebar(ready, ps)
 	_, qerr := os.Lstat(w.e.Home.Queue())
-	runs, _ := os.ReadDir(formula.ActiveRuns(w.e.Home))
+	runs, rerr := os.ReadDir(formula.ActiveRuns(w.e.Home))
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		w.active = true
+		w.once("", key{"formula error", rerr.Error()}, "formula runs: "+rerr.Error())
+	}
 	if !errors.Is(qerr, fs.ErrNotExist) || len(runs) > 0 {
 		w.active = true
 		w.job("task queue", key{"queue", ""}, func() {
