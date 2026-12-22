@@ -79,7 +79,7 @@ sets, and munsu formula confirm with that id applies it. A new hand-in, a new at
 same sha included), another decision or a newer request since refuses the confirmation, as does its
 expiry, which bounds only the confirmation: a decision confirmed in time stands. Only the lead
 decides; a seat never does.`,
-			Args: args(2, 2), Example: "munsu formula " + verb + " 838a01ea-7517-4c05-a4f8-c92aba805da1 go --task 838a01ea75174c05a4f8c92aba805da1.1 --sha SHA --revision 0",
+			Args: args(2, 2), Example: "munsu formula " + verb + " 838a01ea-7517-4c05-a4f8-c92aba805da1 go --task TASK --sha SHA --revision 0",
 			RunE: func(_ *cobra.Command, as []string) error {
 				ask.Run, ask.Step, ask.Approve = as[0], as[1], approve
 				p, err := formula.Request(a.e, ask, time.Now)

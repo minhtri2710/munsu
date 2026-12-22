@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -747,5 +748,22 @@ func noErr(t testing.TB, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestActiveRunRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, blocked := range []bool{false, true} {
+		if blocked {
+			path := formula.ActiveRuns(f.e.Home)
+			noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			noErr(t, os.WriteFile(path, nil, 0o600))
+		}
+		active, _ := f.w.files()
+		f.w.jobs.Wait()
+		if active != blocked || strings.Contains(strings.Join(f.logs, " "), "formula runs:") != blocked {
+			t.Fatalf("unreadable=%t active=%t logs=%v", blocked, active, f.logs)
+		}
 	}
 }

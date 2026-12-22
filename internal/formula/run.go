@@ -337,8 +337,8 @@ func (r *Run) queued() bool {
 // a branch or join selected, retries those a step's retry allows, and drops a run that can no
 // longer move from the active list. A run that cannot be read or moved is named in the error and
 // left active; the others still move.
-// offer receives candidates for the watcher's task jobs, after releasing the run lock.
-func Advance(e task.Env, offer func(Launch)) error {
+// emit receives candidates for the watcher's task jobs, after releasing the run lock.
+func Advance(e task.Env, emit func(Launch)) error {
 	ents, err := os.ReadDir(e.Home.FormulaRuns(activeDir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -355,10 +355,10 @@ func Advance(e task.Env, offer func(Launch)) error {
 		var run *Run
 		if err := locked(e, id, func(r *Run) error { run = r; return r.advance(e) }); err != nil {
 			errs = append(errs, fmt.Errorf("formula run %s: %w", id, err))
-		} else if offer != nil {
+		} else if emit != nil {
 			for _, s := range run.Steps {
 				if s.launch != nil {
-					offer(*s.launch)
+					emit(*s.launch)
 				}
 			}
 		}
