@@ -2,9 +2,11 @@ package watch
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
@@ -26,6 +29,9 @@ type repairRig struct {
 	*fixture
 	run, task string
 }
+
+// refusesSecond is a check that fails the writer's second commit alone.
+const refusesSecond = `[ $(($(wc -l < work.txt))) -ne 2 ]`
 
 // newRepair runs a formula whose build step repairs, its writer adding a line to work.txt on each
 // run and its reviewer answering by reply.
@@ -264,6 +270,100 @@ func TestRepair(t *testing.T) {
 		}, "the leftovers stayed")
 		if s := r.step("build"); len(s.Repairs) != 0 || r.seat(r.task, "soldier-1").Gen != 1 {
 			t.Fatalf("claimed on hold: %+v", s.Repairs)
+		}
+	})
+	row("a repaired commit the checks refuse is repaired again", func(t *testing.T) {
+		r := newRepair(t, "2", `[ $n -ge 3 ] && r='PASS done' || r="FAIL\\nFINDING F$n: work.txt:1 still short"`, func(f *fixture) {
+			p := f.e.Config.Projects["p"]
+			p.RequiredChecks = []config.RequiredCheck{{Name: "second", Command: []string{"sh", "-c", refusesSecond}}}
+			f.e.Config.Projects["p"] = p
+		})
+		s := r.until("the second repaired pass", func(s formula.RunStep) bool { return s.Repairing.State == formula.RepairPassed })
+		if len(s.Repairs) != 2 || s.Repairs[0].Sha == s.Repairs[1].Sha || !strings.Contains(r.given("3"), "Required check second failed") {
+			t.Fatalf("claims %+v, brief %q", s.Repairs, r.given("3"))
+		}
+	})
+	row("two jobs on one failure restart once", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		var jobs []formula.Launch
+		noErr(t, formula.Advance(r.e, func(l formula.Launch) {
+			if l.Kind == formula.KindTask {
+				jobs = append(jobs, l)
+			}
+		}))
+		if len(jobs) != 1 {
+			t.Fatalf("jobs %+v", jobs)
+		}
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { noErr(t, jobs[0].Start(context.Background(), r.e)) })
+		}
+		wg.Wait()
+		if s := r.step("build"); len(s.Repairs) != 1 || r.seat(r.task, "soldier-1").Gen != 2 {
+			t.Fatalf("claims %+v, generation %d", s.Repairs, r.seat(r.task, "soldier-1").Gen)
+		}
+	})
+	row("a review the lead opens comes first", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.primary), "bin", "quiet"), nil, 0o600))
+		var run formula.Run
+		noErr(t, store.ReadYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), 1<<20, &run))
+		ref := task.TaskRef{ID: r.task, UUID: run.Steps[0].Attempts[0].UUID}
+		sha := r.step("rv").Sha
+		noErr(t, r.dir(r.task).AppendRounds(taskdir.Round{N: 2, Sha: sha, Outcome: taskdir.RoundOpen}))
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		err := task.RepairHandIn(context.Background(), r.e, task.RepairAsk{Ref: ref, Workflow: r.run + "/build", Sha: sha,
+			Failing: func(*task.Task) (bool, error) { return true, nil },
+			Claim:   func(string, int) error { return errors.New("claimed over an open round") }})
+		if !errors.Is(err, task.ErrRepairWait) || r.seat(r.task, "soldier-1").Gen != 1 {
+			t.Fatalf("with a round open: %v", err)
+		}
+	})
+	row("a stopped task is not repaired", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		var jobs []formula.Launch
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		noErr(t, formula.Advance(r.e, func(l formula.Launch) {
+			if l.Kind == formula.KindTask {
+				jobs = append(jobs, l)
+			}
+		}))
+		_, err := task.Stop(context.Background(), r.e, r.task, task.StopOpts{Discard: true})
+		noErr(t, err)
+		for _, l := range jobs {
+			noErr(t, l.Start(context.Background(), r.e))
+		}
+		if s := r.step("build"); len(jobs) != 1 || len(s.Repairs) != 0 || exists(r.path(r.task)) {
+			t.Fatalf("jobs %d, claims %+v", len(jobs), s.Repairs)
+		}
+	})
+	row("a layout without a headless on-demand writer", func(t *testing.T) {
+		r := newRepair(t, "2", passAtTwo, nil)
+		for layout, ok := range map[string]bool{"hw": true, "duo": false} {
+			noErr(t, os.WriteFile(r.e.Home.Formulas("l.yaml"), []byte("name: l\nsteps:\n  - {id: a, layout: "+layout+", repair: 1, brief: x}\n  - {id: rv, kind: review, of: a, trigger: true}\n  - {id: go, kind: approval, of: a, needs: [rv]}\n"), 0o600))
+			if _, err := formula.Instantiate(r.e, "l", nil, task.StartOpts{Project: "p"}); (err == nil) != ok || !ok && !strings.Contains(err.Error(), "headless hand-in role") {
+				t.Fatalf("layout %s: %v", layout, err)
+			}
+		}
+	})
+	row("repair unset restarts nothing", func(t *testing.T) {
+		r := newRepair(t, "0", sameEach, nil)
+		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {
+			r.files()
+			return r.step("rv").Outcome == formula.OutcomeFail
+		}, "the review never failed")
+		for range 5 {
+			r.files()
+		}
+		var run map[string]any
+		noErr(t, store.ReadYAML(r.e.Home.FormulaRuns(r.run, "run.yaml"), 1<<20, &run))
+		raw := r.read(r.e.Home.FormulaRuns(r.run, "run.yaml"))
+		if strings.Contains(raw, "repair") || r.step("build").Repairing != nil || r.seat(r.task, "soldier-1").Gen != 1 || len(r.notices()) != 0 {
+			t.Fatalf("run.yaml %s", raw)
 		}
 	})
 	row("a dirty tree ends it", func(t *testing.T) {
