@@ -95,7 +95,7 @@ is `409`.
 
 `GET /v1/tasks/{id}/events` reads the task's append-only journal, `events.jsonl` (see
 [state](state.md)): the live task's, or the newest stopped record's when the id is not live. Each
-event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, a `seat.launched` event also has `gen`, `harness` and `policy` (`mode`, `access`, `isolated`, `resumed`, and `model` and `effort` when set), and a `headless.completed` event also has `gen`, `harness`, `usage` and, for an ACP run that ended its turn, `denied`, how many requests munsu denied; `seq` starts at 1
+event is `{"seq", "time", "kind", "seat"?, "round"?, "exchange"?, "detail"?}`, a `seat.launched` event also has `gen`, `harness` and `policy` (`mode`, `access`, `isolated`, `resumed`, and `model` and `effort` when set), and a `headless.completed` event also has `gen`, `harness`, `usage` and, for an ACP run that wrote its result, failed or not, `denied`, how many requests munsu denied; `seq` starts at 1
 and grows by one per event of that run, so it orders events and resumes a read. `kind` is one of
 `task.started`, `handin.unreviewed`, `round.opened`, `round.closed`, `fail.dismissed`, `exchange.opened`, `exchange.settled`, `seat.launched`,
 `headless.completed`, `checks.passed`, `checks.failed`, `delivery.retried`, `terminal.typing`, `terminal.typed` (see [Seat terminal](#seat-terminal)) and `task.stopped`; ignore kinds you do not know. A task started before the
