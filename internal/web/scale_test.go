@@ -15,6 +15,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -30,8 +31,8 @@ import (
 )
 
 // scaleHome is a synthetic home of live tasks, each with a headless writer that spent and a pane
-// reader, and stopped records, each with a journal of events: no process, pane or agent runs. It
-// writes each file whole, as the records' own writers would leave them, without a sync apiece.
+// reader, and stopped records, each with a brief, a message, a hand-in, a verdict and a journal
+// of events: no process, pane or agent runs. It writes each file whole, as the records' own writers would leave them, without a sync apiece.
 func scaleHome(b *testing.B, live, stopped, events int) store.Home {
 	b.Helper()
 	h := store.Home{Root: b.TempDir()}
@@ -54,6 +55,17 @@ func scaleHome(b *testing.B, live, stopped, events int) store.Home {
 		noErr(b, err)
 		journal.Write(append(line, '\n'))
 	}
+	prose := func(what string, lines int) []byte {
+		return []byte(strings.Repeat("The "+what+" says what was changed, why, and which checks ran on it.\n", lines))
+	}
+	const req = "22222222-2222-4222-8222-222222222222"
+	texts := map[string][]byte{
+		"brief.md": prose("brief", 30),
+		"seats/lead/inbox/11111111-1111-4111-8111-111111111111": append([]byte("from: soldier-1\nto: lead\n\n"), prose("message", 10)...),
+		"seats/soldier-1/files/" + req + ".md":                  prose("hand-in", 30),
+		"seats/reviewer-1.r1/files/" + req + ".md":              append([]byte("PASS\n"), prose("review", 20)...),
+		"seats/reviewer-1.r1/verdict":                           []byte("PASS " + req + "\n"),
+	}
 	mk := func(dir, id, uuid string) {
 		d := taskdir.Dir(dir)
 		ty, err := yaml.Marshal(task.Task{ID: id, UUID: uuid, Project: "p" + strconv.Itoa(len(uuid)%5), Host: "tmux"})
@@ -63,6 +75,10 @@ func scaleHome(b *testing.B, live, stopped, events int) store.Home {
 		for name, data := range seats {
 			noErr(b, os.MkdirAll(string(d.Seat(name)), 0o700))
 			noErr(b, os.WriteFile(d.Seat(name).SeatYAML(), data, 0o600))
+		}
+		for name, data := range texts {
+			p := filepath.Join(dir, name)
+			noErr(b, errors.Join(os.MkdirAll(filepath.Dir(p), 0o700), os.WriteFile(p, data, 0o600)))
 		}
 	}
 	// The first record is listed as a stop lists it; the rest are listed as a settled stop leaves
@@ -113,7 +129,7 @@ func (goneHost) Can() pane.Caps                         { return pane.Caps{} }
 // BenchmarkScale times the pages a workbench serves over 100 live tasks and 10,000 stopped
 // records, each with a 50-event journal, as a browser asks for them, and reports their p95 and
 // size: the board's refresh and its first load with the archive, the activity and cost pages,
-// an older activity page, and 50 followers that each reconnect from a cursor and read one tick.
+// an older activity page, a search page that fills at once and one with no hit, and 50 followers that each reconnect from a cursor and read one tick.
 func BenchmarkScale(b *testing.B) {
 	h := scaleHome(b, 100, 10_000, 50)
 	srv := scaleServer(b, h)
@@ -150,6 +166,8 @@ func BenchmarkScale(b *testing.B) {
 		{"activity-api", "/v1/activity?limit=200", nil},
 		{"cost", "/cost", nil},
 		{"cost-7d-by-harness", "/v1/cost?window=7d&by=harness", nil},
+		{"search-early", "/search?q=synthetic", nil},
+		{"search-nowhere", "/search?q=nowhere-word", nil},
 	} {
 		b.Run(c.name, func(b *testing.B) {
 			var took []time.Duration

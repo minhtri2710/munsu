@@ -115,6 +115,13 @@ searched everything. The page does not refresh itself. serve runs at most two se
 answers a third with 503, ends a read when the browser goes away, and logs no query or excerpt. The
 query is in the page's address, so it stays in the browser's history.
 
+One run on one 8-core Apple M2, without `-race`, with a warm file cache and other work running,
+searched 100 live and 10,000 stopped synthetic tasks, each with a brief, a message, a hand-in, a
+verdict and a 50-event journal. A page that filled at once took 4 ms at p95 and a page with no hit
+645 ms. The whole paged walk for a word that hits nowhere took 21 pages and 18 s, under 1 s a page;
+with conversations and a 2 MiB transcript in each live task, of which the newest 1 MiB is read,
+24 pages and 17 s. This is a measurement, not a promise.
+
 ### One task
 
 The task page shows the task's state, project, layout and lead, any notes (an unreadable seat, a
