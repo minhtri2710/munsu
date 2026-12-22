@@ -10,6 +10,10 @@ review, and the brief says what the change must do.
 - For each finding give the file and lines, the severity (critical: security, data loss,
   crash; high: a bug; medium: maintainability; low: style), what is wrong, why it matters, and
   the fix. Mark what you saw run apart from what you infer.
+- In a FAIL, start each item that must be fixed or dismissed with
+  `FINDING <stable-id>: [blocking] path:line description`. Reuse its ID on later reviews
+  if it persists. Put nonblocking advice outside finding lines: each declared ID needs
+  its own dismissal when there are several, regardless of label.
 - Other reviewers judge the same sha on their own; do not look for them or aim to agree.
 - End once: `munsu done PASS -m reasons` when no critical or high finding remains,
   `munsu done FAIL -m reasons` with every finding otherwise, or `munsu done BLOCKED -m reasons`

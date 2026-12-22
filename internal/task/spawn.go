@@ -179,11 +179,6 @@ func (t *Task) spawnPlan(e Env, role, by, again string) (string, int, pane.Host,
 	case depth > maxDepth:
 		return "", 0, nil, &refusal.Refusal{Why: fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), Step: fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", t.ID, role)}
 	}
-	if r.Headless {
-		if err := t.overBudget("no new headless seat of role " + role + " spawns"); err != nil {
-			return "", 0, nil, err
-		}
-	}
 	if err := e.headroom(again); err != nil {
 		return "", 0, nil, err
 	}
@@ -191,7 +186,11 @@ func (t *Task) spawnPlan(e Env, role, by, again string) (string, int, pane.Host,
 	if err != nil {
 		return "", 0, nil, err
 	}
-	return taskdir.Name{Role: role, Index: next + 1}.String(), depth, host, nil
+	name := taskdir.Name{Role: role, Index: next + 1}.String()
+	if err := t.ensureAdmission(e, []string{name}, "no new seat of role "+role+" spawns"); err != nil {
+		return "", 0, nil, err
+	}
+	return name, depth, host, nil
 }
 
 // record writes each seat's role-only seat.yaml before any of them spawns, so mail to it queues
@@ -309,7 +308,7 @@ func (t *Task) resumeSkips(name string, s *taskdir.Seat) bool {
 	// A headless writer's run is one chargeable turn the watcher starts; only a restart runs it
 	// again, whose lead decides.
 	_, r, _ := t.role(name)
-	return s.Attention != "" || s.Retired || verr == nil || r.Headless && r.Access == layout.AccessWrite && s.Gen > 0
+	return s.Attention != "" || s.Retired || verr == nil || r.Headless && (r.Access == layout.AccessWrite || t.Admitted[name] == s.Gen && s.Collected < s.Gen) && s.Gen > 0
 }
 
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
@@ -372,6 +371,9 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 				return fmt.Errorf("seat %s: count what its last run spent: %w", t.tag(name), err)
 			}
 		}
+	}
+	if t.capped(e, name) && (!r.Headless || t.Admitted[name] != s.Gen+1) {
+		return budgetStop("seat "+t.tag(name), "generation was not admitted", "run munsu restart "+t.tag(name))
 	}
 	if s.Tmp == "" {
 		s.Tmp = e.Home.Tmp(seatTmp())

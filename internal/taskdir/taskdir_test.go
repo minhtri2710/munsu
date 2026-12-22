@@ -525,10 +525,10 @@ func TestChecksAndFindingDismissals(t *testing.T) {
 		t.Fatal("Rounds followed escaping symlink")
 	}
 
-	// ParseFindings extracts unique structured IDs across supported prefixes.
-	body := "FINDING F1: race condition\n- [F2] unchecked error\n* finding:F3 stale lock\nFINDING F1: duplicate\nplain line\n"
-	if fs := ParseFindings(body); !slices.Equal(fs, []string{"F1", "F2", "F3"}) {
-		t.Fatalf("ParseFindings = %v, want [F1 F2 F3]", fs)
+	// Findings extracts unique structured IDs across supported prefixes.
+	body := "FINDING F1: [nonblocking] src/a.go:41: race condition\n- [F2] unchecked error\n* finding:F3 stale lock\nFINDING F1: duplicate\nplain line\n"
+	if fs := Findings(body); !slices.Equal(fs, []Finding{{ID: "F1", Path: "src/a.go", Line: 41, Text: "race condition"}, {ID: "F2", Blocking: true, Text: "unchecked error"}, {ID: "F3", Blocking: true, Text: "stale lock"}}) {
+		t.Fatalf("Findings = %v, want [F1 F2 F3]", fs)
 	}
 
 	// Per-finding dismissals validate IDs and write exclusively.

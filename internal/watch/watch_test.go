@@ -14,10 +14,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/config"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -25,6 +27,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/testwait"
 )
 
 // fakeHost writes the ident exec-seat would write, and records rings, notifies and kills. Jobs
@@ -748,4 +751,50 @@ func noErr(t testing.TB, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestActiveRunRead(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	for _, blocked := range []bool{false, true} {
+		if blocked {
+			path := formula.ActiveRuns(f.e.Home)
+			noErr(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			noErr(t, os.WriteFile(path, nil, 0o600))
+		}
+		active, _ := f.w.files()
+		f.w.jobs.Wait()
+		if active != blocked || strings.Contains(strings.Join(f.logs, " "), "formula runs:") != blocked {
+			t.Fatalf("unreadable=%t active=%t logs=%v", blocked, active, f.logs)
+		}
+	}
+}
+
+// A blocked dispatch must not occupy the job that advances another workflow.
+func TestGatesDuringDispatch(t *testing.T) {
+	f := newFixture(t)
+	h := f.e.Home
+	p := f.e.Config.Projects["p"]
+	p.RequiredChecks = []config.RequiredCheck{{Name: "ready", Command: []string{"test", "-f", "a.txt"}}}
+	f.e.Config.Projects["p"] = p
+	noErr(t, os.MkdirAll(h.Formulas(), 0700))
+	noErr(t, os.WriteFile(h.Formulas("build.yaml"), []byte("name: build\nsteps:\n  - {id: write, layout: duo, brief: work}\n  - {id: ci, kind: check, of: write, trigger: true}\n"), 0600))
+	r, err := formula.Instantiate(f.e, "build", nil, task.StartOpts{Project: "p"})
+	noErr(t, err)
+	f.files()
+	tk, err := task.Load(f.e, r.Steps[0].Task)
+	noErr(t, err)
+	next, err := formula.Instantiate(f.e, "build", nil, task.StartOpts{Project: "p"})
+	noErr(t, err)
+	lock, err := store.LockFile(syscall.LOCK_EX, func() (*os.File, error) { return os.OpenFile(h.SpawnLock(), os.O_RDWR, 0600) })
+	noErr(t, err)
+	defer store.Unflock(lock)
+	f.w.files()
+	testwait.Until(t, 20*time.Second, 10*time.Millisecond, func() bool {
+		q, err := task.Queue(f.e)
+		return err == nil && len(q) == 1 && q[0].ID == next.Steps[0].Task && q[0].State == task.QueueStarting
+	}, "second workflow did not start dispatch")
+	noErr(t, tk.Dir().WriteHandedIn(tk.BaseSha))
+	f.w.files()
+	testwait.Until(t, 20*time.Second, 10*time.Millisecond, func() bool { return tk.Gate(f.e, tk.BaseSha).State == task.GatePassed }, "ready gate waited for unrelated start")
 }

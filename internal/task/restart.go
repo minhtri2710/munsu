@@ -71,12 +71,6 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if err := t.restartable(name); err != nil {
 		return err
 	}
-	// A headless seat's restart is a new chargeable run; a pane seat's spends nothing munsu meters.
-	if r.Headless {
-		if err := t.overBudget("seat " + t.tag(name) + " does not restart"); err != nil {
-			return err
-		}
-	}
 	s, err := t.seat(name)
 	if err != nil {
 		return err
@@ -99,6 +93,9 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	}
 	host, err := e.PaneHost(t, !r.Headless)
 	if err != nil {
+		return err
+	}
+	if err := t.admitRestart(e, name); err != nil {
 		return err
 	}
 	release, err := t.markSpawning(name)

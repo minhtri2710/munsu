@@ -2,6 +2,7 @@ package formula
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -65,6 +66,10 @@ func (r *Run) inspect(e task.Env, s *RunStep) {
 	} else if g := t.Gate(e, s.Sha); g.State != task.GateMissing && g.State != task.GateStale {
 		return
 	}
+	if w := s.Budget; w != nil && w.Launch == l && w.Waiting(e) {
+		s.Error = w.String()
+		return
+	}
 	for _, other := range r.Steps {
 		for _, prior := range other.Fired {
 			if prior.UUID == l.UUID && prior.Sha == l.Sha && prior.Kind == l.Kind {
@@ -87,6 +92,11 @@ type Launch struct {
 	Kind                       Kind
 }
 
+type gateWait struct {
+	Launch
+	task.BudgetWait
+}
+
 func (l Launch) Start(ctx context.Context, e task.Env) error {
 	var workflow string
 	err := locked(e, l.Run, func(r *Run) error {
@@ -99,6 +109,7 @@ func (l Launch) Start(ctx context.Context, e task.Env) error {
 				if err := ctx.Err(); err != nil {
 					return err
 				}
+				s.Budget = nil
 				s.Fired = append(s.Fired, l)
 				workflow = r.ID + "/" + s.Of
 				return r.write(e)
@@ -111,7 +122,30 @@ func (l Launch) Start(ctx context.Context, e task.Env) error {
 	}
 	ref := task.TaskRef{ID: l.Task, UUID: l.UUID}
 	if l.Kind == KindReview {
-		return task.ReviewHandIn(ctx, e, ref, workflow, l.Sha)
+		wait := task.BudgetTimer(e)
+		err := task.ReviewHandIn(ctx, e, ref, workflow, l.Sha)
+		if !errors.Is(err, task.ErrRoundBudget) {
+			return err
+		}
+		return locked(e, l.Run, func(r *Run) error {
+			if readErr := r.read(e); readErr != nil {
+				return readErr
+			}
+			for i := range r.Steps {
+				s := &r.Steps[i]
+				if s.ID != l.Step {
+					continue
+				}
+				if j := slices.Index(s.Fired, l); j >= 0 {
+					s.Fired = slices.Delete(s.Fired, j, j+1)
+					if s.Sha == l.Sha && r.Steps[stepIndex(r.Steps, s.Of)].uuid() == l.UUID {
+						s.Budget = &gateWait{l, *wait(err)}
+					}
+					return r.write(e)
+				}
+			}
+			return nil
+		})
 	}
 	return task.CheckHandIn(ctx, e, ref, workflow, l.Sha)
 }

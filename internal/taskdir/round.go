@@ -208,13 +208,26 @@ var findingLineRE = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)^(?:[-*]\s+)?(?:FINDING\s+([A-Za-z0-9._-]{1,64})\s*:|\[(F[A-Za-z0-9._-]{1,63})\]|finding:([A-Za-z0-9._-]{1,64}))`)
 })
 
-// ParseFindings extracts unique structured finding IDs from a reader's FAIL verdict body in
+// Finding is one reader-declared item. Only ID participates in dismissal.
+type Finding struct {
+	ID       string `json:"id"`
+	Blocking bool   `json:"blocking"`
+	Path     string `json:"path,omitempty"`
+	Line     int    `json:"line,omitempty"`
+	Text     string `json:"text,omitempty"`
+}
+
+var findingLocation = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`^([^\s:]+):([1-9][0-9]*):?(?:\s+|$)`)
+})
+
+// Findings extracts unique structured findings from a reader's FAIL verdict body in
 // order of appearance. Supported line prefixes are:
 //   - "FINDING <id>:" (case-insensitive, optional leading "- " or "* ")
 //   - "[F<id>]" (optional leading "- " or "* ")
 //   - "finding:<id>" (case-insensitive, optional leading "- " or "* ")
-func ParseFindings(body string) []string {
-	var out []string
+func Findings(body string) []Finding {
+	var out []Finding
 	seen := map[string]bool{}
 	re := findingLineRE()
 	for _, raw := range strings.Split(body, "\n") {
@@ -234,7 +247,16 @@ func ParseFindings(body string) []string {
 			continue
 		}
 		seen[id] = true
-		out = append(out, id)
+		text := strings.TrimSpace(line[len(m[0]):])
+		text, nonblocking := strings.CutPrefix(text, "[nonblocking]")
+		text = strings.TrimSpace(strings.TrimPrefix(text, "[blocking]"))
+		f := Finding{ID: id, Blocking: !nonblocking, Text: text}
+		if loc := findingLocation().FindStringSubmatch(text); loc != nil {
+			if n, err := strconv.Atoi(loc[2]); err == nil {
+				f.Path, f.Line, f.Text = loc[1], n, strings.TrimSpace(text[len(loc[0]):])
+			}
+		}
+		out = append(out, f)
 	}
 	return out
 }

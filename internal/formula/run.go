@@ -40,7 +40,8 @@ type RunStep struct {
 	Harness  string    `yaml:"harness,omitempty" json:"harness,omitempty"`
 	Attempts []Attempt `yaml:"attempts,omitempty" json:"attempts,omitempty"`
 	// Fired records the gate launches claimed before doing work, including uncertain ones.
-	Fired []Launch `yaml:"fired,omitempty" json:"-"`
+	Fired  []Launch  `yaml:"fired,omitempty" json:"-"`
+	Budget *gateWait `yaml:"budget,omitempty" json:"-"`
 	// Pending is an approval step's decision the lead requested and has not confirmed.
 	Pending *Pending `yaml:"pending,omitempty" json:"pending,omitempty"`
 	Task    string   `yaml:"-" json:"task,omitempty"`
@@ -337,8 +338,8 @@ func (r *Run) queued() bool {
 // a branch or join selected, retries those a step's retry allows, and drops a run that can no
 // longer move from the active list. A run that cannot be read or moved is named in the error and
 // left active; the others still move.
-// offer receives candidates for the watcher's task jobs, after releasing the run lock.
-func Advance(e task.Env, offer func(Launch)) error {
+// emit receives candidates for the watcher's task jobs, after releasing the run lock.
+func Advance(e task.Env, emit func(Launch)) error {
 	ents, err := os.ReadDir(e.Home.FormulaRuns(activeDir))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -355,10 +356,10 @@ func Advance(e task.Env, offer func(Launch)) error {
 		var run *Run
 		if err := locked(e, id, func(r *Run) error { run = r; return r.advance(e) }); err != nil {
 			errs = append(errs, fmt.Errorf("formula run %s: %w", id, err))
-		} else if offer != nil {
+		} else if emit != nil {
 			for _, s := range run.Steps {
 				if s.launch != nil {
-					offer(*s.launch)
+					emit(*s.launch)
 				}
 			}
 		}
@@ -436,7 +437,7 @@ func (r *Run) advance(e task.Env) error {
 			return err
 		}
 	}
-	withdrawn := false
+	withdrawn, starting := false, false
 	for i := range r.Steps {
 		s := &r.Steps[i]
 		if !s.withdraw {
@@ -449,7 +450,10 @@ func (r *Run) advance(e task.Env) error {
 				return err
 			}
 		}
-		if err := task.Withdraw(e, task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil {
+		if err := task.Withdraw(e, task.TaskRef{ID: a.Task, UUID: a.UUID}); errors.Is(err, task.ErrStarting) {
+			starting = true
+			continue
+		} else if err != nil {
 			return fmt.Errorf("step %q: %w", s.ID, err)
 		}
 		withdrawn = true
@@ -467,6 +471,8 @@ func (r *Run) advance(e task.Env) error {
 		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Harness: s.Harness}
 		if r.gated(s.ID) {
 			k.Workflow = r.ID + "/" + s.ID
+		} else {
+			k.BudgetRun = r.ID
 		}
 		for _, id := range s.Needs {
 			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped {
@@ -495,7 +501,7 @@ func (r *Run) advance(e task.Env) error {
 			return err
 		}
 	}
-	if st := r.State(); st == StateDone || st == StateFailed && !r.retryable() {
+	if st := r.State(); !starting && (st == StateDone || st == StateFailed && !r.retryable()) {
 		if err := os.Remove(e.Home.FormulaRuns(activeDir, r.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}

@@ -75,17 +75,20 @@ func (w *watcher) files() (active, contended bool) {
 	w.leadPanes(ready)
 	w.sidebar(ready, ps)
 	_, qerr := os.Lstat(w.e.Home.Queue())
-	runs, _ := os.ReadDir(formula.ActiveRuns(w.e.Home))
-	if !errors.Is(qerr, fs.ErrNotExist) || len(runs) > 0 {
+	runs, rerr := os.ReadDir(formula.ActiveRuns(w.e.Home))
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
 		w.active = true
-		w.job("task queue", key{"queue", ""}, func() {
+		w.once("", key{"formula error", rerr.Error()}, "formula runs: "+rerr.Error())
+	}
+	if len(runs) > 0 {
+		w.active = true
+		w.job("formula advance", key{"advance", ""}, func() {
 			e := w.e
-			var ferr, err error
+			var ferr error
 			var launches []formula.Launch
 			// Each formula run queues what its branches selected before the queue dispatches.
 			w.off(func() {
 				ferr = formula.Advance(e, func(l formula.Launch) { launches = append(launches, l) })
-				err = task.DispatchQueue(w.ctx, e)
 			})
 			for _, l := range launches {
 				w.job(l.UUID, key{"formula gate", l.UUID}, func() {
@@ -100,13 +103,26 @@ func (w *watcher) files() (active, contended bool) {
 			if ferr != nil {
 				w.once("", key{"formula error", ferr.Error()}, "formula runs: "+ferr.Error())
 			}
-			if err != nil {
-				w.once("", key{"queue error", err.Error()}, "task queue: "+err.Error())
-			}
+			w.dispatch()
 		})
+	} else if !errors.Is(qerr, fs.ErrNotExist) {
+		w.active = true
+		w.dispatch()
 	}
 	w.memo.prune()
 	return w.active || len(w.bells) > 0 || len(w.busy) > 0, contended
+}
+
+// A long admission scan must not keep another run's gates waiting.
+func (w *watcher) dispatch() {
+	w.job("task queue", key{"queue", ""}, func() {
+		e := w.e
+		var err error
+		w.off(func() { err = task.DispatchQueue(w.ctx, e) })
+		if err != nil {
+			w.once("", key{"queue error", err.Error()}, "task queue: "+err.Error())
+		}
+	})
 }
 
 // pass holds what one pass reads of a task or a seat more than once: each task's seat names,

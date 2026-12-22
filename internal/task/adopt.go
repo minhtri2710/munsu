@@ -183,6 +183,9 @@ func (e Env) adoptCheck(t *Task, o AdoptOpts, f Found) (*Adoption, *harness.Adap
 	} else {
 		ad.Seat = o.Seat
 		err = t.adoptSeat(e, o.Seat)
+		if err == nil {
+			err = t.admit(e, []string{o.Seat}, "pane is not adopted", nil)
+		}
 	}
 	if err == nil {
 		err = t.adoptVerified(e, a, role)

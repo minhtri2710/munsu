@@ -84,12 +84,15 @@ func TestAdopt(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	dead := func(f *fixture, _ *humanHost) { f.host.state["t1/soldier-1"] = proc.Dead }
+	capped := func(f *fixture, h *humanHost) { dead(f, h); f.e.Config.Budgets.Workspace.MaxTokens = 100 }
 	for _, tc := range []struct {
 		name  string
 		o     AdoptOpts
 		setup func(*fixture, *humanHost)
 		want  string
 	}{
+		{"capped role", AdoptOpts{Role: "worker"}, capped, "workspace budget"},
+		{"capped seat", AdoptOpts{Seat: "soldier-1"}, capped, "workspace budget"},
 		{"a new seat of a spawned role", AdoptOpts{Role: "worker"}, nil, ""},
 		{"a hand-in role as a new seat", AdoptOpts{Role: "soldier"}, nil, "never spawned"},
 		{"the hand-in seat, ended", AdoptOpts{Seat: "soldier-1"}, dead, ""},
@@ -149,6 +152,12 @@ func TestAdopt(t *testing.T) {
 				tc.setup(f, h)
 			}
 			tc.o.ID, tc.o.Pane, tc.o.Close = "t1", "%1", true
+			if f.e.Config.Budgets.Workspace.Set() {
+				dry := tc.o
+				dry.DryRun = true
+				_, err := Adopt(ctx, f.e, dry)
+				want(t, err, tc.want)
+			}
 			ad, err := Adopt(ctx, f.e, tc.o)
 			if tc.want != "" {
 				rest := fmt.Sprint(err)
@@ -161,6 +170,15 @@ func TestAdopt(t *testing.T) {
 				}
 				if tk, _ := Load(f.e, "t1"); len(h.closed) != 0 && !h.deaf || len(tk.Dynamic) != 0 {
 					t.Fatalf("a refused adopt closed %v, spawned %v", h.closed, tk.Dynamic)
+				}
+				if f.e.Config.Budgets.Workspace.Set() {
+					tk, err := Load(f.e, "t1")
+					noErr(t, err)
+					s, err := tk.seat("soldier-1")
+					noErr(t, err)
+					if s.Gen != 1 || len(tk.Admitted) > 0 {
+						t.Fatalf("changed generation %d or admission %v", s.Gen, tk.Admitted)
+					}
 				}
 				return
 			}

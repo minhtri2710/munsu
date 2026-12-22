@@ -730,6 +730,11 @@ func TestVerifyHeadless(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if tc.name == "a reply that opens with PASS" {
+				tk := f.mustStart("budget")
+				spent(1, 10)(f, tk)
+				f.e.Config.Budgets.Workspace.MaxTokens = 10
+			}
 			adapter := fakeHarness + "headless: {args: [-p], format: claude-stream-json}\n"
 			if tc.block {
 				adapter = fakeHarness
@@ -777,6 +782,9 @@ func TestVerifyHeadless(t *testing.T) {
 			}
 			began := time.Now()
 			ps, err := Verify(ctx, f.e, "p", "", "fake", !tc.pane)
+			if f.e.Config.Budgets.Workspace.Set() && !strings.Contains(strings.Join(f.warns, " "), "not counted") {
+				t.Errorf("verify warning: %v", f.warns)
+			}
 			want(t, err, tc.errWords)
 			if took := time.Since(began); took > 20*time.Second {
 				t.Fatalf("verify took %v", took)
