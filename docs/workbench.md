@@ -40,8 +40,10 @@ and no cookie, and a request from the LAN leaves the code alone. `/open` is neve
 referrer. With `--lan`, serve prints the link for `https://127.0.0.1:<port>` beside the pairing code.
 
 Otherwise (after the session ends, or in another browser) open `/`: a page navigation without a
-session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session` cookie (`HttpOnly`,
-`SameSite=Strict`, `Secure` over TLS, 12 hours). The session lives in serve's memory, so a restart of
+session goes to `/login`, where you paste the API token once. A valid token or code opens a session in a `munsu_session_<port>` cookie (`HttpOnly`,
+`SameSite=Strict`, `Secure` over TLS, 12 hours). Including the listener port in the name prevents
+two local servers signing each other out. It is not a security boundary: browsers send cookies
+to all ports on the same host. The session lives in serve's memory, so a restart of
 serve or **Sign out** ends it, and the token itself is not kept. A session is bound to the token that opened it, so a SIGHUP reload that
 rotates the token ends it. A request that sends
 `Authorization: Bearer <api-token>` is admitted without a session. Any other request without

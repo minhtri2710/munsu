@@ -143,7 +143,7 @@ func TestWorkbench(t *testing.T) {
 		if c.name == "same-origin sign-in opens a session" {
 			var ck *http.Cookie
 			for _, x := range res.Cookies() {
-				if x.Name == sessionCookie {
+				if x.Name == sessionCookiePrefix+res.Request.URL.Port() {
 					ck = x
 				}
 			}
@@ -160,6 +160,30 @@ func TestWorkbench(t *testing.T) {
 	if strings.Contains(logs.String(), token) {
 		t.Error("logs hold the token")
 	}
+	// Cookies do not include the port. A desktop launch and a fixed-port serve must
+	// stay signed in independently in one browser, including when one signs out.
+	other, _ := workbench(t)
+	for _, tc := range []struct {
+		base, method, path string
+		status             int
+	}{
+		{srv.URL, "POST", "/login", 303},
+		{other.URL, "POST", "/login", 303},
+		{srv.URL, "GET", "/", 200},
+		{other.URL, "GET", "/", 200},
+		{other.URL, "POST", "/logout", 303},
+		{other.URL, "GET", "/", 401},
+		{srv.URL, "GET", "/", 200},
+	} {
+		in := call{method: tc.method, path: tc.path, header: map[string]string{"HX-Request": "true", "Origin": tc.base}}
+		if tc.path == "/login" {
+			in.form = url.Values{"token": {token}}
+		}
+		if res, _ := do(t, browser, tc.base, in); res.StatusCode != tc.status {
+			t.Errorf("two serves: %s %s%s: %d, want %d", tc.method, tc.base, tc.path, res.StatusCode, tc.status)
+		}
+	}
+
 	// Repeated failed sign-in attempts from one address are throttled with 429; the table above
 	// already recorded one failed try from loopback, so loginMaxFails-1 more reach the limit.
 	brute := client(t)
@@ -254,7 +278,7 @@ func TestOpen(t *testing.T) {
 		}
 		if c.cookie {
 			ck := w.Result().Cookies()[0]
-			if ck.Name != sessionCookie || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value == code {
+			if ck.Name != sessionCookiePrefix+"0" || !ck.HttpOnly || ck.SameSite != http.SameSiteStrictMode || ck.Value == code {
 				t.Errorf("%s: cookie %+v", c.name, ck)
 			}
 			if got := get("127.0.0.1:5000", "", ck).Code; got != 200 {

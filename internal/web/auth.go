@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,10 +15,10 @@ import (
 )
 
 const (
-	sessionCookie = "munsu_session"
-	sessionTTL    = 12 * time.Hour
-	maxSessions   = 256
-	deviceCookie  = "munsu_device"
+	sessionCookiePrefix = "munsu_session_"
+	sessionTTL          = 12 * time.Hour
+	maxSessions         = 256
+	deviceCookie        = "munsu_device"
 	// deviceTTL is the device cookie's Max-Age, the most browsers keep.
 	deviceTTL = 400 * 24 * time.Hour
 )
@@ -102,7 +104,17 @@ func cookie(r *http.Request, name string) string {
 	return c.Value
 }
 
-func cookieID(r *http.Request) string { return cookie(r, sessionCookie) }
+// Browsers share cookies across ports. Name sessions for the actual listener, never Host.
+func sessionCookie(r *http.Request) string {
+	addr, _ := r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	port := 0
+	if addr != nil {
+		port = addr.Port
+	}
+	return sessionCookiePrefix + strconv.Itoa(port)
+}
+
+func cookieID(r *http.Request) string { return cookie(r, sessionCookie(r)) }
 
 // who is the principal authed admitted: a bearer, a sign-in session or a paired device.
 type who struct{ session, device, bearer string }
@@ -309,7 +321,7 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request, token string) {
 		s.sessions.close(old)
 	}
 	id, exp := s.sessions.open(token)
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", Expires: exp, HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie(r), Value: id, Path: "/", Expires: exp, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -326,7 +338,7 @@ func (s *server) logout(w http.ResponseWriter, r *http.Request) {
 	if id := cookieID(r); id != "" {
 		s.sessions.close(id)
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie(r), Value: "", Path: "/", MaxAge: -1, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
