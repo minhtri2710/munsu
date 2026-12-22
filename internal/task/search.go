@@ -12,9 +12,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -337,6 +337,14 @@ type searchRun struct {
 	rt   *os.Root
 	name string
 	hit  SearchHit
+	// dirs are the dirs below the record looked up so far, each a root at a real dir or why it
+	// is none, so a path is walked once however many files are read in it.
+	dirs map[string]searchDir
+}
+
+type searchDir struct {
+	rt  *os.Root
+	err error
 }
 
 // run reads the run in dir, named name in the cursor. done is false when a bound ended the page
@@ -363,8 +371,8 @@ func (s *searcher) run(cur *searchCursor, dir taskdir.Dir, name, id string, live
 		s.note("%s cannot be read, so it is left out", esc.Line(name))
 		return past()
 	}
-	defer rt.Close()
-	r := &searchRun{s: s, rt: rt, name: name}
+	r := &searchRun{s: s, rt: rt, name: name, dirs: map[string]searchDir{}}
+	defer r.close()
 	data, _, _, ok := r.read("task.yaml", false)
 	var t Task
 	if !ok || store.DecodeYAML(data, &t) != nil || t.ID != id || !uuidRE.MatchString(t.UUID) {
@@ -464,32 +472,81 @@ func (s *searcher) match(raw string) (string, bool) {
 	return out, true
 }
 
-// real fails unless rel, a dir in the run's record, and each dir above it is a real dir, so no
-// link leads a read elsewhere in the record.
-func (r *searchRun) real(rel string) error {
-	for i := 0; i <= len(rel); i++ {
-		if i < len(rel) && rel[i] != '/' {
-			continue
-		}
-		fi, err := r.rt.Lstat(rel[:i])
-		if err != nil {
-			return err
-		}
-		if !fi.IsDir() {
-			return fmt.Errorf("%s is not a dir", rel[:i])
+// searchOpenDirs is how many dirs of a run are held open before they are let go.
+const searchOpenDirs = 64
+
+func (r *searchRun) close() {
+	r.forget()
+	r.rt.Close()
+}
+
+func (r *searchRun) forget() {
+	for _, d := range r.dirs {
+		if d.rt != nil {
+			d.rt.Close()
 		}
 	}
-	return nil
+	clear(r.dirs)
+}
+
+// dir is a root at rel, a dir in the run's record, when it and each dir above it is a real dir,
+// so no link leads a read elsewhere in the record.
+func (r *searchRun) dir(rel string) (*os.Root, error) {
+	if rel == "." {
+		return r.rt, nil
+	}
+	if d, ok := r.dirs[rel]; ok {
+		return d.rt, d.err
+	}
+	var d searchDir
+	parent, err := r.dir(path.Dir(rel))
+	if err == nil {
+		d.rt, err = openSearchDir(parent, path.Base(rel))
+	}
+	d.err = err
+	r.dirs[rel] = d
+	return d.rt, d.err
+}
+
+// openSearchDir is a root at name in cur when a real dir is there. Ending the path in /. opens
+// name as a dir, which a fifo fails rather than blocks, and the dir opened must then be the one
+// name is, not one a link there leads to.
+func openSearchDir(cur *os.Root, name string) (*os.Root, error) {
+	next, err := cur.OpenRoot(name + "/.")
+	if err != nil {
+		return nil, err
+	}
+	fi, err := cur.Lstat(name)
+	var st fs.FileInfo
+	if err == nil {
+		st, err = next.Stat(".")
+	}
+	if err == nil && !os.SameFile(fi, st) {
+		err = fmt.Errorf("%s is not a dir", name)
+	}
+	if err != nil {
+		next.Close()
+		return nil, err
+	}
+	return next, nil
+}
+
+// in is the root of rel's dir and rel's name in it, for one use: the next call may close it.
+func (r *searchRun) in(rel string) (*os.Root, string, error) {
+	if len(r.dirs) > searchOpenDirs {
+		r.forget()
+	}
+	d, err := r.dir(path.Dir(rel))
+	return d, path.Base(rel), err
 }
 
 // open opens the regular file at rel in the run's record, never through a link or blocking.
 func (r *searchRun) open(rel string) (*os.File, error) {
-	if i := strings.LastIndexByte(rel, '/'); i >= 0 {
-		if err := r.real(rel[:i]); err != nil {
-			return nil, err
-		}
+	d, base, err := r.in(rel)
+	if err != nil {
+		return nil, err
 	}
-	return store.OpenNoFollowAt(r.rt, rel, "")
+	return store.OpenNoFollowAt(d, base, "")
 }
 
 func (r *searchRun) skip(rel, why string) {
@@ -574,9 +631,9 @@ func (r *searchRun) whole(rel string, v any) (time.Time, bool) {
 // list is the names in dir rel, sorted; none when it is missing.
 func (r *searchRun) list(rel string) []string {
 	var f *os.File
-	err := r.real(rel)
+	d, base, err := r.in(rel + "/.")
 	if err == nil {
-		f, err = r.rt.OpenFile(rel, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		f, err = d.Open(base)
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -610,7 +667,10 @@ func (r *searchRun) list(rel string) []string {
 }
 
 func (r *searchRun) exists(rel string) bool {
-	_, err := r.rt.Lstat(rel)
+	d, base, err := r.in(rel)
+	if err == nil {
+		_, err = d.Lstat(base)
+	}
 	return err == nil
 }
 
@@ -619,7 +679,7 @@ func (r *searchRun) seats() []string {
 		if _, ok := taskdir.ParseName(n); !ok && n != taskdir.Lead {
 			return true
 		}
-		if err := r.real("seats/" + n); err != nil {
+		if _, _, err := r.in("seats/" + n + "/."); err != nil {
 			r.skip("seats/"+n, "is not a readable dir")
 			return true
 		}

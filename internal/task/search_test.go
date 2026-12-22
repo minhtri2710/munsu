@@ -17,12 +17,12 @@ import (
 )
 
 type searchHome struct {
-	t  *testing.T
+	t  testing.TB
 	e  Env
 	ly []byte
 }
 
-func newSearchHome(t *testing.T) *searchHome {
+func newSearchHome(t testing.TB) *searchHome {
 	h := store.Home{Root: t.TempDir()}
 	ly, _, err := layout.Source("solo", h.Layouts())
 	noErr(t, err)
@@ -303,6 +303,10 @@ func TestSearchBounds(t *testing.T) {
 	noErr(t, os.Symlink(filepath.Dir(outside), filepath.Join(d, "seats/soldier-2")))
 	noErr(t, syscall.Mkfifo(filepath.Join(d, "seats/soldier-1/screen.txt"), 0o600))
 	noErr(t, syscall.Mkfifo(filepath.Join(d, "events.jsonl"), 0o600))
+	// A fifo and a link where a dir should be, the link to a dir inside the record.
+	noErr(t, syscall.Mkfifo(filepath.Join(d, "checks.d"), 0o600))
+	noErr(t, errors.Join(os.Rename(filepath.Join(d, "checks"), filepath.Join(d, "real-checks")), os.Rename(filepath.Join(d, "checks.d"), filepath.Join(d, "seats/soldier-1/inbox"))))
+	noErr(t, os.Symlink("real-checks", filepath.Join(d, "checks")))
 	noErr(t, os.MkdirAll(h.e.Home.Tasks("broken"), 0o700))
 	noErr(t, os.WriteFile(filepath.Join(h.e.Home.Tasks("broken"), "task.yaml"), []byte("[["), 0o600))
 
@@ -310,17 +314,20 @@ func TestSearchBounds(t *testing.T) {
 	q := SearchQuery{Text: "pin", Conversations: true}
 	got, notes := h.walk(q, bounds, nil)
 	all := strings.Join(got, "\n")
-	for _, w := range []string{"pin head", "pin tail", "pin verdict", "pin whole", "pin first", "pin last"} {
+	for _, w := range []string{"pin head", "pin tail", "pin verdict", "pin whole"} {
 		if !strings.Contains(all, w) {
 			t.Errorf("lost %q in %q", w, got)
 		}
 	}
-	for _, w := range []string{"sk-", "12345678", "pin piece", "pin abc", "def pin", "outside", "pin odd"} {
+	for _, w := range []string{"sk-", "12345678", "pin piece", "pin abc", "def pin", "outside", "pin odd", "pin first"} {
 		if strings.Contains(all, w) {
 			t.Errorf("shown %q in %q", w, got)
 		}
 	}
-	for _, w := range []string{"first 0 KiB", "newest 0 KiB", "is over 0 KiB", "regular file", "no readable task.yaml", "does not make"} {
+	// The broken run's note is past this run's cap on notes, so it is read on its own.
+	_, broken := h.walk(SearchQuery{Text: "pin", Task: "broken"}, bounds, nil)
+	notes = append(notes, broken...)
+	for _, w := range []string{"first 0 KiB", "newest 0 KiB", "is over 0 KiB", "regular file", "no readable task.yaml", "does not make", "not a readable dir", "and more texts"} {
 		if !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, w) }) {
 			t.Errorf("no note %q in %q", w, notes)
 		}
