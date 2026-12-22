@@ -34,6 +34,29 @@ for one that is not ready. `munsu doctor` checks tools, the host, the provider, 
 state. With `munsu serve` running, `GET /v1/health` reports `watcher` and its last heartbeat
 `watcher_beat`, for a probe from outside (see [HTTP API](api.md)).
 
+## Local desktop bundles
+
+From the repository root, run `sh scripts/package-desktop.sh` with Go and the module cache
+available. It builds for the local architecture (or set `GOARCH=amd64` or `arm64`). Nothing
+is installed. The macOS app is not signed with a distribution identity or notarized;
+Gatekeeper may block it. Linux needs a graphical session with `xdg-open`.
+
+- macOS: open `dist/macos/munsu.app` or run its `Contents/MacOS/munsu-desktop` from a terminal.
+- Linux: keep the contents of `dist/linux/` together. Run `./dist/linux/munsu-desktop` or open
+  the adjacent desktop entry where supported.
+
+The launcher runs its sibling `munsu serve --listen 127.0.0.1:0 --parent-stdin`, **not the
+watcher**. Use the [watcher](#watcher) separately. Finder may supply a minimal PATH; run from
+a configured terminal if tmux, git or an agent is missing. The launcher never reads shell
+profiles. It opens the workbench through a private one-time redirect file (deleted on exit or
+after five minutes). If strict browser cookie rules send you to sign-in, paste the local API
+token as in [Signing in](workbench.md#signing-in). Do not install the web app from this
+random port; use a fixed-port serve instead.
+
+Closing the browser window does not stop serve. Quit the launcher (Ctrl-C in a terminal)
+to terminate its child. The parent-only stdin pipe closes even on a hard kill, so serve
+shuts down then too. An expired redirect left behind is cleaned up at the next launch.
+
 ## Phones on the LAN
 
 The [browser workbench](workbench.md) that `munsu serve` offers at `/` is described there. `munsu serve` listens only on loopback unless you pass `--lan`. Without it, a `--listen` address
