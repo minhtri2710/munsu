@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -197,6 +198,18 @@ func TestSeatTerminal(t *testing.T) {
 
 	// A session's hold is the workbench's, as the task page says, until munsu hold takes it over
 	// during the session: then the session's end leaves it on. munsu hold --off takes it off.
+	// The sole stream runs its idle check before each View. Park it inside View so
+	// the two page reads cannot outlast the typing session before the takeover.
+	entered, resumeView := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resumeView) })
+	t.Cleanup(release)
+	gate := func() { close(entered); <-resumeView }
+	r.host.beforeView.Store(&gate)
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("stream did not reach the takeover gate")
+	}
 	if code, _ := input(browser, same, view, "k"); code != 204 || !held() || !task.HeldByWorkbench(tk.Dir(), "soldier-1") {
 		t.Fatalf("input: %d, held %v", code, held())
 	}
@@ -218,6 +231,7 @@ func TestSeatTerminal(t *testing.T) {
 	if task.HeldByWorkbench(tk.Dir(), "soldier-1") {
 		t.Error("munsu hold left the hold the workbench's")
 	}
+	release()
 	typed(4, task.TypingIdle)
 	if j := journal(); !held() || !strings.Contains(j[3].Detail, "no longer the workbench's") {
 		t.Errorf("a hold munsu hold took over: held %v, journal %+v", held(), j)
