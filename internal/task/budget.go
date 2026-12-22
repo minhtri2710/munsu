@@ -150,7 +150,7 @@ func budgetStop(scope, why, step string) error {
 
 func (c *capScope) finish() {
 	c.State = BudgetOf(layout.Limits{MaxCostUSD: c.MaxCostUSD, MaxTokens: c.MaxTokens}, c.Spent)
-	if c.Unknown {
+	if c.Unknown && c.State != BudgetCostSpent && c.State != BudgetTokensSpent {
 		c.State = BudgetUnreadable
 	}
 	c.Unknown = c.Unknown || c.State == BudgetPending || c.State == BudgetTokensUnknown || c.State == BudgetCostUnknown
@@ -159,9 +159,6 @@ func (c *capScope) finish() {
 func (c capScope) refusal() error {
 	if c.State == BudgetUnder {
 		return nil
-	}
-	if c.unknownRecord != "" {
-		return budgetStop(strings.TrimSpace(c.Scope+" "+c.key), "unknown spend in stopped record "+c.unknownRecord+"; missing usage will not be collected", sinceStep)
 	}
 	why := "unknown spend (unmetered or incomplete)"
 	step := "inspect munsu ls --spend and adjust the cap or since in config.yaml"
@@ -173,6 +170,10 @@ func (c capScope) refusal() error {
 		why = fmt.Sprintf("max_tokens %d reached", c.MaxTokens)
 	case BudgetCostSpent:
 		why = fmt.Sprintf("max_cost_usd %g reached", c.MaxCostUSD)
+	}
+	if c.unknownRecord != "" {
+		why += "; unknown spend in stopped record " + c.unknownRecord + " will not be collected"
+		step = sinceStep
 	}
 	return budgetStop(strings.TrimSpace(c.Scope+" "+c.key), why, step)
 }
@@ -200,7 +201,7 @@ func (t *Task) countFor(caps []capScope, at time.Time) error {
 		}
 		if !at.IsZero() && slices.ContainsFunc(costs, func(seat seatCost) bool {
 			u := seat.Spent
-			return u != nil && (u.Uncollected > 0 || c.MaxTokens > 0 && u.TokensIncomplete > 0 || c.MaxCostUSD > 0 && u.CostIncomplete > 0)
+			return !seat.Headless || u != nil && (u.Uncollected > 0 || c.MaxTokens > 0 && u.TokensIncomplete > 0 || c.MaxCostUSD > 0 && u.CostIncomplete > 0)
 		}) {
 			caps[i].Unknown = true
 			caps[i].unknownRecord = filepath.Base(string(t.dir))

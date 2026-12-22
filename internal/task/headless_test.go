@@ -31,6 +31,7 @@ func headlessFixture(t *testing.T) *fixture {
 	v, err := os.ReadFile(f.e.Home.Verified())
 	noErr(t, err)
 	noErr(t, os.WriteFile(f.e.Home.Verified(), []byte(string(v)+
+		"- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+hk+"}\n"+
 		"- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+hk+", headless: true, writer: true}\n"+
 		"- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+hk+", headless: true}\n"), 0o600))
 
@@ -397,10 +398,24 @@ func TestStopAdmission(t *testing.T) {
 				if c := caps[0]; c.State != BudgetUnder || c.Spent.Runs != 1 || c.Spent.InputTokens != 7 {
 					t.Fatalf("concurrent stop: %+v", c)
 				}
+				cap.MaxTokens = 0
+				pane := f.mustStart("pane")
 				cap.MaxTokens = 10
+				_, err = Stop(ctx, f.e, pane.ID, StopOpts{Discard: true})
+				noErr(t, err)
+				panes, err := Records(f.e, pane.ID)
+				noErr(t, err)
+				unmetered := filepath.Base(panes[0].Dir)
+				if !strings.Contains(strings.Join(f.warns, " "), unmetered) {
+					t.Fatalf("no warning for %s: %v", unmetered, f.warns)
+				}
 				_, err := start("next")
 				want(t, err, "max_tokens 10")
+				want(t, err, unmetered)
 				cap.MaxTokens = 11
+				_, err = start("next")
+				want(t, err, unmetered)
+				cap.Since = panes[0].At.Add(time.Second)
 			} else {
 				_, err := start("next")
 				want(t, err, rec)

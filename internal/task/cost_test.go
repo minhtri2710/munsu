@@ -147,10 +147,10 @@ func TestCost(t *testing.T) {
 		}
 	}
 	// The prefix of an older formula task is not authority for the run.
-	run := NewUUID()
-	unbound := &Task{ID: strings.ReplaceAll(run, "-", "") + ".1"}
+	runID := NewUUID()
+	unbound := &Task{ID: strings.ReplaceAll(runID, "-", "") + ".1"}
 	for _, other := range []bool{false, true} {
-		scope := []capScope{{BudgetScope: BudgetScope{Scope: "workflow"}, key: run}}
+		scope := []capScope{{BudgetScope: BudgetScope{Scope: "workflow"}, key: runID}}
 		if other {
 			unbound.BudgetRun = NewUUID()
 		}
