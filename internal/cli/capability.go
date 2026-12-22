@@ -16,13 +16,15 @@ import (
 )
 
 // harnessCaps is one adapter's capabilities by mode. Installed is whether its program is on PATH,
-// which running nothing can tell; Invalid is why its file does not load.
+// told without running it; HeadlessFormat is the format of its headless runs, "" for an adapter
+// with no headless mode; Invalid is why its file does not load.
 type harnessCaps struct {
-	Harness   string                          `json:"harness"`
-	Source    string                          `json:"source"`
-	Installed bool                            `json:"installed"`
-	Modes     map[string][]harness.Capability `json:"modes,omitempty"`
-	Invalid   string                          `json:"invalid,omitempty"`
+	Harness        string                          `json:"harness"`
+	Source         string                          `json:"source"`
+	Installed      bool                            `json:"installed"`
+	HeadlessFormat string                          `json:"headless_format,omitempty"`
+	Modes          map[string][]harness.Capability `json:"modes,omitempty"`
+	Invalid        string                          `json:"invalid,omitempty"`
 }
 
 func capsOf(name string, ad *harness.Adapter, err error) harnessCaps {
@@ -31,7 +33,7 @@ func capsOf(name string, ad *harness.Adapter, err error) harnessCaps {
 		hc.Invalid = err.Error()
 		return hc
 	}
-	hc.Installed, hc.Modes = ad.Installed() == nil, map[string][]harness.Capability{}
+	hc.Installed, hc.HeadlessFormat, hc.Modes = ad.Installed() == nil, ad.HeadlessFormat(), map[string][]harness.Capability{}
 	for _, headless := range []bool{false, true} {
 		if cs := ad.Capabilities(headless); cs != nil {
 			hc.Modes[harness.ModeOf(headless)] = cs

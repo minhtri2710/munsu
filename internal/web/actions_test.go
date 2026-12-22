@@ -36,12 +36,13 @@ import (
 // Type records what is typed into each pane and View serves its screen; with noType the host
 // has neither, as rex.
 type fakeHost struct {
-	mu      sync.Mutex
-	unknown bool
-	noType  bool
-	panes   map[string]*exec.Cmd
-	typed   map[string][]byte
-	screens map[string][]string
+	mu         sync.Mutex
+	unknown    bool
+	noType     bool
+	panes      map[string]*exec.Cmd
+	typed      map[string][]byte
+	screens    map[string][]string
+	beforeView atomic.Pointer[func()]
 }
 
 func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
@@ -55,6 +56,9 @@ func (f *fakeHost) typeIn(a pane.Addr, _ proc.Ident, input []byte) error {
 }
 
 func (f *fakeHost) view(a pane.Addr, _ proc.Ident, _ int) (pane.View, error) {
+	if hook := f.beforeView.Swap(nil); hook != nil {
+		(*hook)()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	l := f.screens[a.String()]
