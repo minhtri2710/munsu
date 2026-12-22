@@ -73,11 +73,13 @@ func (d Dir) Checks(sha string) string {
 
 // CheckResult records the outcome of one required check command.
 type CheckResult struct {
-	Name     string    `yaml:"name" json:"name"`
-	Command  []string  `yaml:"command" json:"command"`
-	OK       bool      `yaml:"ok" json:"ok"`
-	ExitCode int       `yaml:"exit_code" json:"exit_code"`
-	Output   string    `yaml:"output,omitempty" json:"output,omitempty"`
+	Name     string   `yaml:"name" json:"name"`
+	Command  []string `yaml:"command" json:"command"`
+	OK       bool     `yaml:"ok" json:"ok"`
+	ExitCode int      `yaml:"exit_code" json:"exit_code"`
+	Output   string   `yaml:"output,omitempty" json:"output,omitempty"`
+	// TimedOut is a check munsu ended at its timeout, whatever its exit code.
+	TimedOut bool      `yaml:"timed_out,omitempty" json:"timed_out,omitempty"`
 	At       time.Time `yaml:"at" json:"at"`
 }
 

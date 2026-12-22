@@ -556,7 +556,8 @@ func runOneCheck(ctx context.Context, e Env, dir string, env []string, chk confi
 		}
 	}
 	out := strings.TrimSpace(buf.String())
-	if runErr != nil && cctx.Err() != nil {
+	timedOut := runErr != nil && cctx.Err() != nil
+	if timedOut {
 		if out != "" {
 			out += "\n"
 		}
@@ -568,6 +569,7 @@ func runOneCheck(ctx context.Context, e Env, dir string, env []string, chk confi
 		OK:       ok,
 		ExitCode: exitCode,
 		Output:   out,
+		TimedOut: timedOut,
 		At:       e.Sys.now().UTC(),
 	}
 }

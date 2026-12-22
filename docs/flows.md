@@ -84,6 +84,10 @@ A repair follows a FAIL of a triggered check or review on the current hand-in, o
 
 Repair waits, without using a claim, while the writer is on hold, a round is open, the writer's run or hand-in is not settled, or a budget refuses it. It ends, with one notice to you, at the limit, on a finding an earlier round already held, on two unstructured FAILs in a row from one reader, when the writer hands in nothing new, when its tree is dirty or its branch moved past the failed commit, or when the failed commit holds the same files as one repaired before. A repair starts as soon as a FAIL is in, so to stop one put the writer on hold with `munsu hold <task>/<seat>`, or dismiss a wrong finding before the watcher claims it. `munsu formula status` and the run page show how many repairs are used and why one waits or ended.
 
+A check that could not run is not repaired, and you decide: one munsu ended at its timeout, one a signal ended, or one that exited 126 or 127, which a missing tool inside a script or a removed check script gives. A repair brief names its commit and is removed once it is no longer true; a restart you make in the moment before that still gets it.
+
+No budget is needed to set `repair`. Without budgets, `repair: N` can start up to N writer turns, and after each a check run and a review round with all its readers, with no human in between. The check output and reviewer text in a brief go to the writer's model provider. Redaction works by pattern and cannot find every secret. Quoting the text does not stop a writer from following hostile instructions in it: what limits one is its isolated tree, N, the gates and your approval.
+
 ## Route mail and ring a doorbell
 
 ```mermaid

@@ -112,17 +112,21 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if err := t.admitRestart(e, name); err != nil {
 		return err
 	}
+	release, err := t.markSpawning(name)
+	if err != nil {
+		if before != nil {
+			t.Admitted = admitted
+			err = errors.Join(err, t.save())
+		}
+		return err
+	}
+	defer release()
 	if before != nil {
 		if err := before(); err != nil {
 			t.Admitted = admitted
 			return errors.Join(err, t.save())
 		}
 	}
-	release, err := t.markSpawning(name)
-	if err != nil {
-		return err
-	}
-	defer release()
 	if err := t.Kill(e, host, name); err != nil {
 		return err
 	}
