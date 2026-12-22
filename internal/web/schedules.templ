@@ -1,0 +1,111 @@
+package web
+
+import "github.com/minhtri2710/munsu/internal/schedule"
+
+templ schedulesPage(rows []scheduleRow, projects []string, spec schedule.Spec, problem *outcome) {
+	@shell("Schedules", "schedules") {
+		<p class="note warn">A schedule starts agents and spends at each fire until paused or removed. A paired device can add one.</p>
+		<details class="panel start" open?={ len(rows)==0 || problem!=nil }>
+			<summary>Add a schedule</summary>
+			if len(projects)==0 {
+				<p class="note warn">No projects available. Check config.yaml with munsu doctor.</p>
+			}
+			<form class="form" method="post" action="/schedules" hx-post="/schedules" hx-target="#outcome" hx-disabled-elt="find button">
+				<label><span>Name</span><input required name="name" value={ spec.Name } maxlength="26" autocapitalize="off"/></label>
+				<label><span>Cron (host local time)</span><input required name="cron" value={ spec.Cron } placeholder="0 9 * * mon-fri" autocapitalize="off"/></label>
+				@projectField(projects, spec.Project)
+				<label><span>Layout (optional)</span><input name="layout" value={ spec.Layout } autocapitalize="off"/></label>
+				<label><span>Harness (optional)</span><input name="harness" value={ spec.Harness } autocapitalize="off"/></label>
+				<label class="check"><input type="checkbox" name="paused" checked?={ spec.Paused }/>Start paused</label>
+				<label class="wide"><span>Brief</span><textarea name="brief" rows="3" required>{ spec.Brief }</textarea></label>
+				<div class="wide form-actions"><button type="submit" class="primary">Add schedule</button></div>
+			</form>
+		</details>
+		<div id="outcome" class="outcome-slot" aria-live="polite">
+			if problem!=nil {
+				@outcomeBlock(*problem)
+			}
+		</div>
+		@scheduleList(rows)
+	}
+}
+
+templ scheduleList(rows []scheduleRow) {
+	<section id="schedules" class="board" hx-get="/schedules" hx-trigger="every 5s, journal from:body" hx-swap="outerHTML">
+		if len(rows)==0 {
+			<p class="empty">No schedules</p>
+		}
+		for _, row:=range rows {
+			<section class="panel" data-schedule={ row.Name }>
+				<div class="task-main">
+					<h2 class="task-id">{ row.Name }</h2>
+					if row.Error!="" {
+						<span class="pill pill-bad">invalid</span>
+					} else if row.Paused {
+						<span class="pill pill-quiet">paused</span>
+					} else {
+						<span class="pill pill-live">active</span>
+					}
+				</div>
+				if row.Error!="" {
+					<p class="note warn">{ row.Error }</p>
+				} else {
+					<dl class="task-meta">
+						<div><dt>cron</dt><dd>{ row.Cron }</dd></div>
+						<div><dt>project</dt><dd>{ row.Project }</dd></div>
+						<div><dt>layout</dt><dd>{ cmpOr(row.Layout,"default") }</dd></div>
+						<div><dt>harness</dt><dd>{ cmpOr(row.Harness,"default") }</dd></div>
+						<div>
+							<dt>next fire</dt>
+							<dd>
+								{ localFire(row.Next) }
+								if row.Paused {
+									(if resumed)
+								}
+							</dd>
+						</div>
+						<div><dt>last fire</dt><dd>{ localFire(row.LastFire) }</dd></div>
+						if row.LastTask!="" {
+							<div>
+								<dt>last task</dt>
+								<dd>
+									if row.TaskHref!="" {
+										<a class="link mono" href={ templ.SafeURL(row.TaskHref) }>{ row.LastTask }</a>
+									} else {
+										{ row.LastTask }
+									}
+								</dd>
+							</div>
+						}
+					</dl>
+					<p class="note">{ row.Brief }</p>
+					if row.LastError!="" {
+						<p class="note warn">{ row.LastError }</p>
+					}
+				}
+				if row.Version!="" {
+					<div class="actions">
+						if row.Error=="" {
+							if row.Paused {
+								@scheduleButton(row.Name, "resume", "Resume", row.Version)
+							} else {
+								@scheduleButton(row.Name, "pause", "Pause", row.Version)
+							}
+							@scheduleButton(row.Name, "run", "Run now", row.Version)
+						}
+						@scheduleButton(row.Name, "preview", "Remove", row.Version)
+					</div>
+				} else {
+					<p class="note warn">Check or remove the file on the host.</p>
+				}
+			</section>
+		}
+	</section>
+}
+
+templ scheduleButton(name, action, label, version string) {
+	<form method="post" action={ templ.SafeURL("/schedules/" + name + "/" + action) } hx-post={ "/schedules/" + name + "/" + action } hx-target="#outcome" hx-disabled-elt="find button">
+		<input type="hidden" name="version" value={ version }/>
+		<button type="submit" class={ templ.KV("danger", action == "remove" || action == "preview") }>{ label }</button>
+	</form>
+}

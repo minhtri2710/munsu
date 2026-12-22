@@ -32,6 +32,7 @@ If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher en
 
 ## Schedules
 
+The [workbench](workbench.md#schedules) can add, pause, resume, run and remove schedules.
 Schedules live in `~/.munsu/schedules/<name>.yaml`:
 
 ```yaml

@@ -117,6 +117,9 @@ func New(c Config) (http.Handler, error) {
 		private.Handle("GET /activity/events", s.liveEvents(c.Activity))
 	}
 	private.HandleFunc("GET /cost", s.cost)
+	private.HandleFunc("GET /schedules", s.schedules)
+	private.HandleFunc("POST /schedules", s.addSchedule)
+	private.HandleFunc("POST /schedules/{name}/{action}", s.changeSchedule)
 	private.HandleFunc("GET /workflows", s.workflows)
 	private.HandleFunc("GET /workflows/new/{name}", s.newWorkflow)
 	private.HandleFunc("POST /workflows/new/{name}", s.runWorkflow)

@@ -20,6 +20,7 @@ var nav = []navItem{
 	{"reviews", "Reviews", "/reviews", false},
 	{"agents", "Agents", "/agents", false},
 	{"workflows", "Workflows", "/workflows", true},
+	{"schedules", "Schedules", "/schedules", true},
 	{"activity", "Activity", "/activity", true},
 	{"cost", "Cost", "/cost", true},
 	{"inbox", "Inbox", "/inbox", false},
@@ -148,7 +149,7 @@ templ overlays() {
 templ tasksPage(v boardView, projects []string) {
 	@shell("Tasks", "tasks") {
 		@startForm(projects, v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On())
-		<p class="links"><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a></p>
+		<p class="links"><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a><a class="link" href="/schedules">Schedules</a></p>
 		@boardFilters(v, "/")
 		<label class="filter" data-task-filter>
 			<span class="visually-hidden">Filter tasks</span>
@@ -946,6 +947,9 @@ templ outcomeBlock(o outcome) {
 		}
 		for _, w := range o.Warnings {
 			<p class="note warn">warning: { w }</p>
+		}
+		if o.Remove!=nil {
+			@scheduleButton(o.Remove.Name, "remove", "Confirm removal", o.Remove.Version)
 		}
 		if o.Confirm != nil {
 			<form class="confirm" method="post" action={ templ.SafeURL("/tasks/" + o.Confirm.ID + "/stop") } hx-post={ "/tasks/" + o.Confirm.ID + "/stop" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">

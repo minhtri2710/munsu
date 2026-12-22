@@ -65,6 +65,7 @@ own cookie instead (see [below](#devices)).
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
 | `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
+| `/schedules` | Scheduled tasks |
 | `/devices` | Paired devices |
 
 ### Tasks
@@ -86,6 +87,18 @@ error instead. Edit formulas on disk, not in the browser.
 **Open run** shows the steps, their tasks and any approval awaiting a decision. **Retry**
 queues another attempt of a failed task step only if the attempt shown can still be replaced.
 Runs and retries wait in the queue if the watcher is not ready; the page warns you.
+
+### Schedules
+
+**A schedule starts agents and spends at each fire until paused or removed. A paired device
+can add one.** Choose a project, [cron time](configuration.md#schedules) and brief. Layout
+and harness are optional. **Start paused** lets you check the next fire in the host's local
+zone before enabling it. Resuming can fire an overdue interval.
+
+**Run now** requires a ready watcher, ignores pause and skips a live previous task. A stale
+page cannot run or remove a changed schedule. Review the refreshed list before trying again.
+Confirming **Remove** deletes the definition and state, not tasks already started. A broken
+schedule can still be removed if its files can be read and its name is valid.
 
 ### One task
 

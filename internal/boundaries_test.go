@@ -74,9 +74,9 @@ var layers = map[string][]string{
 	// It reads a task as munsu ls does (snapshot), names the journal's kinds (taskdir), maps a
 	// refusal to its why and step (refusal), checks the watcher before a start or review (beat,
 	// proc) and gives a page no pane host when config.yaml does not load (pane). It checks paired
-	// devices and mints pairing codes (device), shown as a QR code (qr). It reads workflow runs and
-	// records the lead's bound decisions through the function munsu formula approve calls (formula).
-	"internal/web": {"internal/beat", "internal/device", "internal/formula", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/snapshot",
+	// devices and mints pairing codes (device), shown as a QR code (qr). It runs workflows and records decisions
+	// (formula), and uses the same locked schedule operations as the CLI (schedule).
+	"internal/web": {"internal/beat", "internal/device", "internal/formula", "internal/pane", "internal/proc", "internal/qr", "internal/refusal", "internal/schedule", "internal/snapshot",
 		"internal/store", "internal/task", "internal/taskdir"},
 	// The watcher advances formula runs, as it runs schedules, before it dispatches the queue.
 	"internal/watch": {"internal/beat", "internal/config", "internal/esc", "internal/formula", "internal/harness", "internal/layout", "internal/pane",

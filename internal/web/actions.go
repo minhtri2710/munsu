@@ -46,6 +46,7 @@ type outcome struct {
 	Confirm *stopConfirm
 	// Decide, set on a requested workflow decision, is the form that confirms it.
 	Decide *decideConfirm
+	Remove *removeConfirm
 }
 
 // decideConfirm confirms the request ID on an approval step, which expires at Until.

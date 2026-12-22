@@ -277,9 +277,13 @@ func edit(h store.Home, name string, expected *string, paused *bool) error {
 
 type Starter func(context.Context, Spec, string) error
 
+func (s Spec) Start(ctx context.Context, e task.Env, id string) (*task.Task, error) {
+	return task.Start(ctx, e, task.StartOpts{ID: id, Project: s.Project, Layout: s.Layout, Harness: s.Harness, Brief: s.Brief, BriefGiven: true})
+}
+
 func TaskStarter(e task.Env) Starter {
 	return func(ctx context.Context, s Spec, id string) error {
-		_, err := task.Start(ctx, e, task.StartOpts{ID: id, Project: s.Project, Layout: s.Layout, Harness: s.Harness, Brief: s.Brief, BriefGiven: true})
+		_, err := s.Start(ctx, e, id)
 		return err
 	}
 }
