@@ -30,5 +30,10 @@ route; it doesn't reserve a task run. Messages go to the named seat of the live 
 Activity shows the workbench's latest page. Follow resumes at the last complete event's
 cursor on reconnect; a reported gap stops the client rather than silently skipping history.
 Ctrl-C or normal exit attempts to unpair the temporary device. No cookie is saved to disk.
+On macOS a pseudo-terminal check showed that Ctrl-C and SIGINT at the hidden code prompt
+restore echo and send nothing, and that a pasted code and message with LF, CR or CRLF endings
+sends the whole message once. SIGTERM at that prompt leaves echo off; run `stty echo`. Windows
+console behaviour is unverified.
+
 After a crash or a failed logout, run `munsu device list` on the host and revoke the remaining
 `munsu-client (temporary)` entry with `munsu device revoke <id>`.

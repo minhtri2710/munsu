@@ -146,6 +146,10 @@ func TestClient(t *testing.T) {
 	if err := run(t.Context(), []string{srv.URL, path, "send", "t1/soldier-1"}, strings.NewReader(code+"\n"+strings.Repeat("x", 256<<10)+"\n"), io.Discard); err == nil || !strings.Contains(err.Error(), "too long") {
 		t.Error("oversized message not refused")
 	}
+	unspent, _ := lan.Pairing.Mint()
+	if err := run(t.Context(), []string{srv.URL, path, "send", "t1/soldier-1"}, strings.NewReader(unspent+"\n\n"), io.Discard); err == nil || !strings.Contains(err.Error(), "empty message") || lan.Pairing.Peek(unspent, "test") != nil {
+		t.Errorf("empty message not refused before pairing: %v", err)
+	}
 	if err := invoke("activity"); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), code) {
 		t.Error("spent code not safely refused")
 	}

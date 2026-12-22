@@ -217,8 +217,10 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err e
 	sc := bufio.NewScanner(in)
 	sc.Buffer(nil, 256<<10)
 	var code string
+	var hidden bool
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
 		code, err = readCode(f)
+		hidden = true
 		fmt.Fprintln(out)
 		if err != nil {
 			return errors.New("cannot read pairing code")
@@ -233,13 +235,22 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err e
 	var text string
 	if send && !dry {
 		fmt.Fprint(out, "Message (one line): ")
-		if !sc.Scan() {
+		ok := sc.Scan()
+		// A CRLF pasted at the hidden prompt leaves its LF as an empty line. Refusing
+		// there would leave the pasted message for the shell to run.
+		if ok && hidden && sc.Text() == "" {
+			ok = sc.Scan()
+		}
+		if !ok {
 			if errors.Is(sc.Err(), bufio.ErrTooLong) {
 				return errors.New("message too long; enter a line shorter than 256 KiB")
 			}
 			return errors.New("message required on stdin")
 		}
 		text = sc.Text()
+		if text == "" {
+			return errors.New("empty message; nothing was sent, run it again and enter one line")
+		}
 	}
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
 	defer stop()
