@@ -68,7 +68,7 @@ func workflowSig(v workflowView) string {
 	var b strings.Builder
 	b.WriteString(v.State)
 	for _, s := range v.Steps {
-		b.WriteString(" " + s.ID + ":" + s.State + ":" + s.Outcome + ":" + s.Task + ":" + s.Sha + ":" + s.Revision)
+		b.WriteString(" " + s.ID + ":" + s.State + ":" + s.Outcome + ":" + s.Task + ":" + s.Sha + ":" + s.Revision + ":" + s.Repair)
 	}
 	return b.String()
 }
@@ -152,6 +152,9 @@ templ workflowState(v workflowView) {
 							}
 							if s.Attempt != "" {
 								<div><dt>attempt</dt><dd>{ s.Attempt }</dd></div>
+							}
+							if s.Repair != "" {
+								<div><dt>repair</dt><dd data-repair>{ s.Repair }</dd></div>
 							}
 							if s.Revision != "" {
 								<div><dt>revision</dt><dd>{ s.Revision }</dd></div>

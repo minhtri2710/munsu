@@ -42,7 +42,7 @@ type stepView struct {
 	Task, TaskHref                 string
 	Attempt, Revision              string
 	Sha, Handin                    string
-	Why, Next                      string
+	Why, Next, Repair              string
 	Warn                           bool
 }
 
@@ -227,6 +227,15 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		}
 		if s.When != nil {
 			sv.When = s.When.Step + " is " + string(s.When.Outcome)
+		}
+		if p := s.Repairing; p != nil {
+			sv.Repair = strconv.Itoa(p.Used) + " of " + strconv.Itoa(p.Max) + " used"
+			if p.State != "" {
+				sv.Repair += ", " + p.State
+			}
+			if p.Note != "" {
+				sv.Repair += ": " + p.Note
+			}
 		}
 		uuid := ""
 		if kind == formula.KindTask {

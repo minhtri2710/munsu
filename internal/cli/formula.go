@@ -192,6 +192,15 @@ func (a *app) emitFormula(r *formula.Run) {
 					fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
 				}
 			}
+			if p := s.Repairing; p != nil {
+				fmt.Fprintf(w, " repairs %d/%d", p.Used, p.Max)
+				if p.State != "" {
+					fmt.Fprintf(w, " %s", p.State)
+				}
+				if p.Note != "" {
+					fmt.Fprintf(w, ": %s", esc.OneLine(esc.Strip(p.Note)))
+				}
+			}
 			if len(s.Needs) != 0 {
 				fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
 				if s.Join == formula.JoinAny {
