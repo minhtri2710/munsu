@@ -151,8 +151,9 @@ var (
 
 type RunOptions struct {
 	task.StartOpts
-	ID, Digest   string
-	CheckHarness bool
+	ID, Digest          string
+	CheckHarness        bool
+	RequireNonEmptyVars bool // variables without defaults must be nonempty
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
@@ -179,7 +180,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 	if err != nil {
 		return nil, err
 	}
-	steps, err := d.render(assignments)
+	steps, err := d.render(assignments, opts.RequireNonEmptyVars)
 	if err != nil {
 		return nil, err
 	}

@@ -36,7 +36,7 @@ steps:
 	if err != nil {
 		t.Fatalf("Load(ship): %v", err)
 	}
-	steps, err := d.render([]string{"topic=auth"})
+	steps, err := d.render([]string{"topic=auth"}, false)
 	if err != nil || len(steps) != 2 || steps[0].Layout != "solo" || steps[0].Brief != "Build auth" || steps[1].Brief != "Verify auth" {
 		t.Fatalf("render = %+v, %v", steps, err)
 	}
@@ -50,7 +50,7 @@ steps:
 		{"duplicate var", []string{"topic=a", "topic=b"}, `set twice`},
 		{"bad format", []string{"noequals"}, `invalid --var`},
 	} {
-		if _, err := d.render(tc.vars); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := d.render(tc.vars, false); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("render %s: %v, want %q", tc.name, err, tc.want)
 		}
 	}

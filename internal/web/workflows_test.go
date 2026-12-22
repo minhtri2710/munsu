@@ -166,7 +166,7 @@ func TestWorkflows(t *testing.T) {
 	const create = "/workflows/new/ship"
 	noErr(t, os.MkdirAll(r.h.Formulas(), 0700))
 	path := r.h.Formulas("ship.yaml")
-	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic}'}]\n"
+	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic} [${tag}]'}]\n"
 	noErr(t, os.WriteFile(path, []byte(definition), 0600))
 	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
 	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
@@ -185,21 +185,33 @@ func TestWorkflows(t *testing.T) {
 	}
 	noErr(t, os.WriteFile(r.h.Harnesses("other.yaml"), []byte("name: other\nversion_cmd: [echo, 1.2.3]\ncommand: [other]\nisolate: {argv: [--isolated]}\n"), 0600))
 	r.down()
-	input := url.Values{"id": {id}, "digest": {digest}, "project": {"app"}, "harness": {"fake"}, "var.topic": {"<private>"}}
+	unfinished := task.NewUUID()
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(unfinished), 0700))
+	input := url.Values{"id": {id}, "digest": {digest}, "project": {"app"}, "harness": {"fake"}, "var.topic": {"<private>"}, "var.tag": {""}}
 	for _, tc := range []struct {
 		key, value string
 		code       int
-		token      string
+		want       []string
 	}{
-		{"id", "", 400, "invalid"}, {"var.topic", "", 400, "missing variable"}, {"project", "", 400, "&lt;private&gt;"}, {"harness", "other", 409, "live pass"},
-		{"digest", digest, 201, "watcher is stopped"}, {"digest", digest, 200, "/workflows/" + id},
+		{"id", "", 400, []string{"invalid"}},
+		{"var.topic", "", 400, []string{"missing variable"}},
+		{"project", "", 400, []string{"&lt;private&gt;"}},
+		{"harness", "other", 409, []string{"live pass"}},
+		{"var.tag", "", 201, []string{"watcher is stopped"}},
+		{"id", unfinished, 409, []string{"first submit", "Workflows", "open the form again"}},
+		{"id", id, 200, []string{"already submitted", "/workflows/" + id}},
 	} {
 		old := input.Get(tc.key)
 		input.Set(tc.key, tc.value)
 		res, out := do(t, browser, r.srv, call{"POST", create, same, input})
 		input.Set(tc.key, old)
-		if res.StatusCode != tc.code || !strings.Contains(out, tc.token) || strings.Contains(out, "<private>") {
-			t.Fatalf("%s want %d %q got %d %s", tc.key, tc.code, tc.token, res.StatusCode, out)
+		if res.StatusCode != tc.code || strings.Contains(out, "<private>") || strings.Contains(out, "/workflows/"+unfinished) {
+			t.Fatalf("%s want %d got %d %s", tc.key, tc.code, res.StatusCode, out)
+		}
+		for _, token := range tc.want {
+			if !strings.Contains(out, token) {
+				t.Errorf("%s: body lacks %q", tc.key, token)
+			}
 		}
 	}
 	noErr(t, os.WriteFile(path, []byte(definition+"# edited\n"), 0600))
@@ -210,7 +222,7 @@ func TestWorkflows(t *testing.T) {
 	e := task.Env{Home: r.h}
 	created, err := formula.ReadRun(e, id)
 	noErr(t, err)
-	if created.Steps[0].Brief != "Build <private>" || strings.Contains(r.logs.String(), "private") {
+	if created.Steps[0].Brief != "Build <private> []" || strings.Contains(r.logs.String(), "private") {
 		t.Fatal("variable lost or logged")
 	}
 	noErr(t, task.CancelQueued(e, created.Steps[0].Task))

@@ -364,17 +364,21 @@ func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
 	for key, values := range r.PostForm {
 		if variable, ok := strings.CutPrefix(key, "var."); ok {
 			for _, value := range values {
-				if value != "" {
-					vars = append(vars, variable+"="+value)
-				}
+				vars = append(vars, variable+"="+value)
 			}
 		}
 	}
-	opts := formula.RunOptions{ID: id, Digest: digest, CheckHarness: true, StartOpts: task.StartOpts{Project: field(r, "project"), Harness: field(r, "harness")}}
+	opts := formula.RunOptions{ID: id, Digest: digest, CheckHarness: true, RequireNonEmptyVars: true,
+		StartOpts: task.StartOpts{Project: field(r, "project"), Harness: field(r, "harness")}}
 	run, err := formula.Instantiate(e, name, vars, opts)
 	status, label := http.StatusCreated, "Created workflow"
 	switch {
 	case errors.Is(err, formula.ErrRunExists):
+		if _, err := formula.ReadRun(e, id); err != nil {
+			s.respond(w, r, http.StatusConflict, title, back, outcome{Kind: kindRefused, Title: "Workflow not confirmed",
+				Why: "The first submit is still in progress or failed.", Step: "Check Workflows, then open the form again.", Link: back, LinkText: "Workflows"})
+			return
+		}
 		status, label = http.StatusOK, "Workflow already submitted"
 	case errors.Is(err, formula.ErrChanged):
 		s.respond(w, r, 409, title, back, bad("formula changed", "open the form again"))

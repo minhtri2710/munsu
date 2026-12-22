@@ -271,7 +271,7 @@ func (s Step) edges() []string {
 	return append(slices.Clip(s.Needs), s.Of)
 }
 
-func (d Definition) render(assignments []string) ([]Step, error) {
+func (d Definition) render(assignments []string, requireNonEmpty bool) ([]Step, error) {
 	values := make(map[string]string, len(d.Vars))
 	for _, assignment := range assignments {
 		key, value, ok := strings.Cut(assignment, "=")
@@ -287,10 +287,11 @@ func (d Definition) render(assignments []string) ([]Step, error) {
 		values[key] = value
 	}
 	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
-		if _, ok := values[key]; ok {
+		value, set := values[key]
+		v := d.Vars[key]
+		if set && (!requireNonEmpty || value != "" || v.Default != nil) {
 			continue
 		}
-		v := d.Vars[key]
 		if v.Default == nil {
 			return nil, fmt.Errorf("missing variable %q; pass --var %s=VALUE", key, key)
 		}

@@ -10,7 +10,7 @@ templ schedulesPage(rows []scheduleRow, projects []string, spec schedule.Spec, p
 			if len(projects)==0 {
 				<p class="note warn">No projects available. Check config.yaml with munsu doctor.</p>
 			}
-			<form class="form" method="post" action="/schedules" hx-post="/schedules" hx-target="#outcome" hx-disabled-elt="find button">
+			<form class="form" method="post" action="/schedules" hx-post="/schedules" hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 				<label><span>Name</span><input required name="name" value={ spec.Name } maxlength="26" autocapitalize="off"/></label>
 				<label><span>Cron (host local time)</span><input required name="cron" value={ spec.Cron } placeholder="0 9 * * mon-fri" autocapitalize="off"/></label>
 				@projectField(projects, spec.Project)
@@ -104,7 +104,7 @@ templ scheduleList(rows []scheduleRow) {
 }
 
 templ scheduleButton(name, action, label, version string) {
-	<form method="post" action={ templ.SafeURL("/schedules/" + name + "/" + action) } hx-post={ "/schedules/" + name + "/" + action } hx-target="#outcome" hx-disabled-elt="find button">
+	<form method="post" action={ templ.SafeURL("/schedules/" + name + "/" + action) } hx-post={ "/schedules/" + name + "/" + action } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 		<input type="hidden" name="version" value={ version }/>
 		<button type="submit" class={ templ.KV("danger", action == "remove" || action == "preview") }>{ label }</button>
 	</form>

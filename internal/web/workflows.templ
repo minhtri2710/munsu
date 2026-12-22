@@ -184,7 +184,7 @@ templ workflowState(v workflowView) {
 							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
 						}
 						if s.Retry != "" {
-							<form method="post" action={ templ.SafeURL("/workflows/" + v.ID + "/steps/" + s.ID + "/retry") } hx-post={ "/workflows/" + v.ID + "/steps/" + s.ID + "/retry" } hx-target="#outcome" hx-disabled-elt="find button">
+							<form method="post" action={ templ.SafeURL("/workflows/" + v.ID + "/steps/" + s.ID + "/retry") } hx-post={ "/workflows/" + v.ID + "/steps/" + s.ID + "/retry" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 								<input type="hidden" name="attempt" value={ s.Retry }/>
 								<button type="submit">Retry { s.ID }</button>
 							</form>
@@ -224,7 +224,7 @@ templ workflowFormPage(v workflowForm) {
 		</section>
 		<section class="panel">
 			<h2>Run { v.Definition.Name }</h2>
-			<form class="form" method="post" action={ templ.SafeURL("/workflows/new/" + v.Definition.Name) } hx-post={ "/workflows/new/" + v.Definition.Name } hx-target="#outcome" hx-disabled-elt="find button">
+			<form class="form" method="post" action={ templ.SafeURL("/workflows/new/" + v.Definition.Name) } hx-post={ "/workflows/new/" + v.Definition.Name } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 				<input type="hidden" name="id" value={ v.ID }/>
 				<input type="hidden" name="digest" value={ v.Definition.Digest }/>
 				@projectField(v.Projects, v.Project)
