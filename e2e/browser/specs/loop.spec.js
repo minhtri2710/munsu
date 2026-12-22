@@ -84,7 +84,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
 
   // Losing the stream drops a pending batch, disarms Ctrl and requires an explicit reopen.
   const posts = [];
-  page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(r.method()); });
+  page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(new URLSearchParams(r.postData()).get("data")); });
   await page.evaluate(() => {
     document.querySelector('[data-term-key="esc"]').click();
     document.querySelector('[data-term-key="ctrl"]').click();
@@ -101,14 +101,15 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   // A read-only terminal keeps the same EventSource for automatic reconnection.
   const readOnly = await page.context().newPage();
   await readOnly.addInitScript(() => {
-    document.addEventListener("DOMContentLoaded", () => {
-      document.querySelector("[data-term-stream]").removeAttribute("data-term-input");
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState === "interactive") document.querySelector("[data-term-stream]").removeAttribute("data-term-input");
     });
     window.EventSource = class extends EventSource {
       constructor(url) { super(url); window.stream = this; }
     };
   });
   await readOnly.goto(page.url());
+  await expect(readOnly.locator("[data-term-stream]")).not.toHaveAttribute("data-term-input", /.+/);
   await expect(readOnly.locator("[data-term-status]")).toHaveText("live");
   await readOnly.evaluate(() => window.stream.dispatchEvent(new Event("error")));
   await expect(readOnly.locator("[data-term-status]")).toHaveText("reconnecting");
@@ -142,7 +143,11 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await page.keyboard.type("suffix");
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Resume typing" }).click();
-  expect(posts.length).toBe(rejected);
+  const sent = page.waitForResponse(r => r.url().endsWith("/terminal/input") && r.status() === 204);
+  await page.keyboard.type("M");
+  await sent;
+  expect(posts.slice(rejected)).toEqual(["M"]);
+  expect(rig.capture(seat)).not.toMatch(/suffix|discard-me/);
 
   // The key bar: Ctrl then g is ^G, Esc is ^[, the up arrow ^[[A, as the seat's tty echoes them.
   await page.getByRole("button", { name: "Ctrl", exact: true }).click();
@@ -152,7 +157,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await page.getByRole("button", { name: "Esc" }).click();
   await page.getByRole("button", { name: "↑" }).click();
   await page.keyboard.type("end");
-  await expect.poll(() => rig.capture(seat), { message: "key bar keys in the tmux pane" }).toContain(typed + "^G^[^[[Aend");
+  await expect.poll(() => rig.capture(seat), { message: "key bar keys in the tmux pane" }).toContain(typed + "M^G^[^[[Aend");
   await page.getByRole("button", { name: "Enter" }).click();
   await checkView(page, info, "terminal-typing");
 

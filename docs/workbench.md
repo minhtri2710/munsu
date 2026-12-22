@@ -19,6 +19,17 @@ The workbench opens no seat pane without a ready watcher; run it as `munsu servi
 `munsu watch` does (see [Deployment](deployment.md#watcher)). To use it from a phone, see
 [Phones on the LAN](deployment.md#phones-on-the-lan).
 
+## Installing the workbench
+
+Use a fixed port (the default is 7373) and a browser that supports installing web apps. Open
+the loopback address or a trusted HTTPS origin. An untrusted certificate can prevent the
+service worker from installing even when the page opens. A different port is another origin;
+installing from a temporary port leaves the app pointing at it the next time you start serve.
+
+Only versioned static files are available offline. Pages, task data, API replies, sign-in and
+pairing links are never saved by the worker. An open journal or activity view resumes from its
+cursor after a network interruption. No offline action is queued for delivery.
+
 ## Signing in
 
 Without `--lan`, serve listens only on loopback (`127.0.0.1:7373`; `--listen` takes another literal
@@ -94,6 +105,11 @@ reach the seat byte for byte, and a key bar of **Esc**, **Tab**, **Ctrl-C**, the
 covers what a phone keyboard lacks. [Seat terminal](api.md#seat-terminal) has the details of how
 input is delivered.
 
+- **Interrupted typing.** A refused batch discards queued keys and pauses input until you
+  choose **Resume typing**. A lost connection discards them and closes the writable view;
+  **Reopen terminal** starts a fresh one. Check the screen before typing again: an in-flight
+  batch might already have reached the seat. A restart ends the old pane view; keys never
+  carry into the new generation. Read-only views can reconnect automatically.
 - **Auto-hold.** The first key puts the seat on hold, as `munsu hold` does, so the watcher rings no
   doorbell into your typing. The hold comes off about 5 seconds after the last key, when the page
   is left or loses its connection, when the session ends, or when the task stops. It takes off
