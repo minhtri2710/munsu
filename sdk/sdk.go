@@ -4,6 +4,9 @@
 //
 // A plugin is an executable beside a plugin.yaml in ~/.munsu/plugins/<name>/, which the lead
 // enables with munsu plugin enable <name>; see sdk/example, and munsu plugin --help for each hook.
+// A module outside this one builds against it through a replace directive to a local checkout;
+// fetching it with go get is not verified, as no release is tagged.
+//
 // The package gives a plugin nothing munsu does not already pass it, and munsu alone judges an
 // answer: one that breaks the contract (a field its hook does not allow, not exactly one of ok,
 // refuse and retry, a status of more than 200 bytes or one line, output over 1 MiB) quarantines
@@ -27,8 +30,15 @@ type Request struct {
 	Command string          `json:"command,omitempty"`
 	Config  json.RawMessage `json:"config"`
 	Context json.RawMessage `json:"context"`
-	// Event names the call. A call munsu repeats carries the same event, so a plugin with an
-	// outside effect dedupes on it.
+	// Event names the call. What it identifies, and so whether a plugin with an outside effect may
+	// skip an event it has seen, depends on the hook:
+	//   - start: the task's run; done: one hand-in request; stop: the run's stop; notice: one
+	//     notice. munsu may repeat these calls, after a retry or a crash, with the same event, so
+	//     dedupe the effect on it, and still answer.
+	//   - delivery: the run, the same for every poll; worktree: the run, seat and op, the same for
+	//     a later acquire too. Never skip a seen one: check the real state, the sha or the path.
+	//   - tick: the time of the tick, which identifies nothing.
+	//   - doctor and a command: new on every call, so a command run again is not recognised.
 	Event string `json:"event"`
 	// GitArgv are the arguments that go before a git subcommand, so that git runs no hook,
 	// fsmonitor or credential helper of the repository's.

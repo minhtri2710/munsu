@@ -45,7 +45,10 @@ func handle(r sdk.Request) (sdk.Response, error) {
 	return sdk.Response{}, fmt.Errorf("no answer for hook %q, command %q", r.Hook, r.Command)
 }
 
-// record appends "<event> <entry>" unless the event is there: munsu may repeat a call.
+// record appends "<event> <entry>" unless the event is there. That is safe for done, whose event is
+// one hand-in request, repeated when munsu asks again; it is not for every hook, see
+// sdk.Request.Event. It takes no lock, so it does not cover two calls of one event at once, which
+// a watcher killed during the call and its successor can make.
 func record(file, event, entry string) error {
 	ls, err := lines(file)
 	if err != nil {
