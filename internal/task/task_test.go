@@ -934,7 +934,7 @@ func TestResolveLayoutHarness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := StartOpts{Project: f.project, Layout: "duo", Harness: tc.harness}
-			got, err := o.ResolveLayoutHarness(f.e, "munsu formula run")
+			got, err := o.ResolveLayoutHarness(f.e, "munsu formula run", false)
 			want(t, err, tc.refusal)
 			if got != tc.harness {
 				t.Fatalf("harness %q, want %q", got, tc.harness)

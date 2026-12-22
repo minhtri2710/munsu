@@ -118,6 +118,9 @@ func New(c Config) (http.Handler, error) {
 	}
 	private.HandleFunc("GET /cost", s.cost)
 	private.HandleFunc("GET /workflows", s.workflows)
+	private.HandleFunc("GET /workflows/new/{name}", s.newWorkflow)
+	private.HandleFunc("POST /workflows/new/{name}", s.runWorkflow)
+	private.HandleFunc("POST /workflows/{id}/steps/{step}/retry", s.retryWorkflow)
 	private.HandleFunc("GET /workflows/{id}", s.workflow)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/decide", s.decide)
 	private.HandleFunc("POST /workflows/{id}/steps/{step}/confirm", s.confirm)

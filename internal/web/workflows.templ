@@ -9,6 +9,23 @@ import (
 templ workflowsPage(v workflowsView) {
 	@shell("Workflows", "workflows") {
 		<section id="workflows" class="board" hx-get="/workflows" hx-select="#workflows" hx-swap="outerHTML" hx-trigger="every 5s">
+			<section class="panel">
+				<h2>Formulas</h2>
+				if len(v.Formulas)==0 {
+					<p class="muted">No formulas in this home.</p>
+				}
+				<ul class="rows">
+					for _, f := range v.Formulas {
+						<li class="row">
+							if f.Err!="" {
+								<p class="note warn">{ f.Name + ": " + f.Err }</p>
+							} else {
+								<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
+							}
+						</li>
+					}
+				</ul>
+			</section>
 			<p class="muted count" role="status">
 				Formula runs: { strconv.Itoa(len(v.Runs)) }
 				if v.Total > len(v.Runs) {
@@ -166,12 +183,81 @@ templ workflowState(v workflowView) {
 						if s.Why != "" {
 							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
 						}
-						if s.Next != "" {
-							<p class="note">Next: <code>{ s.Next }</code></p>
+						if s.Retry != "" {
+							<form method="post" action={ templ.SafeURL("/workflows/" + v.ID + "/steps/" + s.ID + "/retry") } hx-post={ "/workflows/" + v.ID + "/steps/" + s.ID + "/retry" } hx-target="#outcome" hx-disabled-elt="find button">
+								<input type="hidden" name="attempt" value={ s.Retry }/>
+								<button type="submit">Retry { s.ID }</button>
+							</form>
 						}
 					</li>
 				}
 			</ol>
 		</section>
 	</section>
+}
+
+templ workflowFormPage(v workflowForm) {
+	@shell("Run "+v.Definition.Name, "workflows") {
+		<p class="crumb"><a href="/workflows">Workflows</a> / { v.Definition.Name }</p>
+		<section class="panel">
+			<h2>Steps</h2>
+			<ol class="rows">
+				for _, st := range v.Definition.Steps {
+					<li class="row">
+						<strong>{ st.ID }</strong> { cmpOr(string(st.Kind),"task") }
+						<dl class="task-meta">
+							if st.Of!="" {
+								<div><dt>gates</dt><dd>{ st.Of }</dd></div>
+							}
+							if len(st.Needs)>0 {
+								<div><dt>needs</dt><dd>{ strings.Join(st.Needs,", ") }</dd></div>
+							}
+							if st.When!=nil {
+								<div><dt>when</dt><dd>{ st.When.Step+" is "+string(st.When.Outcome) }</dd></div>
+							}
+							<div><dt>repairs</dt><dd>{ strconv.Itoa(st.Repair) }</dd></div>
+							<div><dt>retries</dt><dd>{ strconv.Itoa(st.Retry) }</dd></div>
+						</dl>
+					</li>
+				}
+			</ol>
+		</section>
+		<section class="panel">
+			<h2>Run { v.Definition.Name }</h2>
+			<form class="form" method="post" action={ templ.SafeURL("/workflows/new/" + v.Definition.Name) } hx-post={ "/workflows/new/" + v.Definition.Name } hx-target="#outcome" hx-disabled-elt="find button">
+				<input type="hidden" name="id" value={ v.ID }/>
+				<input type="hidden" name="digest" value={ v.Definition.Digest }/>
+				@projectField(v.Projects, v.Project)
+				<label><span>Harness (optional)</span><input name="harness" value={ v.Harness } autocomplete="off" autocapitalize="off"/></label>
+				for _, variable := range v.Variables {
+					<label class="wide">
+						<span>
+							{ variable.Name }
+							if variable.Required {
+								<strong>(required)</strong>
+							}
+						</span>
+						<textarea name={ "var." + variable.Name } required?={ variable.Required } rows="2">{ variable.Value }</textarea>
+					</label>
+				}
+				<div class="wide form-actions"><button type="submit" class="primary">Run workflow</button></div>
+			</form>
+			<div id="outcome" aria-live="polite">
+				if v.Error!=nil {
+					@outcomeBlock(*v.Error)
+				}
+			</div>
+		</section>
+	}
+}
+
+templ projectField(projects []string, selected string) {
+	<label>
+		<span>Project</span>
+		<select name="project" required>
+			for _, project:=range projects {
+				<option value={ project } selected?={ project==selected }>{ project }</option>
+			}
+		</select>
+	</label>
 }

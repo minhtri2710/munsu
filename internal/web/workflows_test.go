@@ -163,10 +163,81 @@ func TestWorkflows(t *testing.T) {
 		t.Errorf("run page lacks the repair: %s", body)
 	}
 
+	const create = "/workflows/new/ship"
+	noErr(t, os.MkdirAll(r.h.Formulas(), 0700))
+	path := r.h.Formulas("ship.yaml")
+	definition := "name: ship\nvars: {topic: {}, tag: {default: alpha}}\nsteps: [{id: build, brief: 'Build ${topic}'}]\n"
+	noErr(t, os.WriteFile(path, []byte(definition), 0600))
+	noErr(t, os.WriteFile(r.h.Formulas("broken.yaml"), []byte("["), 0600))
+	if _, list := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); !strings.Contains(list, create) || !strings.Contains(list, "broken:") || strings.Contains(list, "/new/broken") {
+		t.Fatalf("formula list %s", list)
+	}
+	_, pageBody := do(t, browser, r.srv, call{"GET", create, nil, nil})
+	id, digest := hiddenField(t, pageBody, "id"), hiddenField(t, pageBody, "digest")
+	if !strings.Contains(pageBody, "alpha") || !strings.Contains(pageBody, "required") {
+		t.Fatal("missing variable defaults or required marker")
+	}
+	retry := "/workflows/" + id + "/steps/build/retry"
+	for _, route := range []string{create, retry} {
+		if res, _ := do(t, browser, r.srv, call{"POST", route, cross, nil}); res.StatusCode != 403 {
+			t.Errorf("cross-origin %s: %d", route, res.StatusCode)
+		}
+	}
+	noErr(t, os.WriteFile(r.h.Harnesses("other.yaml"), []byte("name: other\nversion_cmd: [echo, 1.2.3]\ncommand: [other]\nisolate: {argv: [--isolated]}\n"), 0600))
+	r.down()
+	input := url.Values{"id": {id}, "digest": {digest}, "project": {"app"}, "harness": {"fake"}, "var.topic": {"<private>"}}
+	for _, tc := range []struct {
+		key, value string
+		code       int
+		token      string
+	}{
+		{"id", "", 400, "invalid"}, {"var.topic", "", 400, "missing variable"}, {"project", "", 400, "&lt;private&gt;"}, {"harness", "other", 409, "live pass"},
+		{"digest", digest, 201, "watcher is stopped"}, {"digest", digest, 200, "/workflows/" + id},
+	} {
+		old := input.Get(tc.key)
+		input.Set(tc.key, tc.value)
+		res, out := do(t, browser, r.srv, call{"POST", create, same, input})
+		input.Set(tc.key, old)
+		if res.StatusCode != tc.code || !strings.Contains(out, tc.token) || strings.Contains(out, "<private>") {
+			t.Fatalf("%s want %d %q got %d %s", tc.key, tc.code, tc.token, res.StatusCode, out)
+		}
+	}
+	noErr(t, os.WriteFile(path, []byte(definition+"# edited\n"), 0600))
+	input.Set("id", task.NewUUID())
+	if res, out := do(t, browser, r.srv, call{"POST", create, hx, input}); res.StatusCode != 409 || !strings.Contains(out, "open the form again") {
+		t.Fatalf("changed %d %s", res.StatusCode, out)
+	}
+	e := task.Env{Home: r.h}
+	created, err := formula.ReadRun(e, id)
+	noErr(t, err)
+	if created.Steps[0].Brief != "Build <private>" || strings.Contains(r.logs.String(), "private") {
+		t.Fatal("variable lost or logged")
+	}
+	noErr(t, task.CancelQueued(e, created.Steps[0].Task))
+	_, failed := do(t, browser, r.srv, call{"GET", "/workflows/" + id, nil, nil})
+	attempt := hiddenField(t, failed, "attempt")
+	for _, tc := range []struct {
+		attempt string
+		code    int
+	}{{"", 400}, {task.NewUUID(), 409}, {attempt, 200}, {attempt, 409}} {
+		res, out := do(t, browser, r.srv, call{"POST", retry, hx, url.Values{"attempt": {tc.attempt}}})
+		if res.StatusCode != tc.code {
+			t.Fatalf("retry want %d got %d %s", tc.code, res.StatusCode, out)
+		}
+	}
 	anon := client(t)
-	for _, in := range []call{{"GET", "/workflows", map[string]string{"HX-Request": "true"}, nil}, {"GET", page, map[string]string{"HX-Request": "true"}, nil}, {"POST", decide, same, form()}, {"POST", confirm, same, conf(approve)}} {
+	for _, in := range []call{{"POST", create, same, input}, {"POST", retry, same, nil}, {"GET", "/workflows", map[string]string{"HX-Request": "true"}, nil}, {"GET", page, map[string]string{"HX-Request": "true"}, nil}, {"POST", decide, same, form()}, {"POST", confirm, same, conf(approve)}} {
 		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
 			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
 		}
 	}
+}
+
+func hiddenField(t *testing.T, body, name string) string {
+	t.Helper()
+	m := regexp.MustCompile(`name="` + name + `" value="([^"]+)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("missing %s in %s", name, body)
+	}
+	return m[1]
 }

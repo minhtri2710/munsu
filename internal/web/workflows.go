@@ -3,6 +3,7 @@ package web
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -10,8 +11,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/beat"
 	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -19,6 +23,7 @@ import (
 const workflowsShown = 50
 
 type workflowsView struct {
+	Formulas        []formulaRow
 	Runs            []workflowRow
 	Total, Awaiting int
 }
@@ -42,7 +47,7 @@ type stepView struct {
 	Task, TaskHref                 string
 	Attempt, Revision              string
 	Sha, Handin                    string
-	Why, Next, Repair              string
+	Why, Retry, Repair             string
 	Warn                           bool
 }
 
@@ -76,6 +81,18 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := workflowsView{Total: total}
+	names, err := formula.List(e.Home)
+	if err != nil {
+		s.render(w, r, 500, errorPage("Workflows", "The formulas could not be listed."))
+		return
+	}
+	for _, name := range names {
+		row := formulaRow{Name: name}
+		if _, err := formula.Load(e.Home, name); err != nil {
+			row.Err = err.Error()
+		}
+		v.Formulas = append(v.Formulas, row)
+	}
 	for _, l := range runs {
 		row := workflowRow{ID: l.ID}
 		if l.Err != nil {
@@ -245,8 +262,8 @@ func workflowOf(run *formula.Run, note string) workflowView {
 					sv.Attempt += " (retries " + strconv.Itoa(s.Retry) + " on its own)"
 				}
 			}
-			if s.State == formula.StateFailed {
-				sv.Next = "munsu formula retry " + run.ID + " " + s.ID
+			if s.CheckRetry() == nil {
+				sv.Retry = uuid
 			}
 		} else {
 			sv.Revision = strconv.Itoa(len(s.Attempts))
@@ -285,4 +302,135 @@ func stepTone(s formula.State, o formula.Outcome) string {
 		return "stopped"
 	}
 	return "quiet"
+}
+
+type formulaRow struct{ Name, Err string }
+
+type workflowForm struct {
+	Definition           formula.Definition
+	ID, Project, Harness string
+	Projects             []string
+	Variables            []variableInput
+	Error                *outcome
+}
+
+type variableInput struct {
+	Name, Value string
+	Required    bool
+}
+
+func (s *server) newWorkflow(w http.ResponseWriter, r *http.Request) {
+	e, ok := s.env(w, r, "Run workflow", "/workflows", &warnings{})
+	if !ok {
+		return
+	}
+	d, err := formula.Load(e.Home, r.PathValue("name"))
+	if err != nil {
+		s.render(w, r, 404, errorPage("Run workflow", err.Error()))
+		return
+	}
+	s.workflowForm(w, r, e, d, task.NewUUID(), 200, nil)
+}
+
+func (s *server) workflowForm(w http.ResponseWriter, r *http.Request, e task.Env, d formula.Definition, id string, status int, problem *outcome) {
+	v := workflowForm{Definition: d, ID: id, Projects: slices.Sorted(maps.Keys(e.Config.Projects)), Project: field(r, "project"), Harness: field(r, "harness"), Error: problem}
+	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
+		def := d.Vars[key].Default
+		value := r.PostForm.Get("var." + key)
+		if def != nil && !r.PostForm.Has("var."+key) {
+			value = *def
+		}
+		v.Variables = append(v.Variables, variableInput{key, value, def == nil})
+	}
+	s.render(w, r, status, workflowFormPage(v))
+}
+
+func (s *server) runWorkflow(w http.ResponseWriter, r *http.Request) {
+	const title, back = "Run workflow", "/workflows"
+	if !s.form(w, r, title, back) {
+		return
+	}
+	name, id, digest := r.PathValue("name"), field(r, "id"), field(r, "digest")
+	if !formula.ValidRunID(id) || digest == "" {
+		s.respond(w, r, 400, title, back, bad("missing or invalid run id or definition", "open the form again"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	var vars []string
+	for key, values := range r.PostForm {
+		if variable, ok := strings.CutPrefix(key, "var."); ok {
+			for _, value := range values {
+				if value != "" {
+					vars = append(vars, variable+"="+value)
+				}
+			}
+		}
+	}
+	opts := formula.RunOptions{ID: id, Digest: digest, CheckHarness: true, StartOpts: task.StartOpts{Project: field(r, "project"), Harness: field(r, "harness")}}
+	run, err := formula.Instantiate(e, name, vars, opts)
+	status, label := http.StatusCreated, "Created workflow"
+	switch {
+	case errors.Is(err, formula.ErrRunExists):
+		status, label = http.StatusOK, "Workflow already submitted"
+	case errors.Is(err, formula.ErrChanged):
+		s.respond(w, r, 409, title, back, bad("formula changed", "open the form again"))
+		return
+	case err != nil && run != nil:
+		s.respond(w, r, 500, title, back, outcome{Kind: kindError, Title: "Workflow queued but not fully recorded", Link: "/workflows/" + id, LinkText: "Open run"})
+		return
+	case err != nil:
+		code, o := http.StatusBadRequest, bad(err.Error(), "correct the fields and run again")
+		if errors.As(err, new(*refusal.Refusal)) {
+			code, o = s.classify(r, title, err)
+		} else if errors.As(err, new(*fs.PathError)) {
+			code, o = http.StatusInternalServerError, outcome{Kind: kindError, Title: "Workflow unavailable", Why: "could not read or write the workflow", Step: "check the home with munsu doctor"}
+		}
+		if r.Header.Get("HX-Request") == "" {
+			if d, err := formula.Load(e.Home, name); err == nil && d.Digest == digest {
+				s.workflowForm(w, r, e, d, id, code, &o)
+				return
+			}
+		}
+		s.respond(w, r, code, title, back, o)
+		return
+	}
+	s.respond(w, r, status, title, back, queuedWorkflow(e, ws, id, label))
+}
+
+func queuedWorkflow(e task.Env, ws *warnings, id, label string) outcome {
+	if state, _ := beat.Readiness(e.Home, proc.Probe, time.Now()); state != beat.WatcherReady {
+		ws.add("the watcher is " + state + ", so queued tasks wait; " + watcherStep)
+	}
+	return outcome{Kind: kindDone, Title: label, Warnings: ws.all(), Link: "/workflows/" + id, LinkText: "Open run"}
+}
+
+func (s *server) retryWorkflow(w http.ResponseWriter, r *http.Request) {
+	id, step := r.PathValue("id"), r.PathValue("step")
+	if !formula.ValidRunID(id) {
+		s.render(w, r, 404, notFoundPage())
+		return
+	}
+	title, back := "Retry "+step, "/workflows/"+id
+	if !s.form(w, r, title, back) {
+		return
+	}
+	attempt := field(r, "attempt")
+	if attempt == "" {
+		s.respond(w, r, 400, title, back, bad("missing attempt", "open the run again"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	if _, err := formula.Retry(e, id, step, attempt); err != nil {
+		s.respond(w, r, 409, title, back, outcome{Kind: kindRefused, Title: "Retry refused", Why: err.Error(), Step: "refresh the run and review this step"})
+		return
+	}
+	s.respond(w, r, 200, title, back, queuedWorkflow(e, ws, id, "Retry queued"))
 }

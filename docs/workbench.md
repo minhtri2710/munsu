@@ -64,6 +64,7 @@ own cookie instead (see [below](#devices)).
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
+| `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
 | `/devices` | Paired devices |
 
 ### Tasks
@@ -74,6 +75,17 @@ seconds and notes how many task records it could not read. **Start a task** is
 `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is chosen from
 `config.yaml`'s projects. A started task answers `201` with a link to it, a task the queue holds
 `202`. Like the CLI, it refuses with `409` while the home's watcher is not ready.
+
+### Workflows
+
+**Run** opens a formula's steps and variables. Choose a project and, for roles without a
+harness, a verified harness. The form queues one run, even if submitted twice. Open a fresh
+form to run it again or if the definition changed. A formula that does not load shows its
+error instead. Edit formulas on disk, not in the browser.
+
+**Open run** shows the steps, their tasks and any approval awaiting a decision. **Retry**
+queues another attempt of a failed task step only if the attempt shown can still be replaced.
+Runs and retries wait in the queue if the watcher is not ready; the page warns you.
 
 ### One task
 

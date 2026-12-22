@@ -294,7 +294,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 			}
 		}
 	}
-	resolvedHarness, fell, err := lead(e, t.Layout, o)
+	resolvedHarness, fell, err := lead(e, t.Layout, o, "munsu start")
 	if err != nil {
 		return nil, err
 	}
@@ -1054,25 +1054,43 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 	return &refusal.Refusal{Why: why, Step: step, Own: step}
 }
 
-func (o StartOpts) ResolveLayoutHarness(e Env, command string) (string, error) {
+// ResolveLayoutHarness normally defers layout and live-pass errors to each
+// step's start. A caller asking for verification sees them before queuing.
+func (o StartOpts) ResolveLayoutHarness(e Env, command string, verify bool) (string, error) {
 	l, err := o.newLayout(e)
 	if err != nil {
-		// The step's start reports layout errors; they do not stop the other branches.
+		if verify {
+			return "", err
+		}
 		return "", nil
 	}
-	for _, r := range l.Apply(e.Config, o.Project).Roles {
-		if len(r.Harness) == 0 {
-			h, _, err := leadHarness(e, o, command)
-			return h, err
+	t := Task{Project: o.Project, Layout: l.Apply(e.Config, o.Project)}
+	if verify && o.Harness != "" {
+		if _, err := loadHarness(e, o.Harness); err != nil {
+			return "", err
 		}
 	}
-	return "", nil
+	if !verify {
+		// The CLI resolves only missing harnesses and leaves checks to dispatch.
+		for _, r := range t.Layout.Roles {
+			if len(r.Harness) == 0 {
+				h, _, err := leadHarness(e, o, command)
+				return h, err
+			}
+		}
+		return "", nil
+	}
+	h, fell, err := lead(e, t.Layout, o, command)
+	if err == nil {
+		err = t.verify(e, fell, false)
+	}
+	return h, err
 }
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
 // the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
 // pick. It returns that harness and, for each role it filled, where it came from.
-func lead(e Env, l *layout.Layout, o StartOpts) (string, map[string]string, error) {
+func lead(e Env, l *layout.Layout, o StartOpts, command string) (string, map[string]string, error) {
 	var need []string
 	for name, r := range l.Roles {
 		if len(r.Harness) == 0 {
@@ -1095,7 +1113,7 @@ func lead(e Env, l *layout.Layout, o StartOpts) (string, map[string]string, erro
 		}
 		return "", nil, nil
 	}
-	h, from, err := leadHarness(e, o, "munsu start")
+	h, from, err := leadHarness(e, o, command)
 	if err != nil {
 		return "", nil, err
 	}

@@ -151,7 +151,8 @@ var (
 
 type RunOptions struct {
 	task.StartOpts
-	ID, Digest string
+	ID, Digest   string
+	CheckHarness bool
 }
 
 // Instantiate makes a run of formula name and queues the task steps that need no branch, as one
@@ -198,7 +199,7 @@ func Instantiate(e task.Env, name string, assignments []string, opts RunOptions)
 		h, ok := harnesses[s.Layout]
 		if !ok {
 			opts.Layout = s.Layout
-			h, err = opts.ResolveLayoutHarness(e, "munsu formula run")
+			h, err = opts.ResolveLayoutHarness(e, "munsu formula run", opts.CheckHarness)
 			if err != nil {
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}
@@ -614,10 +615,26 @@ func (s *RunStep) again(e task.Env, prefix string, i int) error {
 	return nil
 }
 
+// CheckRetry reports whether the lead can replace the current attempt.
+func (s RunStep) CheckRetry() error {
+	switch {
+	case s.kind() != KindTask:
+		return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", s.ID, s.kind(), s.Of)
+	case s.State != StateFailed:
+		return fmt.Errorf("step %q is %s; only a failed task step is retried", s.ID, s.State)
+	case !s.last.Final && !s.last.Absent:
+		return fmt.Errorf("step %q task %s may still act or cannot be read (%s); munsu ls %s says where it is", s.ID, s.Task, s.last.Error, s.Task)
+	}
+	if len(s.Attempts) >= maxAttempts {
+		return fmt.Errorf("step %q has used all %d attempts", s.ID, maxAttempts)
+	}
+	return nil
+}
+
 // Retry starts a new attempt of the task step step of run id, whose current attempt failed for
 // good or is gone, as a cancel leaves it. An attempt that may still act, or whose end cannot be
 // read, is never replaced.
-func Retry(e task.Env, id, step string) (*Run, error) {
+func Retry(e task.Env, id, step, attempt string) (*Run, error) {
 	var out *Run
 	err := locked(e, id, func(r *Run) error {
 		if err := r.read(e); err != nil {
@@ -628,13 +645,11 @@ func Retry(e task.Env, id, step string) (*Run, error) {
 			return fmt.Errorf("formula run %s has no step %q", id, step)
 		}
 		s := &r.Steps[i]
-		switch {
-		case s.kind() != KindTask:
-			return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", step, s.kind(), s.Of)
-		case s.State != StateFailed:
-			return fmt.Errorf("step %q is %s; only a failed task step is retried", step, s.State)
-		case !s.last.Final && !s.last.Absent:
-			return fmt.Errorf("step %q task %s may still act or cannot be read (%s); munsu ls %s says where it is", step, s.Task, s.last.Error, s.Task)
+		if attempt != "" && s.uuid() != attempt {
+			return fmt.Errorf("step %q has another attempt; refresh the run", step)
+		}
+		if err := s.CheckRetry(); err != nil {
+			return err
 		}
 		if err := s.again(e, strings.ReplaceAll(r.ID, "-", ""), i); err != nil {
 			return err
