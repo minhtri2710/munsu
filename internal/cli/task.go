@@ -123,6 +123,11 @@ munsu inbox --wait`,
 			if a.e.Seat != "" {
 				return a.request(task.StartReq{Kind: task.RequestStart, ID: o.ID, Layout: o.Layout, Project: o.Project, Harness: o.Harness, Text: o.Brief, BriefGiven: o.BriefGiven, DryRun: o.DryRun})
 			}
+			if c.Flags().Changed("uuid") {
+				if err := a.newRun(o); err != nil {
+					return err
+				}
+			}
 			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
 				var err error
@@ -158,6 +163,8 @@ munsu inbox --wait`,
 			res := &startResult{Task: t.ID, Layout: t.Layout.Name, Seats: seats, State: verb, Resumed: t.Resumed}
 			if o.DryRun {
 				res.Plan = planOf(t.Layout)
+			} else {
+				res.UUID = t.UUID
 			}
 			// On stderr, before every later line, so a wait's output and the Next line come after.
 			a.resumeReport(t.Resumed)
@@ -184,11 +191,31 @@ munsu inbox --wait`,
 	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml; default: the cwd's repository, recorded as a project named after its directory when none records it")
 	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
 	c.Flags().StringArrayVar(&o.After, "after", nil, "wait for this task to stop without discard (repeatable)")
+	c.Flags().StringVar(&o.UUID, "uuid", "", "UUID of the new task's run, never used by a run of <id>, so munsu ls <id> --uuid finds it; default: munsu makes one")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
 	c.Flags().BoolVar(&wait, "wait", false, "wait for the task's first message, then print and ack it; default: on for a council layout, --wait=false opts out")
 	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long, a duration with a unit such as 30s or 5m, and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+// newRun refuses a start --uuid that is not a new run's: with no brief, or a UUID in another form or
+// that a run of the task has already.
+func (a *app) newRun(o task.StartOpts) error {
+	if !task.ValidUUID(o.UUID) {
+		return fmt.Errorf("--uuid %q is not a lowercase UUID; drop it, and munsu makes one", o.UUID)
+	}
+	if strings.TrimSpace(o.Brief) == "" {
+		return errors.New("--uuid is for a new task; give it a brief with -m or --brief, or drop --uuid to resume")
+	}
+	r, err := task.FindRun(a.e, o.ID, o.UUID)
+	if err != nil {
+		return err
+	}
+	if r.State != task.RunAbsent && r.State != task.RunStarting {
+		return &refusal.Refusal{Why: fmt.Sprintf("run %s of task %s is %s already", o.UUID, o.ID, r.State), Step: "drop --uuid, and munsu makes a new one"}
+	}
+	return nil
 }
 
 // resumeReport prints what a resume did to each seat, one aligned line each, on stderr.
@@ -217,6 +244,8 @@ func (a *app) validateStartFlags(c *cobra.Command, o task.StartOpts, wait bool, 
 	switch {
 	case a.e.Seat != "" && len(o.After) > 0:
 		return errors.New("--after is for tasks submitted by the lead; ask the lead to start it")
+	case a.e.Seat != "" && c.Flags().Changed("uuid"):
+		return errors.New("--uuid is for tasks submitted by the lead; drop it, and munsu makes one")
 	case a.e.Seat != "" && waitSet && wait:
 		return errors.New(seatWait)
 	case o.DryRun && waitSet && wait:
@@ -266,6 +295,8 @@ type startResult struct {
 	Seats   []string          `json:"seats"`
 	State   string            `json:"state"`
 	Task    string            `json:"task"`
+	// UUID is the run's; a dry run makes none.
+	UUID string `json:"uuid,omitempty"`
 }
 
 // startPlan is what a dry run's resolved layout runs: each role's seats, and what a review
@@ -346,6 +377,8 @@ type queuedStartResult struct {
 	Blocked []string `json:"blocked"`
 	State   string   `json:"state"`
 	Task    string   `json:"task"`
+	// UUID is the run's; a dry run makes none.
+	UUID string `json:"uuid,omitempty"`
 }
 
 // nonNil is s, or an empty slice for nil, so JSON prints [] and never null.
@@ -361,7 +394,11 @@ func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 	if dryRun {
 		state = "would queue"
 	}
-	a.emit(queuedStartResult{Task: t.ID, State: state, Blocked: nonNil(t.Queued.Blocked)}, func(w io.Writer) {
+	res := queuedStartResult{Task: t.ID, State: state, Blocked: nonNil(t.Queued.Blocked)}
+	if !dryRun {
+		res.UUID = t.UUID
+	}
+	a.emit(res, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
 		if !dryRun {
 			fmt.Fprintln(w, "results land in your inbox once the task starts")

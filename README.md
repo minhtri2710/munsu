@@ -125,7 +125,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 
 | Group | Commands |
 | --- | --- |
-| Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dashboard`, `stop` |
+| Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |

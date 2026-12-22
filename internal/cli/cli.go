@@ -60,8 +60,10 @@ type app struct {
 	cwd       string
 	environ   []string
 	inboxPoll time.Duration
-	waitInbox func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error)
-	models    map[string][]string
+	// askWait and dispatchWait bound a remote munsu's answer and its start; 0 is the default.
+	askWait, dispatchWait time.Duration
+	waitInbox             func(e task.Env, id, uuid string, timeout, poll time.Duration, pass func([]task.Message)) ([]task.Message, error)
+	models                map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
 	draw *sync.Mutex
 	// caller is the seat munsu runs in, its MUNSU_TASK and MUNSU_SEAT, read once in run; both are
@@ -199,7 +201,7 @@ munsu dashboard`,
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.exchangeCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.evidenceCmd(), a.dismissCmd(), a.deliveryCmd(), a.restartCmd(),
-		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.dashboardCmd(), a.attachCmd(), a.discoverCmd(), a.observeCmd(), a.adoptCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.deviceCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+		a.stopCmd(), a.queueCmd(), a.lsCmd(), a.machineCmd(), a.offerCmd(), a.dispatchCmd(), a.dashboardCmd(), a.attachCmd(), a.discoverCmd(), a.observeCmd(), a.adoptCmd(), a.viewCmd(), a.watchCmd(), a.serveCmd(), a.deviceCmd(), a.mcpCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.inspectCmd(), a.configCmd(), a.skillCmd(), a.formulaCmd(), a.execSeatCmd(), a.pluginRunCmd(), a.scheduleCmd())
 	// cobra adds these at Execute; adding them here lets cobraCommands describe them.
 	root.InitDefaultHelpCmd()

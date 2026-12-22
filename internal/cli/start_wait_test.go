@@ -453,6 +453,9 @@ func TestStartWaitRefusals(t *testing.T) {
 				if resumed := r.host.asked["pc1/"+pcSeat] > 0; resumed != (tc.err == "") {
 					t.Errorf("resume of pc1 ran %v, want %v", resumed, tc.err == "")
 				}
+				if tc.err == "" && !strings.Contains(r.out.String(), `"uuid": "u-pc1"`) {
+					t.Errorf("the start result does not name its run: %s", r.out.String())
+				}
 			}
 			if tc.err == "" {
 				if code != 0 {

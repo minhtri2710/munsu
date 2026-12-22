@@ -63,6 +63,36 @@ func Attached(ctx context.Context, argv, env []string, stdin io.Reader, stdout, 
 	return c.Run()
 }
 
+// ErrLongOutput is a Capture whose command wrote more to stdout than its limit.
+var ErrLongOutput = errors.New("it wrote more output than munsu reads")
+
+// Capture runs argv through Run with stdin and returns what it wrote: stdout up to limit bytes,
+// with ErrLongOutput once it wrote more, and the ends of stderr. The rest is read and dropped, so
+// a command that writes too much still runs to its own end.
+func Capture(ctx context.Context, argv, env []string, stdin *os.File, limit int, grace time.Duration) (stdout, stderr []byte, err error) {
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	out, ends := &capped{n: limit}, &Ends{N: 32 << 10}
+	c.Env, c.Stdin, c.Stdout, c.Stderr = env, stdin, out, ends
+	err = Run(c, grace)
+	if out.over {
+		err = errors.Join(ErrLongOutput, err)
+	}
+	return out.buf, ends.Bytes(), err
+}
+
+// capped keeps the first n bytes written to it, and over once there were more.
+type capped struct {
+	n    int
+	buf  []byte
+	over bool
+}
+
+func (w *capped) Write(p []byte) (int, error) {
+	k := min(len(p), w.n-len(w.buf))
+	w.buf, w.over = append(w.buf, p[:k]...), w.over || k < len(p)
+	return len(p), nil
+}
+
 // ExitCode is the status err carries of a program that exited, and whether it carries one; a
 // program a signal killed carries -1.
 func ExitCode(err error) (int, bool) {

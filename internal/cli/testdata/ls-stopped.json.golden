@@ -2,6 +2,7 @@
   "tasks": [
     {
       "id": "scout.q",
+      "uuid": "u-scout.q",
       "project": "app",
       "layout": "scout",
       "lead": "lead:%1",
