@@ -864,6 +864,12 @@ func TestStartRefusals(t *testing.T) {
 			p.Layout = "duo"
 			f.e.Config.Projects["p"] = p
 		}, "t1", ""},
+		{"cap that refuses a pane layout", 0, func(f *fixture) {
+			f.e.Config.Budgets.Workspace.MaxTokens = 1
+		}, "t1", "workspace budget: unknown spend for unmetered pane in t1; use a headless layout"},
+		{"cap on another project", 0, func(f *fixture) {
+			f.e.Config.Projects["q"] = config.Project{Budget: config.Budget{MaxTokens: 1}}
+		}, "t1", ""},
 		{"prompts file present", 0, func(f *fixture) {
 			f.e.Config.Prompts = []config.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			os.MkdirAll(f.e.Home.Prompts(), 0o700)
@@ -1494,6 +1500,19 @@ func TestResume(t *testing.T) {
 			t.Fatalf("resume report %q, want %q", have, want)
 		}
 	}
+	f.e.Config.Budgets.Workspace.MaxTokens = 1
+	unchanged, err := Start(context.Background(), f.e, StartOpts{ID: tk.ID})
+	noErr(t, err)
+	st, err := unchanged.seat("soldier-1")
+	noErr(t, err)
+	if st.Gen != 1 || len(unchanged.Admitted) != 0 {
+		t.Fatalf("alive pane: %d, %v", st.Gen, unchanged.Admitted)
+	}
+	f.host.state["t1/soldier-1"] = proc.Dead
+	_, err = Start(context.Background(), f.e, StartOpts{ID: tk.ID})
+	want(t, err, "workspace budget")
+	f.host.state["t1/soldier-1"] = proc.Alive
+	f.e.Config.Budgets.Workspace.MaxTokens = 0
 	f.work(tk)
 	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)

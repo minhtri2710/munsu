@@ -61,11 +61,16 @@ func TestHandinView(t *testing.T) {
 		{"task page links the hand-in", nil, func() string { return "/tasks/fix.login" }, 200,
 			[]string{"href=\"" + page + first + "\""}, nil},
 		{"hand-in without checks shows its diff and the empty state", nil, func() string { return page + first }, 200,
-			[]string{first, tk.BaseSha, "login.go | 3 +++", "1 file changed", "+func Redirect() string { return \"/home\" }", "dl-add", "No checks recorded",
+			[]string{first, tk.BaseSha, tk.UUID, "Partial:", "no review round", "login.go | 3 +++", "1 file changed", "+func Redirect() string { return \"/home\" }", "dl-add", "No checks recorded",
 				"href=\"#file__login_2ego\"", "id=\"file__login_2ego\"", "data-file=\"login.go\"", ">added<", ">+3<"},
 			[]string{"diff-cut", "checks passed", "checks failed"}},
 		{"hand-in with a checks record shows each check", func() {
 			second = commit("README", "app\nlogin fixed\n", "note the fix")
+			noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: second, Outcome: taskdir.RoundOpen}, taskdir.Round{N: 1, Sha: second, Outcome: taskdir.RoundFail}))
+			d := tk.SeatDir("reviewer-1.r1")
+			noErr(t, tk.Dir().Mkdir(d.Files()))
+			noErr(t, d.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "q"}))
+			noErr(t, tk.Dir().WriteFile(d.Body("q"), []byte("FINDING F1: login.go:3 <script>bad()</script>\x1b[2J"), 0o600))
 			noErr(t, tk.TakeHandin(e, second))
 			noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: second, Passed: false, At: time.Now(), Results: []taskdir.CheckResult{
 				{Name: "unit", Command: []string{"go", "test", "./..."}, OK: true, Output: "ok  app/login 0.01s"},
@@ -74,8 +79,8 @@ func TestHandinView(t *testing.T) {
 		}, func() string { return page + second }, 200,
 			[]string{"checks failed", "data-check=\"unit\"", "go test ./...", "ok  app/login 0.01s", "data-check=\"lint\"", "exit 3",
 				"sh -c 'lint it'", "last 40 of 51 recorded lines", "lint line 50", "&lt;script&gt;alert(1)&lt;/script&gt;",
-				"+login fixed", "README   | 1 +", "2 files changed", "id=\"file__README\"", "data-file=\"README\"", ">modified<"},
-			[]string{"lint line 10\n", "<script>alert(1)"}},
+				"&lt;script&gt;bad()&lt;/script&gt;", "+login fixed", "README   | 1 +", "2 files changed", "id=\"file__README\"", "data-file=\"README\"", ">modified<"},
+			[]string{"lint line 10\n", "<script>alert(1)", "<script>bad()"}},
 		{"a sha superseded with no round on it is refused", nil, func() string { return page + first }, 409,
 			[]string{">Why<", "is not a hand-in of task fix.login", ">Next step<", "open one of its hand-ins"}, nil},
 		{"the task's base is no hand-in", nil, func() string { return page + tk.BaseSha }, 409,

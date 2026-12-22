@@ -47,8 +47,8 @@ type StartOpts struct {
 	// Gate refuses on the task, once it is resolved and before anything is written or resumed.
 	Gate func(*Task) error
 	// set by Child: the requesting seat and its harness.
-	parent, seatHarness string
-	queued              *queuedStart
+	parent, seatHarness, budgetRun string
+	queued                         *queuedStart
 }
 
 func (o StartOpts) queueUUID() string {
@@ -258,9 +258,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 		return nil, noProject(e, o.Project)
 	}
 	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
-	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
+	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent, BudgetRun: o.budgetRun,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
+		t.BudgetRun = o.queued.BudgetRun
 		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
 	}
 	var err error
@@ -279,6 +280,9 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	}
 	raw := t.Layout
 	t.Layout = t.Layout.Apply(e.Config, o.Project)
+	if caps := t.scopes(e, []string{""}); len(caps) > 0 && t.startsInPane() {
+		return nil, budgetStop(caps[0].Scope, "unknown spend for unmetered pane in "+t.ID, "use a headless layout")
+	}
 	host, err := e.leadHost(t, t.startsInPane())
 	if err != nil {
 		return nil, err
@@ -640,26 +644,31 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		return err
 	}
 	child := t.Parent != ""
-	lf, err := lockSpawn(e)
-	if err == nil && !child {
-		err = rootCapacity(e)
+	seats := t.Layout.Seats()
+	if t.Layout.Council {
+		seats = append(seats, t.Readers(1)...)
 	}
-	if err == nil {
-		err = t.dir.WriteYAMLNoSync(t.dir.TaskYAML(), t)
-	}
-	if err == nil && direct {
-		err = t.shared(e)
-	}
-	if err == nil && child {
-		err = t.fits(e)
-	}
+	err := t.admit(e, seats, "task does not start", func() error {
+		if !child {
+			if err := rootCapacity(e); err != nil {
+				return err
+			}
+		}
+		if err := t.dir.WriteYAMLNoSync(t.dir.TaskYAML(), t); err != nil {
+			return err
+		}
+		if direct {
+			if err := t.shared(e); err != nil {
+				return err
+			}
+		}
+		if child {
+			return t.fits(e)
+		}
+		return nil
+	})
 	if err != nil {
 		undo()
-	}
-	if lf != nil {
-		store.Unflock(lf)
-	}
-	if err != nil {
 		return err
 	}
 	if err := t.syncTaskYAML(); err != nil {
@@ -753,6 +762,35 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 			gens[s] = st.Gen
 		}
 	}
+	var pending []string
+	alive := map[string]bool{}
+	for _, name := range spawns {
+		if !t.capped(e, name) {
+			continue
+		}
+		st, err := t.seat(name)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if t.resumeSkips(name, st) {
+			continue
+		}
+		if id, err := t.ident(name); err == nil {
+			switch t.SeatAlive(e, host, name, id) {
+			case proc.Alive:
+				alive[name] = true
+				continue
+			case proc.Unknown:
+				return nil, unknownSeat(t, name)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, refusal.Lead("seat "+t.tag(name)+": ", err, "not respawned")
+		}
+		pending = append(pending, name)
+	}
+	if err := t.ensureAdmission(e, pending, "seats do not resume"); err != nil {
+		return nil, err
+	}
 	release, err := t.markSpawning(seats...)
 	if err != nil {
 		return nil, err
@@ -768,7 +806,9 @@ func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (
 	}
 	var errs []error
 	for _, s := range seats {
-		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true, false)))
+		if !alive[s] {
+			errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true, false)))
+		}
 	}
 	err = errors.Join(append(errs, t.convene(ctx, e))...)
 	release()
@@ -951,7 +991,7 @@ func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.parent, o.seatHarness = by, s.Harness
+	o.parent, o.seatHarness, o.budgetRun = by, s.Harness, p.budgetRun()
 	e.Sys.hook(beforeStart)
 	return Start(ctx, e, o)
 }

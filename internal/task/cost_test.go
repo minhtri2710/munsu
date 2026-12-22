@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -125,5 +126,54 @@ func TestCost(t *testing.T) {
 		if _, err := ParseCost(v); (err != nil) != bad {
 			t.Errorf("ParseCost(%s) = %v, want refused %v", q, err, bad)
 		}
+	}
+	e.Config = &config.Config{Projects: map[string]config.Project{"app": {Budget: config.Budget{MaxTokens: 100}}}}
+	for _, row := range []struct {
+		since  time.Time
+		tokens int64
+	}{{stopAt, 45}, {stopAt.Add(time.Second), 30}} {
+		p := e.Config.Projects["app"]
+		p.Budget.Since = row.since
+		e.Config.Projects["app"] = p
+		scopes, err := ProjectBudgets(e, "app")
+		noErr(t, err)
+		if len(scopes) != 1 || !scopes[0].Unknown || scopes[0].Spent.InputTokens+scopes[0].Spent.OutputTokens != row.tokens {
+			t.Fatalf("project scope: %+v", scopes)
+		}
+		removed, _, err := GC(e, 0, true)
+		noErr(t, err)
+		if len(removed) != 1 || strings.Contains(removed[0].Note, "budget") != (row.tokens == 45) {
+			t.Fatalf("gc note: %+v", removed)
+		}
+	}
+	// The prefix of an older formula task is not authority for the run.
+	runID := NewUUID()
+	unbound := &Task{ID: strings.ReplaceAll(runID, "-", "") + ".1"}
+	for _, other := range []bool{false, true} {
+		scope := []capScope{{BudgetScope: BudgetScope{Scope: "workflow"}, key: runID}}
+		if other {
+			unbound.BudgetRun = NewUUID()
+		}
+		noErr(t, unbound.countFor(scope, time.Time{}))
+		if scope[0].Unknown == other {
+			t.Fatalf("unbound run: %+v", scope)
+		}
+	}
+	e.Config.Budgets.Workspace.MaxTokens = 1
+	rec := "t1." + strconv.FormatInt(stopAt.Unix(), 10)
+	noErr(t, os.Remove(h.Done(doneByIDDir, "t1", rec)))
+	if _, err := ProjectBudgets(e, "app"); err == nil {
+		t.Fatal("missing record index read as no spend")
+	}
+	tk, err := Load(e, "t2")
+	noErr(t, err)
+	tk.Layout.Limits.MaxTokens = 0
+	if err := tk.admit(e, []string{"soldier-1"}, "restart", nil); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "workspace budget") || strings.Contains(err.Error(), doneByIDDir) {
+		t.Fatalf("live spend should refuse before reading broken index: %v", err)
+	}
+	e.Config = &config.Config{}
+	noErr(t, tk.admit(e, []string{"soldier-1"}, "restart", nil))
+	if len(tk.Admitted) > 0 {
+		t.Fatal("uncapped reservation")
 	}
 }

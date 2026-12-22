@@ -74,13 +74,15 @@ type watcher struct {
 	bells  map[string]*bell
 	undel  map[string]time.Time
 	backs  map[string]*backoff
-	seen   map[string]*seen
-	leads  map[[2]string]leadQuiet // each lead pane's proven screen, by host and lead tag
-	sent   map[string][]time.Time  // each seat's capped sends in the last minute
-	shown  map[string]string       // each seat's sidebar value last sent, by seenKey
-	needs  map[string]string       // each host's sidebar count last sent, by host
-	noted  string                  // watch.needs as last read or written
-	posted time.Time               // the mtime of the last notice posted
+	// waits is each pending hand-in, by its file, whose round a budget refused.
+	budgetWaits map[string]*task.BudgetWait
+	seen        map[string]*seen
+	leads       map[[2]string]leadQuiet // each lead pane's proven screen, by host and lead tag
+	sent        map[string][]time.Time  // each seat's capped sends in the last minute
+	shown       map[string]string       // each seat's sidebar value last sent, by seenKey
+	needs       map[string]string       // each host's sidebar count last sent, by host
+	noted       string                  // watch.needs as last read or written
+	posted      time.Time               // the mtime of the last notice posted
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
 	// until the first pass reads them. viewStamp/viewExist memoize config.yaml's stat so idle
 	// passes skip opening and reading it when unchanged.
@@ -122,7 +124,7 @@ type watcher struct {
 
 func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
 	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[key]string{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, budgetWaits: map[string]*task.BudgetWait{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{}, needs: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[key]bool{}, starting: map[string]int{}, gcAt: map[string]time.Time{}, recovered: map[string]string{}, blocked: map[string]time.Time{}, uuids: map[string]string{},
 		taskSnap: map[string]memoTask{}, seatSnap: map[string]seatCache{}, refused: map[string]string{}, memo: newMemo(), born: s.now()}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }

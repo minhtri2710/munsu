@@ -1054,6 +1054,45 @@ func (a *app) reviewCmd() *cobra.Command {
 		}}
 }
 
+func (a *app) evidenceCmd() *cobra.Command {
+	var sha, uuid string
+	c := &cobra.Command{Use: "evidence <id> --sha SHA", Short: "Show recorded checks and review findings for one hand-in", Long: "Read exact-SHA evidence for task <id>. Exit 0 means the report was produced, not that the work is ready. Finding follow-up refers to the latest review; labels do not affect gates.", GroupID: "review", Args: args(1, 1), Example: "munsu evidence fix.login --sha <sha>", RunE: func(c *cobra.Command, as []string) error {
+		r, err := task.HandInEvidence(a.e, as[0], uuid, sha)
+		if err != nil {
+			return err
+		}
+		a.emit(r, func(w io.Writer) {
+			fmt.Fprintf(w, "%s uuid %s sha %s (report only)\nchecks: %s\n", r.Task, esc.Line(r.UUID), r.Sha, r.Checks)
+			for _, check := range r.Results {
+				fmt.Fprintf(w, "  %s ok=%t exit=%d\n", esc.Line(check.Name), check.OK, check.Exit)
+			}
+			for _, rev := range r.Reviews {
+				fmt.Fprintf(w, "round %d %s %s %s dismissed=%t\n", rev.Round, esc.Line(string(rev.Outcome)), rev.Seat, esc.Line(string(rev.Verdict)), rev.Dismissed)
+				for _, f := range rev.Findings {
+					fmt.Fprintf(w, "  %s %s blocking=%t since round %d", f.Key, f.State, f.Blocking, f.Since)
+					if f.FollowUp > 0 {
+						fmt.Fprintf(w, " (round %d %s)", f.FollowUp, esc.Line(f.FollowUpSHA))
+					}
+					if f.Path != "" {
+						fmt.Fprintf(w, " %s:%d", esc.Line(f.Path), f.Line)
+					}
+					fmt.Fprintln(w, " "+esc.Line(f.Text))
+				}
+			}
+			for _, d := range r.Deliveries {
+				fmt.Fprintf(w, "delivery %s complete=%t uncertain=%t in-flight=%t %s\n", esc.Line(d.Plugin), d.Complete, d.Uncertain, d.InFlight, esc.Line(d.Status))
+			}
+			for _, gap := range r.Partial {
+				fmt.Fprintln(w, "partial: "+esc.Line(gap))
+			}
+		})
+		return nil
+	}}
+	c.Flags().StringVar(&sha, "sha", "", "full hand-in SHA")
+	c.Flags().StringVar(&uuid, "uuid", "", "select one task run by UUID")
+	return c
+}
+
 func (a *app) dismissCmd() *cobra.Command {
 	var sha, finding, reason string
 	c := &cobra.Command{Use: "dismiss <id>/<reader>", Short: "Dismiss a reader's FAIL on the sha it failed",

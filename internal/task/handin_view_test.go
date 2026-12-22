@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,5 +95,114 @@ func TestHandIn(t *testing.T) {
 	}
 	if _, err := HandIn(context.Background(), f.e, "t1", "", tk.BaseSha); err == nil || !strings.Contains(err.Error(), round) || !strings.Contains(err.Error(), handed) {
 		t.Errorf("refusal of a sha that is no hand-in does not name the hand-ins: %v", err)
+	}
+	for _, hook := range []string{"notice", "delivery"} {
+		f.fakePlugin("example-"+hook, "hooks: ["+hook+"]", nil)
+		tk.Plugins = f.e.Plugins.Active(tk.Project)
+		noErr(t, tk.save())
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, handed)
+		noErr(t, err)
+		if slices.Contains(report.Partial, "no delivery recorded for this SHA") != (hook == "delivery") {
+			t.Errorf("%s: %v", hook, report.Partial)
+		}
+	}
+	if _, err := HandInEvidence(f.e, tk.ID, NewUUID(), handed); err == nil {
+		t.Fatal("stale task UUID accepted")
+	}
+}
+
+func TestFindingFollowUp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.mustStart("evidence")
+	first := strings.Repeat("a", 40)
+	var key string
+	for i, row := range []struct {
+		out         taskdir.Outcome
+		verdict     taskdir.Verdict
+		body, state string
+	}{
+		{taskdir.RoundFail, taskdir.VerdictFail, "FINDING F1: a.go:1 lock", "unresolved"},
+		{taskdir.RoundFail, taskdir.VerdictFail, "[F1] a.go:5 lock moved", "unresolved"},
+		{taskdir.RoundFail, taskdir.VerdictFail, "[F1] b.go:5 retry", "unknown"},
+		{taskdir.RoundStalled, taskdir.VerdictAbsent, "", "unknown"},
+		{taskdir.RoundPass, taskdir.VerdictPass, "", "resolved"},
+	} {
+		n := i + 1
+		sha := strings.Repeat(string(rune('a'+i)), 40)
+		noErr(t, tk.dir.AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: n, Sha: sha, Outcome: row.out}))
+		for j, name := range tk.Readers(n) {
+			d := tk.SeatDir(name)
+			noErr(t, tk.dir.Mkdir(d.Files()))
+			m := taskdir.Mark{Verdict: row.verdict, Rest: "q"}
+			if j > 0 && i > 0 {
+				m.Verdict = taskdir.VerdictPass
+			}
+			noErr(t, d.WriteMark(m))
+			noErr(t, tk.dir.WriteFile(d.Body("q"), []byte(row.body), 0o600))
+		}
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, first)
+		noErr(t, err)
+		item := report.Reviews[0].Findings[0]
+		if i == 0 {
+			key = item.Key
+			if key == report.Reviews[1].Findings[0].Key {
+				t.Fatal("different reviewers share a key")
+			}
+		}
+		if item.Key != key || item.State != row.state || i != 0 && item.FollowUp != n || i == 1 && report.Reviews[1].Findings[0].State != "unknown" {
+			t.Fatalf("round %d: %+v", n, report)
+		}
+		// The absent latest round leaves the follow-up unknown, so its gap names its own SHA.
+		if got := strings.Join(report.Partial, " "); i == 3 && !strings.Contains(got, "reviewer-1.r4: ABSENT (round 4 on "+sha+")") {
+			t.Errorf("latest round gap: %q", got)
+		}
+	}
+	// An unstructured FAIL, a PASS from both, then an absent latest round: each gap
+	// stays with its own SHA unless a finding on the asked one depends on it.
+	for i, row := range []struct {
+		sha     string
+		out     taskdir.Outcome
+		verdict taskdir.Verdict
+		body    string
+	}{
+		{"f", taskdir.RoundFail, taskdir.VerdictFail, "no finding line"},
+		{"0", taskdir.RoundPass, taskdir.VerdictPass, ""},
+		{"1", taskdir.RoundStalled, taskdir.VerdictAbsent, ""},
+	} {
+		n, sha := 6+i, strings.Repeat(row.sha, 40)
+		noErr(t, tk.dir.AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: n, Sha: sha, Outcome: row.out}))
+		for _, name := range tk.Readers(n) {
+			d := tk.SeatDir(name)
+			noErr(t, tk.dir.Mkdir(d.Files()))
+			noErr(t, d.WriteMark(taskdir.Mark{Verdict: row.verdict, Rest: "q"}))
+			noErr(t, tk.dir.WriteFile(d.Body("q"), []byte(row.body), 0o600))
+		}
+	}
+	for sha, gap := range map[string]string{"f": "reviewer-1.r6: unstructured FAIL", "0": ""} {
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, strings.Repeat(sha, 40))
+		noErr(t, err)
+		if got := strings.Join(report.Partial, " "); gap != "" && !strings.Contains(got, gap) || gap == "" && strings.Contains(got, "reviewer-") {
+			t.Errorf("gaps at %s: %q", sha, got)
+		}
+	}
+	noErr(t, IndexDone(f.e, "evidence.100"))
+	noErr(t, os.Rename(string(tk.dir), f.e.Home.Done("evidence.100")))
+	newRun := *tk
+	newRun.UUID = NewUUID()
+	noErr(t, os.MkdirAll(string(tk.dir), 0o700))
+	noErr(t, os.WriteFile(tk.dir.LayoutYAML(), []byte(duo), 0o600))
+	noErr(t, newRun.TakeHandin(f.e, first))
+	newRun.Plugins = []string{"delivery", "other"}
+	noErr(t, newRun.save())
+	noErr(t, newRun.dir.Mkdir(filepath.Dir(newRun.dir.Delivery("delivery"))))
+	noErr(t, newRun.dir.WriteYAML(newRun.dir.Delivery("delivery"), delivery{SHA: first, Uncertain: true}))
+	noErr(t, newRun.dir.WriteYAML(newRun.dir.Delivery("other"), delivery{SHA: strings.Repeat("b", 40), Complete: true}))
+	current, err := HandInEvidence(f.e, tk.ID, "", first)
+	noErr(t, err)
+	old, err := HandInEvidence(f.e, tk.ID, tk.UUID, first)
+	noErr(t, err)
+	if current.UUID != newRun.UUID || len(current.Reviews) != 0 || len(current.Deliveries) != 1 || !current.Deliveries[0].Uncertain || old.UUID != tk.UUID || len(old.Reviews) != 2 || len(old.Deliveries) != 0 {
+		t.Fatalf("reused ID: %+v, %+v", current, old)
 	}
 }

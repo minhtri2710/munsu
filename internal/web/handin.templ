@@ -28,6 +28,41 @@ templ handinPage(v handinView) {
 				}
 			</div>
 		</section>
+		<section class="panel" aria-labelledby="evidence-h">
+			<h2 id="evidence-h">Evidence</h2>
+			<p class="muted">Run { v.Evidence.UUID } · required checks: { string(v.Evidence.Checks) }. Report only, not approval. Follow-up compares the latest round; labels do not change votes.</p>
+			for _, d := range v.Evidence.Deliveries {
+				<p>Delivery { d.Plugin }: { d.Status } · complete={ strconv.FormatBool(d.Complete) } · uncertain={ strconv.FormatBool(d.Uncertain) } · in flight={ strconv.FormatBool(d.InFlight) }</p>
+			}
+			for _, gap := range v.Evidence.Partial {
+				<p class="note warn">Partial: { gap }</p>
+			}
+			for _, rev := range v.Evidence.Reviews {
+				<h3>
+					{ rev.Seat } { string(rev.Verdict) }
+					if rev.Dismissed {
+						<span class="pill">dismissed</span>
+					}
+				</h3>
+				for _, f := range rev.Findings {
+					<p>
+						<code>{ f.Key }</code> { f.State } · first seen in round { strconv.Itoa(f.Since) }
+						if f.FollowUp > 0 {
+							<span>· follow-up round { strconv.Itoa(f.FollowUp) } ({ f.FollowUpSHA })</span>
+						}
+						if f.Blocking {
+							<span class="pill">blocking</span>
+						} else {
+							<span class="pill">nonblocking</span>
+						}
+						if f.Path != "" {
+							<code>{ f.Path }:{ strconv.Itoa(f.Line) }</code>
+						}
+						{ f.Text }
+					</p>
+				}
+			}
+		</section>
 		<section class="panel" aria-labelledby="checks-h">
 			<h2 id="checks-h">Required checks</h2>
 			if v.ChecksNote != "" {

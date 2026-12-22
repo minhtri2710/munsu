@@ -88,7 +88,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 			h.Result = "duplicate"
 			w.unhold(t, s, req)
 		} else {
-			if !w.sys.now().Before(w.back(t, s, req).next) {
+			if !w.sys.now().Before(w.back(t, s, req).next) && !w.budgetWaits[p].Waiting(w.e) {
 				w.job(t.UUID, key{"handin", p}, func() { w.done(t, s, req, h.Handin) })
 			}
 			continue
@@ -185,14 +185,23 @@ func hasUnspawnedOpenRound(t *task.Task, sha string) bool {
 }
 
 // resumeOpenRound finishes spawning unspawned readers of t's open round on sha if any exist,
-// recording the hand-in as "ok". It returns true when it handled the hand-in.
+// recording the hand-in as "ok", or leaving it pending when a budget refuses them. It returns
+// true when it handled the hand-in.
 func (w *watcher) resumeOpenRound(t *task.Task, s, req string, h taskdir.Handin) bool {
 	rd, open, err := t.CurrentRound()
 	if err != nil || !open || rd.Sha != h.Sha || len(t.UnspawnedReaders(rd.N)) == 0 {
 		return false
 	}
 	ctx, e := w.ctx, w.e
+	wait := task.BudgetTimer(e)
 	w.off(func() { err = t.ResumeRoundReaders(ctx, e, rd.N) })
+	p := filepath.Join(w.seatDir(t, s).Handin(), req)
+	if errors.Is(err, task.ErrRoundBudget) {
+		w.budgetWaits[p] = wait(err)
+		w.unhold(t, s, req)
+		w.unopened(t, rd.N, h.Sha, fmt.Errorf("its readers did not start: %w", err))
+		return true
+	}
 	if err != nil {
 		w.log(fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		for _, f := range task.SpawnFailures(err) {
@@ -200,7 +209,7 @@ func (w *watcher) resumeOpenRound(t *task.Task, s, req string, h taskdir.Handin)
 		}
 	}
 	w.unhold(t, s, req)
-	w.record(t, filepath.Join(w.seatDir(t, s).Handin(), req), taskdir.Answer{Handin: h, Result: "ok"})
+	w.record(t, p, taskdir.Answer{Handin: h, Result: "ok"})
 	return true
 }
 
@@ -544,8 +553,13 @@ func (w *watcher) done(k *task.Task, s, req string, h taskdir.Handin) {
 		// the flock stays, so passes only route and ring t meanwhile.
 		ctx, e := w.ctx, w.e
 		var n int
+		// The wait is timed from here: the checks above do not stretch it.
+		wait := task.BudgetTimer(e)
 		w.off(func() { n, _, err = t.OpenRound(ctx, e, h.Sha) })
 		if n == 0 && err != nil {
+			if errors.Is(err, task.ErrRoundBudget) {
+				w.budgetWaits[p] = wait(err)
+			}
 			w.unopened(t, rounds+1, h.Sha, err)
 			return
 		}
@@ -616,15 +630,20 @@ func (w *watcher) unreviewed(t *task.Task, s, req, p string, h taskdir.Handin) {
 
 // unopened logs a round that did not open, and tells the lead, once per task, round and sha:
 // its error is one cause, since its text can differ per pass, as a temp file's name does. The
-// hand-in stays pending, so the first pass after the cause is fixed opens the round.
+// hand-in stays pending, so the first pass after the cause is fixed opens the round; after a
+// budget refusal, the first pass its wait lets on.
 func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 	k := key{"round", fmt.Sprintf("%s %d %s", t.ID, n, sha)}
 	if _, ok := w.logged[k]; ok {
 		return
 	}
 	w.once(t.ID, k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
+	when := "the round opens on the first pass after that is fixed"
+	if errors.Is(err, task.ErrRoundBudget) {
+		when = "the watcher asks the budget again after a wait, or at once when config.yaml changes"
+	}
 	w.toLead(t, t.CloseKey(n, sha),
-		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, esc.Strip(err.Error())))
+		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; %s.", t.ID, n, sha, esc.Strip(err.Error()), when))
 }
 
 // spawnFailed tells the lead of task to that seat s of t did not start, with the cause and the
