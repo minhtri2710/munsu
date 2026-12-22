@@ -4,7 +4,7 @@ A Windows command-line client for a running macOS or Linux `munsu serve --lan`.
 It reads activity and sends messages as a paired device, not as a bearer-token API user.
 Reviews, approvals and stops stay in the browser workbench. It does not run seats or a watcher.
 
-Build from the repository root on a development machine with Go:
+Verification target: cross-built, not run on Windows. Build from the repository root with Go:
 
 ```sh
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o dist/munsu-client.exe ./cmd/munsu-client

@@ -151,6 +151,45 @@ func (c *client) send(ctx context.Context, to, text string, dry bool) error {
 	return errors.New("send outcome unknown; check the workbench before sending again")
 }
 
+// Do not let the password reader buffer any part of a pasted message.
+type codeInput struct {
+	in *os.File
+	io.Writer
+}
+
+func (r codeInput) Read(p []byte) (int, error) {
+	return r.in.Read(p[:min(len(p), 1)])
+}
+
+func readCode(in *os.File) (code string, err error) {
+	interrupt := make(chan os.Signal, 1)
+	signal.Notify(interrupt, os.Interrupt)
+	defer signal.Stop(interrupt)
+	fd := int(in.Fd())
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return "", err
+	}
+	defer func() { err = errors.Join(err, term.Restore(fd, state)) }()
+
+	// In raw mode the terminal reader handles Ctrl-C as input. An external
+	// SIGINT must restore the terminal even if the read is still blocked.
+	t := term.NewTerminal(codeInput{in, io.Discard}, "")
+	done := make(chan struct{})
+	var line string
+	var readErr error
+	go func() {
+		line, readErr = t.ReadPassword("")
+		close(done)
+	}()
+	select {
+	case <-interrupt:
+		return "", errors.New("interrupted")
+	case <-done:
+		return line, readErr
+	}
+}
+
 func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err error) {
 	if len(args) < 3 {
 		return errors.New(usage)
@@ -179,12 +218,11 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err e
 	sc.Buffer(nil, 256<<10)
 	var code string
 	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
-		b, err := term.ReadPassword(int(f.Fd()))
+		code, err = readCode(f)
 		fmt.Fprintln(out)
 		if err != nil {
 			return errors.New("cannot read pairing code")
 		}
-		code = string(b)
 	} else if sc.Scan() {
 		code = sc.Text()
 	}
