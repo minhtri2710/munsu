@@ -106,7 +106,7 @@
     source.addEventListener("screen", function (msg) {
       var f = json(msg);
       if (!f || !Array.isArray(f.lines)) return;
-      tell("");
+      if (!refused) tell("");
       take(f);
     });
     // The server says when a typing session, and the hold it put on the seat, opens and ends.
@@ -125,13 +125,17 @@
     });
 
     // A stream owns one view. Never move queued or in-flight keys to a replacement.
+    function discard() {
+      queue = "";
+      clearTimeout(timer);
+      timer = 0;
+      arm(false);
+    }
     function finish(state) {
       ended = true;
       source.close();
       view = "";
-      queue = "";
-      clearTimeout(timer);
-      arm(false);
+      discard();
       say(state);
       if (holdPill) holdPill.hidden = true;
       term.options.disableStdin = true;
@@ -158,6 +162,7 @@
     var queue = "";
     var busy = false;
     var timer = 0;
+    var refused = false;
     function flush() {
       timer = 0;
       if (busy || !queue || !view || ended) return;
@@ -170,15 +175,18 @@
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: "view=" + encodeURIComponent(view) + "&data=" + data
       }).then(function (res) {
-        if (res.status === 204) return null;
+        if (res.status === 204) return;
         if (res.status === 401) {
+          disconnect();
           window.location.assign("/login");
-          return null;
+          return;
         }
         return res.json().then(function (body) {
-          var n = (body && (body.refused || body.error)) || { why: "the keys were not typed (" + res.status + ")" };
-          tell(n.why, n.step);
-        }, function () { tell("the keys were not typed (" + res.status + ")"); });
+          if (!body || !body.refused) return disconnect();
+          discard();
+          refused = true;
+          tell("Last batch refused. Queued keys discarded. " + body.refused.why, body.refused.step);
+        }, disconnect);
       }, function () {
         disconnect();
       }).then(function () {
@@ -191,6 +199,10 @@
     }
     function queueEncoded(encoded) {
       if (ended) return;
+      if (refused) {
+        refused = false;
+        tell("");
+      }
       queue += encoded;
       schedule();
     }

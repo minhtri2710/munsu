@@ -107,6 +107,20 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   expect(seatState("soldier-1").hold, "munsu ls shows the seat on hold while typing").toBe(true);
   await expect(page.locator(".xterm-rows")).toContainText(typed);
 
+  // Hold a refused middle batch until more keys have queued behind it. Neither those keys
+  // nor an armed modifier may carry through to the next command.
+  const input = "**/terminal/input";
+  allowed.push(/status of 409 .*terminal[/]input[)]$/);
+  const blocked = Promise.withResolvers();
+  await page.route(input, blocked.resolve, { times: 1 });
+  await page.keyboard.type("x");
+  const route = await blocked.promise;
+  await page.keyboard.type("discard-me");
+  await page.getByRole("button", { name: "Ctrl", exact: true }).click();
+  await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
+  await expect(page.locator("[data-term-notice]")).toContainText("discarded");
+  await expect(page.locator('[data-term-key="ctrl"]')).toHaveAttribute("aria-pressed", "false");
+
   // The key bar: Ctrl then g is ^G, Esc is ^[, the up arrow ^[[A, as the seat's tty echoes them.
   await page.getByRole("button", { name: "Ctrl", exact: true }).click();
   await expect(page.getByRole("button", { name: "Ctrl", exact: true })).toHaveAttribute("aria-pressed", "true");
