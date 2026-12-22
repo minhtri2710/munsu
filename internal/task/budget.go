@@ -47,6 +47,7 @@ type BudgetWait struct {
 // configDigest names e's loaded config by content. A reload replaces e.Config, never changes it,
 // and yaml sorts map keys, so equal settings give one digest.
 func configDigest(e Env) string {
+	// Marshal cannot fail: a loaded config holds only plain fields and values the decoder made.
 	data, _ := yaml.Marshal(e.Config)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }

@@ -259,10 +259,17 @@ func TestQueueBudgetWait(t *testing.T) {
 	if len(q) != 1 || q[0].State != QueueBlocked || !strings.Contains(strings.Join(q[0].Blocked, " "), "workflow "+run) {
 		t.Fatalf("budget wait: %+v", q)
 	}
-	// Writing the same settings again is no reason to try.
+	// Writing the same settings again is no reason to try: an attempt would move the retry time.
+	retryAt := func() time.Time {
+		t.Helper()
+		q, err := readQueue(f.e.Home)
+		noErr(t, err)
+		return q[0].BudgetWait.RetryAt
+	}
+	refused := retryAt()
 	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
 	noErr(t, DispatchQueue(ctx, f.e))
-	if IsTask(f.e.Home, k.ID) {
+	if IsTask(f.e.Home, k.ID) || !retryAt().Equal(refused) {
 		t.Fatal("queue retried before deadline")
 	}
 	f.e.Config.Budgets.Workflow.MaxTokens = 6
