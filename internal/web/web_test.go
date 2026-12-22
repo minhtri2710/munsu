@@ -109,6 +109,7 @@ func TestWorkbench(t *testing.T) {
 		{"wrong bearer is 401", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer wrong"}, nil}, 401, []string{"bearer"}, [2]string{"WWW-Authenticate", "Bearer"}},
 		{"valid bearer lists tasks", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
 			[]string{`data-task="fix.login"`, "pill-live", ">live<", "solo", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
+		{"worker is public and revalidated", client(t), call{"GET", "/sw.js", nil, nil}, 200, []string{assetURL("app.js")}, [2]string{"Cache-Control", "no-cache"}},
 		{"sign-in page is public", client(t), call{"GET", "/login", nil, nil}, 200, []string{`name="token"`}, [2]string{}},
 		{"wrong token is refused", browser, call{"POST", "/login", same, url.Values{"token": {"wrong-token"}}}, 401, []string{"not valid"}, [2]string{}},
 		{"cross-origin sign-in is refused", browser, call{"POST", "/login", cross, url.Values{"token": {token}}}, 403, nil, [2]string{}},

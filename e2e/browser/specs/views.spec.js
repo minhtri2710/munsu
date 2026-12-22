@@ -18,6 +18,48 @@ test.describe("sign-in", () => {
 
     await signIn(page, rig);
     await expect(page.getByRole("heading", { name: "Tasks", level: 1 })).toBeVisible();
+
+    // Install uses only the embedded versioned URLs, never requests from this session.
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    const manifest = await page.evaluate(async () => (await fetch(document.querySelector('link[rel="manifest"]').href)).json());
+    expect(manifest).toMatchObject({ start_url: "/", display: "standalone" });
+    expect(manifest.icons.map(i => i.sizes)).toEqual(["192x192", "512x512"]);
+    for (const icon of manifest.icons) {
+      const width = await page.evaluate(async src => {
+        const image = new Image();
+        image.src = src;
+        await image.decode();
+        return image.naturalWidth;
+      }, icon.src);
+      expect(icon.sizes).toBe(width + "x" + width);
+    }
+    const api = await page.evaluate(async token => {
+      const res = await fetch("/v1/tasks", { headers: { Authorization: "Bearer " + token } });
+      await res.json();
+      return res.status;
+    }, rig.token);
+    expect(api).toBe(200);
+    const inspect = () => page.evaluate(async () => {
+      const entries = [];
+      for (const name of await caches.keys()) {
+        const cache = await caches.open(name);
+        for (const req of await cache.keys()) {
+          const res = await cache.match(req);
+          if (req.headers.has("Authorization") || !res.headers.get("Cache-Control")?.includes("immutable")) throw Error("private cache entry");
+          entries.push(req.url);
+        }
+      }
+      return entries.sort();
+    });
+    const assets = await inspect();
+    expect(assets).toContain(rig.base + manifest.icons[0].src);
+    for (const url of assets) {
+      expect(url.startsWith(rig.base + "/static/")).toBe(true);
+      expect(url.slice(rig.base.length)).toMatch(/^[/]static[/][a-f0-9]{16}[/][a-z0-9_./-]+$/i);
+    }
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(rig.base + "/login");
+    expect(await inspect()).toEqual(assets);
   });
 });
 

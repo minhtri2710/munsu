@@ -351,8 +351,24 @@ test("a CLI stop updates the open task page", async ({ page, rig, allowed }, inf
   await expect(page.locator("#outcome")).toContainText(id + " would stop");
 
   allowed.push(new RegExp(`status of 409 .*/tasks/${id.replace(".", "\\.")}/inbox\\)$`));
+  // Both live views suspend while the host stops the task. Resume at their respective
+  // cursors and compare every displayed sequence number against the stopped journal.
+  const act = await page.context().newPage();
+  await act.goto(rig.base + "/activity?task=" + id);
+  await expect(act.locator("[data-status]")).toHaveText("live");
+  for (const view of [page, act]) {
+    await view.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await expect(view.locator("[data-status]")).toHaveText("reconnecting");
+  }
   rig.munsu("stop", id);
+  for (const view of [page, act]) await view.evaluate(() => window.dispatchEvent(new Event("online")));
   await expect(page.locator("#task-state .pill").first()).toHaveText("stopped", { timeout: 20_000 });
+  await expect(act.locator(".activity-rows")).toContainText("task.stopped");
+  const events = await (await page.request.get(rig.base + "/tasks/" + id + "/events")).json();
+  const seqs = view => view.locator(".journal-row").evaluateAll(rows => rows.map(row => Number(row.dataset.seq)));
+  expect(await seqs(page)).toEqual(events.events.map(e => e.seq));
+  expect((await seqs(act)).reverse()).toEqual(await seqs(page));
+  await act.close();
   await expect(page.locator("#journal-h [data-status]")).toHaveText("stopped");
   await expect(page.locator("#outcome")).not.toContainText("would stop");
   await expect(page.getByRole("button", { name: "Stop " + id })).toHaveCount(0);

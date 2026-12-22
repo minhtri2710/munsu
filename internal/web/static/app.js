@@ -3,6 +3,11 @@
 (function () {
   "use strict";
 
+  if ("serviceWorker" in navigator) {
+    // The workbench still runs online if the browser won't install a worker (e.g. untrusted TLS).
+    navigator.serviceWorker.register("/sw.js").catch(function () {});
+  }
+
   // htmx leaves 4xx and 5xx responses unswapped; the workbench's are outcome fragments that say
   // why and what next, so they replace the target like a success does. A 401 carries HX-Redirect
   // to sign-in, which htmx follows instead.
@@ -42,20 +47,54 @@
     return li;
   }
 
+  // On network loss or page suspension, resume from the last event we actually handled.
+  // A CLOSED response (e.g. revoked sign-in) isn't retried. Never replay a mutation.
+  function stream(url, status, listen) {
+    var target = new URL(url, location.href);
+    var source;
+    var done = false;
+    function say(text) { status.textContent = text; }
+    function pause() {
+      if (done) return;
+      if (source) source.close();
+      source = null;
+      say("reconnecting");
+    }
+    function stop(text) {
+      pause();
+      done = true;
+      say(text);
+    }
+    function connect() {
+      if (done || source) return;
+      if (!navigator.onLine) return pause();
+      source = new EventSource(target.href);
+      source.addEventListener("open", function () { say("live"); });
+      source.addEventListener("error", function () {
+        if (!navigator.onLine) pause();
+        else if (source.readyState === EventSource.CLOSED) stop("disconnected; reload the page");
+        else say("reconnecting");
+      });
+      listen(function (kind, take) {
+        source.addEventListener(kind, function (msg) {
+          take(msg, stop);
+          if (msg.lastEventId) target.searchParams.set("after", msg.lastEventId);
+        });
+      });
+    }
+    window.addEventListener("offline", pause);
+    window.addEventListener("online", connect);
+    window.addEventListener("pagehide", pause);
+    window.addEventListener("pageshow", connect);
+    connect();
+  }
+
   function follow(section) {
     var list = section.querySelector(".journal-rows");
     var status = section.querySelector("[data-status]");
     var kinds = (section.dataset.kinds || "").split(" ").filter(Boolean);
     var last = 0;
-    // EventSource resends the last id it saw as Last-Event-ID when it reconnects, so the server
-    // replays only what the page has not shown.
-    var source = new EventSource(section.dataset.events);
-    function say(text) { status.textContent = text; }
-    source.addEventListener("open", function () { say("live"); });
-    source.addEventListener("error", function () {
-      say(source.readyState === EventSource.CLOSED ? "disconnected; reload the page" : "reconnecting");
-    });
-    function take(msg) {
+    function take(msg, stop) {
       var ev;
       try { ev = JSON.parse(msg.data); } catch (_) { return; }
       if (typeof ev.seq !== "number" || ev.seq <= last) return;
@@ -63,12 +102,13 @@
       list.appendChild(row(ev));
       if (window.htmx) window.htmx.trigger(document.body, "journal");
       if (ev.kind === "task.stopped") {
-        source.close();
-        say("stopped");
+        stop("stopped");
       }
     }
-    kinds.forEach(function (k) { source.addEventListener(k, take); });
-    source.addEventListener("message", take);
+    stream(section.dataset.events, status, function (on) {
+      kinds.forEach(function (k) { on(k, take); });
+      on("message", take);
+    });
   }
 
   // The task page's state section, and a workflow run's, carries data-sig, which changes with its
@@ -156,19 +196,13 @@
     var status = section.querySelector("[data-status]");
     var seen = {};
     list.querySelectorAll("[data-run]").forEach(function (li) { seen[li.dataset.run + ":" + li.dataset.seq] = true; });
-    var source = new EventSource(section.dataset.activity);
-    function say(text) { if (status) status.textContent = text; }
-    source.addEventListener("open", function () { say("live"); });
-    source.addEventListener("error", function () {
-      say(source.readyState === EventSource.CLOSED ? "disconnected; reload the page" : "reconnecting");
-    });
     function noteRow(cls, text) {
       var p = document.createElement("p");
       p.className = cls;
       p.textContent = text;
       list.parentNode.insertBefore(p, list);
     }
-    source.addEventListener("activity", function (msg) {
+    function activity(msg) {
       var ev;
       try { ev = JSON.parse(msg.data); } catch (_) { return; }
       var key = ev.uuid + ":" + ev.seq;
@@ -185,12 +219,15 @@
       list.insertBefore(li, list.firstChild);
       var none = section.querySelector("[data-none]");
       if (none) none.remove();
-    });
-    source.addEventListener("gap", function (msg) {
-      try { noteRow("note warn", JSON.parse(msg.data).note); } catch (_) {}
-    });
-    source.addEventListener("resync", function (msg) {
-      try { noteRow("note warn", JSON.parse(msg.data).note + " (followed from now)"); } catch (_) {}
+    }
+    stream(section.dataset.activity, status, function (on) {
+      on("activity", activity);
+      on("gap", function (msg) {
+        try { noteRow("note warn", JSON.parse(msg.data).note); } catch (_) {}
+      });
+      on("resync", function (msg) {
+        try { noteRow("note warn", JSON.parse(msg.data).note + " (followed from now)"); } catch (_) {}
+      });
     });
   }
 
