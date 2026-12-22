@@ -61,7 +61,7 @@ func TestHandinView(t *testing.T) {
 		{"task page links the hand-in", nil, func() string { return "/tasks/fix.login" }, 200,
 			[]string{"href=\"" + page + first + "\""}, nil},
 		{"hand-in without checks shows its diff and the empty state", nil, func() string { return page + first }, 200,
-			[]string{first, tk.BaseSha, "login.go | 3 +++", "1 file changed", "+func Redirect() string { return \"/home\" }", "dl-add", "No checks recorded",
+			[]string{first, tk.BaseSha, tk.UUID, "Partial:", "no review round", "login.go | 3 +++", "1 file changed", "+func Redirect() string { return \"/home\" }", "dl-add", "No checks recorded",
 				"href=\"#file__login_2ego\"", "id=\"file__login_2ego\"", "data-file=\"login.go\"", ">added<", ">+3<"},
 			[]string{"diff-cut", "checks passed", "checks failed"}},
 		{"hand-in with a checks record shows each check", func() {

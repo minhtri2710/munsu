@@ -613,6 +613,8 @@ func TestDismissFindingCLI(t *testing.T) {
 		code       int
 		want       string
 	}{
+		{"evidence for another sha", "", []string{"evidence", "fix.login", "--sha", badSha}, 1, "not a hand-in"},
+		{"evidence for review", "", []string{"evidence", "fix.login", "--sha", sha}, 0, "reviewer-1/F1/"},
 		{"seat refused", "soldier-1", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1", "-m", "ok"}, 1, "only the lead dismisses a FAIL"},
 		{"missing reason refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1"}, 1, "needs a reason"},
 		{"wrong sha refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", badSha, "--finding", "F1", "-m", "ok"}, 1, "reviewed " + sha},

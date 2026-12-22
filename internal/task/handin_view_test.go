@@ -95,4 +95,52 @@ func TestHandIn(t *testing.T) {
 	if _, err := HandIn(context.Background(), f.e, "t1", "", tk.BaseSha); err == nil || !strings.Contains(err.Error(), round) || !strings.Contains(err.Error(), handed) {
 		t.Errorf("refusal of a sha that is no hand-in does not name the hand-ins: %v", err)
 	}
+	if _, err := HandInEvidence(f.e, tk.ID, NewUUID(), handed); err == nil {
+		t.Fatal("stale task UUID accepted")
+	}
+}
+
+func TestFindingFollowUp(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	tk := f.mustStart("evidence")
+	first := strings.Repeat("a", 40)
+	var key string
+	for i, row := range []struct {
+		out         taskdir.Outcome
+		verdict     taskdir.Verdict
+		body, state string
+	}{
+		{taskdir.RoundFail, taskdir.VerdictFail, "FINDING F1: a.go:1 lock", "unresolved"},
+		{taskdir.RoundFail, taskdir.VerdictFail, "[F1] a.go:5 lock moved", "unresolved"},
+		{taskdir.RoundFail, taskdir.VerdictFail, "[F1] b.go:5 retry", "unknown"},
+		{taskdir.RoundStalled, taskdir.VerdictAbsent, "", "unknown"},
+		{taskdir.RoundPass, taskdir.VerdictPass, "", "resolved"},
+	} {
+		n := i + 1
+		sha := strings.Repeat(string(rune('a'+i)), 40)
+		noErr(t, tk.dir.AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: n, Sha: sha, Outcome: row.out}))
+		for j, name := range tk.Readers(n) {
+			d := tk.SeatDir(name)
+			noErr(t, tk.dir.Mkdir(d.Files()))
+			m := taskdir.Mark{Verdict: row.verdict, Rest: "q"}
+			if j > 0 && i > 0 {
+				m.Verdict = taskdir.VerdictPass
+			}
+			noErr(t, d.WriteMark(m))
+			noErr(t, tk.dir.WriteFile(d.Body("q"), []byte(row.body), 0o600))
+		}
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, first)
+		noErr(t, err)
+		item := report.Reviews[0].Findings[0]
+		if i == 0 {
+			key = item.Key
+			if key == report.Reviews[1].Findings[0].Key {
+				t.Fatal("different reviewers share a key")
+			}
+		}
+		if item.Key != key || item.State != row.state || i != 0 && item.FollowUp != n || i == 1 && report.Reviews[1].Findings[0].State != "unknown" {
+			t.Fatalf("round %d: %+v", n, report)
+		}
+	}
 }

@@ -1,0 +1,198 @@
+package task
+
+import (
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io/fs"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// EvidenceReport describes recorded work, not permission to integrate it.
+type EvidenceReport struct {
+	Task     string           `json:"task"`
+	UUID     string           `json:"uuid"`
+	Base     string           `json:"base"`
+	Sha      string           `json:"sha"`
+	Workflow string           `json:"workflow,omitempty"`
+	Checks   GateState        `json:"checks"`
+	Results  []CheckEvidence  `json:"results,omitempty"`
+	Reviews  []ReviewEvidence `json:"reviews,omitempty"`
+	Partial  []string         `json:"partial,omitempty"`
+}
+
+type CheckEvidence struct {
+	Name string `json:"name"`
+	OK   bool   `json:"ok"`
+	Exit int    `json:"exit"`
+}
+
+type ReviewEvidence struct {
+	Round     int             `json:"round"`
+	Outcome   taskdir.Outcome `json:"outcome"`
+	Seat      string          `json:"seat"`
+	Verdict   taskdir.Verdict `json:"verdict"`
+	Dismissed bool            `json:"dismissed"`
+	Findings  []ReviewFinding `json:"findings,omitempty"`
+}
+
+type ReviewFinding struct {
+	taskdir.Finding
+	Key         string `json:"key"`
+	State       string `json:"state"`
+	Since       int    `json:"since"`
+	FollowUp    int    `json:"follow_up,omitempty"`
+	FollowUpSHA string `json:"follow_up_sha,omitempty"`
+}
+
+func HandInEvidence(e Env, id, uuid, sha string) (EvidenceReport, error) {
+	_, v, err := handInRecords(e, id, uuid, sha)
+	return v.Evidence, err
+}
+
+// A reader owns its IDs. Across rounds require the same path (line numbers
+// move), or the same text for an unlocated finding. Empty items stand alone.
+func findingKey(seat string, rd int, f taskdir.Finding) string {
+	n, _ := taskdir.ParseName(seat)
+	n.Round = 0
+	basis := "path:" + f.Path
+	if f.Path == "" {
+		basis = "text:" + f.Text
+		if f.Text == "" {
+			basis = fmt.Sprintf("round:%d", rd)
+		}
+	}
+	sum := sha256.Sum256([]byte(basis))
+	return fmt.Sprintf("%s/%s/%x", n, f.ID, sum[:12])
+}
+
+func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport {
+	r := EvidenceReport{Task: t.ID, UUID: t.UUID, Base: t.BaseSha, Sha: v.Sha, Workflow: t.Workflow, Checks: t.Gate(e, v.Sha).State}
+	if c := v.Checks; c != nil && c.UUID == t.UUID && c.Sha == v.Sha {
+		for _, res := range c.Results {
+			r.Results = append(r.Results, CheckEvidence{res.Name, res.OK, res.ExitCode})
+		}
+	}
+	if r.Checks != GatePassed && r.Checks != GateFailed {
+		r.Partial = append(r.Partial, "required checks: "+string(r.Checks))
+	}
+	if len(v.Rounds) == 0 {
+		r.Partial = append(r.Partial, "no review round on this SHA")
+		return r
+	}
+	first := map[string]int{}
+	latest := rs[len(rs)-1]
+	follow := map[string]taskdir.Verdict{}
+	repeated := map[string]bool{}
+	for _, rd := range rs {
+		if rd.Sha != v.Sha && rd.N > v.Rounds[len(v.Rounds)-1].N && rd.N != latest.N {
+			continue
+		}
+		readers := t.Readers(rd.N)
+		if rd.Sha == v.Sha && rd.Outcome == taskdir.RoundOpen {
+			r.Partial = append(r.Partial, fmt.Sprintf("round %d: still open", rd.N))
+		}
+		if len(readers) == 0 {
+			r.Partial = append(r.Partial, fmt.Sprintf("round %d: no readers", rd.N))
+		}
+		for _, seat := range readers {
+			rev := t.reviewEvidence(rd, seat, &r.Partial)
+			for i := range rev.Findings {
+				f := &rev.Findings[i]
+				if first[f.Key] == 0 {
+					first[f.Key] = rd.N
+				}
+				f.Since = first[f.Key]
+			}
+			if rd.Sha == v.Sha {
+				r.Reviews = append(r.Reviews, rev)
+			}
+			if rd.N == latest.N {
+				follow[seat] = rev.Verdict
+				for _, item := range rev.Findings {
+					repeated[item.Key] = item.State == "unresolved"
+				}
+			}
+		}
+	}
+	// Do not infer a fix from silence. Only a passing round on a later
+	// hand-in and that reader's own PASS are positive evidence of resolution.
+	for _, rev := range r.Reviews {
+		if rev.Round == latest.N {
+			continue
+		}
+		n, _ := taskdir.ParseName(rev.Seat)
+		n.Round = latest.N
+		next := follow[n.String()]
+		for i := range rev.Findings {
+			f := &rev.Findings[i]
+			if f.State == "dismissed" {
+				continue
+			}
+			f.FollowUp, f.FollowUpSHA = latest.N, latest.Sha
+			f.State = "unknown"
+			if !taskdir.ValidSHA(latest.Sha) {
+				continue
+			}
+			if latest.Sha != v.Sha && latest.Outcome == taskdir.RoundPass && next == taskdir.VerdictPass {
+				f.State = "resolved"
+			}
+			if repeated[f.Key] {
+				f.State = "unresolved"
+			}
+		}
+	}
+	return r
+}
+
+func (t *Task) reviewEvidence(rd taskdir.Round, seat string, gaps *[]string) ReviewEvidence {
+	d := t.SeatDir(seat)
+	m, err := d.ReadMark()
+	rev := ReviewEvidence{Round: rd.N, Outcome: rd.Outcome, Seat: seat}
+	if err == nil {
+		rev.Verdict = m.Verdict
+	}
+	gap := func(why string) { *gaps = append(*gaps, seat+": "+why) }
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		gap("missing verdict")
+	case err != nil:
+		gap("unreadable verdict")
+	case m.Verdict == taskdir.VerdictPass:
+	case m.Verdict == taskdir.VerdictFail:
+		items, err := t.findingBody(seat, m)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			gap("missing FAIL body")
+		case err != nil:
+			gap("unreadable FAIL body")
+			return rev
+		case len(items) == 0:
+			gap("unstructured FAIL")
+		}
+		if len(items) <= 1 {
+			x, err := d.ReadDismissal()
+			rev.Dismissed = err == nil && t.validDismissal(rd, seat, m, x)
+		}
+		all := len(items) > 0
+		for _, item := range items {
+			f := ReviewFinding{Finding: item, Key: findingKey(seat, rd.N, item), State: "unresolved"}
+			f.Text = redact(f.Text)
+			f.Path = redact(f.Path)
+			x, err := d.ReadFindingDismissal(item.ID)
+			if rev.Dismissed || err == nil && x.Finding == item.ID && t.validDismissal(rd, seat, m, x) {
+				f.State = "dismissed"
+			} else {
+				all = false
+			}
+			rev.Findings = append(rev.Findings, f)
+		}
+		rev.Dismissed = rev.Dismissed || all
+	case m.Verdict == taskdir.VerdictAbsent || m.Verdict == taskdir.VerdictBlocked:
+		gap(string(m.Verdict))
+	default:
+		gap("unknown verdict")
+	}
+	return rev
+}

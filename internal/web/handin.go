@@ -35,6 +35,7 @@ type checkRow struct {
 
 // handinView is one hand-in page.
 type handinView struct {
+	Evidence task.EvidenceReport
 	// Back is the task page of the hand-in's run.
 	ID, Back, Base, Sha, Cut string
 	Live, HandedIn           bool
@@ -76,7 +77,7 @@ func (s *server) handin(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, title, back, err, ws)
 		return
 	}
-	v := handinView{ID: h.ID, Back: pinned("/tasks/"+url.PathEscape(h.ID), r.URL.Query().Get("uuid")), Base: h.Base, Sha: h.Sha, Cut: h.Cut, Live: h.Live, HandedIn: h.HandedIn}
+	v := handinView{Evidence: h.Evidence, ID: h.ID, Back: pinned("/tasks/"+url.PathEscape(h.ID), r.URL.Query().Get("uuid")), Base: h.Base, Sha: h.Sha, Cut: h.Cut, Live: h.Live, HandedIn: h.HandedIn}
 	for _, rd := range h.Rounds {
 		v.Rounds = append(v.Rounds, roundRow{N: rd.N, Sha: rd.Sha, Outcome: string(rd.Outcome), Tone: outcomeTone(rd.Outcome)})
 	}
