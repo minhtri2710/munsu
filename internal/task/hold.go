@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
@@ -144,7 +145,7 @@ func leadSeat(e Env, addr, cmd string) (*Task, string, *store.Lock, error) {
 		if nl := t.notLaunched(seat); nl != nil {
 			err = nl
 		} else if _, serr := t.seat(seat); rerr != nil || serr != nil {
-			err = fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
+			err = &refusal.Refusal{Why: "task " + id + " has no seat " + seat, Step: "list its seats with munsu ls " + id}
 		}
 	}
 	if err != nil {

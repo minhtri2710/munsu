@@ -35,7 +35,7 @@ type Pin struct {
 
 // pinned refuses seat name of t, whose flock the caller holds, when it is not at p.
 func (t *Task) pinned(name string, p Pin) error {
-	again := "read the seat again with munsu ls " + t.tag(name)
+	again := "read the seat again with munsu inspect " + t.tag(name)
 	if p.UUID != "" && t.UUID != p.UUID {
 		return &refusal.Refusal{Why: fmt.Sprintf("task %s is run %s now, not run %s", t.ID, t.UUID, p.UUID), Step: again}
 	}
@@ -195,7 +195,7 @@ func (t *Task) spawned(name string) (*taskdir.Seat, error) {
 	step := "list the task's seats with munsu ls " + t.ID
 	if _, _, err := t.role(name); errors.As(err, new(*refusal.Refusal)) {
 		return nil, err
-	} else if err != nil {
+	} else if err != nil || name == taskdir.Lead {
 		return nil, &refusal.Refusal{Why: "task " + t.ID + " has no seat " + name, Step: step, Cause: err}
 	}
 	s, err := t.seat(name)
