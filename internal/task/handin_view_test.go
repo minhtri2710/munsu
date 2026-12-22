@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,6 +95,16 @@ func TestHandIn(t *testing.T) {
 	}
 	if _, err := HandIn(context.Background(), f.e, "t1", "", tk.BaseSha); err == nil || !strings.Contains(err.Error(), round) || !strings.Contains(err.Error(), handed) {
 		t.Errorf("refusal of a sha that is no hand-in does not name the hand-ins: %v", err)
+	}
+	for _, hook := range []string{"notice", "delivery"} {
+		f.fakePlugin("example-"+hook, "hooks: ["+hook+"]", nil)
+		tk.Plugins = f.e.Plugins.Active(tk.Project)
+		noErr(t, tk.save())
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, handed)
+		noErr(t, err)
+		if slices.Contains(report.Partial, "no delivery recorded for this SHA") != (hook == "delivery") {
+			t.Errorf("%s: %v", hook, report.Partial)
+		}
 	}
 	if _, err := HandInEvidence(f.e, tk.ID, NewUUID(), handed); err == nil {
 		t.Fatal("stale task UUID accepted")
