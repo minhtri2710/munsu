@@ -442,11 +442,16 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		if err := clearOld(); err != nil {
 			return err
 		}
-		return writeYAMLAt(rt, t.dir, sd.SeatYAML(), s)
+		if err := writeYAMLAt(rt, t.dir, sd.SeatYAML(), s); err != nil {
+			return err
+		}
+		e.event(t.dir, t.launched(name, s, a, sp))
+		return nil
 	}
 	if err := writeYAMLAt(rt, t.dir, sd.SeatYAML(), s); err != nil {
 		return err
 	}
+	e.event(t.dir, t.launched(name, s, a, sp))
 	if err := clearOld(); err != nil {
 		return err
 	}

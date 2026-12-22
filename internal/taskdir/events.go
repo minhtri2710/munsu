@@ -20,16 +20,19 @@ import (
 
 // Event kinds a task's journal records.
 const (
-	EventTaskStarted       = "task.started"
-	EventHandinUnreviewed  = "handin.unreviewed"
-	EventRoundOpened       = "round.opened"
-	EventRoundClosed       = "round.closed"
-	EventFailDismissed     = "fail.dismissed"
-	EventChecksPassed      = "checks.passed"
-	EventChecksFailed      = "checks.failed"
-	EventDeliveryRetried   = "delivery.retried"
-	EventExchangeOpened    = "exchange.opened"
-	EventExchangeSettled   = "exchange.settled"
+	EventTaskStarted      = "task.started"
+	EventHandinUnreviewed = "handin.unreviewed"
+	EventRoundOpened      = "round.opened"
+	EventRoundClosed      = "round.closed"
+	EventFailDismissed    = "fail.dismissed"
+	EventChecksPassed     = "checks.passed"
+	EventChecksFailed     = "checks.failed"
+	EventDeliveryRetried  = "delivery.retried"
+	EventExchangeOpened   = "exchange.opened"
+	EventExchangeSettled  = "exchange.settled"
+	// EventSeatLaunched is one generation of a seat, recorded once its seat.yaml names it and
+	// before its process starts.
+	EventSeatLaunched      = "seat.launched"
 	EventHeadlessCompleted = "headless.completed"
 	EventTaskStopped       = "task.stopped"
 	// EventTerminalTyping and EventTerminalTyped begin and end one session of typing into a
@@ -40,7 +43,7 @@ const (
 
 // EventKinds are every kind a journal records.
 var EventKinds = []string{EventTaskStarted, EventHandinUnreviewed, EventRoundOpened, EventRoundClosed, EventFailDismissed,
-	EventChecksPassed, EventChecksFailed, EventDeliveryRetried, EventExchangeOpened, EventExchangeSettled, EventHeadlessCompleted,
+	EventChecksPassed, EventChecksFailed, EventDeliveryRetried, EventExchangeOpened, EventExchangeSettled, EventSeatLaunched, EventHeadlessCompleted,
 	EventTerminalTyping, EventTerminalTyped, EventTaskStopped}
 
 const (
@@ -62,11 +65,29 @@ type Event struct {
 	Round    int       `json:"round,omitempty"`
 	Exchange string    `json:"exchange,omitempty"`
 	Detail   string    `json:"detail,omitempty"`
-	// Gen, Harness and Usage are a headless.completed event's: the seat generation whose run
-	// it counts, the harness that ran it, and what the run reported spending.
+	// Gen and Harness are a seat.launched or headless.completed event's: the seat generation it
+	// is of and the harness that runs it.
 	Gen     int    `json:"gen,omitempty"`
 	Harness string `json:"harness,omitempty"`
-	Usage   *Usage `json:"usage,omitempty"`
+	// Usage is what a headless.completed event's run reported spending, and Denied how many of
+	// its agent's requests munsu denied, nil when the run's output does not tell.
+	Usage  *Usage `json:"usage,omitempty"`
+	Denied *int   `json:"denied,omitempty"`
+	// Policy is what a seat.launched event's generation was launched under.
+	Policy *Policy `json:"policy,omitempty"`
+}
+
+// Policy is what munsu launched one generation of a seat under. It holds no argument, path or
+// conversation id, any of which a journal reader has no need of.
+type Policy struct {
+	Mode   string `json:"mode"`
+	Access string `json:"access"`
+	// Isolated is whether the harness runs without the project's own agent config.
+	Isolated bool `json:"isolated"`
+	// Resumed is whether the generation takes the seat's conversation back.
+	Resumed bool   `json:"resumed"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
 }
 
 // Events is events.jsonl, the task's append-only journal; it moves with the task dir into its

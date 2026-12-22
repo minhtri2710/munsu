@@ -322,6 +322,7 @@ lead mail never acked too; each task is listed with that count, its `task` the i
 - Seats never push; only you integrate. That keeps every change on the remote tied to a round that passed it.
 - In a direct task, leave your checkout alone until `munsu stop`: no edits, commits or switches. The writers work in it, and a commit of yours on their branch makes munsu refuse the next hand-in.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
+- `munsu inspect <id>/<seat>` shows a seat's run uuid, generations, how each ended and what it spent. Pass that uuid and generation as `--uuid` and `--gen` to `munsu hold`, `release` or `restart`, and it is refused if the seat moved on since you read it.
 - The watcher reads files every second but polls panes about every {{.PollSecs}}s, so a seat's exit,
   `silent`, `failed`, `stuck` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
 - A seat with access other than `none`, no attention flag and a hook state neither `idle` nor

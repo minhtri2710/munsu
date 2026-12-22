@@ -390,7 +390,7 @@ func (t *Task) Collect(e Env, name string, st *taskdir.Seat) (res harness.Result
 			return res, data, perr, err
 		}
 	}
-	if err = t.completed(e, name, st, u, perr != nil); err != nil {
+	if err = t.completed(e, name, st, u, res.Denied, perr != nil); err != nil {
 		return res, data, perr, err
 	}
 	st.Usage = taskdir.Sum(st.Usage, &u)
@@ -480,8 +480,8 @@ func runUsage(r harness.Usage) taskdir.Usage {
 
 // completed appends the headless.completed event of generation st.Gen of seat name, its usage u,
 // unless one is past the offset st.Collecting kept. The event is the run's structured record:
-// its generation, round, harness and usage; detail says only whether it failed.
-func (t *Task) completed(e Env, name string, st *taskdir.Seat, u taskdir.Usage, failed bool) error {
+// its generation, round, harness, usage and denied requests; detail says only whether it failed.
+func (t *Task) completed(e Env, name string, st *taskdir.Seat, u taskdir.Usage, denied *int, failed bool) error {
 	p, err := t.dir.EventPage(st.Collecting.Offset, 0, 0)
 	if err != nil {
 		return err
@@ -492,7 +492,7 @@ func (t *Task) completed(e Env, name string, st *taskdir.Seat, u taskdir.Usage, 
 		}
 	}
 	n, _ := taskdir.ParseName(name)
-	ev := taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: name, Round: n.Round, Time: e.Sys.now(), Gen: st.Gen, Harness: st.Harness, Usage: &u}
+	ev := taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: name, Round: n.Round, Time: e.Sys.now(), Gen: st.Gen, Harness: st.Harness, Usage: &u, Denied: denied}
 	if failed {
 		ev.Detail = "failed"
 	}

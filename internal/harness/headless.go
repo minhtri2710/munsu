@@ -144,10 +144,12 @@ func (t *tally) done() Usage {
 	return t.u
 }
 
-// Result is a finished headless run: its last reply and its usage.
+// Result is a finished headless run: its last reply, its usage, and how many of its requests munsu
+// denied, nil when the run does not tell: its harness decided alone, or it ended before its count.
 type Result struct {
-	Text  string
-	Usage Usage
+	Text   string
+	Usage  Usage
+	Denied *int
 }
 
 var errNoResult = errors.New("no result line")
@@ -184,7 +186,7 @@ var headlessFormats = map[string]headlessFormat{
 		usage:       capFact{CapRestricted, "only when the agent reports usage with its answer, which ACP leaves optional"},
 		cost:        capFact{CapRestricted, "only when the agent sends a usage update in USD"},
 		interrupt:   capFact{CapRestricted, "munsu sends session/cancel when the run's time is up or its watcher ends; no command sends it"},
-		permissions: capFact{CapRestricted, "munsu rejects every permission request and offers no file system or terminal; a tool the agent runs without asking is not stopped"}},
+		permissions: capFact{CapRestricted, "munsu rejects every permission request, counts what it denied and offers no file system or terminal; a tool the agent runs without asking is not stopped"}},
 }
 
 // scanHeadless scans out line by line, skipping lines that do not decode into T, and calls fn
@@ -228,6 +230,7 @@ type resultLine struct {
 	Result     string   `json:"result"`
 	Cost       usd      `json:"total_cost_usd"`
 	Incomplete []string `json:"incomplete"`
+	Denied     *int     `json:"denied"`
 	Usage      *struct {
 		Input       count `json:"input_tokens"`
 		CacheCreate count `json:"cache_creation_input_tokens"`
@@ -280,12 +283,16 @@ func parseClaude(out []byte) (Result, error) {
 }
 
 func parseACP(out []byte) (Result, error) {
-	return parseResultLine(out, acpResult, func(l resultLine) error {
+	var denied *int
+	r, err := parseResultLine(out, acpResult, func(l resultLine) error {
+		denied = l.Denied
 		if l.IsError {
 			return fmt.Errorf("the run failed: %s", l.Result)
 		}
 		return nil
 	})
+	r.Denied = denied
+	return r, err
 }
 
 func parseCodex(out []byte) (r Result, err error) {
@@ -631,6 +638,8 @@ func activityACP(line []byte) []string {
 		return []string{activityResult(l.resultLine, false)}
 	case acpTool:
 		return []string{strings.TrimSpace("tool " + activityName(cmp.Or(l.Kind, "other")) + " " + activityName(l.Status))}
+	case acpDenied:
+		return []string{"munsu denied a request"}
 	}
 	return nil
 }
