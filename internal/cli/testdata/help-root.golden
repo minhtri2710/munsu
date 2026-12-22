@@ -23,6 +23,7 @@
                                         machine
     offer [--flags]                     Say what this home could start now
     queue [command] [--flags]           Show tasks waiting to start
+    search <text> [--flags]             Find text in live and stopped tasks
     spawn <id> <role> [--flags]         Add a seat
     start <id> [--flags]                Create or resume a task
     stop <id> [--flags]                 Retire a seat or a task

@@ -125,12 +125,20 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 
 | Group | Commands |
 | --- | --- |
-| Tasks | `start`, `spawn` (add a seat), `ls`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
+| Tasks | `start`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
+
+### Search
+
+`munsu search "rate limit"` finds a line of text in the briefs, mail, hand-ins, reviews, check
+results and journals of live and stopped tasks, filtered with `--project`, `--task` and `--kind`.
+`--conversations` adds what agents said or showed. It is a plain substring match with no ranking,
+it is the lead's alone, and it redacts secrets by pattern, which cannot find every one. See
+[Search task text](docs/flows.md#search-task-text).
 
 ### Scheduled automations
 

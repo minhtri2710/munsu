@@ -180,6 +180,7 @@ when its file is already in `~/.munsu/prompts/`.
 `munsu dashboard` is that view live on a terminal, for the Human, of live tasks only, so a stopped task is not shown; its keys run attach, send,
 review, restart and stop, `x` only a spawned seat or a done task from its row, and `munsu help dashboard` lists them. Its capture
 pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step, then a headless seat's activity.
+`munsu search TEXT` finds a line in the briefs, mail, hand-ins, reviews, checks and journals of live and stopped tasks, narrowed with `--project`, `--task` or `--kind`, and with `--conversations` in what agents said or showed; it redacts by pattern, so it can miss a secret, and when more is left it prints the command that goes on.
 `munsu view <id>/<seat>` follows one seat for the Human, in any terminal or a split of its own, until its task stops: each change of its state, exit, spend or step, and for a headless seat what its runs do, by tool name and turn, with the usage they report, never a reply, a thought, a command or a tool payload. A view only reads: it holds, acks, rings and starts nothing, so opening or killing views leaves the seat as it is; off a terminal each line is a JSON object.
 Only it shows a seat's time left before `silent`; `munsu ls`, text or JSON, has no such timer.
 Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for

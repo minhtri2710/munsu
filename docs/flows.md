@@ -142,6 +142,19 @@ A PASS names one reviewed SHA, not all future commits on the branch. The lead in
 
 Code: [`task/done.go`](../internal/task/done.go), [`task/round.go`](../internal/task/round.go), [`watch/round.go`](../internal/watch/round.go).
 
+## Search task text
+
+`munsu search <text> [--project P] [--task ID] [--kind K,...] [--conversations] [--limit N] [--after CURSOR]` reads the records of live and stopped tasks each time it runs: there is no index or copy, and it takes no lock and writes nothing. It is the lead's alone. The query is 2 to 200 bytes of one line. A hit is a line that holds it, case aside, with accents significant; hits are not ranked. Live runs come first, by id, then stopped ones, newest first. The kinds are `brief`, `mail`, `handin`, `review`, `check`, `journal` and, with `--conversations` only, `conversation`.
+
+The limits:
+
+- A kind goes by the record a text is in. A headless reply handed in as a review or hand-in counts as task content; one never handed in is conversation. Screen text quoted in a notice, with everything after it, the next step included, counts as conversation, and so does the whole exit notice of a headless seat.
+- Transcripts exist for tmux seats only, and hold screen redraws, so a hit in one can repeat or be missed. A headless seat keeps its last run only.
+- A page reads at most a bounded number of runs and bytes, and of each file, its first part or, for a journal or conversation, its newest. A note says what was cut, unreadable or left out. When more is left, the output gives the command that goes on; a page with no hit and a command is not a finished search. A paged search loses no task that was there when it began and is still kept and listed, but a run that stops meanwhile can show twice.
+- Secrets are redacted by pattern, one line at a time, which cannot find every one. A line matches only as redacted, so a redacted value is not found by searching for it.
+
+Code: [`task/search.go`](../internal/task/search.go), [`cli/search.go`](../internal/cli/search.go).
+
 ## Read status with ls, dashboard or view
 
 ```mermaid
