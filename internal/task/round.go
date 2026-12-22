@@ -1054,7 +1054,7 @@ func (t *Task) ResumeRoundReaders(ctx context.Context, e Env, round int) error {
 		return err
 	}
 	if err := t.ensureAdmission(e, pending, "no new readers start"); err != nil {
-		return err
+		return beforeRound(err)
 	}
 	release, err := t.markSpawning(pending...)
 	if err != nil {

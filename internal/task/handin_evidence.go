@@ -109,7 +109,7 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 	latest := rs[len(rs)-1]
 	follow := map[string]taskdir.Verdict{}
 	repeated := map[string]bool{}
-	// Gaps of a latest round on a later SHA, by reader; "" is the round itself.
+	// Gaps of a latest round on a later SHA, by reader.
 	later := map[string][]string{}
 	for _, rd := range rs {
 		if rd.Sha != v.Sha && rd.N > v.Rounds[len(v.Rounds)-1].N && rd.N != latest.N {
@@ -119,13 +119,8 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 		if rd.Sha == v.Sha && rd.Outcome == taskdir.RoundOpen {
 			r.Partial = append(r.Partial, fmt.Sprintf("round %d: still open", rd.N))
 		}
-		if len(readers) == 0 {
-			gap := fmt.Sprintf("round %d: no readers", rd.N)
-			if rd.Sha == v.Sha {
-				r.Partial = append(r.Partial, gap)
-			} else if rd.N == latest.N {
-				later[""] = []string{gap}
-			}
+		if rd.Sha == v.Sha && len(readers) == 0 {
+			r.Partial = append(r.Partial, fmt.Sprintf("round %d: no readers", rd.N))
 		}
 		for _, seat := range readers {
 			var gaps []string
@@ -185,8 +180,8 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 	// An unknown follow-up depends on its reader, and on every reader of a
 	// round that did not pass.
 	if len(unknown) > 0 {
-		for _, seat := range append([]string{""}, t.Readers(latest.N)...) {
-			if seat == "" || unknown[seat] || latest.Outcome != taskdir.RoundPass {
+		for _, seat := range t.Readers(latest.N) {
+			if unknown[seat] || latest.Outcome != taskdir.RoundPass {
 				for _, gap := range later[seat] {
 					r.Partial = append(r.Partial, fmt.Sprintf("%s (round %d on %s)", gap, latest.N, latest.Sha))
 				}

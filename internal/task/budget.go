@@ -22,8 +22,8 @@ import (
 // on this rather than recording a failed launch or consuming a retry.
 var ErrBudget = errors.New("budget refused admission")
 
-// ErrRoundBudget only marks a refusal before any round mutation. A
-// generation mismatch after AppendRounds must never undo a launch claim.
+// ErrRoundBudget only marks a refusal before a round or its readers change
+// anything. A generation mismatch after AppendRounds must never undo a claim.
 var ErrRoundBudget = errors.New("budget refused before opening round")
 
 func beforeRound(err error) error {

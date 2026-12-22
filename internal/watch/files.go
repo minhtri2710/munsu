@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -110,6 +111,8 @@ func (w *watcher) files() (active, contended bool) {
 		w.dispatch()
 	}
 	w.memo.prune()
+	// An answered hand-in, or one of a stopped task, waits for nothing.
+	maps.DeleteFunc(w.budgetWaits, func(p string, _ *task.BudgetWait) bool { return !exists(p) })
 	return w.active || len(w.bells) > 0 || len(w.busy) > 0, contended
 }
 
