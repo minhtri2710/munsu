@@ -322,6 +322,10 @@ func (t *Task) unreserve(w Writer) error {
 	if w.Reserved <= w.Gen {
 		return nil
 	}
+	// A starting marker covers a generation a spawn is about to write.
+	if starting, err := store.Held(t.dir.Spawning(w.Seat), 0); err != nil || starting {
+		return cmp.Or(err, ErrRepairWait)
+	}
 	t.Admitted[w.Seat] = w.Gen
 	if w.Gen == 0 {
 		delete(t.Admitted, w.Seat)

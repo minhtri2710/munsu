@@ -247,6 +247,25 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("replayed: generation %d", g)
 		}
 	})
+	row("a crash after admission or the brief leaves nothing behind", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		var tk map[string]any
+		noErr(t, store.ReadYAML(r.dir(r.task).TaskYAML(), 1<<20, &tk))
+		tk["admitted"] = map[string]int{"soldier-1": 2}
+		noErr(t, store.WriteYAML(r.dir(r.task).TaskYAML(), tk))
+		brief := r.sd(r.task, "soldier-1").Brief()
+		noErr(t, os.WriteFile(brief, []byte("## Repair\n"), 0o600))
+		testwait.Until(t, time.Minute, 20*time.Millisecond, func() bool {
+			r.files()
+			got, err := task.Load(r.e, r.task)
+			noErr(t, err)
+			return !exists(brief) && got.Admitted["soldier-1"] == 1
+		}, "the leftovers stayed")
+		if s := r.step("build"); len(s.Repairs) != 0 || r.seat(r.task, "soldier-1").Gen != 1 {
+			t.Fatalf("claimed on hold: %+v", s.Repairs)
+		}
+	})
 	row("a dirty tree ends it", func(t *testing.T) {
 		r := newRepair(t, "2", sameEach, nil)
 		r.heldFail()
