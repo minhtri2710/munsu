@@ -409,15 +409,16 @@ func TestStopAdmission(t *testing.T) {
 				if !strings.Contains(strings.Join(f.warns, " "), unmetered) {
 					t.Fatalf("no warning for %s: %v", unmetered, f.warns)
 				}
-				_, err := start("next")
+				_, err = start("next")
 				want(t, err, "max_tokens 10")
+				want(t, err, "raise the cap")
 				want(t, err, unmetered)
 				cap.MaxTokens = 11
 				_, err = start("next")
 				want(t, err, unmetered)
 				cap.Since = panes[0].At.Add(time.Second)
 			} else {
-				_, err := start("next")
+				_, err = start("next")
 				want(t, err, rec)
 				for _, text := range []string{err.Error(), strings.Join(f.warns, " ")} {
 					for _, token := range []string{rec, "workspace", "since", "earlier stopped"} {

@@ -174,6 +174,9 @@ func (c capScope) refusal() error {
 	if c.unknownRecord != "" {
 		why += "; unknown spend in stopped record " + c.unknownRecord + " will not be collected"
 		step = sinceStep
+		if c.State == BudgetTokensSpent || c.State == BudgetCostSpent {
+			step += "; if still spent, raise the cap in config.yaml"
+		}
 	}
 	return budgetStop(strings.TrimSpace(c.Scope+" "+c.key), why, step)
 }
