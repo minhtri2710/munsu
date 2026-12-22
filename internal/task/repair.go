@@ -142,14 +142,19 @@ func (t *Task) failures(rd taskdir.Round) ([]failure, error) {
 		n, _ := taskdir.ParseName(seat)
 		n.Round = 0
 		f := failure{reader: n.String()}
+		var standing strings.Builder
 		for _, item := range items {
 			x, err := t.SeatDir(seat).ReadFindingDismissal(item.ID)
 			if err == nil && x.Finding == item.ID && t.validDismissal(rd, seat, m, x) {
 				continue
 			}
 			f.keys = append(f.keys, findingKey(seat, rd.N, item))
+			fmt.Fprintf(&standing, "[%s] %s:%d %s\n", item.ID, item.Path, item.Line, item.Text)
 		}
-		if m.Rest != "" {
+		// A dismissed finding never reaches the writer, so then only the standing ones are quoted.
+		if len(f.keys) < len(items) {
+			f.text = standing.String()
+		} else if m.Rest != "" {
 			b, err := t.dir.ReadFile(t.SeatDir(seat).Body(m.Rest), taskdir.MaxBody)
 			if err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
@@ -208,7 +213,7 @@ func (t *Task) RepeatedFail(sha string) (string, error) {
 func quoted(s string) string {
 	s = redact(esc.Strip(s))
 	if len(s) > repairQuote {
-		s = s[:repairQuote] + "\n[cut]"
+		s = strings.ToValidUTF8(s[:repairQuote], "") + "\n[cut]"
 	}
 	return "> " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n> ") + "\n"
 }
@@ -319,11 +324,15 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 	if tip != a.Sha {
 		return &RepairEnded{fmt.Sprintf("the writer's branch is at %s, not the failed %s; review it with munsu review %s, or run %s", tip, a.Sha, t.ID, again)}
 	}
-	g := e.Git(s.Tree.Path, e.Config.Projects[t.Project].CacheEnv)
+	owned, err := t.owned(ctx, e, w.Seat, s)
+	if err != nil {
+		return err
+	}
+	g := e.Git(owned.Path, e.Config.Projects[t.Project].CacheEnv)
 	if dirty, err := g.Changes(ctx); err != nil {
 		return err
 	} else if dirty != "" {
-		return &RepairEnded{fmt.Sprintf("the writer's tree %s has uncommitted changes; commit or drop them there, then run %s", s.Tree.Path, again)}
+		return &RepairEnded{fmt.Sprintf("the writer's tree %s has uncommitted changes; commit or drop them there, then run %s", owned.Path, again)}
 	}
 	tree, err := g.Run(ctx, "rev-parse", "--verify", a.Sha+"^{tree}")
 	if err != nil {

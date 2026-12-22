@@ -101,7 +101,12 @@ func (w *watcher) files() (active, contended bool) {
 					env := w.e
 					var gateErr error
 					w.off(func() { gateErr = l.Start(w.ctx, env) })
-					if gateErr != nil {
+					switch {
+					case gateErr == nil:
+					case l.Kind == formula.KindTask:
+						// A repair is asked again on the next pass, so each cause is logged once.
+						w.once(l.Task, key{"repair error", l.UUID + gateErr.Error()}, fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
+					default:
 						w.log(fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
 					}
 				})

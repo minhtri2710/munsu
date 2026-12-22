@@ -143,7 +143,7 @@ func (r *Run) repairs(e task.Env) {
 			continue
 		}
 		if err := r.assess(e, s, a, p); err != nil {
-			p.State, p.Note = RepairWaiting, fmt.Sprintf("task %s cannot be read: %v", a.Task, err)
+			p.State, p.Note = RepairWaiting, fmt.Sprintf("repair of task %s cannot be judged: %v", a.Task, err)
 			continue
 		}
 		if p.State == RepairDue || p.kind != "" {
