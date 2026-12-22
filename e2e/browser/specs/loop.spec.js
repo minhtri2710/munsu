@@ -98,6 +98,22 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page.locator(".xterm-rows")).toContainText("fake ready");
   expect(posts).toEqual([]);
 
+  // A read-only terminal keeps the same EventSource for automatic reconnection.
+  const readOnly = await page.context().newPage();
+  await readOnly.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      document.querySelector("[data-term-stream]").removeAttribute("data-term-input");
+    });
+    window.EventSource = class extends EventSource {
+      constructor(url) { super(url); window.stream = this; }
+    };
+  });
+  await readOnly.goto(page.url());
+  await expect(readOnly.locator("[data-term-status]")).toHaveText("live");
+  await readOnly.evaluate(() => window.stream.dispatchEvent(new Event("error")));
+  await expect(readOnly.locator("[data-term-status]")).toHaveText("reconnecting");
+  await readOnly.close();
+
   // Typing reaches the pane and holds the seat.
   const typed = "typed-in-" + info.project.name;
   await page.locator("[data-term-screen]").click();
@@ -120,6 +136,13 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
   await expect(page.locator("[data-term-notice]")).toContainText("discarded");
   await expect(page.locator('[data-term-key="ctrl"]')).toHaveAttribute("aria-pressed", "false");
+
+  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  const rejected = posts.length;
+  await page.keyboard.type("suffix");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Resume typing" }).click();
+  expect(posts.length).toBe(rejected);
 
   // The key bar: Ctrl then g is ^G, Esc is ^[, the up arrow ^[[A, as the seat's tty echoes them.
   await page.getByRole("button", { name: "Ctrl", exact: true }).click();

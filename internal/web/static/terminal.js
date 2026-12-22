@@ -94,7 +94,8 @@
     }
     source.addEventListener("open", function () { say("live"); });
     source.addEventListener("error", function () {
-      disconnect();
+      if (inputURL) disconnect();
+      else say(source.readyState === EventSource.CLOSED ? "disconnected; reload the page" : "reconnecting");
     });
     source.addEventListener("view", function (msg) {
       var v = json(msg);
@@ -116,7 +117,7 @@
     });
     source.addEventListener("notice", function (msg) {
       var n = json(msg);
-      if (n) tell(n.why, n.step);
+      if (n && !refused) tell(n.why, n.step);
     });
     source.addEventListener("end", function (msg) {
       var n = json(msg);
@@ -131,6 +132,10 @@
       timer = 0;
       arm(false);
     }
+    function disable(on) {
+      term.options.disableStdin = on;
+      section.querySelectorAll("[data-term-key]").forEach(function (b) { b.disabled = on; });
+    }
     function finish(state) {
       ended = true;
       source.close();
@@ -138,8 +143,7 @@
       discard();
       say(state);
       if (holdPill) holdPill.hidden = true;
-      term.options.disableStdin = true;
-      section.querySelectorAll("[data-term-key]").forEach(function (b) { b.disabled = true; });
+      disable(true);
     }
     function disconnect() {
       if (ended) return;
@@ -182,10 +186,23 @@
           return;
         }
         return res.json().then(function (body) {
+          if (ended) return;
           if (!body || !body.refused) return disconnect();
           discard();
           refused = true;
+          disable(true);
           tell("Last batch refused. Queued keys discarded. " + body.refused.why, body.refused.step);
+          var resume = document.createElement("button");
+          resume.type = "button";
+          resume.textContent = "Resume typing";
+          resume.addEventListener("click", function () {
+            if (ended) return;
+            refused = false;
+            tell("");
+            disable(false);
+            term.focus();
+          });
+          notice.append(" ", resume);
         }, disconnect);
       }, function () {
         disconnect();
@@ -198,11 +215,7 @@
       if (!timer) timer = window.setTimeout(flush, BATCH_MS);
     }
     function queueEncoded(encoded) {
-      if (ended) return;
-      if (refused) {
-        refused = false;
-        tell("");
-      }
+      if (ended || refused) return;
       queue += encoded;
       schedule();
     }
