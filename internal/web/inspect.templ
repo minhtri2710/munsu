@@ -1,0 +1,138 @@
+package web
+
+import (
+	"strconv"
+
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+// seatPage is one seat: its hold and restart, its generations and what munsu can do with its
+// harness.
+templ seatPage(v seatView) {
+	@shell("Seat "+v.Task+"/"+v.Seat, "tasks") {
+		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL(pinned("/tasks/"+v.Task, v.UUID)) }>{ v.Task }</a> / <span>{ v.Seat }</span></p>
+		<div id="outcome" class="outcome-slot" aria-live="polite"></div>
+		@seatState(v)
+	}
+}
+
+// seatState is what the page refreshes: it stays on the run it shows, by its uuid. The restart
+// form is hx-preserve under an id of its generation, so a refresh keeps the boxes the lead checked
+// and a new generation starts from an unchecked form.
+templ seatState(v seatView) {
+	<section id="seat-state" class="task-state" hx-get={ pinned(v.path(""), v.UUID) } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-gen={ strconv.Itoa(v.Gen) }>
+		<div class="panel">
+			<div class="task-main">
+				<span class="task-id">{ v.Seat }</span>
+				<span class={ "pill", templ.KV("pill-live", v.Live), templ.KV("pill-stopped", !v.Live) }>task { v.State }</span>
+				if v.Hold {
+					<span class="pill pill-warn" data-held>on hold</span>
+				}
+				if v.Live {
+					<span class="seat-links">
+						<a class="link" href={ templ.SafeURL(v.path("/inbox")) }>Inbox</a>
+						<a class="link" href={ templ.SafeURL(v.path("/terminal")) }>Terminal</a>
+					</span>
+				}
+			</div>
+			<dl class="task-meta">
+				<div><dt>generation</dt><dd>{ strconv.Itoa(v.Gen) }</dd></div>
+				<div><dt>harness</dt><dd>{ v.Harness }</dd></div>
+				<div><dt>mode</dt><dd>{ v.Mode }</dd></div>
+				<div><dt>run</dt><dd class="mono">{ v.UUID }</dd></div>
+			</dl>
+			if v.Typing {
+				<p class="note">The workbench holds it while the lead types in <a class="link" href={ templ.SafeURL(v.path("/terminal")) }>its terminal</a>; the hold comes off when the typing stops.</p>
+			}
+			if v.Held > 0 {
+				<p class="note">{ task.Count(v.Held, "message") } held by the mail cap.</p>
+			}
+			if v.Live {
+				<div class="actions">
+					if !v.Typing {
+						<form method="post" action={ templ.SafeURL(v.path("/hold")) } hx-post={ v.path("/hold") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+							@pinInputs(v)
+							if v.Hold {
+								<input type="hidden" name="off" value="1"/>
+								<button type="submit">Take off hold</button>
+							} else {
+								<button type="submit">Put on hold</button>
+							}
+						</form>
+					}
+					if v.Held > 0 {
+						<form method="post" action={ templ.SafeURL(v.path("/release")) } hx-post={ v.path("/release") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+							@pinInputs(v)
+							<button type="submit">Release held messages</button>
+						</form>
+					}
+				</div>
+				<div class="actions">
+					<form id={ domID("restart", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve method="post" action={ templ.SafeURL(v.path("/restart")) } hx-post={ v.path("/restart") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						@pinInputs(v)
+						<label class="check"><input type="checkbox" name="confirm" value="1" required/> <span>end generation { strconv.Itoa(v.Gen) }</span></label>
+						<label class="check"><input type="checkbox" name="fresh" value="1"/> <span>start a new conversation</span></label>
+						<button type="submit" class="danger">Restart</button>
+					</form>
+				</div>
+			} else {
+				<p class="notice">The task stopped; this is its record, read-only.</p>
+			}
+		</div>
+		<section class="panel" aria-labelledby="sessions-h">
+			<h2 id="sessions-h">Generations</h2>
+			<p class="muted">One for each start of the seat's harness, newest first. What no record holds reads unknown.</p>
+			<ol class="rows">
+				for _, s := range v.Sessions {
+					<li class="row" data-session={ strconv.Itoa(s.Gen) } data-outcome={ string(s.Outcome) }>
+						<div class="task-main">
+							<span class="task-id">generation { strconv.Itoa(s.Gen) }</span>
+							<span class={ "pill", "pill-" + sessionTone(s.Outcome) }>{ string(s.Outcome) }</span>
+						</div>
+						if s.Why != "" {
+							<p class="note">{ s.Why }</p>
+						}
+						<dl class="task-meta">
+							if s.Harness != "" {
+								<div><dt>harness</dt><dd>{ s.Harness }</dd></div>
+							}
+							<div><dt>launched</dt><dd>{ sessionAt(s.Launched) }</dd></div>
+							<div><dt>policy</dt><dd>{ s.PolicyText() }</dd></div>
+							if !s.Ended.IsZero() {
+								<div><dt>ended</dt><dd>{ sessionAt(s.Ended) }</dd></div>
+							}
+							<div><dt>spent</dt><dd>{ sessionSpent(s) }</dd></div>
+							<div><dt>requests denied</dt><dd>{ sessionDenied(s) }</dd></div>
+						</dl>
+					</li>
+				}
+			</ol>
+			if v.Omitted > 0 {
+				<p class="muted">{ task.Count(v.Omitted, "older generation") } not shown.</p>
+			}
+		</section>
+		<section class="panel" aria-labelledby="caps-h">
+			<h2 id="caps-h">What munsu can do with it</h2>
+			if v.CapabilitiesUnknown != "" {
+				<p class="notice">Unknown: { v.CapabilitiesUnknown }</p>
+			}
+			<ul class="rows">
+				for _, c := range v.Capabilities {
+					<li class="row" data-capability={ c.Name } data-state={ string(c.State) }>
+						<div class="task-main">
+							<span class="task-id">{ c.Name }</span>
+							<span class={ "pill", "pill-" + capTone(c.State) }>{ string(c.State) }</span>
+						</div>
+						<p class="note">{ c.Detail }</p>
+					</li>
+				}
+			</ul>
+		</section>
+	</section>
+}
+
+// pinInputs name the run and generation the page shows.
+templ pinInputs(v seatView) {
+	<input type="hidden" name="uuid" value={ v.UUID }/>
+	<input type="hidden" name="gen" value={ strconv.Itoa(v.Gen) }/>
+}

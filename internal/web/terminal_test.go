@@ -201,6 +201,15 @@ func TestSeatTerminal(t *testing.T) {
 	if _, body := do(t, browser, r.srv, call{"GET", "/tasks/term.t", nil, nil}); !strings.Contains(body, "workbench") {
 		t.Error("the task page does not say the workbench holds the seat")
 	}
+	// The seat's page offers no way to take that hold off under the typing, and a post is refused.
+	seatPage := strings.TrimSuffix(base, "/terminal")
+	off := call{"POST", seatPage + "/hold", hx, url.Values{"uuid": {tk.UUID}, "gen": {"1"}, "off": {"1"}}}
+	if _, body := do(t, browser, r.srv, call{"GET", seatPage, nil, nil}); !strings.Contains(body, "while the lead types") || strings.Contains(body, seatPage+"/hold\"") {
+		t.Errorf("the seat's page while the lead types: %s", body)
+	}
+	if res, body := do(t, browser, r.srv, off); res.StatusCode != 409 || !strings.Contains(body, "is typing") || !held() {
+		t.Errorf("hold off under a typing session: %d, held %v: %s", res.StatusCode, held(), body)
+	}
 	// A serve that ended mid-session left that hold, which no typing of the next one ends: its
 	// page names munsu hold --off.
 	again, err := New(Config{Home: r.h, Load: func() (task.Env, error) { return task.Env{}, errors.New("restarted") },
@@ -223,6 +232,10 @@ func TestSeatTerminal(t *testing.T) {
 	noErr(t, task.Hold(e, seat, false))
 	if held() {
 		t.Error("munsu hold --off left the seat on hold")
+	}
+	noErr(t, task.Hold(e, seat, true))
+	if res, body := do(t, browser, r.srv, off); res.StatusCode != 200 || held() {
+		t.Errorf("hold off once the typing ended: %d, held %v: %s", res.StatusCode, held(), body)
 	}
 
 	// A hold the lead put on stays through a session, which leave ends.

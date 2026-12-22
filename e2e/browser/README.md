@@ -36,6 +36,8 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
 - `specs/loop.spec.js` also starts a task from the CLI, opens its page, previews a stop, then runs
   `munsu stop` from the CLI: the pill, journal and actions follow it live, the stale preview
   goes, and the send form is gone, with no reload.
+- `specs/inspector.spec.js` opens a seat's page, puts it on and off hold, has a restart from another
+  generation refused, restarts it for real and stops the task, with no reload.
 - `specs/pairing.spec.js` uses `munsu serve --lan` (HTTPS, self-signed) on loopback. The Devices
   page mints a pairing code, a second browser context pairs with it, the code is refused the
   second time, and Revoke ends the device's sign-in.

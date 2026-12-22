@@ -748,12 +748,13 @@ templ taskState(v detailView) {
 							<div class="task-main">
 								<span class="task-id">{ s.Name }</span>
 								<span class={ "pill", "pill-" + s.Tone }>{ s.State }</span>
-								if v.Live {
-									<span class="seat-links">
-										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/inbox") }>Inbox</a>
-										<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/seats/" + url.PathEscape(s.Name) + "/terminal") }>Terminal</a>
-									</span>
-								}
+								<span class="seat-links">
+									<a class="link" href={ templ.SafeURL(pinned(seatPath(v.ID, s.Name), v.UUID)) }>Inspect</a>
+									if v.Live {
+										<a class="link" href={ templ.SafeURL(seatPath(v.ID, s.Name) + "/inbox") }>Inbox</a>
+										<a class="link" href={ templ.SafeURL(seatPath(v.ID, s.Name) + "/terminal") }>Terminal</a>
+									}
+								</span>
 							</div>
 							<dl class="task-meta">
 								if s.Role != "" {
