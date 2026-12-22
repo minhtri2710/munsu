@@ -42,6 +42,11 @@ type RunStep struct {
 	// Fired records the gate launches claimed before doing work, including uncertain ones.
 	Fired  []Launch  `yaml:"fired,omitempty" json:"-"`
 	Budget *gateWait `yaml:"budget,omitempty" json:"-"`
+	// Repairs are a task step's repair claims, oldest first, Budget its wait for one and Ended
+	// an end only the lead takes further; Repairing is where it stands, read with the run.
+	Repairs   []Repair      `yaml:"repairs,omitempty" json:"-"`
+	Ended     *RepairEnd    `yaml:"repair_end,omitempty" json:"-"`
+	Repairing *RepairStatus `yaml:"-" json:"repair_status,omitempty"`
 	// Pending is an approval step's decision the lead requested and has not confirmed.
 	Pending *Pending `yaml:"pending,omitempty" json:"pending,omitempty"`
 	Task    string   `yaml:"-" json:"task,omitempty"`
@@ -178,6 +183,11 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 			}
 		}
 		r.Steps[i].Harness = h
+		if s.Repair > 0 {
+			if err := task.RepairLayout(e, opts.Project, s.Layout); err != nil {
+				return nil, fmt.Errorf("step %q: %w", s.ID, err)
+			}
+		}
 	}
 	if r.Lead, err = task.AdoptLead(e, r.Project, layouts); err != nil {
 		return nil, err
@@ -309,13 +319,18 @@ func (r *Run) read(e task.Env) error {
 	for i, ref := range refs {
 		by[ref] = progress[i]
 	}
-	return r.settle(func(ref task.TaskRef) task.QueueProgress { return by[ref] }, func(ref task.TaskRef) (string, error) {
+	err = r.settle(func(ref task.TaskRef) task.QueueProgress { return by[ref] }, func(ref task.TaskRef) (string, error) {
 		t, err := task.LoadAs(e, ref.ID, ref.UUID)
 		if err != nil {
 			return "", err
 		}
 		return t.HandInSha()
 	}, func(s *RunStep) { r.inspect(e, s) })
+	if err != nil {
+		return err
+	}
+	r.repairs(e)
+	return nil
 }
 
 // write saves r, whose run lock the caller holds.
@@ -632,6 +647,14 @@ func (r *Run) settle(progress func(task.TaskRef) task.QueueProgress, handin func
 	for _, s := range r.Steps {
 		if limit := map[bool]int{true: maxAttempts, false: maxDecisions}[s.kind() == KindTask]; len(s.Attempts) > limit {
 			return fmt.Errorf("step %q has %d attempts, over %d", s.ID, len(s.Attempts), limit)
+		}
+		if len(s.Repairs) > s.Repair || s.Repair == 0 && s.Ended != nil {
+			return fmt.Errorf("step %q holds more repairs than its repair %d allows", s.ID, s.Repair)
+		}
+		for _, c := range s.Repairs {
+			if c.UUID == "" || !shaRE().MatchString(c.Sha) || !shaRE().MatchString(c.Tree) || c.Gen < 1 {
+				return fmt.Errorf("step %q holds an invalid repair claim", s.ID)
+			}
 		}
 		if len(s.Fired) > maxDecisions {
 			return fmt.Errorf("step %q exceeds the limit on automatic launches", s.ID)

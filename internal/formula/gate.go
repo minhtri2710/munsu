@@ -85,7 +85,8 @@ func (r *Run) inspect(e task.Env, s *RunStep) {
 	s.launch, s.Error = &l, "waiting for the watcher to run "+string(s.Kind)+"; check munsu doctor if the watcher is not ready"
 }
 
-// Launch is a watcher job pinned to one task attempt and hand-in. The claim is
+// Launch is a watcher job pinned to one task attempt and hand-in: a triggered gate's, or with
+// Kind KindTask a task step's repair. The claim is
 // durable before the run lock is dropped; only real task evidence completes it.
 type Launch struct {
 	Run, Step, Task, UUID, Sha string
@@ -98,6 +99,9 @@ type gateWait struct {
 }
 
 func (l Launch) Start(ctx context.Context, e task.Env) error {
+	if l.Kind == KindTask {
+		return l.repair(ctx, e)
+	}
 	var workflow string
 	err := locked(e, l.Run, func(r *Run) error {
 		if err := r.read(e); err != nil {

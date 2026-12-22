@@ -47,7 +47,10 @@ type Step struct {
 	// Retry is how many more attempts of a task step the watcher makes on its own after one
 	// failed for good: its launch failed, or it stopped other than with munsu stop. An attempt
 	// whose end is unknown, or that was cancelled, is never repeated on its own.
-	Retry  int    `yaml:"retry,omitempty" json:"retry,omitempty"`
+	Retry int `yaml:"retry,omitempty" json:"retry,omitempty"`
+	// Repair is how often the watcher restarts a task step's headless writer on a commit its
+	// triggered checks or review fail, counted over all its attempts; 0 is never.
+	Repair int    `yaml:"repair,omitempty" json:"repair,omitempty"`
 	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
 	Brief  string `yaml:"brief,omitempty" json:"brief,omitempty"`
 }
@@ -186,6 +189,10 @@ func validateGraph(steps []Step) error {
 			return fmt.Errorf("step %q has retry %d; use 0 to %d", s.ID, s.Retry, maxAttempts-1)
 		case k != KindTask && s.Retry != 0:
 			return fmt.Errorf("%s step %q takes no retry", k, s.ID)
+		case s.Repair < 0 || s.Repair > maxRepairs:
+			return fmt.Errorf("step %q has repair %d; use 0 to %d", s.ID, s.Repair, maxRepairs)
+		case k != KindTask && s.Repair != 0:
+			return fmt.Errorf("%s step %q takes no repair; set it on the task step it gates", k, s.ID)
 		case s.Join != "" && s.Join != JoinAll && s.Join != JoinAny:
 			return fmt.Errorf("step %q has join %q; use all or any", s.ID, s.Join)
 		case s.Join == JoinAny && len(s.Needs) < 2:
@@ -216,6 +223,13 @@ func validateGraph(steps []Step) error {
 			case !slices.Contains(outcomes[c.kind()], w.Outcome):
 				o := outcomes[c.kind()]
 				return fmt.Errorf("step %q branches on outcome %q of %s step %q; use %s or %s", s.ID, w.Outcome, c.kind(), w.Step, o[0], o[1])
+			}
+		}
+	}
+	for _, s := range steps {
+		if s.Repair > 0 {
+			if err := validateRepair(steps, s); err != nil {
+				return err
 			}
 		}
 	}

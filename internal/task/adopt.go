@@ -126,7 +126,7 @@ func Adopt(ctx context.Context, e Env, o AdoptOpts) (*Adoption, error) {
 			if _, err := t.addSeat(ctx, e, host, ad.Seat, 1, &taskdir.Seat{Role: o.Role, Harness: a.Name, Session: ad.Session, Ran: true, Adopted: ad.provenance()}); err != nil {
 				return ad, err
 			}
-		} else if err := t.restart(ctx, e, ad.Seat, false, a.Name, ad); err != nil {
+		} else if err := t.restart(ctx, e, ad.Seat, false, a.Name, ad, nil); err != nil {
 			return ad, err
 		}
 		t.dropObserved(f)

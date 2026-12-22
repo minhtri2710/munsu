@@ -92,7 +92,12 @@ func (w *watcher) files() (active, contended bool) {
 				ferr = formula.Advance(e, func(l formula.Launch) { launches = append(launches, l) })
 			})
 			for _, l := range launches {
-				w.job(l.UUID, key{"formula gate", l.UUID}, func() {
+				// A repair takes the task flock and restarts, so it queues apart from the gates.
+				queue := l.UUID
+				if l.Kind == formula.KindTask {
+					queue = "repair " + l.UUID
+				}
+				w.job(queue, key{"formula gate", queue}, func() {
 					env := w.e
 					var gateErr error
 					w.off(func() { gateErr = l.Start(w.ctx, env) })

@@ -1,0 +1,351 @@
+package formula
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+// maxRepairs bounds a task step's repair.
+const maxRepairs = 8
+
+// Repair is a claim, written before the writer is restarted on the failed Sha of task run UUID:
+// Tree is what that commit holds and Gen the writer's generation the restart replaces. A later
+// generation means it started; it is never claimed again.
+type Repair struct {
+	UUID string `yaml:"uuid"`
+	Sha  string `yaml:"sha"`
+	Tree string `yaml:"tree"`
+	Gen  int    `yaml:"gen"`
+}
+
+// RepairEnd is an end of the repair of Sha that only git or the task flock could tell.
+type RepairEnd struct {
+	UUID string `yaml:"uuid"`
+	Sha  string `yaml:"sha"`
+	Why  string `yaml:"why"`
+}
+
+// RepairStatus is where a task step's repair stands, read from its claims and the task's records.
+type RepairStatus struct {
+	Used  int    `json:"used"`
+	Max   int    `json:"max"`
+	Sha   string `json:"sha,omitempty"`
+	State string `json:"state,omitempty"`
+	Note  string `json:"note,omitempty"`
+	// kind tells apart the lead's notices of an end or a pass.
+	kind string
+}
+
+// The states of a RepairStatus: due has a job for the watcher, the others only report.
+const (
+	RepairDue     = "due"
+	RepairWaiting = "waiting"
+	RepairRunning = "running"
+	RepairEnded   = "ended"
+	RepairPassed  = "passed"
+)
+
+// validateRepair checks the chain a task step with repair needs.
+func validateRepair(steps []Step, s Step) error {
+	var triggered, approval bool
+	for _, g := range steps {
+		if g.Of != s.ID {
+			continue
+		}
+		triggered = triggered || g.Trigger
+		approval = approval || g.kind() == KindApproval
+		if g.kind() == KindApproval {
+			continue
+		}
+		for _, n := range steps {
+			if n.When != nil && *n.When == (When{g.ID, OutcomeFail}) {
+				return fmt.Errorf("step %q has repair, so step %q cannot branch on the fail of its gate %q; drop that when or the repair", s.ID, n.ID, g.ID)
+			}
+		}
+	}
+	switch {
+	case !triggered:
+		return fmt.Errorf("step %q has repair but no check or review step of it with trigger: true; add one", s.ID)
+	case !approval:
+		return fmt.Errorf("step %q has repair but no approval step of it; add one, as the lead decides what a repair hands in", s.ID)
+	}
+	return nil
+}
+
+// triggered are the gates of task step id the watcher runs on its own.
+func (r *Run) triggered(id string) []Step {
+	var out []Step
+	for _, g := range r.Steps {
+		if g.Of == id && g.Trigger && g.State != StateSkipped {
+			out = append(out, g.Step)
+		}
+	}
+	return out
+}
+
+func (s *RunStep) claim(uuid, sha string) *Repair {
+	i := slices.IndexFunc(s.Repairs, func(c Repair) bool { return c.UUID == uuid && c.Sha == sha })
+	if i < 0 {
+		return nil
+	}
+	return &s.Repairs[i]
+}
+
+// failedAt is the commit of t a repair is for, "" for none: the writer's latest answered hand-in
+// when its required checks refused it, else the current hand-in a triggered gate fails.
+func failedAt(e task.Env, t *task.Task, gates []Step) (string, error) {
+	w, err := t.RepairWriter()
+	if err != nil {
+		return "", err
+	}
+	hand, err := t.HandInSha()
+	if err != nil {
+		return "", err
+	}
+	if w.Refused != "" && w.LastSha != hand {
+		// Only a recorded check failure counts; any other refusal stays with the lead.
+		if !shaRE().MatchString(w.LastSha) || !slices.ContainsFunc(gates, func(g Step) bool { return g.kind() == KindCheck }) {
+			return "", nil
+		}
+		failed, err := t.FailedChecks(w.LastSha)
+		if len(failed) == 0 {
+			return "", err
+		}
+		return w.LastSha, nil
+	}
+	if hand == "" {
+		return "", nil
+	}
+	for _, g := range gates {
+		if o, _ := judge(e, g.kind(), t, hand); o == OutcomeFail {
+			return hand, nil
+		}
+	}
+	return "", nil
+}
+
+// repairs reads where each task step's repair stands and sets the launch of the job it needs.
+func (r *Run) repairs(e task.Env) {
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		s.Repairing = nil
+		if s.Repair == 0 {
+			continue
+		}
+		p := &RepairStatus{Used: len(s.Repairs), Max: s.Repair}
+		s.Repairing = p
+		a, ok := s.current()
+		if !ok || s.State != StateRunning {
+			continue
+		}
+		if err := r.assess(e, s, a, p); err != nil {
+			p.State, p.Note = RepairWaiting, fmt.Sprintf("task %s cannot be read: %v", a.Task, err)
+			continue
+		}
+		if p.State == RepairDue || p.kind != "" {
+			s.launch = &Launch{Run: r.ID, Step: s.ID, Task: a.Task, UUID: a.UUID, Sha: p.Sha, Kind: KindTask}
+		}
+	}
+}
+
+func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
+	t, err := task.LoadAs(e, a.Task, a.UUID)
+	if err != nil || t.Dir() != task.DirOf(e.Home, a.Task) {
+		return err
+	}
+	gates := r.triggered(s.ID)
+	sha, err := failedAt(e, t, gates)
+	if err != nil {
+		return err
+	}
+	if sha == "" {
+		hand, err := t.HandInSha()
+		if err != nil || hand == "" || !slices.ContainsFunc(s.Repairs, func(c Repair) bool { return c.UUID == a.UUID }) {
+			return err
+		}
+		for _, g := range gates {
+			if o, _ := judge(e, g.kind(), t, hand); o != OutcomePass {
+				return nil
+			}
+		}
+		p.Sha, p.State, p.kind = hand, RepairPassed, "passed"
+		p.Note = "the repaired commit passes and awaits your approval; see munsu formula status " + r.ID
+		return nil
+	}
+	p.Sha = sha
+	w, err := t.RepairWriter()
+	if err != nil {
+		return err
+	}
+	c := s.claim(a.UUID, sha)
+	if end := s.Ended; end != nil && end.UUID == a.UUID && end.Sha == sha && (c == nil || w.Gen == c.Gen) {
+		p.State, p.Note = RepairEnded, end.Why
+		return nil
+	}
+	restart := "munsu restart " + a.Task + "/" + w.Seat
+	ended := func(kind, why string) {
+		p.State, p.kind, p.Note = RepairEnded, kind, why+"; fix it yourself or run "+restart
+	}
+	if c != nil {
+		switch {
+		case w.Gen == c.Gen:
+			p.State, p.Note = RepairDue, "a repair is in progress or was interrupted"
+		case w.Busy:
+			p.State, p.Note = RepairRunning, "the writer is repairing"
+		default:
+			ended("nonew", "the repair ended with no new commit handed in")
+		}
+		return nil
+	}
+	repeated, err := t.RepeatedFail(sha)
+	if err != nil {
+		return err
+	}
+	_, open, err := t.CurrentRound()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(s.Repairs) >= s.Repair:
+		ended("limit", fmt.Sprintf("%d of %d repairs are used", len(s.Repairs), s.Repair))
+	case repeated != "":
+		ended("repeated", repeated)
+	case w.Held:
+		p.State, p.Note = RepairWaiting, "the writer is on hold"
+	case open:
+		p.State, p.Note = RepairWaiting, "a review round is open"
+	case w.Busy:
+		p.State, p.Note = RepairWaiting, "the writer's run or hand-in is not settled"
+	case s.Budget != nil && s.Budget.UUID == a.UUID && s.Budget.Sha == sha && s.Budget.Waiting(e):
+		p.State, p.Note = RepairWaiting, s.Budget.String()
+	default:
+		p.State = RepairDue
+	}
+	return nil
+}
+
+// repair is Start of a launch of a task step: it restarts the writer on the failed commit, or
+// tells the lead how its repair ended.
+func (l Launch) repair(ctx context.Context, e task.Env) error {
+	var gates []Step
+	var trees []string
+	var claimed int
+	var p *RepairStatus
+	// step runs f on l's task step, while l is still its current attempt.
+	step := func(f func(r *Run, s *RunStep, a Attempt) error) error {
+		return locked(e, l.Run, func(r *Run) error {
+			if err := r.read(e); err != nil {
+				return err
+			}
+			i := stepIndex(r.Steps, l.Step)
+			if i < 0 {
+				return nil
+			}
+			s := &r.Steps[i]
+			a, ok := s.current()
+			if !ok || a.UUID != l.UUID {
+				return nil
+			}
+			return f(r, s, a)
+		})
+	}
+	err := step(func(r *Run, s *RunStep, a Attempt) error {
+		if s.launch == nil || *s.launch != l {
+			return nil
+		}
+		p, gates = s.Repairing, r.triggered(s.ID)
+		for _, c := range s.Repairs {
+			trees = append(trees, c.Tree)
+		}
+		if c := s.claim(l.UUID, l.Sha); c != nil {
+			claimed = c.Gen
+		}
+		return nil
+	})
+	if err != nil || p == nil || ctx.Err() != nil {
+		return err
+	}
+	tell := func(kind, text string) error {
+		t, err := task.LoadAs(e, l.Task, l.UUID)
+		if err != nil {
+			return err
+		}
+		return t.TellLead(e, l.Sha, kind, fmt.Sprintf("formula run %s step %s, commit %s: %s", l.Run, l.Step, l.Sha, text))
+	}
+	if p.State != RepairDue {
+		return tell(p.kind, p.Note)
+	}
+	wait := task.BudgetTimer(e)
+	err = task.RepairHandIn(ctx, e, task.RepairAsk{
+		Ref: task.TaskRef{ID: l.Task, UUID: l.UUID}, Workflow: l.Run + "/" + l.Step, Sha: l.Sha, Claimed: claimed, Trees: trees,
+		Failing: func(t *task.Task) (bool, error) {
+			sha, err := failedAt(e, t, gates)
+			if err != nil || sha != l.Sha {
+				return false, err
+			}
+			repeated, err := t.RepeatedFail(sha)
+			return repeated == "", err
+		},
+		Claim: func(tree string, gen int) error {
+			done := false
+			err := step(func(r *Run, s *RunStep, _ Attempt) error {
+				if s.State != StateRunning || s.claim(l.UUID, l.Sha) != nil || len(s.Repairs) >= s.Repair {
+					return nil
+				}
+				s.Repairs = append(s.Repairs, Repair{l.UUID, l.Sha, tree, gen})
+				s.Budget, done = nil, true
+				return r.write(e)
+			})
+			if err == nil && !done {
+				err = task.ErrRepairWait
+			}
+			return err
+		},
+	})
+	var end *task.RepairEnded
+	switch {
+	case errors.Is(err, task.ErrRepairWait):
+		return nil
+	case errors.As(err, &end):
+		// The notice goes first: a crash before the end is stored posts it again, once.
+		kind := "blocked"
+		if claimed != 0 {
+			kind = "interrupted"
+		}
+		if err := step(func(r *Run, s *RunStep, _ Attempt) error {
+			if s.claim(l.UUID, l.Sha) != nil {
+				kind = "interrupted"
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		if err := tell(kind, end.Why); err != nil {
+			return err
+		}
+		return step(func(r *Run, s *RunStep, _ Attempt) error {
+			s.Ended = &RepairEnd{l.UUID, l.Sha, end.Why}
+			return r.write(e)
+		})
+	case errors.Is(err, task.ErrBudget):
+		why, again := "", false
+		if serr := step(func(r *Run, s *RunStep, _ Attempt) error {
+			again = s.Budget != nil && s.Budget.UUID == l.UUID && s.Budget.Sha == l.Sha
+			s.Budget = &gateWait{l, *wait(err)}
+			why = s.Budget.Reason
+			return r.write(e)
+		}); serr != nil {
+			return serr
+		}
+		// A pending run is counted within the first wait; only a refusal that lasts is told.
+		if again {
+			return tell("budget", "the repair waits for budget: "+why)
+		}
+		return nil
+	}
+	return err
+}
