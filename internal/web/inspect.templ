@@ -121,7 +121,7 @@ templ seatState(v seatView) {
 					<li class="row" data-capability={ c.Name } data-state={ string(c.State) }>
 						<div class="task-main">
 							<span class="task-id">{ c.Name }</span>
-							<span class={ "pill", "pill-" + capTone(c.State) }>{ string(c.State) }</span>
+							<span class={ "pill", "pill-" + capTone(string(c.State)) }>{ string(c.State) }</span>
 						</div>
 						<p class="note">{ c.Detail }</p>
 					</li>

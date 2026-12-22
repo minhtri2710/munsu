@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
-	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -158,11 +157,11 @@ func sessionTone(o task.SessionOutcome) string {
 	return "quiet"
 }
 
-func capTone(c harness.CapState) string {
-	switch c {
-	case harness.CapSupported:
+func capTone(state string) string {
+	switch state {
+	case "supported":
 		return "live"
-	case harness.CapRestricted, harness.CapUnknown:
+	case "restricted", "unknown":
 		return "warn"
 	}
 	return "quiet"
