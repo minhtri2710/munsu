@@ -7,12 +7,40 @@ or pushes the tag.
 
 ## Unreleased
 
-No release has been tagged yet, so the first one is measured against no earlier release.
+No release has been tagged yet. Breaking changes below are for users of earlier checkouts.
 
 ### Breaking
 
-- None yet.
+- Formula `run.yaml` now records rendered steps and attempts, not one task and UUID per step.
+  Old run files do not load. In `formula status --json` a step can have no task yet, and its
+  state is a workflow state, not the queue's.
+- Queued dependencies in `queue.yaml` now name the task ID and UUID together; old entries
+  with dependency IDs alone do not load.
+- Workbench sessions use `munsu_session_<port>` instead of `munsu_session`. Reopen old seat
+  terminals: streams require the task UUID and, for a pane, the seat generation.
 
 ### Changes
 
 - `scripts/release.sh <tag>` builds stamped darwin and linux binaries of an existing tag.
+- The workbench has a task board from queue to delivery, review and agent lists, a live
+  activity feed and a cost page for headless runs. The API adds `/v1/activity` and `/v1/cost`.
+- Formulas can branch and join on check, review and approval outcomes. The lead confirms
+  approvals and rejections against one hand-in. `trigger` can run checks and open reviews;
+  `retry` repeats failed tasks and `repair` bounds restarts of a headless writer on failed work.
+- **Workflows** lists formulas, starts runs with their variables, retries failed task steps and
+  handles approvals. Submitting the same form again does not start another run; a changed formula
+  requires a fresh form. **Schedules** adds, pauses, resumes and runs cron tasks. Removal requires
+  confirmation and does not stop tasks already started.
+- Optional token and cost caps gate launches by workspace, project, workflow, task or seat.
+  They refuse unmetered panes and unknown spend, not a turn already running.
+- `munsu evidence` and the hand-in page show checks, review findings and follow-up for one
+  commit. `munsu inspect` and the seat page show generations, holds and harness capabilities.
+  Hold, release and restart can target one generation.
+- Install the workbench as a web app. `scripts/package-desktop.sh` bundles local launchers for
+  macOS and Linux. The paired Windows client reads activity and sends messages. The Linux
+  launcher and Windows client were cross-built, not run on their target systems.
+- The Go plugin SDK in `sdk` shares the host's v1 wire types and includes an example plugin.
+- `munsu offer` reports eligibility. `munsu dispatch` compares SSH machines and starts only on
+  an eligible machine you choose with `--on`. It looks up a lost reply once by UUID rather than
+  retrying; if the machine cannot confirm the outcome, it reports it as unknown.
+  Dispatch was not tested over a real SSH connection.
