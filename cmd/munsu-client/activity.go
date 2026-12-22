@@ -60,13 +60,19 @@ func (c *client) activity(ctx context.Context, out io.Writer, follow bool) error
 	if !follow {
 		return nil
 	}
+	var disconnected bool
 	for ctx.Err() == nil {
 		// Bound a half-open connection as well as an unresponsive host.
 		streamCtx, end := context.WithTimeout(ctx, 5*time.Minute)
-		err := c.follow(streamCtx, out, &p.After)
+		err := c.follow(streamCtx, out, &p.After, &disconnected)
+		rotating := errors.Is(streamCtx.Err(), context.DeadlineExceeded)
 		end()
 		if err != nil {
 			return err
+		}
+		if !rotating && !disconnected && ctx.Err() == nil {
+			fmt.Fprintln(out, "Activity disconnected; reconnecting")
+			disconnected = true
 		}
 		select {
 		case <-ctx.Done():
@@ -81,7 +87,7 @@ func validCursor(s string) bool {
 	return len(s) > 0 && len(s) <= 8192 && !strings.ContainsAny(s, "\r\n\x00")
 }
 
-func (c *client) follow(ctx context.Context, out io.Writer, cursor *string) error {
+func (c *client) follow(ctx context.Context, out io.Writer, cursor *string, disconnected *bool) error {
 	res, err := c.request(ctx, "/activity/events?follow=1", nil, *cursor)
 	if err != nil {
 		if errors.As(err, new(*tls.CertificateVerificationError)) {
@@ -92,6 +98,10 @@ func (c *client) follow(ctx context.Context, out io.Writer, cursor *string) erro
 	defer res.Body.Close()
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
 		return fmt.Errorf("activity stream refused (HTTP %d)", res.StatusCode)
+	}
+	if *disconnected {
+		fmt.Fprintln(out, "Activity reconnected")
+		*disconnected = false
 	}
 	sc := bufio.NewScanner(res.Body)
 	sc.Buffer(nil, 1<<20)

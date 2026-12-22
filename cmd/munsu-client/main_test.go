@@ -88,7 +88,7 @@ func TestClient(t *testing.T) {
 			t.Error("unexpected auth header")
 		}
 		if redirect.Load() {
-			http.Redirect(w, r, "https://127.0.0.1:1/", 303)
+			http.Redirect(w, r, "https://127.0.0.1:1/", http.StatusSeeOther)
 			return
 		}
 		if r.URL.Path == "/send" {
@@ -139,6 +139,12 @@ func TestClient(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), cert.Fingerprint) || strings.Contains(out.String(), code) || strings.Contains(out.String(), "\x1b") || strings.Count(out.String(), "second") != 1 || !strings.Contains(out.String(), "third red") || !strings.Contains(out.String(), "task.started") {
 		t.Error("incorrect fingerprint, unsafe output or missing/duplicate event")
+	}
+	if strings.Count(out.String(), "disconnected") != 1 || strings.Count(out.String(), "reconnected") != 1 {
+		t.Error("missing stream status")
+	}
+	if err := run(t.Context(), []string{srv.URL, path, "send", "t1/soldier-1"}, strings.NewReader(code+"\n"+strings.Repeat("x", 256<<10)+"\n"), io.Discard); err == nil || !strings.Contains(err.Error(), "too long") {
+		t.Error("oversized message not refused")
 	}
 	if err := invoke("activity"); err == nil || !strings.Contains(err.Error(), "401") || strings.Contains(err.Error(), code) {
 		t.Error("spent code not safely refused")

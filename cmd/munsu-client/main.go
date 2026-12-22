@@ -196,6 +196,9 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err e
 	if send && !dry {
 		fmt.Fprint(out, "Message (one line): ")
 		if !sc.Scan() {
+			if errors.Is(sc.Err(), bufio.ErrTooLong) {
+				return errors.New("message too long; enter a line shorter than 256 KiB")
+			}
 			return errors.New("message required on stdin")
 		}
 		text = sc.Text()
@@ -215,7 +218,7 @@ func run(ctx context.Context, args []string, in io.Reader, out io.Writer) (err e
 	if dry {
 		fmt.Fprintln(out, "Route accepted; nothing sent")
 	} else {
-		fmt.Fprintln(out, "Message accepted by host; delivery not confirmed")
+		fmt.Fprintln(out, "Message accepted by host; delivery not confirmed. Check the workbench to see whether the seat is running.")
 	}
 	return nil
 }
