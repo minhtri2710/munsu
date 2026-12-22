@@ -81,6 +81,7 @@ steps:
 		{"of-cycle", "name: of-cycle\nsteps: [{id: a, needs: [b], brief: x}, {id: b, kind: check, of: a}]\n", "dependency cycle"},
 		{"trigger-approval", "name: trigger-approval\nsteps: [{id: a, brief: x}, {id: b, kind: approval, of: a, trigger: true}]\n", "trigger"},
 		{"repair", "name: repair\nsteps: [{id: a, brief: x, repair: 8}, {id: b, kind: review, of: a, trigger: true}, {id: c, kind: approval, of: a, needs: [b]}]\n", ""},
+		{"repair-negative", "name: repair-negative\nsteps: [{id: a, brief: x, repair: -1}]\n", "repair -1"},
 		{"repair-nine", "name: repair-nine\nsteps: [{id: a, brief: x, repair: 9}, {id: b, kind: review, of: a, trigger: true}, {id: c, kind: approval, of: a, needs: [b]}]\n", "repair 9"},
 		{"repair-on-gate", "name: repair-on-gate\nsteps: [{id: a, brief: x}, {id: b, kind: review, of: a, repair: 1}]\n", "takes no repair"},
 		{"repair-no-trigger", "name: repair-no-trigger\nsteps: [{id: a, brief: x, repair: 1}, {id: b, kind: review, of: a}, {id: c, kind: approval, of: a, needs: [b]}]\n", "trigger: true"},

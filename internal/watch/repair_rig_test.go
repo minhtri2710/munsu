@@ -42,7 +42,7 @@ func newRepair(t *testing.T, repair, reply string, setup func(f *fixture)) repai
 	agent := "#!/bin/sh\n" +
 		"if [ \"$MUNSU_SEAT\" = soldier-1 ]; then\n" +
 		"  cp \"$MUNSU_BRIEF\" \"$(dirname \"$0\")/brief-$MUNSU_GEN\"\n" +
-		"  [ -e \"$(dirname \"$0\")/quiet\" ] || { echo line >> work.txt && git add work.txt && git commit -qm work && printf 'sha: %s\\ngen: %s\\nbody: did it\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\"; }\n" +
+		"  [ -e \"$(dirname \"$0\")/quiet\" ] || { if [ -e \"$(dirname \"$0\")/empty\" ]; then git commit -qm again --allow-empty; else echo line >> work.txt && git add work.txt && git commit -qm work; fi && printf 'sha: %s\\ngen: %s\\nbody: did it\\n' \"$(git rev-parse HEAD)\" \"$MUNSU_GEN\" > \"$(dirname \"$MUNSU_BUSY\")/done\"; }\n" +
 		"  r=done\nelse\n  n=$(($(wc -l < work.txt)))\n  " + reply + "\nfi\n" +
 		"printf '{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"%s\",\"usage\":{\"input_tokens\":7,\"output_tokens\":3}}\\n' \"$r\"\n"
 	v, err := os.ReadFile(f.e.Home.Verified())

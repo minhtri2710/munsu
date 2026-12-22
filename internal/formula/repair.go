@@ -254,7 +254,7 @@ func (r *Run) assess(e task.Env, s *RunStep, a Attempt, p *RepairStatus) error {
 	case len(s.Repairs) >= s.Repair:
 		ended("limit", fmt.Sprintf("%d of %d repairs are used", len(s.Repairs), s.Repair))
 	case w.Gen > w.LastGen:
-		p.State, p.Note = RepairEnded, "you restarted the writer after it handed this commit in, so it is yours; repair goes on from its next hand-in"
+		p.State, p.Note = RepairEnded, "the writer was restarted after it handed this commit in; repair goes on from its next hand-in"
 	case repeated != "":
 		ended("repeated", repeated)
 	case w.Held:
@@ -319,10 +319,12 @@ func (l Launch) repair(ctx context.Context, e task.Env) error {
 			if err != nil {
 				return false, err
 			}
-			return ok, step(func(_ *Run, s *RunStep, a Attempt) error {
+			// step sets ok, so it runs before ok is read.
+			err = step(func(_ *Run, s *RunStep, a Attempt) error {
 				ok = s.briefHolds(a.UUID, sha)
 				return nil
 			})
+			return ok, err
 		})
 		if errors.Is(err, task.ErrRepairWait) {
 			return nil

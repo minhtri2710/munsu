@@ -13,11 +13,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
-// TestWorkflows reads formula runs behind sign-in and decides an approval step from the run
-// page: a decision is a request munsu binds and expires, applied only by its confirmation. Each
-// refusal (a moved hand-in, another attempt, a form without its binding, a forged or replaced
-// request, a cross-origin post, no session) sits beside the decision that holds, which runs
-// once; reading a run decides nothing.
 // repairing writes a run of one claimed repair of 2 on build.2, whose review failed its hand-in
 // and whose writer is still at the claimed generation.
 func repairing(t *testing.T, h store.Home) formula.Run {
@@ -41,6 +36,11 @@ func repairing(t *testing.T, h store.Home) formula.Run {
 	return run
 }
 
+// TestWorkflows reads formula runs behind sign-in and decides an approval step from the run
+// page: a decision is a request munsu binds and expires, applied only by its confirmation. Each
+// refusal (a moved hand-in, another attempt, a form without its binding, a forged or replaced
+// request, a cross-origin post, no session) sits beside the decision that holds, which runs
+// once; reading a run decides nothing.
 func TestWorkflows(t *testing.T) {
 	r := newActionRig(t)
 	browser := client(t)

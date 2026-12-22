@@ -1,13 +1,20 @@
 package task
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // TestRepairQuote: untrusted text is redacted before it is cut, so a cut never shows part of a
-// secret, and keeps its start and end within the bound, every line quoted.
+// secret, and keeps its start and end within the bound, every line quoted; a brief takes whole
+// items up to its total and says how many it left out.
 func TestRepairQuote(t *testing.T) {
 	t.Parallel()
 	secret := "sk-live-" + strings.Repeat("a1", 30)
@@ -25,5 +32,22 @@ func TestRepairQuote(t *testing.T) {
 				t.Errorf("%s: unquoted line %q", name, line)
 			}
 		}
+	}
+
+	h := store.Home{Root: t.TempDir()}
+	sha := strings.Repeat("a", 40)
+	tk := &Task{ID: "t1", UUID: "u1", place: place{dir: taskdir.Dir(h.Tasks("t1"))}}
+	rec := taskdir.CheckRecord{UUID: "u1", Sha: sha}
+	for i := range 5 {
+		rec.Results = append(rec.Results, taskdir.CheckResult{Name: fmt.Sprintf("c%d", i), ExitCode: 1, Output: strings.Repeat("x", 64<<10)})
+	}
+	noErr(t, os.MkdirAll(filepath.Dir(tk.dir.Checks(sha)), 0o700))
+	noErr(t, os.WriteFile(tk.dir.Brief(), []byte("work\n"), 0o600))
+	noErr(t, store.WriteYAML(tk.dir.Checks(sha), rec))
+	brief, err := tk.repairBrief(sha)
+	noErr(t, err)
+	// Past the total only the task brief and the section's own few lines remain.
+	if len(brief) > repairTotal+1024 || strings.Count(string(brief), "Required check") != 3 || !strings.Contains(string(brief), "2 more failures are left out") {
+		t.Errorf("brief of %d bytes: %d checks", len(brief), strings.Count(string(brief), "Required check"))
 	}
 }

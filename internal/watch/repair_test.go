@@ -450,6 +450,44 @@ func TestRepair(t *testing.T) {
 			t.Fatalf("once it is kept: %+v", p)
 		}
 	})
+	row("a branch moved past the failed commit ends it", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		tree := r.seat(r.task, "soldier-1").Tree.Path
+		noErr(t, os.WriteFile(filepath.Join(tree, "more.txt"), []byte("x"), 0o600))
+		git(t, tree, "add", "more.txt")
+		git(t, tree, "commit", "-qm", "more")
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		if s := r.ended("branch is at"); len(s.Repairs) != 0 || r.seat(r.task, "soldier-1").Gen != 1 {
+			t.Fatalf("claims %+v", s.Repairs)
+		}
+	})
+	row("a commit with the files of one repaired before ends it", func(t *testing.T) {
+		// Each review names a new finding, so only the tree can stop the loop.
+		r := newRepair(t, "3", `echo x >> "$(dirname "$0")/reviews"; r="FAIL\\nFINDING F$(($(wc -l < "$(dirname "$0")/reviews"))): work.txt:1 still short"`, nil)
+		r.heldFail()
+		noErr(t, os.WriteFile(filepath.Join(filepath.Dir(r.primary), "bin", "empty"), nil, 0o600))
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		if s := r.ended("same files"); len(s.Repairs) != 1 || r.seat(r.task, "soldier-1").Gen != 2 {
+			t.Fatalf("claims %+v", s.Repairs)
+		}
+	})
+	row("a busy task waits without a claim", func(t *testing.T) {
+		r := newRepair(t, "2", sameEach, nil)
+		r.heldFail()
+		s := r.step("build")
+		sha, ref := r.step("rv").Sha, task.TaskRef{ID: r.task, UUID: s.Attempts[0].UUID}
+		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
+		lk, err := store.LockTasks(r.e.Home, []string{r.task})
+		noErr(t, err)
+		err = task.RepairHandIn(context.Background(), r.e, task.RepairAsk{Ref: ref, Workflow: r.run + "/build", Sha: sha,
+			Failing: func(*task.Task) (bool, error) { return true, nil },
+			Claim:   func(string, int) error { return errors.New("claimed on a busy task") }})
+		lk.Unlock()
+		if !errors.Is(err, task.ErrRepairWait) || len(r.step("build").Repairs) != 0 || r.seat(r.task, "soldier-1").Gen != 1 {
+			t.Fatalf("while busy: %v", err)
+		}
+	})
 	row("a dirty tree ends it", func(t *testing.T) {
 		r := newRepair(t, "2", sameEach, nil)
 		r.heldFail()
@@ -482,7 +520,7 @@ func TestRepair(t *testing.T) {
 			return st.Gen == 2 && st.Collected == 2
 		}, "the lead's run never ended")
 		noErr(t, task.Hold(r.e, r.task+"/soldier-1", false))
-		s := r.until("the lead's commit", func(s formula.RunStep) bool { return strings.Contains(s.Repairing.Note, "you restarted") })
+		s := r.until("the lead's commit", func(s formula.RunStep) bool { return strings.Contains(s.Repairing.Note, "writer was restarted") })
 		for range 3 {
 			r.files()
 		}
@@ -536,6 +574,14 @@ func TestRepair(t *testing.T) {
 	row("a hand-in a plugin refuses is not repaired", func(t *testing.T) {
 		r := newRepair(t, "2", passAtTwo, func(f *fixture) {
 			f.plugin("gate", "done", map[string]string{"done": `{"refuse":"not yet"}`})
+		})
+		r.refused()
+	})
+	row("a check that exits 127 is not repaired", func(t *testing.T) {
+		r := newRepair(t, "2", passAtTwo, func(f *fixture) {
+			p := f.e.Config.Projects["p"]
+			p.RequiredChecks = []config.RequiredCheck{{Name: "missing", Command: []string{"sh", "-c", "exit 127"}}}
+			f.e.Config.Projects["p"] = p
 		})
 		r.refused()
 	})
