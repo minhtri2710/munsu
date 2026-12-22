@@ -167,7 +167,8 @@ func TestCost(t *testing.T) {
 	}
 	tk, err := Load(e, "t2")
 	noErr(t, err)
-	if err := tk.admit(e, []string{"soldier-1"}, "restart", nil); !errors.Is(err, ErrBudget) || strings.Contains(err.Error(), doneByIDDir) {
+	tk.Layout.Limits.MaxTokens = 0
+	if err := tk.admit(e, []string{"soldier-1"}, "restart", nil); !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), "workspace budget") || strings.Contains(err.Error(), doneByIDDir) {
 		t.Fatalf("live spend should refuse before reading broken index: %v", err)
 	}
 	e.Config = &config.Config{}
