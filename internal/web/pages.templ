@@ -34,6 +34,9 @@ templ head(title string, term bool) {
 		<meta name="color-scheme" content="dark light"/>
 		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'/>
 		<title>{ title } · munsu</title>
+		<meta name="theme-color" content="#121214"/>
+		<link rel="manifest" href={ assetURL("app.webmanifest") }/>
+		<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
 		<link rel="stylesheet" href={ assetURL("app.css") }/>
 		if term {

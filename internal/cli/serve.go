@@ -38,7 +38,7 @@ import (
 
 func (a *app) serveCmd() *cobra.Command {
 	var listen, lanHost string
-	var lan bool
+	var lan, parentStdin bool
 	var endpoints []string
 	c := &cobra.Command{
 		Use: "serve", Short: "Serve the local HTTP API and outbound webhooks", GroupID: "admin",
@@ -52,6 +52,15 @@ munsu serve --lan --lan-host 192.168.1.20`,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if a.e.Task != "" || a.e.Seat != "" {
 				return errors.New("munsu serve runs outside a seat")
+			}
+			if parentStdin {
+				in, ok := a.in.(*os.File)
+				if !ok {
+					return errors.New("--parent-stdin requires a pipe on stdin")
+				}
+				if st, err := in.Stat(); err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+					return errors.New("--parent-stdin requires a pipe on stdin")
+				}
 			}
 			if lan && !c.Flags().Changed("listen") {
 				listen = lanListen
@@ -105,6 +114,12 @@ munsu serve --lan --lan-host 192.168.1.20`,
 			}
 			ctx, stop := signal.NotifyContext(c.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+			if parentStdin {
+				go func() {
+					_, _ = io.Copy(io.Discard, a.in)
+					stop()
+				}()
+			}
 			hup := make(chan os.Signal, 1)
 			signal.Notify(hup, syscall.SIGHUP)
 			defer signal.Stop(hup)
@@ -141,6 +156,7 @@ munsu serve --lan --lan-host 192.168.1.20`,
 		},
 	}
 	c.Flags().StringVar(&listen, "listen", "127.0.0.1:7373", "listen on a literal loopback address and port; with --lan, any literal address (default 0.0.0.0:7373)")
+	c.Flags().BoolVar(&parentStdin, "parent-stdin", false, "stop when the parent closes the pipe on stdin (desktop launcher)")
 	c.Flags().BoolVar(&lan, "lan", false, "serve the workbench over HTTPS to devices on the LAN that pair with a one-time code")
 	c.Flags().StringVar(&lanHost, "lan-host", "", "with --lan, the address or name devices reach this machine at (default: its private IPv4 address)")
 	c.Flags().StringArrayVar(&endpoints, "webhook", nil, "send task events to this URL (repeatable)")

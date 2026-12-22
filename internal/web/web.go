@@ -130,6 +130,7 @@ func New(c Config) (http.Handler, error) {
 	})
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /static/{hash}/{path...}", serveAsset)
+	mux.HandleFunc("GET /sw.js", serveWorker)
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, http.StatusOK, loginPage(false, !s.local(r)))
 	})
