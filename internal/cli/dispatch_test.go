@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,9 @@ func TestHomeOffer(t *testing.T) {
 		noErr(t, json.Unmarshal(r.out.Bytes(), &o))
 		return &o
 	}
+	if code := r.run("offer"); code != 1 || r.out.Len() != 0 || !strings.Contains(r.err.String(), "pass --project") {
+		t.Errorf("with no project: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
 	if no, _ := ask("app").judge(wanted{}); len(no) != 1 || !strings.Contains(no[0], "watcher is stopped") {
 		t.Errorf("with no watcher: %q", no)
 	}
@@ -163,6 +167,10 @@ func calls(t *testing.T, dir, verb string) int {
 func TestDispatchCompares(t *testing.T) {
 	r := newRig(t, false)
 	dir := remotes(t)
+	write(t, r.h.Config(), config.Config{})
+	if code := r.run("dispatch", "fix.login", "--project", "app", "-m", "x"); code != 1 || r.out.Len() != 0 || !strings.Contains(r.err.String(), "names no machines") {
+		t.Errorf("with no machines: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
 	write(t, r.h.Config(), config.Config{Machines: map[string]string{"builder": "app-builder", "old": "app-old", "long": "app-long", "stale": "app-stale", "unsafe": "-option"}})
 	noErr(t, os.WriteFile(filepath.Join(dir, "offer.app-long"), []byte(strings.Repeat("x", maxReply+1)), 0o600))
 	stale := goodOffer()
@@ -213,6 +221,7 @@ func TestDispatchOn(t *testing.T) {
 		{"255 and no run", "", "exit 255", "found absent", on, 1, 1, 1, "unknown", "--uuid"},
 		{"timeout", "", "exec sleep 30", "found absent", on, 1, 1, 1, "unknown", "no answer within"},
 		{"garbage", "", "echo hello", "found absent", on, 1, 1, 1, "unknown", "not a start result"},
+		{"oversized reply", "", fmt.Sprintf("head -c %d /dev/zero | tr '\\0' x", maxReply+1), "found absent", on, 1, 1, 1, "unknown", "more output"},
 		{"another run's result", "", "uuid=other; result started", "found absent", on, 1, 1, 1, "unknown", "not a start result"},
 		{"munsu with no offer", "", "result started", "", []string{"--project", "app", "-m", "x", "--on", "old"}, 1, 0, 0, "", "nothing was started"},
 		{"not eligible", "", "result started", "", append([]string{"--need", "cost"}, on...), 1, 0, 0, "", "cost is unsupported"},
@@ -223,6 +232,7 @@ func TestDispatchOn(t *testing.T) {
 		{"no brief", "", "", "", []string{"--project", "app", "--on", "builder"}, 1, 0, 0, "", "-m TEXT"},
 		{"no such capability", "", "", "", append([]string{"--need", "magic"}, on...), 1, 0, 0, "", "no capability"},
 		{"no such mode", "", "", "", append([]string{"--mode", "window"}, on...), 1, 0, 0, "", "--mode is"},
+		{"NUL byte in the brief", "", "", "", []string{"--project", "app", "-m", "a\x00b", "--on", "builder"}, 1, 0, 0, "", "NUL byte"},
 		{"brief too long", "", "", "", []string{"--project", "app", "-m", strings.Repeat("x", maxRemote), "--on", "builder"}, 1, 0, 0, "", "too long"},
 		{"longest brief", "", "result started", "", []string{"--project", "app", "-m", strings.Repeat("x", maxRemote-1024), "--on", "builder"}, 0, 1, 0, "started", ""},
 	} {

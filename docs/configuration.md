@@ -202,7 +202,8 @@ munsu machine runner -- ls
 
 The commands after `--` are `start`, `ls`, `queue` (including `queue cancel`), `inbox`, `send`,
 and `stop`. They run without a terminal or local stdin; pass a brief with `-m`, or use a
-file on the remote machine. Output and exit status come from the remote command. For
+file on the remote machine. Your login shell there must be a POSIX shell, as munsu quotes each
+argument for one. Output and exit status come from the remote command. For
 interactive tools such as `attach` and `dashboard`, log into the machine directly.
 
 Task IDs, capacity, dependency queues and PR delivery all belong to the selected machine.

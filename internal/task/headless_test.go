@@ -40,8 +40,18 @@ func headlessFixture(t *testing.T) *fixture {
 
 func TestStartHeadlessWritesIdentAndClearsLaunch(t *testing.T) {
 	f := headlessFixture(t)
-	tk, err := Start(context.Background(), f.e, StartOpts{ID: "thl", Brief: "do it", Project: "p", Layout: "head"})
+	const run = "0f8fad5b-d9cb-469f-a165-70867728950c"
+	tk, err := Start(context.Background(), f.e, StartOpts{ID: "thl", UUID: run, Brief: "do it", Project: "p", Layout: "head"})
 	noErr(t, err)
+	// The run given to the start is the one its record holds, and no other is found.
+	if saved, err := Load(f.e, "thl"); err != nil || tk.UUID != run || saved.UUID != run {
+		t.Fatalf("started run %s, recorded %+v, %v; want %s", tk.UUID, saved, err, run)
+	}
+	for uuid, state := range map[string]string{run: RunLive, NewUUID(): RunAbsent} {
+		if got, err := FindRun(f.e, "thl", uuid); err != nil || got.State != state {
+			t.Fatalf("run %s is %+v, %v; want %s", uuid, got, err, state)
+		}
+	}
 	// A resume reports the runs the watcher has not started as queued, not running.
 	resumeReport := func() string {
 		got, err := Start(context.Background(), f.e, StartOpts{ID: "thl"})
