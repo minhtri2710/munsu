@@ -38,28 +38,30 @@ state. With `munsu serve` running, `GET /v1/health` reports `watcher` and its la
 
 From the repository root, run `sh scripts/package-desktop.sh` with Go and the module cache
 available. It builds for the local architecture (or set `GOARCH=amd64` or `arm64`). Nothing
-is installed. The macOS app is not signed with a distribution identity or notarized;
+is installed. The macOS bundle is not signed with a distribution identity or notarized;
 Gatekeeper may block it. Linux needs a graphical session with `xdg-open`.
 
-- macOS: open `dist/macos/munsu.app` or run its `Contents/MacOS/munsu-desktop` from a terminal.
-- Linux: keep the contents of `dist/linux/` together. Run `./dist/linux/munsu-desktop` or open
-  the adjacent desktop entry where supported.
+Keep the files in each platform directory together. On macOS run
+`./dist/macos/munsu.command` in Terminal. On Linux run `./dist/linux/munsu-desktop` in a
+terminal. Sign-in was tested only in Chrome using a test opener, not through Finder,
+`open`, Safari or Firefox. The Linux package was cross-built, not run.
 
 The launcher runs its sibling `munsu serve --listen 127.0.0.1:0 --parent-stdin`, **not the
-watcher**. Use the [watcher](#watcher) separately. Finder may supply a minimal PATH; run from
-a configured terminal if tmux, git or an agent is missing. The launcher never reads shell
-profiles. It opens the workbench through a private one-time redirect file (deleted on exit or
-after five minutes). If strict browser cookie rules send you to sign-in, paste the local API
-token as in [Signing in](workbench.md#signing-in). Do not install the web app from this
-random port; use a fixed-port serve instead.
+watcher**. Use the [watcher](#watcher) separately. If tmux, git or an agent is missing,
+check the PATH in that terminal. The launcher never reads shell profiles. It opens the
+workbench through a private one-time redirect file (deleted on exit or after five minutes).
+Do not install the web app from this random port; use a fixed-port serve instead.
 
-Closing the browser window does not stop serve. Quit the launcher (Ctrl-C in a terminal)
-to terminate its child. The parent-only stdin pipe closes even on a hard kill, so serve
-shuts down then too. An expired redirect left behind is cleaned up at the next launch.
+Closing the browser window does not stop serve; reopen the address printed in the terminal.
+Quit the launcher with Ctrl-C to terminate its child. The parent-only stdin pipe closes even
+on a hard kill, so serve shuts down then too. A hard kill leaves a private (0600) redirect
+file containing a code with a five-minute lifetime. Expired redirects are cleaned up at the
+next launch.
 
 ## Phones on the LAN
 
-The [Windows client](../cmd/munsu-client/README.md) uses the same pairing for activity and send.
+The [Windows client](../cmd/munsu-client/README.md) uses the same pairing for activity
+and send.
 
 The [browser workbench](workbench.md) that `munsu serve` offers at `/` is described there. `munsu serve` listens only on loopback unless you pass `--lan`. Without it, a `--listen` address
 that is not loopback is refused. `munsu serve --lan` opens the workbench to phones and other

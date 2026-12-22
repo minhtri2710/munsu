@@ -267,12 +267,12 @@ func TestOpen(t *testing.T) {
 		{"wrong code", "127.0.0.1:5000", "wrong", 401, false},
 		{"empty code", "127.0.0.1:5000", "", 401, false},
 		{"live code from the LAN", "192.168.1.50:5000", code, 401, false},
-		{"live code from loopback", "[::1]:5000", code, 303, true},
+		{"live code from loopback", "[::1]:5000", code, 200, true},
 		{"used code", "127.0.0.1:5000", code, 401, false},
 	} {
 		w := get(c.from, c.code, nil)
 		h := w.Header()
-		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && w.Header().Get("Location") != "/" ||
+		if w.Code != c.status || (len(w.Result().Cookies()) > 0) != c.cookie || c.cookie && (!strings.Contains(w.Body.String(), `content="0;url=/"`) || strings.Contains(w.Body.String(), code)) ||
 			h.Get("Referrer-Policy") != "no-referrer" || h.Get("Cache-Control") != "no-store" {
 			t.Errorf("%s: %d %v %v; want %d, cookie %v, no-referrer and no-store", c.name, w.Code, w.Result().Cookies(), h, c.status, c.cookie)
 		}

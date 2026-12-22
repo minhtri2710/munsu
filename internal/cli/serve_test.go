@@ -105,8 +105,8 @@ func TestServeHandler(t *testing.T) {
 	if w := open("wrong"); w.Code != 401 || len(w.Result().Cookies()) > 0 {
 		t.Errorf("open with a wrong code: %d %v", w.Code, w.Result().Cookies())
 	}
-	if w := open(code); w.Code != 303 || w.Header().Get("Location") != "/" || withSession() != 200 {
-		t.Errorf("open with a live code: %d, want 303 to / and a session that admits", w.Code)
+	if w := open(code); w.Code != 200 || !strings.Contains(w.Body.String(), `content="0;url=/"`) || withSession() != 200 {
+		t.Errorf("open with a live code: %d, want a refresh to / and a session that admits", w.Code)
 	}
 	if w := open(code); w.Code != 401 || len(w.Result().Cookies()) > 0 {
 		t.Errorf("open with a used code: %d %v", w.Code, w.Result().Cookies())
@@ -244,7 +244,7 @@ func TestServeListeners(t *testing.T) {
 	if m := regexp.MustCompile(`(http://127\.0\.0\.1:\d+)/open\?code=([A-Z2-7]{26})`).FindStringSubmatch(out0.String()); m == nil || m[1] != at ||
 		strings.Contains(errs0.String(), m[2]) {
 		t.Errorf("default serve printed no open link for %s, or logged its code: %s", at, out0)
-	} else if res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(m[0]); err != nil || res.StatusCode != 303 || len(res.Cookies()) == 0 {
+	} else if res, err := (&http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Get(m[0]); err != nil || res.StatusCode != 200 || len(res.Cookies()) == 0 {
 		t.Errorf("printed open link: %v %v", res, err)
 	}
 	if u, err := url.Parse(at); err != nil || u.Scheme != "http" || !netip.MustParseAddrPort(u.Host).Addr().IsLoopback() {

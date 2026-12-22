@@ -65,28 +65,35 @@ func launch(ctx context.Context, binary, opener string) error {
 		stop()
 		return errors.Join(errors.New("serve did not report a local address"), cmd.Wait())
 	}
-	drained := make(chan struct{})
+	exited := make(chan error, 1)
 	go func() {
 		_, _ = io.Copy(io.Discard, out)
-		close(drained)
+		exited <- cmd.Wait()
 	}()
-	file, err := redirect(strings.TrimSuffix(line, "\n"))
-	if err == nil {
-		defer os.Remove(file)
-		timer := time.AfterFunc(lifetime, func() { os.Remove(file) })
-		defer timer.Stop()
-		open := exec.CommandContext(ctx, opener, file)
-		err = open.Run()
-	}
+	file, err := redirect(strings.TrimSpace(line))
 	if err != nil {
 		stop()
+		return errors.Join(err, <-exited)
 	}
-	<-drained
-	wait := cmd.Wait()
+	defer os.Remove(file)
+	timer := time.AfterFunc(lifetime, func() { os.Remove(file) })
+	defer timer.Stop()
+	opened := make(chan error, 1)
+	go func() { opened <- exec.CommandContext(childCtx, opener, file).Run() }()
+	select {
+	case err = <-exited:
+		stop()
+		<-opened
+	case err = <-opened:
+		if err != nil {
+			stop()
+		}
+		err = errors.Join(err, <-exited)
+	}
 	if ctx.Err() != nil {
 		return nil
 	}
-	return errors.Join(err, wait)
+	return err
 }
 
 // Keep the login code off the opener's command line. A file left by an ungraceful

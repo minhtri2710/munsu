@@ -227,6 +227,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.signIn(w, r, token)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // open is the one-click sign-in link serve prints: from a local address only, a one-time code
@@ -254,6 +255,10 @@ func (s *server) open(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.signIn(w, r, token)
+	// A redirect from a file:// launcher stays cross-site and loses the Strict cookie.
+	// Start the board navigation from a document on the listener's own origin instead.
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(`<!doctype html><meta http-equiv="refresh" content="0;url=/"><title>munsu</title><a href="/">Open the workbench</a>`))
 }
 
 const (
@@ -315,7 +320,7 @@ func (l *failLimiter) fail(src string) {
 	l.fails[src] = append(l.fails[src], now)
 }
 
-// signIn ends the session r holds, opens one bound to token and goes to the task list.
+// signIn ends the session r holds and opens one bound to token.
 func (s *server) signIn(w http.ResponseWriter, r *http.Request, token string) {
 	if old := cookieID(r); old != "" {
 		s.sessions.close(old)
@@ -323,7 +328,6 @@ func (s *server) signIn(w http.ResponseWriter, r *http.Request, token string) {
 	id, exp := s.sessions.open(token)
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie(r), Value: id, Path: "/", Expires: exp, HttpOnly: true,
 		Secure: r.TLS != nil, SameSite: http.SameSiteStrictMode})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 // logout ends the session; a device's sign-out unpairs it, since its token goes with the cookie.

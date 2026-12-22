@@ -12,27 +12,13 @@ build() {
 }
 
 export GOOS=darwin
-app=dist/macos/munsu.app/Contents
-build "$app/MacOS"
-cat > "$app/Info.plist" <<'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>CFBundleName</key><string>munsu</string>
-<key>CFBundleExecutable</key><string>munsu-desktop</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleIdentifier</key><string>io.github.minhtri2710.munsu</string>
-</dict></plist>
+build dist/macos
+cat > dist/macos/munsu.command <<'EOF'
+#!/bin/sh
+set -eu
+exec "$(dirname "$0")/munsu-desktop"
 EOF
+chmod +x dist/macos/munsu.command
 
 export GOOS=linux
 build dist/linux
-cat > dist/linux/munsu.desktop <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=munsu
-Comment=Run the local workbench until interrupted
-Exec=/bin/sh -c "exec \"$(dirname \"$1\")/munsu-desktop\"" sh %k
-Terminal=true
-Categories=Development;
-EOF
-chmod +x dist/linux/munsu.desktop
