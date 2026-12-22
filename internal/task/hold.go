@@ -25,20 +25,25 @@ func Hold(e Env, addr string, on bool) error {
 // only on that task incarnation. done reports whether it put or took off the hold. A nil mark is
 // munsu hold's, whose hold and --off are unconditional.
 func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error) {
-	wake := false
-	defer func() {
-		if wake {
-			store.WakeWatch(e.Home)
-		}
-	}()
 	t, seat, lk, err := leadSeat(e, addr, "hold")
 	if err != nil {
 		return false, err
 	}
-	defer lk.Unlock()
+	defer func() {
+		lk.Unlock()
+		if done {
+			store.WakeWatch(e.Home)
+		}
+	}()
 	if uuid != "" && t.UUID != uuid {
 		return false, ErrStopped
 	}
+	return t.holdLocked(seat, on, mark)
+}
+
+// holdLocked changes the hold under the caller's task flock. The caller wakes the watcher
+// after unlocking if the hold changed.
+func (t *Task) holdLocked(seat string, on bool, mark []byte) (bool, error) {
 	p := t.SeatDir(seat).Hold()
 	if on {
 		if _, err := os.Lstat(p); mark != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -47,7 +52,6 @@ func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error)
 		if err := t.dir.WriteFile(p, mark, 0o600); err != nil {
 			return false, err
 		}
-		wake = true
 		return true, nil
 	}
 	if mark != nil {
@@ -62,7 +66,6 @@ func hold(e Env, addr, uuid string, on bool, mark []byte) (done bool, err error)
 	if err := t.dir.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
-	wake = true
 	return true, nil
 }
 
