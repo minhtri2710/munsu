@@ -26,6 +26,8 @@ Each budget takes either or both caps (zero or absent means unset). Spend spans 
 
 Admission checks recorded usage before a start, round, resume, restart or spawn, not during a turn. A whole admitted batch may overshoot; an edit does not revoke an admitted batch. At or above either cap, or with unreadable, unmetered, pending or incomplete usage for that cap, no competing operation starts. Inspect `munsu ls <id> --spend`; wait for collection, fix unreadable records or adjust the cap or its window. A previously queued generation without admission needs `munsu restart <id>/<seat>`. Queue entries and automatic review gates wait rather than spending retries. Another admission check runs after 30 seconds or ten times the previous launch check, whichever is longer, or when `config.yaml` changes. Layout limits below remain separate headless-only task limits.
 
+One run on one 8-core Mac, without `-race` and with a warm file cache, scanned 10,000 stopped one-seat records in about 3.3 s. The scan runs outside the launch lock and only when a cap applies; this is a measurement, not a limit.
+
 If a headless turn hangs, inspect `munsu ls <id> --spend` and let the watcher enforce its timeout or run `munsu stop <id>`. For an uncertain launch with no ident, verify externally that the process ended before stopping the task; munsu cannot prove that from its records. Stop collects an identified turn after ending it. A cut result or a launch that could not be collected leaves the affected budget unknown, not zero. A stopped record cannot be collected later. After checking the actual cost, set `since` **later than the stop second** in the affected budget to exclude the record. This excludes **every earlier stopped run too**.
 
 ## Schedules
