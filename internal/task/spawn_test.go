@@ -66,6 +66,7 @@ func TestSpawnRefusals(t *testing.T) {
 		{"unknown role", fit, nil, "lead", "nope", "layout crew has no role nope; spawn one of its roles", "", 0},
 		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat; set limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},
 		// The nearest valid row for each row above: a worker role with both limits set.
+		{"workspace cap excludes pane workers", fit, func(f *fixture) { f.e.Config.Budgets.Workspace.MaxTokens = 100 }, "lead", "worker", "remove budgets.workspace", "", 0},
 		{"worker role, limits set", fit, nil, "lead", "worker", "", "worker-2", 1},
 		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-2", "", 0},
 		{"max_seats filled by the layout's own seats", "limits: {max_seats: 3, max_depth: 1}\n", nil, "lead", "worker", "3 seats fill max_seats 3; only a spawned seat can be retired, and task t1 has none live; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},

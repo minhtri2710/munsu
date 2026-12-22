@@ -33,24 +33,26 @@ type TaskRef struct {
 // its stop applied.
 type QueueTask struct {
 	TaskRef
-	Brief, Layout, Harness, Workflow string
-	After                            []TaskRef
+	Brief, Layout, Harness, Workflow, BudgetRun string
+	After                                       []TaskRef
 }
 
 type queuedStart struct {
-	ID         string    `yaml:"id"`
-	UUID       string    `yaml:"uuid"`
-	Brief      string    `yaml:"brief"`
-	Layout     string    `yaml:"layout"`
-	Project    string    `yaml:"project"`
-	Harness    string    `yaml:"harness,omitempty"`
-	Host       string    `yaml:"host"`
-	Lead       pane.Addr `yaml:"lead,omitempty"`
-	After      []TaskRef `yaml:"after,omitempty"`
-	NormalStop bool      `yaml:"normal_stop,omitempty"`
-	Workflow   string    `yaml:"workflow,omitempty"`
-	Starting   bool      `yaml:"starting,omitempty"`
-	Failure    string    `yaml:"failure,omitempty"`
+	ID         string      `yaml:"id"`
+	UUID       string      `yaml:"uuid"`
+	Brief      string      `yaml:"brief"`
+	Layout     string      `yaml:"layout"`
+	Project    string      `yaml:"project"`
+	Harness    string      `yaml:"harness,omitempty"`
+	Host       string      `yaml:"host"`
+	Lead       pane.Addr   `yaml:"lead,omitempty"`
+	After      []TaskRef   `yaml:"after,omitempty"`
+	NormalStop bool        `yaml:"normal_stop,omitempty"`
+	Workflow   string      `yaml:"workflow,omitempty"`
+	BudgetRun  string      `yaml:"budget_run,omitempty"`
+	BudgetWait *BudgetWait `yaml:"budget_wait,omitempty"`
+	Starting   bool        `yaml:"starting,omitempty"`
+	Failure    string      `yaml:"failure,omitempty"`
 }
 
 // QueueState is where a queued task is in its lifecycle.
@@ -359,6 +361,9 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 			if s := v.status(k); s.terminal {
 				return QueueProgress{State: QueueBlocked, Error: strings.Join(s.Blocked, "; ")}
 			}
+			if k.BudgetWait != nil {
+				return QueueProgress{State: QueuePending, Error: k.BudgetWait.String()}
+			}
 			return QueueProgress{State: QueuePending}
 		}
 	}
@@ -487,6 +492,10 @@ func Queue(e Env) ([]QueueItem, error) {
 	view := viewQueue(e, q)
 	for _, k := range q {
 		v := view.status(k)
+		if v.State == QueueReady && k.BudgetWait != nil {
+			v.State = QueueBlocked
+			v.Blocked = append(v.Blocked, k.BudgetWait.String())
+		}
 		if v.State == QueueReady && wait != nil {
 			v.State = QueueBlocked
 			v.Blocked = append(v.Blocked, wait.Error())
@@ -515,6 +524,8 @@ func CancelQueued(e Env, id string) error {
 	})
 }
 
+var ErrStarting = errors.New("start in progress")
+
 // Withdraw takes ref back from the queue while its start has not begun, as a formula does for
 // a step no longer selected. A ref not queued is left as it is; one starting is refused, and the
 // caller tries again once the start ended.
@@ -525,7 +536,7 @@ func Withdraw(e Env, ref TaskRef) error {
 			return nil, nil
 		}
 		if q[i].Starting {
-			return nil, fmt.Errorf("task %s is starting, so it is withdrawn once its start ends", ref.ID)
+			return nil, fmt.Errorf("task %s: %w; withdraw once its start ends", ref.ID, ErrStarting)
 		}
 		return slices.Delete(q, i, i+1), nil
 	})
@@ -620,7 +631,7 @@ func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
 		}
 		for _, t := range tasks {
 			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout,
-				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow}
+				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow, BudgetRun: t.BudgetRun}
 			for _, d := range t.After {
 				if d.ID == t.ID {
 					return nil, &refusal.Refusal{Why: "task " + t.ID + " cannot depend on itself", Step: "drop it from its own prerequisites"}
@@ -984,7 +995,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 		}
 		view := viewQueue(e, q)
 		for i := range q {
-			if view.status(q[i]).State != QueueReady {
+			if q[i].BudgetWait.Waiting(e) || view.status(q[i]).State != QueueReady {
 				continue
 			}
 			if rootCapacity(e) != nil || e.headroom("") != nil {
@@ -999,6 +1010,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	if err != nil || k.ID == "" {
 		return err
 	}
+	wait := BudgetTimer(e)
 	var launchErr error
 	t, _ := LoadAs(e, k.ID, k.UUID)
 	if t == nil {
@@ -1014,6 +1026,11 @@ func DispatchQueue(ctx context.Context, e Env) error {
 			return slices.Delete(q, i, i+1), nil
 		}
 		q[i].Starting = false
+		q[i].BudgetWait = nil
+		if errors.Is(launchErr, ErrBudget) {
+			q[i].BudgetWait = wait(launchErr)
+			launchErr = nil
+		}
 		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && !errors.Is(launchErr, errHostBusy) && ctx.Err() == nil {
 			q[i].Failure = strings.TrimSpace(launchErr.Error())
 		}

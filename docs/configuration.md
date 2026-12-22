@@ -6,6 +6,26 @@ The main file is `~/.munsu/config.yaml`. A project records a Git checkout and ca
 
 For layout selection at start, `--layout` wins over the project's layout, which wins over the home default. The task saves its resolved layout, so editing a definition does not change a running task's saved copy. See [`config.Config`](../internal/config/config.go) and [`StartOpts.newLayout`](../internal/task/start.go).
 
+## Launch budgets
+
+Optional caps in `config.yaml` suit **headless roles only**. A pane is unmetered; a matching cap refuses it, not counting unknown spend as zero. A spawnable role always uses a pane, so `munsu spawn` is unavailable while any of these caps applies. A pane task already in scope makes the total unknown and blocks even new headless launches. Stop the pane task and choose a `since` later than its stop time to exclude it. For example:
+
+```yaml
+budgets:
+  workspace: {max_cost_usd: 100, since: 2026-01-01T00:00:00Z}
+  workflow: {max_tokens: 500000}
+  task: {max_cost_usd: 20}
+  seat: {max_tokens: 50000}
+projects:
+  app:
+    path: /src/app
+    budget: {max_cost_usd: 50}
+```
+
+Each budget takes either or both caps (zero or absent means unset). Spend spans all retained live and stopped records for the workspace, project or individual formula run including retries; task and seat totals are per task UUID and seat name, across generations. A `since` timestamp excludes only runs stopped before it; a spanning run counts whole. Removing records with `gc` also releases their spend; check `gc --dry-run` first. The project's lead-only `harness verify` is outside task accounting and can itself cost money.
+
+Admission checks recorded usage before a start, round, resume, restart or spawn, not during a turn. A whole admitted batch may overshoot; an edit does not revoke an admitted batch. At or above either cap, or with unreadable, unmetered, pending or incomplete usage for that cap, no competing operation starts. Inspect `munsu ls <id> --spend`; wait for collection, fix unreadable records or adjust the cap or its window. A previously queued generation without admission needs `munsu restart <id>/<seat>`. Queue entries and automatic review gates wait rather than spending retries. Another admission check runs after 30 seconds or ten times the previous launch check, whichever is longer, or when `config.yaml` changes. Layout limits below remain separate headless-only task limits.
+
 ## Schedules
 
 Schedules live in `~/.munsu/schedules/<name>.yaml`:

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"slices"
@@ -736,16 +737,31 @@ type seatCost struct {
 // budget and the cost report share; err joins each seat that cannot be read.
 func (t *Task) seatCosts() ([]seatCost, error) {
 	names, err := t.dir.SeatNames()
+	for _, name := range slices.Sorted(maps.Keys(t.Admitted)) {
+		if _, ok := taskdir.ParseName(name); !ok {
+			return nil, fmt.Errorf("invalid seat in budget admission")
+		}
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+	}
 	errs := []error{err}
 	var out []seatCost
 	for _, s := range names {
 		st, err := t.seat(s)
 		if errors.Is(err, fs.ErrNotExist) {
-			continue
+			if t.Admitted[s] == 0 {
+				continue
+			}
+			err = nil
 		}
 		_, ierr := os.Lstat(t.SeatDir(s).Ident())
 		if err == nil && ierr != nil && !errors.Is(ierr, fs.ErrNotExist) {
 			err = ierr
+		}
+		pending := false
+		if err == nil {
+			pending, err = t.reservedGeneration(s, st, ierr == nil)
 		}
 		c := seatCost{Name: s, Headless: t.Headless(s), Err: err}
 		if st != nil {
@@ -755,6 +771,9 @@ func (t *Task) seatCosts() ([]seatCost, error) {
 			errs = append(errs, err)
 		} else {
 			c.Spent = st.Spent(c.Headless, ierr == nil)
+			if pending {
+				c.Spent = taskdir.Sum(c.Spent, &taskdir.Usage{Uncollected: 1})
+			}
 		}
 		out = append(out, c)
 	}
@@ -773,7 +792,7 @@ func (t *Task) overBudget(what string) error {
 	}
 	u, err := t.Usage()
 	if err != nil {
-		return fmt.Errorf("task %s has a budget, and what it spent cannot be read: %w", t.ID, err)
+		return &refusal.Refusal{Why: fmt.Sprintf("task %s has a budget, and what it spent cannot be read: %v", t.ID, err), Step: "inspect munsu ls --spend and repair its task records", Cause: errors.Join(ErrBudget, err)}
 	}
 	var why string
 	switch BudgetOf(lim, u) {
@@ -786,7 +805,7 @@ func (t *Task) overBudget(what string) error {
 		}
 	case BudgetPending:
 		return &refusal.Refusal{Why: fmt.Sprintf("task %s has a budget, and %s not yet counted, so %s", t.ID, Plural(u.Uncollected, "1 headless run is", fmt.Sprintf("%d headless runs are", u.Uncollected)), what),
-			Step: "the watcher counts a run once it ends; check with munsu ls " + t.ID + ", then try again"}
+			Step: "the watcher counts a run once it ends; check with munsu ls " + t.ID + ", then try again", Cause: ErrBudget}
 	case BudgetCostUnknown:
 		why = fmt.Sprintf("task %s has max_cost_usd $%.4f, and %s did not report its whole cost, so its spend is unknown", t.ID, lim.MaxCostUSD, Count(u.CostIncomplete, "headless run"))
 	case BudgetTokensUnknown:
@@ -794,7 +813,7 @@ func (t *Task) overBudget(what string) error {
 	default:
 		return nil
 	}
-	return &refusal.Refusal{Why: why + ", so " + what, Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit())}
+	return &refusal.Refusal{Why: why + ", so " + what, Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit()), Cause: ErrBudget}
 }
 
 // Budget is where a task's spend stands against its layout's caps, which refuse a new round,
@@ -906,9 +925,6 @@ func (t *Task) convene(ctx context.Context, e Env) error {
 // superseded. A task at its budget opens none (overBudget), nor does a sha a round failed, the
 // superseded round's outcome included (Failed). The caller holds the task flock.
 func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded taskdir.Round, err error) {
-	if err := t.overBudget("no new review round opens"); err != nil {
-		return 0, taskdir.Round{}, err
-	}
 	rs, err := t.dir.Rounds()
 	if err != nil {
 		return 0, taskdir.Round{}, err
@@ -942,6 +958,15 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 	host, err := e.PaneHost(t, t.InPane(t.Readers(1)...))
 	if err != nil {
 		return 0, taskdir.Round{}, err
+	}
+	const what = "no new review round opens"
+	if !slices.ContainsFunc(t.Readers(n), t.Headless) {
+		if err := t.overBudget(what); err != nil {
+			return 0, taskdir.Round{}, beforeRound(err)
+		}
+	}
+	if err := t.ensureAdmission(e, t.Readers(n), what); err != nil {
+		return 0, taskdir.Round{}, beforeRound(err)
 	}
 	release, err := t.markSpawning(t.Readers(n)...)
 	if err != nil {
@@ -1026,6 +1051,9 @@ func (t *Task) ResumeRoundReaders(ctx context.Context, e Env, round int) error {
 	}
 	host, err := e.PaneHost(t, t.InPane(pending...))
 	if err != nil {
+		return err
+	}
+	if err := t.ensureAdmission(e, pending, "no new readers start"); err != nil {
 		return err
 	}
 	release, err := t.markSpawning(pending...)

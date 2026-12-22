@@ -97,6 +97,9 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 	if _, ok := e.Config.Projects[project]; !ok {
 		return nil, noProject(e, project)
 	}
+	if b := e.Config.Budgets; b.Workspace.Set() || b.Task.Set() || b.Seat.Set() || b.Workflow.Set() || e.Config.Projects[project].Budget.Set() {
+		e.warn("harness verify runs outside task budgets; its spend is not counted against configured caps")
+	}
 	var host pane.Host
 	var err error
 	if !headless {
