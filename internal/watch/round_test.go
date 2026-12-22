@@ -266,11 +266,19 @@ func TestRoundUnopened(t *testing.T) {
 	}
 	// A budget refusal is a wait: the checks run again only once config.yaml changes.
 	f.start("t2", "")
-	runs := f.path("check-runs")
+	runs, next := f.path("check-runs"), filepath.Join(f.e.Home.Root, "next.yaml")
 	p := f.e.Config.Projects["p"]
-	p.RequiredChecks = []config.RequiredCheck{{Name: "count", Command: []string{"sh", "-c", "echo x >> " + runs}}}
+	p.RequiredChecks = []config.RequiredCheck{{Name: "count", Command: []string{"sh", "-c", "echo x >> " + runs + "; [ ! -e " + next + " ] || mv " + next + " " + f.e.Home.Config()}}}
 	f.e.Config.Projects["p"] = p
-	f.e.Config.Budgets.Workspace.MaxTokens = 1
+	load := func(maxTokens int64) {
+		t.Helper()
+		f.e.Config.Budgets.Workspace.MaxTokens = maxTokens
+		noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+		if !f.w.reload() {
+			t.Fatal("config does not load")
+		}
+	}
+	load(1)
 	sha = f.handIn("t2")
 	want := func(n int, result string) {
 		t.Helper()
@@ -282,17 +290,22 @@ func TestRoundUnopened(t *testing.T) {
 		f.files()
 	}
 	want(1, "")
-	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
-	f.files()
-	f.files()
-	want(2, "")
 	closes = slices.DeleteFunc(f.inbox("t2", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t2", "r1")+"_") })
 	if len(closes) != 1 {
 		t.Fatalf("lead %v", f.inbox("t2", "lead"))
 	}
 	f.notice("t2", closes[0], []string{"workspace budget", "The hand-in stays pending", "config.yaml"}, []string{"first pass"})
+	// An edit that drops the cap lands while the next attempt's checks run: that attempt is
+	// refused by the config it loaded, and the pass that loads the edit opens the round.
 	f.e.Config.Budgets.Workspace.MaxTokens = 0
-	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	noErr(t, store.WriteYAML(next, f.e.Config))
+	load(2)
+	f.files()
+	f.files()
+	want(2, "")
+	if !f.w.reload() {
+		t.Fatal("config does not load")
+	}
 	f.files()
 	want(3, "ok")
 	if r := f.read(f.dir("t2").Round()); r != "1 "+sha+" open\n" {

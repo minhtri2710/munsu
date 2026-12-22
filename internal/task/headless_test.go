@@ -259,12 +259,13 @@ func TestQueueBudgetWait(t *testing.T) {
 	if len(q) != 1 || q[0].State != QueueBlocked || !strings.Contains(strings.Join(q[0].Blocked, " "), "workflow "+run) {
 		t.Fatalf("budget wait: %+v", q)
 	}
-	f.e.Config.Budgets.Workflow.MaxTokens = 6
+	// Writing the same settings again is no reason to try.
+	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
 	noErr(t, DispatchQueue(ctx, f.e))
 	if IsTask(f.e.Home, k.ID) {
 		t.Fatal("queue retried before deadline")
 	}
-	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	f.e.Config.Budgets.Workflow.MaxTokens = 6
 	noErr(t, DispatchQueue(ctx, f.e))
 	tk, err := LoadAs(f.e, k.ID, k.UUID)
 	noErr(t, err)

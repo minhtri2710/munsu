@@ -1,6 +1,7 @@
 package task
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"go.yaml.in/yaml/v3"
 )
 
 // ErrBudget means admission refused before a chargeable effect. A queue waits
@@ -36,33 +38,32 @@ func beforeRound(err error) error {
 // BudgetWait is a pre-effect refusal. Neither time nor a config edit
 // authorizes a launch; they only let the watcher try admission again.
 type BudgetWait struct {
-	Reason  string      `yaml:"reason"`
-	RetryAt time.Time   `yaml:"retry_at"`
-	Config  store.Stamp `yaml:"config"`
+	Reason  string    `yaml:"reason"`
+	RetryAt time.Time `yaml:"retry_at"`
+	// Config is the digest of the config the refusing admission read.
+	Config string `yaml:"config"`
 }
 
-func configStamp(e Env) store.Stamp {
-	fi, err := os.Lstat(e.Home.Config())
-	if err != nil {
-		return store.Stamp{}
-	}
-	return store.StampOf(fi)
+// configDigest names e's loaded config by content. A reload replaces e.Config, never changes it,
+// and yaml sorts map keys, so equal settings give one digest.
+func configDigest(e Env) string {
+	data, _ := yaml.Marshal(e.Config)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
 func (w *BudgetWait) String() string {
-	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or on a config edit"
+	return w.Reason + "; retry after " + w.RetryAt.Format(time.RFC3339) + " or once config.yaml's settings change"
 }
 
 func (w *BudgetWait) Waiting(e Env) bool {
-	return w != nil && time.Now().Before(w.RetryAt) && configStamp(e) == w.Config
+	return w != nil && time.Now().Before(w.RetryAt) && configDigest(e) == w.Config
 }
 
-// BudgetTimer snapshots the config before the operation: an edit during a
-// long admission scan must wake the wait too.
+// BudgetTimer times an admission with e, whose wait holds for e's config only.
 func BudgetTimer(e Env) func(error) *BudgetWait {
-	stamp, began := configStamp(e), time.Now()
+	began := time.Now()
 	return func(err error) *BudgetWait {
-		return &BudgetWait{Reason: err.Error(), RetryAt: time.Now().Add(max(30*time.Second, 10*time.Since(began))).UTC(), Config: stamp}
+		return &BudgetWait{Reason: err.Error(), RetryAt: time.Now().Add(max(30*time.Second, 10*time.Since(began))).UTC(), Config: configDigest(e)}
 	}
 }
 
