@@ -153,6 +153,38 @@ func TestFindingFollowUp(t *testing.T) {
 		if item.Key != key || item.State != row.state || i != 0 && item.FollowUp != n || i == 1 && report.Reviews[1].Findings[0].State != "unknown" {
 			t.Fatalf("round %d: %+v", n, report)
 		}
+		// The absent latest round leaves the follow-up unknown, so its gap names its own SHA.
+		if got := strings.Join(report.Partial, " "); i == 3 && !strings.Contains(got, "reviewer-1.r4: ABSENT (round 4 on "+sha+")") {
+			t.Errorf("latest round gap: %q", got)
+		}
+	}
+	// An unstructured FAIL, a PASS from both, then an absent latest round: each gap
+	// stays with its own SHA unless a finding on the asked one depends on it.
+	for i, row := range []struct {
+		sha     string
+		out     taskdir.Outcome
+		verdict taskdir.Verdict
+		body    string
+	}{
+		{"f", taskdir.RoundFail, taskdir.VerdictFail, "no finding line"},
+		{"0", taskdir.RoundPass, taskdir.VerdictPass, ""},
+		{"1", taskdir.RoundStalled, taskdir.VerdictAbsent, ""},
+	} {
+		n, sha := 6+i, strings.Repeat(row.sha, 40)
+		noErr(t, tk.dir.AppendRounds(taskdir.Round{N: n, Sha: sha, Outcome: taskdir.RoundOpen}, taskdir.Round{N: n, Sha: sha, Outcome: row.out}))
+		for _, name := range tk.Readers(n) {
+			d := tk.SeatDir(name)
+			noErr(t, tk.dir.Mkdir(d.Files()))
+			noErr(t, d.WriteMark(taskdir.Mark{Verdict: row.verdict, Rest: "q"}))
+			noErr(t, tk.dir.WriteFile(d.Body("q"), []byte(row.body), 0o600))
+		}
+	}
+	for sha, gap := range map[string]string{"f": "reviewer-1.r6: unstructured FAIL", "0": ""} {
+		report, err := HandInEvidence(f.e, tk.ID, tk.UUID, strings.Repeat(sha, 40))
+		noErr(t, err)
+		if got := strings.Join(report.Partial, " "); gap != "" && !strings.Contains(got, gap) || gap == "" && strings.Contains(got, "reviewer-") {
+			t.Errorf("gaps at %s: %q", sha, got)
+		}
 	}
 	noErr(t, IndexDone(f.e, "evidence.100"))
 	noErr(t, os.Rename(string(tk.dir), f.e.Home.Done("evidence.100")))
