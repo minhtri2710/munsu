@@ -319,6 +319,16 @@ func TestAdvance(t *testing.T) {
 			t.Fatalf("approved branch not queued: %v", queued(t, f))
 		}
 		decide(t, f, "go", OutcomeRejected)
+		var q []map[string]any
+		noErr(t, store.ReadYAML(f.e.Home.Queue(), 1<<20, &q))
+		q[0]["starting"] = true
+		noErr(t, store.WriteYAML(f.e.Home.Queue(), q))
+		advance(t, f)
+		if !slices.Contains(queued(t, f), build.ID) {
+			t.Fatal("withdrew a starting attempt")
+		}
+		delete(q[0], "starting")
+		noErr(t, store.WriteYAML(f.e.Home.Queue(), q))
 		r := advance(t, f)
 		if got := states(r); got != "done done skipped done" || slices.Contains(queued(t, f), build.ID) {
 			t.Fatalf("after the rejection: %s, queue %v", got, queued(t, f))

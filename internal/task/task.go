@@ -240,6 +240,10 @@ type Task struct {
 	// Workflow is the formula run and step, <run>/<step>, whose gates this task's delivery waits
 	// on; Env.WorkflowGate judges it, and a task with one is never delivered without it.
 	Workflow string `yaml:"workflow,omitempty"`
+	// BudgetRun identifies an ungated formula step or descendant for spend only.
+	BudgetRun string `yaml:"budget_run,omitempty"`
+	// Admitted binds a headless launch reservation to one seat generation.
+	Admitted map[string]int `yaml:"admitted,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
 	Queued *QueueItem     `yaml:"-"`
@@ -403,6 +407,7 @@ func DirOf(h store.Home, id string) taskdir.Dir { return placeOf(h, id).dir }
 // its own, and it holds no claim of t's.
 func (t *Task) Clone() *Task {
 	c := *t
+	c.Admitted = maps.Clone(t.Admitted)
 	c.Plugins, c.Dynamic, c.claims = slices.Clone(t.Plugins), maps.Clone(t.Dynamic), nil
 	if t.Layout != nil {
 		l := *t.Layout

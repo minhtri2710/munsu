@@ -23,7 +23,28 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
+// Budget counts whole task runs, excluding only those stopped before Since.
+type Budget struct {
+	MaxTokens  int64     `yaml:"max_tokens,omitempty"`
+	MaxCostUSD float64   `yaml:"max_cost_usd,omitempty"`
+	Since      time.Time `yaml:"since,omitempty"`
+}
+
+func (b Budget) Set() bool { return b.MaxTokens != 0 || b.MaxCostUSD != 0 }
+
+func (b Budget) check(path string) error {
+	if b.MaxTokens < 0 || b.MaxCostUSD < 0 || math.IsNaN(b.MaxCostUSD) || math.IsInf(b.MaxCostUSD, 0) {
+		return badConfig{fmt.Errorf("%s: max_tokens and max_cost_usd must be finite and nonnegative", path), true}
+	}
+	return nil
+}
+
+type Budgets struct {
+	Workspace, Workflow, Task, Seat Budget `yaml:",omitempty"`
+}
+
 type Config struct {
+	Budgets  Budgets `yaml:",omitempty"`
 	Defaults Defaults
 	Labels   map[string]string
 	MaxTasks int `yaml:"max_tasks"`
@@ -82,6 +103,7 @@ type PluginConfig struct {
 type Pin struct{ Manifest, Exec, Quarantine string }
 
 type Project struct {
+	Budget                             Budget                    `yaml:",omitempty"`
 	Path, Base, Host, Worktree, Layout string                    `yaml:",omitempty"`
 	CacheEnv                           []string                  `yaml:"cache_env,omitempty"`
 	Plugins                            []string                  `yaml:",omitempty"`
@@ -166,6 +188,7 @@ func (e badConfig) Is(target error) bool {
 }
 
 var places = []store.Place{
+	{T: reflect.TypeFor[Budgets](), Where: "under budgets"}, {T: reflect.TypeFor[Budget](), Where: "in a budget"},
 	{T: reflect.TypeFor[Config](), Where: "at the top level"}, {T: reflect.TypeFor[Defaults](), Where: "under defaults"},
 	{T: reflect.TypeFor[Project](), Where: "in a project"}, {T: reflect.TypeFor[Role](), Where: "in a role"},
 	{T: reflect.TypeFor[Prompt](), Where: "in a prompts entry"}, {T: reflect.TypeFor[PluginConfig](), Where: "under plugins"},
@@ -206,10 +229,22 @@ func Parse(h store.Home, data []byte) (*Config, error) {
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
 		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Config(), c.MaxLoad), true}
 	}
+	b := c.Budgets
+	for _, v := range []struct {
+		name string
+		cap  Budget
+	}{{"workspace", b.Workspace}, {"workflow", b.Workflow}, {"task", b.Task}, {"seat", b.Seat}} {
+		if err := v.cap.check(h.Config() + ": budgets." + v.name); err != nil {
+			return nil, err
+		}
+	}
 	if err := validateRequiredChecks(h.Config(), "defaults.required_checks", c.Defaults.RequiredChecks); err != nil {
 		return nil, err
 	}
 	for name, p := range c.Projects {
+		if err := p.Budget.check(h.Config() + ": projects." + name + ".budget"); err != nil {
+			return nil, err
+		}
 		if err := validateRequiredChecks(h.Config(), "projects."+name+".required_checks", p.RequiredChecks); err != nil {
 			return nil, err
 		}

@@ -206,6 +206,12 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 			continue
 		}
 		unacked[r.name] = count(t)
+		for _, c := range t.scopes(e, nil) {
+			if c.applies(&t, r.at) {
+				note[r.name] = "removing this record releases spend counted by the " + c.Scope + " budget"
+				break
+			}
+		}
 		if dry {
 			store.Unflock(recLock)
 		} else {

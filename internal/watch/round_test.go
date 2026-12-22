@@ -264,6 +264,40 @@ func TestRoundUnopened(t *testing.T) {
 	if len(f.logs) != 2 || len(closes) != 1 {
 		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
 	}
+	// A budget refusal is a wait: the checks run again only once config.yaml changes.
+	f.start("t2", "")
+	runs := f.path("check-runs")
+	p := f.e.Config.Projects["p"]
+	p.RequiredChecks = []config.RequiredCheck{{Name: "count", Command: []string{"sh", "-c", "echo x >> " + runs}}}
+	f.e.Config.Projects["p"] = p
+	f.e.Config.Budgets.Workspace.MaxTokens = 1
+	sha = f.handIn("t2")
+	want := func(n int, result string) {
+		t.Helper()
+		if got := strings.Count(f.read(runs), "x"); got != n || !slices.Equal(f.handins("t2", "soldier-1"), []string{result}) {
+			t.Fatalf("%d check runs, want %d; handins %q", got, n, f.handins("t2", "soldier-1"))
+		}
+	}
+	for range 3 {
+		f.files()
+	}
+	want(1, "")
+	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	f.files()
+	f.files()
+	want(2, "")
+	closes = slices.DeleteFunc(f.inbox("t2", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t2", "r1")+"_") })
+	if len(closes) != 1 {
+		t.Fatalf("lead %v", f.inbox("t2", "lead"))
+	}
+	f.notice("t2", closes[0], []string{"workspace budget", "The hand-in stays pending", "config.yaml"}, []string{"first pass"})
+	f.e.Config.Budgets.Workspace.MaxTokens = 0
+	noErr(t, store.WriteYAML(f.e.Home.Config(), f.e.Config))
+	f.files()
+	want(3, "ok")
+	if r := f.read(f.dir("t2").Round()); r != "1 "+sha+" open\n" {
+		t.Fatalf("round %q", r)
+	}
 }
 
 func TestRoundEnds(t *testing.T) {

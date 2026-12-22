@@ -355,6 +355,11 @@ func TestDismissFinding(t *testing.T) {
 	if r1.Passed || r1.Finding != "F1" || len(r1.Holding) != 1 {
 		t.Fatalf("after F1: %+v", r1)
 	}
+	report, err := HandInEvidence(f.e, tk.ID, tk.UUID, sha)
+	noErr(t, err)
+	if items := report.Reviews[0].Findings; len(items) != 2 || items[0].State != "dismissed" || items[1].State != "unresolved" {
+		t.Fatalf("partial dismissal: %+v", items)
+	}
 	// Duplicate F1 dismissal refused.
 	if _, err := DismissFinding(f.e, "t1", "reviewer-1.r1", sha, "F1", "again"); err == nil || !strings.Contains(err.Error(), "dismissed finding F1") {
 		t.Fatalf("duplicate F1 = %v, want refusal", err)
@@ -436,5 +441,10 @@ func TestDismissFinding(t *testing.T) {
 	noErr(t, tk.SeatDir("reviewer-2.r4").WriteMark(taskdir.Mark{Verdict: taskdir.VerdictPass, Rest: "q2"}))
 	if _, err := Dismiss(f.e, "t1", "reviewer-1.r4", sha, "try blanket"); err == nil {
 		t.Fatal("Dismiss succeeded with symlinked unreadable FAIL body, want fail-closed error")
+	}
+	report, err = HandInEvidence(f.e, tk.ID, tk.UUID, sha)
+	noErr(t, err)
+	if !slices.Contains(report.Partial, "reviewer-1.r4: unreadable FAIL body") || !slices.Contains(report.Partial, "reviewer-1.r2: unstructured FAIL") {
+		t.Fatalf("missing gaps: %+v", report)
 	}
 }

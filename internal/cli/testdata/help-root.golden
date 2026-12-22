@@ -54,6 +54,8 @@
     dismiss <id>/<reader> [--flags]     Dismiss a reader's FAIL on the sha it
                                         failed
     done [PASS|FAIL|BLOCKED] [--flags]  Hand in, or end with a verdict
+    evidence <id> --sha SHA [--flags]   Show recorded checks and review findings
+                                        for one hand-in
     review <id> [--flags]               Open a review round on the latest hand-
                                         in
 

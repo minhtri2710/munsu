@@ -613,6 +613,8 @@ func TestDismissFindingCLI(t *testing.T) {
 		code       int
 		want       string
 	}{
+		{"evidence for another sha", "", []string{"evidence", "fix.login", "--sha", badSha}, 1, "not a hand-in"},
+		{"evidence for review", "", []string{"evidence", "fix.login", "--sha", sha}, 0, "reviewer-1/F1/"},
 		{"seat refused", "soldier-1", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1", "-m", "ok"}, 1, "only the lead dismisses a FAIL"},
 		{"missing reason refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", sha, "--finding", "F1"}, 1, "needs a reason"},
 		{"wrong sha refused", "", []string{"dismiss", "fix.login/reviewer-1.r1", "--sha", badSha, "--finding", "F1", "-m", "ok"}, 1, "reviewed " + sha},
@@ -627,13 +629,17 @@ func TestDismissFindingCLI(t *testing.T) {
 			rv := td.Seat("reviewer-1.r1")
 			writeRounds(t, d, round(1, sha, taskdir.RoundFail))
 			noErr(t, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "req1"}))
-			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first\n- [F2] second\n"))
+			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first\x1b[2J<script>bad()</script>\n- [F2] second\n"))
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", tc.seat)
 			}
+			r.a.tty = tc.args[0] == "evidence"
 			code := r.run(tc.args...)
 			got := r.out.String() + r.err.String()
+			if tc.args[0] == "evidence" && tc.code == 0 && (!strings.Contains(got, "<script>bad()") || strings.Contains(got, "\x1b[2J")) {
+				t.Errorf("unsafe output %q", got)
+			}
 			if code != tc.code || !strings.Contains(got, tc.want) {
 				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
 			}

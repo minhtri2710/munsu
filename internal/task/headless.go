@@ -214,6 +214,9 @@ func StartHeadless(ctx context.Context, e Env, t *Task, name string) (wait func(
 	if err != nil {
 		return nil, err
 	}
+	if t.capped(e, name) && (s.Gen <= 0 || t.Admitted[name] != s.Gen) {
+		return nil, budgetStop("seat "+t.tag(name), "generation was not admitted", "run munsu restart "+t.tag(name))
+	}
 	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return nil, err
