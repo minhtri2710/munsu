@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
@@ -28,6 +29,7 @@ import (
 // use.
 type Terminal struct {
 	ID, Seat, UUID string
+	Gen            int // fixed for a pane; headless follows successive runs
 	// Headless is a seat with no pane: View reads its run's activity, and nothing is typed.
 	Headless bool
 	// ReadOnly is why nothing can be typed into the seat whatever its state, nil when it can be.
@@ -67,6 +69,9 @@ const (
 // ErrStopped is the cause of a terminal's refusal once its task's run is stopped.
 var ErrStopped = errors.New("task stopped")
 
+// ErrRestarted ends a terminal when the pane seat changed generation.
+var ErrRestarted = errors.New("seat restarted")
+
 // terminalOut is how much of a headless run's output a View reads from its end.
 const terminalOut = 1 << 20
 
@@ -97,7 +102,11 @@ func OpenTerminal(e Env, addr string) (*Terminal, error) {
 	if _, _, rerr := t.role(seat); rerr != nil || seat == taskdir.Lead {
 		return nil, &refusal.Refusal{Why: fmt.Sprintf("task %s has no seat %s", id, seat), Step: "list its seats with munsu ls " + id}
 	}
-	if err := t.NotSpawned(seat); err != nil {
+	st, err := t.seat(seat)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, t.unspawned(seat)
+	}
+	if err != nil {
 		return nil, err
 	}
 	tm := &Terminal{ID: id, Seat: seat, UUID: t.UUID, Headless: t.Headless(seat), mark: []byte(workbenchHold + " " + rand.Text() + "\n")}
@@ -105,6 +114,7 @@ func OpenTerminal(e Env, addr string) (*Terminal, error) {
 		tm.ReadOnly = &refusal.Refusal{Why: "seat " + tm.tag() + " runs headless and has no pane to type into", Step: "talk to it with munsu send " + tm.tag() + " TEXT"}
 		return tm, nil
 	}
+	tm.Gen = st.Gen
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, err
@@ -123,8 +133,8 @@ func leadTerminal(e Env) error {
 }
 
 // live loads the task tm opened while the same run of it is live.
-func (tm *Terminal) live(e Env) (*Task, error) {
-	t, err := Load(e, tm.ID)
+func (tm *Terminal) live(e Env, locked bool) (*Task, error) {
+	t, err := load(e, tm.ID, locked)
 	if errors.As(err, new(*store.NoTask)) || err == nil && t.UUID != tm.UUID {
 		return nil, &refusal.Refusal{Why: "task " + tm.ID + " is stopped", Step: "read its record with munsu ls " + tm.ID, Cause: ErrStopped}
 	}
@@ -132,14 +142,21 @@ func (tm *Terminal) live(e Env) (*Task, error) {
 }
 
 // pane is the live task's seat pane, its host and the ident of the seat's process.
-func (tm *Terminal) pane(e Env) (*Task, pane.Host, proc.Ident, error) {
-	t, err := tm.live(e)
+func (tm *Terminal) pane(e Env, locked bool) (*Task, pane.Host, proc.Ident, error) {
+	t, err := tm.live(e, locked)
 	if err != nil {
 		return nil, nil, proc.Ident{}, err
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, nil, proc.Ident{}, err
+	}
+	st, err := t.seat(tm.Seat)
+	if err != nil {
+		return nil, nil, proc.Ident{}, err
+	}
+	if st.Gen != tm.Gen {
+		return nil, nil, proc.Ident{}, &refusal.Refusal{Why: "seat " + tm.tag() + " restarted", Step: "open its terminal again", Cause: ErrRestarted}
 	}
 	id, err := t.ident(tm.Seat)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -160,14 +177,14 @@ func (tm *Terminal) gone(e Env, t *Task) error {
 // after the seat's process exited gives its last screen with the refusal that says so.
 func (tm *Terminal) View(e Env, lines int) (pane.View, error) {
 	if tm.Headless {
-		t, err := tm.live(e)
+		t, err := tm.live(e, false)
 		if err != nil {
 			return pane.View{}, err
 		}
 		l, err := t.runLines(e, tm.Seat, lines)
 		return pane.View{Lines: l, Rows: len(l), CursorY: -1}, err
 	}
-	t, host, id, err := tm.pane(e)
+	t, host, id, err := tm.pane(e, false)
 	if err != nil {
 		return pane.View{}, err
 	}
@@ -246,7 +263,27 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 	if tm.closed {
 		return &refusal.Refusal{Why: "this terminal of seat " + tm.tag() + " is closed, so nothing was typed", Step: "open the seat's terminal again"}
 	}
-	t, host, id, err := tm.pane(e)
+	// Restart and stop take this flock too. A pane host may resolve a seat by name
+	// alone, so keep the lock through the last byte, not just the generation check.
+	lk, err := store.TryLockTasks(e.Home, []string{tm.ID})
+	for end := time.Now().Add(100 * time.Millisecond); errors.Is(err, syscall.EWOULDBLOCK) && time.Now().Before(end); {
+		time.Sleep(10 * time.Millisecond)
+		lk, err = store.TryLockTasks(e.Home, []string{tm.ID})
+	}
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return &refusal.Refusal{Why: "task " + tm.ID + " is busy, so nothing was typed", Step: "check the screen before typing again"}
+	}
+	if err != nil {
+		return err
+	}
+	wake := false
+	defer func() {
+		lk.Unlock()
+		if wake {
+			store.WakeWatch(e.Home)
+		}
+	}()
+	t, host, id, err := tm.pane(e, true)
 	if err != nil {
 		return err
 	}
@@ -259,7 +296,8 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 		return tm.gone(e, t)
 	}
 	if tm.typing == nil {
-		if err := tm.open(e, t); err != nil {
+		wake, err = tm.open(e, t)
+		if err != nil {
 			return err
 		}
 	}
@@ -278,11 +316,11 @@ func (tm *Terminal) Type(e Env, input []byte) error {
 
 // open opens a typing session on the seat of t. A journal that cannot be written opens none,
 // and takes back the hold it put on.
-func (tm *Terminal) open(e Env, t *Task) error {
+func (tm *Terminal) open(e Env, t *Task) (bool, error) {
 	s := &typing{start: e.Sys.now(), last: e.Sys.now()}
-	held, err := hold(e, tm.tag(), tm.UUID, true, tm.mark)
+	held, err := t.holdLocked(tm.Seat, true, tm.mark)
 	if err != nil {
-		return err
+		return false, err
 	}
 	detail := "the seat was on hold already, and stays on it"
 	if s.held = held; held {
@@ -290,13 +328,13 @@ func (tm *Terminal) open(e Env, t *Task) error {
 	}
 	if _, err := t.dir.AppendEvent(taskdir.Event{Kind: taskdir.EventTerminalTyping, Seat: tm.Seat, Time: s.start, Detail: detail}); err != nil {
 		if s.held {
-			_, herr := hold(e, tm.tag(), tm.UUID, false, tm.mark)
+			_, herr := t.holdLocked(tm.Seat, false, tm.mark)
 			err = errors.Join(err, herr)
 		}
-		return fmt.Errorf("the journal of task %s cannot record the typing, so nothing was typed: %w", tm.ID, err)
+		return held, fmt.Errorf("the journal of task %s cannot record the typing, so nothing was typed: %w", tm.ID, err)
 	}
 	tm.typing = s
-	return nil
+	return held, nil
 }
 
 // EndTyping ends the open typing session, if any, for end, one of the Typing ends: it takes
@@ -337,7 +375,7 @@ func (tm *Terminal) end(e Env, end string) error {
 	tm.typing = nil
 	note, dir := "it stays on the hold it had", taskdir.Dir("")
 	var err error
-	t, lerr := tm.live(e)
+	t, lerr := tm.live(e, false)
 	switch {
 	case lerr == nil:
 		dir = t.dir

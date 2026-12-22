@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,10 @@ func (ts *terms) open(tm *task.Terminal, session string) *view {
 		<-st.closed
 		ts.mu.Lock()
 		st = ts.seats[key]
+	}
+	// A restarted seat may still have a view releasing the old generation's hold.
+	if st != nil && st.tm.Gen != tm.Gen {
+		return nil
 	}
 	if st == nil {
 		st = &seatTerm{tm: tm, typers: map[string]bool{}}
@@ -211,7 +216,11 @@ func (s *server) terminal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := "/tasks/" + url.PathEscape(id) + "/seats/" + url.PathEscape(seat) + "/terminal"
-	v := termView{ID: id, Seat: seat, Tag: tag, Headless: tm.Headless, Stream: base + "/stream"}
+	q := url.Values{"uuid": {tm.UUID}}
+	if !tm.Headless {
+		q.Set("gen", strconv.Itoa(tm.Gen))
+	}
+	v := termView{ID: id, Seat: seat, Tag: tag, Headless: tm.Headless, Stream: base + "/stream?" + q.Encode()}
 	if tm.ReadOnly != nil {
 		v.ReadOnly = outcome{Kind: kindRefused, Title: "Read-only", Why: tm.ReadOnly.Why, Step: tm.ReadOnly.Step}
 	} else {
@@ -260,9 +269,18 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, status, map[string]notice{"refused": {o.Why, o.Step}})
 		return
 	}
+	q := r.URL.Query()
+	if q.Get("uuid") == "" || q.Get("uuid") != tm.UUID || !tm.Headless && q.Get("gen") != strconv.Itoa(tm.Gen) {
+		writeJSON(w, http.StatusConflict, map[string]notice{"refused": {"the terminal is not for this run and seat generation", "open the seat's terminal again"}})
+		return
+	}
 	p := whoOf(r)
 	session := p.key()
 	v := s.terms.open(tm, session)
+	if v == nil {
+		writeJSON(w, http.StatusConflict, map[string]notice{"refused": {"the previous seat generation still has an open view", "open the seat's terminal again"}})
+		return
+	}
 	defer s.leaveView(e, v.id, task.TypingLeft)
 	// The stream reads and idles the seat's shared terminal, which input types through; the one
 	// opened here holds no session when another view's came first, and is dropped.
@@ -312,6 +330,9 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, task.ErrStopped):
 			send("end", notice{Why: "task " + id + " stopped", Step: "its task page keeps the record (in a terminal, munsu ls " + id + ")"})
+			return
+		case errors.Is(err, task.ErrRestarted):
+			send("end", notice{Why: "seat " + id + "/" + seat + " restarted", Step: "open its terminal again"})
 			return
 		case errors.As(err, &rf):
 			_, o := s.classify(r, "", err)

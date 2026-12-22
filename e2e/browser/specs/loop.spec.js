@@ -66,12 +66,37 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page.locator(".next")).toContainText("No hand-in yet");
   await checkView(page, info, "task-live");
 
+  // Capture the real stream to disconnect it in the same turn as a queued key.
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url) {
+        super(url);
+        if (url.includes("/terminal/stream")) window.terminalStream = this;
+      }
+    };
+  });
   // The seat terminal: the screen streams from the real tmux pane.
   await soldier.getByRole("link", { name: "Terminal" }).click();
   await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1/terminal`);
   await expect(page.locator("[data-term-status]")).toHaveText("live");
   await expect(page.locator(".xterm-rows")).toContainText("fake ready", { timeout: 30_000 });
   await checkView(page, info, "terminal");
+
+  // Losing the stream drops a pending batch, disarms Ctrl and requires an explicit reopen.
+  const posts = [];
+  page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(r.method()); });
+  await page.evaluate(() => {
+    document.querySelector('[data-term-key="esc"]').click();
+    document.querySelector('[data-term-key="ctrl"]').click();
+    window.terminalStream.dispatchEvent(new Event("error"));
+  });
+  await expect(page.locator("[data-term-status]")).toHaveText("disconnected");
+  await expect(page.locator('[data-term-key="ctrl"]')).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  expect(await page.evaluate(() => window.terminalStream.readyState === EventSource.CLOSED)).toBe(true);
+  await page.getByRole("link", { name: "Reopen terminal" }).click();
+  await expect(page.locator(".xterm-rows")).toContainText("fake ready");
+  expect(posts).toEqual([]);
 
   // Typing reaches the pane and holds the seat.
   const typed = "typed-in-" + info.project.name;

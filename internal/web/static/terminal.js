@@ -34,6 +34,7 @@
 
     function say(text) { status.textContent = text; }
     function tell(why, step) {
+      if (ended) return;
       if (!why) {
         notice.hidden = true;
         notice.textContent = "";
@@ -93,12 +94,14 @@
     }
     source.addEventListener("open", function () { say("live"); });
     source.addEventListener("error", function () {
-      if (ended) return;
-      say(source.readyState === EventSource.CLOSED ? "disconnected; reload the page" : "reconnecting");
+      disconnect();
     });
     source.addEventListener("view", function (msg) {
       var v = json(msg);
-      if (v && typeof v.view === "string") view = v.view;
+      if (v && typeof v.view === "string") {
+        view = v.view;
+        if (queue) schedule();
+      }
     });
     source.addEventListener("screen", function (msg) {
       var f = json(msg);
@@ -117,14 +120,32 @@
     });
     source.addEventListener("end", function (msg) {
       var n = json(msg);
+      if (n) tell(n.why, n.step);
+      finish("ended");
+    });
+
+    // A stream owns one view. Never move queued or in-flight keys to a replacement.
+    function finish(state) {
       ended = true;
       source.close();
-      say("ended");
+      view = "";
+      queue = "";
+      clearTimeout(timer);
+      arm(false);
+      say(state);
       if (holdPill) holdPill.hidden = true;
-      if (n) tell(n.why, n.step);
       term.options.disableStdin = true;
       section.querySelectorAll("[data-term-key]").forEach(function (b) { b.disabled = true; });
-    });
+    }
+    function disconnect() {
+      if (ended) return;
+      tell(busy ? "Delivery of the last batch is unknown. Queued keys discarded." : "Connection lost. Queued keys discarded.");
+      finish("disconnected");
+      var link = document.createElement("a");
+      link.href = location.pathname;
+      link.textContent = "Reopen terminal";
+      notice.append(" ", link);
+    }
 
     if (!inputURL) {
       window.addEventListener("pagehide", function () { source.close(); });
@@ -159,7 +180,7 @@
           tell(n.why, n.step);
         }, function () { tell("the keys were not typed (" + res.status + ")"); });
       }, function () {
-        tell("the keys were not typed: munsu serve did not answer", "check that it runs, then reload the page");
+        disconnect();
       }).then(function () {
         busy = false;
         if (queue) schedule();
@@ -215,14 +236,15 @@
 
     // Leaving ends this page's view, and with it the typing session and the hold it put on.
     window.addEventListener("pagehide", function () {
-      source.close();
-      if (!view) return;
+      var leaving = view;
+      disconnect();
+      if (!leaving) return;
       fetch(leaveURL, {
         method: "POST",
         credentials: "same-origin",
         keepalive: true,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ view: view })
+        body: new URLSearchParams({ view: leaving })
       }).catch(function () {});
     });
     term.focus();
