@@ -6,20 +6,30 @@ import (
 	"fmt"
 	"io/fs"
 
+	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // EvidenceReport describes recorded work, not permission to integrate it.
 type EvidenceReport struct {
-	Task     string           `json:"task"`
-	UUID     string           `json:"uuid"`
-	Base     string           `json:"base"`
-	Sha      string           `json:"sha"`
-	Workflow string           `json:"workflow,omitempty"`
-	Checks   GateState        `json:"checks"`
-	Results  []CheckEvidence  `json:"results,omitempty"`
-	Reviews  []ReviewEvidence `json:"reviews,omitempty"`
-	Partial  []string         `json:"partial,omitempty"`
+	Task       string             `json:"task"`
+	UUID       string             `json:"uuid"`
+	Base       string             `json:"base"`
+	Sha        string             `json:"sha"`
+	Workflow   string             `json:"workflow,omitempty"`
+	Checks     GateState          `json:"checks"`
+	Deliveries []DeliveryEvidence `json:"deliveries"`
+	Results    []CheckEvidence    `json:"results,omitempty"`
+	Reviews    []ReviewEvidence   `json:"reviews,omitempty"`
+	Partial    []string           `json:"partial,omitempty"`
+}
+
+type DeliveryEvidence struct {
+	Plugin    string `json:"plugin"`
+	Status    string `json:"status"`
+	Complete  bool   `json:"complete"`
+	Uncertain bool   `json:"uncertain"`
+	InFlight  bool   `json:"in_flight"`
 }
 
 type CheckEvidence struct {
@@ -76,6 +86,19 @@ func (t *Task) evidence(e Env, v HandInView, rs []taskdir.Round) EvidenceReport 
 	}
 	if r.Checks != GatePassed && r.Checks != GateFailed {
 		r.Partial = append(r.Partial, "required checks: "+string(r.Checks))
+	}
+	if t.Workflow != "" {
+		r.Partial = append(r.Partial, "workflow approval: not read here; see munsu formula status")
+	}
+	for _, d := range t.Deliveries() {
+		if d.Err != nil {
+			r.Partial = append(r.Partial, "unreadable delivery: "+d.Plugin)
+		} else if d.SHA == v.Sha {
+			r.Deliveries = append(r.Deliveries, DeliveryEvidence{d.Plugin, redact(d.Status), d.Complete, d.Uncertain, d.InFlight})
+		}
+	}
+	if len(r.Deliveries) == 0 {
+		r.Partial = append(r.Partial, "no delivery recorded for this SHA")
 	}
 	if len(v.Rounds) == 0 {
 		r.Partial = append(r.Partial, "no review round on this SHA")
@@ -178,8 +201,8 @@ func (t *Task) reviewEvidence(rd taskdir.Round, seat string, gaps *[]string) Rev
 		all := len(items) > 0
 		for _, item := range items {
 			f := ReviewFinding{Finding: item, Key: findingKey(seat, rd.N, item), State: "unresolved"}
-			f.Text = redact(f.Text)
-			f.Path = redact(f.Path)
+			f.Text = redact(esc.Strip(f.Text))
+			f.Path = redact(esc.Strip(f.Path))
 			x, err := d.ReadFindingDismissal(item.ID)
 			if rev.Dismissed || err == nil && x.Finding == item.ID && t.validDismissal(rd, seat, m, x) {
 				f.State = "dismissed"

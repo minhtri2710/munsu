@@ -1079,6 +1079,9 @@ func (a *app) evidenceCmd() *cobra.Command {
 					fmt.Fprintln(w, " "+esc.Line(f.Text))
 				}
 			}
+			for _, d := range r.Deliveries {
+				fmt.Fprintf(w, "delivery %s complete=%t uncertain=%t in-flight=%t %s\n", esc.Line(d.Plugin), d.Complete, d.Uncertain, d.InFlight, esc.Line(d.Status))
+			}
 			for _, gap := range r.Partial {
 				fmt.Fprintln(w, "partial: "+esc.Line(gap))
 			}

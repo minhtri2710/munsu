@@ -629,13 +629,17 @@ func TestDismissFindingCLI(t *testing.T) {
 			rv := td.Seat("reviewer-1.r1")
 			writeRounds(t, d, round(1, sha, taskdir.RoundFail))
 			noErr(t, rv.WriteMark(taskdir.Mark{Verdict: taskdir.VerdictFail, Rest: "req1"}))
-			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first\n- [F2] second\n"))
+			write(t, rv.Body("req1"), []byte("# Review\n- [F1] first\x1b[2J<script>bad()</script>\n- [F2] second\n"))
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", tc.seat)
 			}
+			r.a.tty = tc.args[0] == "evidence"
 			code := r.run(tc.args...)
 			got := r.out.String() + r.err.String()
+			if tc.args[0] == "evidence" && tc.code == 0 && (!strings.Contains(got, "<script>bad()") || strings.Contains(got, "\x1b[2J")) {
+				t.Errorf("unsafe output %q", got)
+			}
 			if code != tc.code || !strings.Contains(got, tc.want) {
 				t.Errorf("exit %d, want %d and %q in %s", code, tc.code, tc.want, got)
 			}

@@ -31,6 +31,9 @@ templ handinPage(v handinView) {
 		<section class="panel" aria-labelledby="evidence-h">
 			<h2 id="evidence-h">Evidence</h2>
 			<p class="muted">Run { v.Evidence.UUID } · required checks: { string(v.Evidence.Checks) }. Report only, not approval. Follow-up compares the latest round; labels do not change votes.</p>
+			for _, d := range v.Evidence.Deliveries {
+				<p>Delivery { d.Plugin }: { d.Status } · complete={ strconv.FormatBool(d.Complete) } · uncertain={ strconv.FormatBool(d.Uncertain) } · in flight={ strconv.FormatBool(d.InFlight) }</p>
+			}
 			for _, gap := range v.Evidence.Partial {
 				<p class="note warn">Partial: { gap }</p>
 			}

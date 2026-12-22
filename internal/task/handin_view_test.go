@@ -143,4 +143,23 @@ func TestFindingFollowUp(t *testing.T) {
 			t.Fatalf("round %d: %+v", n, report)
 		}
 	}
+	noErr(t, IndexDone(f.e, "evidence.100"))
+	noErr(t, os.Rename(string(tk.dir), f.e.Home.Done("evidence.100")))
+	newRun := *tk
+	newRun.UUID = NewUUID()
+	noErr(t, os.MkdirAll(string(tk.dir), 0o700))
+	noErr(t, os.WriteFile(tk.dir.LayoutYAML(), []byte(duo), 0o600))
+	noErr(t, newRun.TakeHandin(f.e, first))
+	newRun.Plugins = []string{"delivery", "other"}
+	noErr(t, newRun.save())
+	noErr(t, newRun.dir.Mkdir(filepath.Dir(newRun.dir.Delivery("delivery"))))
+	noErr(t, newRun.dir.WriteYAML(newRun.dir.Delivery("delivery"), delivery{SHA: first, Uncertain: true}))
+	noErr(t, newRun.dir.WriteYAML(newRun.dir.Delivery("other"), delivery{SHA: strings.Repeat("b", 40), Complete: true}))
+	current, err := HandInEvidence(f.e, tk.ID, "", first)
+	noErr(t, err)
+	old, err := HandInEvidence(f.e, tk.ID, tk.UUID, first)
+	noErr(t, err)
+	if current.UUID != newRun.UUID || len(current.Reviews) != 0 || len(current.Deliveries) != 1 || !current.Deliveries[0].Uncertain || old.UUID != tk.UUID || len(old.Reviews) != 2 || len(old.Deliveries) != 0 {
+		t.Fatalf("reused ID: %+v, %+v", current, old)
+	}
 }
