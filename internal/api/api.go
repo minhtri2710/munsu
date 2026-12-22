@@ -84,6 +84,8 @@ func handler(s *server, creds *Creds) http.Handler {
 	})
 	mux.HandleFunc("/v1/tasks/{id}", route(http.MethodGet, s.get))
 	mux.HandleFunc("/v1/tasks/{id}/events", route(http.MethodGet, s.events))
+	mux.HandleFunc("/v1/activity", route(http.MethodGet, s.activity))
+	mux.HandleFunc("/v1/cost", route(http.MethodGet, s.cost))
 	mux.HandleFunc("/v1/tasks/{id}/stop", route(http.MethodPost, s.idempotent(s.stop)))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		fail(w, http.StatusNotFound, "route not found", nil)

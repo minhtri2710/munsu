@@ -1,0 +1,174 @@
+package web
+
+import (
+	"strconv"
+	"strings"
+)
+
+// workflowsPage lists the newest formula runs, each with its state and the decisions it awaits.
+templ workflowsPage(v workflowsView) {
+	@shell("Workflows", "workflows") {
+		<section id="workflows" class="board" hx-get="/workflows" hx-select="#workflows" hx-swap="outerHTML" hx-trigger="every 5s">
+			<p class="muted count" role="status">
+				Formula runs: { strconv.Itoa(len(v.Runs)) }
+				if v.Total > len(v.Runs) {
+					of { strconv.Itoa(v.Total) }, newest shown
+				}
+				if v.Awaiting > 0 {
+					· <strong data-awaiting>{ strconv.Itoa(v.Awaiting) } awaiting you</strong>
+				}
+			</p>
+			if len(v.Runs) == 0 {
+				<div class="empty">
+					<p class="empty-title">No workflow runs</p>
+					<p>A run shows here once <code>munsu formula run NAME --project P</code> makes one.</p>
+				</div>
+			} else {
+				<ul class="rows panel">
+					for _, w := range v.Runs {
+						<li class="row" data-workflow={ w.ID }>
+							<div class="task-main">
+								<a class="task-id link" href={ templ.SafeURL("/workflows/" + w.ID) }>{ cmpOr(w.Formula, w.ID) }</a>
+								<span class={ "pill", "pill-" + w.Tone }>{ w.State }</span>
+								if w.Awaiting > 0 {
+									<span class="pill pill-warn">{ strconv.Itoa(w.Awaiting) } awaiting you</span>
+								}
+							</div>
+							<dl class="task-meta">
+								<div><dt>run</dt><dd class="mono">{ w.ID }</dd></div>
+								if w.Project != "" {
+									<div><dt>project</dt><dd>{ w.Project }</dd></div>
+									<div><dt>steps</dt><dd>{ strconv.Itoa(w.Done) } of { strconv.Itoa(w.Steps) } settled</dd></div>
+								}
+							</dl>
+							if w.Err != "" {
+								<p class="note warn">{ w.Err }</p>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+}
+
+// workflowPage is one run: the decisions it awaits from the lead, then its steps as a graph of
+// needs, branches and gates, with each step's attempt, hand-in, why it waits and what runs next.
+templ workflowPage(v workflowView) {
+	@shell("Workflow "+cmpOr(v.Formula, v.ID), "workflows") {
+		<p class="crumb"><a href="/workflows">Workflows</a> / <span>{ v.ID }</span></p>
+		<div id="outcome" class="outcome-slot" aria-live="polite"></div>
+		@workflowState(v)
+	}
+}
+
+// workflowSig changes with each step's state, outcome, hand-in and revision, so app.js clears a
+// refusal the page shows once the run moved past it.
+func workflowSig(v workflowView) string {
+	var b strings.Builder
+	b.WriteString(v.State)
+	for _, s := range v.Steps {
+		b.WriteString(" " + s.ID + ":" + s.State + ":" + s.Outcome + ":" + s.Task + ":" + s.Sha + ":" + s.Revision)
+	}
+	return b.String()
+}
+
+// workflowState is the part of the run page a poll refreshes. A decision form holds no typed
+// text, only its binding, so a refresh renders it again from the run as it stands; data-sig
+// changes when the run moves, which app.js reads to clear an outcome it made stale.
+templ workflowState(v workflowView) {
+	<section id="workflow-state" class="board" hx-get={ "/workflows/" + v.ID } hx-trigger="every 5s" hx-swap="outerHTML" data-sig={ workflowSig(v) }>
+		<div class="panel">
+			<div class="task-main">
+				<span class="task-id">{ cmpOr(v.Formula, v.ID) }</span>
+				<span class={ "pill", "pill-" + v.Tone } data-run-state={ v.State }>{ v.State }</span>
+			</div>
+			<dl class="task-meta">
+				<div><dt>run</dt><dd class="mono">{ v.ID }</dd></div>
+				<div><dt>project</dt><dd>{ v.Project }</dd></div>
+				<div><dt>steps</dt><dd>{ strconv.Itoa(len(v.Steps)) }</dd></div>
+			</dl>
+			if v.Note != "" {
+				<p class="note warn">{ v.Note }</p>
+			}
+		</div>
+		<section class="panel" aria-labelledby="decide-h">
+			<h2 id="decide-h">Awaiting your decision <span class="muted">{ strconv.Itoa(len(v.Decisions)) }</span></h2>
+			if len(v.Decisions) == 0 {
+				<p class="muted" data-none>No step awaits a decision.</p>
+			}
+			for _, d := range v.Decisions {
+				<div class="decision" data-decision={ d.Step }>
+					<p>
+						<strong>{ d.Step }</strong> approves the hand-in of <a class="link mono" href={ templ.SafeURL(d.TaskHref) }>{ d.Task }</a>
+						at <a class="link mono" title={ d.Sha } href={ templ.SafeURL(d.Handin) }>{ short(d.Sha) }</a>, revision { strconv.Itoa(d.Revision) }.
+					</p>
+					<p class="muted">Each asks you to confirm; a new hand-in, attempt or decision since refuses it.</p>
+					<div class="form-actions decision-actions">
+						for _, op := range []string{"approve", "reject"} {
+							<form method="post" action={ templ.SafeURL("/workflows/" + d.Run + "/steps/" + d.Step + "/decide") } hx-post={ "/workflows/" + d.Run + "/steps/" + d.Step + "/decide" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+								<input type="hidden" name="decision" value={ op }/>
+								<input type="hidden" name="task" value={ d.Task }/>
+								<input type="hidden" name="sha" value={ d.Sha }/>
+								<input type="hidden" name="revision" value={ strconv.Itoa(d.Revision) }/>
+								if op == "approve" {
+									<button type="submit" class="primary">Approve { short(d.Sha) }</button>
+								} else {
+									<button type="submit" class="danger">Reject { short(d.Sha) }</button>
+								}
+							</form>
+						}
+					</div>
+				</div>
+			}
+		</section>
+		<section class="panel" aria-labelledby="steps-h">
+			<h2 id="steps-h">Steps</h2>
+			<ol class="rows">
+				for _, s := range v.Steps {
+					<li class="row" data-step={ s.ID } data-state={ s.State } data-outcome={ s.Outcome }>
+						<div class="task-main">
+							<span class="task-id">{ s.ID }</span>
+							<span class="muted">{ s.Kind }</span>
+							<span class={ "pill", "pill-" + s.Tone }>
+								{ s.State }
+								if s.Outcome != "" {
+									{ " " + s.Outcome }
+								}
+							</span>
+						</div>
+						<dl class="task-meta">
+							if s.Needs != "" {
+								<div><dt>needs</dt><dd>{ s.Needs }</dd></div>
+							}
+							if s.When != "" {
+								<div><dt>when</dt><dd>{ s.When }</dd></div>
+							}
+							if s.Of != "" {
+								<div><dt>gates</dt><dd>{ s.Of }</dd></div>
+							}
+							if s.Task != "" {
+								<div><dt>task</dt><dd><a class="link mono" href={ templ.SafeURL(s.TaskHref) }>{ s.Task }</a></dd></div>
+							}
+							if s.Attempt != "" {
+								<div><dt>attempt</dt><dd>{ s.Attempt }</dd></div>
+							}
+							if s.Revision != "" {
+								<div><dt>revision</dt><dd>{ s.Revision }</dd></div>
+							}
+							if s.Sha != "" {
+								<div><dt>hand-in</dt><dd><a class="link mono" title={ s.Sha } href={ templ.SafeURL(s.Handin) }>{ short(s.Sha) }</a></dd></div>
+							}
+						</dl>
+						if s.Why != "" {
+							<p class={ "note", templ.KV("warn", s.Warn) }>{ s.Why }</p>
+						}
+						if s.Next != "" {
+							<p class="note">Next: <code>{ s.Next }</code></p>
+						}
+					</li>
+				}
+			</ol>
+		</section>
+	</section>
+}

@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -34,11 +35,12 @@ type checkRow struct {
 
 // handinView is one hand-in page.
 type handinView struct {
-	ID, Base, Sha, Cut string
-	Live, HandedIn     bool
-	Rounds             []roundRow
-	Stat               []string
-	Files              []diffFile
+	// Back is the task page of the hand-in's run.
+	ID, Back, Base, Sha, Cut string
+	Live, HandedIn           bool
+	Rounds                   []roundRow
+	Stat                     []string
+	Files                    []diffFile
 	// Checks is nil when no checks record is there; ChecksNote is why it does not bind this run
 	// or cannot be read.
 	Checks     *checksView
@@ -69,12 +71,12 @@ func (s *server) handin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h, err := task.HandIn(r.Context(), e, id, sha)
+	h, err := task.HandIn(r.Context(), e, id, r.URL.Query().Get("uuid"), sha)
 	if err != nil {
 		s.fail(w, r, title, back, err, ws)
 		return
 	}
-	v := handinView{ID: h.ID, Base: h.Base, Sha: h.Sha, Cut: h.Cut, Live: h.Live, HandedIn: h.HandedIn}
+	v := handinView{ID: h.ID, Back: pinned("/tasks/"+url.PathEscape(h.ID), r.URL.Query().Get("uuid")), Base: h.Base, Sha: h.Sha, Cut: h.Cut, Live: h.Live, HandedIn: h.HandedIn}
 	for _, rd := range h.Rounds {
 		v.Rounds = append(v.Rounds, roundRow{N: rd.N, Sha: rd.Sha, Outcome: string(rd.Outcome), Tone: outcomeTone(rd.Outcome)})
 	}

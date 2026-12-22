@@ -2,6 +2,7 @@ package api
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"log"
@@ -39,6 +40,10 @@ func TestRoutes(t *testing.T) {
 		{"GET", "/v1/tasks", bearer, "", "", 200, `"tasks":[]`},
 		{"GET", "/v1/tasks/not-here", bearer, "", "", 404, "task not found"},
 		{"GET", "/v1/tasks/not-here/events", bearer, "", "", 404, "task not found"},
+		{"GET", "/v1/activity", "", "", "", 401, "bearer"},
+		{"GET", "/v1/activity", bearer, "", "", 200, `"events":[]`},
+		{"GET", "/v1/cost", "", "", "", 401, "bearer"},
+		{"GET", "/v1/cost", bearer, "", "", 200, `"groups":[]`},
 		{"GET", "/v1/no-route", bearer, "", "", 404, "route not found"},
 		{"DELETE", "/v1/tasks", bearer, "", "", 405, "method"},
 		{"POST", "/v1/tasks", bearer, "text/plain", "{}", 415, "Content-Type"},
@@ -131,6 +136,16 @@ func TestTaskReadAndGuards(t *testing.T) {
 		{"GET", "/v1/tasks/live-one/events?after=1&limit=1", "", 200, `"more":false`},
 		{"GET", "/v1/tasks/live-one/events?uuid=u-stopped", "", 404, "task not found"},
 		{"GET", "/v1/tasks/stopped-one/events?uuid=u-stopped", "", 200, `{"events":[],"more":false,"uuid":"u-stopped"}`},
+		{"GET", "/v1/activity?limit=1", "", 200, `"task":"live-one","uuid":"u-live","project":"app","live":true,"seq":2`},
+		{"GET", "/v1/activity?task=live-one&kind=task.started", "", 200, `"seq":1,`},
+		{"GET", "/v1/activity?kind=task.exploded", "", 400, "not an event kind"},
+		{"GET", "/v1/activity?limit=201", "", 400, "limit"},
+		{"GET", "/v1/activity?before=forged", "", 400, "resync"},
+		{"GET", "/v1/activity?after=1", "", 400, "follow=1"},
+		{"POST", "/v1/activity", "", 405, "method not allowed"},
+		{"GET", "/v1/cost?by=project&window=7d", "", 200, `"runs":[{"task":"live-one","uuid":"u-live","project":"app","live":true,`},
+		{"GET", "/v1/cost?by=project", "", 200, `"task":"stopped-one"`},
+		{"GET", "/v1/cost?window=1y", "", 400, "window"},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"other","brief":"work"}`, 400, "project is not configured"},
 		{"POST", "/v1/tasks", `{"id":"new-one","project":"app","brief":"work"}`, 503, "watcher is stopped"},
 		{"POST", "/v1/tasks/live-one/stop", `{"uuid":"stale-uuid"}`, 409, "UUID has changed"},
@@ -375,6 +390,64 @@ func TestEventStream(t *testing.T) {
 	if err != nil || ids != pageMax+204 || !strings.Contains(text, "\nid: 1\n") || !strings.Contains(text, "\nid: 1204\nevent: round.opened") || strings.Index(text, "\nid: 1000\n") > strings.Index(text, "\nid: 1001\n") {
 		t.Fatalf("a long replay sent %d events: %v", ids, err)
 	}
+	// The activity of every run streams the same events with a cursor for each; a reconnect from
+	// one resumes after it, a forged one resyncs from now, and leaving ends the stream.
+	d2 := taskdir.Dir(h.Tasks("t2"))
+	noErr(t, errors.Join(os.MkdirAll(string(d2), 0o700), store.WriteYAML(d2.TaskYAML(), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux"}),
+		os.WriteFile(d2.LayoutYAML(), ly, 0o600)))
+	deadline, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	actx, acancel := context.WithCancel(deadline)
+	follow := func(ctx context.Context, last string) (*http.Response, func() string) {
+		req, err := http.NewRequestWithContext(ctx, "GET", srv.URL+"/v1/activity?follow=1&task=t2", nil)
+		noErr(t, err)
+		req.Header.Set("Authorization", "Bearer operator-token")
+		req.Header.Set("Last-Event-ID", last)
+		resp, err := srv.Client().Do(req)
+		noErr(t, err)
+		ar := bufio.NewReader(resp.Body)
+		return resp, func() string {
+			t.Helper()
+			var b strings.Builder
+			for {
+				line, err := ar.ReadString('\n')
+				if err != nil {
+					t.Fatalf("activity ended after %q: %v", b.String(), err)
+				}
+				if line == "\n" {
+					return b.String()
+				}
+				b.WriteString(line)
+			}
+		}
+	}
+	forged, fnext := follow(actx, "forged")
+	if ev := fnext(); forged.StatusCode != 200 || !strings.Contains(ev, "event: resync\n") || !strings.Contains(ev, "resync") {
+		t.Fatalf("forged cursor: %d %q", forged.StatusCode, ev)
+	}
+	if _, err := d2.AppendEvent(taskdir.Event{Kind: taskdir.EventChecksPassed}); err != nil {
+		t.Fatal(err)
+	}
+	ev := fnext()
+	cur, _, _ := strings.Cut(strings.TrimPrefix(ev, "id: "), "\n")
+	if !strings.Contains(ev, "event: activity\n") || !strings.Contains(ev, `"task":"t2","uuid":"u2"`) || !strings.Contains(ev, `"seq":1,`) {
+		t.Fatalf("activity live %q", ev)
+	}
+	acancel()
+	if _, err := io.ReadAll(forged.Body); err == nil {
+		t.Fatal("the activity stream did not end with its request")
+	}
+	forged.Body.Close()
+	for range 2 {
+		if _, err := d2.AppendEvent(taskdir.Event{Kind: taskdir.EventRoundOpened}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	again, anext := follow(deadline, cur)
+	if ev := anext(); !strings.Contains(ev, `"seq":2,`) {
+		t.Fatalf("reconnect after seq 1 read %q, want seq 2 next", ev)
+	}
+	again.Body.Close()
 }
 
 func noErr(t testing.TB, err error) {

@@ -1,36 +1,145 @@
 package formula
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
+var shaRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{40}$`) })
+
 var runRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`) })
 
+// Run is one instantiation of a formula. Its steps are the rendered definition, frozen when it
+// was made: an edit of the formula's YAML never redefines a run.
 type Run struct {
-	ID      string    `yaml:"id" json:"id"`
-	Formula string    `yaml:"formula" json:"formula"`
-	Project string    `yaml:"project" json:"project"`
-	Steps   []RunStep `yaml:"steps" json:"steps"`
+	ID      string `yaml:"id" json:"id"`
+	Formula string `yaml:"formula" json:"formula"`
+	Project string `yaml:"project" json:"project"`
+	// Lead is the pane the run's tasks report to, adopted when the run was made.
+	Lead  string    `yaml:"lead,omitempty" json:"-"`
+	Steps []RunStep `yaml:"steps" json:"steps"`
 }
 
+// RunStep is a frozen step and its attempts, oldest first. A task step's attempt is a queued
+// task; a gate step's is its outcome on one hand-in of its of step's task. The fields with no
+// yaml key are read from the queue and tasks each time a run is read, never stored.
 type RunStep struct {
-	ID     string          `yaml:"id" json:"id"`
-	Needs  []string        `yaml:"needs,omitempty" json:"needs,omitempty"`
-	Layout string          `yaml:"layout,omitempty" json:"layout,omitempty"`
-	Task   string          `yaml:"task" json:"task"`
-	UUID   string          `yaml:"uuid" json:"-"`
-	State  task.QueueState `yaml:"-" json:"state"`
-	Error  string          `yaml:"-" json:"error,omitempty"`
+	Step     `yaml:",inline"`
+	Harness  string    `yaml:"harness,omitempty" json:"harness,omitempty"`
+	Attempts []Attempt `yaml:"attempts,omitempty" json:"attempts,omitempty"`
+	// Fired records the gate launches claimed before doing work, including uncertain ones.
+	Fired []Launch `yaml:"fired,omitempty" json:"-"`
+	// Pending is an approval step's decision the lead requested and has not confirmed.
+	Pending *Pending `yaml:"pending,omitempty" json:"pending,omitempty"`
+	Task    string   `yaml:"-" json:"task,omitempty"`
+	State   State    `yaml:"-" json:"state"`
+	Outcome Outcome  `yaml:"-" json:"outcome,omitempty"`
+	Error   string   `yaml:"-" json:"error,omitempty"`
+	// Sha is the hand-in a gate step awaits or judged.
+	Sha string `yaml:"-" json:"sha,omitempty"`
+	// last is the queue's progress of the current task attempt, as settle read it, withdraw
+	// whether that attempt, not started, is to leave the queue, and decided a check or review
+	// outcome inspect read on Sha.
+	last     task.QueueProgress
+	withdraw bool
+	decided  Outcome
+	launch   *Launch
 }
 
+// Attempt is one try of a step. Task and UUID name the task it ran, or for a gate the task of its
+// of step it judged at Sha. A gate's outcome counts only while that task is its of step's
+// current attempt: a retry of the of step leaves the gate running again.
+type Attempt struct {
+	N    int    `yaml:"n" json:"n"`
+	Task string `yaml:"task" json:"task"`
+	UUID string `yaml:"uuid" json:"-"`
+	// Queued is set once the task attempt is in the queue; one recorded before is queued by the
+	// next pass, and one queued and then gone was cancelled.
+	Queued bool `yaml:"queued,omitempty" json:"-"`
+	// Withdrawn is a task attempt taken back from the queue before it started, as its step was
+	// no longer selected; a step selected again gets a new attempt.
+	Withdrawn bool    `yaml:"withdrawn,omitempty" json:"withdrawn,omitempty"`
+	Sha       string  `yaml:"sha,omitempty" json:"sha,omitempty"`
+	Outcome   Outcome `yaml:"outcome,omitempty" json:"outcome,omitempty"`
+}
+
+// State is where a step of a run is.
+type State string
+
+const (
+	// StateWaiting has needs, or a gate's of step, that have not settled.
+	StateWaiting State = "waiting"
+	// StateReady is a selected task step no attempt has queued yet.
+	StateReady   State = "ready"
+	StatePending State = "pending"
+	// StateRunning is a task that runs or has a stop apply pending, or a gate awaiting its outcome.
+	StateRunning State = "running"
+	StateDone    State = "done"
+	StateFailed  State = "failed"
+	// StateBlocked can never run: a need failed or was blocked, or ended a gate's other outcome.
+	StateBlocked State = "blocked"
+	// StateSkipped is a branch not taken: its when did not hold, or its needs were skipped.
+	StateSkipped State = "skipped"
+)
+
+func (s State) settled() bool {
+	return s == StateDone || s == StateFailed || s == StateBlocked || s == StateSkipped
+}
+
+// static is whether s is queued with the run: a task step that branches on nothing, joins all
+// and whose needs are all static, so the queue's own after order runs it as it would a plain
+// batch. memo holds each step already judged.
+func static(steps []RunStep, s Step, memo map[string]bool) bool {
+	if v, ok := memo[s.ID]; ok {
+		return v
+	}
+	v := s.kind() == KindTask && s.When == nil && s.Join != JoinAny
+	for _, id := range s.Needs {
+		v = v && static(steps, steps[stepIndex(steps, id)].Step, memo)
+	}
+	memo[s.ID] = v
+	return v
+}
+
+func stepIndex(steps []RunStep, id string) int {
+	for i := range steps {
+		if steps[i].ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// maxAttempts bounds a step's attempts, and so its task ids: 32 hex, a step and an attempt
+// number fit the 40 characters of a task id.
+const maxAttempts = 9
+
+// maxDecisions bounds a gate step's outcomes, one per hand-in it judged.
+const maxDecisions = 99
+
+// attemptTask is the task id of attempt n of the step at index i of the run with prefix.
+func attemptTask(prefix string, i, n int) string {
+	id := prefix + "." + strconv.Itoa(i+1)
+	if n > 1 {
+		id += "." + strconv.Itoa(n)
+	}
+	return id
+}
+
+// Instantiate makes a run of formula name and queues the task steps that need no branch, as one
+// batch whose after order is the steps' needs; the watcher queues the rest as they are selected.
 func Instantiate(e task.Env, name string, assignments []string, opts task.StartOpts) (*Run, error) {
 	d, err := Load(e.Home, name)
 	if err != nil {
@@ -45,14 +154,15 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 	}
 	id := task.NewUUID()
 	r := &Run{ID: id, Formula: name, Project: opts.Project}
-	prefix := strings.ReplaceAll(id, "-", "")
-	ids := make(map[string]string, len(steps))
 	harnesses := make(map[string]string)
-	batch := make([]task.QueueTask, len(steps))
-	for i, s := range steps {
-		ids[s.ID] = prefix + "." + strconv.Itoa(i+1)
+	var layouts []string
+	for _, s := range steps {
+		r.Steps = append(r.Steps, RunStep{Step: s})
 	}
 	for i, s := range steps {
+		if s.kind() != KindTask {
+			continue
+		}
 		h, ok := harnesses[s.Layout]
 		if !ok {
 			opts.Layout = s.Layout
@@ -61,38 +171,69 @@ func Instantiate(e task.Env, name string, assignments []string, opts task.StartO
 				return nil, fmt.Errorf("step %q: %w", s.ID, err)
 			}
 			harnesses[s.Layout] = h
+			layouts = append(layouts, s.Layout)
 			if h != "" {
 				opts.Harness = h
 			}
 		}
-		ref := task.TaskRef{ID: ids[s.ID], UUID: task.NewUUID()}
-		batch[i] = task.QueueTask{TaskRef: ref, Brief: s.Brief, Layout: s.Layout, Harness: h}
-		for _, need := range s.Needs {
-			batch[i].After = append(batch[i].After, ids[need])
-		}
-		r.Steps = append(r.Steps, RunStep{ID: s.ID, Needs: s.Needs, Layout: s.Layout,
-			Task: ref.ID, UUID: ref.UUID, State: task.QueuePending})
+		r.Steps[i].Harness = h
 	}
-	if err := os.MkdirAll(e.Home.FormulaRuns(), 0o700); err != nil {
+	if r.Lead, err = task.AdoptLead(e, r.Project, layouts); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(e.Home.FormulaRuns(activeDir), 0o700); err != nil {
 		return nil, err
 	}
 	dir := e.Home.FormulaRuns(id)
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		return nil, err
 	}
-	path := e.Home.FormulaRuns(id, "run.yaml")
-	if err := store.WriteYAML(path, r); err != nil {
+	lk, err := lockRun(e, id)
+	if err != nil {
 		os.Remove(dir)
 		return nil, err
 	}
-	if err := task.EnqueueBatch(e, r.Project, batch); err != nil {
-		os.Remove(path)
+	defer store.Unflock(lk)
+	undo := func(err error) (*Run, error) {
+		os.Remove(e.Home.FormulaRuns(activeDir, id))
+		os.Remove(e.Home.FormulaRuns(id, "run.yaml"))
+		os.Remove(e.Home.FormulaRuns(id, "run.lock"))
 		os.Remove(dir)
 		return nil, err
+	}
+	if err := store.WriteYAML(e.Home.FormulaRuns(id, "run.yaml"), r); err != nil {
+		return undo(err)
+	}
+	if err := store.WriteFile(e.Home.FormulaRuns(activeDir, id), nil, 0o600); err != nil {
+		return undo(err)
+	}
+	// Nothing of the run is queued until this batch is: the queue's write is all or nothing.
+	if err := r.advance(e); err != nil {
+		if r.queued() {
+			return r, err
+		}
+		return undo(err)
 	}
 	return r, nil
 }
 
+// activeDir lists the runs that may still move, so the watcher reads no finished run.
+const activeDir = ".active"
+
+// ActiveRuns is the dir listing the runs that may still move.
+func ActiveRuns(h store.Home) string { return h.FormulaRuns(activeDir) }
+
+func lockRun(e task.Env, id string) (*os.File, error) {
+	return store.LockFile(syscall.LOCK_EX, func() (*os.File, error) {
+		return os.OpenFile(e.Home.FormulaRuns(id, "run.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	})
+}
+
+// ValidRunID is whether id has the form of a run id munsu formula run prints.
+func ValidRunID(id string) bool { return runRE().MatchString(id) }
+
+// ReadRun reads run id as it stands: each step settled from the queue and its tasks, and each
+// gate's reason to wait read from the records it judges.
 func ReadRun(e task.Env, id string) (*Run, error) {
 	if !runRE().MatchString(id) {
 		return nil, fmt.Errorf("invalid formula run ID %q; use the ID printed by munsu formula run", id)
@@ -104,32 +245,596 @@ func ReadRun(e task.Env, id string) (*Run, error) {
 	if r.ID != id {
 		return nil, fmt.Errorf("formula run %s holds run %s", id, r.ID)
 	}
-	refs := make([]task.TaskRef, len(r.Steps))
-	for i, s := range r.Steps {
-		refs[i] = task.TaskRef{ID: s.Task, UUID: s.UUID}
-	}
-	progress, err := task.QueueProgressOf(e, refs)
-	if err != nil {
-		return nil, err
-	}
-	for i, p := range progress {
-		r.Steps[i].State, r.Steps[i].Error = p.State, p.Error
+	if err := r.read(e); err != nil {
+		return nil, fmt.Errorf("formula run %s: %w", id, err)
 	}
 	return &r, nil
 }
 
-func (r *Run) State() task.QueueState {
+// Listed is one run of Runs: the run, or why its run.yaml does not read.
+type Listed struct {
+	ID  string
+	Run *Run
+	Err error
+}
+
+// Runs reads the n runs whose run.yaml changed last, newest first, and counts every run; a run
+// that does not read is listed with its error, never skipped.
+func Runs(e task.Env, n int) ([]Listed, int, error) {
+	ents, err := os.ReadDir(e.Home.FormulaRuns())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0, nil
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	type dated struct {
+		id string
+		at int64
+	}
+	var ids []dated
+	for _, d := range ents {
+		if !d.IsDir() || !runRE().MatchString(d.Name()) {
+			continue
+		}
+		fi, err := os.Stat(e.Home.FormulaRuns(d.Name(), "run.yaml"))
+		if err != nil {
+			continue
+		}
+		ids = append(ids, dated{d.Name(), fi.ModTime().UnixNano()})
+	}
+	slices.SortFunc(ids, func(a, b dated) int { return cmp.Or(cmp.Compare(b.at, a.at), strings.Compare(a.id, b.id)) })
+	out := make([]Listed, 0, min(n, len(ids)))
+	for _, d := range ids[:min(n, len(ids))] {
+		r, err := ReadRun(e, d.id)
+		out = append(out, Listed{ID: d.id, Run: r, Err: err})
+	}
+	return out, len(ids), nil
+}
+
+// read settles r from the queue's progress of each queued task attempt.
+func (r *Run) read(e task.Env) error {
+	var refs []task.TaskRef
+	for _, s := range r.Steps {
+		if a, ok := s.current(); ok && s.kind() == KindTask && a.Queued {
+			refs = append(refs, task.TaskRef{ID: a.Task, UUID: a.UUID})
+		}
+	}
+	progress, err := task.QueueProgressOf(e, refs)
+	if err != nil {
+		return err
+	}
+	by := make(map[task.TaskRef]task.QueueProgress, len(refs))
+	for i, ref := range refs {
+		by[ref] = progress[i]
+	}
+	return r.settle(func(ref task.TaskRef) task.QueueProgress { return by[ref] }, func(ref task.TaskRef) (string, error) {
+		t, err := task.LoadAs(e, ref.ID, ref.UUID)
+		if err != nil {
+			return "", err
+		}
+		return t.HandInSha()
+	}, func(s *RunStep) { r.inspect(e, s) })
+}
+
+// write saves r, whose run lock the caller holds.
+func (r *Run) write(e task.Env) error {
+	return store.WriteYAML(e.Home.FormulaRuns(r.ID, "run.yaml"), r)
+}
+
+func (r *Run) queued() bool {
+	for _, s := range r.Steps {
+		for _, a := range s.Attempts {
+			if a.Queued {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Advance moves each active run one step, as the watcher's pass does: it queues the task steps
+// a branch or join selected, retries those a step's retry allows, and drops a run that can no
+// longer move from the active list. A run that cannot be read or moved is named in the error and
+// left active; the others still move.
+// offer receives candidates for the watcher's task jobs, after releasing the run lock.
+func Advance(e task.Env, offer func(Launch)) error {
+	ents, err := os.ReadDir(e.Home.FormulaRuns(activeDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, d := range ents {
+		id := d.Name()
+		if !runRE().MatchString(id) {
+			continue
+		}
+		var run *Run
+		if err := locked(e, id, func(r *Run) error { run = r; return r.advance(e) }); err != nil {
+			errs = append(errs, fmt.Errorf("formula run %s: %w", id, err))
+		} else if offer != nil {
+			for _, s := range run.Steps {
+				if s.launch != nil {
+					offer(*s.launch)
+				}
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// locked runs f on run id read under its run lock.
+func locked(e task.Env, id string, f func(*Run) error) error {
+	if !runRE().MatchString(id) {
+		return fmt.Errorf("invalid formula run ID %q; use the ID printed by munsu formula run", id)
+	}
+	if _, err := os.Stat(e.Home.FormulaRuns(id, "run.yaml")); err != nil {
+		return err
+	}
+	lk, err := lockRun(e, id)
+	if err != nil {
+		return err
+	}
+	defer store.Unflock(lk)
+	var r Run
+	if err := store.ReadYAML(e.Home.FormulaRuns(id, "run.yaml"), 32<<20, &r); err != nil {
+		return err
+	}
+	if r.ID != id {
+		return fmt.Errorf("formula run %s holds run %s", id, r.ID)
+	}
+	return f(&r)
+}
+
+// advance is Advance of r, whose run lock the caller holds. A new attempt is written to
+// run.yaml before it is queued and marked queued after: a crash between leaves an attempt the
+// next pass gives the queue again under the same id and uuid, which EnqueueBatch takes once.
+// An attempt not started whose step is no longer selected is withdrawn from the queue first,
+// so no task of a branch not taken can start.
+func (r *Run) advance(e task.Env) error {
+	if err := r.read(e); err != nil {
+		return err
+	}
+	if err := r.record(e); err != nil {
+		return err
+	}
+	prefix := strings.ReplaceAll(r.ID, "-", "")
+	added, memo := false, map[string]bool{}
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		if s.kind() != KindTask {
+			continue
+		}
+		a, ok := s.current()
+		switch {
+		case (!ok || a.Withdrawn) && static(r.Steps, s.Step, memo) && s.State != StateSkipped && s.State != StateBlocked:
+			// A step that branches on nothing is queued with the run, after its needs.
+			if err := s.again(e, prefix, i); err != nil {
+				return err
+			}
+			added = true
+		case s.State == StateReady && (!ok || a.Withdrawn):
+			if err := s.again(e, prefix, i); err != nil {
+				return err
+			}
+			added = true
+		case s.retries():
+			if err := s.again(e, prefix, i); err != nil {
+				return err
+			}
+			added = true
+		}
+	}
+	if added {
+		if err := r.write(e); err != nil {
+			return err
+		}
+		if err := r.read(e); err != nil {
+			return err
+		}
+	}
+	withdrawn := false
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		if !s.withdraw {
+			continue
+		}
+		a, _ := s.current()
+		if !a.Withdrawn {
+			s.Attempts[len(s.Attempts)-1].Withdrawn = true
+			if err := r.write(e); err != nil {
+				return err
+			}
+		}
+		if err := task.Withdraw(e, task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil {
+			return fmt.Errorf("step %q: %w", s.ID, err)
+		}
+		withdrawn = true
+	}
+	var batch []task.QueueTask
+	for _, s := range r.Steps {
+		a, ok := s.current()
+		if s.kind() != KindTask || !ok || a.Withdrawn || s.withdraw {
+			continue
+		}
+		// An attempt queued and not started is given again, so a need retried since is its after.
+		if a.Queued && !(added && !s.last.Absent && (s.last.State == task.QueuePending || s.last.State == task.QueueBlocked)) {
+			continue
+		}
+		k := task.QueueTask{TaskRef: task.TaskRef{ID: a.Task, UUID: a.UUID}, Brief: s.Brief, Layout: s.Layout, Harness: s.Harness}
+		if r.gated(s.ID) {
+			k.Workflow = r.ID + "/" + s.ID
+		}
+		for _, id := range s.Needs {
+			if n := r.Steps[stepIndex(r.Steps, id)]; n.kind() == KindTask && n.State != StateSkipped {
+				if na, ok := n.current(); ok {
+					k.After = append(k.After, task.TaskRef{ID: na.Task, UUID: na.UUID})
+				}
+			}
+		}
+		batch = append(batch, k)
+	}
+	if len(batch) > 0 {
+		if err := task.EnqueueBatch(e, r.Project, r.Lead, batch); err != nil {
+			return err
+		}
+		for i := range r.Steps {
+			if n := len(r.Steps[i].Attempts); n > 0 && r.Steps[i].kind() == KindTask && !r.Steps[i].Attempts[n-1].Withdrawn {
+				r.Steps[i].Attempts[n-1].Queued = true
+			}
+		}
+		if err := r.write(e); err != nil {
+			return err
+		}
+	}
+	if len(batch) > 0 || withdrawn {
+		if err := r.read(e); err != nil {
+			return err
+		}
+	}
+	if st := r.State(); st == StateDone || st == StateFailed && !r.retryable() {
+		if err := os.Remove(e.Home.FormulaRuns(activeDir, r.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
+// record writes the outcome inspect read for each check and review step, bound to the task and
+// sha it judged, and settles r again; an approval is recorded only by Confirm.
+func (r *Run) record(e task.Env) error {
+	n := 0
+	for i := range r.Steps {
+		s := &r.Steps[i]
+		if s.decided == "" {
+			continue
+		}
+		if len(s.Attempts) >= maxDecisions {
+			s.Error = fmt.Sprintf("step %q judged %d hand-ins, its most; retry its task step %q", s.ID, maxDecisions, s.Of)
+			continue
+		}
+		o, _ := r.Steps[stepIndex(r.Steps, s.Of)].current()
+		s.Attempts = append(s.Attempts, Attempt{N: len(s.Attempts) + 1, Task: o.Task, UUID: o.UUID, Sha: s.Sha, Outcome: s.decided})
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := r.write(e); err != nil {
+		return err
+	}
+	return r.read(e)
+}
+
+// retries is whether the watcher retries s on its own: its current attempt failed for good,
+// the Human did not discard it, and fewer than its retry attempts ran before.
+func (s *RunStep) retries() bool {
+	ran := 0
+	for _, a := range s.Attempts {
+		if !a.Withdrawn {
+			ran++
+		}
+	}
+	return s.kind() == KindTask && s.State == StateFailed && s.last.Final && !s.last.Discarded && ran <= s.Retry
+}
+
+// retryable is whether the watcher would retry a step of r on its next pass.
+func (r *Run) retryable() bool {
+	return slices.ContainsFunc(r.Steps, func(s RunStep) bool {
+		return s.retries()
+	})
+}
+
+// again adds attempt n+1 of the task step s, at index i, whose current attempt failed for good;
+// a launch that failed leaves its queue entry, which goes first.
+func (s *RunStep) again(e task.Env, prefix string, i int) error {
+	n := len(s.Attempts)
+	if n >= maxAttempts {
+		return fmt.Errorf("step %q has used all %d attempts", s.ID, maxAttempts)
+	}
+	if s.last.Launch {
+		a, _ := s.current()
+		if err := task.DropFailed(e, task.TaskRef{ID: a.Task, UUID: a.UUID}); err != nil {
+			return err
+		}
+	}
+	s.Attempts = append(s.Attempts, Attempt{N: n + 1, Task: attemptTask(prefix, i, n+1), UUID: task.NewUUID()})
+	return nil
+}
+
+// Retry starts a new attempt of the task step step of run id, whose current attempt failed for
+// good or is gone, as a cancel leaves it. An attempt that may still act, or whose end cannot be
+// read, is never replaced.
+func Retry(e task.Env, id, step string) (*Run, error) {
+	var out *Run
+	err := locked(e, id, func(r *Run) error {
+		if err := r.read(e); err != nil {
+			return err
+		}
+		i := stepIndex(r.Steps, step)
+		if i < 0 {
+			return fmt.Errorf("formula run %s has no step %q", id, step)
+		}
+		s := &r.Steps[i]
+		switch {
+		case s.kind() != KindTask:
+			return fmt.Errorf("step %q is a %s step; retry the task step %q it gates", step, s.kind(), s.Of)
+		case s.State != StateFailed:
+			return fmt.Errorf("step %q is %s; only a failed task step is retried", step, s.State)
+		case !s.last.Final && !s.last.Absent:
+			return fmt.Errorf("step %q task %s may still act or cannot be read (%s); munsu ls %s says where it is", step, s.Task, s.last.Error, s.Task)
+		}
+		if err := s.again(e, strings.ReplaceAll(r.ID, "-", ""), i); err != nil {
+			return err
+		}
+		if err := r.write(e); err != nil {
+			return err
+		}
+		if err := store.WriteFile(e.Home.FormulaRuns(activeDir, r.ID), nil, 0o600); err != nil {
+			return err
+		}
+		if err := r.advance(e); err != nil {
+			return err
+		}
+		out = r
+		return nil
+	})
+	return out, err
+}
+
+func (s RunStep) current() (Attempt, bool) {
+	if len(s.Attempts) == 0 {
+		return Attempt{}, false
+	}
+	return s.Attempts[len(s.Attempts)-1], true
+}
+
+// settle gives each step its State, Outcome and Error from its attempts and the progress of
+// their tasks, after checking the frozen graph and its attempts again: a run.yaml that does not
+// hold together is refused, never read as progress.
+func (r *Run) settle(progress func(task.TaskRef) task.QueueProgress, handin func(task.TaskRef) (string, error), inspect func(*RunStep)) error {
+	defs := make([]Step, len(r.Steps))
+	for i, s := range r.Steps {
+		defs[i] = s.Step
+	}
+	if err := validateGraph(defs); err != nil {
+		return err
+	}
+	for _, s := range r.Steps {
+		if limit := map[bool]int{true: maxAttempts, false: maxDecisions}[s.kind() == KindTask]; len(s.Attempts) > limit {
+			return fmt.Errorf("step %q has %d attempts, over %d", s.ID, len(s.Attempts), limit)
+		}
+		if len(s.Fired) > maxDecisions {
+			return fmt.Errorf("step %q exceeds the limit on automatic launches", s.ID)
+		}
+		for _, l := range s.Fired {
+			if !s.Trigger || l.Run != r.ID || l.Step != s.ID || l.Kind != s.Kind || l.UUID == "" || !shaRE().MatchString(l.Sha) || task.ValidateID(l.Task) != nil {
+				return fmt.Errorf("step %q holds an invalid automatic launch", s.ID)
+			}
+		}
+		if p := s.Pending; p != nil && (s.kind() != KindApproval || !slices.Contains(outcomes[KindApproval], p.Outcome) || !runRE().MatchString(p.ID) ||
+			p.UUID == "" || task.ValidateID(p.Task) != nil || !shaRE().MatchString(p.Sha) || p.Revision != len(s.Attempts) || p.Expires.IsZero()) {
+			return fmt.Errorf("step %q holds a pending decision not bound to its attempt, commit, revision and expiry", s.ID)
+		}
+		for j, a := range s.Attempts {
+			switch {
+			case a.N != j+1:
+				return fmt.Errorf("step %q attempt %d is numbered %d", s.ID, j+1, a.N)
+			case s.kind() == KindTask && (a.Outcome != "" || a.Sha != "" || a.UUID == "" || task.ValidateID(a.Task) != nil):
+				return fmt.Errorf("step %q attempt %d is not a task attempt", s.ID, a.N)
+			case s.kind() != KindTask && !slices.Contains(outcomes[s.kind()], a.Outcome):
+				return fmt.Errorf("step %q attempt %d has outcome %q", s.ID, a.N, a.Outcome)
+			case s.kind() != KindTask && (a.UUID == "" || task.ValidateID(a.Task) != nil || !shaRE().MatchString(a.Sha)):
+				return fmt.Errorf("step %q attempt %d is not bound to a task and commit", s.ID, a.N)
+			}
+		}
+	}
+	done := make(map[string]bool, len(r.Steps))
+	var visit func(i int)
+	visit = func(i int) {
+		if done[r.Steps[i].ID] {
+			return
+		}
+		done[r.Steps[i].ID] = true
+		for _, id := range r.Steps[i].edges() {
+			visit(stepIndex(r.Steps, id))
+		}
+		s := &r.Steps[i]
+		s.launch = nil
+		s.settle(r, progress, handin)
+		if inspect != nil && s.kind().gate() && s.Sha != "" {
+			inspect(s)
+		}
+	}
+	for i := range r.Steps {
+		visit(i)
+	}
+	return nil
+}
+
+// settle sets s's state once every step it waits on has its own. The table, in order:
+// a need failed or blocked blocks s; a gate need that ended its other outcome blocks s when
+// no step branches on that outcome, and otherwise counts as skipped, as a plain need on a gate
+// takes only its first outcome; an unsettled need keeps it waiting; a skipped need skips it,
+// under join any only once every need was skipped; a when that does not hold skips it. Only
+// then is s selected. A task step's attempt that has not started while s is not selected (a
+// static step's waits on its needs in the queue), or that was withdrawn, is to be withdrawn; one that started reports its task whatever s's
+// selection, so nothing that may act is hidden.
+func (s *RunStep) settle(r *Run, progress func(task.TaskRef) task.QueueProgress, handin func(task.TaskRef) (string, error)) {
+	s.State, s.Outcome, s.Error, s.Task, s.Sha, s.last, s.withdraw, s.decided = "", "", "", "", "", task.QueueProgress{}, false, ""
+	s.selection(r)
+	a, ok := s.current()
+	if s.kind() != KindTask {
+		if s.State == StateReady {
+			s.gate(r, a, ok, handin)
+		}
+		return
+	}
+	if !ok {
+		return
+	}
+	p := task.QueueProgress{State: task.QueuePending}
+	if a.Queued {
+		p = progress(task.TaskRef{ID: a.Task, UUID: a.UUID})
+	}
+	unstarted := !a.Queued || !p.Absent && (p.State == task.QueuePending || p.State == task.QueueBlocked)
+	switch {
+	case a.Withdrawn && p.Absent:
+		return
+	case a.Withdrawn && unstarted:
+		s.withdraw = true
+		if s.State == StateReady {
+			s.State = StateWaiting
+		}
+	case unstarted && s.State != StateReady && (s.State != StateWaiting || !static(r.Steps, s.Step, map[string]bool{})):
+		// The queue holds a static step to its needs; any other runs only while selected.
+		s.withdraw = true
+	default:
+		s.progress(a, p)
+	}
+}
+
+// selection sets s's state from its needs alone: waiting, skipped, blocked, or ready once s runs.
+func (s *RunStep) selection(r *Run) {
+	of := func(id string) *RunStep { return &r.Steps[stepIndex(r.Steps, id)] }
+	waiting, skipped := false, 0
+	for _, id := range s.Needs {
+		n := of(id)
+		switch {
+		case n.State == StateFailed || n.State == StateBlocked:
+			s.block(id + " " + string(n.State))
+			return
+		case n.State == StateDone && n.kind().gate() && (s.When == nil || s.When.Step != id) && n.Outcome != outcomes[n.kind()][0]:
+			if !r.branches(id, n.Outcome) {
+				s.block(fmt.Sprintf("%s ended %s, and no step branches on it", id, n.Outcome))
+				return
+			}
+			skipped++
+		case n.State == StateSkipped:
+			skipped++
+		case !n.State.settled():
+			waiting = true
+		}
+	}
+	switch {
+	case waiting:
+		s.State = StateWaiting
+	case skipped > 0 && (s.Join != JoinAny || skipped == len(s.Needs)):
+		s.State, s.Error = StateSkipped, "its needs were skipped"
+	case s.When != nil && of(s.When.Step).State == StateSkipped:
+		s.State, s.Error = StateSkipped, s.When.Step+" was skipped"
+	case s.When != nil && of(s.When.Step).Outcome != s.When.Outcome:
+		s.State, s.Error = StateSkipped, fmt.Sprintf("%s ended %s, not %s", s.When.Step, of(s.When.Step).Outcome, s.When.Outcome)
+	default:
+		s.State = StateReady
+	}
+}
+
+// gate sets the state of the selected gate step s from its of step and its current attempt a.
+// An outcome holds while it judged the of step's current task at the sha that task handed in
+// last: a new attempt or a new hand-in leaves s running again, awaiting its outcome there.
+func (s *RunStep) gate(r *Run, a Attempt, ok bool, handin func(task.TaskRef) (string, error)) {
+	o := &r.Steps[stepIndex(r.Steps, s.Of)]
+	switch {
+	case o.State == StateSkipped:
+		s.State, s.Error = StateSkipped, s.Of+" was skipped"
+		return
+	case o.State == StateFailed || o.State == StateBlocked:
+		s.block(s.Of + " " + string(o.State))
+		return
+	case o.State != StateRunning && o.State != StateDone:
+		s.State = StateWaiting
+		return
+	}
+	s.State, s.Task = StateRunning, o.Task
+	sha, err := handin(task.TaskRef{ID: o.Task, UUID: o.uuid()})
+	switch {
+	case err != nil:
+		s.Error = fmt.Sprintf("the hand-in of %s cannot be read: %v", o.Task, err)
+	case sha == "":
+		s.Error = o.Task + " has not handed in yet"
+	case ok && a.Task == o.Task && a.UUID == o.uuid() && a.Sha == sha:
+		s.State, s.Outcome, s.Sha = StateDone, a.Outcome, sha
+	default:
+		s.Sha = sha
+	}
+}
+
+// progress sets s's state from the queue's progress of its task attempt a.
+func (s *RunStep) progress(a Attempt, p task.QueueProgress) {
+	s.Task = a.Task
+	s.last = p
+	s.Error = p.Error
+	switch p.State {
+	case task.QueueDone:
+		s.State = StateDone
+	case task.QueueRunning:
+		s.State = StateRunning
+	case task.QueueFailed:
+		s.State = StateFailed
+	case task.QueueBlocked:
+		s.State = StateBlocked
+	case task.QueuePending, task.QueueReady, task.QueueStarting:
+		s.State = StatePending
+	default:
+		s.State, s.Error = StateFailed, fmt.Sprintf("task %s has no known state %q", a.Task, p.State)
+	}
+}
+
+// uuid is the task run of s's current attempt.
+func (s *RunStep) uuid() string {
+	a, _ := s.current()
+	return a.UUID
+}
+
+// branches is whether a step of r runs when the gate step id ends with outcome.
+func (r *Run) branches(id string, outcome Outcome) bool {
+	return slices.ContainsFunc(r.Steps, func(n RunStep) bool { return n.When != nil && *n.When == When{id, outcome} })
+}
+
+func (s *RunStep) block(why string) { s.State, s.Error = StateBlocked, why }
+
+// State is the run's: running while a step may still move, failed once none may and one
+// failed or was blocked, or a gate ended its other outcome with no step branching on it; else
+// done.
+func (r *Run) State() State {
 	bad := false
 	for _, s := range r.Steps {
 		switch s.State {
-		case task.QueuePending, task.QueueRunning:
-			return task.QueueRunning
-		case task.QueueBlocked, task.QueueFailed:
+		case StateFailed, StateBlocked:
 			bad = true
+		case StateDone:
+			bad = bad || s.kind().gate() && s.Outcome != outcomes[s.kind()][0] && !r.branches(s.ID, s.Outcome)
+		case StateSkipped:
+		default:
+			return StateRunning
 		}
 	}
 	if bad {
-		return task.QueueFailed
+		return StateFailed
 	}
-	return task.QueueDone
+	return StateDone
 }

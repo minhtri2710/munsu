@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -344,6 +345,50 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, marks []taskdir.Mark
 	return pass, fail, in, marks, errors.Join(errs...)
 }
 
+// ReviewHandIn opens the first on-demand round for a workflow revision. It never
+// supersedes a round, changes the revision or implicitly retries required checks.
+func ReviewHandIn(ctx context.Context, e Env, ref TaskRef, workflow, sha string) error {
+	if e.Seat != "" || e.Config == nil {
+		return errors.New("a workflow review needs a lead and a loaded config")
+	}
+	if err := ValidateID(ref.ID); err != nil {
+		return err
+	}
+	lk, err := lockFor(e, ref.ID, "", "")
+	if err != nil {
+		return err
+	}
+	defer lk.Unlock()
+	t, err := loadLocked(e, ref.ID)
+	if err != nil {
+		return err
+	}
+	if err := t.workflowHandIn(ref, workflow, sha); err != nil {
+		return err
+	}
+	if !t.Layout.ReviewOnDemand || t.HandinSeat() == "" {
+		return fmt.Errorf("task %s has no on-demand review", ref.ID)
+	}
+	rs, err := t.dir.Rounds()
+	if err != nil {
+		return err
+	}
+	if len(rs) > 0 && rs[len(rs)-1].Outcome == taskdir.RoundOpen || slices.ContainsFunc(rs, func(rd taskdir.Round) bool { return rd.Sha == sha }) {
+		return nil
+	}
+	if err := t.CheckGate(e, sha); err != nil {
+		return err
+	}
+	if err := t.verify(e, nil, true); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, _, err = t.OpenRound(ctx, e, sha)
+	return err
+}
+
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
 // there first from a clone tree, refused while that tip is the base sha or a sha a round
 // failed (Failed). A managed review, by the seat by of a manage request (lockFor), re-rolls no
@@ -656,9 +701,32 @@ func (t *Task) Usage() (taskdir.Usage, error) {
 // seatSpend is what each of t's seats spent, as Seat.Spent reads it, a seat that spent nothing
 // left out. err joins each seat.yaml or ident that cannot be read.
 func (t *Task) seatSpend() (map[string]taskdir.Usage, error) {
+	seats, err := t.seatCosts()
+	out := map[string]taskdir.Usage{}
+	for _, s := range seats {
+		if s.Err == nil && s.Spent != nil {
+			out[s.Name] = *s.Spent
+		}
+	}
+	return out, err
+}
+
+// seatCost is one seat's spend as Seat.Spent reads it: nil Spent is none counted, which for a
+// seat that is not headless is unmetered, not zero. Err is why its seat.yaml or ident cannot be
+// read.
+type seatCost struct {
+	Name, Role, Harness string
+	Headless            bool
+	Spent               *taskdir.Usage
+	Err                 error
+}
+
+// seatCosts is each seat of t with its spend, the one reading of it seatSpend, ls --spend, a
+// budget and the cost report share; err joins each seat that cannot be read.
+func (t *Task) seatCosts() ([]seatCost, error) {
 	names, err := t.dir.SeatNames()
 	errs := []error{err}
-	out := map[string]taskdir.Usage{}
+	var out []seatCost
 	for _, s := range names {
 		st, err := t.seat(s)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -668,11 +736,16 @@ func (t *Task) seatSpend() (map[string]taskdir.Usage, error) {
 		if err == nil && ierr != nil && !errors.Is(ierr, fs.ErrNotExist) {
 			err = ierr
 		}
+		c := seatCost{Name: s, Headless: t.Headless(s), Err: err}
+		if st != nil {
+			c.Role, c.Harness = st.Role, st.Harness
+		}
 		if err != nil {
 			errs = append(errs, err)
-		} else if sp := st.Spent(t.Headless(s), ierr == nil); sp != nil {
-			out[s] = *sp
+		} else {
+			c.Spent = st.Spent(c.Headless, ierr == nil)
 		}
+		out = append(out, c)
 	}
 	return out, errors.Join(errs...)
 }
@@ -692,26 +765,65 @@ func (t *Task) overBudget(what string) error {
 		return fmt.Errorf("task %s has a budget, and what it spent cannot be read: %w", t.ID, err)
 	}
 	var why string
-	tokens, over := u.InputTokens+u.OutputTokens, u.InputTokens > math.MaxInt64-u.OutputTokens
-	switch {
-	case lim.MaxCostUSD > 0 && u.CostUSD >= lim.MaxCostUSD:
+	switch BudgetOf(lim, u) {
+	case BudgetCostSpent:
 		why = fmt.Sprintf("task %s has spent $%.4f of its max_cost_usd $%.4f", t.ID, u.CostUSD, lim.MaxCostUSD)
-	case lim.MaxTokens > 0 && (over || tokens >= lim.MaxTokens):
-		why = fmt.Sprintf("task %s has spent %d of its max_tokens %d", t.ID, tokens, lim.MaxTokens)
-		if over {
+	case BudgetTokensSpent:
+		why = fmt.Sprintf("task %s has spent %d of its max_tokens %d", t.ID, u.InputTokens+u.OutputTokens, lim.MaxTokens)
+		if u.InputTokens > math.MaxInt64-u.OutputTokens {
 			why = fmt.Sprintf("task %s has spent more tokens than munsu counts, past its max_tokens %d", t.ID, lim.MaxTokens)
 		}
-	case u.Uncollected > 0:
+	case BudgetPending:
 		return &refusal.Refusal{Why: fmt.Sprintf("task %s has a budget, and %s not yet counted, so %s", t.ID, Plural(u.Uncollected, "1 headless run is", fmt.Sprintf("%d headless runs are", u.Uncollected)), what),
 			Step: "the watcher counts a run once it ends; check with munsu ls " + t.ID + ", then try again"}
-	case lim.MaxCostUSD > 0 && u.CostIncomplete > 0:
+	case BudgetCostUnknown:
 		why = fmt.Sprintf("task %s has max_cost_usd $%.4f, and %s did not report its whole cost, so its spend is unknown", t.ID, lim.MaxCostUSD, Count(u.CostIncomplete, "headless run"))
-	case lim.MaxTokens > 0 && u.TokensIncomplete > 0:
+	case BudgetTokensUnknown:
 		why = fmt.Sprintf("task %s has max_tokens %d, and %s did not report all its tokens, so its spend is unknown", t.ID, lim.MaxTokens, Count(u.TokensIncomplete, "headless run"))
 	default:
 		return nil
 	}
 	return &refusal.Refusal{Why: why + ", so " + what, Step: fmt.Sprintf("integrate or stop it with munsu stop %s; raise the limit with %s", t.ID, t.layoutEdit())}
+}
+
+// Budget is where a task's spend stands against its layout's caps, which refuse a new round,
+// headless spawn or restart past them; they stop no run already going.
+type Budget string
+
+const (
+	// BudgetNone is no cap set.
+	BudgetNone          Budget = ""
+	BudgetUnder         Budget = "under"
+	BudgetCostSpent     Budget = "cost_spent"
+	BudgetTokensSpent   Budget = "tokens_spent"
+	BudgetPending       Budget = "pending"
+	BudgetCostUnknown   Budget = "cost_unknown"
+	BudgetTokensUnknown Budget = "tokens_unknown"
+	// BudgetUnreadable is a cap set on a spend that cannot be read, which overBudget refuses on.
+	BudgetUnreadable Budget = "unreadable"
+)
+
+// BudgetOf is where u, a task's whole spend, stands against lim, as overBudget refuses on it: a
+// known part that reaches a cap is spent; else a run not yet counted, or one that did not report
+// what a cap counts, leaves it unknown.
+func BudgetOf(lim layout.Limits, u taskdir.Usage) Budget {
+	if lim.MaxCostUSD == 0 && lim.MaxTokens == 0 {
+		return BudgetNone
+	}
+	tokens, over := u.InputTokens+u.OutputTokens, u.InputTokens > math.MaxInt64-u.OutputTokens
+	switch {
+	case lim.MaxCostUSD > 0 && u.CostUSD >= lim.MaxCostUSD:
+		return BudgetCostSpent
+	case lim.MaxTokens > 0 && (over || tokens >= lim.MaxTokens):
+		return BudgetTokensSpent
+	case u.Uncollected > 0:
+		return BudgetPending
+	case lim.MaxCostUSD > 0 && u.CostIncomplete > 0:
+		return BudgetCostUnknown
+	case lim.MaxTokens > 0 && u.TokensIncomplete > 0:
+		return BudgetTokensUnknown
+	}
+	return BudgetUnder
 }
 
 // Failed refuses a new round on sha while a round of rs, the task's rounds as the new one would

@@ -115,6 +115,55 @@ func TestRequiredChecksGate(t *testing.T) {
 	if err := tk.CheckGate(f.e, sha1); err == nil || !strings.Contains(err.Error(), "required checks blocked") {
 		t.Fatalf("CheckGate(sha1) = %v, want blocked", err)
 	}
+	// Gate names what the evidence of a sha is, and is green only for a passing record bound to
+	// this run and sha, or no checks configured; each other state is beside its nearest green.
+	rec1, err := tk.dir.ReadChecks(sha1)
+	noErr(t, err)
+	for _, c := range []struct {
+		name  string
+		set   func() func()
+		sha   string
+		state GateState
+	}{
+		{"a passing record of this run and sha", nil, sha2, GatePassed},
+		{"a failing record", nil, sha1, GateFailed},
+		{"no record", func() func() {
+			noErr(t, tk.dir.Remove(tk.dir.Checks(sha1)))
+			return func() { noErr(t, tk.dir.WriteChecks(rec1)) }
+		}, sha1, GateMissing},
+		{"a record of another run", func() func() {
+			other := rec1
+			other.UUID, other.Passed, other.Results = "another-run", true, []taskdir.CheckResult{}
+			noErr(t, tk.dir.WriteChecks(other))
+			return func() { noErr(t, tk.dir.WriteChecks(rec1)) }
+		}, sha1, GateStale},
+		{"a record that does not parse", func() func() {
+			noErr(t, os.WriteFile(tk.dir.Checks(sha1), []byte("uuid: [\n"), 0o600))
+			return func() { noErr(t, tk.dir.WriteChecks(rec1)) }
+		}, sha1, GateUnreadable},
+		{"no config.yaml", func() func() {
+			c := f.e.Config
+			f.e.Config = nil
+			return func() { f.e.Config = c }
+		}, sha2, GateUnknown},
+		{"no checks configured", func() func() {
+			p := f.e.Config.Projects["p"]
+			q := p
+			q.RequiredChecks = nil
+			f.e.Config.Projects["p"] = q
+			return func() { f.e.Config.Projects["p"] = p }
+		}, sha1, GateNone},
+	} {
+		undo := func() {}
+		if c.set != nil {
+			undo = c.set()
+		}
+		g := tk.Gate(f.e, c.sha)
+		undo()
+		if g.State != c.state || g.Green() != (c.state == GatePassed || c.state == GateNone) || (g.Err == nil) != g.Green() {
+			t.Errorf("%s: gate %+v, want %s", c.name, g, c.state)
+		}
+	}
 
 	// Dismiss cannot lift round 1 to PASS if required checks evidence for sha2 is removed.
 	noErr(t, tk.dir.AppendRounds(taskdir.Round{N: 1, Sha: sha2, Outcome: taskdir.RoundFail}))
@@ -141,8 +190,8 @@ func TestRequiredChecksGate(t *testing.T) {
 	p := f.e.Config.Projects["p"]
 	p.RequiredChecks[0].Command = []string{"test", "-s", "ok.txt"}
 	f.e.Config.Projects["p"] = p
-	if err := tk.CheckGate(f.e, sha2); err == nil || !strings.Contains(err.Error(), "command changed") {
-		t.Fatalf("CheckGate after command drift = %v, want command changed refusal", err)
+	if g := tk.Gate(f.e, sha2); g.State != GateStale || g.Err == nil || !strings.Contains(g.Err.Error(), "command changed") {
+		t.Fatalf("Gate after command drift = %+v, want a stale gate naming the changed command", g)
 	}
 	rec3, err := RunChecks(context.Background(), f.e, "t1", sha2)
 	noErr(t, err)

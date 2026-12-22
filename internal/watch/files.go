@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/proc"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -73,12 +74,32 @@ func (w *watcher) files() (active, contended bool) {
 	}
 	w.leadPanes(ready)
 	w.sidebar(ready, ps)
-	if _, err := os.Lstat(w.e.Home.Queue()); !errors.Is(err, fs.ErrNotExist) {
+	_, qerr := os.Lstat(w.e.Home.Queue())
+	runs, _ := os.ReadDir(formula.ActiveRuns(w.e.Home))
+	if !errors.Is(qerr, fs.ErrNotExist) || len(runs) > 0 {
 		w.active = true
 		w.job("task queue", key{"queue", ""}, func() {
 			e := w.e
-			var err error
-			w.off(func() { err = task.DispatchQueue(w.ctx, e) })
+			var ferr, err error
+			var launches []formula.Launch
+			// Each formula run queues what its branches selected before the queue dispatches.
+			w.off(func() {
+				ferr = formula.Advance(e, func(l formula.Launch) { launches = append(launches, l) })
+				err = task.DispatchQueue(w.ctx, e)
+			})
+			for _, l := range launches {
+				w.job(l.UUID, key{"formula gate", l.UUID}, func() {
+					env := w.e
+					var gateErr error
+					w.off(func() { gateErr = l.Start(w.ctx, env) })
+					if gateErr != nil {
+						w.log(fmt.Sprintf("formula %s step %s: %v", l.Run, l.Step, gateErr))
+					}
+				})
+			}
+			if ferr != nil {
+				w.once("", key{"formula error", ferr.Error()}, "formula runs: "+ferr.Error())
+			}
 			if err != nil {
 				w.once("", key{"queue error", err.Error()}, "task queue: "+err.Error())
 			}

@@ -38,15 +38,23 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   const start = page.locator("details.start");
   if (!(await start.evaluate((d) => d.open))) await start.locator("summary").click();
   await checkView(page, info, "tasks-start-form");
-  await page.getByLabel("Task id").fill(id);
-  await page.getByLabel("Project").selectOption("app");
-  await page.getByLabel("Brief").fill(brief);
-  await page.getByLabel(/^Layout/).fill("webloop");
+  await start.getByLabel("Task id").fill(id);
+  await start.getByLabel("Project").selectOption("app");
+  await start.getByLabel("Brief").fill(brief);
+  await start.getByLabel(/^Layout/).fill("webloop");
   await page.getByRole("button", { name: "Start", exact: true }).click();
   await expect(page.locator("#start-outcome")).toContainText("Started " + id, { timeout: 60_000 });
   await expect(page.locator(`[data-task="${id}"]`)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator(`[data-lane="running"] [data-task="${id}"]`)).toBeVisible();
   expect(await list.same(), "the task list reloaded the page").toBe(true);
   await checkView(page, info, "tasks-list");
+
+  // The activity of every run follows this one live, each event once.
+  const act = await page.context().newPage();
+  await act.goto(rig.base + "/activity?task=" + id);
+  await expect(act.locator("#activity [data-status]")).toHaveText("live");
+  await expect(act.locator(".activity-rows")).toContainText("task.started");
+  await checkView(act, info, "activity");
 
   // The task page: its seat comes up, and the journal streams.
   await page.getByRole("link", { name: "Open " + id }).click();
@@ -149,6 +157,32 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page.locator(".next")).toContainText("dismiss");
   await expect(round.locator(".note").first()).toContainText("hello.txt says hello");
   await checkView(page, info, "task-round-fail");
+
+  // The review center shows the failed round on its exact sha and opens that hand-in; the task
+  // page's actions stay where they are.
+  const reviews = await page.context().newPage();
+  await reviews.goto(rig.base + "/reviews");
+  const rev = reviews.locator(`[data-review="${id}"]`);
+  await expect(rev).toHaveAttribute("data-in", "changes");
+  await expect(rev).toContainText("1 fail");
+  const sha = await rev.locator("a.mono").getAttribute("title");
+  expect(sha).toMatch(/^[0-9a-f]{40}$/);
+  await checkView(reviews, info, "reviews");
+  await reviews.goto(rig.base + "/agents?harness=fake");
+  await expect(reviews.locator(`[data-agent="${id}/soldier-1"] a.mono[title="${sha}"]`)).toBeVisible();
+  await checkView(reviews, info, "agents");
+  // Cost: the fake seats run in panes, so the run is unmetered, never shown as free.
+  await reviews.goto(rig.base + "/cost?task=" + id + "&by=seat");
+  await expect(reviews.locator("[data-unmetered]")).not.toHaveText("0");
+  await expect(reviews.locator(`[data-group="${id}/soldier-1"]`)).toBeVisible();
+  await expect(reviews.locator("[data-budget]").first()).toBeVisible();
+  await checkView(reviews, info, "cost");
+  await reviews.close();
+  // The activity page streamed the review live, every event of the run once.
+  await expect(act.locator(".activity-rows")).toContainText("round.closed");
+  const seqs = await act.locator(".activity-rows [data-seq]").evaluateAll((li) => li.map((x) => x.dataset.run + ":" + x.dataset.seq));
+  expect(new Set(seqs).size, "an activity event shown twice").toBe(seqs.length);
+  await act.close();
   // The reader's seat name has a dot (reviewer-1.r1), as task ids do. A refresh of the task's
   // state must keep the Dismiss form, and what was typed into it, in place: wait for at least one
   // swap of #task-state (its element is replaced) with the form on the page and filled.
@@ -218,6 +252,16 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   expect(await stop.same(), "the task page reloaded during stop").toBe(true);
   await expect.poll(() => rig.task(id), { message: "munsu ls still lists the task" }).toBeUndefined();
   await checkView(page, info, "task-stopped");
+
+  // The board keeps the stopped run as an archived row that opens that run, not a live card.
+  await page.goto(rig.base + "/");
+  await expect(page.locator(`[data-task="${id}"]`)).toHaveCount(0);
+  const archived = page.locator(`#archive [data-archived="${id}"] a`).first();
+  await expect(archived).toHaveAttribute("href", new RegExp(`^/tasks/${id.replace(".", "\\.")}\\?uuid=.+`));
+  await checkView(page, info, "board-archive");
+  await archived.click();
+  await expect(page.locator("#task-state .pill").first()).toHaveText("stopped");
+  await expect(page.locator("form.send")).toHaveCount(0);
 });
 
 // A stop from the CLI reaches an open task page live: the pill, the actions and a stop preview

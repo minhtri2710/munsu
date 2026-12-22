@@ -3,17 +3,27 @@ package web
 import (
 	"net/url"
 	"strconv"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/task"
 )
 
 type navItem struct {
 	Key, Label, Href string
+	// Desk keeps the item off a phone's tab bar, which holds five; the board links to it there.
+	Desk bool
 }
 
 // nav is the workbench's sections; one without an Href is not built yet and shows as such.
 var nav = []navItem{
-	{"tasks", "Tasks", "/"},
-	{"inbox", "Inbox", "/inbox"},
-	{"devices", "Devices", "/devices"},
+	{"tasks", "Tasks", "/", false},
+	{"reviews", "Reviews", "/reviews", false},
+	{"agents", "Agents", "/agents", false},
+	{"workflows", "Workflows", "/workflows", true},
+	{"activity", "Activity", "/activity", true},
+	{"cost", "Cost", "/cost", true},
+	{"inbox", "Inbox", "/inbox", false},
+	{"devices", "Devices", "/devices", false},
 }
 
 // head is every page's head; term adds xterm.js, its fit addon and the seat terminal's script.
@@ -67,9 +77,9 @@ templ page(title, active string, term bool) {
 									<span class="soon">soon</span>
 								</span>
 							} else if n.Key == active {
-								<a class="nav-item" href={ templ.SafeURL(n.Href) } aria-current="page">{ n.Label }</a>
+								<a class={ "nav-item", templ.KV("desk-only", n.Desk) } href={ templ.SafeURL(n.Href) } aria-current="page">{ n.Label }</a>
 							} else {
-								<a class="nav-item" href={ templ.SafeURL(n.Href) }>{ n.Label }</a>
+								<a class={ "nav-item", templ.KV("desk-only", n.Desk) } href={ templ.SafeURL(n.Href) }>{ n.Label }</a>
 							}
 						}
 					</nav>
@@ -97,6 +107,11 @@ var shortcuts = [][2]string{
 	{"Ctrl K or ⌘ K", "go to a task, page or action"},
 	{"/", "filter the task list, or go to"},
 	{"g t", "tasks"},
+	{"g r", "reviews"},
+	{"g a", "agents"},
+	{"g w", "workflows"},
+	{"g e", "activity (events)"},
+	{"g c", "cost"},
 	{"g i", "inbox"},
 	{"g d", "devices"},
 	{"j / k", "next or previous file of a hand-in"},
@@ -125,15 +140,262 @@ templ overlays() {
 	</dialog>
 }
 
-templ tasksPage(list taskList) {
+// tasksPage is Mission Control: the start form, the board's filters, the board, which refreshes
+// itself, and a page of stopped runs, which does not.
+templ tasksPage(v boardView, projects []string) {
 	@shell("Tasks", "tasks") {
-		@startForm(list.Projects, len(list.Tasks) == 0)
+		@startForm(projects, v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On())
+		<p class="links"><a class="link" href="/activity">Activity of every task</a><a class="link" href="/cost">Cost and budgets</a><a class="link" href="/workflows">Workflow runs</a></p>
+		@boardFilters(v, "/")
 		<label class="filter" data-task-filter>
 			<span class="visually-hidden">Filter tasks</span>
 			<input id="task-filter" type="search" placeholder="Filter tasks  /" autocomplete="off" autocapitalize="off" spellcheck="false"/>
 		</label>
-		@taskSection(list)
+		@taskSection(v)
+		if v.Paged {
+			@archiveSection(v)
+		}
 	}
+}
+
+// boardFilters are the board's filters as a GET form to path, which shows the same read
+// filtered: they choose what is shown and change nothing.
+templ boardFilters(v boardView, path string) {
+	<form class="board-filters" method="get" action={ templ.SafeURL(path) } aria-label="Filters">
+		@pick("project", "Project", v.Filters.Project, v.Projects, "every project")
+		<label>
+			<span>Status</span>
+			<select name="lane">
+				<option value="">every status</option>
+				for _, l := range lanes {
+					<option value={ l.Key } selected?={ l.Key == v.Filters.Lane }>{ l.Title }</option>
+				}
+			</select>
+		</label>
+		@pick("harness", "Harness", v.Filters.Harness, v.Harnesses, "every harness")
+		<div class="form-actions">
+			<button type="submit" class="quiet">Apply</button>
+			if v.Filters.On() {
+				<a class="link" href={ templ.SafeURL(path) }>Clear</a>
+			}
+		</div>
+	</form>
+}
+
+// shownOf is the count line of a filtered list: n, or n of all when filters hide some.
+templ shownOf(n, all int, what string) {
+	<p class="muted count" role="status">
+		if n == all {
+			{ what }: { strconv.Itoa(n) }
+		} else {
+			{ what }: { strconv.Itoa(n) } of { strconv.Itoa(all) }, filtered
+		}
+	</p>
+}
+
+// reviewsPage is the review center: each live run with a hand-in, the exact sha its lane is of,
+// its latest round and verdicts, its required checks on that sha and what blocks it. Acting on
+// one is on its task page, whose actions check the run again.
+templ reviewsPage(v boardView) {
+	@shell("Reviews", "reviews") {
+		@boardFilters(v, "/reviews")
+		{{ rows, all := v.Reviews() }}
+		<section id="reviews" class="board" hx-get={ v.Filters.At("/reviews") } hx-select="#reviews" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+			@shownOf(len(rows), all, "Runs with a hand-in")
+			if len(rows) == 0 {
+				if v.Filters.On() && all > 0 {
+					<p class="muted filters-none">No run matches these filters. <a class="link" href="/reviews">Clear them</a></p>
+				} else {
+					<div class="empty">
+						<p class="empty-title">Nothing to review</p>
+						<p>A run shows here once a seat hands in a commit.</p>
+					</div>
+				}
+			} else {
+				<ul class="rows panel">
+					for _, c := range rows {
+						<li class="row" data-review={ c.ID } data-in={ c.Lane }>
+							<div class="task-main">
+								<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.ID }</a>
+								<span class={ "pill", "pill-" + c.Tone }>{ laneTitle(c.Lane) }</span>
+								if c.Sha != "" {
+									<a class="link mono" title={ c.Sha } href={ templ.SafeURL(c.Handin()) }>{ short(c.Sha) }</a>
+								}
+							</div>
+							if c.State != "" {
+								<p class={ "card-state", "tone-" + c.Tone }>{ c.State }</p>
+							}
+							<dl class="task-meta">
+								<div><dt>project</dt><dd>{ c.Project }</dd></div>
+								if c.Round > 0 {
+									<div><dt>round</dt><dd>{ strconv.Itoa(c.Round) } { c.Outcome }</dd></div>
+									<div><dt>verdicts</dt><dd>{ cmpOr(c.Tally.Verdicts(), "none yet") }</dd></div>
+								} else {
+									<div><dt>round</dt><dd>none</dd></div>
+								}
+								<div><dt>checks</dt><dd data-gate={ string(c.Gate) }>{ cmpOr(string(c.Gate), "unknown") }</dd></div>
+							</dl>
+							if len(c.Warn) > 0 {
+								<ul class="card-notes">
+									for _, w := range c.Warn {
+										<li class="note warn">{ w }</li>
+									}
+								</ul>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+}
+
+// agentsPage is every seat of the live runs: its task, role, harness, state, hold, unacked mail
+// and what of it needs the Human, with its terminal, inbox and its run's latest hand-in.
+templ agentsPage(v boardView) {
+	@shell("Agents", "agents") {
+		@boardFilters(v, "/agents")
+		{{ rows, all := v.Agents() }}
+		<section id="agents" class="board" hx-get={ v.Filters.At("/agents") } hx-select="#agents" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+			@shownOf(len(rows), all, "Seats of live runs")
+			if len(rows) == 0 {
+				if v.Filters.On() && all > 0 {
+					<p class="muted filters-none">No seat matches these filters. <a class="link" href="/agents">Clear them</a></p>
+				} else {
+					<div class="empty">
+						<p class="empty-title">No live seat</p>
+						<p>Seats show here while a task runs.</p>
+					</div>
+				}
+			} else {
+				<ul class="rows panel">
+					for _, a := range rows {
+						<li class="row" data-agent={ a.Card.ID + "/" + a.Seat.Name }>
+							<div class="task-main">
+								<span class="task-id">{ a.Seat.Name }</span>
+								<span class={ "pill", "pill-" + a.Seat.Tone }>{ a.Seat.State }</span>
+								if a.Seat.Hold {
+									<span class="pill pill-warn">on hold</span>
+								}
+								<span class="seat-links">
+									<a class="link" href={ templ.SafeURL(a.Card.Seat(a.Seat.Name, "terminal")) }>Terminal</a>
+									<a class="link" href={ templ.SafeURL(a.Card.Seat(a.Seat.Name, "inbox")) }>
+										Inbox
+										if a.Seat.Unacked > 0 {
+											{ " " + strconv.Itoa(a.Seat.Unacked) }
+										}
+									</a>
+								</span>
+							</div>
+							<dl class="task-meta">
+								<div><dt>task</dt><dd><a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(a.Card.ID)) }>{ a.Card.ID }</a></dd></div>
+								if a.Seat.Role != "" {
+									<div><dt>role</dt><dd>{ a.Seat.Role }</dd></div>
+								}
+								if a.Seat.Harness != "" {
+									<div><dt>harness</dt><dd>{ a.Seat.Harness }</dd></div>
+								}
+								<div><dt>run</dt><dd>{ laneTitle(a.Card.Lane) }</dd></div>
+								if a.Card.Sha != "" {
+									<div><dt>hand-in</dt><dd><a class="link mono" title={ a.Card.Sha } href={ templ.SafeURL(a.Card.Handin()) }>{ short(a.Card.Sha) }</a></dd></div>
+								}
+							</dl>
+							for _, n := range a.Seat.Notes {
+								<p class="note">{ n }</p>
+							}
+						</li>
+					}
+				</ul>
+			}
+		</section>
+	}
+}
+
+// activityPageView is the events of every run, newest first, filtered; the newest page follows
+// new ones live and an older page does not. Events of different runs are in time order for
+// reading only: each run's own order is its seq.
+templ activityPageView(v activityView) {
+	@shell("Activity", "activity") {
+		<form class="board-filters" method="get" action="/activity" aria-label="Filters">
+			@pick("project", "Project", v.Filter.Project, v.Projects, "every project")
+			<label>
+				<span>Task</span>
+				<input name="task" value={ v.Filter.Task } maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="every task"/>
+			</label>
+			@pick("kind", "Kind", v.Kind(), activityKinds, "every kind")
+			<label>
+				<span>Search</span>
+				<input type="search" name="q" value={ v.Filter.Q } maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="seat, detail…"/>
+			</label>
+			<div class="form-actions">
+				<button type="submit" class="quiet">Apply</button>
+				if v.Filter.Project != "" || v.Filter.Task != "" || v.Filter.Q != "" || len(v.Filter.Kinds) > 0 {
+					<a class="link" href="/activity">Clear</a>
+				}
+			</div>
+		</form>
+		<section id="activity" class="panel journal" aria-labelledby="activity-h" data-activity={ v.Stream }>
+			<h2 id="activity-h">
+				if v.Paged {
+					Older events
+				} else {
+					Newest events
+				}
+				if v.Stream != "" {
+					<span class="muted" data-status>connecting</span>
+				}
+			</h2>
+			for _, n := range v.Page.Notes {
+				<p class="note">{ n }</p>
+			}
+			for _, g := range v.Page.Gaps {
+				<p class="note warn" data-gap>{ g }</p>
+			}
+			<ol class="journal-rows activity-rows" data-rows>
+				for _, ev := range v.Page.Events {
+					<li class="journal-row" data-run={ ev.UUID } data-seq={ strconv.FormatInt(ev.Seq, 10) }>
+						<time class="journal-time" datetime={ ev.Time.Format(time.RFC3339Nano) }>{ ev.Time.Format("2006-01-02 15:04:05") }</time>
+						<a class="link mono" href={ templ.SafeURL(pinned("/tasks/"+url.PathEscape(ev.Task), ev.UUID)) }>{ ev.Task }</a>
+						<span class="journal-kind">{ ev.Kind }</span>
+						if who := evWho(ev); who != "" {
+							<span class="journal-who">{ who }</span>
+						}
+						if ev.Detail != "" {
+							<span class="journal-detail">{ ev.Detail }</span>
+						}
+					</li>
+				}
+			</ol>
+			if len(v.Page.Events) == 0 {
+				<p class="muted" data-none>No event matches.</p>
+			}
+			<nav class="links pager" aria-label="Activity pages">
+				if v.Paged {
+					<a class="link" href={ templ.SafeURL(activityHref(v.Filter)) }>Newest</a>
+				}
+				if v.Older != "" {
+					<a class="link" href={ templ.SafeURL(v.Older) }>Older</a>
+				}
+			</nav>
+		</section>
+	}
+}
+
+// pick is a filter's select over opts, its "" option all of them; a value no option names
+// stays offered, so the form shows what the board filters on.
+templ pick(name, label, value string, opts []string, all string) {
+	<label>
+		<span>{ label }</span>
+		<select name={ name }>
+			<option value="">{ all }</option>
+			for _, o := range opts {
+				<option value={ o } selected?={ o == value }>{ o }</option>
+			}
+			if value != "" && !contains(opts, value) {
+				<option value={ value } selected>{ value }</option>
+			}
+		</select>
+	</label>
 }
 
 // startForm is munsu start <id> --project P -m BRIEF [--layout L] [--harness H]; it opens by
@@ -178,47 +440,178 @@ templ startForm(projects []string, open bool) {
 	</details>
 }
 
-// taskSection refreshes itself from the same page every few seconds; htmx swaps only this section.
-templ taskSection(list taskList) {
-	<section id="tasks" class="tasks" hx-get="/" hx-select="#tasks" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
-		if list.Skipped > 0 {
+// taskSection is the board: counts, the watcher, what needs the Human and the lanes. It
+// refreshes itself every few seconds with the page's filters; htmx swaps only this section.
+templ taskSection(v boardView) {
+	<section id="tasks" class="board" hx-get={ v.Filters.Query() } hx-select="#tasks" hx-swap="outerHTML" hx-trigger="every 5s, journal from:body">
+		<dl class="stats" aria-label="Now">
+			<div><dt>active tasks</dt><dd>{ strconv.Itoa(v.Stats.Tasks) }</dd></div>
+			<div><dt>active seats</dt><dd>{ strconv.Itoa(v.Stats.Seats) }</dd></div>
+			<div class={ templ.KV("stat-warn", v.Stats.Needs > 0) }><dt>needs you</dt><dd>{ strconv.Itoa(v.Stats.Needs) }</dd></div>
+			<div><dt>queued</dt><dd>{ strconv.Itoa(v.Stats.Queued) }</dd></div>
+			<div><dt>live spend</dt><dd><a class="link" href="/cost" data-spent>{ v.Stats.Spent }</a></dd></div>
+			<div><dt>watcher</dt><dd><span class={ "pill", "pill-" + watcherTone(v.Watcher) } data-watcher={ v.Watcher }>{ v.Watcher }</span></dd></div>
+		</dl>
+		if v.WatcherNote != "" {
+			<p class="notice" role="status">{ v.WatcherNote }</p>
+		}
+		if v.Skipped > 0 {
 			<p class="notice" role="status">
-				{ strconv.Itoa(list.Skipped) } task
-				if list.Skipped == 1 {
+				{ strconv.Itoa(v.Skipped) } task
+				if v.Skipped == 1 {
 					dir does
 				} else {
 					dirs do
 				}
-				not load; <code>munsu doctor</code> names the step.
+				not load, so no lane shows it; <code>munsu doctor</code> names the step.
 			</p>
 		}
-		if len(list.Tasks) == 0 {
+		if len(v.Attention) > 0 {
+			<section class="panel attention" aria-labelledby="attention-h">
+				<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(len(v.Attention)) }</span></h2>
+				<ul class="attention-list">
+					for _, n := range v.Attention {
+						<li data-need={ n.Task }>
+							if n.Task != "" {
+								<a class="link mono" href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Task }</a>
+							}
+							<span>{ n.Line }</span>
+						</li>
+					}
+				</ul>
+			</section>
+		}
+		if v.QueueNote != "" {
+			<p class="notice">{ v.QueueNote }</p>
+		}
+		if v.Stats.Tasks == 0 && v.Stats.Queued == 0 && !v.Filters.On() {
 			<div class="empty">
 				<p class="empty-title">No live tasks</p>
 				<p>Start one with the form above, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
 			</div>
 		} else {
-			<ul class="task-list">
-				for _, t := range list.Tasks {
-					<li class="task" data-task={ t.ID }>
-						<div class="task-main">
-							<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + t.ID) }>{ t.ID }</a>
-							<span class={ "pill", "pill-" + t.State }><span class="dot" aria-hidden="true"></span>{ t.State }</span>
-							if t.Unreviewed != "" {
-								<span class="pill pill-warn" title={ "hand-in " + t.Unreviewed + " has no review round" }>unreviewed { short(t.Unreviewed) }</span>
+			if v.Filters.On() && v.Total() == 0 {
+				<p class="muted filters-none">No task matches these filters. <a class="link" href="/">Clear them</a></p>
+			}
+			<div class="lanes">
+				for _, l := range v.Lanes {
+					if v.Filters.Lane == "" || v.Filters.Lane == l.Key {
+						<section class={ "lane", templ.KV("lane-empty", len(l.Cards) == 0) } data-lane={ l.Key } aria-labelledby={ "lane-" + l.Key }>
+							<h2 id={ "lane-" + l.Key }>{ l.Title } <span class="muted">{ strconv.Itoa(len(l.Cards)) }</span></h2>
+							if len(l.Cards) == 0 {
+								<p class="muted lane-none">{ l.Empty }</p>
+							} else {
+								<ul class="task-list">
+									for _, c := range l.Cards {
+										@cardItem(c)
+									}
+								</ul>
 							}
+						</section>
+					}
+				}
+			</div>
+		}
+	</section>
+}
+
+// cardItem is a live run, which opens its task page, or a queued start, which is no run yet
+// and has no page.
+templ cardItem(c card) {
+	if c.Queued {
+		<li class="task card" data-queued={ c.ID } data-in={ c.Lane }>
+			<div class="task-main">
+				<span class="task-id">{ c.ID }</span>
+				<span class={ "pill", "pill-" + c.Tone }>queued { c.QState }</span>
+			</div>
+			@cardBody(c)
+		</li>
+	} else {
+		<li class="task card" data-task={ c.ID } data-in={ c.Lane }>
+			<div class="task-main">
+				<a class="task-id task-open" href={ templ.SafeURL("/tasks/" + url.PathEscape(c.ID)) }>{ c.ID }</a>
+				<span class="pill pill-live"><span class="dot" aria-hidden="true"></span>live</span>
+			</div>
+			@cardBody(c)
+		</li>
+	}
+}
+
+templ cardBody(c card) {
+	if c.State != "" {
+		<p class={ "card-state", "tone-" + c.Tone }>{ c.State }</p>
+	}
+	<dl class="task-meta">
+		<div><dt>project</dt><dd>{ c.Project }</dd></div>
+		if c.Layout != "" {
+			<div><dt>layout</dt><dd>{ c.Layout }</dd></div>
+		}
+		if len(c.Harnesses) > 0 {
+			<div><dt>harness</dt><dd>{ joined(c.Harnesses) }</dd></div>
+		}
+	</dl>
+	if len(c.Hints) > 0 || len(c.Warn) > 0 {
+		<ul class="card-notes">
+			for _, h := range c.Hints {
+				<li class="note">{ h }</li>
+			}
+			for _, w := range c.Warn {
+				<li class="note warn">{ w }</li>
+			}
+		</ul>
+	}
+}
+
+// archiveSection is one page of stopped runs, newest first. Each opens its own record by uuid,
+// read-only; none takes an action.
+templ archiveSection(v boardView) {
+	<section id="archive" class="panel" aria-labelledby="archive-h">
+		<h2 id="archive-h">Stopped runs</h2>
+		if v.ArchiveNote != "" {
+			<p class="note warn">{ v.ArchiveNote }</p>
+		}
+		if len(v.Archive) == 0 && v.ArchiveNote == "" {
+			<p class="muted">No stopped run here.</p>
+		} else {
+			<ul class="rows">
+				for _, a := range v.Archive {
+					<li class="row" data-archived={ a.ID }>
+						<div class="task-main">
+							if a.Href != "" {
+								<a class="link mono" href={ templ.SafeURL(a.Href) }>{ a.ID }</a>
+							} else {
+								<span class="task-id">{ a.ID }</span>
+							}
+							<span class="pill pill-stopped">stopped</span>
+							<time class="muted" datetime={ a.At }>{ a.At }</time>
 						</div>
 						<dl class="task-meta">
-							<div><dt>project</dt><dd>{ t.Project }</dd></div>
-							<div><dt>layout</dt><dd>{ t.Layout }</dd></div>
-							<div><dt>host</dt><dd>{ t.Host }</dd></div>
-							if t.Parent != "" {
-								<div><dt>parent</dt><dd>{ t.Parent }</dd></div>
+							if a.Project != "" {
+								<div><dt>project</dt><dd>{ a.Project }</dd></div>
+							}
+							if a.Layout != "" {
+								<div><dt>layout</dt><dd>{ a.Layout }</dd></div>
+							}
+							if a.Why != "" {
+								<div><dt>why</dt><dd>{ a.Why }</dd></div>
 							}
 						</dl>
+						if a.Unreadable != "" {
+							<p class="note warn">its record cannot be read: { a.Unreadable }</p>
+						}
 					</li>
 				}
 			</ul>
+		}
+		if v.ArchiveOff > 0 || v.ArchiveMore > 0 {
+			<nav class="links pager" aria-label="Stopped runs pages">
+				if v.ArchiveOff > 0 {
+					<a class="link" href={ templ.SafeURL(v.ArchiveHref(max(0, v.ArchiveOff-archivePage))) }>Newer</a>
+				}
+				if v.ArchiveMore > 0 {
+					<a class="link" href={ templ.SafeURL(v.ArchiveHref(v.ArchiveMore)) }>Older</a>
+				}
+			</nav>
 		}
 	</section>
 }
@@ -299,7 +692,7 @@ templ taskPage(v detailView) {
 // has an id from domID, which htmx can look up. data-sig changes with the task's state, which
 // app.js reads to clear outcomes it made stale; data-live is gone once the task stops.
 templ taskState(v detailView) {
-	<section id="task-state" class="task-state" hx-get={ "/tasks/" + v.ID } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-live?={ v.Live }>
+	<section id="task-state" class="task-state" hx-get={ v.Href() } hx-trigger={ stateTrigger(v.Live) } hx-swap="outerHTML" data-sig={ v.Sig() } data-live?={ v.Live }>
 		<div class="panel">
 			<div class="task-main">
 				<span class="task-id">{ v.ID }</span>
@@ -313,7 +706,7 @@ templ taskState(v detailView) {
 					<a class="link" href={ templ.SafeURL("/tasks/" + v.ID + "/inbox") }>Lead inbox</a>
 				}
 				if v.HandedIn != "" {
-					<a class="link" href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/handin/" + url.PathEscape(v.HandedIn)) }>Latest hand-in { short(v.HandedIn) }</a>
+					<a class="link" href={ templ.SafeURL(v.Handin(v.HandedIn)) }>Latest hand-in { short(v.HandedIn) }</a>
 				}
 			</p>
 			<dl class="task-meta">
@@ -421,7 +814,7 @@ templ taskState(v detailView) {
 							<div class="task-main">
 								<span class="task-id">round { strconv.Itoa(rd.N) }</span>
 								<span class={ "pill", "pill-" + rd.Tone }>{ rd.Outcome }</span>
-								<a class="link mono" title={ rd.Sha } href={ templ.SafeURL("/tasks/" + url.PathEscape(v.ID) + "/handin/" + url.PathEscape(rd.Sha)) }>{ short(rd.Sha) }</a>
+								<a class="link mono" title={ rd.Sha } href={ templ.SafeURL(v.Handin(rd.Sha)) }>{ short(rd.Sha) }</a>
 							</div>
 							if len(rd.Verdicts) > 0 {
 								<ul class="verdicts">
@@ -519,7 +912,7 @@ templ terminalPage(v termView) {
 
 // outcomeBlock is an action's result or refusal; a stop preview carries the form of the real stop.
 templ outcomeBlock(o outcome) {
-	<div class={ "outcome", "outcome-" + o.Kind } role={ outcomeRole(o.Kind) } data-stale?={ o.Kind != kindDone || o.Confirm != nil }>
+	<div class={ "outcome", "outcome-" + o.Kind } role={ outcomeRole(o.Kind) } data-stale?={ o.Kind != kindDone || o.Confirm != nil || o.Decide != nil }>
 		<p class="outcome-title">{ o.Title }</p>
 		if o.Why != "" {
 			<div class="outcome-why"><span class="label">Why</span><p>{ o.Why }</p></div>
@@ -559,6 +952,13 @@ templ outcomeBlock(o outcome) {
 				<button type="submit" class="danger">Stop { o.Confirm.ID }</button>
 			</form>
 		}
+		if o.Decide != nil {
+			<p class="muted">Confirm until { o.Decide.Until }; a new hand-in, attempt, decision or request since refuses it.</p>
+			<form class="confirm" method="post" action={ templ.SafeURL("/workflows/" + o.Decide.Run + "/steps/" + o.Decide.Step + "/confirm") } hx-post={ "/workflows/" + o.Decide.Run + "/steps/" + o.Decide.Step + "/confirm" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+				<input type="hidden" name="request" value={ o.Decide.ID }/>
+				<button type="submit" class={ templ.KV("primary", o.Decide.Verb == "Approve"), templ.KV("danger", o.Decide.Verb != "Approve") }>Confirm: { o.Decide.Verb } { short(o.Decide.Sha) }</button>
+			</form>
+		}
 		if o.Link != "" && o.Hint == "" {
 			<p><a class="link" href={ templ.SafeURL(o.Link) }>{ o.LinkText }</a></p>
 		}
@@ -583,5 +983,117 @@ templ notFoundPage() {
 			<p class="empty-title">Nothing here</p>
 			<p><a class="link" href="/">Back to tasks</a></p>
 		</div>
+	}
+}
+
+// costPage is what headless runs spent, as munsu ls --spend counts one run: totals, groups and
+// each run with its budget. A pane seat is unmetered: its spend is unknown, never zero.
+templ costPage(v costView) {
+	@shell("Cost", "cost") {
+		{{ f := v.Report.Filter }}
+		<form class="board-filters" method="get" action="/cost" aria-label="Filters">
+			@pick("project", "Project", f.Project, v.Projects, "every project")
+			<label>
+				<span>Task</span>
+				<input name="task" value={ f.Task } maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="every task"/>
+			</label>
+			@pick("harness", "Harness", f.Harness, v.Harnesses, "every harness")
+			<label>
+				<span>Window</span>
+				<select name="window">
+					for _, w := range task.CostWindows {
+						<option value={ w } selected?={ w == f.Window }>{ windowLabel(w) }</option>
+					}
+				</select>
+			</label>
+			<label>
+				<span>Group by</span>
+				<select name="by">
+					for _, b := range task.CostGroups {
+						<option value={ b } selected?={ b == f.By }>{ b }</option>
+					}
+				</select>
+			</label>
+			<div class="form-actions">
+				<button type="submit" class="quiet">Apply</button>
+				if f.Project != "" || f.Task != "" || f.Harness != "" || f.Window != "all" || f.By != "task" {
+					<a class="link" href="/cost">Clear</a>
+				}
+			</div>
+		</form>
+		<section id="cost" class="board" aria-label="Cost">
+			<dl class="stats" aria-label="Spend">
+				<div><dt>cost</dt><dd data-total-cost>{ usageCost(v.Report.Total) }</dd></div>
+				<div><dt>tokens</dt><dd>{ usageTokens(v.Report.Total) }</dd></div>
+				<div><dt>headless runs</dt><dd>{ strconv.Itoa(v.Report.Total.Runs) }</dd></div>
+				<div class={ templ.KV("stat-warn", v.Report.Unmetered > 0) }><dt>unmetered seats</dt><dd data-unmetered>{ strconv.Itoa(v.Report.Unmetered) }</dd></div>
+			</dl>
+			if u := v.Report.Total; u.Incomplete() {
+				<p class="notice" role="status" data-incomplete>
+					The total is a floor:
+					if u.CostIncomplete > 0 {
+						{ strconv.Itoa(u.CostIncomplete) } with cost unknown.
+					}
+					if u.TokensIncomplete > 0 {
+						{ strconv.Itoa(u.TokensIncomplete) } with tokens unknown.
+					}
+					if u.Uncollected > 0 {
+						{ strconv.Itoa(u.Uncollected) } running, not yet counted.
+					}
+				</p>
+			}
+			if v.Report.Unmetered > 0 {
+				<p class="note">Seats in a pane are not metered; their spend is unknown, not zero.</p>
+			}
+			for _, n := range v.Report.Notes {
+				<p class="note">{ n }</p>
+			}
+			<section class="panel" aria-labelledby="groups-h">
+				<h2 id="groups-h">By { f.By } <span class="muted">{ windowLabel(f.Window) }</span></h2>
+				if len(v.Report.Groups) == 0 {
+					<p class="muted" data-none>No spend in this selection.</p>
+				}
+				<ol class="journal-rows cost-rows">
+					for _, g := range v.Report.Groups {
+						<li class="journal-row" data-group={ g.Key }>
+							if g.UUID != "" && f.By == "task" {
+								<a class="link mono" href={ templ.SafeURL(pinned("/tasks/"+url.PathEscape(g.Key), g.UUID)) }>{ g.Key }</a>
+							} else {
+								<span class="mono">{ g.Key }</span>
+							}
+							<span class="cost-num">{ usageCost(g.Usage) }</span>
+							<span class="journal-who">{ usageTokens(g.Usage) } · { task.Count(g.Usage.Runs, "run") }</span>
+							if g.Unmetered > 0 {
+								<span class="journal-who">{ strconv.Itoa(g.Unmetered) } unmetered</span>
+							}
+						</li>
+					}
+				</ol>
+			</section>
+			<section class="panel" aria-labelledby="runs-h">
+				<h2 id="runs-h">Runs and budgets <span class="muted">{ strconv.Itoa(len(v.Report.Runs)) }</span></h2>
+				<p class="muted">A cap refuses a new round, headless spawn or restart once spent; it stops no run already going.</p>
+				<ol class="journal-rows cost-rows">
+					for _, r := range v.Report.Runs {
+						<li class="journal-row" data-run={ r.UUID }>
+							<a class="link mono" href={ templ.SafeURL(pinned("/tasks/"+url.PathEscape(r.Task), r.UUID)) }>{ r.Task }</a>
+							<span class="journal-who">
+								{ r.Project } ·
+								if r.Live {
+									live
+								} else {
+									stopped { r.Stopped.Format("2006-01-02 15:04") }
+								}
+							</span>
+							<span class="cost-num">{ usageCost(r.Spent) }</span>
+							<span class={ "pill", "pill-" + budgetTone(r.Budget) } data-budget={ string(r.Budget) }>{ budgetText(r) }</span>
+							if r.Unreadable != "" {
+								<span class="journal-detail warn">{ r.Unreadable }</span>
+							}
+						</li>
+					}
+				</ol>
+			</section>
+		</section>
 	}
 }

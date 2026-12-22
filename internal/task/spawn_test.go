@@ -553,7 +553,7 @@ func TestReclaimAbandonedCreatingDir(t *testing.T) {
 	batchDir := f.e.Home.Tasks("b1")
 	noErr(t, os.MkdirAll(batchDir, 0o700))
 	noErr(t, store.WriteYAML(filepath.Join(batchDir, creatingMarker), proc.Ident{PID: 99999, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu"}))
-	noErr(t, EnqueueBatch(f.e, "p", []QueueTask{{TaskRef: TaskRef{ID: "b1", UUID: "u-b1"}, Brief: "queued"}}))
+	noErr(t, EnqueueBatch(f.e, "p", "", []QueueTask{{TaskRef: TaskRef{ID: "b1", UUID: "u-b1"}, Brief: "queued"}}))
 	if _, err := os.Lstat(batchDir); !os.IsNotExist(err) {
 		t.Fatalf("abandoned .creating dir survived EnqueueBatch: %v", err)
 	}

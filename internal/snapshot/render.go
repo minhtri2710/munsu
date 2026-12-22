@@ -123,7 +123,7 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 		rest = append(rest, ui.Warn(fmt.Sprintf("%d unacked", s.Unacked)))
 	}
 	if u := s.Usage; u != nil {
-		rest = append(rest, ui.Dim(usageText(*u)))
+		rest = append(rest, ui.Dim(UsageText(*u)))
 	}
 	var progress string
 	switch {
@@ -191,7 +191,7 @@ func UnreviewedLine(t Task) string {
 func roundLine(r Round) string {
 	line := ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(OutcomeKind(r.Outcome), strings.ToUpper(string(r.Outcome)))
 	if r.Usage != nil {
-		line += "  " + ui.Dim(usageText(*r.Usage))
+		line += "  " + ui.Dim(UsageText(*r.Usage))
 	}
 	return line
 }
@@ -209,19 +209,17 @@ func exchangeLine(x Exchange) string {
 	return line + "  " + ui.Warn(wait)
 }
 
-// usageText is u in one line: its tokens and cost, an incomplete one as at least that, then what
-// it leaves out.
 // RenderSpend prints sp, task id's spend: its total, then by seat, harness and round, then each
 // run, and the runs its journal does not break down.
 func RenderSpend(w io.Writer, id string, sp task.Spend) {
-	fmt.Fprintf(w, "%s spent %s\n", ui.Bold(id), usageText(sp.Total))
+	fmt.Fprintf(w, "%s spent %s\n", ui.Bold(id), UsageText(sp.Total))
 	group := func(name string, keys []string, at func(string) taskdir.Usage) {
 		if len(keys) == 0 {
 			return
 		}
 		fmt.Fprintln(w, ui.Bold(name))
 		for _, k := range keys {
-			fmt.Fprintf(w, "  %s  %s\n", k, usageText(at(k)))
+			fmt.Fprintf(w, "  %s  %s\n", k, UsageText(at(k)))
 		}
 	}
 	group("by seat", slices.Sorted(maps.Keys(sp.Seats)), func(k string) taskdir.Usage { return sp.Seats[k] })
@@ -235,7 +233,7 @@ func RenderSpend(w io.Writer, id string, sp task.Spend) {
 		fmt.Fprintln(w, ui.Bold("runs"))
 	}
 	for _, r := range sp.Runs {
-		line := fmt.Sprintf("  %s gen %d %s  %s", r.Seat, r.Gen, r.Harness, usageText(r.Usage))
+		line := fmt.Sprintf("  %s gen %d %s  %s", r.Seat, r.Gen, r.Harness, UsageText(r.Usage))
 		if r.Failed {
 			line += " · failed"
 		}
@@ -244,9 +242,17 @@ func RenderSpend(w io.Writer, id string, sp task.Spend) {
 	for _, s := range slices.Sorted(maps.Keys(sp.Unattributed)) {
 		fmt.Fprintf(w, "%s %s\n", ui.Warn("!"), fmt.Sprintf("%s: %s counted in its total with no run record", s, task.Count(sp.Unattributed[s], "run")))
 	}
+	if len(sp.Unmetered) > 0 {
+		fmt.Fprintf(w, "%s %s run in a pane, which munsu does not meter: their spend is unknown, not zero\n", ui.Warn("!"), strings.Join(sp.Unmetered, ", "))
+	}
+	if len(sp.Unreadable) > 0 {
+		fmt.Fprintf(w, "%s %s cannot be read, so the total leaves them out\n", ui.Warn("!"), strings.Join(sp.Unreadable, ", "))
+	}
 }
 
-func usageText(u taskdir.Usage) string {
+// UsageText is u in one line: its tokens and cost, an incomplete one as at least that, then what it
+// leaves out.
+func UsageText(u taskdir.Usage) string {
 	s := fmt.Sprintf("%d in · %d out tokens · $%.4f", u.InputTokens, u.OutputTokens, u.CostUSD)
 	if u.Incomplete() {
 		s = "at least " + s
@@ -410,7 +416,7 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 			tn.Child(gn)
 		}
 		if t.Usage != nil {
-			tn.Child(node(ui.Bold("usage")+"  "+ui.Dim(usageText(*t.Usage)), depth+1))
+			tn.Child(node(ui.Bold("usage")+"  "+ui.Dim(UsageText(*t.Usage)), depth+1))
 		}
 		if len(t.Exchanges) > 0 || t.ExchangesUnreadable != "" {
 			gn := node(ui.Bold("exchanges"), depth+1)
@@ -526,45 +532,66 @@ func Pills(s Snapshot) []string {
 	return out
 }
 
+// Steps are the lines of s's Needs, which ls prints under its panels.
 func Steps(s Snapshot) []string {
 	var out []string
+	for _, n := range Needs(s) {
+		out = append(out, n.Line)
+	}
+	return out
+}
+
+// Need is one thing in a snapshot that waits on the Human: the live task and seat it is of, ""
+// for none, and its line, which names the step.
+type Need struct {
+	Task, Seat, Line string
+}
+
+// Needs is what in s waits on the Human, in the order ls lists it.
+func Needs(s Snapshot) []Need {
+	var out []Need
+	add := func(id, seat, line string) { out = append(out, Need{id, seat, line}) }
 	if s.ConfigStep != "" {
-		out = append(out, s.ConfigStep)
+		add("", "", s.ConfigStep)
 	}
 	if s.WatcherStep != "" {
-		out = append(out, s.WatcherStep)
+		add("", "", s.WatcherStep)
 	}
 	for _, t := range s.Tasks {
+		id := t.ID
+		if t.Stopped != nil {
+			id = ""
+		}
 		for _, st := range t.Seats {
 			at := t.ID + "/" + st.Name
 			if st.Attention != "" {
-				out = append(out, fmt.Sprintf("%s needs you (%s): munsu attach %s", at, st.Attention, at))
+				add(id, st.Name, fmt.Sprintf("%s needs you (%s): munsu attach %s", at, st.Attention, at))
 			}
 			if st.Hold {
-				out = append(out, fmt.Sprintf("%s is on hold: munsu hold --off %s", at, at))
+				add(id, st.Name, fmt.Sprintf("%s is on hold: munsu hold --off %s", at, at))
 			}
 			if st.Held > 0 {
-				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, task.Count(st.Held, "message"), at))
+				add(id, st.Name, fmt.Sprintf("%s has %s held: munsu release %s", at, task.Count(st.Held, "message"), at))
 			}
 			if st.InboxError != "" {
-				out = append(out, fmt.Sprintf("the inbox of %s cannot be read, so it may hold more unacked mail: %s", at, st.InboxError))
+				add(id, st.Name, fmt.Sprintf("the inbox of %s cannot be read, so it may hold more unacked mail: %s", at, st.InboxError))
 			}
 		}
 		if t.AllDeadNext != "" {
-			out = append(out, t.AllDeadNext)
+			add(id, "", t.AllDeadNext)
 		}
 		if t.Unacked > 0 {
-			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
+			add(id, "", fmt.Sprintf("%s has %s unacked: %s", t.ID, task.Count(t.Unacked, "message"), ui.Tilde(t.UnackedNext)))
 		}
 		if t.InboxError != "" {
-			out = append(out, fmt.Sprintf("the lead inbox of %s cannot be read, so it may hold more unacked mail: %s", t.ID, t.InboxError))
+			add(id, "", fmt.Sprintf("the lead inbox of %s cannot be read, so it may hold more unacked mail: %s", t.ID, t.InboxError))
 		}
 		if t.Unreviewed != "" && t.Stopped == nil {
-			out = append(out, fmt.Sprintf("%s handed in %s, unreviewed: munsu review %s", t.ID, t.Unreviewed, t.ID))
+			add(id, "", fmt.Sprintf("%s handed in %s, unreviewed: munsu review %s", t.ID, t.Unreviewed, t.ID))
 		}
 	}
 	for _, k := range s.Skipped {
-		out = append(out, k.Line())
+		add("", "", k.Line())
 	}
 	if len(s.StoppedMail) > 0 {
 		held := make([]string, len(s.StoppedMail))
@@ -575,7 +602,7 @@ func Steps(s Snapshot) []string {
 			}
 			held[i] = fmt.Sprintf("%s stopped %s (%s) in %s/", g.Task, g.At, n, ui.Tilde(taskdir.Dir(g.Path).Seat(taskdir.Lead).Inbox()))
 		}
-		out = append(out, "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it")
+		add("", "", "stopped tasks hold unacked lead mail: "+strings.Join(held, ", ")+"; read each unacked message in the inbox it names, one with no file of its name in the ack/ dir beside it")
 	}
 	return out
 }

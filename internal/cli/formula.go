@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/formula"
@@ -17,7 +18,19 @@ func (a *app) formulaCmd() *cobra.Command {
 	var opts task.StartOpts
 	var vars []string
 	run := &cobra.Command{Use: "run <name>", Short: "Instantiate a formula for the watcher to run",
-		Long: "Instantiate the formula <name>, as munsu formula list names it, for the watcher to run; it prints the run's id.", Args: args(1, 1),
+		Long: `Instantiate the formula <name>, as munsu formula list names it, for the watcher to run; it prints the run's id.
+The run keeps the steps as they were rendered: a later edit of the formula changes no run.
+
+A task step (kind task, the default) runs its brief as a queued task, done once munsu stop
+ended it and its stop applied. A check, review or approval step gates the hand-in of the task
+step its of names, and ends pass or fail (approval: approved or rejected). Gates observe by
+default. Set trigger: true to run missing configured checks or open an on-demand review once
+per hand-in. A review requires green checks. If interrupted, inspect the task and reconcile
+with munsu check or munsu review; the watcher never repeats an uncertain launch.
+A step with when
+{step, outcome} runs only on that outcome of a gate it needs and is skipped otherwise; a step
+whose needs were skipped is skipped too, and join: any runs it once one need ran and the rest
+were skipped. A failed or blocked need blocks every step after it.`, Args: args(1, 1),
 		Example: `munsu formula run release --project app --var version=1.2.0`,
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
@@ -37,8 +50,79 @@ func (a *app) formulaCmd() *cobra.Command {
 	run.Flags().StringVar(&opts.Project, "project", "", "project to run every step in")
 	run.Flags().StringVar(&opts.Harness, "harness", "", "harness for roles with no harness set")
 	run.Flags().StringArrayVar(&vars, "var", nil, "set a formula variable (name=value, repeatable)")
+	retry := &cobra.Command{Use: "retry <run-id> <step>", Short: "Start a new attempt of a failed task step",
+		Long: `Start a new attempt of the task step <step> of the run <run-id>, once its current attempt
+failed for good (its launch failed, or it stopped other than with munsu stop) or was cancelled.
+An attempt that may still act, or whose end cannot be read, is never replaced. A step's retry:
+N lets the watcher do this itself up to N times, but never for a cancel or a discard.`,
+		Args: args(2, 2), Example: `munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`,
+		RunE: func(_ *cobra.Command, as []string) error {
+			if a.e.Seat != "" {
+				return errors.New("munsu formula retry runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
+			}
+			r, err := formula.Retry(a.e, as[0], as[1])
+			if err != nil {
+				return err
+			}
+			a.queued("the new attempt waits")
+			a.emitFormula(r)
+			return nil
+		}}
+	decide := func(approve bool) *cobra.Command {
+		var ask formula.Ask
+		verb := map[bool]string{true: "approve", false: "reject"}[approve]
+		c := &cobra.Command{Use: verb + " <run-id> <step> --task T --sha SHA --revision N", Short: "Request to " + verb + " the hand-in an approval step awaits",
+			Long: `Request to ` + verb + ` the hand-in the approval step <step> of the run <run-id> awaits. The request is
+bound to what munsu formula status showed: --task is the attempt, --sha its hand-in and --revision
+the step's count of decisions. It decides nothing yet: munsu records it with an id and an expiry it
+sets, and munsu formula confirm with that id applies it. A new hand-in, a new attempt (a retry on the
+same sha included), another decision or a newer request since refuses the confirmation, as does its
+expiry, which bounds only the confirmation: a decision confirmed in time stands. Only the lead
+decides; a seat never does.`,
+			Args: args(2, 2), Example: "munsu formula " + verb + " 838a01ea-7517-4c05-a4f8-c92aba805da1 go --task 838a01ea75174c05a4f8c92aba805da1.1 --sha SHA --revision 0",
+			RunE: func(_ *cobra.Command, as []string) error {
+				ask.Run, ask.Step, ask.Approve = as[0], as[1], approve
+				p, err := formula.Request(a.e, ask, time.Now)
+				if err != nil {
+					return err
+				}
+				a.emit(p, func(w io.Writer) {
+					fmt.Fprintf(w, "Requested: %s %s on %s at %s, revision %d, until %s\n", ask.Step, p.Outcome, p.Task, p.Sha, p.Revision, p.Expires.Local().Format(time.RFC3339))
+					fmt.Fprintf(w, "Confirm with: munsu formula confirm %s %s --request %s\n", ask.Run, ask.Step, p.ID)
+				})
+				return nil
+			}}
+		c.Flags().StringVar(&ask.Task, "task", "", "the attempt's task the step awaits (required)")
+		c.Flags().StringVar(&ask.Sha, "sha", "", "the hand-in sha the step awaits (required)")
+		c.Flags().IntVar(&ask.Revision, "revision", 0, "the step's revision munsu formula status showed (required)")
+		for _, f := range []string{"task", "sha", "revision"} {
+			_ = c.MarkFlagRequired(f)
+		}
+		return c
+	}
+	var request string
+	confirm := &cobra.Command{Use: "confirm <run-id> <step> --request ID", Short: "Apply the decision munsu formula approve or reject requested",
+		Long: `Apply the pending decision --request, which munsu formula approve or reject printed, to the approval
+step <step> of the run <run-id>. It applies once, before its expiry, while the step still awaits that
+attempt, hand-in and revision; otherwise it is refused and nothing changes, and a new request starts
+over. Only the lead decides; a seat never does.`,
+		Args: args(2, 2), Example: "munsu formula confirm 838a01ea-7517-4c05-a4f8-c92aba805da1 go --request 5e0c2f6a-1b7d-4e43-9a51-0d6f3c2b9e10",
+		RunE: func(_ *cobra.Command, as []string) error {
+			r, err := formula.Confirm(a.e, as[0], as[1], request, time.Now)
+			if err != nil {
+				return err
+			}
+			a.emitFormula(r)
+			return nil
+		}}
+	confirm.Flags().StringVar(&request, "request", "", "the request id munsu formula approve or reject printed (required)")
+	_ = confirm.MarkFlagRequired("request")
 	c := group("formula", "Define and run dependency workflows", `munsu formula list
-munsu formula run release --project app --var version=1.2.0`, run,
+munsu formula run release --project app --var version=1.2.0
+munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1
+munsu formula approve 838a01ea-7517-4c05-a4f8-c92aba805da1 go --task TASK --sha SHA --revision 0
+munsu formula confirm 838a01ea-7517-4c05-a4f8-c92aba805da1 go --request ID
+munsu formula retry 838a01ea-7517-4c05-a4f8-c92aba805da1 build`, run, retry, decide(true), decide(false), confirm,
 		&cobra.Command{Use: "list", Short: "List formulas", Args: args(0, 0), Annotations: opens(openHome),
 			Example: `munsu formula list`,
 			RunE: func(*cobra.Command, []string) error {
@@ -70,7 +154,7 @@ munsu formula run release --project app --var version=1.2.0`, run,
 				a.emit(d, func(w io.Writer) { fmt.Fprint(w, esc.Strip(string(b))) })
 				return nil
 			}},
-		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Long: "Show the steps and states of the run <run-id>, which munsu formula run printed.", Args: args(1, 1), Annotations: opens(openHome),
+		&cobra.Command{Use: "status <run-id>", Short: "Show the steps and states of a run", Long: "Show the steps and states of the run <run-id>, which munsu formula run printed.", Args: args(1, 1), Annotations: opens(openWarn),
 			Example: `munsu formula status 838a01ea-7517-4c05-a4f8-c92aba805da1`,
 			RunE: func(_ *cobra.Command, as []string) error {
 				r, err := formula.ReadRun(a.e, as[0])
@@ -87,13 +171,35 @@ munsu formula run release --project app --var version=1.2.0`, run,
 func (a *app) emitFormula(r *formula.Run) {
 	a.emit(struct {
 		*formula.Run
-		State task.QueueState `json:"state"`
+		State formula.State `json:"state"`
 	}{r, r.State()}, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s (%s): %s\n", r.ID, r.Formula, esc.OneLine(r.Project), r.State())
 		for _, s := range r.Steps {
-			fmt.Fprintf(w, "%s %s (%s)", s.ID, s.State, s.Task)
+			fmt.Fprintf(w, "%s %s", s.ID, s.State)
+			if s.Outcome != "" {
+				fmt.Fprintf(w, " %s", s.Outcome)
+			}
+			if s.Task != "" {
+				fmt.Fprintf(w, " (%s", s.Task)
+				if a := len(s.Attempts); a > 1 && (s.Kind == "" || s.Kind == formula.KindTask) {
+					fmt.Fprintf(w, ", attempt %d", a)
+				}
+				fmt.Fprint(w, ")")
+			}
+			if s.Kind != "" && s.Kind != formula.KindTask {
+				fmt.Fprintf(w, " %s of %s", s.Kind, s.Of)
+				if s.Sha != "" {
+					fmt.Fprintf(w, " at %s revision %d", s.Sha, len(s.Attempts))
+				}
+			}
 			if len(s.Needs) != 0 {
 				fmt.Fprintf(w, " needs %s", strings.Join(s.Needs, ", "))
+				if s.Join == formula.JoinAny {
+					fmt.Fprint(w, " (any)")
+				}
+			}
+			if s.When != nil {
+				fmt.Fprintf(w, " when %s is %s", s.When.Step, s.When.Outcome)
 			}
 			if s.Error != "" {
 				fmt.Fprint(w, ": ", esc.OneLine(s.Error))

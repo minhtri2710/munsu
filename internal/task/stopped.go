@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"iter"
 	"os"
 	"path/filepath"
 	"slices"
@@ -435,6 +436,79 @@ func doneAll(e Env) ([]doneEntry, error) {
 	}
 	slices.SortFunc(out, func(a, b doneEntry) int { return strings.Compare(a.name, b.name) })
 	return out, nil
+}
+
+// doneNewest is every record dir in tasks/.done that its .by-id index lists, newest first, ties
+// by name: one read of tasks/.done, then a look at each record's entry, lazily, so a page of the
+// newest costs one look per record it passes, not a read of every id's index dir.
+func doneNewest(e Env) (iter.Seq[doneEntry], error) {
+	rt, err := openDone(e)
+	if rt == nil {
+		return func(func(doneEntry) bool) {}, err
+	}
+	names, err := readRootDirNames(rt, ".")
+	if err != nil {
+		rt.Close()
+		return nil, err
+	}
+	var recs []doneEntry
+	for _, name := range names {
+		if id, sec, ok := doneName(name); ok {
+			recs = append(recs, doneEntry{name, id, time.Unix(sec, 0).UTC()})
+		}
+	}
+	slices.SortFunc(recs, func(a, b doneEntry) int {
+		return cmp.Or(b.at.Compare(a.at), strings.Compare(b.name, a.name))
+	})
+	return func(yield func(doneEntry) bool) {
+		defer rt.Close()
+		for _, r := range recs {
+			if _, lerr := rt.Lstat(filepath.Join(doneByIDDir, r.id, r.name)); lerr == nil && doneDir(rt, r.name) && !yield(r) {
+				return
+			}
+		}
+	}, nil
+}
+
+// Archived is a tasks/.done record as a list of stopped runs shows it: its run's id and uuid,
+// project and layout, when and why it stopped, and why its task.yaml or layout cannot be read,
+// which leaves all but ID and At empty.
+type Archived struct {
+	ID, UUID, Project, Layout, Why string
+	At                             time.Time
+	// Dir is the record's dir.
+	Dir taskdir.Dir
+	Err error
+	t   *Task
+}
+
+// Archive is one page of the tasks/.done records the index lists, newest first: the n records
+// after the first off whose dir is there, and whether older ones follow. It reads tasks/.done's
+// names once and looks up the index entry of only the records it passes, loading only the
+// page's, so a newest page costs one dir read however many tasks stopped.
+func Archive(e Env, off, n int) (page []Archived, more bool, err error) {
+	recs, err := doneNewest(e)
+	if err != nil {
+		return nil, false, err
+	}
+	seen := 0
+	for r := range recs {
+		if seen++; seen <= off {
+			continue
+		}
+		if len(page) == n {
+			return page, true, nil
+		}
+		a := Archived{ID: r.id, At: r.at, Dir: taskdir.Dir(e.Home.Done(r.name))}
+		t, lerr := loadAt(recordPlace(e, r.id, e.Home.Done(r.name)), r.id)
+		if lerr != nil {
+			a.Err = lerr
+		} else {
+			a.UUID, a.Project, a.Layout, a.Why, a.t = t.UUID, t.Project, t.Layout.Name, readReason(t.dir).Text(t.Parent), t
+		}
+		page = append(page, a)
+	}
+	return page, false, nil
 }
 
 // DoneNames is the sorted names of the records tasks/.done/.by-id lists whose dir is there.

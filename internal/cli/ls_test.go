@@ -781,6 +781,7 @@ func TestLsSpendStopped(t *testing.T) {
 	write(t, taskdir.Dir(dir).LayoutYAML(), l)
 	u := taskdir.Usage{InputTokens: 1200, OutputTokens: 300, CostUSD: 0.42, Runs: 1}
 	seatYAML(t, dir, "soldier-1", taskdir.Seat{Role: "soldier", Gen: 1, Usage: &u}, false)
+	seatYAML(t, dir, "reviewer-1.r1", taskdir.Seat{Role: "reviewer", Gen: 1}, false)
 	_, err := taskdir.Dir(dir).AppendEvent(taskdir.Event{
 		Kind: taskdir.EventHeadlessCompleted, Seat: "soldier-1", Gen: 1, Round: 1, Harness: "claude", Usage: &u,
 	})
@@ -790,8 +791,8 @@ func TestLsSpendStopped(t *testing.T) {
 	}
 	var got task.Spend
 	noErr(t, json.Unmarshal(r.out.Bytes(), &got))
-	if got.Total != u || got.Seats["soldier-1"] != u || len(got.Runs) != 1 || got.Runs[0].Usage != u {
-		t.Fatalf("got spend %+v, want total %+v", got, u)
+	if got.Total != u || got.Seats["soldier-1"] != u || len(got.Runs) != 1 || got.Runs[0].Usage != u || !slices.Equal(got.Unmetered, []string{"reviewer-1.r1"}) {
+		t.Fatalf("got spend %+v, want total %+v and reviewer-1.r1 unmetered", got, u)
 	}
 	if code := r.run("ls", "missing", "--spend", "--json"); code != 1 || !strings.Contains(r.err.String(), "no task missing") {
 		t.Fatalf("missing: exit %d, stderr %q", code, r.err.String())

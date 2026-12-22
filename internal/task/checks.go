@@ -30,6 +30,35 @@ const (
 // RunChecks is the lead-only entry point that runs configured required_checks for task id at sha.
 // If sha is empty, it resolves the latest round SHA, unreviewed hand-in SHA, or hand-in branch tip.
 func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord, error) {
+	return runChecks(ctx, e, TaskRef{ID: id}, "", sha)
+}
+
+// CheckHandIn runs only missing or stale checks of the workflow's current hand-in.
+func CheckHandIn(ctx context.Context, e Env, ref TaskRef, workflow, sha string) error {
+	if workflow == "" || ref.UUID == "" || sha == "" {
+		return errors.New("a workflow check needs its attempt and hand-in")
+	}
+	_, err := runChecks(ctx, e, ref, workflow, sha)
+	return err
+}
+
+// workflowHandIn checks ownership under the task lock, not at job submission.
+func (t *Task) workflowHandIn(ref TaskRef, workflow, sha string) error {
+	if workflow == "" || t.Workflow != workflow || t.UUID != ref.UUID || ref.UUID == "" || !taskdir.ValidSHA(sha) {
+		return fmt.Errorf("task %s no longer matches the workflow attempt", ref.ID)
+	}
+	now, err := t.HandInSha()
+	if err != nil {
+		return err
+	}
+	if sha != now {
+		return fmt.Errorf("task %s no longer has hand-in %s", ref.ID, sha)
+	}
+	return nil
+}
+
+func runChecks(ctx context.Context, e Env, ref TaskRef, workflow, sha string) (taskdir.CheckRecord, error) {
+	id := ref.ID
 	if e.Seat != "" {
 		return taskdir.CheckRecord{}, &refusal.Refusal{
 			Why:  fmt.Sprintf("only the lead runs required checks, and %s/%s is a seat", e.Task, e.Seat),
@@ -46,6 +75,15 @@ func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord,
 		return taskdir.CheckRecord{}, stopped(e, id, err)
 	}
 	t, at, err := checksOf(ctx, e, id, sha)
+	if err == nil && workflow != "" {
+		err = t.workflowHandIn(ref, workflow, sha)
+		if err == nil {
+			if g := t.Gate(e, sha); g.State != GateMissing && g.State != GateStale {
+				lk.Unlock()
+				return taskdir.CheckRecord{}, g.Err
+			}
+		}
+	}
 	lk.Unlock()
 	if err != nil {
 		return taskdir.CheckRecord{}, err
@@ -62,6 +100,14 @@ func RunChecks(ctx context.Context, e Env, id, sha string) (taskdir.CheckRecord,
 	}
 	defer lk.Unlock()
 	t, now, err := checksOf(ctx, e, id, sha)
+	if err == nil && workflow != "" {
+		err = t.workflowHandIn(ref, workflow, sha)
+		if err == nil {
+			if g := t.Gate(e, sha); g.State != GateMissing && g.State != GateStale {
+				return rec, g.Err
+			}
+		}
+	}
 	if err == nil && now.Sha != at.Sha {
 		err = &StaleChecks{ID: id, Sha: at.Sha, Why: "the sha to check moved to " + now.Sha}
 	}
@@ -83,25 +129,12 @@ func checksOf(ctx context.Context, e Env, id, sha string) (*Task, ChecksAt, erro
 		return nil, ChecksAt{}, err
 	}
 	if sha == "" {
-		unrev, err := t.Unreviewed()
-		if err != nil {
+		if sha, err = t.HandInSha(); err != nil {
 			return nil, ChecksAt{}, err
 		}
-		rs, err := t.dir.Rounds()
-		if err != nil {
-			return nil, ChecksAt{}, err
-		}
-		switch {
-		case unrev != "":
-			sha = unrev
-		case len(rs) > 0:
-			sha = rs[len(rs)-1].Sha
-		default:
-			if s := t.HandinSeat(); s != "" {
-				sha, err = t.Tip(ctx, e, s)
-				if err != nil {
-					return nil, ChecksAt{}, err
-				}
+		if s := t.HandinSeat(); sha == "" && s != "" {
+			if sha, err = t.Tip(ctx, e, s); err != nil {
+				return nil, ChecksAt{}, err
 			}
 		}
 	}
@@ -113,6 +146,20 @@ func checksOf(ctx context.Context, e Env, id, sha string) (*Task, ChecksAt, erro
 	}
 	at, err := t.ChecksAt(sha)
 	return t, at, err
+}
+
+// HandInSha is t's current hand-in: the latest one no round reviews, else the latest round's
+// sha, "" for none.
+func (t *Task) HandInSha() (string, error) {
+	unrev, err := t.Unreviewed()
+	if unrev != "" || err != nil {
+		return unrev, err
+	}
+	rs, err := t.dir.Rounds()
+	if len(rs) == 0 || err != nil {
+		return "", err
+	}
+	return rs[len(rs)-1].Sha, nil
 }
 
 // ChecksAt is what a run of required checks is bound to, read under the task flock: the task
@@ -248,39 +295,71 @@ func (t *Task) RunRequiredChecks(ctx context.Context, e Env, sha string) (taskdi
 	return taskdir.CheckRecord{UUID: t.UUID, Sha: sha, Passed: allOK, Results: results, At: e.Sys.now().UTC()}, nil
 }
 
+// GateState is what the required-checks evidence of a task's commit says: none are configured,
+// a record bound to the task run and sha passes or fails, or there is no record, a stale one or
+// one that cannot be read. Unknown is a gate read with no config.yaml. Only none and passed let
+// a commit on.
+type GateState string
+
+const (
+	GateNone       GateState = "none"
+	GatePassed     GateState = "passed"
+	GateFailed     GateState = "failed"
+	GateMissing    GateState = "missing"
+	GateStale      GateState = "stale"
+	GateUnreadable GateState = "unreadable"
+	GateUnknown    GateState = "unknown"
+)
+
+// Gate is the required-checks gate of one commit: its state, and the refusal of any state but
+// none or passed.
+type Gate struct {
+	State GateState
+	Err   error
+}
+
+// Green is whether the gate lets the commit on; the zero Gate does not.
+func (g Gate) Green() bool { return g.State == GateNone || g.State == GatePassed }
+
 // CheckGate verifies that every configured required_check for t.Project has a recorded passing
 // result bound to t.UUID and exact commit sha. When no required_checks are configured, it
 // returns nil.
-func (t *Task) CheckGate(e Env, sha string) error {
+func (t *Task) CheckGate(e Env, sha string) error { return t.Gate(e, sha).Err }
+
+// Gate reads the required-checks gate of t at sha, as CheckGate enforces it.
+func (t *Task) Gate(e Env, sha string) Gate {
+	if e.Config == nil {
+		return Gate{GateUnknown, &refusal.Refusal{Why: fmt.Sprintf("required checks for task %s at %s cannot be read: config.yaml does not load", t.ID, sha), Step: "munsu doctor names the step"}}
+	}
 	checks := e.Config.RequiredChecks(t.Project)
 	if len(checks) == 0 {
-		return nil
+		return Gate{State: GateNone}
 	}
 	if !taskdir.ValidSHA(sha) {
-		return &refusal.Refusal{
+		return Gate{GateMissing, &refusal.Refusal{
 			Why:  fmt.Sprintf("required checks for task %s cannot be verified: %q is not a valid 40-hex commit sha", t.ID, esc.OneLine(sha)),
 			Step: fmt.Sprintf("run required checks on a valid commit sha for task %s", t.ID),
-		}
+		}}
 	}
 	rec, err := t.dir.ReadChecks(sha)
 	if errors.Is(err, fs.ErrNotExist) {
-		return &refusal.Refusal{
+		return Gate{GateMissing, &refusal.Refusal{
 			Why:  fmt.Sprintf("required checks have not been recorded for task %s at %s", t.ID, sha),
 			Step: fmt.Sprintf("run required checks for %s at %s before proceeding", t.ID, sha),
-		}
+		}}
 	}
 	if err != nil {
-		return &refusal.Refusal{
+		return Gate{GateUnreadable, &refusal.Refusal{
 			Why:   fmt.Sprintf("required checks evidence for task %s at %s cannot be read: %v", t.ID, sha, err),
 			Step:  fmt.Sprintf("re-run required checks for %s at %s", t.ID, sha),
 			Cause: err,
-		}
+		}}
 	}
 	if rec.UUID != t.UUID || rec.Sha != sha {
-		return &refusal.Refusal{
+		return Gate{GateStale, &refusal.Refusal{
 			Why:  fmt.Sprintf("required checks evidence for task %s at %s is stale or mismatched (got uuid=%q sha=%q)", t.ID, sha, rec.UUID, rec.Sha),
 			Step: fmt.Sprintf("re-run required checks for %s at %s", t.ID, sha),
-		}
+		}}
 	}
 	byName := make(map[string]taskdir.CheckResult, len(rec.Results))
 	for _, r := range rec.Results {
@@ -315,12 +394,18 @@ func (t *Task) CheckGate(e Env, sha string) error {
 		if len(parts) == 0 {
 			parts = append(parts, "record marked passed=false")
 		}
-		return &refusal.Refusal{
+		// A record that fails a check fails the commit; one that only lacks or ran another
+		// command of a configured check is stale.
+		state := GateStale
+		if len(failed) > 0 || len(missing) == 0 && len(drifted) == 0 {
+			state = GateFailed
+		}
+		return Gate{state, &refusal.Refusal{
 			Why:  fmt.Sprintf("required checks blocked task %s at %s (%s)", t.ID, sha, strings.Join(parts, "; ")),
 			Step: fmt.Sprintf("fix the failing checks, commit a new sha, or re-run required checks for %s", t.ID),
-		}
+		}}
 	}
-	return nil
+	return Gate{State: GatePassed}
 }
 
 // checkEnv is the env required checks run with. They run the hand-in's own code, so it is a

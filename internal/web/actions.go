@@ -44,6 +44,13 @@ type outcome struct {
 	Link, LinkText string
 	// Confirm, set on a stop preview, is the real stop's form.
 	Confirm *stopConfirm
+	// Decide, set on a requested workflow decision, is the form that confirms it.
+	Decide *decideConfirm
+}
+
+// decideConfirm confirms the request ID on an approval step, which expires at Until.
+type decideConfirm struct {
+	Run, Step, ID, Verb, Sha, Until string
 }
 
 type stopConfirm struct {

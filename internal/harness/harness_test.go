@@ -907,6 +907,56 @@ func TestAdapterCapabilities(t *testing.T) {
 				tc.isolates, tc.headless, tc.format, tc.busyHook)
 		}
 	}
+	acp := &Adapter{Name: "acp", Command: []string{"agent"}, SessionResume: []string{"--last"}, Headless: &Headless{Format: FormatACP}}
+	const yes, part, no, unknown = CapSupported, CapRestricted, CapUnsupported, CapUnknown
+	for _, tc := range []struct {
+		a        *Adapter
+		headless bool
+		// want is interactive, resume, adopt, lineage, permissions, activity, usage, cost.
+		want [8]CapState
+	}{
+		{claude, false, [8]CapState{yes, yes, yes, part, no, no, no, no}},
+		{claude, true, [8]CapState{no, no, no, part, no, yes, yes, yes}},
+		{codex, false, [8]CapState{yes, no, no, no, no, no, no, no}},
+		{codex, true, [8]CapState{no, no, no, no, no, yes, yes, no}},
+		{load(t, "omp"), false, [8]CapState{yes, yes, no, part, no, no, no, no}},
+		{load(t, "pi"), false, [8]CapState{yes, yes, part, part, no, no, no, no}},
+		{load(t, "pi"), true, [8]CapState{no, no, no, part, no, yes, yes, yes}},
+		{acp, false, [8]CapState{unknown, part, no, no, no, no, no, no}},
+		{acp, true, [8]CapState{no, no, no, no, part, part, part, part}},
+	} {
+		got := map[string]CapState{}
+		for _, c := range tc.a.Capabilities(tc.headless) {
+			if got[c.Name] = c.State; c.State == "" || c.Detail == "" {
+				t.Errorf("%s headless=%v: %q has no state or detail", tc.a.Name, tc.headless, c.Name)
+			}
+		}
+		for i, name := range []string{"interactive", "resume", "adopt", "lineage", "permissions", "activity", "usage", "cost"} {
+			if got[name] != tc.want[i] {
+				t.Errorf("%s headless=%v %s = %q, want %q", tc.a.Name, tc.headless, name, got[name], tc.want[i])
+			}
+		}
+		// Mail rung into a pane, a restart and a git branch are none of these.
+		for _, name := range []string{"steer", "fork", "rewind"} {
+			if got[name] != no {
+				t.Errorf("%s headless=%v %s = %q, want %q", tc.a.Name, tc.headless, name, got[name], no)
+			}
+		}
+		if want := map[bool]CapState{true: part, false: no}[tc.headless && tc.a == acp]; got["interrupt"] != want {
+			t.Errorf("%s headless=%v interrupt = %q, want %q", tc.a.Name, tc.headless, got["interrupt"], want)
+		}
+	}
+	if got := bare.Capabilities(true); got != nil {
+		t.Errorf("an adapter with no headless block has headless capabilities %v", got)
+	}
+	for _, f := range Formats {
+		for name, c := range map[string]capFact{"reports": headlessFormats[f].reports, "usage": headlessFormats[f].usage, "cost": headlessFormats[f].cost,
+			"interrupt": headlessFormats[f].interrupt, "permissions": headlessFormats[f].permissions} {
+			if c.state == "" || c.detail == "" {
+				t.Errorf("format %s declares no %s capability", f, name)
+			}
+		}
+	}
 }
 
 func TestEmptyComposer(t *testing.T) {

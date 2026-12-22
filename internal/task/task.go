@@ -54,7 +54,9 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
-	Sys     *Sys
+	// WorkflowGate refuses a delivery of t at sha that the gates of t.Workflow do not let on.
+	WorkflowGate func(e Env, t *Task, sha string) error
+	Sys          *Sys
 }
 
 // Sys is what munsu reaches past its home, the process table, signals, exec and the host's
@@ -235,6 +237,9 @@ type Task struct {
 	Harness string `yaml:"harness,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
+	// Workflow is the formula run and step, <run>/<step>, whose gates this task's delivery waits
+	// on; Env.WorkflowGate judges it, and a task with one is never delivered without it.
+	Workflow string `yaml:"workflow,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
 	Queued *QueueItem     `yaml:"-"`

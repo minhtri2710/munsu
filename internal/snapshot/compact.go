@@ -181,7 +181,7 @@ func renderTask(w io.Writer, t CompactTask) {
 			line = append(line, task.Count(t.Ended, "ended reader"))
 		}
 		if t.Usage != nil {
-			line = append(line, usageText(*t.Usage))
+			line = append(line, UsageText(*t.Usage))
 		}
 		if t.Stopped != nil {
 			line = append(line, "stopped "+t.Stopped.At, t.Stopped.Why, "record "+ui.Tilde(t.Stopped.Path))

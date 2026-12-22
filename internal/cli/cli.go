@@ -18,6 +18,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/formula"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/refusal"
@@ -308,7 +309,8 @@ func (a *app) leadOnly(action string) error {
 }
 
 func (a *app) env(h store.Home, c *config.Config) {
-	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
+	a.e = task.Env{Home: h, Config: c, Task: a.caller.task, Seat: a.caller.seat, Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys,
+		WorkflowGate: formula.DeliveryGate}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c, a.environ, a.runner)
 	}

@@ -410,6 +410,10 @@ type Spend struct {
 	ByRound      map[int]taskdir.Usage    `json:"by_round"`
 	Runs         []SpendRun               `json:"runs"`
 	Unattributed map[string]int           `json:"unattributed,omitempty"`
+	// Unmetered are the seats that run in a pane, whose spend munsu does not meter: unknown, not
+	// zero. Unreadable are the seats whose seat.yaml or ident cannot be read, left out of Total.
+	Unmetered  []string `json:"unmetered,omitempty"`
+	Unreadable []string `json:"unreadable,omitempty"`
 }
 
 type SpendRun struct {
@@ -418,16 +422,25 @@ type SpendRun struct {
 	Round   int           `json:"round,omitempty"`
 	Harness string        `json:"harness"`
 	Failed  bool          `json:"failed,omitempty"`
+	Time    time.Time     `json:"time"`
 	Usage   taskdir.Usage `json:"usage"`
 }
 
 // Spend reads t's spend from its seats and its journal.
 func (t *Task) Spend() (Spend, error) {
-	seats, err := t.seatSpend()
-	sp := Spend{Seats: seats, ByHarness: map[string]taskdir.Usage{}, ByRound: map[int]taskdir.Usage{}, Runs: []SpendRun{}}
+	costs, err := t.seatCosts()
+	sp := Spend{Seats: map[string]taskdir.Usage{}, ByHarness: map[string]taskdir.Usage{}, ByRound: map[int]taskdir.Usage{}, Runs: []SpendRun{}}
 	errs := []error{err}
-	for _, u := range seats {
-		sp.Total = sp.Total.Add(u)
+	for _, c := range costs {
+		switch {
+		case c.Err != nil:
+			sp.Unreadable = append(sp.Unreadable, c.Name)
+		case c.Spent != nil:
+			sp.Seats[c.Name] = *c.Spent
+			sp.Total = sp.Total.Add(*c.Spent)
+		case !c.Headless:
+			sp.Unmetered = append(sp.Unmetered, c.Name)
+		}
 	}
 	evs, err := t.dir.ReadEvents(0)
 	errs = append(errs, err)
@@ -437,7 +450,7 @@ func (t *Task) Spend() (Spend, error) {
 			continue
 		}
 		u := *ev.Usage
-		sp.Runs = append(sp.Runs, SpendRun{Seat: ev.Seat, Gen: ev.Gen, Round: ev.Round, Harness: ev.Harness, Failed: ev.Detail == "failed", Usage: u})
+		sp.Runs = append(sp.Runs, SpendRun{Seat: ev.Seat, Gen: ev.Gen, Round: ev.Round, Harness: ev.Harness, Failed: ev.Detail == "failed", Time: ev.Time, Usage: u})
 		sp.ByHarness[ev.Harness] = sp.ByHarness[ev.Harness].Add(u)
 		sp.ByRound[ev.Round] = sp.ByRound[ev.Round].Add(u)
 		counted[ev.Seat] += u.Runs

@@ -24,6 +24,8 @@ type Sessions struct {
 	File func(home, cwd, sid string) (string, error)
 	// CwdScoped is a harness that resumes a session only in the dir it ran in.
 	CwdScoped bool
+	// Limit is what holds an adoption back, "" for nothing.
+	Limit string
 }
 
 // ErrNoSessionFile is a session id with no file: a mistyped id, or a conversation that has not
@@ -36,7 +38,7 @@ var stores = map[string]Sessions{
 	"claude": {Running: claudeRunning, File: claudeFile},
 	"pi": {Running: func(string, proc.Ident) (string, error) {
 		return "", errors.New("pi keeps no record of the session a process runs")
-	}, File: piFile, CwdScoped: true},
+	}, File: piFile, CwdScoped: true, Limit: "munsu adopt needs the conversation named with --session, and only a seat in that conversation's own dir takes it over"},
 }
 
 // SessionsOf is a's session_store; ok is false for an adapter that names none.

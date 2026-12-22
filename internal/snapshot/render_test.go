@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
@@ -29,6 +30,13 @@ func TestLines(t *testing.T) {
 	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS   7 in · 3 out tokens · $0.5000", "usage  at least 9 in · 4 out tokens · $0.0000 · incomplete: 1 with cost unknown, 1 not yet counted", "round 3     ‖ OPEN ", "handed in  0123456789ab   ! UNREVIEWED   munsu review u", "u handed in 0123456789abcdef, unreviewed: munsu review u", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO", "0b7c9a52  lead asks \"which config?\"  1 of 2 open: helper-1 · by 2026-12-01T00:10:00Z"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("ls lacks %q:\n%s", want, got)
+		}
+	}
+	b.Reset()
+	RenderSpend(&b, "a", task.Spend{Unmetered: []string{"reviewer-1.r1"}, Unreadable: []string{"soldier-2"}})
+	for _, want := range []string{"reviewer-1.r1 run in a pane", "unknown, not zero", "soldier-2 cannot be read"} {
+		if !strings.Contains(plain(b.String()), want) {
+			t.Errorf("ls --spend lacks %q:\n%s", want, b.String())
 		}
 	}
 }

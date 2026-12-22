@@ -3,6 +3,7 @@ package snapshot
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -93,6 +94,27 @@ func TestBuildSingleIDFastPaths(t *testing.T) {
 	}
 	if len(full.Tasks[0].Seats) != 1 || full.Tasks[0].Seats[0].State != SeatDead || full.Tasks[0].Seats[0].Exit == "" {
 		t.Fatalf("full Build seat = %+v, want SeatDead with exit", full.Tasks[0].Seats)
+	}
+
+	// A uuid reads that run: the live one, an older record, and none for a uuid no run has.
+	for _, c := range []struct{ uuid, state, err string }{{"u-t1", "live", ""}, {"u-t1-old", "stopped", ""}, {"u-none", "", "no task t1"}} {
+		if c.uuid == "u-t1-old" {
+			if err := store.WriteYAML(taskdir.Dir(home.Done("t1.100")).TaskYAML(), task.Task{ID: "t1", UUID: "u-t1-old", Project: "app", Host: "tmux", Plugins: []string{}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		in := in
+		in.UUID = c.uuid
+		s, err := Build(e, in, "t1", "")
+		if c.err != "" {
+			if err == nil || !strings.Contains(err.Error(), c.err) {
+				t.Errorf("uuid %s: err %v, want %q", c.uuid, err, c.err)
+			}
+			continue
+		}
+		if err != nil || len(s.Tasks) != 1 || s.Tasks[0].State != c.state || s.Tasks[0].UUID != c.uuid || s.Tasks[0].Run == nil || s.Tasks[0].Run.UUID != c.uuid {
+			t.Errorf("uuid %s: %v %+v", c.uuid, err, s.Tasks)
+		}
 	}
 
 	// Compact single-ID Build skips task.Records (Older is nil).

@@ -254,7 +254,11 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 			return err
 		}
 	}
-	if cerr := t.CheckGate(e, state.SHA); cerr != nil {
+	cerr := t.CheckGate(e, state.SHA)
+	if cerr == nil {
+		cerr = t.workflowGate(e, state.SHA)
+	}
+	if cerr != nil {
 		state.Checked = now
 		state.Status = esc.OneLine(cerr.Error())
 		if err := t.dir.Mkdir(filepath.Dir(path)); err != nil {
@@ -300,6 +304,18 @@ func (t *Task) deliverWith(ctx context.Context, e Env, name string, now time.Tim
 		state.Status, state.Complete = esc.OneLine(result.Status), result.Complete
 	}
 	return errors.Join(t.dir.WriteYAML(path, state), result.Failed)
+}
+
+// workflowGate refuses a delivery of t at sha that its formula run's gates do not let on, and
+// any delivery of a workflow task when no gate is there to judge it.
+func (t *Task) workflowGate(e Env, sha string) error {
+	if t.Workflow == "" {
+		return nil
+	}
+	if e.WorkflowGate == nil {
+		return &refusal.Refusal{Why: fmt.Sprintf("task %s is gated by formula run %s, which this munsu cannot read", t.ID, t.Workflow), Step: "deliver it from munsu, whose watcher reads formula runs"}
+	}
+	return e.WorkflowGate(e, t, sha)
 }
 
 // due is whether a poll of state is due at now; only a live task's poll may first pin its SHA.
@@ -436,6 +452,9 @@ func RetryDelivery(ctx context.Context, e Env, id, pluginName string) (DeliveryR
 	if err := t.CheckGate(e, latest.Sha); err != nil {
 		return DeliveryRetryResult{}, err
 	}
+	if err := t.workflowGate(e, latest.Sha); err != nil {
+		return DeliveryRetryResult{}, err
+	}
 
 	path := t.dir.Delivery(pluginName)
 	state, err := readDelivery(t.dir, pluginName)
@@ -487,9 +506,35 @@ func RetryDelivery(ctx context.Context, e Env, id, pluginName string) (DeliveryR
 
 func (t *Task) DeliveryStatus() map[string]string {
 	out := map[string]string{}
+	for _, d := range t.Deliveries() {
+		if d.Err == nil && d.Status != "" {
+			out[d.Plugin] = d.Status
+		}
+	}
+	return out
+}
+
+// Delivered is a delivery plugin's record of t: the sha it polls, its status, whether the hook
+// said that sha is delivered, whether an attempt's outcome is uncertain or one is in flight, and
+// why the record cannot be read. A plugin with no record has none.
+type Delivered struct {
+	Plugin, SHA, Status           string
+	Complete, Uncertain, InFlight bool
+	Err                           error
+}
+
+// Deliveries are the delivery records of t's plugins, in t.Plugins order.
+func (t *Task) Deliveries() []Delivered {
+	var out []Delivered
 	for _, name := range t.Plugins {
-		if state, err := readDelivery(t.dir, name); err == nil && state.Status != "" {
-			out[name] = esc.OneLine(state.Status)
+		state, err := readDelivery(t.dir, name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			out = append(out, Delivered{Plugin: name, Err: err})
+		default:
+			out = append(out, Delivered{Plugin: name, SHA: state.SHA, Status: esc.OneLine(state.Status), Complete: state.Complete,
+				Uncertain: state.Uncertain, InFlight: state.InFlight != nil})
 		}
 	}
 	return out

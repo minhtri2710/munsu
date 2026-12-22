@@ -9,7 +9,7 @@ import (
 // handinPage is a hand-in's change from the task's base and its required-checks record.
 templ handinPage(v handinView) {
 	@shell("Hand-in "+short(v.Sha), "tasks") {
-		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL("/tasks/" + v.ID) }>{ v.ID }</a> / <span>hand-in { short(v.Sha) }</span></p>
+		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL(v.Back) }>{ v.ID }</a> / <span>hand-in { short(v.Sha) }</span></p>
 		<section class="panel" aria-labelledby="handin-h">
 			<h2 id="handin-h">Hand-in</h2>
 			<dl class="task-meta">

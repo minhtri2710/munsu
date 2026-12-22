@@ -260,7 +260,7 @@ func (a *app) printOpen(codes *device.Pairing, at net.Addr, tlsOn bool) error {
 // request from an address other than loopback. codes are the one-time codes of the workbench's
 // /open link.
 func serveHandler(h store.Home, creds *api.Creds, lan *web.LAN, codes *device.Pairing, load func() (task.Env, error), logger *log.Logger) (http.Handler, error) {
-	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger),
+	wb, err := web.New(web.Config{Home: h, Load: load, Log: logger, LAN: lan, Events: api.EventsHandler(h, logger), Activity: api.ActivityHandler(h, logger),
 		Open: &web.LocalOpen{Codes: codes, Token: func() string { return creds.Load().Token }},
 		Auth: func(token string) bool {
 			got, want := sha256.Sum256([]byte(token)), sha256.Sum256([]byte(creds.Load().Token))

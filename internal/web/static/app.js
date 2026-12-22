@@ -71,15 +71,17 @@
     source.addEventListener("message", take);
   }
 
-  // The task page's state section carries data-sig, which changes with the task's state, and
-  // data-live while the task is live. When the sig changes, a refusal or a stop preview the page
-  // shows answers a state that is gone, so it goes. Once the task stops (no data-live, or an inbox
-  // section marked data-ended), the forms only a live task takes go too.
+  // The task page's state section, and a workflow run's, carries data-sig, which changes with its
+  // state; the task page's carries data-live while the task is live. When the sig changes, a
+  // refusal or a stop preview the page shows answers a state that is gone, so it goes. Once the
+  // task stops (no data-live, or an inbox section marked data-ended), the forms only a live task
+  // takes go too.
   var sig = null;
   function settle() {
     var state = document.getElementById("task-state");
-    if (state) {
-      var now = state.dataset.sig;
+    var signed = state || document.getElementById("workflow-state");
+    if (signed) {
+      var now = signed.dataset.sig;
       if (sig !== null && now !== sig) {
         document.querySelectorAll("#outcome [data-stale], #inbox-outcome [data-stale], #send-outcome [data-stale]").forEach(function (el) { el.remove(); });
       }
@@ -91,17 +93,17 @@
   }
   document.addEventListener("htmx:afterSettle", settle);
 
-  // The task list's filter keeps to the rows whose id, project or layout has every word typed,
-  // and filters again when the list refreshes.
+  // The board's text filter keeps to the cards whose id, state, project, layout or harness has
+  // every word typed, and filters again when the board refreshes.
   function filterTasks() {
     var input = document.getElementById("task-filter");
     var list = document.getElementById("tasks");
     if (!input || !list) return;
     var words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
     var shown = 0;
-    var rows = list.querySelectorAll(".task[data-task]");
+    var rows = list.querySelectorAll(".task[data-task], .task[data-queued]");
     rows.forEach(function (row) {
-      var text = (row.dataset.task + " " + row.querySelector(".task-meta").textContent).toLowerCase();
+      var text = ((row.dataset.task || row.dataset.queued) + " " + row.textContent).toLowerCase();
       var hit = words.every(function (w) { return text.indexOf(w) >= 0; });
       row.hidden = !hit;
       if (hit) shown++;
@@ -123,6 +125,21 @@
   });
   document.addEventListener("htmx:afterSettle", filterTasks);
 
+  // A refresh swaps the board, reviews or agents section whole; a link focused in it stays
+  // focused, found again by its href, so the keyboard does not lose its place every few seconds.
+  var refocus = null;
+  document.addEventListener("htmx:beforeSwap", function (e) {
+    var a = document.activeElement;
+    refocus = a && a.getAttribute && e.detail.target.contains(a) ? a.getAttribute("href") : null;
+  });
+  document.addEventListener("htmx:afterSettle", function () {
+    if (!refocus) return;
+    var href = refocus;
+    refocus = null;
+    var to = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) { return a.getAttribute("href") === href; });
+    if (to) to.focus({ preventScroll: true });
+  });
+
   // A hand-in's files collapse and expand together.
   document.addEventListener("click", function (e) {
     var b = e.target.closest && e.target.closest("[data-files]");
@@ -131,8 +148,55 @@
     document.querySelectorAll("details.diff-file").forEach(function (d) { d.open = open; });
   });
 
+  // The activity page follows every run's new events: each streamed event's id is the cursor just
+  // past it, which EventSource sends back as Last-Event-ID when it reconnects, so a reconnect
+  // neither repeats nor skips. A run seen in the page is matched by uuid and seq, never twice.
+  function followActivity(section) {
+    var list = section.querySelector("[data-rows]");
+    var status = section.querySelector("[data-status]");
+    var seen = {};
+    list.querySelectorAll("[data-run]").forEach(function (li) { seen[li.dataset.run + ":" + li.dataset.seq] = true; });
+    var source = new EventSource(section.dataset.activity);
+    function say(text) { if (status) status.textContent = text; }
+    source.addEventListener("open", function () { say("live"); });
+    source.addEventListener("error", function () {
+      say(source.readyState === EventSource.CLOSED ? "disconnected; reload the page" : "reconnecting");
+    });
+    function noteRow(cls, text) {
+      var p = document.createElement("p");
+      p.className = cls;
+      p.textContent = text;
+      list.parentNode.insertBefore(p, list);
+    }
+    source.addEventListener("activity", function (msg) {
+      var ev;
+      try { ev = JSON.parse(msg.data); } catch (_) { return; }
+      var key = ev.uuid + ":" + ev.seq;
+      if (typeof ev.seq !== "number" || seen[key]) return;
+      seen[key] = true;
+      var li = row(ev);
+      li.dataset.run = ev.uuid;
+      li.dataset.seq = String(ev.seq);
+      var a = document.createElement("a");
+      a.className = "link mono";
+      a.href = "/tasks/" + encodeURIComponent(ev.task) + "?uuid=" + encodeURIComponent(ev.uuid);
+      a.textContent = ev.task;
+      li.insertBefore(a, li.children[1] || null);
+      list.insertBefore(li, list.firstChild);
+      var none = section.querySelector("[data-none]");
+      if (none) none.remove();
+    });
+    source.addEventListener("gap", function (msg) {
+      try { noteRow("note warn", JSON.parse(msg.data).note); } catch (_) {}
+    });
+    source.addEventListener("resync", function (msg) {
+      try { noteRow("note warn", JSON.parse(msg.data).note + " (followed from now)"); } catch (_) {}
+    });
+  }
+
   function init() {
     document.querySelectorAll("[data-events]").forEach(follow);
+    document.querySelectorAll("[data-activity]:not([data-activity=''])").forEach(followActivity);
     settle();
     filterTasks();
   }

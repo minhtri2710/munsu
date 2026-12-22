@@ -312,6 +312,59 @@ func TestTaskActions(t *testing.T) {
 	uuid := func() string { return r.uuid(t) }
 	const reader = "reviewer-1.r1"
 	zero := strings.Repeat("0", 40)
+	board := func() call { return call{"GET", "/", map[string]string{"HX-Request": "true"}, nil} }
+	reviews := func() call { return call{"GET", "/reviews", nil, nil} }
+	agents := func() call { return call{"GET", "/agents", nil, nil} }
+	in := func(lane string) string { return "data-task=\"fix.login\" data-in=\"" + lane + "\"" }
+	// run is the uuid of the run the board rows read, kept for its record once it stops.
+	run := ""
+	live := func() *task.Task {
+		tk, err := task.Load(task.Env{Home: r.h}, "fix.login")
+		noErr(t, err)
+		return tk
+	}
+	cfg, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	// gate sets the project's required checks and what checks/<sha>.yaml of the round's sha holds:
+	// "" none, else the record's uuid, or "corrupt"; failed records the check failing.
+	gate := func(checks bool, rec string, failed bool) func() {
+		return func() {
+			body := string(cfg)
+			if checks {
+				body += "    required_checks: [{name: unit, command: [\"true\"]}]\n"
+			}
+			noErr(t, os.WriteFile(r.h.Config(), []byte(body), 0o600))
+			d := live().Dir()
+			_ = os.Remove(d.Checks(r.sha))
+			if rec == "{run}" {
+				rec = run
+			}
+			switch rec {
+			case "":
+			case "corrupt":
+				noErr(t, os.MkdirAll(filepath.Dir(d.Checks(r.sha)), 0o700))
+				noErr(t, os.WriteFile(d.Checks(r.sha), []byte("uuid: [\n"), 0o600))
+			default:
+				noErr(t, d.WriteChecks(taskdir.CheckRecord{UUID: rec, Sha: r.sha, Passed: !failed, At: time.Now(),
+					Results: []taskdir.CheckResult{{Name: "unit", Command: []string{"true"}, OK: !failed, ExitCode: map[bool]int{true: 1}[failed]}}}))
+			}
+		}
+	}
+	// deliver gives the run delivery plugin deliv and its record on sha, complete or not; with no
+	// sha it takes the plugin off again.
+	deliver := func(sha string, complete bool) func() {
+		return func() {
+			tk := live()
+			tk.Plugins = nil
+			if sha != "" {
+				tk.Plugins = []string{"deliv"}
+				noErr(t, os.MkdirAll(filepath.Dir(tk.Dir().Delivery("deliv")), 0o700))
+				noErr(t, store.WriteYAML(tk.Dir().Delivery("deliv"), map[string]any{"sha": sha, "status": "merged into main", "complete": complete}))
+			}
+			noErr(t, store.WriteYAML(tk.Dir().TaskYAML(), tk))
+		}
+	}
+	pending := func() string { return filepath.Join(live().SeatDir("soldier-1").Handin(), "req-1") }
 
 	for _, c := range []struct {
 		name   string
@@ -332,14 +385,45 @@ func TestTaskActions(t *testing.T) {
 			[]string{"<!doctype html>", ">Why<", "task fix.login exists", ">Next step<", "open fix.login to work on it", "href=\"/tasks/fix.login\"", "Or in a terminal", "munsu start fix.login"}, []string{">Back<"}},
 		{"task page shows the seat", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"data-seat=\"soldier-1\"", "alive", "fake", "direct", "main", "No review round yet", "data-events=", "/review", "/stop/preview", "class=\"next\"", "No hand-in yet"}, nil},
+		{"board runs a task with no hand-in", func() { run = uuid() }, board, 200,
+			[]string{in("running"), "no hand-in yet", "1 of 1 seats alive", "active tasks</dt><dd>1<", "active seats</dt><dd>1<", "data-spent>none metered<", "data-watcher=\"ready\"", "data-lane=\"delivered\""},
+			[]string{"id=\"archive\""}},
+		{"activity lists the run's events by its uuid", nil, func() call { return call{"GET", "/activity?task=fix.login", nil, nil} }, 200,
+			[]string{"data-run=\"{run}\" data-seq=\"1\"", "task.started", "href=\"/tasks/fix.login?uuid={run}\"", "Newest events"}, []string{"data-activity=\"/activity/events"}},
+		{"activity refuses a kind no journal records", nil, func() call { return call{"GET", "/activity?kind=task.exploded", nil, nil} }, 400, []string{"not an event kind"}, nil},
+		{"activity refuses a page munsu did not give", nil, func() call { return call{"GET", "/activity?before=forged", nil, nil} }, 400, []string{"open the newest page"}, nil},
+		{"cost counts the pane seat unmetered, not free", nil, func() call { return call{"GET", "/cost?by=seat", nil, nil} }, 200,
+			[]string{"data-group=\"fix.login/soldier-1\"", "data-unmetered>1<", "not metered", "data-total-cost>none metered<", "data-run=\"{run}\"", "data-budget=\"\"", "no cap"}, []string{"data-incomplete"}},
+		{"cost refuses a window it has not", nil, func() call { return call{"GET", "/cost?window=1y", nil, nil} }, 400, []string{"window"}, nil},
+		{"reviews lists no run without a hand-in", nil, reviews, 200, []string{"Nothing to review", "Runs with a hand-in: 0<", "href=\"/reviews\" aria-current=\"page\"", "hx-get=\"/reviews\""}, []string{"data-review="}},
+		{"agents lists each seat with its terminal and inbox", nil, agents, 200,
+			[]string{"data-agent=\"fix.login/soldier-1\"", ">alive<", "href=\"/tasks/fix.login/seats/soldier-1/terminal\"", "href=\"/tasks/fix.login/seats/soldier-1/inbox\"", "fake", "Seats of live runs: 1<"},
+			[]string{"hand-in</dt>"}},
+		{"agents filters seats by harness and counts what it hides", nil, func() call { return call{"GET", "/agents?harness=other", nil, nil} }, 200,
+			[]string{"Seats of live runs: 0 of 1, filtered", "No seat matches these filters", "hx-get=\"/agents?harness=other\""}, []string{"data-agent="}},
+		{"reviews refuses a lane it has none of", nil, func() call { return call{"GET", "/reviews?lane=merged", nil, nil} }, 400, []string{"is not a lane", "href=\"/reviews\""}, nil},
+		{"board refuses a lane it has none of", nil, func() call { return call{"GET", "/?lane=merged", hx, nil} }, 400, []string{"is not a lane"}, nil},
+		{"board filters to a lane and a harness", nil, func() call { return call{"GET", "/?lane=running&harness=fake", hx, nil} }, 200,
+			[]string{in("running"), "hx-get=\"/?harness=fake&amp;lane=running\""}, []string{"data-lane=\"review\""}},
+		{"board filters out another project", nil, func() call { return call{"GET", "/?project=web", hx, nil} }, 200,
+			[]string{"No task matches these filters", "data-lane=\"running\""}, []string{"data-task=\"fix.login\""}},
 		{"review before a hand-in is refused", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 409,
 			[]string{">Why<", "handed nothing in", ">Next step<", "open a review round from it", "Or in a terminal", "munsu review fix.login"}, []string{">Back<"}},
-		{"review of a hand-in opens a round", func() {
+		{"board shows a hand-in the watcher holds as checking", func() {
+			noErr(t, os.MkdirAll(filepath.Dir(pending()), 0o700))
+			noErr(t, os.WriteFile(pending(), []byte("sha: "+r.sha+"\n"), 0o600))
+		}, board, 200, []string{in("checking"), "the watcher checks soldier-1"}, nil},
+		{"board shows a hand-in no round judged as in review", func() {
+			noErr(t, os.Remove(pending()))
 			e := task.Env{Home: r.h, Sys: task.OS()}
-			tk, err := task.Load(e, "fix.login")
-			noErr(t, err)
-			noErr(t, tk.TakeHandin(e, r.sha))
-		}, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 200, []string{"Round 1 opened"}, nil},
+			noErr(t, live().TakeHandin(e, r.sha))
+		}, board, 200, []string{in("review"), "is unreviewed", "munsu review fix.login"}, nil},
+		{"review of a hand-in opens a round", nil, func() call { return call{"POST", "/tasks/fix.login/review", hx, nil} }, 200, []string{"Round 1 opened"}, nil},
+		{"board shows an open round as in review", nil, board, 200, []string{in("review"), "round 1 is open"}, nil},
+		{"reviews shows the open round's exact sha and its pending reader", nil, reviews, 200,
+			[]string{"data-review=\"fix.login\" data-in=\"review\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\"", "1 open", "1 pending", "data-gate=\"none\"", "Runs with a hand-in: 1<"}, nil},
+		{"agents links a seat to its run's latest hand-in", nil, agents, 200,
+			[]string{"data-agent=\"fix.login/soldier-1\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\"", "In review"}, nil},
 		{"htmx refresh of the page is its state alone", func() {
 			// The reader fails the round, as munsu done and the watcher record it.
 			tk, err := task.Load(task.Env{Home: r.h}, "fix.login")
@@ -357,6 +441,24 @@ func TestTaskActions(t *testing.T) {
 		}, 200, []string{"FAIL dismissed", "round 1 passed on " + r.sha}, nil},
 		{"page shows the dismissal and offers no second one", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"PASS", "dismissed: the retry is intended", "Round 1 passed"}, []string{"id=\"dismiss__"}},
+		{"board shows a pass with no required checks as ready", nil, board, 200, []string{in("ready"), "round 1 passed"}, nil},
+		{"board keeps a pass with no checks record out of ready", gate(true, "", false), board, 200, []string{in("checking"), "required checks are missing", "have not been recorded"}, []string{in("ready")}},
+		{"board keeps a pass whose checks record does not parse out of ready", gate(true, "corrupt", false), board, 200, []string{in("checking"), "required checks are unreadable"}, []string{in("ready")}},
+		{"reviews shows the unreadable checks and the dismissed FAIL", nil, reviews, 200,
+			[]string{"data-review=\"fix.login\" data-in=\"checking\"", "data-gate=\"unreadable\"", "1 dismissed", "1 pass"}, []string{"data-gate=\"passed\""}},
+		{"board keeps a pass whose checks record is another run's out of ready", gate(true, "other-run", false), board, 200, []string{in("checking"), "required checks are stale"}, []string{in("ready")}},
+		{"board keeps a pass whose checks failed out of ready", gate(true, "{run}", true), board, 200, []string{in("checking"), "required checks are failed"}, []string{in("ready")}},
+		{"board shows a pass whose checks passed on its sha as ready", gate(true, "{run}", false), board, 200, []string{in("ready")}, []string{"required checks are"}},
+		{"board keeps a delivery of another sha out of delivered", deliver(zero, true), board, 200, []string{in("ready"), "delivery deliv is on 0000000"}, []string{in("delivered")}},
+		{"board shows a delivery of the round's sha as delivered", deliver(r.sha, true), board, 200, []string{in("delivered"), "deliv delivered it"}, nil},
+		{"board shows queued starts apart from runs", func() {
+			deliver("", false)()
+			gate(false, "", false)()
+			noErr(t, store.WriteYAML(r.h.Queue(), []map[string]any{
+				{"id": "next.one", "uuid": "u-q1", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "harness": "fake"},
+				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"}}))
+		}, board, 200, []string{in("ready"), "data-queued=\"next.one\" data-in=\"queued\"", "queued ready", "data-queued=\"bad.one\"", "queued failed", "its seat did not spawn", "queued</dt><dd>2<"},
+			[]string{"data-task=\"next.one\"", "href=\"/tasks/next.one\""}},
 		{"stop preview while a seat reads unknown is refused", func() { r.host.setUnknown(true) }, func() call {
 			return call{"POST", "/tasks/fix.login/stop/preview", hx, url.Values{}}
 		}, 409, []string{">Why<", "identity unknown", ">Next step<", "munsu attach"}, nil},
@@ -372,6 +474,18 @@ func TestTaskActions(t *testing.T) {
 		{"stop of the previewed run stops it", func() { r.host.setUnknown(false) }, func() call {
 			return call{"POST", "/tasks/fix.login/stop", hx, url.Values{"uuid": {uuid()}}}
 		}, 200, []string{"fix.login stopped"}, nil},
+		{"board lists the stopped run by its uuid and no live card", func() { noErr(t, os.Remove(r.h.Queue())) }, func() call { return call{"GET", "/", nil, nil} }, 200,
+			[]string{"id=\"archive\"", "data-archived=\"fix.login\"", "href=\"/tasks/fix.login?uuid={run}\"", "stopped with munsu stop", "active tasks</dt><dd>0<"},
+			[]string{"data-task=\"fix.login\""}},
+		{"a stopped run opened by its uuid stays on that run", nil, func() call { return call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil} }, 200,
+			[]string{"pill-stopped", "read-only", "hx-get=\"/tasks/fix.login?uuid={run}\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\""},
+			[]string{"/stop/preview", "/review\"", "action=\"/send\""}},
+		{"activity keeps the stopped run's events", nil, func() call { return call{"GET", "/activity?task=fix.login&kind=task.stopped", nil, nil} }, 200,
+			[]string{"data-run=\"{run}\"", "task.stopped"}, []string{"No event matches"}},
+		{"agents lists no seat once the run stops", nil, agents, 200, []string{"No live seat", "Seats of live runs: 0<"}, []string{"data-agent="}},
+		{"a run of no such uuid is 404", nil, func() call { return call{"GET", "/tasks/fix.login?uuid=not-a-run", nil, nil} }, 404, []string{"No such task"}, nil},
+		{"board refuses a page of stopped runs that is no page", nil, func() call { return call{"GET", "/?stopped=-1", nil, nil} }, 400, []string{"is not a page of stopped runs"}, nil},
+		{"board pages stopped runs past the last", nil, func() call { return call{"GET", "/?stopped=15", nil, nil} }, 200, []string{"No stopped run here", ">Newer<"}, []string{"data-archived="}},
 		{"stopped task page is its read-only record", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "data-round=\"1\"", "PASS"}, []string{"/stop/preview", "/review\"", "id=\"dismiss__", "class=\"next\"", "data-live", "action=\"/send\""}},
 		{"stopped task's inbox says so and takes no mail", nil, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
@@ -391,13 +505,13 @@ func TestTaskActions(t *testing.T) {
 		}
 		low := strings.ToLower(body)
 		for _, w := range c.want {
-			w = strings.ReplaceAll(w, "{uuid}", r.uuid(t))
+			w = strings.ReplaceAll(strings.ReplaceAll(w, "{uuid}", r.uuid(t)), "{run}", run)
 			if !strings.Contains(low, strings.ToLower(w)) {
 				t.Errorf("%s: body lacks %q", c.name, w)
 			}
 		}
 		for _, w := range c.absent {
-			if strings.Contains(low, strings.ToLower(w)) {
+			if w = strings.ReplaceAll(w, "{run}", run); strings.Contains(low, strings.ToLower(w)) {
 				t.Errorf("%s: body has %q", c.name, w)
 			}
 		}

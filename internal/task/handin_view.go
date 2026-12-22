@@ -32,16 +32,18 @@ type HandInView struct {
 	ChecksUnreadable string
 }
 
-// HandIn reads hand-in sha of task id, live or its latest stopped record: sha must be a full
-// sha that a review round of the task is on or that the watcher took as its hand-in. It only
-// reads the task dir and the project's repo.
-func HandIn(ctx context.Context, e Env, id, sha string) (HandInView, error) {
+// HandIn reads hand-in sha of task id, live or its latest stopped record, or with uuid set the
+// run of that uuid, live or stopped: sha must be a full sha that a review round of the task is
+// on or that the watcher took as its hand-in. It only reads the task dir and the project's repo.
+func HandIn(ctx context.Context, e Env, id, uuid, sha string) (HandInView, error) {
 	if !taskdir.ValidSHA(sha) {
 		return HandInView{}, &refusal.Refusal{Why: fmt.Sprintf("%q is not a full 40-hex commit sha", sha), Step: "open a hand-in from the task page"}
 	}
-	t, err := Load(e, id)
-	live := err == nil
-	if errors.As(err, new(*store.NoTask)) {
+	var t *Task
+	var err error
+	if uuid != "" {
+		t, err = LoadAs(e, id, uuid)
+	} else if t, err = Load(e, id); errors.As(err, new(*store.NoTask)) {
 		if r, _ := Stopped(e, id); r != nil {
 			t, err = r.Task, nil
 		}
@@ -49,6 +51,7 @@ func HandIn(ctx context.Context, e Env, id, sha string) (HandInView, error) {
 	if err != nil {
 		return HandInView{}, err
 	}
+	live := t.dir == placeOf(e.Home, id).dir
 	rs, err := t.dir.Rounds()
 	if err != nil {
 		return HandInView{}, err

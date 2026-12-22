@@ -65,9 +65,26 @@ steps:
 		{"empty-brief", "name: empty-brief\nsteps: [{id: a, brief: '   '}]\n", "empty brief"},
 		{"bad-var-ref", "name: bad-var-ref\nsteps: [{id: a, brief: '${bad'}]\n", "invalid variable reference"},
 		{"unknown-var-ref", "name: unknown-var-ref\nsteps: [{id: a, brief: '${nope}'}]\n", `unknown variable "nope"`},
+		{"bad-kind", "name: bad-kind\nsteps: [{id: a, brief: x}, {id: b, kind: script, of: a}]\n", `kind "script"`},
+		{"gate-brief", "name: gate-brief\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a, brief: x}]\n", "takes no brief"},
+		{"gate-no-of", "name: gate-no-of\nsteps: [{id: a, brief: x}, {id: b, kind: review}]\n", "needs of"},
+		{"task-of", "name: task-of\nsteps: [{id: a, brief: x}, {id: b, of: a, brief: x}]\n", "takes no of"},
+		{"of-unknown", "name: of-unknown\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: z}]\n", `unknown step "z"`},
+		{"of-gate", "name: of-gate\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, kind: approval, of: b}]\n", "of names a task step"},
+		{"bad-join", "name: bad-join\nsteps: [{id: a, brief: x}, {id: b, brief: x}, {id: c, needs: [a, b], join: first, brief: x}]\n", `join "first"`},
+		{"any-of-one", "name: any-of-one\nsteps: [{id: a, brief: x}, {id: c, needs: [a], join: any, brief: x}]\n", "fewer than 2"},
+		{"need-twice", "name: need-twice\nsteps: [{id: a, brief: x}, {id: c, needs: [a, a], brief: x}]\n", "twice"},
+		{"when-not-need", "name: when-not-need\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, needs: [a], when: {step: b, outcome: pass}, brief: x}]\n", "not one of its needs"},
+		{"when-task", "name: when-task\nsteps: [{id: a, brief: x}, {id: c, needs: [a], when: {step: a, outcome: pass}, brief: x}]\n", "branches on task step"},
+		{"when-outcome", "name: when-outcome\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, needs: [b], when: {step: b, outcome: approved}, brief: x}]\n", "use pass or fail"},
+		{"when-unknown-field", "name: when-unknown-field\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, needs: [b], when: {step: b, outcome: pass, expr: x}, brief: x}]\n", "expr"},
+		{"of-cycle", "name: of-cycle\nsteps: [{id: a, needs: [b], brief: x}, {id: b, kind: check, of: a}]\n", "dependency cycle"},
+		{"trigger-approval", "name: trigger-approval\nsteps: [{id: a, brief: x}, {id: b, kind: approval, of: a, trigger: true}]\n", "trigger"},
+		{"trigger-review", "name: trigger-review\nsteps: [{id: a, brief: x}, {id: b, kind: review, of: a, trigger: true}]\n", ""},
+		{"gated", "name: gated\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a}, {id: c, needs: [b], when: {step: b, outcome: fail}, brief: x}, {id: d, needs: [b, c], join: any, brief: x}]\n", ""},
 	} {
 		write(tc.name+".yaml", tc.body)
-		if _, err := Load(h, tc.name); err == nil || !strings.Contains(err.Error(), tc.want) {
+		if _, err := Load(h, tc.name); tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("Load(%s): %v, want %q", tc.name, err, tc.want)
 		}
 	}

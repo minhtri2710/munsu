@@ -106,7 +106,7 @@ func (f *Feed) Changes(s Snapshot) []string {
 				}
 			}
 			if sv.Usage != nil {
-				line += "; spent " + usageText(*sv.Usage)
+				line += "; spent " + UsageText(*sv.Usage)
 			}
 		}
 	}

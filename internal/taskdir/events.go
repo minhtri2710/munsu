@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +37,11 @@ const (
 	EventTerminalTyping = "terminal.typing"
 	EventTerminalTyped  = "terminal.typed"
 )
+
+// EventKinds are every kind a journal records.
+var EventKinds = []string{EventTaskStarted, EventHandinUnreviewed, EventRoundOpened, EventRoundClosed, EventFailDismissed,
+	EventChecksPassed, EventChecksFailed, EventDeliveryRetried, EventExchangeOpened, EventExchangeSettled, EventHeadlessCompleted,
+	EventTerminalTyping, EventTerminalTyped, EventTaskStopped}
 
 const (
 	// eventDetail is the most bytes of an event's detail.
@@ -212,6 +218,20 @@ func (d Dir) EventsSize() (int64, error) {
 	return fi.Size(), nil
 }
 
+// LastSeq is the seq of the journal's last whole event, 0 for none; ok is false when the task has
+// no journal. It reads the journal's end, not its history.
+func (d Dir) LastSeq() (seq int64, ok bool, err error) {
+	f, err := d.openRegular(d.Events())
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, false, nil
+	} else if err != nil {
+		return 0, false, err
+	}
+	defer f.Close()
+	seq, _, _, err = journalTail(f)
+	return seq, err == nil, err
+}
+
 // ReadEvents are the journal's events with a seq past after, in order; a task with no journal
 // has none. A line not yet ended, or not an event, is skipped.
 func (d Dir) ReadEvents(after int64) ([]Event, error) {
@@ -280,7 +300,8 @@ func (d Dir) SeekEvents(after int64) (int64, error) {
 // firstEvent is the first whole event line of f that starts at or after at, the line before at
 // skipped, and before hi; end is where that line ends. A zero Event is none.
 func firstEvent(f io.ReaderAt, at, hi int64) (ev Event, end int64, err error) {
-	r := bufio.NewReaderSize(io.NewSectionReader(f, at-1, hi-at+1), eventLine)
+	r := lineReader(io.NewSectionReader(f, at-1, hi-at+1))
+	defer putLineReader(r)
 	end = at - 1
 	for first := true; ; first = false {
 		n, line, err := readLine(r)
@@ -294,6 +315,24 @@ func firstEvent(f io.ReaderAt, at, hi int64) (ev Event, end int64, err error) {
 			return ev, end, nil
 		}
 	}
+}
+
+// lineReaders keeps the eventLine-sized readers of journal reads, which a page of many runs'
+// journals would otherwise allocate one apiece.
+var lineReaders = sync.Pool{New: func() any { return bufio.NewReaderSize(nil, eventLine) }}
+
+// lineReader is a pooled reader of f; the caller gives it back with putLineReader once done with
+// its lines.
+func lineReader(f io.Reader) *bufio.Reader {
+	r := lineReaders.Get().(*bufio.Reader)
+	r.Reset(f)
+	return r
+}
+
+// putLineReader gives r back to the pool, holding no file.
+func putLineReader(r *bufio.Reader) {
+	r.Reset(nil)
+	lineReaders.Put(r)
 }
 
 // readLine reads one line of r ended by a newline, n bytes; line is nil for one longer than
@@ -314,7 +353,8 @@ func readLine(r *bufio.Reader) (n int64, line []byte, err error) {
 // scanEvents reads the lines of f, which is at byte offset off.
 func scanEvents(f io.Reader, off, after int64, limit int) (EventPage, error) {
 	p := EventPage{Next: off}
-	r := bufio.NewReaderSize(f, eventLine)
+	r := lineReader(f)
+	defer putLineReader(r)
 	for {
 		n, line, err := readLine(r)
 		if err != nil {

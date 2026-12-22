@@ -1,0 +1,145 @@
+package web
+
+import (
+	"net/url"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/formula"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+// TestWorkflows reads formula runs behind sign-in and decides an approval step from the run
+// page: a decision is a request munsu binds and expires, applied only by its confirmation. Each
+// refusal (a moved hand-in, another attempt, a form without its binding, a forged or replaced
+// request, a cross-origin post, no session) sits beside the decision that holds, which runs
+// once; reading a run decides nothing.
+func TestWorkflows(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
+	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
+	cross := map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}
+	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
+		t.Fatalf("sign-in: %d", res.StatusCode)
+	}
+	if res, body := do(t, browser, r.srv, call{"GET", "/workflows", nil, nil}); res.StatusCode != 200 || !strings.Contains(body, "No workflow runs") {
+		t.Fatalf("no runs: %d %s", res.StatusCode, body)
+	}
+
+	// A run whose task step build is live as build.1 and handed in sha; its approval step go
+	// awaits the lead on that hand-in.
+	sha := strings.Repeat("a", 40)
+	run := formula.Run{ID: task.NewUUID(), Formula: "gated", Project: "app", Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build", Brief: "b"}, Attempts: []formula.Attempt{{N: 1, Task: "build.1", UUID: "u1", Queued: true}}},
+		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build"}},
+	}}
+	noErr(t, os.MkdirAll(r.h.FormulaRuns(run.ID), 0o700))
+	noErr(t, store.WriteYAML(r.h.FormulaRuns(run.ID, "run.yaml"), run))
+	d := taskdir.Dir(r.h.Tasks("build.1"))
+	noErr(t, os.MkdirAll(string(d), 0o700))
+	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: "build.1", UUID: "u1", Project: "app", Workflow: run.ID + "/go"}))
+	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+	noErr(t, d.WriteHandedIn(sha))
+	page := "/workflows/" + run.ID
+	decide := page + "/steps/go/decide"
+
+	confirm := page + "/steps/go/confirm"
+	res, body := do(t, browser, r.srv, call{"GET", page, nil, nil})
+	if res.StatusCode != 200 || !strings.Contains(body, "data-decision=\"go\"") {
+		t.Fatalf("run page: %d %s", res.StatusCode, body)
+	}
+	form := func(change ...string) url.Values {
+		v := url.Values{"decision": {"approve"}, "task": {"build.1"}, "sha": {sha}, "revision": {"0"}}
+		for i := 0; i+1 < len(change); i += 2 {
+			v.Set(change[i], change[i+1])
+		}
+		return v
+	}
+	reqRE := regexp.MustCompile(`name="request" value="([^"]+)"`)
+	// request asks for a decision and returns the request id its confirmation carries.
+	request := func(change ...string) string {
+		t.Helper()
+		res, body := do(t, browser, r.srv, call{"POST", decide, hx, form(change...)})
+		m := reqRE.FindStringSubmatch(body)
+		if res.StatusCode != 200 || m == nil || !strings.Contains(body, "/steps/go/confirm") {
+			t.Fatalf("request: %d, no confirmation: %s", res.StatusCode, body)
+		}
+		return m[1]
+	}
+	replaced := request("decision", "reject")
+	approve := request()
+	if replaced == approve {
+		t.Fatalf("two requests share id %s", approve)
+	}
+	conf := func(id string) url.Values { return url.Values{"request": {id}} }
+	for _, c := range []struct {
+		name   string
+		c      call
+		code   int
+		want   []string
+		absent []string
+	}{
+		{"the list counts what awaits the lead", call{"GET", "/workflows", nil, nil}, 200,
+			[]string{"data-workflow=\"" + run.ID + "\"", "1 awaiting you", "href=\"/workflows\" aria-current=\"page\""}, nil},
+		{"the run page shows the graph and the bound confirmation", call{"GET", page, nil, nil}, 200,
+			[]string{"data-step=\"build\"", "data-step=\"go\" data-state=\"running\" data-outcome=\"\"", "gates</dt><dd>build", "href=\"/tasks/build.1?uuid=u1\"",
+				"href=\"/tasks/build.1/handin/" + sha + "?uuid=u1\"", "name=\"revision\" value=\"0\"", "name=\"task\" value=\"build.1\"", "Approve aaaaaaa", "Reject aaaaaaa", "data-sig="}, nil},
+		{"a refresh is the state alone", call{"GET", page, map[string]string{"HX-Request": "true"}, nil}, 200, []string{"id=\"workflow-state\""}, []string{"<html"}},
+		{"an id no run can have is 404", call{"GET", "/workflows/nope", nil, nil}, 404, []string{"Nothing here"}, nil},
+		{"a run that is not there is 404", call{"GET", "/workflows/" + task.NewUUID(), nil, nil}, 404, []string{"Nothing here"}, nil},
+		{"a cross-origin decision is refused", call{"POST", decide, cross, form()}, 403, nil, nil},
+		{"a decision without its revision is 400", call{"POST", decide, hx, form("revision", "")}, 400, []string{"revision"}, nil},
+		{"a decision that is neither is 400", call{"POST", decide, hx, form("decision", "maybe")}, 400, []string{"approve or reject"}, nil},
+		{"a decision on another hand-in is refused", call{"POST", decide, hx, form("sha", strings.Repeat("b", 40))}, 409, []string{"not " + strings.Repeat("b", 40)}, nil},
+		{"a decision on another attempt is refused", call{"POST", decide, hx, form("task", "build.2")}, 409, []string{"not build.2"}, nil},
+		{"a decision on a task step is refused", call{"POST", page + "/steps/build/decide", hx, form()}, 409, []string{"only an approval step"}, nil},
+		{"a confirmation without its request is 400", call{"POST", confirm, hx, conf("")}, 400, []string{"request"}, nil},
+		{"a forged request is refused", call{"POST", confirm, hx, conf(task.NewUUID())}, 409, []string{"outcome-refused", "no pending request"}, nil},
+		{"a request a newer one replaced is refused", call{"POST", confirm, hx, conf(replaced)}, 409, []string{"no pending request " + replaced}, nil},
+		{"the bound confirmation approves", call{"POST", confirm, hx, conf(approve)}, 200, []string{"Approved go", "build.1", "aaaaaaa"}, nil},
+		{"the same confirmation again is refused", call{"POST", confirm, same, conf(approve)}, 409,
+			[]string{"<!doctype html>", "not awaiting", "href=\"" + page + "\""}, nil},
+		{"a new request after the decision is refused", call{"POST", decide, hx, form("revision", "1")}, 409, []string{"not awaiting"}, nil},
+		{"the run shows the decision", call{"GET", page, nil, nil}, 200,
+			[]string{"data-step=\"go\" data-state=\"done\" data-outcome=\"approved\"", "No step awaits a decision"}, []string{"name=\"revision\""}},
+	} {
+		res, body := do(t, browser, r.srv, c.c)
+		if res.StatusCode != c.code {
+			t.Errorf("%s: status %d, want %d: %s", c.name, res.StatusCode, c.code, body)
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: body lacks %q", c.name, w)
+			}
+		}
+		for _, w := range c.absent {
+			if strings.Contains(body, w) {
+				t.Errorf("%s: body has %q", c.name, w)
+			}
+		}
+		if c.name == "a run that is not there is 404" {
+			// Every read and refusal so far left the run undecided.
+			got, err := formula.ReadRun(task.Env{Home: r.h}, run.ID)
+			noErr(t, err)
+			if g := got.Steps[1]; len(g.Attempts) != 0 || g.Pending == nil || g.Pending.ID != approve {
+				t.Fatalf("reading the run changed its decisions: %+v", g)
+			}
+		}
+	}
+	if bad := unsafeIDs(body); len(bad) > 0 {
+		t.Errorf("run page ids %v", bad)
+	}
+
+	anon := client(t)
+	for _, in := range []call{{"GET", "/workflows", map[string]string{"HX-Request": "true"}, nil}, {"GET", page, map[string]string{"HX-Request": "true"}, nil}, {"POST", decide, same, form()}, {"POST", confirm, same, conf(approve)}} {
+		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
+			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
+		}
+	}
+}

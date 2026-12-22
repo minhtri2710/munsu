@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +10,76 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
+
+// Missing checks become runnable when the project adds a requirement after hand-in.
+// The watcher must run it once before opening review, without deciding for the lead.
+func TestFormulaTriggers(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	r := newRig(t, "tmux")
+	h := munsuOf(r.home)
+	r.write(h.Layouts("hw.yaml"), hwLayout("hw", 1, true))
+	r.must("harness", "verify", "fake", "--project", "app", "--layout", "hw", "--headless")
+	r.write(h.Formulas("auto.yaml"), `name: auto
+steps:
+  - id: build
+    layout: hw
+    brief: |-
+      soldier: echo ok > ready && git add ready && git commit -qm ready && munsu done -m ready
+      reviewer: echo 'PASS fine' > "$FAKE_DIR/reply"
+  - {id: ci, kind: check, of: build, trigger: true}
+  - {id: rv, kind: review, of: build, needs: [ci], trigger: true}
+  - {id: go, kind: approval, of: build, needs: [rv]}
+`)
+	type run struct {
+		ID    string
+		Steps []struct{ Task, State, Sha, Outcome, Error string }
+	}
+	var f run
+	noErr(t, json.Unmarshal([]byte(r.must("formula", "run", "auto", "--project", "app")), &f))
+	status := func() run {
+		var s run
+		noErr(t, json.Unmarshal([]byte(r.must("formula", "status", f.ID)), &s))
+		return s
+	}
+	id := f.Steps[0].Task
+	r.waitFor("hand-in awaiting configured checks", 2*time.Minute, func() bool {
+		s := status()
+		return strings.Contains(s.Steps[1].Error, "no required_checks") && s.Steps[2].State == "waiting"
+	})
+	sha := r.unreviewed(id)
+	r.write(h.Config(), fmt.Sprintf(`defaults: {host: tmux, worktree: git-worktree, layout: solo}
+projects:
+  app:
+    path: %s
+    required_checks: [{name: ready, command: [test, -f, ready], timeout: 15s}]
+`, r.repo))
+	if out, got := r.outcome(id, 1); out != "PASS" || got != sha {
+		t.Fatalf("automatic round: %s on %s, want PASS on %s", out, got, sha)
+	}
+	r.killWatcher()
+	r.waitFor("approval after watcher recovery", 20*time.Second, func() bool {
+		s := status()
+		return s.Steps[1].Outcome == "pass" && s.Steps[2].Outcome == "pass" && s.Steps[3].State == "running" && s.Steps[3].Sha == sha
+	})
+	events, err := r.taskDir(id).ReadEvents(0)
+	noErr(t, err)
+	var checks, rounds int
+	for _, ev := range events {
+		switch ev.Kind {
+		case taskdir.EventChecksPassed:
+			checks++
+		case taskdir.EventRoundOpened:
+			rounds++
+		}
+	}
+	if checks != 1 || rounds != 1 {
+		t.Fatalf("%d checks, %d rounds; want one each", checks, rounds)
+	}
+}
 
 func TestFormulaDiamond(t *testing.T) {
 	t.Parallel()
@@ -131,5 +201,110 @@ func TestFormulaDiamond(t *testing.T) {
 			r.must("stop", d)
 			wait("done", "done", "done", "done", "done")
 		})
+	}
+}
+
+// TestFormulaGates runs a gated workflow through the built CLI and the watcher: a headless
+// writer's hand-in passes its review gate from a real round, the lead requests approval of that
+// exact attempt, sha and revision and confirms it, and only the approved branch launches. A
+// stale request, a forged or replaced confirmation and a second decision are refused.
+func TestFormulaGates(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	r := newRig(t, "tmux")
+	r.write(munsuOf(r.home).Layouts("hw.yaml"), hwLayout("hw", 1, true))
+	r.must("harness", "verify", "fake", "--project", "app", "--layout", "hw", "--headless")
+	r.write(munsuOf(r.home).Formulas("gated.yaml"), `name: gated
+steps:
+  - id: build
+    layout: hw
+    brief: |-
+      soldier: printf 'g\\n' > g.txt && git add g.txt && git commit -qm g && munsu done -m g
+      reviewer: echo 'PASS fine' > "$FAKE_DIR/reply"
+  - {id: rv, kind: review, of: build}
+  - {id: go, kind: approval, of: build, needs: [rv]}
+  - {id: ship, needs: [go], when: {step: go, outcome: approved}, layout: hw, brief: 'soldier: echo ship'}
+  - {id: drop, needs: [go], when: {step: go, outcome: rejected}, layout: hw, brief: 'soldier: echo drop'}
+`)
+	type step struct {
+		ID, State, Outcome, Sha, Task, Error string
+		Attempts                             []struct{ N int }
+	}
+	type run struct {
+		ID, State string
+		Steps     []step
+	}
+	status := func(id string) run {
+		var f run
+		noErr(t, json.Unmarshal([]byte(r.must("formula", "status", id)), &f))
+		return f
+	}
+	var f run
+	noErr(t, json.Unmarshal([]byte(r.must("formula", "run", "gated", "--project", "app")), &f))
+	if len(f.Steps) != 5 || f.Steps[0].Task == "" || f.Steps[3].Task != "" {
+		t.Fatalf("formula run printed %+v", f)
+	}
+	build := f.Steps[0].Task
+	r.waitFor("the build hand-in", 2*time.Minute, func() bool {
+		_, ok := r.task(build)
+		return ok && r.unreviewed(build) != ""
+	})
+	sha := r.unreviewed(build)
+	if s := status(f.ID); s.Steps[1].State != "running" || s.Steps[1].Sha != sha || s.Steps[2].State != "waiting" {
+		t.Fatalf("before the review: %+v", s.Steps)
+	}
+	if _, err := r.munsu("formula", "approve", f.ID, "go", "--task", build, "--sha", sha, "--revision", "0"); err == nil || !strings.Contains(err.Error(), "not awaiting") {
+		t.Fatalf("an approval before the review passed: %v", err)
+	}
+	r.must("review", build)
+	if o, rsha := r.outcome(build, 1); o != "PASS" || rsha != sha {
+		t.Fatalf("round 1 %s on %s", o, rsha)
+	}
+	r.waitFor("the review gate to pass", 20*time.Second, func() bool {
+		s := status(f.ID)
+		return s.Steps[1].Outcome == "pass" && s.Steps[2].State == "running" && s.Steps[2].Sha == sha
+	})
+	for _, bad := range [][]string{
+		{"--task", build, "--sha", strings.Repeat("0", 40), "--revision", "0"},
+		{"--task", build, "--sha", sha, "--revision", "1"},
+		{"--task", build + ".2", "--sha", sha, "--revision", "0"},
+		{"--sha", sha, "--revision", "0"},
+	} {
+		if _, err := r.munsu(append([]string{"formula", "approve", f.ID, "go"}, bad...)...); err == nil {
+			t.Fatalf("a stale approval %v went through", bad)
+		}
+	}
+	type pending struct{ ID, Outcome string }
+	request := func(verb string) pending {
+		var p pending
+		noErr(t, json.Unmarshal([]byte(r.must("formula", verb, f.ID, "go", "--task", build, "--sha", sha, "--revision", "0")), &p))
+		if p.ID == "" {
+			t.Fatalf("formula %s printed no request", verb)
+		}
+		return p
+	}
+	replaced, approve := request("reject"), request("approve")
+	for _, id := range []string{replaced.ID, "00000000-0000-4000-8000-000000000000"} {
+		if _, err := r.munsu("formula", "confirm", f.ID, "go", "--request", id); err == nil || !strings.Contains(err.Error(), "no pending request") {
+			t.Fatalf("confirming request %s: %v", id, err)
+		}
+	}
+	if s := status(f.ID); s.Steps[2].State != "running" || len(s.Steps[2].Attempts) != 0 {
+		t.Fatalf("a request decided: %+v", s.Steps[2])
+	}
+	r.must("formula", "confirm", f.ID, "go", "--request", approve.ID)
+	if _, err := r.munsu("formula", "confirm", f.ID, "go", "--request", approve.ID); err == nil || !strings.Contains(err.Error(), "not awaiting") {
+		t.Fatalf("a second confirmation: %v", err)
+	}
+	var ship string
+	r.waitFor("the approved branch to launch", time.Minute, func() bool {
+		s := status(f.ID)
+		ship = s.Steps[3].Task
+		_, ok := r.task(ship)
+		return ship != "" && ok
+	})
+	s := status(f.ID)
+	if s.Steps[2].Outcome != "approved" || s.Steps[4].State != "skipped" || s.Steps[4].Task != "" || len(s.Steps[4].Attempts) != 0 {
+		t.Fatalf("after the approval: %+v", s.Steps)
 	}
 }

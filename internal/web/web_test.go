@@ -104,6 +104,8 @@ func TestWorkbench(t *testing.T) {
 	}{
 		{"page without auth goes to sign-in", client(t), call{"GET", "/", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 303, nil, [2]string{"Location", "/login"}},
 		{"htmx without auth is 401", client(t), call{"GET", "/", map[string]string{"HX-Request": "true"}, nil}, 401, []string{"sign in"}, [2]string{"HX-Redirect", "/login"}},
+		{"activity stream without auth is 401", client(t), call{"GET", "/activity/events?follow=1", map[string]string{"Accept": "text/event-stream"}, nil}, 401, nil, [2]string{}},
+		{"agents without auth goes to sign-in", client(t), call{"GET", "/agents?project=app", map[string]string{"Sec-Fetch-Mode": "navigate"}, nil}, 303, nil, [2]string{"Location", "/login"}},
 		{"wrong bearer is 401", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer wrong"}, nil}, 401, []string{"bearer"}, [2]string{"WWW-Authenticate", "Bearer"}},
 		{"valid bearer lists tasks", client(t), call{"GET", "/", map[string]string{"Authorization": "Bearer " + token}, nil}, 200,
 			[]string{`data-task="fix.login"`, "pill-live", ">live<", "solo", "1 task dir does", `href="/static/`}, [2]string{"Content-Security-Policy", "default-src 'self'"}},
@@ -264,45 +266,52 @@ func TestOpen(t *testing.T) {
 		}
 	}
 
-	// A followed journal stream ends once its session signs out.
-	ended := make(chan struct{})
+	// A followed journal stream, of one task or of every run's activity, ends once its session
+	// signs out.
+	ended := make(chan string, 1)
+	stream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		<-r.Context().Done()
+		ended <- r.URL.Path
+	})
 	evHandler, err := New(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
 		Auth: func(s string) bool { return s == token }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond,
-		Events: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.WriteHeader(http.StatusOK)
-			if fl, ok := w.(http.Flusher); ok {
-				fl.Flush()
-			}
-			<-r.Context().Done()
-			close(ended)
-		})})
+		Events: stream, Activity: stream})
 	noErr(t, err)
 	evSrv := httptest.NewServer(evHandler)
 	defer evSrv.Close()
-	evClient := client(t)
-	evSame := map[string]string{"Origin": evSrv.URL, "Sec-Fetch-Site": "same-origin"}
-	if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/login", evSame, url.Values{"token": {token}}}); res.StatusCode != 303 {
-		t.Fatalf("ev sign-in: %d", res.StatusCode)
-	}
-	evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer evCancel()
-	evReq, err := http.NewRequestWithContext(evCtx, "GET", evSrv.URL+"/tasks/t1/events?follow=1", nil)
-	noErr(t, err)
-	evReq.Header.Set("Accept", "text/event-stream")
-	evRes, err := evClient.Do(evReq)
-	noErr(t, err)
-	defer evRes.Body.Close()
-	if evRes.StatusCode != 200 {
-		t.Fatalf("ev stream: %d", evRes.StatusCode)
-	}
-	if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/logout", evSame, nil}); res.StatusCode != 303 {
-		t.Fatalf("ev logout: %d", res.StatusCode)
-	}
-	select {
-	case <-ended:
-	case <-time.After(3 * time.Second):
-		t.Error("journal stream stayed open after sign-out")
+	for _, path := range []string{"/tasks/t1/events", "/activity/events"} {
+		evClient := client(t)
+		evSame := map[string]string{"Origin": evSrv.URL, "Sec-Fetch-Site": "same-origin"}
+		if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/login", evSame, url.Values{"token": {token}}}); res.StatusCode != 303 {
+			t.Fatalf("ev sign-in: %d", res.StatusCode)
+		}
+		evCtx, evCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		evReq, err := http.NewRequestWithContext(evCtx, "GET", evSrv.URL+path+"?follow=1", nil)
+		noErr(t, err)
+		evReq.Header.Set("Accept", "text/event-stream")
+		evRes, err := evClient.Do(evReq)
+		noErr(t, err)
+		if evRes.StatusCode != 200 {
+			t.Fatalf("%s stream: %d", path, evRes.StatusCode)
+		}
+		if res, _ := do(t, evClient, evSrv.URL, call{"POST", "/logout", evSame, nil}); res.StatusCode != 303 {
+			t.Fatalf("ev logout: %d", res.StatusCode)
+		}
+		select {
+		case got := <-ended:
+			if got != path {
+				t.Errorf("ended %s, want %s", got, path)
+			}
+		case <-time.After(3 * time.Second):
+			t.Errorf("%s stayed open after sign-out", path)
+		}
+		evRes.Body.Close()
+		evCancel()
 	}
 
 	// New refuses an Open missing a field, beside the nearest valid one.

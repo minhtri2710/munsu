@@ -223,7 +223,7 @@ func (t *Task) adoptPane(e Env, p string) (Found, error) {
 
 // adoptSession fills ad's session: given, or read from the pane's process, and held by a file.
 func (t *Task) adoptSession(e Env, a *harness.Adapter, f Found, sid string, ad *Adoption) error {
-	if len(a.SessionResume) == 0 {
+	if !a.Resumes() {
 		return &refusal.Refusal{Why: "harness " + a.Name + " has no session_resume, so no seat takes its conversation over", Step: "start a seat fresh with munsu spawn or munsu restart --fresh"}
 	}
 	ss, ok := harness.SessionsOf(a)

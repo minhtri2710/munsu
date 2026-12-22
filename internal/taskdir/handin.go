@@ -55,6 +55,16 @@ func (task Dir) KeepWait(d SeatDir, req string, w HandinWait) error {
 	return cmp.Or(task.Mkdir(d.Retry()), task.WriteYAML(filepath.Join(d.Retry(), req), w))
 }
 
+// Pending counts d's hand-ins the watcher took from rw/done and has not answered yet: it runs
+// their tip check, required checks and done hooks.
+func (d SeatDir) Pending() (int, error) {
+	ents, err := d.task().readDir(d.Handin())
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	return len(ents), err
+}
+
 // Waits are the waits of d's pending hand-ins; a hand-in with no wait file has none. err is why
 // the hand-ins or a wait cannot be read, beside the waits that could.
 func (d SeatDir) Waits() (out []HandinWait, err error) {

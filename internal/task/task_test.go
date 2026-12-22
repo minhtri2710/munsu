@@ -2407,7 +2407,11 @@ func TestDirectStartRace(t *testing.T) {
 
 func TestQueueCycle(t *testing.T) {
 	step := func(id, uuid string, after ...string) QueueTask {
-		return QueueTask{TaskRef: TaskRef{ID: id, UUID: uuid}, Brief: "x", After: after}
+		k := QueueTask{TaskRef: TaskRef{ID: id, UUID: uuid}, Brief: "x"}
+		for _, a := range after {
+			k.After = append(k.After, TaskRef{a, "u" + a})
+		}
+		return k
 	}
 	for _, tc := range []struct {
 		name  string
@@ -2419,7 +2423,7 @@ func TestQueueCycle(t *testing.T) {
 		{"chain", nil, "", nil},
 		{"batch duplicate ID", nil, "task a…appears twice", []QueueTask{step("a", "ua"), step("a", "ub")}},
 		{"batch distinct IDs", nil, "", []QueueTask{step("a", "ua"), step("b", "ub")}},
-		{"batch unknown prerequisite", nil, "unknown batch prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
+		{"batch unknown prerequisite", nil, "unknown prerequisite missing", []QueueTask{step("a", "ua"), step("b", "ub", "missing")}},
 		{"batch known prerequisite", nil, "", []QueueTask{step("a", "ua"), step("b", "ub", "a")}},
 		{"batch cycle", nil, "dependency cycle through task…remove the cycle", []QueueTask{step("a", "ua", "b"), step("b", "ub", "a")}},
 		{"batch chain", nil, "", []QueueTask{step("a", "ua", "b"), step("b", "ub")}},
@@ -2430,7 +2434,7 @@ func TestQueueCycle(t *testing.T) {
 				path := f.e.Home.Queue()
 				original := []byte("- {id: existing, uuid: original, brief: already queued, project: p}\n")
 				noErr(t, os.WriteFile(path, original, 0o600))
-				want(t, EnqueueBatch(f.e, "p", tc.batch), tc.want)
+				want(t, EnqueueBatch(f.e, "p", "", tc.batch), tc.want)
 				if tc.want != "" {
 					got, err := os.ReadFile(path)
 					if err != nil || string(got) != string(original) {

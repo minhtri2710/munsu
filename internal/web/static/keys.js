@@ -1,5 +1,6 @@
 // munsu workbench: keyboard shortcuts and the go-to palette. Ctrl K (⌘ K) opens the palette over
-// pages, live tasks and the links of the page; g t, g i and g d go to tasks, inbox and devices;
+// pages, live tasks and the links of the page; g t, g r, g a, g w, g e, g c, g i and g d go to
+// tasks, reviews, agents, workflows, activity, cost, inbox and devices;
 // / filters the task list (or opens the palette); ? lists the keys; j and k step through a
 // hand-in's files. Bare keys never fire while a field or the seat terminal has focus. Fetched
 // pages are read as text through DOMParser, never put in the page as markup.
@@ -29,7 +30,8 @@
   // pageEntries are the fixed pages and what this page links to: its seats' terminals and
   // inboxes, its hand-ins, its lead inbox.
   function pageEntries() {
-    var out = [entry("Tasks", "/", "Page"), entry("Start a task", "/#start", "Action"), entry("Inbox of every task", "/inbox", "Page"), entry("Devices", "/devices", "Page")];
+    var out = [entry("Tasks", "/", "Page"), entry("Reviews", "/reviews", "Page"), entry("Agents", "/agents", "Page"), entry("Workflows", "/workflows", "Page"), entry("Activity", "/activity", "Page"), entry("Cost", "/cost", "Page"), entry("Start a task", "/#start", "Action"),
+      entry("Inbox of every task", "/inbox", "Page"), entry("Devices", "/devices", "Page")];
     var seen = {};
     document.querySelectorAll(".content a.link[href^='/']").forEach(function (a) {
       var href = a.getAttribute("href");
@@ -204,7 +206,7 @@
     var now = Date.now();
     if (prefix && now - prefix < 1200) {
       prefix = 0;
-      var to = { t: "/", i: "/inbox", d: "/devices" }[e.key];
+      var to = { t: "/", r: "/reviews", a: "/agents", w: "/workflows", e: "/activity", c: "/cost", i: "/inbox", d: "/devices" }[e.key];
       if (to) { e.preventDefault(); location.assign(to); }
       return;
     }

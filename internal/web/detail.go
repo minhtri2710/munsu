@@ -44,8 +44,11 @@ type roundRow struct {
 // detailView is one task, live or its stopped record, as the task page shows it.
 type detailView struct {
 	ID, UUID, State, Project, Layout, Lead, Parent string
-	Live                                           bool
-	Unreviewed                                     string
+	// Pin is the run the page was asked for by uuid, "" for the live task or its newest record;
+	// the page's own links and refresh keep it.
+	Pin        string
+	Live       bool
+	Unreviewed string
 	// HandedIn is the latest hand-in the watcher took, "" for none.
 	HandedIn string
 	// Events is the journal stream the page follows, "" when the host mounts none.
@@ -60,18 +63,19 @@ type detailView struct {
 }
 
 // detail renders task id from the snapshot munsu ls reads: the whole page, or for htmx the
-// state section the page refreshes.
+// state section the page refreshes. ?uuid= reads that run of id, live or stopped.
 func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.taskID(w, r)
 	if !ok {
 		return
 	}
+	pin := r.URL.Query().Get("uuid")
 	e, cfgErr := s.cfg.Load()
 	if cfgErr != nil {
 		s.cfg.Log.Printf("web: config for task %s: %v", id, cfgErr)
 		e = task.Env{Home: s.cfg.Home, Sys: task.OS(), Host: func(string) (pane.Host, error) { return nil, cfgErr }}
 	}
-	v, err := s.view(e, cfgErr, id)
+	v, err := s.view(e, cfgErr, id, pin)
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)
 		s.respond(w, r, status, "Task "+id, "/", o)
@@ -88,9 +92,10 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	s.render(w, r, http.StatusOK, taskPage(v))
 }
 
-// view builds task id's detailView; a task that is neither live nor stopped is a *store.NoTask.
-func (s *server) view(e task.Env, cfgErr error, id string) (detailView, error) {
-	snap, err := snapshot.Build(e, snapshot.In{CfgErr: cfgErr, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
+// view builds task id's detailView, of run pin when it is set; a task that is neither live nor
+// stopped is a *store.NoTask.
+func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, error) {
+	snap, err := snapshot.Build(e, snapshot.In{CfgErr: cfgErr, UUID: pin, ServiceStep: func(string, beat.Beat) string { return watcherStep }}, id, "")
 	if err == nil && len(snap.Tasks) == 0 {
 		err = store.Missing(id)
 	}
@@ -99,7 +104,7 @@ func (s *server) view(e task.Env, cfgErr error, id string) (detailView, error) {
 	}
 	t := snap.Tasks[0]
 	dir := taskdir.Dir(e.Home.Tasks(id))
-	v := detailView{ID: t.ID, UUID: t.UUID, State: t.State, Project: t.Project, Layout: t.Layout, Lead: t.Lead, Parent: t.Parent,
+	v := detailView{ID: t.ID, UUID: t.UUID, Pin: pin, State: t.State, Project: t.Project, Layout: t.Layout, Lead: t.Lead, Parent: t.Parent,
 		Live: t.State == "live", Unreviewed: t.Unreviewed}
 	if t.Stopped != nil {
 		dir = taskdir.Dir(t.Stopped.Path)
@@ -216,6 +221,22 @@ func stateTrigger(live bool) string {
 	return "journal from:body delay:500ms"
 }
 
+// Href is the page's own path, the run it pins kept.
+func (v detailView) Href() string { return pinned("/tasks/"+url.PathEscape(v.ID), v.Pin) }
+
+// Handin is the path of the page's hand-in sha, of the run it pins.
+func (v detailView) Handin(sha string) string {
+	return pinned("/tasks/"+url.PathEscape(v.ID)+"/handin/"+url.PathEscape(sha), v.Pin)
+}
+
+// pinned is path with the run uuid as its ?uuid=, path itself for no uuid.
+func pinned(path, uuid string) string {
+	if uuid == "" {
+		return path
+	}
+	return path + "?" + url.Values{"uuid": {uuid}}.Encode()
+}
+
 // Addresses are the send targets the task page's form offers: each seat, then the lead.
 func (v detailView) Addresses() []string {
 	out := make([]string, 0, len(v.Seats)+1)
@@ -226,10 +247,7 @@ func (v detailView) Addresses() []string {
 }
 
 // eventKinds are the journal's event kinds, which the page's stream listens for by name.
-var eventKinds = strings.Join([]string{taskdir.EventTaskStarted, taskdir.EventHandinUnreviewed, taskdir.EventRoundOpened,
-	taskdir.EventRoundClosed, taskdir.EventFailDismissed, taskdir.EventChecksPassed, taskdir.EventChecksFailed,
-	taskdir.EventDeliveryRetried, taskdir.EventExchangeOpened, taskdir.EventExchangeSettled, taskdir.EventHeadlessCompleted,
-	taskdir.EventTerminalTyping, taskdir.EventTerminalTyped, taskdir.EventTaskStopped}, " ")
+var eventKinds = strings.Join(taskdir.EventKinds, " ")
 
 func seatTone(s snapshot.SeatState) string {
 	switch s {

@@ -115,6 +115,9 @@ type Task struct {
 	// task.
 	NoticeUnacked bool     `json:"-"`
 	Notices       []string `json:"-"`
+	// Run is the task this view was read from, live or its record, so a reader of more of its
+	// state reads the same run.
+	Run *task.Task `json:"-"`
 }
 
 // Exchange is an open exchange: who asked whom, by when, and the seats whose legs are open.
@@ -359,6 +362,9 @@ type In struct {
 	// next lines of a reader of an earlier round, no end step of an ended reader, and no older
 	// tasks/.done records.
 	Compact bool
+	// UUID, with an id, reads the run of task id with that uuid, live or stopped, rather than
+	// the live task or its newest record.
+	UUID string
 }
 
 func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
@@ -377,15 +383,20 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 		}
 	} else {
 		var t *task.Task
-		if t, err = task.Load(e, id); err == nil {
+		if t, err = task.Load(e, id); err == nil && (in.UUID == "" || t.UUID == in.UUID) {
 			// Only tasks under tasks/ are listed; harness verify tasks live under verify/task.
 			if task.IsTask(e.Home, id) {
 				ts = []*task.Task{t}
 			}
 		} else {
 			var serr error
-			if rec, serr = task.Stopped(e, id); serr != nil || rec == nil {
-				return s, cmp.Or(serr, err)
+			if in.UUID != "" {
+				rec, serr = task.StoppedAs(e, id, in.UUID)
+			} else {
+				rec, serr = task.Stopped(e, id)
+			}
+			if serr != nil || rec == nil {
+				return s, cmp.Or(serr, err, error(store.Missing(id)))
 			}
 		}
 	}
@@ -452,6 +463,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	}
 	for _, t := range ts {
 		v, host := taskView(e, in, t, statuses)
+		v.Run = t
 		v.Children = children[t.ID]
 		v.Done = v.Done && len(v.Children) == 0
 		if id != "" && seat == "" && !in.Compact {
@@ -470,6 +482,7 @@ func Build(e task.Env, in In, id, seat string) (Snapshot, error) {
 	}
 	if rec != nil {
 		v := stoppedView(rec, in.Compact)
+		v.Run = rec.Task
 		if seat != "" {
 			v.Older = nil
 			if err := one(&v, rec.Task, rec.SeatDir(seat), nil); err != nil {

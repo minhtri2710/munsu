@@ -5,13 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/snapshot"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
 	"github.com/spf13/cobra"
@@ -117,15 +115,7 @@ func (a *app) lsSpend(id, seat string, other bool) error {
 	case other:
 		return errors.New("--spend prints alone; drop --compact, --since and --transcript")
 	}
-	t, err := task.Load(a.e, id)
-	if errors.Is(err, fs.ErrNotExist) || errors.As(err, new(*store.NoTask)) {
-		var r *task.Record
-		if r, err = task.Stopped(a.e, id); r != nil {
-			t = r.Task
-		} else if err == nil {
-			err = store.Missing(id)
-		}
-	}
+	t, err := a.taskOrRecord(id)
 	if err != nil {
 		return err
 	}

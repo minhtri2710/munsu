@@ -80,7 +80,7 @@ func TestHandIn(t *testing.T) {
 		if c.set != nil {
 			undo = c.set()
 		}
-		v, err := HandIn(context.Background(), f.e, "t1", c.sha)
+		v, err := HandIn(context.Background(), f.e, "t1", "", c.sha)
 		undo()
 		var rf *refusal.Refusal
 		switch {
@@ -92,7 +92,7 @@ func TestHandIn(t *testing.T) {
 			t.Errorf("%s: view %+v", c.name, v)
 		}
 	}
-	if _, err := HandIn(context.Background(), f.e, "t1", tk.BaseSha); err == nil || !strings.Contains(err.Error(), round) || !strings.Contains(err.Error(), handed) {
+	if _, err := HandIn(context.Background(), f.e, "t1", "", tk.BaseSha); err == nil || !strings.Contains(err.Error(), round) || !strings.Contains(err.Error(), handed) {
 		t.Errorf("refusal of a sha that is no hand-in does not name the hand-ins: %v", err)
 	}
 }

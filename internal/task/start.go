@@ -261,7 +261,7 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	t := &Task{ID: o.ID, UUID: cmp.Or(o.UUID, NewUUID()), Project: o.Project, Host: e.Config.Host(o.Project), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	if o.queued != nil {
-		t.UUID, t.Host, t.Lead = o.queued.UUID, o.queued.Host, o.queued.Lead
+		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
 	}
 	var err error
 	if t.Layout, err = o.newLayout(e); err != nil {
@@ -876,7 +876,7 @@ func queued(t *Task, name string, st *taskdir.Seat) bool {
 // session_resume, as codex's, starts a new conversation however the seat was respawned.
 func (t *Task) resumes(e Env, st *taskdir.Seat) bool {
 	a, err := harness.Load(st.Harness, e.Home.Harnesses())
-	return err == nil && len(a.SessionResume) > 0
+	return err == nil && a.Resumes()
 }
 
 // ErrRetired stops a seat request's action when its seat retired after the watcher consumed

@@ -2,7 +2,9 @@ package formula
 
 import (
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/config"
@@ -19,9 +21,12 @@ func (noPane) Adopt() (pane.Addr, error) { return pane.Addr{}, pane.ErrNoPane }
 func TestArchivedStep(t *testing.T) {
 	h := store.Home{Root: t.TempDir()}
 	e := task.Env{Home: h, Config: &config.Config{}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
-	s := RunStep{Task: "unit.1", UUID: "expected"}
-	next := RunStep{Task: "unit.2", UUID: "next"}
-	r := Run{ID: task.NewUUID(), Steps: []RunStep{s, next}}
+	s := Attempt{N: 1, Task: "unit.1", UUID: "expected", Queued: true}
+	next := Attempt{N: 1, Task: "unit.2", UUID: "next", Queued: true}
+	r := Run{ID: task.NewUUID(), Steps: []RunStep{
+		{Step: Step{ID: "first", Brief: "first"}, Attempts: []Attempt{s}},
+		{Step: Step{ID: "second", Needs: []string{"first"}, Brief: "second"}, Attempts: []Attempt{next}},
+	}}
 	noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
 	noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
 	noErr(t, task.IndexDone(e, "unit.1.123"))
@@ -29,20 +34,20 @@ func TestArchivedStep(t *testing.T) {
 	noErr(t, os.MkdirAll(string(d), 0o700))
 	noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: s.Task, UUID: s.UUID}))
 	noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
-	noErr(t, task.EnqueueBatch(e, "app", []task.QueueTask{
+	noErr(t, task.EnqueueBatch(e, "app", "", []task.QueueTask{
 		{TaskRef: task.TaskRef{ID: s.Task, UUID: s.UUID}, Brief: "first"},
-		{TaskRef: task.TaskRef{ID: next.Task, UUID: next.UUID}, Brief: "second", After: []string{s.Task}},
+		{TaskRef: task.TaskRef{ID: next.Task, UUID: next.UUID}, Brief: "second", After: []task.TaskRef{{ID: s.Task, UUID: s.UUID}}},
 	}))
-	noErr(t, task.CancelQueued(e, s.Task))
 	for _, tc := range []struct {
-		name                 string
-		reason               task.StopReason
-		apply                bool
-		first, second, queue task.QueueState
+		name          string
+		reason        task.StopReason
+		apply         bool
+		first, second State
+		queue         task.QueueState
 	}{
-		{"non-command stop", task.StopCouncil, false, task.QueueFailed, task.QueueBlocked, task.QueueBlocked},
-		{"normal stop with pending apply", task.StopCommand, true, task.QueueRunning, task.QueuePending, task.QueueBlocked},
-		{"normal stop after apply", task.StopCommand, false, task.QueueDone, task.QueuePending, task.QueueReady},
+		{"non-command stop", task.StopCouncil, false, StateFailed, StateBlocked, task.QueueBlocked},
+		{"normal stop with pending apply", task.StopCommand, true, StateRunning, StatePending, task.QueueBlocked},
+		{"normal stop after apply", task.StopCommand, false, StateDone, StatePending, task.QueueReady},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			noErr(t, os.WriteFile(d.StopReason(), []byte(tc.reason+"\n"), 0o600))
@@ -64,26 +69,386 @@ func TestArchivedStep(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name, uuid, failure string
-		state               task.QueueState
+		state               State
 		detail              string
 	}{
-		{"queued", "expected", "", task.QueuePending, ""},
-		{"queued launch failed", "expected", "start hook refused", task.QueueFailed, "start hook refused"},
-		{"different queued instance", "other", "", task.QueueFailed, "not queued, live, or archived"},
+		{"queued", "expected", "", StatePending, ""},
+		{"queued launch failed", "expected", "start hook refused", StateFailed, "start hook refused"},
+		{"different queued instance", "other", "", StateFailed, "not queued, live, or archived"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			s := RunStep{Task: "unit.1", UUID: "expected"}
-			r := Run{ID: task.NewUUID(), Steps: []RunStep{s}}
+			r := Run{ID: task.NewUUID(), Steps: []RunStep{{Step: Step{ID: "only", Brief: "x"}, Attempts: []Attempt{{N: 1, Task: "unit.1", UUID: "expected", Queued: true}}}}}
 			noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
 			noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
-			noErr(t, store.WriteYAML(h.Queue(), []map[string]string{{"id": s.Task, "uuid": tc.uuid, "failure": tc.failure}}))
+			noErr(t, store.WriteYAML(h.Queue(), []map[string]string{{"id": "unit.1", "uuid": tc.uuid, "failure": tc.failure}}))
 			got, err := ReadRun(task.Env{Home: h}, r.ID)
 			noErr(t, err)
-			s = got.Steps[0]
+			s := got.Steps[0]
 			if s.State != tc.state || !strings.Contains(s.Error, tc.detail) || tc.detail == "" && s.Error != "" {
 				t.Fatalf("state %s, error %q; want %s, %q", s.State, s.Error, tc.state, tc.detail)
 			}
 		})
 	}
+}
+
+func TestSettleTransitions(t *testing.T) {
+	sha := strings.Repeat("a", 40)
+	graph := []Step{
+		{ID: "plan", Brief: "plan"},
+		{ID: "go", Kind: KindApproval, Of: "plan"},
+		{ID: "build", Needs: []string{"go"}, When: &When{"go", OutcomeApproved}, Brief: "build"},
+		{ID: "abandon", Needs: []string{"go"}, When: &When{"go", OutcomeRejected}, Brief: "abandon"},
+		{ID: "check", Kind: KindCheck, Of: "build"},
+		{ID: "ship", Needs: []string{"check"}, When: &When{"check", OutcomePass}, Brief: "ship"},
+		{ID: "fix", Needs: []string{"check"}, When: &When{"check", OutcomeFail}, Brief: "fix"},
+		{ID: "final", Needs: []string{"ship", "fix"}, Join: JoinAny, Brief: "final"},
+		{ID: "after", Needs: []string{"check"}, Brief: "after"},
+		{ID: "all", Needs: []string{"ship", "fix"}, Brief: "all"},
+	}
+	handin := func(task.TaskRef) (string, error) { return sha, nil }
+	task1 := func(id string) []Attempt { return []Attempt{{N: 1, Task: "r." + id, UUID: "u-" + id, Queued: true}} }
+	gate := func(of string, o Outcome) []Attempt {
+		return []Attempt{{N: 1, Task: "r." + of, UUID: "u-" + of, Sha: sha, Outcome: o}}
+	}
+	for _, tc := range []struct {
+		name     string
+		drop     string
+		attempts map[string][]Attempt
+		progress map[string]task.QueueState
+		want     string
+		run      State
+	}{
+		{"root pending", "", map[string][]Attempt{"plan": task1("plan")}, map[string]task.QueueState{"plan": task.QueuePending},
+			"pending waiting waiting waiting waiting waiting waiting waiting waiting waiting", StateRunning},
+		{"approval awaits the live writer's hand-in", "", map[string][]Attempt{"plan": task1("plan")}, map[string]task.QueueState{"plan": task.QueueRunning},
+			"running running waiting waiting waiting waiting waiting waiting waiting waiting", StateRunning},
+		{"approval of an older task run", "", map[string][]Attempt{"plan": task1("plan"), "go": {{N: 1, Task: "r.plan", UUID: "old", Sha: sha, Outcome: OutcomeApproved}}},
+			map[string]task.QueueState{"plan": task.QueueDone},
+			"done running waiting waiting waiting waiting waiting waiting waiting waiting", StateRunning},
+		{"rejection skips the approved branch and all under it", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeRejected)},
+			map[string]task.QueueState{"plan": task.QueueDone},
+			"done done skipped ready skipped skipped skipped skipped skipped skipped", StateRunning},
+		{"rejection no step branches on", "abandon", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeRejected)},
+			map[string]task.QueueState{"plan": task.QueueDone},
+			"done done skipped skipped skipped skipped skipped skipped skipped", StateFailed},
+		{"check passes on the live writer", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomePass)},
+			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueRunning},
+			"done done running skipped done ready skipped waiting ready waiting", StateRunning},
+		{"check fails", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomeFail)},
+			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueDone},
+			"done done done skipped done skipped ready waiting skipped waiting", StateRunning},
+		{"build fails", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build")},
+			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueFailed},
+			"done done failed skipped blocked blocked blocked blocked blocked blocked", StateFailed},
+		{"branch taken completes the run", "", map[string][]Attempt{"plan": task1("plan"), "go": gate("plan", OutcomeApproved), "build": task1("build"), "check": gate("build", OutcomePass),
+			"ship": task1("ship"), "final": task1("final"), "after": task1("after")},
+			map[string]task.QueueState{"plan": task.QueueDone, "build": task.QueueDone, "ship": task.QueueDone, "final": task.QueueDone, "after": task.QueueDone},
+			"done done done skipped done done skipped done done skipped", StateDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := Run{}
+			for _, s := range graph {
+				if s.ID != tc.drop {
+					r.Steps = append(r.Steps, RunStep{Step: s, Attempts: tc.attempts[s.ID]})
+				}
+			}
+			noErr(t, r.settle(func(ref task.TaskRef) task.QueueProgress {
+				return task.QueueProgress{State: tc.progress[strings.TrimPrefix(ref.ID, "r.")]}
+			}, handin, nil))
+			var got []string
+			for _, s := range r.Steps {
+				got = append(got, string(s.State))
+			}
+			if want := strings.Fields(tc.want); !slices.Equal(got, want) || r.State() != tc.run {
+				t.Fatalf("states %v run %s, want %v run %s", got, r.State(), want, tc.run)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		attempt Attempt
+		want    string
+	}{
+		{"gate outcome with no commit", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Outcome: OutcomeApproved}, "not bound"},
+		{"gate outcome of another kind", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomePass}, "has outcome"},
+		{"misnumbered attempt", Attempt{N: 2, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, "is numbered"},
+		{"bound gate outcome", Attempt{N: 1, Task: "r.plan", UUID: "u-plan", Sha: sha, Outcome: OutcomeApproved}, ""},
+	} {
+		r := Run{Steps: []RunStep{{Step: graph[0], Attempts: task1("plan")}, {Step: graph[1], Attempts: []Attempt{tc.attempt}}}}
+		err := r.settle(func(task.TaskRef) task.QueueProgress { return task.QueueProgress{State: task.QueueDone} }, handin, nil)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// TestAdvance drives runs through the real queue: a task attempt ends as a stop or a failed
+// launch would leave it, and a gate's outcome is written as munsu approve would record it.
+func TestAdvance(t *testing.T) {
+	sha := strings.Repeat("b", 40)
+	type fixture struct {
+		e   task.Env
+		r   Run
+		ref func(step string) task.TaskRef
+	}
+	setup := func(t *testing.T, steps ...Step) fixture {
+		h := store.Home{Root: t.TempDir()}
+		e := task.Env{Home: h, Config: &config.Config{}, Host: func(string) (pane.Host, error) { return noPane{}, nil }}
+		r := Run{ID: task.NewUUID(), Project: "app"}
+		for _, s := range steps {
+			r.Steps = append(r.Steps, RunStep{Step: s})
+		}
+		noErr(t, os.MkdirAll(h.FormulaRuns(activeDir), 0o700))
+		noErr(t, os.MkdirAll(h.FormulaRuns(r.ID), 0o700))
+		noErr(t, store.WriteYAML(h.FormulaRuns(r.ID, "run.yaml"), r))
+		noErr(t, os.WriteFile(h.FormulaRuns(activeDir, r.ID), nil, 0o600))
+		f := fixture{e: e, r: r}
+		f.ref = func(step string) task.TaskRef {
+			got, err := ReadRun(e, r.ID)
+			noErr(t, err)
+			a, ok := got.Steps[stepIndex(got.Steps, step)].current()
+			if !ok {
+				t.Fatalf("step %s has no attempt", step)
+			}
+			return task.TaskRef{ID: a.Task, UUID: a.UUID}
+		}
+		return f
+	}
+	advance := func(t *testing.T, f fixture) *Run {
+		t.Helper()
+		noErr(t, Advance(f.e, nil))
+		got, err := ReadRun(f.e, f.r.ID)
+		noErr(t, err)
+		return got
+	}
+	queued := func(t *testing.T, f fixture) []string {
+		t.Helper()
+		recs, err := task.QueueRecords(f.e.Home)
+		noErr(t, err)
+		var ids []string
+		for _, k := range recs {
+			ids = append(ids, k.ID)
+		}
+		return ids
+	}
+	// finish ends ref's task as munsu stop with reason leaves it: archived and out of the queue.
+	finish := func(t *testing.T, f fixture, ref task.TaskRef, reason task.StopReason) {
+		t.Helper()
+		noErr(t, task.Withdraw(f.e, ref))
+		name := ref.ID + ".1"
+		noErr(t, task.IndexDone(f.e, name))
+		d := taskdir.Dir(f.e.Home.Done(name))
+		noErr(t, os.MkdirAll(string(d), 0o700))
+		noErr(t, store.WriteYAML(d.TaskYAML(), task.Task{ID: ref.ID, UUID: ref.UUID}))
+		noErr(t, os.WriteFile(d.LayoutYAML(), []byte("name: solo\nroles:\n  writer: {count: 1, access: write, hand_in: true}\n"), 0o600))
+		noErr(t, os.WriteFile(d.StopReason(), []byte(reason+"\n"), 0o600))
+		noErr(t, d.WriteHandedIn(sha))
+	}
+	decide := func(t *testing.T, f fixture, step string, o Outcome) {
+		t.Helper()
+		noErr(t, locked(f.e, f.r.ID, func(r *Run) error {
+			s := &r.Steps[stepIndex(r.Steps, step)]
+			a, _ := r.Steps[stepIndex(r.Steps, s.Of)].current()
+			s.Attempts = append(s.Attempts, Attempt{N: len(s.Attempts) + 1, Task: a.Task, UUID: a.UUID, Sha: sha, Outcome: o})
+			return r.write(f.e)
+		}))
+	}
+	states := func(r *Run) string {
+		var out []string
+		for _, s := range r.Steps {
+			out = append(out, string(s.State))
+		}
+		return strings.Join(out, " ")
+	}
+	t.Run("branch launches the selected step once and never the other", func(t *testing.T) {
+		f := setup(t,
+			Step{ID: "plan", Brief: "plan"},
+			Step{ID: "go", Kind: KindApproval, Of: "plan"},
+			Step{ID: "build", Needs: []string{"plan", "go"}, When: &When{"go", OutcomeApproved}, Brief: "build"},
+			Step{ID: "drop", Needs: []string{"go"}, When: &When{"go", OutcomeRejected}, Brief: "drop"},
+			Step{ID: "report", Needs: []string{"build", "drop"}, Join: JoinAny, Brief: "report"})
+		r := advance(t, f)
+		if got := states(r); got != "pending waiting waiting waiting waiting" || len(queued(t, f)) != 1 {
+			t.Fatalf("first pass: %s, queue %v", got, queued(t, f))
+		}
+		plan := f.ref("plan")
+		finish(t, f, plan, task.StopCommand)
+		r = advance(t, f)
+		if got := states(r); got != "done running waiting waiting waiting" || len(queued(t, f)) != 0 {
+			t.Fatalf("before the approval: %s, queue %v", got, queued(t, f))
+		}
+		decide(t, f, "go", OutcomeApproved)
+		r = advance(t, f)
+		build := f.ref("build")
+		if got := states(r); got != "done done pending skipped waiting" || !slices.Equal(queued(t, f), []string{build.ID}) {
+			t.Fatalf("after the approval: %s, queue %v", got, queued(t, f))
+		}
+		advance(t, f)
+		if q := queued(t, f); !slices.Equal(q, []string{build.ID}) || f.ref("build") != build {
+			t.Fatalf("a second pass queued %v, attempt %v; want %s once", q, f.ref("build"), build)
+		}
+		finish(t, f, build, task.StopCommand)
+		r = advance(t, f)
+		report := f.ref("report")
+		if got := states(r); got != "done done done skipped pending" || !slices.Equal(queued(t, f), []string{report.ID}) {
+			t.Fatalf("join any: %s, queue %v", got, queued(t, f))
+		}
+		finish(t, f, report, task.StopCommand)
+		r = advance(t, f)
+		if r.State() != StateDone || r.Steps[3].Attempts != nil {
+			t.Fatalf("run %s, unselected attempts %v", r.State(), r.Steps[3].Attempts)
+		}
+		if _, err := os.Stat(f.e.Home.FormulaRuns(activeDir, f.r.ID)); !os.IsNotExist(err) {
+			t.Fatalf("a finished run stays active: %v", err)
+		}
+	})
+	t.Run("a replaced approval withdraws the branch it no longer selects", func(t *testing.T) {
+		f := setup(t,
+			Step{ID: "plan", Brief: "plan"},
+			Step{ID: "go", Kind: KindApproval, Of: "plan"},
+			Step{ID: "build", Needs: []string{"go", "other"}, When: &When{"go", OutcomeApproved}, Brief: "build"},
+			Step{ID: "other", Brief: "other"})
+		advance(t, f)
+		finish(t, f, f.ref("plan"), task.StopCommand)
+		finish(t, f, f.ref("other"), task.StopCommand)
+		decide(t, f, "go", OutcomeApproved)
+		advance(t, f)
+		build := f.ref("build")
+		if !slices.Contains(queued(t, f), build.ID) {
+			t.Fatalf("approved branch not queued: %v", queued(t, f))
+		}
+		decide(t, f, "go", OutcomeRejected)
+		r := advance(t, f)
+		if got := states(r); got != "done done skipped done" || slices.Contains(queued(t, f), build.ID) {
+			t.Fatalf("after the rejection: %s, queue %v", got, queued(t, f))
+		}
+		if a, _ := r.Steps[2].current(); !a.Withdrawn {
+			t.Fatalf("withdrawn attempt not recorded: %+v", a)
+		}
+	})
+	failLaunch := func(t *testing.T, f fixture, ref task.TaskRef) {
+		t.Helper()
+		var q []map[string]any
+		noErr(t, store.ReadYAML(f.e.Home.Queue(), 1<<20, &q))
+		for _, k := range q {
+			if k["id"] == ref.ID {
+				k["failure"] = "start hook refused"
+			}
+		}
+		noErr(t, store.WriteYAML(f.e.Home.Queue(), q))
+	}
+	t.Run("retry", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			retry   int
+			end     func(t *testing.T, f fixture, ref task.TaskRef)
+			again   bool
+			manual  string
+			attempt int
+		}{
+			{"failed launch is retried", 1, failLaunch, true, "", 2},
+			{"retry used up", 0, failLaunch, false, "", 2},
+			{"discard is never retried on its own", 2, func(t *testing.T, f fixture, ref task.TaskRef) { finish(t, f, ref, task.StopDiscard) }, false, "", 2},
+			{"cancel is retried only by hand", 2, func(t *testing.T, f fixture, ref task.TaskRef) { noErr(t, task.CancelQueued(f.e, ref.ID)) }, false, "", 2},
+			{"unknown end is never replaced", 2, func(t *testing.T, f fixture, ref task.TaskRef) {
+				noErr(t, task.Withdraw(f.e, ref))
+				noErr(t, task.IndexDone(f.e, ref.ID+".1"))
+				noErr(t, os.MkdirAll(f.e.Home.Done(ref.ID+".1"), 0o700))
+				noErr(t, os.WriteFile(f.e.Home.Done(ref.ID+".1", "task.yaml"), []byte("{bad"), 0o600))
+			}, false, "may still act", 1},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := setup(t, Step{ID: "build", Retry: tc.retry, Brief: "build"}, Step{ID: "ship", Needs: []string{"build"}, Brief: "ship"})
+				advance(t, f)
+				first, ship := f.ref("build"), f.ref("ship")
+				tc.end(t, f, first)
+				r := advance(t, f)
+				next := f.ref("build")
+				if (next != first) != tc.again {
+					t.Fatalf("retried %v, want %v: %s", next != first, tc.again, states(r))
+				}
+				if !tc.again {
+					if r.State() != StateFailed {
+						t.Fatalf("run %s, want failed", r.State())
+					}
+					_, err := Retry(f.e, f.r.ID, "build")
+					if tc.manual != "" {
+						if err == nil || !strings.Contains(err.Error(), tc.manual) {
+							t.Fatalf("manual retry: %v, want %q", err, tc.manual)
+						}
+						return
+					}
+					noErr(t, err)
+					next = f.ref("build")
+				}
+				ship = f.ref("ship")
+				if q := queued(t, f); !slices.Contains(q, next.ID) || !slices.Contains(q, ship.ID) || slices.Contains(q, first.ID) {
+					t.Fatalf("queue %v after the retry of %s as %s", q, first.ID, next.ID)
+				}
+				got, err := ReadRun(f.e, f.r.ID)
+				noErr(t, err)
+				if n := len(got.Steps[0].Attempts); n != tc.attempt {
+					t.Fatalf("%d attempts, want %d", n, tc.attempt)
+				}
+				recs, err := task.QueueProgressOf(f.e, []task.TaskRef{ship})
+				noErr(t, err)
+				if recs[0].State != task.QueuePending {
+					t.Fatalf("ship %+v, want pending behind the new attempt", recs[0])
+				}
+				if _, err := os.Stat(f.e.Home.FormulaRuns(activeDir, f.r.ID)); err != nil {
+					t.Fatalf("a retried run is not active: %v", err)
+				}
+			})
+		}
+	})
+	t.Run("crash between the attempt and the queue", func(t *testing.T) {
+		f := setup(t, Step{ID: "a", Brief: "a"})
+		noErr(t, locked(f.e, f.r.ID, func(r *Run) error {
+			r.Steps[0].Attempts = []Attempt{{N: 1, Task: "x.1", UUID: "u-x"}}
+			return r.write(f.e)
+		}))
+		r := advance(t, f)
+		if q := queued(t, f); !slices.Equal(q, []string{"x.1"}) || !r.Steps[0].Attempts[0].Queued {
+			t.Fatalf("recovered queue %v, attempt %+v", q, r.Steps[0].Attempts[0])
+		}
+		noErr(t, locked(f.e, f.r.ID, func(r *Run) error {
+			r.Steps[0].Attempts[0].Queued = false
+			return r.write(f.e)
+		}))
+		advance(t, f)
+		if q := queued(t, f); !slices.Equal(q, []string{"x.1"}) {
+			t.Fatalf("a replayed enqueue queued %v", q)
+		}
+	})
+	t.Run("concurrent passes queue each attempt once", func(t *testing.T) {
+		f := setup(t, Step{ID: "a", Brief: "a"}, Step{ID: "b", Brief: "b"})
+		var wg sync.WaitGroup
+		errs := make([]error, 8)
+		for i := range errs {
+			wg.Go(func() { errs[i] = Advance(f.e, nil) })
+		}
+		wg.Wait()
+		for _, err := range errs {
+			noErr(t, err)
+		}
+		r, err := ReadRun(f.e, f.r.ID)
+		noErr(t, err)
+		if q := queued(t, f); len(q) != 2 || len(r.Steps[0].Attempts) != 1 || len(r.Steps[1].Attempts) != 1 {
+			t.Fatalf("queue %v, attempts %+v", q, r.Steps)
+		}
+	})
+	t.Run("a corrupt run is refused and the others still move", func(t *testing.T) {
+		f := setup(t, Step{ID: "a", Brief: "a"})
+		bad := task.NewUUID()
+		noErr(t, os.MkdirAll(f.e.Home.FormulaRuns(bad), 0o700))
+		noErr(t, os.WriteFile(f.e.Home.FormulaRuns(bad, "run.yaml"), []byte("id: "+bad+"\nsteps: [{id: a, kind: check, of: a}]\n"), 0o600))
+		noErr(t, os.WriteFile(f.e.Home.FormulaRuns(activeDir, bad), nil, 0o600))
+		if err := Advance(f.e, nil); err == nil || !strings.Contains(err.Error(), bad) {
+			t.Fatalf("Advance = %v, want the corrupt run named", err)
+		}
+		if q := queued(t, f); len(q) != 1 {
+			t.Fatalf("queue %v, want the good run's step", q)
+		}
+	})
 }

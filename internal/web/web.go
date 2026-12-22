@@ -35,6 +35,9 @@ type Config struct {
 	Auth   AuthPolicy
 	Log    *log.Logger
 	Events http.Handler
+	// Activity, when set, serves the follow of every run's events as the API's /v1/activity
+	// does; the workbench mounts it behind its sign-in at /activity/events.
+	Activity http.Handler
 	// TermPoll is how often a seat terminal reads the seat's screen, and TermIdle how long its
 	// typing may pause before the hold it put on the seat comes off; zero takes the defaults.
 	TermPoll, TermIdle time.Duration
@@ -84,6 +87,8 @@ func New(c Config) (http.Handler, error) {
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle)}
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
+	private.HandleFunc("GET /reviews", s.reviews)
+	private.HandleFunc("GET /agents", s.agents)
 	private.HandleFunc("POST /tasks", s.start)
 	private.HandleFunc("GET /tasks/{id}", s.detail)
 	private.HandleFunc("POST /tasks/{id}/stop/preview", s.stopPreview)
@@ -103,6 +108,15 @@ func New(c Config) (http.Handler, error) {
 	if c.Events != nil {
 		private.Handle("GET /tasks/{id}/events", s.liveEvents(c.Events))
 	}
+	private.HandleFunc("GET /activity", s.activity)
+	if c.Activity != nil {
+		private.Handle("GET /activity/events", s.liveEvents(c.Activity))
+	}
+	private.HandleFunc("GET /cost", s.cost)
+	private.HandleFunc("GET /workflows", s.workflows)
+	private.HandleFunc("GET /workflows/{id}", s.workflow)
+	private.HandleFunc("POST /workflows/{id}/steps/{step}/decide", s.decide)
+	private.HandleFunc("POST /workflows/{id}/steps/{step}/confirm", s.confirm)
 	private.HandleFunc("GET /devices", s.devices)
 	private.HandleFunc("POST /devices/pair", s.mint)
 	private.HandleFunc("POST /devices/{id}/revoke", s.revoke)

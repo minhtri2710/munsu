@@ -166,6 +166,15 @@ func TestDoneSparseIndex(t *testing.T) {
 			if r2, _ := Records(f.e, "t2"); len(r2) != 1 {
 				t.Fatalf("Records(t2) after its stop = %+v", r2)
 			}
+			// Archive pages the records newest first and loads only its page's; t1's record, which has
+			// no layout.yaml, is listed with why it does not load, never dropped.
+			t2, _ := Records(f.e, "t2")
+			first, more, aerr := Archive(f.e, 0, 1)
+			rest, last, rerr2 := Archive(f.e, 1, 5)
+			if aerr != nil || rerr2 != nil || !more || last || len(first) != 1 || first[0].ID != "t2" || first[0].UUID == "" || !first[0].At.Equal(t2[0].At) ||
+				first[0].Why != "stopped with munsu stop --discard" || len(rest) != 1 || rest[0].ID != "t1" || rest[0].Err == nil || rest[0].UUID != "" {
+				t.Fatalf("Archive pages: %+v more %v %v; %+v more %v %v", first, more, aerr, rest, last, rerr2)
+			}
 			ClearDoneHookIndex(f.e, "t1.1700000000")
 			ClearDonePendingApplyIndex(f.e, "t1.1700000000")
 			hooks, _ = DoneHooks(f.e)

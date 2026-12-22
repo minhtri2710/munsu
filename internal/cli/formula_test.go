@@ -32,6 +32,8 @@ func TestFormulaInputs(t *testing.T) {
 		{"undeclared template variable", strings.Replace(valid, "${topic}", "${other}", 1), "show", "flow", "", "", "unknown variable"},
 		{"unknown need", valid + "- {id: later, needs: [other], brief: later}\n", "show", "flow", "", "", "needs unknown step"},
 		{"valid graph", valid + "- {id: later, needs: [run], brief: later}\n", "show", "flow", "", "", ""},
+		{"branch on a task step", valid + "- {id: later, needs: [run], when: {step: run, outcome: pass}, brief: later}\n", "show", "flow", "", "", "branches on task step"},
+		{"branch on a gate", valid + "- {id: gate, kind: approval, of: run}\n- {id: later, needs: [gate], when: {step: gate, outcome: rejected}, brief: later}\n", "show", "flow", "", "", ""},
 		{"missing value", valid, "run", "", "app", "", "missing variable"},
 		{"malformed assignment", valid, "run", "topic", "app", "", "use name=value"},
 		{"unknown assignment", valid, "run", "other=yes", "app", "", "unknown variable"},

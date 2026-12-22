@@ -152,17 +152,39 @@ type Result struct {
 
 var errNoResult = errors.New("no result line")
 
-// headlessFormat owns one headless output format's result parser and live activity summary.
+// headlessFormat owns one headless output format: its result parser, its live activity summary and
+// what munsu can do with a run in it, which Capabilities reports.
 type headlessFormat struct {
 	parse    func(out []byte) (Result, error)
 	activity func(line []byte) []string
+
+	reports, usage, cost, interrupt, permissions capFact
 }
 
+// A run whose stdout is only output takes nothing from munsu once it starts.
+var (
+	outputOnlyInterrupt   = capFact{CapUnsupported, "the run takes no interrupt; munsu can only end its process"}
+	outputOnlyPermissions = capFact{CapUnsupported, "the adapter's and role's args decide what is allowed before the run; munsu sees no permission request"}
+	fullActivity          = capFact{CapSupported, "tool names, turns, replies and usage as the run prints them, with no payload"}
+	fullUsage             = capFact{CapSupported, "input and output tokens as the harness reports them; a part it leaves out counts as unknown"}
+)
+
 var headlessFormats = map[string]headlessFormat{
-	FormatClaude: {parse: parseClaude, activity: activityClaude},
-	FormatCodex:  {parse: parseCodex, activity: activityCodex},
-	FormatPi:     {parse: parsePi, activity: activityPi},
-	FormatACP:    {parse: parseACP, activity: activityACP},
+	FormatClaude: {parse: parseClaude, activity: activityClaude, reports: fullActivity, usage: fullUsage,
+		cost:      capFact{CapSupported, "the run's total in USD as claude reports it"},
+		interrupt: outputOnlyInterrupt, permissions: outputOnlyPermissions},
+	FormatCodex: {parse: parseCodex, activity: activityCodex, reports: fullActivity, usage: fullUsage,
+		cost:      capFact{CapUnsupported, "codex reports no cost, so it is unknown, not zero"},
+		interrupt: outputOnlyInterrupt, permissions: outputOnlyPermissions},
+	FormatPi: {parse: parsePi, activity: activityPi, reports: fullActivity, usage: fullUsage,
+		cost:      capFact{CapSupported, "each message's total in USD as pi reports it, its catalog's estimate when the provider bills none"},
+		interrupt: outputOnlyInterrupt, permissions: outputOnlyPermissions},
+	FormatACP: {parse: parseACP, activity: activityACP,
+		reports:     capFact{CapRestricted, "each tool call's kind and status, and how the turn ended; no tool names or replies"},
+		usage:       capFact{CapRestricted, "only when the agent reports usage with its answer, which ACP leaves optional"},
+		cost:        capFact{CapRestricted, "only when the agent sends a usage update in USD"},
+		interrupt:   capFact{CapRestricted, "munsu sends session/cancel when the run's time is up or its watcher ends; no command sends it"},
+		permissions: capFact{CapRestricted, "munsu rejects every permission request and offers no file system or terminal; a tool the agent runs without asking is not stopped"}},
 }
 
 // scanHeadless scans out line by line, skipping lines that do not decode into T, and calls fn

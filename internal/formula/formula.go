@@ -1,6 +1,7 @@
 package formula
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -31,12 +32,72 @@ type Variable struct {
 	Default *string `yaml:"default,omitempty" json:"default,omitempty"`
 }
 
+// Step is one node of a formula graph. A task step runs a brief as a queued task, which counts
+// as done only once munsu stop ended it normally and its stop applied. A check, review or
+// approval step is a gate on the hand-in of the task step Of names: its outcome is typed, and a
+// step consumes it through When, never through text or elapsed time.
 type Step struct {
-	ID     string   `yaml:"id" json:"id"`
-	Needs  []string `yaml:"needs,omitempty" json:"needs,omitempty"`
-	Layout string   `yaml:"layout,omitempty" json:"layout,omitempty"`
-	Brief  string   `yaml:"brief" json:"brief"`
+	ID      string   `yaml:"id" json:"id"`
+	Trigger bool     `yaml:"trigger,omitempty" json:"trigger,omitempty"`
+	Kind    Kind     `yaml:"kind,omitempty" json:"kind,omitempty"`
+	Needs   []string `yaml:"needs,omitempty" json:"needs,omitempty"`
+	Join    Join     `yaml:"join,omitempty" json:"join,omitempty"`
+	When    *When    `yaml:"when,omitempty" json:"when,omitempty"`
+	Of      string   `yaml:"of,omitempty" json:"of,omitempty"`
+	// Retry is how many more attempts of a task step the watcher makes on its own after one
+	// failed for good: its launch failed, or it stopped other than with munsu stop. An attempt
+	// whose end is unknown, or that was cancelled, is never repeated on its own.
+	Retry  int    `yaml:"retry,omitempty" json:"retry,omitempty"`
+	Layout string `yaml:"layout,omitempty" json:"layout,omitempty"`
+	Brief  string `yaml:"brief,omitempty" json:"brief,omitempty"`
 }
+
+// Kind is what a step does; "" is a task.
+type Kind string
+
+const (
+	KindTask     Kind = "task"
+	KindCheck    Kind = "check"
+	KindReview   Kind = "review"
+	KindApproval Kind = "approval"
+)
+
+// Outcome is how a gate step ended.
+type Outcome string
+
+const (
+	OutcomePass     Outcome = "pass"
+	OutcomeFail     Outcome = "fail"
+	OutcomeApproved Outcome = "approved"
+	OutcomeRejected Outcome = "rejected"
+)
+
+// outcomes are each gate kind's outcomes, the one that lets an unconditioned step on first.
+var outcomes = map[Kind][]Outcome{
+	KindCheck:    {OutcomePass, OutcomeFail},
+	KindReview:   {OutcomePass, OutcomeFail},
+	KindApproval: {OutcomeApproved, OutcomeRejected},
+}
+
+func (k Kind) gate() bool { _, ok := outcomes[k]; return ok }
+
+// Join is how a step with several needs settles: all runs it only when every need ran, any
+// when at least one ran and the rest were skipped. Either way a failed need blocks it.
+type Join string
+
+const (
+	JoinAll Join = "all"
+	JoinAny Join = "any"
+)
+
+// When runs a step only if the gate step Step, one of its needs, ended with Outcome; otherwise
+// the step is skipped.
+type When struct {
+	Step    string  `yaml:"step" json:"step"`
+	Outcome Outcome `yaml:"outcome" json:"outcome"`
+}
+
+func (s Step) kind() Kind { return cmp.Or(s.Kind, KindTask) }
 
 func List(h store.Home) ([]string, error) {
 	entries, err := readDir(h.Formulas())
@@ -72,9 +133,6 @@ func (d Definition) validate(name string) error {
 	if d.Name != name {
 		return fmt.Errorf("name %q does not match filename %q", d.Name, name+".yaml")
 	}
-	if len(d.Steps) == 0 || len(d.Steps) > maxSteps {
-		return fmt.Errorf("define 1 to %d steps", maxSteps)
-	}
 	sample := make(map[string]string, len(d.Vars))
 	for _, key := range slices.Sorted(maps.Keys(d.Vars)) {
 		if !varRE().MatchString(key) {
@@ -82,18 +140,84 @@ func (d Definition) validate(name string) error {
 		}
 		sample[key] = "value"
 	}
-	byID := make(map[string]Step, len(d.Steps))
-	for _, s := range d.Steps {
+	if err := validateGraph(d.Steps); err != nil {
+		return err
+	}
+	for _, st := range d.Steps {
+		if st.kind() == KindTask {
+			if _, err := st.render(sample); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// validateGraph checks every reference, field and type of steps, and that needs and of make no
+// cycle, before anything runs; a run's frozen steps are checked again each time it is read.
+func validateGraph(steps []Step) error {
+	if len(steps) == 0 || len(steps) > maxSteps {
+		return fmt.Errorf("define 1 to %d steps", maxSteps)
+	}
+	byID := make(map[string]Step, len(steps))
+	for _, s := range steps {
 		if !nameRE().MatchString(s.ID) {
 			return fmt.Errorf("invalid step id %q; use lowercase letters, digits and hyphens", s.ID)
 		}
 		if _, ok := byID[s.ID]; ok {
 			return fmt.Errorf("duplicate step %q", s.ID)
 		}
-		if _, err := s.render(sample); err != nil {
-			return err
-		}
 		byID[s.ID] = s
+	}
+	for _, s := range steps {
+		k := s.kind()
+		switch {
+		case k != KindTask && !k.gate():
+			return fmt.Errorf("step %q has kind %q; use task, check, review or approval", s.ID, s.Kind)
+		case s.Trigger && k != KindCheck && k != KindReview:
+			return fmt.Errorf("step %q: trigger is only for check or review", s.ID)
+		case k == KindTask && s.Of != "":
+			return fmt.Errorf("task step %q takes no of; only a check, review or approval step does", s.ID)
+		case k != KindTask && (s.Brief != "" || s.Layout != ""):
+			return fmt.Errorf("%s step %q takes no brief or layout; it gates the hand-in of its of step", k, s.ID)
+		case k != KindTask && s.Of == "":
+			return fmt.Errorf("%s step %q needs of: the task step whose hand-in it gates", k, s.ID)
+		case s.Retry < 0 || s.Retry >= maxAttempts:
+			return fmt.Errorf("step %q has retry %d; use 0 to %d", s.ID, s.Retry, maxAttempts-1)
+		case k != KindTask && s.Retry != 0:
+			return fmt.Errorf("%s step %q takes no retry", k, s.ID)
+		case s.Join != "" && s.Join != JoinAll && s.Join != JoinAny:
+			return fmt.Errorf("step %q has join %q; use all or any", s.ID, s.Join)
+		case s.Join == JoinAny && len(s.Needs) < 2:
+			return fmt.Errorf("step %q joins any of fewer than 2 needs", s.ID)
+		}
+		if s.Of != "" {
+			if o, ok := byID[s.Of]; !ok {
+				return fmt.Errorf("step %q gates unknown step %q", s.ID, s.Of)
+			} else if o.kind() != KindTask {
+				return fmt.Errorf("step %q gates %s step %q; of names a task step", s.ID, o.kind(), s.Of)
+			}
+		}
+		for i, id := range s.Needs {
+			if slices.Contains(s.Needs[:i], id) {
+				return fmt.Errorf("step %q needs %q twice", s.ID, id)
+			}
+			if _, ok := byID[id]; !ok {
+				return fmt.Errorf("step %q needs unknown step %q", s.ID, id)
+			}
+		}
+		if w := s.When; w != nil {
+			c, ok := byID[w.Step]
+			switch {
+			case !slices.Contains(s.Needs, w.Step):
+				return fmt.Errorf("step %q branches on %q, which is not one of its needs", s.ID, w.Step)
+			case !ok || !c.kind().gate():
+				return fmt.Errorf("step %q branches on task step %q; branch on a check, review or approval step", s.ID, w.Step)
+			case !slices.Contains(outcomes[c.kind()], w.Outcome):
+				o := outcomes[c.kind()]
+				return fmt.Errorf("step %q branches on outcome %q of %s step %q; use %s or %s", s.ID, w.Outcome, c.kind(), w.Step, o[0], o[1])
+			}
+		}
 	}
 	onPath, done := map[string]bool{}, map[string]bool{}
 	var visit func(Step) error
@@ -105,12 +229,8 @@ func (d Definition) validate(name string) error {
 			return nil
 		}
 		onPath[s.ID] = true
-		for _, id := range s.Needs {
-			n, ok := byID[id]
-			if !ok {
-				return fmt.Errorf("step %q needs unknown step %q", s.ID, id)
-			}
-			if err := visit(n); err != nil {
+		for _, id := range s.edges() {
+			if err := visit(byID[id]); err != nil {
 				return err
 			}
 		}
@@ -118,12 +238,20 @@ func (d Definition) validate(name string) error {
 		done[s.ID] = true
 		return nil
 	}
-	for _, s := range d.Steps {
+	for _, s := range steps {
 		if err := visit(s); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// edges are the steps s waits on: its needs, and the task step it gates.
+func (s Step) edges() []string {
+	if s.Of == "" || slices.Contains(s.Needs, s.Of) {
+		return s.Needs
+	}
+	return append(slices.Clip(s.Needs), s.Of)
 }
 
 func (d Definition) render(assignments []string) ([]Step, error) {
@@ -153,6 +281,10 @@ func (d Definition) render(assignments []string) ([]Step, error) {
 	}
 	steps := make([]Step, 0, len(d.Steps))
 	for _, s := range d.Steps {
+		if s.kind() != KindTask {
+			steps = append(steps, s)
+			continue
+		}
 		resolved, err := s.render(values)
 		if err != nil {
 			return nil, err

@@ -29,10 +29,12 @@ type TaskRef struct {
 	UUID string `yaml:"uuid"`
 }
 
+// QueueTask is a task EnqueueBatch queues; it runs once each task of After stopped normally and
+// its stop applied.
 type QueueTask struct {
 	TaskRef
-	Brief, Layout, Harness string
-	After                  []string
+	Brief, Layout, Harness, Workflow string
+	After                            []TaskRef
 }
 
 type queuedStart struct {
@@ -46,6 +48,7 @@ type queuedStart struct {
 	Lead       pane.Addr `yaml:"lead,omitempty"`
 	After      []TaskRef `yaml:"after,omitempty"`
 	NormalStop bool      `yaml:"normal_stop,omitempty"`
+	Workflow   string    `yaml:"workflow,omitempty"`
 	Starting   bool      `yaml:"starting,omitempty"`
 	Failure    string    `yaml:"failure,omitempty"`
 }
@@ -64,17 +67,28 @@ const (
 )
 
 type QueueItem struct {
-	ID       string     `json:"id"`
-	Project  string     `json:"project"`
+	ID      string `json:"id"`
+	Project string `json:"project"`
+	// Harness is start's --harness, "" when the layout's roles name theirs.
+	Harness  string     `json:"harness,omitempty"`
 	State    QueueState `json:"state"`
 	After    []string   `json:"after,omitempty"`
 	Blocked  []string   `json:"blocked,omitempty"`
 	terminal bool
 }
 
+// QueueProgress is where a task that must complete with munsu stop is. A failed task is Final
+// when nothing of it can still act: its launch failed (Launch), or it stopped other than with
+// munsu stop.
+// It is Absent when it is not queued, live or archived at all, as a cancelled one is.
 type QueueProgress struct {
-	State QueueState
-	Error string
+	State  QueueState
+	Error  string
+	Final  bool
+	Launch bool
+	Absent bool
+	// Discarded is a Final task stopped with munsu stop --discard: the Human ended it.
+	Discarded bool
 }
 
 type QueueRecord struct {
@@ -266,7 +280,7 @@ func (v *queueView) loadAs(ref TaskRef) (*Task, error) {
 }
 
 func (view *queueView) status(k queuedStart) QueueItem {
-	v := QueueItem{ID: k.ID, Project: k.Project, State: QueueReady}
+	v := QueueItem{ID: k.ID, Project: k.Project, Harness: k.Harness, State: QueueReady}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
 		if k.NormalStop {
@@ -327,9 +341,9 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	r, err := v.stoppedAs(ref)
 	switch {
 	case err != nil:
-		return QueueProgress{QueueFailed, err.Error()}
+		return QueueProgress{State: QueueFailed, Error: err.Error()}
 	case r != nil && r.Reason != StopCommand:
-		return QueueProgress{QueueFailed, "task ended without a normal munsu stop: " + r.Why}
+		return QueueProgress{State: QueueFailed, Error: "task ended without a normal munsu stop: " + r.Why, Final: true, Discarded: r.Reason == StopDiscard}
 	case r != nil && r.StopApplied():
 		return QueueProgress{State: QueueDone}
 	case r != nil:
@@ -338,17 +352,24 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	if k, ok := v.items[ref]; ok {
 		switch {
 		case k.Failure != "":
-			return QueueProgress{QueueFailed, k.Failure}
+			return QueueProgress{State: QueueFailed, Error: k.Failure, Final: true, Launch: true}
 		case k.Starting:
 			return QueueProgress{State: QueuePending}
 		default:
 			if s := v.status(k); s.terminal {
-				return QueueProgress{QueueBlocked, strings.Join(s.Blocked, "; ")}
+				return QueueProgress{State: QueueBlocked, Error: strings.Join(s.Blocked, "; ")}
 			}
 			return QueueProgress{State: QueuePending}
 		}
 	}
-	return QueueProgress{QueueFailed, "task is not queued, live, or archived"}
+	// A dir or record at the id that holds no run of ref cannot be read as gone: it may be ref's.
+	if recs, err := Records(v.env, ref.ID); err != nil || len(recs) > 0 {
+		return QueueProgress{State: QueueFailed, Error: fmt.Sprintf("task %s has a record munsu cannot read as run %s", ref.ID, ref.UUID)}
+	}
+	if _, err := os.Lstat(v.env.Home.Tasks(ref.ID)); !errors.Is(err, fs.ErrNotExist) {
+		return QueueProgress{State: QueueFailed, Error: fmt.Sprintf("task %s is there but cannot be read as run %s", ref.ID, ref.UUID)}
+	}
+	return QueueProgress{State: QueueFailed, Error: "task is not queued, live, or archived", Absent: true}
 }
 
 func QueueProgressOf(e Env, tasks []TaskRef) ([]QueueProgress, error) {
@@ -494,6 +515,36 @@ func CancelQueued(e Env, id string) error {
 	})
 }
 
+// Withdraw takes ref back from the queue while its start has not begun, as a formula does for
+// a step no longer selected. A ref not queued is left as it is; one starting is refused, and the
+// caller tries again once the start ended.
+func Withdraw(e Env, ref TaskRef) error {
+	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+		i := queueIndex(q, ref.ID)
+		if i < 0 || q[i].UUID != ref.UUID {
+			return nil, nil
+		}
+		if q[i].Starting {
+			return nil, fmt.Errorf("task %s is starting, so it is withdrawn once its start ends", ref.ID)
+		}
+		return slices.Delete(q, i, i+1), nil
+	})
+}
+
+// DropFailed removes ref from the queue once its launch failed, as a retry of it does.
+func DropFailed(e Env, ref TaskRef) error {
+	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+		i := queueIndex(q, ref.ID)
+		if i < 0 || q[i].UUID != ref.UUID {
+			return nil, nil
+		}
+		if q[i].Failure == "" || q[i].Starting {
+			return nil, fmt.Errorf("task %s has not failed to launch", ref.ID)
+		}
+		return slices.Delete(q, i, i+1), nil
+	})
+}
+
 func reserved(q []queuedStart, id, uuid string) error {
 	if i := queueIndex(q, id); i >= 0 && q[i].UUID != uuid {
 		return &refusal.Refusal{Why: "task " + id + " is already queued", Step: "see munsu queue or cancel it with munsu queue cancel " + id}
@@ -505,71 +556,106 @@ func cycleRefusal(id string) error {
 	return &refusal.Refusal{Why: "dependency cycle through task " + id, Step: "remove the cycle before queueing another task"}
 }
 
-func EnqueueBatch(e Env, project string, tasks []QueueTask) error {
+// AdoptLead is the lead the tasks of project with layouts report to, adopted as each one's start
+// would adopt it, in its text form for EnqueueBatch. A layout that does not load needs the host,
+// and its start says why it does not load.
+func AdoptLead(e Env, project string, layouts []string) (string, error) {
 	hostName := e.Config.Host(project)
-	// The batch's one lead is adopted as each task's start would; a layout that does not load
-	// needs the host, and its start says why it does not load.
 	var host pane.Host
-	for _, k := range tasks {
+	for _, name := range layouts {
 		t := &Task{Host: hostName}
-		l, err := layout.Load(cmp.Or(k.Layout, e.Config.Layout(project)), e.Home.Layouts())
+		l, err := layout.Load(cmp.Or(name, e.Config.Layout(project)), e.Home.Layouts())
 		if err != nil {
 			host, err = e.Host(hostName)
 			if err != nil {
-				return configHost(err)
+				return "", configHost(err)
 			}
 			break
 		}
 		t.Layout = l.Apply(e.Config, project)
 		if h, err := e.leadHost(t, t.startsInPane()); err != nil {
-			return err
+			return "", err
 		} else if h != nil {
 			host = h
 		}
 	}
 	lead, err := adopt(host)
-	if err != nil {
+	return lead.String(), err
+}
+
+// EnqueueBatch queues tasks of project for lead, a text AdoptLead gave, in one write, each to
+// start once those of its After completed with munsu stop. It is idempotent by id and uuid, so a
+// caller that crashed may give the batch again: a task queued already keeps its place and takes
+// the After given, unless its start began, and one live or archived already is left as it is.
+func EnqueueBatch(e Env, project, lead string, tasks []QueueTask) error {
+	var addr pane.Addr
+	if err := addr.UnmarshalText([]byte(lead)); err != nil {
 		return err
 	}
-	batch := make([]queuedStart, 0, len(tasks))
-	refs := make(map[string]TaskRef, len(tasks))
+	hostName := e.Config.Host(project)
+	ids := make(map[string]bool, len(tasks))
 	for _, t := range tasks {
 		if err := ValidateID(t.ID); err != nil {
 			return err
 		}
-		if _, exists := refs[t.ID]; exists {
+		if t.UUID == "" {
+			return fmt.Errorf("task %s has no uuid", t.ID)
+		}
+		if ids[t.ID] {
 			return fmt.Errorf("task %s appears twice in the batch", t.ID)
 		}
-		refs[t.ID] = t.TaskRef
-	}
-	for _, t := range tasks {
-		k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout,
-			Project: project, Harness: t.Harness, Host: hostName, Lead: lead, NormalStop: true}
-		for _, id := range t.After {
-			ref, ok := refs[id]
-			if !ok {
-				return fmt.Errorf("task %s has an unknown batch prerequisite %s", t.ID, id)
-			}
-			if !slices.Contains(k.After, ref) {
-				k.After = append(k.After, ref)
-			}
-		}
-		batch = append(batch, k)
+		ids[t.ID] = true
 	}
 	return changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
-		for _, k := range batch {
-			if err := reserved(q, k.ID, ""); err != nil {
-				return nil, err
+		changed := false
+		known := func(d TaskRef) bool {
+			if slices.ContainsFunc(tasks, func(t QueueTask) bool { return t.TaskRef == d }) {
+				return true
 			}
-			if _, err := os.Lstat(e.Home.Tasks(k.ID)); err == nil {
-				if !reclaimCreating(e, e.Home.Tasks(k.ID)) {
-					return nil, taskExists(e, k.ID)
+			if i := queueIndex(q, d.ID); i >= 0 {
+				return q[i].UUID == d.UUID
+			}
+			l, err := LoadAs(e, d.ID, d.UUID)
+			return err == nil && l != nil
+		}
+		for _, t := range tasks {
+			k := queuedStart{ID: t.ID, UUID: t.UUID, Brief: t.Brief, Layout: t.Layout,
+				Project: project, Harness: t.Harness, Host: hostName, Lead: addr, NormalStop: true, Workflow: t.Workflow}
+			for _, d := range t.After {
+				if d.ID == t.ID {
+					return nil, &refusal.Refusal{Why: "task " + t.ID + " cannot depend on itself", Step: "drop it from its own prerequisites"}
+				}
+				if !known(d) {
+					return nil, &refusal.Refusal{Why: "task " + t.ID + " has an unknown prerequisite " + d.ID, Step: "queue " + d.ID + " first"}
+				}
+				if !slices.Contains(k.After, d) {
+					k.After = append(k.After, d)
+				}
+			}
+			if i := queueIndex(q, t.ID); i >= 0 {
+				if q[i].UUID != t.UUID {
+					return nil, reserved(q, t.ID, t.UUID)
+				}
+				if !q[i].Starting && !slices.Equal(q[i].After, k.After) {
+					q[i].After, changed = k.After, true
+				}
+				continue
+			}
+			if l, err := LoadAs(e, t.ID, t.UUID); err == nil && l != nil {
+				continue
+			}
+			if _, err := os.Lstat(e.Home.Tasks(t.ID)); err == nil {
+				if !reclaimCreating(e, e.Home.Tasks(t.ID)) {
+					return nil, taskExists(e, t.ID)
 				}
 			} else if !errors.Is(err, fs.ErrNotExist) {
 				return nil, err
 			}
+			q, changed = append(q, k), true
 		}
-		q = append(q, batch...)
+		if !changed {
+			return nil, nil
+		}
 		if id := queueCycle(q); id != "" {
 			return nil, cycleRefusal(id)
 		}

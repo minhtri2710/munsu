@@ -34,6 +34,21 @@ test.describe("other views", () => {
     await expect(page.getByRole("heading", { name: "Messages to the lead" })).toBeVisible();
     await checkView(page, info, "inbox-every-task");
 
+    // Reviews and agents keep their filter in the URL, and a filter that hides everything says
+    // so with its count.
+    await page.getByRole("link", { name: "Agents", exact: true }).click();
+    await expect(page).toHaveURL(rig.base + "/agents");
+    await page.getByLabel("Harness").selectOption({ label: "every harness" });
+    await page.getByLabel("Status").selectOption("delivered");
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page).toHaveURL(/\/agents\?(.*&)?lane=delivered(&|$)/);
+    await expect(page.locator("#agents")).toHaveAttribute("hx-get", "/agents?lane=delivered");
+    await expect(page.locator(".count")).toContainText(/Seats of live runs: 0($| of \d+, filtered)/);
+    await checkView(page, info, "agents-filtered");
+    await page.getByRole("link", { name: "Reviews", exact: true }).click();
+    await expect(page).toHaveURL(rig.base + "/reviews");
+    await checkView(page, info, "reviews-page");
+
     // Keyboard shortcuts, on a desktop: ? lists them, g t and g i go to tasks and the inbox, /
     // focuses the task filter, Ctrl K opens the go-to palette and Esc closes it.
     if (info.project.name === "desktop") {
@@ -61,7 +76,41 @@ test.describe("other views", () => {
       await page.keyboard.press("g");
       await page.keyboard.press("i");
       await expect(page).toHaveURL(rig.base + "/inbox");
+      await page.keyboard.press("g");
+      await page.keyboard.press("r");
+      await expect(page).toHaveURL(rig.base + "/reviews");
+      await page.keyboard.press("g");
+      await page.keyboard.press("a");
+      await expect(page).toHaveURL(rig.base + "/agents");
+      await page.keyboard.press("g");
+      await page.keyboard.press("w");
+      await expect(page).toHaveURL(rig.base + "/workflows");
+      await page.keyboard.press("g");
+      await page.keyboard.press("e");
+      await expect(page).toHaveURL(rig.base + "/activity");
+      await page.keyboard.press("g");
+      await page.keyboard.press("c");
+      await expect(page).toHaveURL(rig.base + "/cost");
     }
+
+    // Activity and cost are linked from the board on every size; a filter that matches nothing,
+    // and a search as long as the field takes, still fit the view.
+    await page.goto(rig.base + "/");
+    await page.getByRole("link", { name: "Activity of every task" }).click();
+    await expect(page).toHaveURL(rig.base + "/activity");
+    await page.getByLabel("Search").fill("x".repeat(200));
+    await page.getByRole("button", { name: "Apply" }).click();
+    await expect(page.locator("[data-none]")).toHaveText("No event matches.");
+    await checkView(page, info, "activity-none");
+    await page.goto(rig.base + "/");
+    await page.getByRole("link", { name: "Cost and budgets" }).click();
+    await expect(page).toHaveURL(rig.base + "/cost");
+    const filters = page.getByRole("form", { name: "Filters" });
+    await filters.getByLabel("Task", { exact: true }).fill("no.such.task");
+    await filters.getByLabel("Window").selectOption("24h");
+    await filters.getByRole("button", { name: "Apply" }).click();
+    await expect(page.locator("#groups-h + [data-none]")).toBeVisible();
+    await checkView(page, info, "cost-none");
 
     // The missing page answers 404, the one console error this test expects.
     allowed.push(/status of 404 .*\/nowhere\)$/);
