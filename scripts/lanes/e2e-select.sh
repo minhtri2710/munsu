@@ -7,6 +7,6 @@
 # or present(t, "rex"), or lives in e2e/session_test.go (gate), joins its list and E2E_SKIP;
 # TestE2ESelect in scripts/lanes_test.go fails until it does.
 E2E_SKIP='^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)$'
-E2E_HERDR='^(TestHerdrLive|TestFullLoop|TestLocalLoop|TestResumeMidWork|TestDoorbellLadder|TestRepoMunsuIgnored|TestHookOrder|TestHookErrors|TestDoneReplay|TestStopApplyRetry|TestEarlyExitEvidence|TestFleetRecovery|TestSeatHerdrIsolated|TestPluginCommand|TestHerdrRestart)$'
+E2E_HERDR='^(TestHerdrLive|TestFullLoop|TestLocalLoop|TestResumeMidWork|TestDoorbellLadder|TestRepoMunsuIgnored|TestHookOrder|TestHookErrors|TestDoneReplay|TestStopApplyRetry|TestEarlyExitEvidence|TestFleetRecovery|TestSeatHerdrIsolated|TestPluginCommand|TestHerdrRestart|TestFork)$'
 E2E_GATE='^(TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)$'
 E2E_REX='^(TestRexLive)$'
