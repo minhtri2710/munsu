@@ -243,11 +243,7 @@
     if (note) note.hidden = false;
   }
   document.addEventListener("input", touched);
-  document.addEventListener("change", function (e) {
-    touched(e);
-    // A kind has its own fields, so the form is drawn again for it.
-    if (e.target.id === "step-kind") e.target.form.requestSubmit(document.getElementById("apply"));
-  });
+  document.addEventListener("change", touched);
   // A post of the form itself, which htmx did not take over, carries the draft with it.
   var posting = false;
   document.addEventListener("submit", function (e) {

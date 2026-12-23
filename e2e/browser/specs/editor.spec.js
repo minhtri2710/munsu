@@ -45,8 +45,12 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await page.locator("#step-brief").fill(brief);
 
   await add(2, "review");
+  // Choosing a kind alone redraws nothing; its button takes it.
+  await page.locator("#step-brief").fill("kept until the kind is taken");
   await page.locator("#step-kind").selectOption("review");
-  await editing("review");
+  await expect(page.locator("#step-brief")).toHaveValue("kept until the kind is taken");
+  await page.locator("#apply-kind").click();
+  await expect(page.locator("[data-note]")).toContainText("no brief; dropped from review");
   await page.locator("#step-of").selectOption("build");
   await page.locator("#step-trigger").check();
 

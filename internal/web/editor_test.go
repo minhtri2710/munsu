@@ -40,7 +40,7 @@ func editorFields(t *testing.T, body string) url.Values {
 	}
 	for _, m := range regexp.MustCompile(`(?s)<textarea[^>]*name="([^"]*)"[^>]*>(.*?)</textarea>`).FindAllStringSubmatch(body, -1) {
 		// A browser drops the newline that opens a textarea and posts line ends as CRLF.
-		v.Add(m[1], strings.ReplaceAll(strings.TrimPrefix(html.UnescapeString(m[2]), "\n"), "\n", "\r\n"))
+		v.Add(m[1], strings.ReplaceAll(strings.TrimPrefix(strings.ReplaceAll(html.UnescapeString(m[2]), "\x00", "\ufffd"), "\n"), "\n", "\r\n"))
 	}
 	for _, m := range regexp.MustCompile(`(?s)<select[^>]*name="([^"]*)"[^>]*>(.*?)</select>`).FindAllStringSubmatch(body, -1) {
 		options := regexp.MustCompile(`<option[^>]*>`).FindAllString(m[2], -1)
@@ -114,7 +114,7 @@ func TestWorkflowEditor(t *testing.T) {
 
 	// Create: a task, a review gate and two branches.
 	get("/workflows/create", 200)
-	hostile := "\n  <script>x</script> & \"q\" ${topic}\n\ttab"
+	hostile := "\n  <script>x</script> & \"q\" ${topic}\n\ttab\x00"
 	post("add", url.Values{"formula": {"taken"}, "stepid": {"build"}, "brief": {hostile}}, 200, "already exists")
 	post("preview", nil, 400, "already exists")
 	post("preview", url.Values{"formula": {""}}, 400, "name the workflow")
@@ -144,7 +144,7 @@ func TestWorkflowEditor(t *testing.T) {
 	d, err := formula.Load(r.h, "flow")
 	noErr(t, err)
 	if d.Steps[0].Brief != hostile || *d.Vars["topic"].Default != "a b" || d.Steps[1].Of != "build" || d.Steps[2].When.Outcome != formula.OutcomePass || d.Steps[3].When.Outcome != formula.OutcomeFail {
-		t.Fatalf("saved %+v", d)
+		t.Fatalf("saved brief %q want %q, %d steps %+v", d.Steps[0].Brief, hostile, len(d.Steps), d.Steps[1:])
 	}
 
 	// Edit the same page again: a second save works, and a rename follows its references.
@@ -254,5 +254,18 @@ func TestWorkflowEditor(t *testing.T) {
 		if res.StatusCode != tc.code {
 			t.Errorf("%s: %d, want %d: %.300s", tc.name, res.StatusCode, tc.code, out)
 		}
+	}
+}
+
+// Boxes side by side run their edges across on lanes of their own, so crossing edges are told
+// apart, and the edges of one box share its lane.
+func TestDiagramLanes(t *testing.T) {
+	v := diagramOf([]formula.Step{{ID: "a"}, {ID: "b"}, {ID: "c", Needs: []string{"b"}}, {ID: "d", Needs: []string{"a", "b"}}}, nil)
+	lane := func(i int) string {
+		return regexp.MustCompile(`V (\d+) H \d+ V \d+$`).FindStringSubmatch(v.Edges[i].Path)[1]
+	}
+	// The edges, in order: b to c, a to d, b to d.
+	if len(v.Edges) != 3 || lane(0) != lane(2) || lane(0) == lane(1) {
+		t.Fatalf("edges %+v", v.Edges)
 	}
 }

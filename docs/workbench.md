@@ -100,6 +100,9 @@ draft kept on screen, when the file changed or went since you opened it or a new
 Active runs keep the steps they started with. A file that fails those checks opens for repair;
 one that does not parse as a formula, an unknown key included, is left to a text editor.
 
+A paired device can save a formula, as it can add a schedule: a run of it starts agents with the
+briefs it holds.
+
 Limits:
 
 - A save from the browser rewrites the whole file. Comments are lost, and anchors and aliases

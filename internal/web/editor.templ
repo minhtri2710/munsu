@@ -119,12 +119,17 @@ templ stepFields(v editorView) {
 				<span>Step id</span>
 				<input id="step-id" name="stepid" value={ cmpOr(v.TypedID, st.ID) } autocomplete="off" autocapitalize="off" spellcheck="false"/>
 			</label>
-			<label>
-				<span>Kind</span>
-				<select id="step-kind" name="kind">
-					@options(kindChoices(st))
-				</select>
-			</label>
+			// A kind is taken by a button, not on change: arrowing through a select changes it at
+			// each option, and a kind drops the fields it cannot have.
+			<div class="kind">
+				<label>
+					<span>Kind</span>
+					<select id="step-kind" name="kind">
+						@options(kindChoices(st))
+					</select>
+				</label>
+				<button id="apply-kind" type="submit" name="do" value="apply" class="quiet">Change kind</button>
+			</div>
 			if !task || st.Of != "" {
 				<label class="wide">
 					<span>Gates the hand-in of</span>

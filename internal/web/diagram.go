@@ -11,11 +11,13 @@ import (
 // The diagram's grid; two columns fit a phone. Every layer shares the columns, so the space between two columns is free
 // from top to bottom: an edge that passes a layer runs down it, never behind a box.
 const (
-	boxW, boxH       = 144, 56
-	gapX, gapY       = 20, 48
-	diagramMargin    = 16
-	maxDiagramEdges  = 3000
-	diagramLaneAbove = gapY / 2
+	boxW, boxH      = 144, 56
+	gapX, gapY      = 20, 48
+	diagramMargin   = 16
+	maxDiagramEdges = 3000
+	// The edges of one box run across on a lane of their own, so they are told from those of
+	// the boxes beside it where they cross; lanes repeat every diagramLanes boxes.
+	diagramLanes, diagramLaneStep = 5, 6
 )
 
 type diagramView struct {
@@ -73,7 +75,7 @@ func diagramOf(steps []formula.Step, state func(int) (text, tone string)) diagra
 		port[e.To]++
 		sx, sy := x(e.From)+boxW/2, y(e.From)+boxH
 		tx, ty := x(e.To)+boxW*port[e.To]/(into[e.To]+1), y(e.To)
-		lane := ty - diagramLaneAbove
+		lane := ty - 12 - diagramLaneStep*(g.Boxes[e.From].Slot%diagramLanes)
 		var p strings.Builder
 		fmt.Fprintf(&p, "M %d %d ", sx, sy)
 		if g.Boxes[e.To].Layer != g.Boxes[e.From].Layer+1 {

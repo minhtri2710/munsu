@@ -303,14 +303,16 @@ func typed(r *http.Request, key, was string, oneLine bool) string {
 	if !r.PostForm.Has(key) {
 		return was
 	}
-	shown := func(s string) string {
+	clean := func(s string) string {
 		s = strings.ReplaceAll(unCRLF(s), "\r", "\n")
 		if oneLine {
 			s = strings.ReplaceAll(s, "\n", "")
 		}
 		return s
 	}
-	if got := shown(r.PostForm.Get(key)); got != shown(was) {
+	// A page shows NUL as the replacement character.
+	shown := func(s string) string { return strings.ReplaceAll(clean(s), "\x00", "\ufffd") }
+	if got := clean(r.PostForm.Get(key)); shown(got) != shown(was) {
 		return got
 	}
 	return was
