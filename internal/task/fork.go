@@ -74,8 +74,11 @@ func Fork(ctx context.Context, e Env, o ForkOpts) (*Forking, error) {
 		return nil, taskExists(e, o.ID)
 	}
 	lk, err := lockFor(e, id, "", "")
+	if errors.As(err, new(*store.NoTask)) && stoppedWhy(e, id) != "" {
+		return nil, &refusal.Refusal{Why: "task " + id + " is stopped, so munsu forks none of its seats", Step: "read its record with munsu ls " + id}
+	}
 	if err != nil {
-		return nil, stopped(e, id, err)
+		return nil, err
 	}
 	defer lk.Unlock()
 	t, err := loadLocked(e, id)
@@ -291,10 +294,15 @@ func sessionFile(e Env, a *harness.Adapter, cwd, sid string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("harness %s names no session_store", a.Name)
 	}
+	home := e.getenv("HOME")
+	// An empty HOME would read a store under the process's own cwd.
+	if home == "" {
+		return "", errors.New("HOME is not set, so the harness's session store is unknown")
+	}
 	if real, err := filepath.EvalSymlinks(cwd); err == nil {
 		cwd = real
 	}
-	return ss.File(e.getenv("HOME"), cwd, sid)
+	return ss.File(home, cwd, sid)
 }
 
 // holdsSession reports whether the store of seat name's harness holds its conversation.

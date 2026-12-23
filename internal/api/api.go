@@ -10,6 +10,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -236,7 +237,7 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 
 // seat serves task.Inspect: the live run's seat, else its newest record's, or that of run uuid.
 func (s *server) seat(w http.ResponseWriter, r *http.Request) {
-	in, err := task.Inspect(task.Env{Home: s.home}, r.PathValue("id")+"/"+r.PathValue("seat"), r.URL.Query().Get("uuid"))
+	in, err := task.Inspect(task.Env{Home: s.home, Environ: os.Environ()}, r.PathValue("id")+"/"+r.PathValue("seat"), r.URL.Query().Get("uuid"))
 	if err != nil {
 		s.taskError(w, err, nil)
 		return
