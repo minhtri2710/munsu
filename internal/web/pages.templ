@@ -34,7 +34,7 @@ templ head(title string, term bool) {
 		<meta charset="utf-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
 		<meta name="color-scheme" content="dark light"/>
-		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false}'/>
+		<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"attributesToSettle":["class","width","height"]}'/>
 		<title>{ title } · munsu</title>
 		<meta name="theme-color" content="#121214"/>
 		<link rel="manifest" href={ assetURL("app.webmanifest") }/>
@@ -968,7 +968,9 @@ templ outcomeBlock(o outcome) {
 				<button type="submit" class={ templ.KV("primary", o.Decide.Verb == "Approve"), templ.KV("danger", o.Decide.Verb != "Approve") }>Confirm: { o.Decide.Verb } { short(o.Decide.Sha) }</button>
 			</form>
 		}
-		if o.Link != "" && o.Hint == "" {
+		if o.Link != "" && o.Hint == "" && o.NewTab {
+			<p><a class="link" href={ templ.SafeURL(o.Link) } target="_blank" rel="noopener">{ o.LinkText }</a></p>
+		} else if o.Link != "" && o.Hint == "" {
 			<p><a class="link" href={ templ.SafeURL(o.Link) }>{ o.LinkText }</a></p>
 		}
 	</div>

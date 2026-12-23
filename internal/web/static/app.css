@@ -480,3 +480,40 @@ kbd { font: 500 11px/16px var(--mono); padding: 0 5px; border-radius: 4px; backg
 .decision + .decision { border-top: 1px solid var(--hairline); }
 .decision p { margin: 0; }
 .decision-actions { justify-content: flex-start; }
+
+/* Workflow diagram: an SVG that scrolls inside its own box, never the page. */
+.diagram { overflow: auto; max-height: 70vh; border-radius: 8px; background: var(--field); }
+.diagram svg { display: block; }
+.dg-edge { fill: none; stroke: var(--text-3); stroke-width: 1.5; }
+.dg-of { stroke-dasharray: 5 4; }
+.dg-back { stroke: var(--danger); stroke-dasharray: 2 3; }
+.dg-arrow { fill: var(--text-3); }
+.dg-label { fill: var(--text-2); font: 11px var(--sans); paint-order: stroke; stroke: var(--stage); stroke-width: 3px; }
+.dg-box {
+  display: flex; flex-direction: column; justify-content: center; align-items: stretch;
+  width: 100%; height: 100%; min-height: 0; margin: 0; padding: 4px 10px; border-radius: 8px;
+  border: 1px solid var(--border); background: var(--stage); color: var(--text); text-align: left;
+}
+a.dg-box { display: flex; }
+.dg-box:focus-visible { outline-offset: -3px; }
+.dg-id { font: 500 13px/18px var(--mono); color: var(--strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-sub { font-size: 11.5px; line-height: 16px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dg-picked { border: 2px solid var(--accent); background: var(--accent-wash); }
+.dg-error { border: 2px dashed var(--danger); }
+.dg-error .dg-sub { color: var(--danger); }
+/* A run's states: the box says the state in words, the colour only repeats it. */
+.dg-box.dg-bad { border-color: var(--danger); border-width: 2px; }
+.dg-box.dg-bad .dg-sub { color: var(--danger); }
+.dg-box.dg-warn .dg-sub { color: var(--warning); }
+.dg-box.dg-warn { border-color: var(--warning); }
+.dg-box.dg-notice { border-color: var(--accent); }
+.dg-box.dg-live { border-color: var(--success); border-width: 2px; }
+.dg-box.dg-live .dg-sub { color: var(--success); }
+.dg-box.dg-stopped { border-style: dashed; border-color: var(--text-3); }
+#editor-fields { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+#editor-fields > .outcome-slot:empty { display: none; }
+#editor-fields > .outcome-slot:not(:empty) { margin-top: 0; }
+.needs { border: 1px solid var(--hairline); border-radius: 8px; margin: 0; padding: 8px 10px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.needs legend { padding: 0 4px; font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; max-width: 100%; }
+.needs .check { flex-direction: row; align-items: center; overflow-wrap: anywhere; }
+.yaml { max-height: 50vh; }

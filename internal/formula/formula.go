@@ -147,6 +147,14 @@ func Open(h store.Home, name string) (d Definition, invalid, err error) {
 	return d, nil, nil
 }
 
+// Check is why d could not be saved, nil if Load would accept it under its name.
+func (d Definition) Check() error {
+	if err := validName(d.Name); err != nil {
+		return err
+	}
+	return d.validate(d.Name)
+}
+
 func validName(name string) error {
 	if !nameRE().MatchString(name) {
 		return fmt.Errorf("invalid formula name %q; use lowercase letters, digits and hyphens", name)

@@ -1,6 +1,7 @@
 package web
 
 import (
+	"cmp"
 	"errors"
 	"io/fs"
 	"maps"
@@ -37,6 +38,7 @@ type workflowView struct {
 	ID, Formula, Project, State, Tone, Note string
 	Steps                                   []stepView
 	Decisions                               []decisionForm
+	Diagram                                 diagramView
 }
 
 // stepView is one step of a run as the page shows it: its place in the graph, its state, its
@@ -88,7 +90,9 @@ func (s *server) workflows(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, name := range names {
 		row := formulaRow{Name: name}
-		if _, err := formula.Load(e.Home, name); err != nil {
+		_, invalid, err := formula.Open(e.Home, name)
+		row.Edit = err == nil
+		if err := cmp.Or(err, invalid); err != nil {
 			row.Err = err.Error()
 		}
 		v.Formulas = append(v.Formulas, row)
@@ -284,6 +288,14 @@ func workflowOf(run *formula.Run, note string) workflowView {
 				Task: s.Task, TaskHref: sv.TaskHref, Sha: s.Sha, Handin: sv.Handin, Revision: rev})
 		}
 	}
+	defs := make([]formula.Step, len(run.Steps))
+	for i, s := range run.Steps {
+		defs[i] = s.Step
+	}
+	v.Diagram = diagramOf(defs, func(i int) (string, string) {
+		s := v.Steps[i]
+		return strings.TrimSpace(s.State + " " + s.Outcome), s.Tone
+	})
 	return v
 }
 
@@ -304,7 +316,11 @@ func stepTone(s formula.State, o formula.Outcome) string {
 	return "quiet"
 }
 
-type formulaRow struct{ Name, Err string }
+type formulaRow struct {
+	Name, Err string
+	// Edit is whether the editor can open it: it reads as a definition.
+	Edit bool
+}
 
 type workflowForm struct {
 	Definition           formula.Definition

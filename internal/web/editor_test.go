@@ -1,0 +1,258 @@
+package web
+
+import (
+	"encoding/json"
+	"html"
+	"net/url"
+	"os"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/formula"
+)
+
+// editorFields is what a browser would post from the editor body shows: every hidden, text and
+// checked input, textarea and selected option of its form.
+func editorFields(t *testing.T, body string) url.Values {
+	t.Helper()
+	v := url.Values{}
+	attr := func(tag, name string) (string, bool) {
+		m := regexp.MustCompile(`\s` + name + `(="([^"]*)")?([\s>/]|$)`).FindStringSubmatch(tag)
+		if m == nil {
+			return "", false
+		}
+		return html.UnescapeString(m[2]), true
+	}
+	for _, tag := range regexp.MustCompile(`<input[^>]*>`).FindAllString(body, -1) {
+		name, ok := attr(tag, "name")
+		kind, _ := attr(tag, "type")
+		_, checked := attr(tag, "checked")
+		if !ok || kind == "checkbox" && !checked {
+			continue
+		}
+		value, has := attr(tag, "value")
+		if kind == "checkbox" && !has {
+			value = "on"
+		}
+		v.Add(name, value)
+	}
+	for _, m := range regexp.MustCompile(`(?s)<textarea[^>]*name="([^"]*)"[^>]*>(.*?)</textarea>`).FindAllStringSubmatch(body, -1) {
+		// A browser drops the newline that opens a textarea and posts line ends as CRLF.
+		v.Add(m[1], strings.ReplaceAll(strings.TrimPrefix(html.UnescapeString(m[2]), "\n"), "\n", "\r\n"))
+	}
+	for _, m := range regexp.MustCompile(`(?s)<select[^>]*name="([^"]*)"[^>]*>(.*?)</select>`).FindAllStringSubmatch(body, -1) {
+		options := regexp.MustCompile(`<option[^>]*>`).FindAllString(m[2], -1)
+		chosen := options[0]
+		for _, o := range options {
+			if _, ok := attr(o, "selected"); ok {
+				chosen = o
+			}
+		}
+		value, _ := attr(chosen, "value")
+		v.Add(m[1], value)
+	}
+	return v
+}
+
+func draftIn(t *testing.T, body string) formula.Definition {
+	t.Helper()
+	var d formula.Definition
+	noErr(t, json.Unmarshal([]byte(editorFields(t, body).Get("draft")), &d))
+	return d
+}
+
+// TestWorkflowEditor drives the editor as its page posts it: the draft lives in the form, only a
+// previewed save writes, and each refusal keeps the draft and sits beside the post that holds.
+func TestWorkflowEditor(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	hx := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin", "HX-Request": "true"}
+	if res, _ := do(t, browser, r.srv, call{"POST", "/login", hx, url.Values{"token": {token}}}); res.StatusCode != 303 {
+		t.Fatalf("sign-in: %d", res.StatusCode)
+	}
+	var body string
+	get := func(path string, code int) {
+		t.Helper()
+		res, out := do(t, browser, r.srv, call{"GET", path, nil, nil})
+		if res.StatusCode != code {
+			t.Fatalf("GET %s: %d, want %d: %s", path, res.StatusCode, code, out)
+		}
+		body = out
+	}
+	// post sends the page's fields with set over them, as the button do would.
+	post := func(do_ string, set url.Values, code int, want ...string) {
+		t.Helper()
+		form := editorFields(t, body)
+		for k, v := range set {
+			form[k] = v
+		}
+		form.Set("do", do_)
+		res, out := do(t, browser, r.srv, call{"POST", "/workflows/editor", hx, form})
+		if res.StatusCode != code {
+			t.Fatalf("%s: %d, want %d: %s", do_, res.StatusCode, code, out)
+		}
+		for _, w := range want {
+			if !strings.Contains(out, w) {
+				t.Fatalf("%s: no %q in %s", do_, w, out)
+			}
+		}
+		body = out
+	}
+	path := r.h.Formulas("flow.yaml")
+	file := func() string {
+		t.Helper()
+		b, err := os.ReadFile(path)
+		if err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	noErr(t, os.MkdirAll(r.h.Formulas(), 0o700))
+	noErr(t, os.WriteFile(r.h.Formulas("taken.yaml"), []byte("name: taken\nsteps: [{id: a, brief: x}]\n"), 0o600))
+
+	// Create: a task, a review gate and two branches.
+	get("/workflows/create", 200)
+	hostile := "\n  <script>x</script> & \"q\" ${topic}\n\ttab"
+	post("add", url.Values{"formula": {"taken"}, "stepid": {"build"}, "brief": {hostile}}, 200, "already exists")
+	post("preview", nil, 400, "already exists")
+	post("preview", url.Values{"formula": {""}}, 400, "name the workflow")
+	post("add", url.Values{"formula": {"flow"}}, 200)
+	if strings.Contains(body, "already exists") || strings.Contains(body, "<script>x") {
+		t.Fatalf("name note or unescaped text: %s", body)
+	}
+	post("var-add", url.Values{"newvar": {"bad name"}}, 400, "No variable added")
+	post("var-add", url.Values{"newvar": {"topic"}}, 200)
+	post("pick:1", url.Values{"default-0": {"a b"}}, 200)
+	post("apply", url.Values{"stepid": {"review"}, "kind": {"review"}, "brief": {"stray"}}, 200, "no brief; dropped from review")
+	post("apply", url.Values{"of": {"build"}}, 200)
+	post("pick:2", nil, 200)
+	post("apply", url.Values{"stepid": {"ship"}, "when": {"review|pass"}, "brief": {"ship it"}}, 200, "ship now needs review")
+	post("add", nil, 200)
+	post("apply", url.Values{"stepid": {"fix"}, "when": {"review|fail"}, "brief": {"fix it"}}, 200)
+	if file() != "" {
+		t.Fatal("written before a save")
+	}
+	// A save writes only what its preview showed.
+	post("save", nil, 409, "changed since its preview")
+	post("preview", nil, 200, "Preview YAML", "value=\"save\"")
+	if strings.Contains(body, "<script>x") {
+		t.Fatalf("unescaped preview: %s", body)
+	}
+	post("save", nil, 200, "Saved flow", "href=\"/workflows/new/flow\"")
+	d, err := formula.Load(r.h, "flow")
+	noErr(t, err)
+	if d.Steps[0].Brief != hostile || *d.Vars["topic"].Default != "a b" || d.Steps[1].Of != "build" || d.Steps[2].When.Outcome != formula.OutcomePass || d.Steps[3].When.Outcome != formula.OutcomeFail {
+		t.Fatalf("saved %+v", d)
+	}
+
+	// Edit the same page again: a second save works, and a rename follows its references.
+	post("pick:1", nil, 200)
+	post("apply", url.Values{"stepid": {"ship"}}, 400, "empty or taken")
+	post("apply", url.Values{"stepid": {"check-it"}}, 200, "Renamed review to check-it in ship, fix")
+	post("preview", nil, 200)
+	post("save", nil, 200, "Saved flow")
+	d, err = formula.Load(r.h, "flow")
+	noErr(t, err)
+	if d.Steps[2].When.Step != "check-it" || d.Steps[3].Needs[0] != "check-it" || d.Steps[0].Brief != hostile {
+		t.Fatalf("renamed %+v", d)
+	}
+
+	// Removing a step others name says how they change, and only then changes them.
+	post("remove", nil, 200, "ship no longer needs check-it", "ship loses its condition")
+	if len(draftIn(t, body).Steps) != 4 {
+		t.Fatal("removed before its confirmation")
+	}
+	post("remove-confirm", nil, 200, "Unsaved changes")
+	kept := draftIn(t, body)
+	if len(kept.Steps) != 3 || kept.Steps[1].When != nil || len(kept.Steps[1].Needs) != 0 {
+		t.Fatalf("after removal %+v", kept.Steps)
+	}
+	post("pick:0", nil, 200)
+	post("remove", nil, 200)
+	post("remove-confirm", nil, 200)
+	post("remove", nil, 200)
+	post("remove-confirm", nil, 200)
+	post("apply", url.Values{"brief": {""}}, 200, "Not ready to save", "empty brief")
+	post("save", nil, 400, "Not saved")
+
+	// A file changed outside is never overwritten, and the draft stays.
+	get("/workflows/edit/flow", 200)
+	before := file()
+	post("apply", url.Values{"brief": {"mine"}}, 200)
+	noErr(t, os.WriteFile(path, []byte(before+"\n"), 0o600))
+	post("preview", nil, 200)
+	post("save", nil, 409, "changed since you opened it", "target=\"_blank\"", "mine")
+	if file() != before+"\n" {
+		t.Fatal("overwrote a changed file")
+	}
+	if editorFields(t, body).Get("previewed") != "" {
+		t.Fatal("a save offered after a stale refusal")
+	}
+
+	// Comments are lost only once confirmed.
+	noErr(t, os.WriteFile(path, []byte("# keep me\n"+before), 0o600))
+	get("/workflows/edit/flow", 200)
+	post("apply", url.Values{"brief": {"mine"}}, 200)
+	post("preview", nil, 200)
+	post("save", nil, 409, "drops its comments", "value=\"save-lossy\"")
+	if !strings.HasPrefix(file(), "# keep me") {
+		t.Fatal("saved unconfirmed")
+	}
+	post("save-lossy", nil, 200, "Saved flow")
+	if strings.Contains(file(), "keep me") || !strings.Contains(file(), "mine") {
+		t.Fatalf("confirmed save: %s", file())
+	}
+
+	// A file that fails validation opens to be repaired; one that does not parse does not.
+	noErr(t, os.WriteFile(path, []byte("name: flow\nsteps: [{id: a, brief: x}, {id: b, kind: check, of: a, brief: stray, needs: [gone]}]\n"), 0o600))
+	get("/workflows/edit/flow", 200)
+	if f := editorFields(t, body); !strings.Contains(body, "takes no brief") || f.Get("sel") != "1" || f.Get("brief") != "stray" || !slices.Equal(f["need"], []string{"gone"}) {
+		t.Fatalf("broken draft: %v %s", f, body)
+	}
+	get("/workflows", 200)
+	if !strings.Contains(body, "href=\"/workflows/edit/flow\"") {
+		t.Fatalf("no edit of a broken formula: %s", body)
+	}
+	noErr(t, os.WriteFile(path, []byte("name: flow\nsteps: [{id: a, brief: !!binary /w==}]\n"), 0o600))
+	get("/workflows/edit/flow", 404)
+	noErr(t, os.WriteFile(path, []byte("name: flow\ncolor: red\n"), 0o600))
+	get("/workflows/edit/flow", 404)
+	get("/workflows", 200)
+	if strings.Contains(body, "href=\"/workflows/edit/flow\"") {
+		t.Fatalf("edit of a file that does not parse: %s", body)
+	}
+
+	noErr(t, os.WriteFile(path, []byte("name: other\nsteps: [{id: a, brief: x}]\n"), 0o600))
+	get("/workflows/edit/flow", 200)
+	if !strings.Contains(body, "does not match filename") {
+		t.Fatalf("no word of the name: %s", body)
+	}
+
+	// The same guards as every changing route.
+	get("/workflows/create", 200)
+	form := editorFields(t, body)
+	for _, tc := range []struct {
+		name    string
+		client  bool
+		headers map[string]string
+		form    url.Values
+		code    int
+	}{
+		{"cross-origin", true, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, form, 403},
+		{"no session", false, hx, form, 401},
+		{"over the limit", true, hx, url.Values{"draft": {strings.Repeat("x", maxEditorForm)}}, 413},
+		{"no draft", true, hx, url.Values{}, 400},
+		{"holds", true, hx, form, 200},
+	} {
+		c := browser
+		if !tc.client {
+			c = client(t)
+		}
+		res, out := do(t, c, r.srv, call{"POST", "/workflows/editor", tc.headers, tc.form})
+		if res.StatusCode != tc.code {
+			t.Errorf("%s: %d, want %d: %.300s", tc.name, res.StatusCode, tc.code, out)
+		}
+	}
+}

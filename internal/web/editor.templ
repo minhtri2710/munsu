@@ -1,0 +1,285 @@
+package web
+
+import "strconv"
+
+// editorPage creates or edits a workflow. The form holds the whole draft, so nothing is written
+// until Save. It settles at once, as htmx binds a swapped-in form only when it settles and a
+// click before that would post the page whole.
+templ editorPage(v editorView) {
+	@shell("Workflow editor", "workflows") {
+		<p class="crumb"><a href="/workflows">Workflows</a> / <span>editor</span></p>
+		@editorForm(v)
+	}
+}
+
+templ editorForm(v editorView) {
+	<form id="editor" class="board" method="post" action="/workflows/editor" novalidate hx-post="/workflows/editor" hx-target="this" hx-swap="outerHTML settle:0ms" hx-disabled-elt="#editor-fields" data-dirty?={ v.Dirty }>
+		<fieldset id="editor-fields">
+			// Enter in a field submits the first button, which only takes the fields in.
+			<button type="submit" name="do" value="apply" hidden>Update</button>
+			<input type="hidden" name="draft" value={ v.Draft }/>
+			<input type="hidden" name="opened" value={ v.Opened }/>
+			<input type="hidden" name="previewed" value={ v.Previewed }/>
+			<input type="hidden" name="sel" value={ strconv.Itoa(v.Sel) }/>
+			<input type="hidden" name="dirty" value={ dirtyValue(v.Dirty) }/>
+			<div id="editor-outcome" class="outcome-slot" aria-live="polite">
+				if v.Saved {
+					@outcomeBlock(outcome{Kind: kindDone, Title: "Saved " + v.Def.Name, Link: "/workflows/new/" + v.Def.Name, LinkText: "Run " + v.Def.Name})
+				}
+				if v.Result != nil {
+					@outcomeBlock(*v.Result)
+				}
+			</div>
+			<section class="panel">
+				<div class="form">
+					if v.Opened == "" {
+						<label class="wide">
+							<span>Name (lowercase letters, digits and hyphens)</span>
+							<input id="wf-name" name="formula" value={ v.Def.Name } autocomplete="off" autocapitalize="off" spellcheck="false" aria-invalid={ strconv.FormatBool(v.NameError != "") }/>
+						</label>
+					} else {
+						<input type="hidden" name="formula" value={ v.Def.Name }/>
+						<p class="wide"><span class="task-id">{ v.Def.Name }</span></p>
+					}
+				</div>
+				if v.NameError != "" {
+					<p class="note warn" role="alert">{ v.NameError }</p>
+				}
+				<p class="note warn" data-unsaved hidden?={ !v.Dirty }>Unsaved changes. Nothing is written until you save.</p>
+				if v.Invalid != "" {
+					<p class="note warn" data-invalid>Not ready to save: { v.Invalid }</p>
+				}
+				for _, n := range v.Notes {
+					<p class="note" data-note>{ n }</p>
+				}
+			</section>
+			<section class="panel" aria-labelledby="graph-h">
+				<h2 id="graph-h">Steps <span class="muted">{ strconv.Itoa(len(v.Def.Steps)) }</span></h2>
+				@diagram(v.Diagram, true)
+				<ol class="visually-hidden" aria-label="Steps in order">
+					for _, st := range v.Def.Steps {
+						<li>{ stepSummary(st) }</li>
+					}
+				</ol>
+				<div class="actions">
+					<button id="add-step" type="submit" name="do" value="add">Add step</button>
+					<button id="apply" type="submit" name="do" value="apply" class="quiet">Update diagram</button>
+				</div>
+			</section>
+			if v.Sel < len(v.Def.Steps) {
+				@stepFields(v)
+			}
+			@varFields(v)
+			<section class="panel" aria-labelledby="save-h">
+				<h2 id="save-h">Save</h2>
+				if v.YAML != "" {
+					<pre class="scroll yaml" tabindex="0" aria-label="YAML preview">{ v.YAML }</pre>
+				}
+				if v.Loss != "" {
+					<p class="note warn" role="alert">{ v.Loss }</p>
+				}
+				<div class="actions">
+					<button id="preview" type="submit" name="do" value="preview">Preview YAML</button>
+					if v.Previewed != "" && v.Loss != "" {
+						<button id="save" type="submit" name="do" value="save-lossy" class="danger">Save and lose them</button>
+					} else if v.Previewed != "" {
+						<button id="save" type="submit" name="do" value="save" class="primary">Save</button>
+					}
+				</div>
+			</section>
+		</fieldset>
+	</form>
+}
+
+func dirtyValue(dirty bool) string {
+	if dirty {
+		return "1"
+	}
+	return ""
+}
+
+templ options(cs []choice) {
+	for _, c := range cs {
+		<option value={ c.Value } selected?={ c.On }>{ c.Label }</option>
+	}
+}
+
+// stepFields edits the selected step. A field its kind cannot have shows only when the draft
+// holds one, so a broken file can be cleared of it.
+templ stepFields(v editorView) {
+	{{ st := v.Def.Steps[v.Sel] }}
+	{{ task := kindName(st) == "task" }}
+	<section class="panel" aria-labelledby="step-h" data-editing={ st.ID }>
+		<h2 id="step-h">Step { st.ID }</h2>
+		if v.ErrStep == st.ID && v.Invalid != "" {
+			<p class="note warn" role="alert">{ v.Invalid }</p>
+		}
+		<div class="form">
+			<label>
+				<span>Step id</span>
+				<input id="step-id" name="stepid" value={ cmpOr(v.TypedID, st.ID) } autocomplete="off" autocapitalize="off" spellcheck="false"/>
+			</label>
+			<label>
+				<span>Kind</span>
+				<select id="step-kind" name="kind">
+					@options(kindChoices(st))
+				</select>
+			</label>
+			if !task || st.Of != "" {
+				<label class="wide">
+					<span>Gates the hand-in of</span>
+					<select id="step-of" name="of">
+						@options(ofChoices(v.Def, st))
+					</select>
+				</label>
+			}
+			if task || st.Brief != "" {
+				<label class="wide">
+					<span>Brief</span>
+					<textarea id="step-brief" name="brief" rows="5">{ "\n" + st.Brief }</textarea>
+				</label>
+			}
+			if task || st.Layout != "" {
+				<label class="wide">
+					<span>Layout (empty for the project's default)</span>
+					<input id="step-layout" name="layout" value={ st.Layout } autocomplete="off" autocapitalize="off" spellcheck="false"/>
+				</label>
+			}
+			<fieldset class="wide needs">
+				<legend>Needs</legend>
+				<input type="hidden" name="has-needs" value="1"/>
+				for i, c := range needChoices(v.Def, st) {
+					<label class="check"><input id={ "need-" + strconv.Itoa(i) } type="checkbox" name="need" value={ c.Value } checked?={ c.On }/> { c.Label }</label>
+				}
+				if len(needChoices(v.Def, st)) == 0 {
+					<p class="muted">There is no other step.</p>
+				}
+			</fieldset>
+			if len(st.Needs) > 1 || st.Join != "" {
+				<label>
+					<span>Join: run it when</span>
+					<select id="step-join" name="join">
+						@options(joinChoices(st))
+					</select>
+				</label>
+			}
+			<label>
+				<span>Condition</span>
+				<select id="step-when" name="when">
+					@options(whenChoices(v.Def, st))
+				</select>
+			</label>
+			if kindName(st) == "check" || kindName(st) == "review" || st.Trigger {
+				<div class="wide">
+					<input type="hidden" name="has-trigger" value="1"/>
+					<label class="check"><input id="step-trigger" type="checkbox" name="trigger" checked?={ st.Trigger }/> Run it on its own at each hand-in (trigger)</label>
+				</div>
+			}
+			if task || st.Retry != 0 {
+				<label>
+					<span>Retry: more attempts after a failure</span>
+					<input id="step-retry" name="retry" inputmode="numeric" autocomplete="off" value={ strconv.Itoa(st.Retry) }/>
+				</label>
+			}
+			if task || st.Repair != 0 {
+				<label>
+					<span>Repair: writer restarts on a failed gate</span>
+					<input id="step-repair" name="repair" inputmode="numeric" autocomplete="off" value={ strconv.Itoa(st.Repair) }/>
+				</label>
+			}
+		</div>
+		if len(v.Removing) > 0 {
+			<div class="outcome outcome-refused" role="alert" data-removing>
+				<p class="outcome-title">Remove { st.ID }?</p>
+				<ul class="outcome-lines">
+					for _, line := range v.Removing {
+						<li>{ line }</li>
+					}
+				</ul>
+				<div class="actions">
+					<button id="remove-confirm" type="submit" name="do" value="remove-confirm" class="danger">Confirm removal</button>
+					<button type="submit" name="do" value="apply" class="quiet">Keep it</button>
+				</div>
+			</div>
+		} else {
+			<div class="actions">
+				<button id="remove-step" type="submit" name="do" value="remove" class="quiet">Remove step</button>
+			</div>
+		}
+	</section>
+}
+
+templ varFields(v editorView) {
+	<section class="panel" aria-labelledby="vars-h">
+		<h2 id="vars-h">Variables</h2>
+		<p class="muted">A brief or layout uses one as <code>{ "${name}" }</code>. A variable without a default must be given at each run.</p>
+		<div class="form">
+			for i, name := range varNames(v.Def) {
+				{{ d := v.Def.Vars[name].Default }}
+				<fieldset class="wide needs" data-var={ name }>
+					<legend class="mono">{ name }</legend>
+					<input type="hidden" name={ "var-" + strconv.Itoa(i) } value={ name }/>
+					<label class="check"><input id={ "has-default-" + strconv.Itoa(i) } type="checkbox" name={ "has-default-" + strconv.Itoa(i) } checked?={ d != nil }/> Has a default</label>
+					<label>
+						<span>Default of { name }</span>
+						<textarea id={ "default-" + strconv.Itoa(i) } name={ "default-" + strconv.Itoa(i) } rows="1">{ "\n" + deref(d) }</textarea>
+					</label>
+					<button type="submit" name="do" value={ "var-remove:" + name } class="quiet">Remove { name }</button>
+				</fieldset>
+			}
+			<label>
+				<span>New variable</span>
+				<input id="new-var" name="newvar" value={ v.NewVar } autocomplete="off" autocapitalize="off" spellcheck="false"/>
+			</label>
+			<div class="actions"><button id="add-var" type="submit" name="do" value="var-add">Add variable</button></div>
+		</div>
+	</section>
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// diagram draws a workflow. Each box is a button that opens its step in the editor, or on a run
+// a link to its row.
+templ diagram(v diagramView, edit bool) {
+	if v.Omitted != "" {
+		<p class="muted">{ v.Omitted }</p>
+	} else {
+		<div class="diagram" data-diagram>
+			<svg xmlns="http://www.w3.org/2000/svg" width={ itoa(v.Width) } height={ itoa(v.Height) } viewBox={ "0 0 " + itoa(v.Width) + " " + itoa(v.Height) } role="group" aria-label="Workflow diagram">
+				<defs>
+					<marker id="dg-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse">
+						<path class="dg-arrow" d="M0,0 L8,4 L0,8 z"></path>
+					</marker>
+				</defs>
+				for _, e := range v.Edges {
+					<path class={ "dg-edge", templ.KV("dg-of", e.Kind == "of"), templ.KV("dg-back", e.Kind == "back") } d={ e.Path } marker-end="url(#dg-arrow)"></path>
+				}
+				for _, e := range v.Edges {
+					if e.Label != "" {
+						<text class="dg-label" x={ itoa(e.LabelX) } y={ itoa(e.LabelY) }>{ e.Label }</text>
+					}
+				}
+				for _, n := range v.Nodes {
+					<foreignObject x={ itoa(n.X) } y={ itoa(n.Y) } width={ itoa(boxW) } height={ itoa(boxH) }>
+						if edit {
+							<button id={ "box-" + itoa(n.Index) } type="submit" name="do" value={ "pick:" + itoa(n.Index) } class={ "dg-box", templ.KV("dg-picked", n.Picked), templ.KV("dg-error", n.Broken) } title={ n.Label } aria-label={ n.Label } aria-current={ strconv.FormatBool(n.Picked) } data-box={ n.ID }>
+								<span class="dg-id">{ n.ID }</span>
+								<span class="dg-sub">{ n.Sub }</span>
+							</button>
+						} else {
+							<a class={ "dg-box", "dg-" + n.Tone } href={ templ.SafeURL("#step-" + n.ID) } title={ n.Label } aria-label={ n.Label } data-box={ n.ID }>
+								<span class="dg-id">{ n.ID }</span>
+								<span class="dg-sub">{ n.Sub }</span>
+							</a>
+						}
+					</foreignObject>
+				}
+			</svg>
+		</div>
+	}
+}

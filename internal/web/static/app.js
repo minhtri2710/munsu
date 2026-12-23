@@ -232,6 +232,69 @@
     });
   }
 
+  // The workflow editor's draft lives only in the page: it is marked unsaved as soon as a field
+  // changes, leaving then asks, and a swap keeps the focus and where each diagram was scrolled.
+  function editor() { return document.getElementById("editor"); }
+  function touched(e) {
+    var form = editor();
+    if (!form || !form.contains(e.target) || e.target.id === "new-var") return;
+    form.setAttribute("data-dirty", "");
+    var note = form.querySelector("[data-unsaved]");
+    if (note) note.hidden = false;
+  }
+  document.addEventListener("input", touched);
+  document.addEventListener("change", function (e) {
+    touched(e);
+    // A kind has its own fields, so the form is drawn again for it.
+    if (e.target.id === "step-kind") e.target.form.requestSubmit(document.getElementById("apply"));
+  });
+  // A post of the form itself, which htmx did not take over, carries the draft with it.
+  var posting = false;
+  document.addEventListener("submit", function (e) {
+    if (e.target === editor() && !e.defaultPrevented) posting = true;
+  });
+  window.addEventListener("beforeunload", function (e) {
+    var form = editor();
+    if (form && !posting && form.hasAttribute("data-dirty")) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+  });
+  var focused = "", scrolled = null;
+  document.addEventListener("htmx:beforeRequest", function (e) {
+    if (e.detail.elt === editor()) focused = document.activeElement && document.activeElement.id;
+  });
+  document.addEventListener("htmx:sendError", function (e) {
+    var slot = document.getElementById("editor-outcome");
+    if (e.detail.elt !== editor() || !slot) return;
+    var p = document.createElement("p");
+    p.className = "note warn";
+    p.textContent = "munsu serve did not answer; your draft is still here. Try again.";
+    slot.replaceChildren(p);
+    slot.scrollIntoView({ block: "nearest" });
+  });
+  document.addEventListener("htmx:beforeSwap", function () {
+    var box = document.querySelector("[data-diagram]");
+    scrolled = box && { left: box.scrollLeft, top: box.scrollTop };
+  });
+  document.addEventListener("htmx:afterSettle", function (e) {
+    var box = document.querySelector("[data-diagram]");
+    if (box && scrolled) {
+      box.scrollLeft = scrolled.left;
+      box.scrollTop = scrolled.top;
+    }
+    var form = editor();
+    if (!form || !form.contains(e.target) && e.target !== form) return;
+    var slot = document.getElementById("editor-outcome");
+    if (slot && slot.firstElementChild) {
+      slot.scrollIntoView({ block: "nearest" });
+    } else if (focused) {
+      var el = document.getElementById(focused);
+      if (el) el.focus({ preventScroll: true });
+    }
+    focused = "";
+  });
+
   function init() {
     document.querySelectorAll("[data-events]").forEach(follow);
     document.querySelectorAll("[data-activity]:not([data-activity=''])").forEach(followActivity);

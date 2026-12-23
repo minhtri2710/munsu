@@ -11,6 +11,7 @@ templ workflowsPage(v workflowsView) {
 		<section id="workflows" class="board" hx-get="/workflows" hx-select="#workflows" hx-swap="outerHTML" hx-trigger="every 5s">
 			<section class="panel">
 				<h2>Formulas</h2>
+				<p class="links"><a class="link" href="/workflows/create">New workflow</a></p>
 				if len(v.Formulas)==0 {
 					<p class="muted">No formulas in this home.</p>
 				}
@@ -21,6 +22,9 @@ templ workflowsPage(v workflowsView) {
 								<p class="note warn">{ f.Name + ": " + f.Err }</p>
 							} else {
 								<a class="task-id link" href={ templ.SafeURL("/workflows/new/" + f.Name) }>Run { f.Name }</a>
+							}
+							if f.Edit {
+								<p class="links"><a class="link" href={ templ.SafeURL("/workflows/edit/" + f.Name) }>Edit { f.Name }</a></p>
 							}
 						</li>
 					}
@@ -139,11 +143,15 @@ templ workflowState(v workflowView) {
 				</div>
 			}
 		</section>
+		<section class="panel" aria-labelledby="graph-h">
+			<h2 id="graph-h">Diagram</h2>
+			@diagram(v.Diagram, false)
+		</section>
 		<section class="panel" aria-labelledby="steps-h">
 			<h2 id="steps-h">Steps</h2>
 			<ol class="rows">
 				for _, s := range v.Steps {
-					<li class="row" data-step={ s.ID } data-state={ s.State } data-outcome={ s.Outcome }>
+					<li class="row" id={ "step-" + s.ID } data-step={ s.ID } data-state={ s.State } data-outcome={ s.Outcome }>
 						<div class="task-main">
 							<span class="task-id">{ s.ID }</span>
 							<span class="muted">{ s.Kind }</span>

@@ -42,6 +42,8 @@ type outcome struct {
 	Warnings    []string
 	// Link is where to go next, LinkText its label.
 	Link, LinkText string
+	// NewTab opens Link beside the page, which holds work it would lose.
+	NewTab bool
 	// Confirm, set on a stop preview, is the real stop's form.
 	Confirm *stopConfirm
 	// Decide, set on a requested workflow decision, is the form that confirms it.
