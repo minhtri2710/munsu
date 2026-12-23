@@ -1,6 +1,6 @@
 // A seat's page at each viewport: its generation, policy and capabilities, a hold the CLI sees, an
 // action from a page of another generation refused in place, and a confirmed restart, which the
-// page follows without a reload.
+// page follows without a reload, then a fork from the page.
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
 
 test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page, rig, allowed }, info) => {
@@ -17,7 +17,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await expect(state).toHaveAttribute("data-gen", "1");
   await expect(page.locator('[data-session="1"]')).toContainText("pane · write");
   await expect(page.locator('[data-session="1"]')).toContainText("unknown");
-  await expect(page.locator('[data-capability="fork"]')).toHaveAttribute("data-state", "unsupported");
+  await expect(page.locator('[data-capability="fork"]')).toHaveAttribute("data-state", "supported");
   await expect(page.locator('[data-capability="rewind"]')).toHaveAttribute("data-state", "unsupported");
   await checkView(page, info, "seat");
   const kept = await mark(page);
@@ -54,6 +54,17 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await expect(restart.locator('[name="confirm"]')).not.toBeChecked();
   expect(await kept.same(), "the seat page reloaded").toBe(true);
   await checkView(page, info, "seat-restarted");
+
+  // The fork form posts in place and starts a task whose seat says where it came from.
+  const fork = page.locator("form").filter({ has: page.getByRole("button", { name: "Fork" }) });
+  const forked = "fork." + info.project.name;
+  await fork.getByLabel("New task id").fill(forked);
+  await fork.getByText("start another agent from generation 2").click();
+  await fork.getByRole("button", { name: "Fork" }).click();
+  await expect(outcome).toContainText("Forked " + forked, { timeout: 60_000 });
+  expect(rig.json("inspect", forked + "/soldier-1").forked.task).toBe(id);
+  expect(await kept.same(), "the seat page reloaded").toBe(true);
+  await checkView(page, info, "seat-forked");
 
   // Once the task stops the page stays on that run, read-only.
   rig.munsu("stop", id, "--discard");

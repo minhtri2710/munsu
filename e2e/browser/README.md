@@ -41,7 +41,7 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   a waiting task with the CLI and retries its workflow step twice on the same page, then adds,
   pauses, resumes, runs and removes a schedule and checks that the task it started remains live.
 - `specs/inspector.spec.js` opens a seat's page, puts it on and off hold, has a restart from another
-  generation refused, restarts it for real and stops the task, with no reload.
+  generation refused, restarts it for real, forks it into a new task and stops the task, with no reload.
 - `specs/pairing.spec.js` uses `munsu serve --lan` (HTTPS, self-signed) on loopback. The Devices
   page mints a pairing code, a second browser context pairs with it, the code is refused the
   second time, and Revoke ends the device's sign-in.
