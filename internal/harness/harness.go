@@ -77,6 +77,9 @@ type Adapter struct {
 	SessionNew    []string `yaml:"session_new,omitempty"`
 	SessionResume []string `yaml:"session_resume,omitempty"`
 	SessionDir    string   `yaml:"session_dir,omitempty"`
+	// SessionFork starts conversation {session} as a copy of conversation {source}, in place of
+	// session_new, for munsu fork; nil is a harness that forks none.
+	SessionFork []string `yaml:"session_fork,omitempty"`
 	// SessionStore names where the harness keeps the conversations a process munsu did not
 	// launch runs, so munsu adopt can resume one: claude or pi.
 	SessionStore  string   `yaml:"session_store,omitempty"`
@@ -169,6 +172,10 @@ func Load(name, userDir string) (*Adapter, error) {
 	if _, ok := stores[a.SessionStore]; a.SessionStore != "" && !ok {
 		return nil, fmt.Errorf("%s: session_store %q is not claude or pi", at, a.SessionStore)
 	}
+	// A fork is resumed by the id munsu made, and only the session store proves the copy exists.
+	if f := a.SessionFork; len(f) > 0 && (a.SessionStore == "" || !a.Resumes() || !holds(f, "{source}") || !holds(f, "{session}")) {
+		return nil, fmt.Errorf("%s: session_fork needs {source} and {session}, beside session_resume and session_store", at)
+	}
 	if a.Headless != nil && !slices.Contains(Formats, a.Headless.Format) {
 		return nil, fmt.Errorf("%s: headless format %q is not one of %s", at, a.Headless.Format, strings.Join(Formats, ", "))
 	}
@@ -189,7 +196,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	for _, k := range []struct {
 		key   string
 		tmpls []string
-	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"approval", a.Approval},
+	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"session_fork", a.SessionFork}, {"approval", a.Approval},
 		{"args", a.Args}, {"model", a.Model}, {"effort", a.Effort}, {"deny_tools", a.DenyTools}, {"isolate.argv", a.Isolate.Argv},
 		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
 		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}, {"headless.args", a.headlessArgs()}} {
@@ -203,7 +210,7 @@ func Load(name, userDir string) (*Adapter, error) {
 
 // everyValue gives every placeholder a value, so expanding a template under it fails only
 // on a placeholder outside that set or an asset the adapter lacks.
-var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
+var everyValue = Spawn{Source: "s", Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
 
 var ErrNoHarness = errors.New("no such harness")
 
@@ -211,9 +218,11 @@ var ErrNoHarness = errors.New("no such harness")
 // session flags: it is one turn, never resumed.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
-	Model, Effort                string
-	Resume, Isolate, Headless    bool
-	RoleArgs                     []string
+	// Source is the conversation Session starts as a copy of, or "" for no fork.
+	Source                    string
+	Model, Effort             string
+	Resume, Isolate, Headless bool
+	RoleArgs                  []string
 }
 
 func (a *Adapter) headlessArgs() []string {
@@ -248,10 +257,13 @@ func (x *expander) expand(tmpl string) string {
 }
 
 func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
-	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
+	plain := map[string]string{"source": x.s.Source, "session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
 	if v, ok := plain[kind]; ok && !hasArg {
 		if (kind == "model" || kind == "effort") && x.key != "" && x.key != kind {
 			return "", fmt.Errorf("only the %s key takes it, not %s", kind, x.key)
+		}
+		if kind == "source" && x.key != "" && x.key != "session_fork" {
+			return "", fmt.Errorf("only the session_fork key takes it, not %s", x.key)
 		}
 		if v == "" {
 			return "", errors.New("no value")
@@ -289,6 +301,9 @@ func (a *Adapter) Argv(s Spawn) ([]string, error) {
 	if s.Headless && a.Headless == nil {
 		return nil, fmt.Errorf("harness %s has no headless block, which a headless role needs; pick a harness that has one, or drop headless from the role", a.Name)
 	}
+	if s.Source != "" && !a.Forks() {
+		return nil, fmt.Errorf("harness %s has no session_fork, which a fork needs", a.Name)
+	}
 	x := &expander{a: a, s: s}
 	return x.argv(), x.err
 }
@@ -301,6 +316,8 @@ func (x *expander) argv() []string {
 		session = a.Headless.Args
 	case x.s.Resume:
 		session = a.SessionResume
+	case x.s.Source != "":
+		session = a.SessionFork
 	}
 	var iso []string
 	if x.s.Isolate {

@@ -201,6 +201,33 @@ func TestResumeMidWork(t *testing.T) {
 	})
 }
 
+// The fork's branch holds the source's commit while its base does not, so its readers review both.
+func TestFork(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.must("start", "from1", "-m", "soldier: printf 'one\\n' > part1.txt && git add part1.txt && git commit -qm one")
+		log := r.fake("from1", "soldier-1", "log")
+		busy := munsuOf(r.home).Tasks("from1", "seats", "soldier-1", "rw", "busy")
+		r.waitFor("the source's turn ended", time.Minute, func() bool {
+			return strings.Contains(read(busy), "state=idle") && strings.Contains(read(log), " step 1 rc=0")
+		})
+		source, _, _ := strings.Cut(read(log), " ")
+
+		r.must("fork", "from1/soldier-1", "fork1", "-m", strings.Join([]string{
+			"soldier: printf 'two\\n' > part2.txt && git add part2.txt && git commit -qm two && munsu done -m parts",
+			`reviewer: [ "$(git diff --name-only HEAD~2 HEAD)" = "$(printf 'part1.txt\npart2.txt')" ] && munsu done PASS -m both || munsu done FAIL -m "a part is missing"`,
+		}, "\n"))
+		o, sha := r.outcome("fork1", 1)
+		forked, _, _ := strings.Cut(read(r.fake("fork1", "soldier-1", "log")), " ")
+		conv := read(filepath.Join(r.home, ".claude", "projects", "fake", forked+".jsonl"))
+		if o != "PASS" || forked == source || conv != source+"\n"+forked+"\n" || r.git(r.repo, "show", sha+":part1.txt") != "one" {
+			t.Fatalf("round 1 %s; source %s, fork %s holds %q\n%s", o, source, forked, conv, r.evidence())
+		}
+		if in := r.must("inspect", "fork1/soldier-1"); !strings.Contains(in, `"forked"`) || !strings.Contains(in, `"forked_from": "from1/soldier-1"`) {
+			t.Fatalf("inspect %s", in)
+		}
+	})
+}
+
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		for _, id := range []string{"deaf1", "hear1"} {

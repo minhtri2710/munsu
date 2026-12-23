@@ -63,6 +63,9 @@ func (a *app) renderInspection(w io.Writer, in task.Inspection) {
 	if in.Held > 0 {
 		fmt.Fprintln(w, " "+ui.Mark(ui.Held, task.Count(in.Held, "message")+" held by the mail cap"))
 	}
+	if f := in.Forked; f != nil {
+		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("forked from %s/%s generation %d of run %s at %s · conversation %s", f.Task, f.Seat, f.Gen, f.UUID, f.Tip, f.Conversation))))
+	}
 	rows := make([][]string, len(in.Sessions))
 	for i, s := range in.Sessions {
 		launched, spent, denied := "unknown", "unknown", "unknown"

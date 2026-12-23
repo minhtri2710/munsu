@@ -47,6 +47,14 @@ func ModeOf(headless bool) string {
 // Resumes reports whether the adapter can take a seat's own conversation back.
 func (a *Adapter) Resumes() bool { return len(a.SessionResume) > 0 }
 
+// Forks reports whether the adapter can start a copy of a conversation.
+func (a *Adapter) Forks() bool { return len(a.SessionFork) > 0 }
+
+// holds is whether one of argv holds s.
+func holds(argv []string, s string) bool {
+	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, s) })
+}
+
 // Capabilities is what munsu can do with a in a pane, or in its headless mode, read from the
 // adapter's definition alone: it runs nothing, and a live pass is what proves the mode works. The
 // names and their order are the same for every adapter and mode. An adapter with no headless
@@ -56,18 +64,19 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 		return nil
 	}
 	none := func(detail string) capFact { return capFact{CapUnsupported, detail} }
-	// No adapter key names a checkpoint, so munsu has nothing to fork or rewind to.
-	noCheckpoint := none("the adapter declares no conversation checkpoints; a git branch or a restart is not one")
+	// No adapter key names a point inside a conversation, so munsu has nothing to rewind to.
+	rewind := none("munsu rewinds no conversation; a git branch or a restart is not a rewind")
 	isolation := none("the adapter has no isolate block, so a role that must run without the project's agent config cannot use it")
 	if a.Isolates() {
 		isolation = capFact{CapSupported, "runs without the project's own agent config where the role needs it"}
 	}
-	var interactive, resume, adopt, lineage, steer, interrupt, permissions, activity, usage, cost capFact
+	var interactive, resume, adopt, lineage, fork, steer, interrupt, permissions, activity, usage, cost capFact
 	if headless {
 		f := headlessFormats[a.Headless.Format]
 		interactive = none("a headless run has no pane; it is one turn")
 		resume = none("each headless run starts a new conversation")
 		adopt = none("a headless run takes over no conversation")
+		fork = none("munsu forks no headless run's conversation")
 		steer = none("the prompt is fixed when the run starts; a message waits in the inbox for munsu inbox or the next run")
 		lineage = none("munsu keeps no id of the run's conversation")
 		if a.Headless.Format != FormatACP && takesSession(a.Command, a.Headless.Args, a.Args) {
@@ -80,6 +89,10 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 			interactive = capFact{CapUnknown, "the bare command is an ACP agent on stdio, and the adapter does not say whether it has a screen"}
 		}
 		resume, lineage, adopt = a.paneResume(), a.paneLineage(), a.paneAdopt()
+		fork = none("the adapter has no session_fork, so munsu fork is refused")
+		if a.Forks() {
+			fork = capFact{CapSupported, "munsu fork starts a new task from a copy of the seat's conversation"}
+		}
 		steer = none("munsu send --steer types a doorbell into the pane for mail; the harness has no steer call munsu makes")
 		interrupt = none("munsu makes no interrupt call; a person can press the harness's own key in the pane, and a restart ends the process")
 		permissions = none("the adapter's and role's args decide what is allowed; munsu flags a dialog it recognizes and answers none")
@@ -91,7 +104,7 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 	for _, c := range []struct {
 		name string
 		f    capFact
-	}{{"interactive", interactive}, {"resume", resume}, {"adopt", adopt}, {"lineage", lineage}, {"fork", noCheckpoint}, {"rewind", noCheckpoint},
+	}{{"interactive", interactive}, {"resume", resume}, {"adopt", adopt}, {"lineage", lineage}, {"fork", fork}, {"rewind", rewind},
 		{"steer", steer}, {"interrupt", interrupt}, {"permissions", permissions}, {"isolation", isolation},
 		{"activity", activity}, {"usage", usage}, {"cost", cost}} {
 		out = append(out, Capability{c.name, c.f.state, c.f.detail})
@@ -101,7 +114,7 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 
 // takesSession reports whether one of argvs passes the harness the conversation id munsu made.
 func takesSession(argvs ...[]string) bool {
-	return slices.ContainsFunc(slices.Concat(argvs...), func(s string) bool { return strings.Contains(s, "{session}") })
+	return holds(slices.Concat(argvs...), "{session}")
 }
 
 func (a *Adapter) paneResume() capFact {
@@ -119,7 +132,7 @@ func (a *Adapter) paneResume() capFact {
 func (a *Adapter) paneLineage() capFact {
 	switch {
 	case takesSession(a.Command, a.SessionNew, a.Args):
-		return capFact{CapRestricted, "munsu keeps the current conversation's id, and where an adopted one came from; it keeps no earlier one and no parent"}
+		return capFact{CapRestricted, "munsu keeps the current conversation's id, and where an adopted or forked one came from; it keeps no earlier one of the seat"}
 	case a.SessionDir != "":
 		return capFact{CapRestricted, "the seat's own session dir holds its conversations; munsu knows no id or parent of them"}
 	}

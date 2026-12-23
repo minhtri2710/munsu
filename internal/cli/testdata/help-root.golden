@@ -16,6 +16,8 @@
                                         attach, send, review, restart and stop
     dispatch <id> [--flags]             Compare machines for a new task, or
                                         start it on one
+    fork <id>/<seat> <new> [--flags]    Start a task from a copy of a seat's
+                                        conversation
     formula [command] [--flags]         Define and run dependency workflows
     ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds, a seat's
                                         scrollback and screen, or its transcript

@@ -63,13 +63,14 @@ func TestArgvGolden(t *testing.T) {
 		}
 		return append(out, "--", "read {session} $MUNSU_BRIEF")
 	}
-	pi := func(iso bool, role ...string) []string {
-		out := slices.Concat([]string{"pi", "--session-id", sid, "-e", cfg + "/pi-busy.ts"}, role, []string{"--exclude-tools", "ask_user_question"})
+	piAt := func(session []string, iso bool, role ...string) []string {
+		out := slices.Concat([]string{"pi"}, session, []string{"-e", cfg + "/pi-busy.ts"}, role, []string{"--exclude-tools", "ask_user_question"})
 		if iso {
 			out = append(out, "--no-approve", "--no-mcp")
 		}
 		return append(out, "--", "read {session} $MUNSU_BRIEF")
 	}
+	pi := func(iso bool, role ...string) []string { return piAt([]string{"--session-id", sid}, iso, role...) }
 	codex := func(role ...string) []string {
 		return slices.Concat([]string{"codex", "--dangerously-bypass-approvals-and-sandbox",
 			"--disable", "hooks", "-c", "check_for_update_on_startup=false",
@@ -95,6 +96,8 @@ func TestArgvGolden(t *testing.T) {
 		model, effort string
 		want          []string
 	}{
+		{"claude fork", "claude", false, false, nil, "", "", claude([]string{"--resume", "src", "--fork-session", "--session-id", sid}, false)},
+		{"pi fork", "pi", false, true, nil, "", "", piAt([]string{"--fork", "src", "--session-id", sid}, true)},
 		{"claude fresh", "claude", false, false, nil, "", "", claude([]string{"--session-id", sid}, false)},
 		{"claude resume", "claude", true, false, nil, "", "", claude([]string{"--resume", sid}, false)},
 		{"claude isolate", "claude", false, true, nil, "", "", claude([]string{"--session-id", sid}, true)},
@@ -118,7 +121,7 @@ func TestArgvGolden(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := load(t, tt.harness).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF",
-				CfgDir: cfg, Resume: tt.resume, Isolate: tt.iso, RoleArgs: tt.role, Model: tt.model, Effort: tt.effort})
+				CfgDir: cfg, Source: map[bool]string{true: "src"}[strings.HasSuffix(tt.name, " fork")], Resume: tt.resume, Isolate: tt.iso, RoleArgs: tt.role, Model: tt.model, Effort: tt.effort})
 			noErr(t, err)
 			if !slices.Equal(got, tt.want) {
 				t.Fatalf("argv\n got %q\nwant %q", got, tt.want)
@@ -140,6 +143,9 @@ func TestArgvGolden(t *testing.T) {
 }
 
 func TestPlaceholderErrors(t *testing.T) {
+	if _, err := load(t, "codex").Argv(Spawn{Source: "src", Session: "s", Prompt: "p", CfgDir: "/s"}); err == nil || !strings.Contains(err.Error(), "no session_fork") {
+		t.Fatalf("a fork on a harness that forks none: %v", err)
+	}
 	a, err := userAdapter(t, "fake", `name: fake
 version_cmd: [fake, -v]
 command: [fake, "{cwd}"]
@@ -219,6 +225,10 @@ func TestLoad(t *testing.T) {
 		{"quiet_ignore that compiles", "fake", base + "quiet_ignore: ['^\\($']\n", ""},
 		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml…quiet_ignore "^($"…error parsing regexp`},
 		{"headless format in the set", "fake", base + "headless: {args: [-p, \"{session}\"], format: codex-jsonl}\n", ""},
+		{"session_fork with its two placeholders", "fake", base + "session_store: claude\nsession_resume: [r]\nsession_fork: [\"{source}\", \"{session}\"]\n", ""},
+		{"session_fork with no {source}", "fake", base + "session_store: claude\nsession_resume: [r]\nsession_fork: [\"{session}\"]\n", "session_fork needs"},
+		{"session_fork with no session_store", "fake", base + "session_resume: [r]\nsession_fork: [\"{source}\", \"{session}\"]\n", "session_fork needs"},
+		{"{source} in another key", "fake", base + "session_new: [\"{source}\"]\n", "{source}…only the session_fork key…not session_new"},
 		{"headless format outside the set", "fake", base + "headless: {format: text}\n", `fake.yaml: headless format "text" is not one of`},
 	}
 	for _, tt := range tests {
@@ -936,8 +946,11 @@ func TestAdapterCapabilities(t *testing.T) {
 				t.Errorf("%s headless=%v %s = %q, want %q", tc.a.Name, tc.headless, name, got[name], tc.want[i])
 			}
 		}
+		if want := map[bool]CapState{true: yes, false: no}[!tc.headless && (tc.a == claude || tc.a.Name == "pi")]; got["fork"] != want {
+			t.Errorf("%s headless=%v fork = %q, want %q", tc.a.Name, tc.headless, got["fork"], want)
+		}
 		// Mail rung into a pane, a restart and a git branch are none of these.
-		for _, name := range []string{"steer", "fork", "rewind"} {
+		for _, name := range []string{"steer", "rewind"} {
 			if got[name] != no {
 				t.Errorf("%s headless=%v %s = %q, want %q", tc.a.Name, tc.headless, name, got[name], no)
 			}

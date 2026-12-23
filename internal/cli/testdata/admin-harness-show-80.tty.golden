@@ -6,6 +6,7 @@
 │ command         claude                                                       │
 │ session new     --session-id {session}                                       │
 │ session resume  --resume {session}                                           │
+│ session fork    --resume {source} --fork-session --session-id {session}      │
 │ approval        --permission-mode bypassPermissions                          │
 │ deny tools      --disallowedTools AskUserQuestion Agent SendMessage CronCre… │
 │ args            --settings {asset:claude-busy.json}                          │

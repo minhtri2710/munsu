@@ -58,7 +58,8 @@ func (k Key) Describe() string {
 }
 
 // fmt prints maps sorted by key, so the fingerprint is stable. It covers the headless block,
-// so a headless role's run needs a pass of the args it spawns with.
+// so a headless role's run needs a pass of the args it spawns with. It leaves out session_fork,
+// which harness verify never runs, so a change to it alone makes no pass stale.
 func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	var headless Headless
 	if a.Headless != nil {

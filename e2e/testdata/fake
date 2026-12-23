@@ -2,7 +2,8 @@
 # fake is the e2e harness. It runs the brief's "<role>: <command>" lines in order, each once
 # per session, then answers each doorbell by reading its inbox, unless FAKE_DIR/deaf exists.
 # FAKE_DIR/log records every start and step with the session id, and FAKE_DIR/bells the time
-# of each doorbell. --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
+# of each doorbell. A pane run keeps its conversation, one session id per line, in claude's
+# session store; --fork S --session-id N starts N as a copy of S's. --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
 # A new soldier whose brief has "attn: TEXT" first prints TEXT and reads a line, then clears
 # its screen and goes on, or prints "fake: bye" and exits 2 when the line is exit. One whose brief
 # has "need: TEXT" prints TEXT once its steps are done and it is idle, reads a line, then clears
@@ -14,10 +15,11 @@ if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
 fi
-mode= s=
+mode= s= src=
 while [ $# -gt 0 ]; do
 	case $1 in
-	--session-id) mode=new s=$2; shift ;;
+	--session-id) mode=${mode:-new} s=$2; shift ;;
+	--fork) mode=fork src=$2; shift ;;
 	--resume) mode=resume s=$2; shift ;;
 	--headless) mode=headless ;;
 	--die) echo "fake: $2"; exit 1 ;;
@@ -44,6 +46,10 @@ if [ "$mode" = headless ]; then
 	printf '{"type":"result","subtype":"success","is_error":false,"result":"%s","total_cost_usd":0.25,"usage":{"input_tokens":5,"output_tokens":2}}\n' "$r"
 	exit 0
 fi
+conv=$HOME/.claude/projects/fake
+mkdir -p "$conv"
+[ "$mode" = fork ] && { cp "$conv/$src.jsonl" "$conv/$s.jsonl" || exit 1; }
+echo "$s" >> "$conv/$s.jsonl"
 m=$(sed -n 's/^attn: //p' "$MUNSU_BRIEF" | head -1)
 if [ "$mode" = new ] && [ "$role" = soldier ] && [ -n "$m" ]; then
 	echo "$m"

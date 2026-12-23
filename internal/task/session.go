@@ -23,6 +23,10 @@ func (t *Task) launched(name string, s *taskdir.Seat, a *harness.Adapter, sp har
 	if p.Resumed {
 		detail = append(detail, "resumed")
 	}
+	if sp.Source != "" {
+		p.ForkedFrom = s.Fork.From()
+		detail = append(detail, "forked from "+p.ForkedFrom)
+	}
 	return taskdir.Event{Kind: taskdir.EventSeatLaunched, Seat: name, Round: n.Round, Gen: s.Gen, Harness: a.Name, Policy: p, Detail: strings.Join(detail, " · ")}
 }
 
@@ -97,7 +101,11 @@ func (s Session) PolicyText() string {
 	if p == nil {
 		return "unknown"
 	}
-	parts := []string{p.Mode, p.Access, map[bool]string{true: "isolated", false: "project config"}[p.Isolated], map[bool]string{true: "resumed", false: "new conversation"}[p.Resumed]}
+	conversation := map[bool]string{true: "resumed", false: "new conversation"}[p.Resumed]
+	if p.ForkedFrom != "" {
+		conversation = "forked from " + p.ForkedFrom
+	}
+	parts := []string{p.Mode, p.Access, map[bool]string{true: "isolated", false: "project config"}[p.Isolated], conversation}
 	for _, m := range [][2]string{{"model", p.Model}, {"effort", p.Effort}} {
 		if m[1] != "" {
 			parts = append(parts, m[0]+" "+m[1])
@@ -218,6 +226,19 @@ type Inspection struct {
 	Capabilities []harness.Capability `json:"capabilities,omitempty"`
 	// CapabilitiesUnknown says that its adapter as defined now does not tell them, and the step.
 	CapabilitiesUnknown string `json:"capabilities_unknown,omitempty"`
+	// Forked is the seat munsu fork made this one from, or nil.
+	Forked *Forked `json:"forked,omitempty"`
+}
+
+// Forked is where a forked seat came from: the run, seat and generation, the commit its branch
+// started at, and whether its conversation was copied, is pending or was dropped.
+type Forked struct {
+	Task         string `json:"task"`
+	UUID         string `json:"uuid"`
+	Seat         string `json:"seat"`
+	Gen          int    `json:"gen"`
+	Tip          string `json:"tip"`
+	Conversation string `json:"conversation"`
 }
 
 // Inspect reads seat addr, <id>/<seat>, of the live task or, once it stopped, its newest record,
@@ -287,6 +308,13 @@ func inspect(e Env, id, name, uuid string) (Inspection, error) {
 		}
 	}
 	in := Inspection{SeatSessions: ss, State: state, Harness: st.Seat.Harness, Mode: harness.ModeOf(t.Headless(name)), Hold: st.Hold, Held: st.Held}
+	if f := st.Seat.Fork; f != nil {
+		in.Forked = &Forked{Task: f.Task, UUID: f.UUID, Seat: f.Seat, Gen: f.Gen, Tip: f.Tip, Conversation: f.Conversation}
+		// The copy may be made with no spawn since to record it.
+		if st.Seat.Forking() && t.holdsSession(e, name, &st.Seat) {
+			in.Forked.Conversation = taskdir.ForkCopied
+		}
+	}
 	if sc, err := t.SeatCapabilities(e, name); err != nil {
 		in.CapabilitiesUnknown = "the adapter of harness " + st.Seat.Harness + " does not load; see why with munsu check"
 	} else {

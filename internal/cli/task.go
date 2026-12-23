@@ -1208,6 +1208,84 @@ munsu restart fix.login/soldier-1 --harness claude`,
 	return c
 }
 
+// forkResult is fork --json.
+type forkResult struct {
+	Task        string `json:"task"`
+	UUID        string `json:"uuid,omitempty"`
+	Seat        string `json:"seat"`
+	From        string `json:"from"`
+	Tip         string `json:"tip"`
+	Uncommitted int    `json:"uncommitted"`
+	DryRun      bool   `json:"dry_run"`
+}
+
+func (a *app) forkCmd() *cobra.Command {
+	var o task.ForkOpts
+	var file string
+	var pin func() (task.Pin, error)
+	c := &cobra.Command{Use: "fork <id>/<seat> <new>", Short: "Start a task from a copy of a seat's conversation", Args: args(2, 2), GroupID: "task",
+		Long: "Start task <new> with the project, layout and role prompts of task <id>, its seat <seat> starting from a copy of that seat's conversation on the same harness, model and effort, in its own tree and branch at the seat's latest commit. " +
+			"The new task keeps the source's base, so review and delivery show the inherited commits too. Its brief is the source's unless -m or --brief gives one. The source task, its conversation, tree and branch stay as they are; uncommitted files are not carried. " +
+			"The copy is taken when the new seat starts. Only the lead forks, and not while the seat is in a turn. It takes a pane writer the layout starts with, on a harness whose adapter has session_fork (claude and pi), and never queues the task.",
+		Example: `munsu fork fix.login/soldier-1 fix.login-retry
+munsu fork fix.login/soldier-1 fix.login-retry -m "try the other fix"
+munsu fork fix.login/soldier-1 fix.login-retry --dry-run`,
+		RunE: func(c *cobra.Command, as []string) error {
+			o.ID = as[1]
+			p, err := pin()
+			if err != nil {
+				return err
+			}
+			o.Pin, o.From = p, as[0]
+			if file != "" {
+				b, err := os.ReadFile(file)
+				if err != nil {
+					return fmt.Errorf("--brief %s: %w; pass a readable file, or the text with -m", file, errors.Unwrap(err))
+				}
+				o.Brief = string(b)
+			}
+			o.BriefGiven = file != "" || c.Flags().Changed("message")
+			// A seat is refused by Fork before anything starts a watcher.
+			if a.e.Seat == "" {
+				id, seat, err := task.Resolve(a.e, as[0])
+				if err != nil {
+					return err
+				}
+				o.From = id + "/" + seat
+				if err := a.readyOr(!o.DryRun); err != nil {
+					return err
+				}
+			}
+			var f *task.Forking
+			err = a.spin(map[bool]string{true: "validating ", false: "forking "}[o.DryRun]+o.ID, func() (err error) {
+				f, err = task.Fork(c.Context(), a.e, o)
+				return err
+			})
+			if f == nil {
+				return err
+			}
+			res := forkResult{Task: f.Task.ID, Seat: f.Seat, From: f.From, Tip: f.Tip, Uncommitted: f.Uncommitted, DryRun: o.DryRun}
+			if !o.DryRun {
+				res.UUID = f.Task.UUID
+			}
+			verb := map[bool]string{true: "would fork", false: "forked"}[o.DryRun]
+			a.emit(res, func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s %s\n", ui.Bold(res.Task), ui.Good(verb), ui.Dim(fmt.Sprintf("from %s at %s, seat %s", res.From, res.Tip, res.Seat)))
+			})
+			// The task may run with a seat that did not start, which err names.
+			if err == nil && !o.DryRun {
+				a.next(inboxNext(res.Task))
+			}
+			return err
+		}}
+	c.Flags().StringVarP(&o.Brief, "message", "m", "", "the new task's text; default: the source's")
+	c.Flags().StringVar(&file, "brief", "", "read the new task's text from a file")
+	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run the checks and write nothing")
+	c.MarkFlagsMutuallyExclusive("message", "brief")
+	pin = a.pinFlags(c)
+	return c
+}
+
 // stopResult is stop --json.
 type stopResult struct {
 	AlreadyStopped  bool              `json:"already_stopped"`

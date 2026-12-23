@@ -31,6 +31,7 @@ import (
 
 const (
 	firstLine   = "Read $MUNSU_ROLE and $MUNSU_BRIEF; begin."
+	forkLine    = "Forked: you are now in another task and worktree, and paths in the earlier conversation belong to the old one. Re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, munsu inbox; continue."
 	restartLine = "Restarted: re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, munsu inbox; continue."
 	startLine   = " Run munsu ls first."
 )
@@ -400,17 +401,29 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := cmp.Or(os.MkdirAll(e.Home.Tmp(), 0o700), taskdir.MkdirIn(e.Home.Tmp(), s.Tmp)); err != nil {
 		return err
 	}
-	// A headless run is one turn: each takes a fresh session.
-	if s.Resume = t.shouldResume(s, ran, false); !s.Resume {
+	if copied, err := t.settleFork(e, name, s); err != nil {
+		return err
+	} else if copied {
+		ran, s.Ran = true, true
+	}
+	// A headless run is one turn: each takes a fresh session. A pending fork takes a fresh one
+	// too, so no launch resumes the source's id or a copy that was never made.
+	if s.Resume = !s.Forking() && t.shouldResume(s, ran, false); !s.Resume {
 		s.Session, s.Adopted = NewUUID(), nil
 	}
 	s.Ran = s.Resume
 	s.Prompt = firstLine
 	if ran {
 		s.Prompt = restartLine
-		if r.CanStart {
-			s.Prompt += startLine
+	}
+	if s.Forking() {
+		if err := t.forkable(e, s.Fork); err != nil {
+			return refusal.Lead("seat "+t.tag(name)+" forks "+s.Fork.From()+": ", err, "")
 		}
+		s.Prompt = forkLine
+	}
+	if s.Prompt != firstLine && r.CanStart {
+		s.Prompt += startLine
 	}
 	s.ClearLaunch()
 	s.Gen++
@@ -691,6 +704,11 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *taskdir.Seat, ad
 				return refusal.Lead(fmt.Sprintf("seat %s/%s forks from the hand-in seat's branch: ", t.ID, name), err, "")
 			}
 		}
+		// A forked seat's branch starts at its source's commit; the task's base stays the
+		// source's, so a hand-in's diff still shows the commits it inherited.
+		if s.Fork != nil {
+			spec.Base = s.Fork.Tip
+		}
 	}
 	// trees/ is munsu's own; the dirs below it are in a seat-writable root.
 	if err := cmp.Or(os.MkdirAll(filepath.Dir(t.trees), 0o700), taskdir.MkdirIn(filepath.Dir(t.trees), filepath.Dir(dest))); err != nil {
@@ -731,7 +749,11 @@ func clearLocks(e Env, gitDir string) error {
 
 func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 	_, r, _ := t.role(name)
-	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: t.prompt(name, s),
+	var source string
+	if s.Forking() {
+		source = s.Fork.Session
+	}
+	return harness.Spawn{Source: source, Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: t.prompt(name, s),
 		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume && !r.Headless, Isolate: r.Access != layout.AccessWrite || !r.ProjectConfig, RoleArgs: r.Args,
 		Model: r.Model, Effort: r.Effort, Headless: r.Headless}
 }

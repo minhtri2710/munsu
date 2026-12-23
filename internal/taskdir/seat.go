@@ -164,7 +164,38 @@ type Seat struct {
 	Launch *Launch `yaml:"launch,omitempty"`
 	// Adopted is where munsu adopt took Session from, while the seat resumes it.
 	Adopted *Adopted `yaml:"adopted,omitempty"`
+	// Fork is the seat munsu fork made this one from.
+	Fork *Fork `yaml:"fork,omitempty"`
 }
+
+// Fork is the source of a forked seat: the run, seat and generation, the conversation its own
+// starts as a copy of, with the harness and dir that hold it, and the commit its branch starts at.
+type Fork struct {
+	Task    string `yaml:"task"`
+	UUID    string `yaml:"uuid"`
+	Seat    string `yaml:"seat"`
+	Gen     int    `yaml:"gen"`
+	Harness string `yaml:"harness"`
+	Session string `yaml:"session"`
+	Cwd     string `yaml:"cwd"`
+	Tip     string `yaml:"tip"`
+	// Conversation is where the copy stands: one of the Fork constants.
+	Conversation string `yaml:"conversation"`
+}
+
+const (
+	// ForkPending is a copy no spawn has found in the harness's store yet, so the next forks again.
+	ForkPending = "pending"
+	ForkCopied  = "copied"
+	// ForkDropped is a seat that took another conversation before the copy was made.
+	ForkDropped = "dropped"
+)
+
+// Forking reports whether the seat's next conversation is a copy of its fork's source.
+func (s *Seat) Forking() bool { return s.Fork != nil && s.Fork.Conversation == ForkPending }
+
+// From names the seat f was forked from.
+func (f *Fork) From() string { return f.Task + "/" + f.Seat }
 
 // Adopted is the pane, one munsu did not launch, whose conversation a seat took over, and when.
 type Adopted struct {

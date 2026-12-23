@@ -204,7 +204,7 @@ func Verify(ctx context.Context, e Env, project, layoutName, h string, headless 
 		ly, err = yaml.Marshal(t.Layout)
 	}
 	if err == nil {
-		err = cmp.Or(t.writePrep(brief, ly, prompts), t.save())
+		err = cmp.Or(t.writePrep(brief, ly, prompts, nil), t.save())
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
 		err = t.dir.AppendRounds(taskdir.Round{N: 1, Sha: t.BaseSha, Outcome: taskdir.RoundOpen})

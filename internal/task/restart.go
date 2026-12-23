@@ -12,6 +12,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/taskdir"
 )
 
 // Restart kills and respawns one seat. --fresh starts a new harness session,
@@ -88,13 +89,27 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if err != nil {
 		return err
 	}
+	if copied, err := t.settleFork(e, name, s); err != nil {
+		return err
+	} else if copied {
+		s.Ran = true
+	}
+	// Another conversation, or another harness, takes the place of a copy not yet made.
+	if s.Forking() && (fresh || ad != nil || harn != "" && harn != s.Harness) {
+		s.Fork.Conversation, s.Session = taskdir.ForkDropped, ""
+	}
 	if ad != nil {
 		s.Session, s.Ran, s.Adopted = ad.Session, true, ad.provenance()
+	}
+	if s.Forking() {
+		if err := t.forkable(e, s.Fork); err != nil {
+			return refusal.Lead("seat "+t.tag(name)+" forks "+s.Fork.From()+": ", err, "")
+		}
 	}
 	// A resume refusal comes before the kill.
 	sp := t.harnessSpawn(name, s)
 	_, ierr := t.ident(name)
-	sp.Resume = t.shouldResume(s, ierr == nil, fresh)
+	sp.Resume = !s.Forking() && t.shouldResume(s, ierr == nil, fresh)
 	if sp.Resume {
 		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Harnesses())
 		if err == nil {

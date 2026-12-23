@@ -222,6 +222,8 @@ An agent the Human started in their own tmux, outside munsu, is not a seat: muns
 {{ex "munsu adopt"}}
 ```
 
+To try another direction from where a writer is: `munsu fork <id>/<seat> <new>` starts task `<new>` from a copy of that seat's conversation and its latest commit, on claude or pi, between its turns; uncommitted files are not carried, and the source task goes on unchanged.
+
 ## Review
 
 When the hand-in seat hands in, munsu checks its sha and opens a review round

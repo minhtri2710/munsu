@@ -49,6 +49,8 @@ type StartOpts struct {
 	// set by Child: the requesting seat and its harness.
 	parent, seatHarness, budgetRun string
 	queued                         *queuedStart
+	// set by Fork.
+	fork *forkPlan
 }
 
 func (o StartOpts) queueUUID() string {
@@ -204,7 +206,17 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.t.Parent == "" && o.queued == nil {
+	if o.fork != nil {
+		// A fork is of the source as it is now, so it is never queued.
+		dry := o
+		dry.DryRun = true
+		if err := queueStart(e, p.t, dry, p.harness, false); err != nil {
+			return nil, err
+		}
+		if p.t.Queued != nil {
+			return nil, unforkable(strings.Join(p.t.Queued.Blocked, "; "))
+		}
+	} else if p.t.Parent == "" && o.queued == nil {
 		if err := queueStart(e, p.t, o, p.harness, false); err != nil {
 			return nil, err
 		}
@@ -265,7 +277,9 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 		t.UUID, t.Host, t.Lead, t.Workflow = o.queued.UUID, o.queued.Host, o.queued.Lead, o.queued.Workflow
 	}
 	var err error
-	if t.Layout, err = o.newLayout(e); err != nil {
+	if o.fork != nil {
+		t.Layout = o.fork.layout
+	} else if t.Layout, err = o.newLayout(e); err != nil {
 		return nil, err
 	}
 	if o.Gate != nil {
@@ -279,7 +293,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 		}
 	}
 	raw := t.Layout
-	t.Layout = t.Layout.Apply(e.Config, o.Project)
+	// A fork keeps the source's snapshot, which was applied when the source started.
+	if o.fork == nil {
+		t.Layout = t.Layout.Apply(e.Config, o.Project)
+	}
 	if caps := t.scopes(e, []string{""}); len(caps) > 0 && t.startsInPane() {
 		return nil, budgetStop(caps[0].Scope, "unknown spend for unmetered pane in "+t.ID, "use a headless layout")
 	}
@@ -325,6 +342,10 @@ func planStart(e Env, o StartOpts) (*startPlan, error) {
 	}
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
+		if o.fork != nil {
+			prompts[name] = o.fork.prompts[name]
+			continue
+		}
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Layouts()); err != nil {
 			return nil, refusal.Lead("role "+name+" prompt: ", err, "")
 		}
@@ -343,10 +364,21 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 	if err := e.headroom(again); err != nil {
 		return nil, err
 	}
-	if err := t.startBase(ctx, e, again); err != nil {
+	direct := t.direct(e)
+	if o.fork != nil && direct {
+		return nil, unforkable("a writer of layout " + t.Layout.Name + " works in the primary checkout, which takes no second branch")
+	}
+	// A fork's base is the source's, which startBase checks by its branch and must not move.
+	var configured string
+	if o.fork != nil {
+		configured = o.fork.baseBranch
+	}
+	if err := t.startBase(ctx, e, configured, again); err != nil {
 		return nil, err
 	}
-	direct := t.direct(e)
+	if o.fork != nil {
+		t.BaseSha = o.fork.baseSha
+	}
 	if council != nil {
 		if err := retire(ctx, e, council, o.DryRun); err != nil {
 			return nil, err
@@ -439,7 +471,14 @@ func createStart(ctx context.Context, e Env, o StartOpts, p *startPlan, council 
 		return nil, err
 	}
 	defer release()
-	if err := t.written(e, direct, o.Brief, p.ly, p.prompts, undo); err != nil {
+	var forked map[string]*taskdir.Seat
+	if o.fork != nil {
+		forked = map[string]*taskdir.Seat{o.fork.seat: o.fork.record}
+	}
+	if err := t.written(e, direct, o.Brief, p.ly, p.prompts, forked, undo); err != nil {
+		if errors.Is(err, errQueueCapacity) && o.fork != nil {
+			return nil, unforkable(err.Error())
+		}
 		if errors.Is(err, errQueueCapacity) && o.queued == nil {
 			if err := queueStart(e, t, o, p.harness, true); err != nil {
 				return nil, err
@@ -546,11 +585,13 @@ func (t *Task) startBaseFast(primary, configuredBase string) (branch, sha string
 	return branch, sha, true
 }
 
-func (t *Task) startBase(ctx context.Context, e Env, again string) error {
+// startBase sets t's base, branch base or else the project's, and refuses a seat branch of t.ID.
+func (t *Task) startBase(ctx context.Context, e Env, base, again string) error {
 	proj := e.Config.Projects[t.Project]
+	base = cmp.Or(base, proj.Base)
 	direct := t.direct(e)
 	if !direct {
-		if branch, sha, ok := t.startBaseFast(proj.Path, proj.Base); ok {
+		if branch, sha, ok := t.startBaseFast(proj.Path, base); ok {
 			t.BaseBranch, t.BaseSha = branch, sha
 			return nil
 		}
@@ -561,7 +602,7 @@ func (t *Task) startBase(ctx context.Context, e Env, again string) error {
 		if err := t.primaryFree(gctx, e, again); err != nil {
 			return err
 		}
-	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
+	} else if t.BaseBranch = base; t.BaseBranch == "" {
 		var detached bool
 		if t.BaseBranch, detached, err = g.Branch(gctx); detached {
 			return &refusal.Refusal{Why: fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path), Step: fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", ShellArg(proj.Path), t.Project, EditConfig, again)}
@@ -638,8 +679,8 @@ func (t *Task) unstarted(err error) error {
 // is exclusively held by the task flock; capacity/direct/child checks and an atomic no-sync task.yaml write (which makes
 // the task visible to Scan/countLiveTasks) run under spawn.lock, and task.yaml + t.dir are
 // fsynced immediately after releasing spawn.lock while the per-task flock is still held.
-func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte, undo func()) error {
-	if err := t.writePrep(b, ly, prompts); err != nil {
+func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte, records map[string]*taskdir.Seat, undo func()) error {
+	if err := t.writePrep(b, ly, prompts, records); err != nil {
 		undo()
 		return err
 	}
@@ -693,7 +734,8 @@ func (t *Task) syncTaskYAML() error {
 	return nil
 }
 
-func (t *Task) writePrep(b string, ly []byte, prompts map[string][]byte) error {
+// writePrep writes a new task's files; a seat in records starts from that seat.yaml.
+func (t *Task) writePrep(b string, ly []byte, prompts map[string][]byte, records map[string]*taskdir.Seat) error {
 	rt, err := t.dir.Root()
 	if err != nil {
 		return err
@@ -715,7 +757,12 @@ func (t *Task) writePrep(b string, ly []byte, prompts map[string][]byte) error {
 		if err := mkdirAt(rt, t.dir, string(t.SeatDir(s))); err != nil {
 			return err
 		}
-		if err := writeYAMLAtNoSync(rt, t.dir, t.SeatDir(s).SeatYAML(), &taskdir.Seat{Role: role}); err != nil {
+		// A record is synced now: a seat.yaml lost to a crash would start the seat blank.
+		write, record := writeYAMLAtNoSync, &taskdir.Seat{Role: role}
+		if r := records[s]; r != nil {
+			write, record = writeYAMLAt, r
+		}
+		if err := write(rt, t.dir, t.SeatDir(s).SeatYAML(), record); err != nil {
 			return err
 		}
 	}
@@ -889,6 +936,9 @@ func (t *Task) resumed(e Env, seats []string, gens map[string]int, err error) []
 			}
 		case st.Gen != gens[name]:
 			r.Outcome = "fresh"
+			if st.Forking() {
+				r.Note = "forks " + st.Fork.From()
+			}
 		default:
 			// Left as it was: alive, flagged, a reader with its verdict, or a launch another
 			// start is still making.

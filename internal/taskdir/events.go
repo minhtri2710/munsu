@@ -85,9 +85,11 @@ type Policy struct {
 	// Isolated is whether the harness runs without the project's own agent config.
 	Isolated bool `json:"isolated"`
 	// Resumed is whether the generation takes the seat's conversation back.
-	Resumed bool   `json:"resumed"`
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
+	Resumed bool `json:"resumed"`
+	// ForkedFrom is the <task>/<seat> whose conversation the generation starts as a copy of.
+	ForkedFrom string `json:"forked_from,omitempty"`
+	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
 }
 
 // Events is events.jsonl, the task's append-only journal; it moves with the task dir into its
