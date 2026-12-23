@@ -271,6 +271,10 @@ sed "/\"uuid\":\"$point\"/q" "$dir/$source.jsonl" > "$dir/$session.jsonl"`)
 			write(t, r.store(r.session()), strings.Replace(r.full, `"version":3`, `"version":9`, 1))
 		}, turn1, "cannot read the turns"},
 		{"a cut command that fails", false, func(t *testing.T, r *rewindRig) { r.script(t, "echo no such message >&2; exit 1") }, turn1, "did not make the cut copy…no such message"},
+		{"a cut command that does not return", false, func(t *testing.T, r *rewindRig) {
+			r.f.e.Sys.rewindWait = 200e6
+			r.script(t, "exec sleep 30")
+		}, turn1, "did not make the cut copy…deadline exceeded"},
 		{"a cut command that writes nothing", false, func(t *testing.T, r *rewindRig) { r.script(t, "exit 0") }, turn1, "it wrote no conversation"},
 		{"a harness that ignores the point", false, func(t *testing.T, r *rewindRig) { r.script(t, `cp "$dir/$source.jsonl" "$dir/$session.jsonl"`) }, turn1, "does not end at " + turn1},
 		{"a copy that stops short", false, func(t *testing.T, r *rewindRig) {
@@ -364,6 +368,26 @@ func TestRewindScope(t *testing.T) {
 	noErr(t, err)
 	if _, err := RewindPoints(context.Background(), r.f.e, "t1", "soldier-1", Pin{}); err == nil || !strings.Contains(err.Error(), "stopped") {
 		t.Errorf("a stopped task: %v", err)
+	}
+}
+
+// TestRewindUnlaunched: the same crash where the harness made the copy before the kill: the next
+// start resumes the copy and is told of the rewind, never the conversation the seat left.
+func TestRewindUnlaunched(t *testing.T) {
+	t.Parallel()
+	r := newRewindRig(t, false)
+	f := r.f
+	from := r.session()
+	f.host.silent, f.e.Sys.identWait = true, 100e6
+	got, err := r.rewind(turn1, false)
+	s := seatOf(f, r.tk, "soldier-1")
+	if err == nil || got == nil || s.Session == from || s.LastRewind().From != from || s.LastRewind().Gen != 0 {
+		t.Fatalf("rewind %v: %+v %+v", err, got, s)
+	}
+	f.host.silent, f.e.Sys.identWait = false, OS().identWait
+	noErr(t, Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""))
+	if x := f.execs["soldier-1"].argv; !slices.Equal(x, []string{"fakeagent", "--resume", s.Session, "--isolate", rewindLine}) {
+		t.Fatalf("argv %q", x)
 	}
 }
 
