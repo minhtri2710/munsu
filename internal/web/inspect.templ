@@ -41,6 +41,9 @@ templ seatState(v seatView) {
 				<div><dt>mode</dt><dd>{ v.Mode }</dd></div>
 				<div><dt>run</dt><dd class="mono">{ v.UUID }</dd></div>
 			</dl>
+			if f := v.Forked; f != nil {
+				<p class="note" data-forked={ f.Conversation }>Forked from <a class="link" href={ templ.SafeURL(pinned(seatPath(f.Task, f.Seat), f.UUID)) }>{ f.Task }/{ f.Seat }</a> generation { strconv.Itoa(f.Gen) } at <span class="mono">{ f.Tip }</span>; conversation { f.Conversation }.</p>
+			}
 			if v.Typing {
 				<p class="note">The workbench holds it while the lead types in <a class="link" href={ templ.SafeURL(v.path("/terminal")) }>its terminal</a>; the hold comes off when the typing stops.</p>
 			}
@@ -75,6 +78,26 @@ templ seatState(v seatView) {
 						<button type="submit" class="danger">Restart</button>
 					</form>
 				</div>
+				if ok, why := v.forkable(); ok {
+					<form id={ domID("fork", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve class="form" method="post" action={ templ.SafeURL(v.path("/fork")) } hx-post={ v.path("/fork") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+						@pinInputs(v)
+						<label>
+							<span>New task id</span>
+							<input name="id" required maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false"/>
+						</label>
+						<label class="wide">
+							<span>Brief <span class="muted">(optional; default: this task's)</span></span>
+							<textarea name="brief" rows="3"></textarea>
+						</label>
+						<p class="wide note">The new task starts from a copy of this conversation and the latest commit. Uncommitted files are not carried.</p>
+						<label class="check"><input type="checkbox" name="confirm" value="1" required/> <span>start another agent from generation { strconv.Itoa(v.Gen) }</span></label>
+						<div class="wide form-actions">
+							<button type="submit">Fork</button>
+						</div>
+					</form>
+				} else if why != "" {
+					<p class="note" data-no-fork>No fork: { why }.</p>
+				}
 			} else {
 				<p class="notice">The task stopped; this is its record, read-only.</p>
 			}

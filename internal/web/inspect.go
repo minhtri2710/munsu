@@ -2,10 +2,13 @@ package web
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/beat"
@@ -46,7 +49,8 @@ func (s *server) inspect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, err := task.Inspect(task.Env{Home: s.cfg.Home}, id+"/"+seat, r.URL.Query().Get("uuid"))
+	// The environment names the harness's session store, which tells whether a fork's copy exists.
+	in, err := task.Inspect(task.Env{Home: s.cfg.Home, Environ: os.Environ()}, id+"/"+seat, r.URL.Query().Get("uuid"))
 	if err != nil {
 		s.fail(w, r, "Seat "+id+"/"+seat, "/tasks/"+id, err, &warnings{})
 		return
@@ -165,6 +169,61 @@ func capTone(state string) string {
 		return "warn"
 	}
 	return "quiet"
+}
+
+// forkSeat is munsu fork <id>/<seat> <new> [-m BRIEF] --uuid U --gen N, once the lead confirmed
+// it; an empty brief keeps the source's.
+func (s *server) forkSeat(w http.ResponseWriter, r *http.Request) {
+	s.seatAct(w, r, "Fork", func(e task.Env, tag string, p task.Pin) (outcome, bool, error) {
+		title, back := "Fork "+tag, seatPath(r.PathValue("id"), r.PathValue("seat"))
+		refuse := func(why, step string) (outcome, bool, error) {
+			s.respond(w, r, http.StatusBadRequest, title, back, bad(why, step))
+			return outcome{}, true, nil
+		}
+		id, brief := field(r, "id"), r.PostForm.Get("brief")
+		if field(r, "confirm") == "" {
+			return refuse("a fork starts another agent", "check the box that says so, then fork")
+		}
+		if id == "" {
+			return refuse("a fork needs the new task's id", "fill it in")
+		}
+		var rf *refusal.Refusal
+		if err := task.ValidateID(id); errors.As(err, &rf) {
+			return refuse(rf.Why, rf.Step)
+		}
+		if !s.ready(w, r, e.Home, title, back) {
+			return outcome{}, true, nil
+		}
+		ws := &warnings{}
+		e.Warn = ws.add
+		f, err := task.Fork(context.WithoutCancel(r.Context()), e, task.ForkOpts{From: tag, ID: id, Pin: p, Brief: brief, BriefGiven: strings.TrimSpace(brief) != ""})
+		if f == nil {
+			s.fail(w, r, title, back, err, ws)
+			return outcome{}, true, nil
+		}
+		o := outcome{Kind: kindDone, Title: "Forked " + id, Lines: []line{{Text: "its " + f.Seat + " starts from a copy of " + tag + " at " + f.Tip}},
+			Warnings: ws.all(), Link: "/tasks/" + id, LinkText: "Open " + id}
+		status := http.StatusCreated
+		if err != nil {
+			// The task is written but not every seat started; it is live, so its page names the rest.
+			var failed outcome
+			status, failed = s.classify(r, title, err)
+			o.Kind, o.Title, o.Why, o.Step = failed.Kind, "Forked "+id+", not every seat", failed.Why, failed.Step
+		}
+		s.respond(w, r, status, title, back, o)
+		return outcome{}, true, nil
+	})
+}
+
+// forkable reports whether the seat's harness and mode can fork, and why not; both are empty
+// when its capabilities are unknown.
+func (v seatView) forkable() (bool, string) {
+	for _, c := range v.Capabilities {
+		if c.Name == "fork" {
+			return c.State == "supported", c.Detail
+		}
+	}
+	return false, ""
 }
 
 // sessionSpent is what a generation's counted run spent; one no run was counted for is unknown.

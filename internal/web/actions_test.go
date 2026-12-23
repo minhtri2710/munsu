@@ -474,9 +474,9 @@ func TestTaskActions(t *testing.T) {
 		{"task page links each seat's page on its run", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"href=\"/tasks/fix.login/seats/soldier-1?uuid={run}\""}, nil},
 		{"seat page shows its generation, policy and capabilities", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil} }, 200,
-			[]string{"<!doctype html>", "data-gen=\"1\"", "data-session=\"1\" data-outcome=\"open\"", "pane · write", "spent</dt><dd>unknown", "requests denied</dt><dd>unknown", "data-capability=\"fork\" data-state=\"unsupported\"",
+			[]string{"<!doctype html>", "data-gen=\"1\"", "data-session=\"1\" data-outcome=\"open\"", "pane · write", "spent</dt><dd>unknown", "requests denied</dt><dd>unknown", "data-capability=\"fork\" data-state=\"unsupported\"", "data-no-fork",
 				"name=\"uuid\" value=\"{run}\"", "name=\"gen\" value=\"1\"", "hx-get=\"/tasks/fix.login/seats/soldier-1?uuid={run}\"", "Put on hold"},
-			[]string{"data-held", "Release held", "fakeagent"}},
+			[]string{"data-held", "Release held", "fakeagent", "soldier-1/fork"}},
 		{"seat page refresh is its state alone", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=" + run, hx, nil} }, 200, []string{"id=\"seat-state\""}, []string{"<!doctype html>"}},
 		{"seat page of another run is 404", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1?uuid=other", nil, nil} }, 404, []string{"No such task", "has no run other"}, nil},
 		{"seat page of no seat is refused", nil, func() call { return call{"GET", "/tasks/fix.login/seats/nobody", nil, nil} }, 409, []string{"has no seat nobody"}, nil},
@@ -602,7 +602,7 @@ func TestTaskActions(t *testing.T) {
 		{"POST", "/tasks/fix.login/dismiss", same, url.Values{"seat": {reader}}},
 		{"GET", "/tasks/fix.login/events?follow=1", map[string]string{"Accept": "text/event-stream"}, nil},
 		{"GET", "/tasks/fix.login/seats/soldier-1", map[string]string{"HX-Request": "true"}, nil},
-		at("hold", "x", "1"), at("release", "x", "1"), at("restart", "x", "1", "confirm"),
+		at("hold", "x", "1"), at("release", "x", "1"), at("restart", "x", "1", "confirm"), at("fork", "x", "1", "confirm"),
 	} {
 		if res, _ := do(t, anon, r.srv, in); res.StatusCode != 401 {
 			t.Errorf("%s %s without a session: %d, want 401", in.method, in.path, res.StatusCode)
