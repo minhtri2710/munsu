@@ -2,7 +2,6 @@ package formula
 
 import (
 	"cmp"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,7 +15,11 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-const maxSteps = 999
+const (
+	maxSteps = 999
+	// maxFile bounds a formula file, read or written.
+	maxFile = 1 << 20
+)
 
 var (
 	nameRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`) })
@@ -116,23 +119,39 @@ func List(h store.Home) ([]string, error) {
 }
 
 func Load(h store.Home, name string) (Definition, error) {
-	var d Definition
-	if !nameRE().MatchString(name) {
-		return d, fmt.Errorf("invalid formula name %q; use lowercase letters, digits and hyphens", name)
+	d, invalid, err := Open(h, name)
+	return d, cmp.Or(err, invalid)
+}
+
+// Open reads formula name for editing. A file that reads as a definition but fails what Load
+// checks comes back with invalid saying why, named name so that a save repairs it. A file that
+// does not read as a definition, an unknown field included, is err and is left to a text editor.
+// The digest is of the bytes read, whatever they hold.
+func Open(h store.Home, name string) (d Definition, invalid, err error) {
+	if err := validName(name); err != nil {
+		return d, nil, err
 	}
 	path := h.Formulas(name + ".yaml")
-	data, err := store.ReadYAMLData(path, 1<<20, &d)
-	d.Digest = fmt.Sprintf("%x", sha256.Sum256(data))
+	data, err := store.ReadYAMLData(path, maxFile, &d)
+	d.Digest = digestOf(data)
 	if errors.Is(err, fs.ErrNotExist) {
-		return d, fmt.Errorf("no formula %q; create %s or run munsu formula list", name, path)
+		return d, nil, fmt.Errorf("no formula %q; create %s or run munsu formula list", name, path)
 	}
 	if err != nil {
-		return d, err
+		return d, nil, err
 	}
 	if err := d.validate(name); err != nil {
-		return d, fmt.Errorf("%s: %w", path, err)
+		d.Name = name
+		return d, fmt.Errorf("%s: %w", path, err), nil
 	}
-	return d, nil
+	return d, nil, nil
+}
+
+func validName(name string) error {
+	if !nameRE().MatchString(name) {
+		return fmt.Errorf("invalid formula name %q; use lowercase letters, digits and hyphens", name)
+	}
+	return nil
 }
 
 func (d Definition) validate(name string) error {

@@ -3,6 +3,7 @@ package formula
 import (
 	"errors"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -233,6 +234,19 @@ func TestInstantiate(t *testing.T) {
 		noErr(t, err)
 		if n != 1 || runs[0].ID != id || runs[0].Err != nil || len(q) != 2 || q[0].ID != runs[0].Run.Steps[0].Task || q[1].ID != runs[0].Run.Steps[1].Task {
 			t.Fatalf("runs %+v queue %+v", runs, q)
+		}
+		// A save redefines no run, and a run form opened before it is refused.
+		changed := current
+		changed.Steps = []Step{{ID: "other", Brief: "new"}}
+		_, err = Save(h, changed, current.Digest, true)
+		noErr(t, err)
+		kept, err := ReadRun(e, id)
+		noErr(t, err)
+		if !reflect.DeepEqual(kept.Steps, runs[0].Run.Steps) {
+			t.Fatalf("steps after save: %+v", kept.Steps)
+		}
+		if _, err := Instantiate(e, "ship", nil, RunOptions{StartOpts: task.StartOpts{Project: "app", Harness: "fake"}, ID: task.NewUUID(), Digest: current.Digest}); !errors.Is(err, ErrChanged) {
+			t.Fatalf("run of a form opened before the save: %v", err)
 		}
 	}
 }
