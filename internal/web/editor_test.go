@@ -7,6 +7,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -301,5 +302,11 @@ func TestDiagramLanes(t *testing.T) {
 	// The edges, in order: b to c, a to d, b to d.
 	if len(v.Edges) != 3 || lane(0) != lane(2) || lane(0) == lane(1) {
 		t.Fatalf("edges %+v", v.Edges)
+	}
+	// Every lane runs above the labels, which are about 12 high.
+	for i, e := range v.Edges {
+		if y, err := strconv.Atoi(lane(i)); err != nil || y > e.LabelY-12 {
+			t.Fatalf("edge %d runs through its label: %+v", i, e)
+		}
 	}
 }

@@ -17,7 +17,7 @@ const (
 	maxDiagramEdges = 3000
 	// The edges of one box run across on a lane of their own, so they are told from those of
 	// the boxes beside it where they cross; lanes repeat every diagramLanes boxes.
-	diagramLanes, diagramLaneStep = 5, 6
+	diagramLanes, diagramLaneStep = 5, 5
 )
 
 type diagramView struct {
@@ -75,7 +75,7 @@ func diagramOf(steps []formula.Step, state func(int) (text, tone string)) diagra
 		port[e.To]++
 		sx, sy := x(e.From)+boxW/2, y(e.From)+boxH
 		tx, ty := x(e.To)+boxW*port[e.To]/(into[e.To]+1), y(e.To)
-		lane := ty - 12 - diagramLaneStep*(g.Boxes[e.From].Slot%diagramLanes)
+		lane := ty - 20 - diagramLaneStep*(g.Boxes[e.From].Slot%diagramLanes)
 		var p strings.Builder
 		fmt.Fprintf(&p, "M %d %d ", sx, sy)
 		if g.Boxes[e.To].Layer != g.Boxes[e.From].Layer+1 {
