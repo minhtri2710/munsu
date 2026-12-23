@@ -99,7 +99,7 @@ func TestForkAction(t *testing.T) {
 		{"turns of another generation", nil, turns("2"), 409, []string{"generation 1 now, not 2"}, []string{"data-turn"}},
 		{"turns of no generation", nil, turns(""), 400, []string{"names no run and generation"}, []string{"data-turn"}},
 		{"the turns", nil, turns("1"), 200,
-			[]string{"data-turn=\"bbbbbbb1\"", "data-turn=\"bbbbbbb2\"", "value=\"bbbbbbb1\"", "&lt;img src=x&gt;first", "1 uncommitted file"}, []string{"<img", "value=\"bbbbbbb2\""}},
+			[]string{"data-turn=\"bbbbbbb1\"", "data-turn=\"bbbbbbb2\"", "value=\"bbbbbbb1\"", "&lt;img src=x&gt;first", "1 uncommitted file", "which stays."}, []string{"<img", "value=\"bbbbbbb2\""}},
 		{"rewind unconfirmed", nil, rewind("confirm", ""), 400, []string{"later turns leave the conversation"}, nil},
 		{"rewind to no turn", nil, rewind("point", ""), 400, []string{"needs the turn to go back to"}, nil},
 		{"rewind to where it is", nil, rewind("point", "bbbbbbb2"), 409, []string{"ends at bbbbbbb2 already"}, nil},

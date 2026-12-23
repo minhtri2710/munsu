@@ -189,7 +189,7 @@ templ turnsForm(l *task.RewindList) {
 			<p class="wide muted">There is no earlier turn to go back to.</p>
 		} else {
 			if s := l.Points[0].Since; s != nil {
-				<p class="wide note">{ task.Count(s.Uncommitted, "uncommitted file") } in the seat's tree, which stay.</p>
+				<p class="wide note">{ task.Count(s.Uncommitted, "uncommitted file") } in the seat's tree, which { task.Plural(s.Uncommitted, "stays", "stay") }.</p>
 			}
 			<label class="wide">
 				<span>Go back to the end of</span>
