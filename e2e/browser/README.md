@@ -40,6 +40,10 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   refuses a moved decision, approves a hand-in and follows the selected branch. It also cancels
   a waiting task with the CLI and retries its workflow step twice on the same page, then adds,
   pauses, resumes, runs and removes a schedule and checks that the task it started remains live.
+- `specs/editor.spec.js` builds a workflow in the editor (a task, a review gate and a branch for
+  each outcome), by mouse and keyboard, previews and saves it twice, is refused over a file
+  changed on disk with its draft kept, is asked before leaving, then runs it and reads the states
+  off the run page's diagram, whose scroll place survives the refresh.
 - `specs/inspector.spec.js` opens a seat's page, puts it on and off hold, has a restart from another
   generation refused, restarts it for real, forks it into a new task, lists its turns and rewinds it
   to the first, and stops the task, with no reload.

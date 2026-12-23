@@ -41,14 +41,14 @@ gitconfig through `GIT_CONFIG_GLOBAL`, never yours.
 
 ## Files under ~/.munsu
 
-Every top-level entry of the home, as `store.Home` names it. You write some of them, marked "yours". munsu reads those and never writes them.
+Every top-level entry of the home, as `store.Home` names it. You write some of them, marked "yours". munsu reads those and never writes them, except a formula you save in the workbench.
 
 | Entry | Written by |
 | --- | --- |
 | `config.yaml` | init, start, config edit, plugin enable |
 | `harnesses/` | yours: user harness adapters |
 | `layouts/` | layout new or edit, or yours |
-| `formulas/` | yours |
+| `formulas/` | yours, or the workbench's workflow editor on a save you make there |
 | `formula-runs/` | formula run |
 | `schedules/` | schedule add, and the watcher's schedule state |
 | `prompts/` | yours |

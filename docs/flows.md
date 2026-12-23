@@ -42,7 +42,8 @@ Code: [`cli/task.go`](../internal/cli/task.go), [`task/start.go`](../internal/ta
 
 ## Formula workflows
 
-A formula is a YAML file in `~/.munsu/formulas/<name>.yaml`. This diamond runs two independent tasks after preparation, then waits for both before starting the final task. Save it as `diamond.yaml`:
+A formula is a YAML file in `~/.munsu/formulas/<name>.yaml`, written by hand or in the
+[workbench's editor](workbench.md#editing). This diamond runs two independent tasks after preparation, then waits for both before starting the final task. Save it as `diamond.yaml`:
 
 ```yaml
 name: diamond

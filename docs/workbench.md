@@ -65,6 +65,7 @@ own cookie instead (see [below](#devices)).
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
 | `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
+| `/workflows/create`, `/workflows/edit/{name}` | The workflow editor |
 | `/schedules` | Scheduled tasks |
 | `/devices` | Paired devices |
 
@@ -82,9 +83,35 @@ seconds and notes how many task records it could not read. **Start a task** is
 **Run** opens a formula's steps and variables. Choose a project and, for roles without a
 harness, a verified harness. The form queues one run, even if submitted twice. Open a fresh
 form to run it again or if the definition changed. A formula that does not load shows its
-error instead. Edit formulas on disk, not in the browser.
+error instead.
 
-**Open run** shows the steps, their tasks and any approval awaiting a decision. **Retry**
+#### Editing
+
+**New workflow** and **Edit** open the editor on a formula in `~/.munsu/formulas`. The diagram
+has a box for each step, an arrow from each step another waits on, a dashed arrow from a gate's
+target and a label on each branch. Choose a box to edit that step: its id, kind, gate target,
+brief, layout, needs, join, condition, trigger, retry and repair. Steps and variables can be
+added and removed. Renaming a step renames it where others name it; removing one asks first and
+says what changes in the steps that name it.
+
+The draft lives only in the page. **Preview YAML** shows the file a save would write, and
+**Save** writes that and nothing else, after the checks a run makes. A save is refused, with the
+draft kept on screen, when the file changed or went since you opened it or a new name is taken.
+Active runs keep the steps they started with. A file that fails those checks opens for repair;
+one that does not parse as a formula, an unknown key included, is left to a text editor.
+
+Limits:
+
+- A save from the browser rewrites the whole file. Comments are lost, and anchors and aliases
+  are written out in full; the editor warns and saves only once you confirm.
+- Saves through munsu take turns, but a text editor does not take part: a write it makes in the
+  moment between munsu's last check and its replacing the file is overwritten.
+- There is no drag and drop, and box positions are not stored; munsu lays the diagram out.
+- A workflow cannot be deleted or renamed from the browser, and layouts are not edited there.
+- Over 3000 links between steps, the diagram is left out; the list of steps remains.
+
+**Open run** shows the same diagram, taken from the steps the run started with and coloured and
+labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. **Retry**
 queues another attempt of a failed task step only if the attempt shown can still be replaced.
 Runs and retries wait in the queue if the watcher is not ready; the page warns you.
 

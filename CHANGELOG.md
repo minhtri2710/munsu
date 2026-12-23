@@ -21,6 +21,10 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
 
 ### Changes
 
+- The workbench creates and edits workflows: a diagram of the steps with a form for each, a YAML
+  preview, and a save that checks what a run checks and never replaces a file changed since it
+  was opened. It loses a file's comments, once confirmed. The run page shows the same diagram
+  with each step's state.
 - `munsu fork <id>/<seat> <new>`, and the seat page, start a task from a copy of a claude or pi
   seat's conversation, on its own branch at the seat's latest commit. Uncommitted files are not
   carried. `session_fork` is the new adapter key.

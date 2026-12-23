@@ -210,7 +210,8 @@ See [configuration](docs/configuration.md#schedules) for the on-disk format.
 and starts tasks, shows seats, review rounds and the live journal, previews and confirms `stop`
 (including `--discard`), opens a round and dismisses a reader's FAIL, types into a seat's pane in
 xterm.js (the seat is held while you type), reads and acks the lead's mail and sends messages, and
-shows a hand-in's diff and checks. Every action runs the same task code as its command.
+shows a hand-in's diff and checks. Every action runs the same task code as its command. It also runs
+workflows and [creates and edits them](docs/workbench.md#editing) on a diagram of their steps.
 
 ```sh
 munsu serve                 # loopback only

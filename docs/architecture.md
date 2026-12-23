@@ -66,7 +66,7 @@ no file or commit of the seat's tree is changed.
 | Entry point or package | Responsibility |
 | --- | --- |
 | [`main.go`](../main.go), [`internal/cli`](../internal/cli) | Entry point, Cobra commands, input and output. |
-| [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree), [`internal/formula`](../internal/formula) | Task lifecycle, Git operations, seats, worktree providers, review rules, and formula workflows. |
+| [`internal/task`](../internal/task), [`internal/worktree`](../internal/worktree), [`internal/formula`](../internal/formula) | Task lifecycle, Git operations, seats, worktree providers, review rules, and formula workflows. `formula` also owns saving a definition (the only writer of `formulas/`, under the same checks a run makes) and laying out its graph for a diagram. |
 | [`internal/store`](../internal/store), [`internal/taskdir`](../internal/taskdir) | Filesystem primitives, home and task paths, and record formats. |
 | [`internal/watch`](../internal/watch), [`internal/schedule`](../internal/schedule), [`internal/beat`](../internal/beat), [`internal/service`](../internal/service) | File and pane processing, cron schedules, watcher readiness, and OS service management. |
 | [`internal/api`](../internal/api) | Local HTTP API (`munsu serve`) and signed outbound lifecycle webhooks. |
