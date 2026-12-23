@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -286,6 +287,9 @@ func TestForkRefusals(t *testing.T) {
 			}
 			_, err := Fork(context.Background(), f.e, o)
 			want(t, err, tc.err)
+			if strings.Count(fmt.Sprint(err), "seat t1/soldier-1") > 1 {
+				t.Errorf("the refusal names the seat twice: %v", err)
+			}
 			_, serr := os.Lstat(f.e.Home.Tasks("t2"))
 			q, qerr := readQueue(f.e.Home)
 			noErr(t, qerr)

@@ -154,7 +154,7 @@ func (t *Task) forkPlan(ctx context.Context, e Env, name string, dryRun bool) (*
 	}
 	rec := &taskdir.Fork{Task: t.ID, UUID: t.UUID, Seat: name, Gen: s.Gen, Harness: a.Name, Session: s.Session, Cwd: path, Conversation: taskdir.ForkPending}
 	if err := t.forkable(e, rec); err != nil {
-		return nil, nil, refusal.Lead("seat "+from+": ", err, "")
+		return nil, nil, err
 	}
 	proj := e.Config.Projects[t.Project]
 	// The new task keeps this base, so startBase's step, which sets another, would not help.
