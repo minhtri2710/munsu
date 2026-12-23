@@ -157,6 +157,12 @@ func (t *Task) forkPlan(ctx context.Context, e Env, name string, dryRun bool) (*
 		return nil, nil, refusal.Lead("seat "+from+": ", err, "")
 	}
 	proj := e.Config.Projects[t.Project]
+	// The new task keeps this base, so startBase's step, which sets another, would not help.
+	if _, err := e.Git(proj.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "-q", "refs/heads/"+t.BaseBranch); worktree.NoRef(err) {
+		return refuse("is of task "+t.ID+", whose base branch "+t.BaseBranch+" is gone", "restore that branch in "+proj.Path+", then fork again")
+	} else if err != nil {
+		return nil, nil, t.gone(e, err)
+	}
 	g := e.Git(p.Path, proj.CacheEnv)
 	branch, detached, err := g.Branch(ctx)
 	if err != nil && !detached {

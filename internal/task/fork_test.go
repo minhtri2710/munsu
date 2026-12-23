@@ -72,6 +72,8 @@ func TestFork(t *testing.T) {
 				return out
 			}
 			before := records()
+			// The base branch moves on, and the fork still keeps the source's base commit.
+			git(t, f.primary, "commit", "-q", "--allow-empty", "-m", "moved")
 
 			got, err := Fork(context.Background(), f.e, ForkOpts{From: "t1/soldier-1", ID: "t2", DryRun: true})
 			noErr(t, err)
@@ -266,6 +268,11 @@ func TestForkRefusals(t *testing.T) {
 		{"a tree off its branch", func(f *fixture, tk *Task, _ *ForkOpts) {
 			git(f.t, seatOf(f, tk, "soldier-1").Tree.Path, "checkout", "-q", "--detach")
 		}, "is not on its branch"},
+		{"a base branch that is gone", func(f *fixture, _ *Task, _ *ForkOpts) {
+			git(f.t, f.primary, "checkout", "-q", "-b", "other")
+			git(f.t, f.primary, "branch", "-q", "-D", "main")
+		}, "base branch main is gone"},
+		{"a primary off the base branch", func(f *fixture, _ *Task, _ *ForkOpts) { git(f.t, f.primary, "checkout", "-q", "-b", "other") }, ""},
 		{"a task that would queue", func(f *fixture, _ *Task, _ *ForkOpts) { f.e.Config.MaxTasks = 1 }, "does not queue a task"},
 		{"a machine with no headroom", func(f *fixture, _ *Task, _ *ForkOpts) { f.load(1, 2, nil) }, "max_load"},
 		{"a harness with no live pass", func(f *fixture, _ *Task, _ *ForkOpts) { noErr(f.t, os.Remove(f.e.Home.Verified())) }, "harness verify"},
