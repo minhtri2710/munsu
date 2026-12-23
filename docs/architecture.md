@@ -57,8 +57,9 @@ read from the harness's session file when asked for. The copy is made and read b
 process runs; only one that holds the conversation up to the turn and nothing after it lets munsu
 stop that process, after checking again that no turn began. `seat.yaml` then records the
 conversation left, the turn, the time and whether the harness has written the copy, so a start
-after a crash uses the old conversation or the checked copy. Nothing writes the old session file,
-and no file or commit is changed.
+after a crash uses the old conversation or the checked copy. munsu writes nothing to the old
+session file, though claude appends its own closing lines to it as it exits, as at any restart, and
+no file or commit of the seat's tree is changed.
 
 ## Code map
 

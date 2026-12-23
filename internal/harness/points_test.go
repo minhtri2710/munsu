@@ -19,6 +19,9 @@ const (
 	cRes  = `{"type":"user","uuid":"ddddddd2","parentUuid":"bbbbbbb2","message":{"content":[{"type":"tool_result","content":"x"}]}}`
 	cSide = `{"type":"assistant","uuid":"eeeeeee2","parentUuid":"ddddddd2","isSidechain":true,"message":{"content":[],"stop_reason":"end_turn"}}`
 	cA2   = `{"type":"assistant","uuid":"fffffff2","parentUuid":"ddddddd2","message":{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}}`
+	// claude writes an answer's thinking and its text as two entries, each saying the turn ended.
+	cThink = `{"type":"assistant","uuid":"abababab","parentUuid":"ddddddd2","message":{"content":[{"type":"thinking"}],"stop_reason":"end_turn"}}`
+	cText  = `{"type":"assistant","uuid":"cdcdcdcd","parentUuid":"abababab","message":{"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn"}}`
 	// What claude appends for a local command, which is no turn.
 	cCaveat = `{"type":"user","uuid":"aaaaaaa3","parentUuid":"fffffff2","isMeta":true,"message":{"content":"<local-command-caveat>x</local-command-caveat>"}}`
 	cCmd    = `{"type":"user","uuid":"bbbbbbb3","parentUuid":"aaaaaaa3","message":{"content":"<command-name>/usage</command-name>"}}`
@@ -69,6 +72,7 @@ func TestConversation(t *testing.T) {
 		bad         string
 	}{
 		{"claude turns, a tool call and a sidechain", "claude", claude, []string{"bbbbbbb1 one", "fffffff2 two!"}, false, ""},
+		{"claude answer in two entries", "claude", []string{cU1, cA1, cSys, cU2, cTool, cRes, cThink, cText}, []string{"bbbbbbb1 one", "cdcdcdcd two!"}, false, ""},
 		{"claude local command after the last answer", "claude", with(claude, cCaveat, cCmd, cOut), []string{"bbbbbbb1 one", "fffffff2 two!"}, false, ""},
 		{"claude turn not answered", "claude", with(claude, cCaveat, cCmd, cOut, cU4), []string{"bbbbbbb1 one", "fffffff2 two"}, false, ""},
 		{"claude turn in a tool call", "claude", []string{cU1, cA1, cSys, cU2, cTool, cRes}, []string{"bbbbbbb1 one"}, false, ""},

@@ -198,7 +198,7 @@ func TestRewind(t *testing.T) {
 			noErr(t, err)
 			ev := evs[len(evs)-1]
 			if len(in.Rewinds) != 1 || in.Rewinds[0].From != from || in.Rewinds[0].Point != turn1 || in.Rewinds[0].At.IsZero() ||
-				ev.Kind != taskdir.EventSeatLaunched || ev.Policy.RewoundFrom != from || ev.Policy.RewoundTo != turn1 || !strings.Contains(ev.Detail, "rewound to "+turn1) || ev.Policy.ForkedFrom != "" {
+				ev.Kind != taskdir.EventSeatLaunched || ev.Policy.RewoundFrom != from || ev.Policy.RewoundTo != turn1 || !strings.Contains(ev.Detail, "rewound to "+turn1) || ev.Policy.ForkedFrom != "" || !strings.Contains(in.Sessions[0].PolicyText(), "rewound to "+turn1) || strings.Contains(in.Sessions[0].PolicyText(), "new conversation") {
 				b, _ := json.Marshal(ev)
 				t.Fatalf("inspect %+v, event %s", in.Rewinds, b)
 			}

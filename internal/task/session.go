@@ -110,6 +110,9 @@ func (s Session) PolicyText() string {
 	if p.ForkedFrom != "" {
 		conversation = "forked from " + p.ForkedFrom
 	}
+	if p.RewoundTo != "" {
+		conversation = "rewound to " + p.RewoundTo
+	}
 	parts := []string{p.Mode, p.Access, map[bool]string{true: "isolated", false: "project config"}[p.Isolated], conversation}
 	for _, m := range [][2]string{{"model", p.Model}, {"effort", p.Effort}} {
 		if m[1] != "" {
