@@ -1799,8 +1799,10 @@ func TestStopReusedID(t *testing.T) {
 	for i := range 2 {
 		tk := f.mustStart("t1")
 		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
+		// The clock is read once: two reads that straddle a second would leave a gap.
+		now := time.Now().UTC().Unix()
 		for s := range int64(2) {
-			noErr(t, os.MkdirAll(filepath.Join(f.indexDone(fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s)), "seats"), 0o700))
+			noErr(t, os.MkdirAll(filepath.Join(f.indexDone(fmt.Sprintf("t1.%d", now+s)), "seats"), 0o700))
 		}
 		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			t.Fatalf("stop %d: %v", i+1, err)
