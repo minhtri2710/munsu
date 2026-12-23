@@ -148,8 +148,10 @@ Its limits:
 - Only claude and pi in a pane can fork. codex, omp and headless seats cannot.
 - Only the lead forks, between the source's turns. It takes a pane writer the layout starts with,
   with its own tree, and never queues the new task; a task a formula run gates is not forked.
-- `munsu fork` passed one trial each with claude 2.1.354 and pi 1.11.0, from the command line; the
-  seat page's button has run only against fake harnesses. `munsu harness verify` does not try a fork.
+- `munsu fork` passed one trial each with claude 2.1.354 and pi 1.11.0, from the command line and
+  from the seat page's button. From the page, claude's fork acted on the brief it was given; pi's
+  treated it as text to ask about first, and answered once asked in its pane.
+  `munsu harness verify` does not try a fork.
 
 ### Rewind
 
@@ -169,11 +171,12 @@ Its limits:
   screen ignores, so munsu runs it under `-p`. pi's docs promise nothing about a cut session file,
   which munsu writes itself. So munsu reads the copy before it stops the running agent, and one
   that does not end at the chosen turn changes nothing.
-- `munsu rewind` was tried once each with claude 2.1.354 and pi 1.11.0, from the command line; the
-  seat page's button has run only against fake harnesses. In both the agent remembered only what
-  came before the chosen turn. claude may list a turn a moment after it ends, and appends its own
-  closing lines to the old session file as it exits, so that file grows though its conversation does
-  not change. `munsu harness verify` does not try a rewind.
+- `munsu rewind` was tried once each with claude 2.1.354 and pi 1.11.0, from the command line and
+  from the seat page's buttons. In both the agent remembered only what came before the chosen turn.
+  claude may list a turn a moment after it ends, and appends its own closing lines to the old
+  session file as it exits, so that file grows though its conversation does not change. After
+  claude's `/compact` the page offered no earlier turn; a compacted pi conversation was not tried.
+  `munsu harness verify` does not try a rewind.
 
 ### Search
 
