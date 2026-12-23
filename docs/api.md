@@ -87,6 +87,9 @@ task's journal and runs no harness.
   ids and arguments are left out too.
 - `capabilities` is what munsu can do with the seat's harness, as `munsu harness capabilities`
   prints it; `capabilities_unknown` takes its place when the adapter no longer loads.
+- `forked`, for a seat `munsu fork` made, names the source `task`, `uuid`, `seat` and `gen`, the
+  commit `tip` its branch started at, and `conversation`: `copied`, `pending` or `dropped`. A launch
+  forked from another seat has `forked_from` in its `policy`.
 
 A run or task that is not there is `404`; a seat the task does not have, or that was never spawned,
 is `409`.

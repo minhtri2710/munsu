@@ -47,6 +47,11 @@ A `headless` block with `format: acp` runs an [Agent Client Protocol](https://ag
 - A **host** manages panes; a **harness** is the coding-agent program and its adapter; a **worktree provider** manages the checkout or tree. A **layout** describes roles, counts, access, and permissions.
 - A **hand-in** submits a commit and summary. A **round** records which SHA was reviewed and its outcome. A **doorbell** tells a recipient to read their inbox; it is not the message itself.
 
+A **fork** is a new task whose forked seat starts from a copy of another seat's conversation.
+`seat.yaml` records the source run, seat, generation, conversation and commit before launch, and
+whether the copy is made, pending or dropped. The seat's branch starts at that commit while the
+task keeps the source's base.
+
 ## Code map
 
 | Entry point or package | Responsibility |

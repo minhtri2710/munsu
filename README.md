@@ -125,12 +125,31 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 
 | Group | Commands |
 | --- | --- |
-| Tasks | `start`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
+| Tasks | `start`, `fork`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
 | Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
 | Review | `done`, `review`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
 Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
+
+### Fork
+
+`munsu fork <id>/<seat> <new>` starts task `<new>` with the source's project, layout and role
+prompts. Its seat `<seat>` starts from a copy of that seat's conversation, in its own tree and
+branch at the seat's latest commit; review and delivery still compare with the source task's base,
+so they show the inherited commits. The brief is the source's unless `-m` or `--brief` gives one.
+The source task, its conversation, tree and branch do not change.
+
+Its limits:
+
+- Uncommitted and untracked files are not carried; munsu warns with their count.
+- The copy is taken when the new agent starts, so a retry after a failed launch copies the source's
+  conversation as it is then.
+- Only claude and pi in a pane can fork. codex, omp and headless seats cannot.
+- Only the lead forks, between the source's turns. It takes a pane writer the layout starts with,
+  with its own tree, and never queues the new task; a task a formula run gates is not forked.
+- The claude and pi commands were tried with claude 2.1.354 and pi 1.11.0. `munsu fork` itself has
+  run only against fake harnesses, and `munsu harness verify` does not try a fork.
 
 ### Search
 

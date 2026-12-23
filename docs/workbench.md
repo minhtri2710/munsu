@@ -154,7 +154,7 @@ detail is only in serve's log.
 `/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat>` for the live run, else the newest stopped
 record, or with `?uuid=` that run's alone. It shows the seat's generations with their launch policy,
 outcome, spend and count of denied requests, and what munsu can do with its harness, with the reason
-for each thing it cannot, such as fork and rewind. What no record holds reads **unknown**. It shows
+for each thing it cannot, such as rewind. A forked seat names the seat it came from. What no record holds reads **unknown**. It shows
 no conversation id, argument or tool payload; see [Seat sessions](api.md#seat-sessions).
 
 On a live task it also offers:
@@ -165,6 +165,10 @@ On a live task it also offers:
 - **Release held messages**, while the mail cap holds some: `munsu release <id>/<seat>`.
 - **Restart**, once you check that it ends the current generation: `munsu restart <id>/<seat>`, with
   **start a new conversation** for `--fresh`. It needs a ready watcher.
+- **Fork**, on a harness that can, once you check that it starts another agent: `munsu fork
+  <id>/<seat> <new>`, with an optional brief in place of the task's. It shows the new task's link
+  and how many uncommitted files were not carried. Where the harness or mode cannot fork, the page
+  says why. It needs a ready watcher; see [Fork](../README.md#fork) for its limits.
 
 Each posts the run and generation the page shows, as `--uuid` and `--gen`. If the seat has moved on
 since, it is refused with `409` and nothing changes; a form without both is `400`.
