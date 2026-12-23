@@ -134,6 +134,14 @@
   }
   document.addEventListener("htmx:afterSettle", settle);
 
+  // An action's result goes into an outcome slot, which can be far from the button that asked for
+  // it, so it is scrolled to; one above the view shows from its top.
+  document.addEventListener("htmx:afterSettle", function (e) {
+    var slot = e.detail.target;
+    var said = slot && /(^|-)outcome$/.test(slot.id) && slot.firstElementChild;
+    if (said) said.scrollIntoView({ block: said.getBoundingClientRect().top < 0 ? "start" : "nearest" });
+  });
+
   // The board's text filter keeps to the cards whose id, state, project, layout or harness has
   // every word typed, and filters again when the board refreshes.
   function filterTasks() {

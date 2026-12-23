@@ -243,6 +243,7 @@ h2 { margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; colo
 /* Action outcomes: a refusal says why and the next step. */
 .outcome-slot:not(:empty) { margin-top: 10px; }
 .outcome { border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; background: var(--card); border-left: 3px solid var(--success); min-width: 0; overflow-wrap: anywhere; }
+.outcome { scroll-margin: 60px 0 calc(var(--tabbar) + env(safe-area-inset-bottom) + 12px); }
 .outcome-refused { border-left-color: var(--warning); }
 .outcome-error { border-left-color: var(--danger); }
 .outcome-title { font-weight: 600; color: var(--strong); }

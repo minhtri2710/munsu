@@ -3,6 +3,15 @@
 // page follows without a reload, then a fork and a rewind from the page.
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
 
+// shown is whether the action's result is on screen, below the sticky top bar.
+const shown = (outcome) =>
+  expect
+    .poll(() => outcome.locator(".outcome").evaluate((e) => {
+      const r = e.getBoundingClientRect();
+      return r.top >= document.querySelector(".topbar").getBoundingClientRect().bottom && r.bottom <= innerHeight;
+    }), { message: "the outcome is off screen" })
+    .toBe(true);
+
 test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page, rig, allowed }, info) => {
   const id = "inspect." + info.project.name;
   rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "turns\nWait.", "--wait=false");
@@ -62,6 +71,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await fork.getByText("start another agent from generation 2").click();
   await fork.getByRole("button", { name: "Fork" }).click();
   await expect(outcome).toContainText("Forked " + forked, { timeout: 60_000 });
+  await shown(outcome);
   expect(rig.json("inspect", forked + "/soldier-1").forked.task).toBe(id);
   expect(await kept.same(), "the seat page reloaded").toBe(true);
   await checkView(page, info, "seat-forked");
@@ -79,6 +89,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await rewind.getByText("drop the later turns").click();
   await rewind.getByRole("button", { name: "Rewind", exact: true }).click();
   await expect(outcome).toContainText("rewound", { timeout: 60_000 });
+  await shown(outcome);
   await expect(state).toHaveAttribute("data-gen", "3");
   await expect(page.locator('[data-rewound="copied"]')).toContainText("bbbbbbb1", { timeout: 30_000 });
   expect(turns().map((p) => p.id), "the rewound conversation").toEqual(["bbbbbbb1"]);
