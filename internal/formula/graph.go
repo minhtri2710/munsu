@@ -1,0 +1,101 @@
+package formula
+
+// Graph is a formula's steps placed for a diagram: a box for each step, in the order of the
+// steps, and the edges between them. Depth is the number of layers and Width the most boxes one
+// holds.
+type Graph struct {
+	Boxes        []Box
+	Edges        []Edge
+	Depth, Width int
+}
+
+// Box is where a step stands: its layer, after every step it waits on, and its place in that
+// layer, in the order of the steps.
+type Box struct{ Layer, Slot int }
+
+// Edge says the step at To refers to the one at From, by index. Of marks the gate target,
+// Outcome the branch To runs on, and Back an edge that closes a cycle, which the layers ignore.
+// One pair of steps has one edge.
+type Edge struct {
+	From, To int
+	Of       bool
+	Outcome  Outcome
+	Back     bool
+}
+
+// Layout places steps. It takes any draft: a reference to no step has no edge, a repeated id
+// stands for its first step, and a cycle is broken at its Back edge. Each step and reference is
+// visited once.
+func Layout(steps []Step) Graph {
+	index := make(map[string]int, len(steps))
+	for i, s := range steps {
+		if _, ok := index[s.ID]; !ok {
+			index[s.ID] = i
+		}
+	}
+	var g Graph
+	// The edges into step i are g.Edges[first[i]:first[i+1]].
+	first := make([]int, len(steps)+1)
+	for i, s := range steps {
+		at := map[int]int{}
+		edge := func(id string) *Edge {
+			from, ok := index[id]
+			if !ok {
+				return &Edge{}
+			}
+			e, ok := at[from]
+			if !ok {
+				e, at[from] = len(g.Edges), len(g.Edges)
+				g.Edges = append(g.Edges, Edge{From: from, To: i})
+			}
+			return &g.Edges[e]
+		}
+		for _, id := range s.Needs {
+			edge(id)
+		}
+		if s.Of != "" {
+			edge(s.Of).Of = true
+		}
+		if s.When != nil {
+			edge(s.When.Step).Outcome = s.When.Outcome
+		}
+		first[i+1] = len(g.Edges)
+	}
+
+	g.Boxes = make([]Box, len(steps))
+	const onPath, placed = 1, 2
+	state := make([]int, len(steps))
+	var place func(int)
+	place = func(i int) {
+		state[i] = onPath
+		for e := first[i]; e < first[i+1]; e++ {
+			from := g.Edges[e].From
+			if state[from] == onPath {
+				g.Edges[e].Back = true
+				continue
+			}
+			if state[from] != placed {
+				place(from)
+			}
+			g.Boxes[i].Layer = max(g.Boxes[i].Layer, g.Boxes[from].Layer+1)
+		}
+		state[i] = placed
+	}
+	for i := range steps {
+		if state[i] != placed {
+			place(i)
+		}
+	}
+	var widths []int
+	for i := range g.Boxes {
+		b := &g.Boxes[i]
+		for len(widths) <= b.Layer {
+			widths = append(widths, 0)
+		}
+		b.Slot = widths[b.Layer]
+		widths[b.Layer]++
+		g.Width = max(g.Width, widths[b.Layer])
+	}
+	g.Depth = len(widths)
+	return g
+}
