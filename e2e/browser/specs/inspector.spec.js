@@ -1,11 +1,11 @@
 // A seat's page at each viewport: its generation, policy and capabilities, a hold the CLI sees, an
 // action from a page of another generation refused in place, and a confirmed restart, which the
-// page follows without a reload, then a fork from the page.
+// page follows without a reload, then a fork and a rewind from the page.
 import { test, expect, signIn, mark, checkView } from "../fixtures.js";
 
 test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page, rig, allowed }, info) => {
   const id = "inspect." + info.project.name;
-  rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.", "--wait=false");
+  rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "turns\nWait.", "--wait=false");
   const inspect = () => rig.json("inspect", id + "/soldier-1");
   await signIn(page, rig);
   await page.goto(rig.base + "/tasks/" + id);
@@ -18,7 +18,7 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   await expect(page.locator('[data-session="1"]')).toContainText("pane · write");
   await expect(page.locator('[data-session="1"]')).toContainText("unknown");
   await expect(page.locator('[data-capability="fork"]')).toHaveAttribute("data-state", "supported");
-  await expect(page.locator('[data-capability="rewind"]')).toHaveAttribute("data-state", "unsupported");
+  await expect(page.locator('[data-capability="rewind"]')).toHaveAttribute("data-state", "supported");
   await checkView(page, info, "seat");
   const kept = await mark(page);
 
@@ -65,6 +65,25 @@ test("inspect a seat, hold it, refuse a stale action, restart it", async ({ page
   expect(rig.json("inspect", forked + "/soldier-1").forked.task).toBe(id);
   expect(await kept.same(), "the seat page reloaded").toBe(true);
   await checkView(page, info, "seat-forked");
+
+  // A second turn, then the turns are read when asked for, and the seat goes back to the first.
+  rig.munsu("send", id + "/soldier-1", "go on");
+  const turns = () => rig.json("rewind", id + "/soldier-1").points;
+  await expect.poll(() => turns().length, { timeout: 60_000 }).toBe(2);
+  await expect(page.locator("[data-turn]")).toHaveCount(0);
+  await page.getByRole("button", { name: "Rewind: list turns" }).click();
+  await expect(page.locator("[data-turn]")).toHaveCount(2);
+  const rewind = page.locator("form").filter({ has: page.getByRole("button", { name: "Rewind", exact: true }) });
+  await checkView(page, info, "seat-turns");
+  await rewind.getByLabel("Go back to the end of").selectOption("bbbbbbb1");
+  await rewind.getByText("drop the later turns").click();
+  await rewind.getByRole("button", { name: "Rewind", exact: true }).click();
+  await expect(outcome).toContainText("rewound", { timeout: 60_000 });
+  await expect(state).toHaveAttribute("data-gen", "3");
+  await expect(page.locator('[data-rewound="copied"]')).toContainText("bbbbbbb1", { timeout: 30_000 });
+  expect(turns().map((p) => p.id), "the rewound conversation").toEqual(["bbbbbbb1"]);
+  expect(await kept.same(), "the seat page reloaded").toBe(true);
+  await checkView(page, info, "seat-rewound");
 
   // Once the task stops the page stays on that run, read-only.
   rig.munsu("stop", id, "--discard");

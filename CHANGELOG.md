@@ -24,6 +24,9 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
 - `munsu fork <id>/<seat> <new>`, and the seat page, start a task from a copy of a claude or pi
   seat's conversation, on its own branch at the seat's latest commit. Uncommitted files are not
   carried. `session_fork` is the new adapter key.
+- `munsu rewind <id>/<seat>`, and the seat page, list the turns of a claude or pi seat's
+  conversation and restart the seat in a copy of it that ends at one of them. The old conversation
+  is kept; files and commits are not taken back. `session_rewind` is the new adapter key.
 - `munsu search <text>` finds text in the briefs, mail, hand-ins, reviews, check results and
   journals of live and stopped tasks, and with `--conversations` in agent conversations. It is
   lead only, reads in bounded pages with no index, and redacts secrets by pattern.

@@ -150,15 +150,15 @@ func TestRewind(t *testing.T) {
 			write(t, filepath.Join(tree, "c.txt"), "c\n")
 			head := git(t, tree, "rev-parse", "HEAD")
 
-			l, err := RewindPoints(f.e, "t1", "soldier-1", Pin{})
+			l, err := RewindPoints(context.Background(), f.e, "t1", "soldier-1", Pin{})
 			noErr(t, err)
-			if len(l.Points) != 2 || l.Points[0].ID != turn1 || l.Points[0].End || !l.Points[1].End || strings.Contains(l.Points[1].Prompt, "abc123def456") || l.Points[0].Prompt != "first" {
+			if len(l.Points) != 2 || l.Points[0].ID != turn1 || l.Points[0].End || !l.Points[1].End || strings.Contains(l.Points[1].Prompt, "abc123def456") || l.Points[0].Prompt != "first" || l.Points[0].Since == nil || *l.Points[0].Since != (SinceRewind{Commits: 1, Uncommitted: 1}) {
 				t.Fatalf("points %+v", l.Points)
 			}
 			before := r.records(t)
 			dry, err := r.rewind(turn1, true)
 			noErr(t, err)
-			if !dry.DryRun || dry.Since == nil || *dry.Since != (SinceRewind{Commits: 1, Uncommitted: 1}) || r.records(t) != before || len(f.host.killed) != 0 {
+			if !dry.DryRun || dry.Point.Since == nil || *dry.Point.Since != (SinceRewind{Commits: 1, Uncommitted: 1}) || r.records(t) != before || len(f.host.killed) != 0 {
 				t.Fatalf("dry run %+v, killed %v", dry, f.host.killed)
 			}
 			got, err := r.rewind(turn1, false)
@@ -355,14 +355,14 @@ func TestRewindScope(t *testing.T) {
 		if tc.e != nil {
 			e = tc.e(e)
 		}
-		_, err := RewindPoints(e, "t1", tc.seat, tc.pin)
+		_, err := RewindPoints(context.Background(), e, "t1", tc.seat, tc.pin)
 		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
 			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
 		}
 	}
 	_, err := Stop(context.Background(), r.f.e, "t1", StopOpts{Discard: true})
 	noErr(t, err)
-	if _, err := RewindPoints(r.f.e, "t1", "soldier-1", Pin{}); err == nil || !strings.Contains(err.Error(), "stopped") {
+	if _, err := RewindPoints(context.Background(), r.f.e, "t1", "soldier-1", Pin{}); err == nil || !strings.Contains(err.Error(), "stopped") {
 		t.Errorf("a stopped task: %v", err)
 	}
 }

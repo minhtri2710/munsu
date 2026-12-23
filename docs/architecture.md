@@ -52,6 +52,14 @@ A **fork** is a new task whose forked seat starts from a copy of another seat's 
 whether the copy is made, pending or dropped. The seat's branch starts at that commit while the
 task keeps the source's base.
 
+A **rewind** moves a seat to a copy of its conversation that ends at an earlier turn. The turns are
+read from the harness's session file when asked for. The copy is made and read back while the old
+process runs; only one that holds the conversation up to the turn and nothing after it lets munsu
+stop that process, after checking again that no turn began. `seat.yaml` then records the
+conversation left, the turn, the time and whether the harness has written the copy, so a start
+after a crash uses the old conversation or the checked copy. Nothing writes the old session file,
+and no file or commit is changed.
+
 ## Code map
 
 | Entry point or package | Responsibility |

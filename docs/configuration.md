@@ -85,7 +85,17 @@ the copy as made once the store holds `{session}`, and until then every start of
 again with a new id. The built-in `claude` and `pi` set it; an adapter without it cannot fork. It is
 not part of a live pass's spawn fingerprint.
 
-`munsu harness capabilities` says, for each adapter in a pane and headless, or for one seat in its own mode, what munsu can do: interactive use, resume, adopt, lineage, fork, rewind, steer, interrupt, permissions, isolation, structured activity, usage and cost, each `supported`, `restricted`, `unsupported` or `unknown` with the reason. It reads the adapter's file and runs no harness, so it does not replace a live pass. A doorbell typed into a pane is not steering, a restart or a git branch is not a fork or rewind, and no harness can be rewound. The source is [`Adapter.Capabilities`](../internal/harness/capability.go).
+`session_rewind` makes conversation `{session}` a copy of `{source}` that ends at an earlier turn,
+for [`munsu rewind`](../README.md#rewind). It needs both placeholders, beside `session_resume` and
+`session_store`. With `session_store: claude` it is one command, run before the running agent is
+stopped, that writes the copy and takes no model turn; it also needs `{point}`, the id of the entry
+the copy ends at, which only this key takes. It runs as `command`, the seat's isolation arguments
+and these, with none of `args`, and the seat then resumes `{session}`. With `session_store: pi`
+munsu cuts a copy of the session file itself, and `session_rewind` is the launch's session
+arguments, with `{source}` the cut file. The built-in `claude` and `pi` set it. It is not part of a
+live pass's spawn fingerprint.
+
+`munsu harness capabilities` says, for each adapter in a pane and headless, or for one seat in its own mode, what munsu can do: interactive use, resume, adopt, lineage, fork, rewind, steer, interrupt, permissions, isolation, structured activity, usage and cost, each `supported`, `restricted`, `unsupported` or `unknown` with the reason. It reads the adapter's file and runs no harness, so it does not replace a live pass. A doorbell typed into a pane is not steering, and a restart or a git branch is not a fork or rewind. The source is [`Adapter.Capabilities`](../internal/harness/capability.go).
 
 The optional `headless` block lets a read role, or an opted-in hand-in writer, run without a pane. `args` replace the session flags, and `format` is one of `claude-stream-json`, `codex-jsonl`, `pi-jsonl` or `acp`. Use `acp` for any agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) on stdio. munsu is its read-only client and sends the prompt over the protocol rather than through `prompt_arg` (see [architecture](architecture.md#headless-seats)). For example, `headless: {args: [acp], format: acp}` runs `<command> acp`.
 

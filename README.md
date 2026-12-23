@@ -126,7 +126,7 @@ If the watcher stops, `send` and `done` still queue, and what they queue waits f
 | Group | Commands |
 | --- | --- |
 | Tasks | `start`, `fork`, `spawn` (add a seat), `ls`, `search`, `queue`, `formula`, `machine`, `dispatch`, `offer`, `dashboard`, `stop` |
-| Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `status` |
+| Seats | `attach`, `view`, `send`, `inbox`, `exchange`, `hold`, `release`, `restart`, `rewind`, `status` |
 | Review | `done`, `review`, `dismiss`, `delivery` |
 | Admin | `init`, `config`, `layout`, `harness`, `plugin`, `schedule`, `service`, `watch`, `serve`, `device`, `mcp`, `check`, `doctor`, `gc`, `skill`, `completion` |
 
@@ -148,8 +148,27 @@ Its limits:
 - Only claude and pi in a pane can fork. codex, omp and headless seats cannot.
 - Only the lead forks, between the source's turns. It takes a pane writer the layout starts with,
   with its own tree, and never queues the new task; a task a formula run gates is not forked.
-- The claude and pi commands were tried with claude 2.1.354 and pi 1.11.0. `munsu fork` itself has
-  run only against fake harnesses, and `munsu harness verify` does not try a fork.
+- `munsu fork` passed one trial each with claude 2.1.354 and pi 1.11.0, from the command line; the
+  seat page's button has run only against fake harnesses. `munsu harness verify` does not try a fork.
+
+### Rewind
+
+`munsu rewind <id>/<seat>` lists the finished turns of the seat's conversation. With
+`--to <point>` the seat is restarted in a copy of the conversation that ends with that turn. The
+old conversation is kept, and `munsu inspect` shows its id. The seat's page does the same.
+
+Its limits:
+
+- Only the conversation goes back. Files and commits stay, and munsu says how many commits of the
+  seat's branch have a commit time after the turn, and how many files are uncommitted.
+- Only claude and pi in a pane can be rewound; codex, omp, headless seats and readers cannot.
+- Only the lead rewinds, and not while the seat is in a turn.
+- Turns before the harness last compacted the conversation are not offered.
+- claude's cut uses `--resume-session-at`, which its `--help` does not list and its interactive
+  screen ignores, so munsu runs it under `-p`. pi's docs promise nothing about a cut session file,
+  which munsu writes itself. So munsu reads the copy before it stops the running agent, and one
+  that does not end at the chosen turn changes nothing.
+- `munsu harness verify` does not try a rewind.
 
 ### Search
 

@@ -224,6 +224,8 @@ An agent the Human started in their own tmux, outside munsu, is not a seat: muns
 
 To try another direction from where a writer is: `munsu fork <id>/<seat> <new>` starts task `<new>` from a copy of that seat's conversation and its latest commit, on claude or pi, between its turns; uncommitted files are not carried, and the source task goes on unchanged.
 
+A writer that went wrong some turns ago can go back: `munsu rewind <id>/<seat>` lists the turns of its conversation, and `--to <point>` restarts it, between its turns, in a copy that ends there, on claude or pi. Only the conversation goes back: its files and commits stay, so tell it what to undo.
+
 ## Review
 
 When the hand-in seat hands in, munsu checks its sha and opens a review round

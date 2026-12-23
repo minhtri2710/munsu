@@ -27,6 +27,11 @@ type seatView struct {
 	Typing bool
 }
 
+// pinQuery names the run and generation the page shows.
+func (v seatView) pinQuery() string {
+	return url.Values{"uuid": {v.UUID}, "gen": {strconv.Itoa(v.Gen)}}.Encode()
+}
+
 // path is the seat's own path, then sub.
 func (v seatView) path(sub string) string { return seatPath(v.Task, v.Seat) + sub }
 
@@ -215,11 +220,93 @@ func (s *server) forkSeat(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// forkable reports whether the seat's harness and mode can fork, and why not; both are empty
-// when its capabilities are unknown.
-func (v seatView) forkable() (bool, string) {
+// rewindTurns is munsu rewind <id>/<seat>, the list, at the run and generation the query names.
+// It is read only when the lead asks, as it reads the whole conversation.
+func (s *server) rewindTurns(w http.ResponseWriter, r *http.Request) {
+	id, seat, ok := s.termPaths(w, r)
+	if !ok {
+		return
+	}
+	title, back := "Turns of "+id+"/"+seat, seatPath(id, seat)
+	gen, err := strconv.Atoi(r.URL.Query().Get("gen"))
+	p := task.Pin{UUID: r.URL.Query().Get("uuid"), Gen: gen}
+	if err != nil || p.Gen < 1 || p.UUID == "" {
+		s.respond(w, r, http.StatusBadRequest, title, back, bad("the request names no run and generation of the seat", "ask from the seat's page"))
+		return
+	}
+	ws := &warnings{}
+	e, ok := s.env(w, r, title, back, ws)
+	if !ok {
+		return
+	}
+	l, err := task.RewindPoints(r.Context(), e, id, seat, p)
+	if err != nil {
+		s.fail(w, r, title, back, err, ws)
+		return
+	}
+	s.render(w, r, http.StatusOK, turnsForm(l))
+}
+
+// rewindSeat is munsu rewind <id>/<seat> --to POINT --uuid U --gen N, once the lead confirmed it.
+func (s *server) rewindSeat(w http.ResponseWriter, r *http.Request) {
+	s.seatAct(w, r, "Rewind", func(e task.Env, tag string, p task.Pin) (outcome, bool, error) {
+		title, back := "Rewind "+tag, seatPath(r.PathValue("id"), r.PathValue("seat"))
+		refuse := func(why, step string) (outcome, bool, error) {
+			s.respond(w, r, http.StatusBadRequest, title, back, bad(why, step))
+			return outcome{}, true, nil
+		}
+		point := field(r, "point")
+		if point == "" {
+			return refuse("a rewind needs the turn to go back to", "pick one from the list")
+		}
+		if field(r, "confirm") == "" {
+			return refuse("a rewind ends the seat's process and its later turns leave the conversation", "check the box that says so, then rewind")
+		}
+		if !s.ready(w, r, e.Home, title, back) {
+			return outcome{}, true, nil
+		}
+		ws := &warnings{}
+		e.Warn = ws.add
+		res, err := task.Rewind(context.WithoutCancel(r.Context()), e, r.PathValue("id"), r.PathValue("seat"), point, p, false)
+		if res == nil {
+			s.fail(w, r, title, back, err, ws)
+			return outcome{}, true, nil
+		}
+		o := outcome{Kind: kindDone, Title: tag + " rewound", Lines: []line{{Text: "its conversation ends after: " + res.Point.Prompt}, {Text: sinceLine(res.Point.Since)}}, Warnings: ws.all()}
+		status := http.StatusOK
+		if err != nil {
+			// The seat is on the cut copy, and its launch is not proven.
+			var failed outcome
+			status, failed = s.classify(r, title, err)
+			o.Kind, o.Title, o.Why, o.Step = failed.Kind, tag+" rewound, its launch unproven", failed.Why, failed.Step
+		}
+		s.respond(w, r, status, title, back, o)
+		return outcome{}, true, nil
+	})
+}
+
+// turnLabel is one turn's choice: when it ended, the commits newer than it and its prompt.
+func turnLabel(p task.TurnPoint) string {
+	s := sessionAt(p.At)
+	if p.Since != nil {
+		s += " · " + task.Count(p.Since.Commits, "newer commit")
+	}
+	return s + " · " + p.Prompt
+}
+
+// sinceLine says what of the seat's tree a rewind leaves newer than its conversation.
+func sinceLine(s *task.SinceRewind) string {
+	if s == nil {
+		return "only the conversation goes back"
+	}
+	return fmt.Sprintf("files and commits stay: %s committed after that turn by commit time, %s", task.Count(s.Commits, "commit"), task.Count(s.Uncommitted, "uncommitted file"))
+}
+
+// can reports whether the seat's harness and mode have capability name, and why not; both are
+// empty when its capabilities are unknown.
+func (v seatView) can(name string) (bool, string) {
 	for _, c := range v.Capabilities {
-		if c.Name == "fork" {
+		if c.Name == name {
 			return c.State == "supported", c.Detail
 		}
 	}

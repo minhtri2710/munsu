@@ -83,13 +83,16 @@ task's journal and runs no harness.
   started) or `open` (it started and no end is recorded, which does not say that it lives).
 - An absent field is unknown, not zero. `launch_unknown` marks a generation with no
   `seat.launched` event, from before munsu recorded them or cut off by a crash.
-- `denied` is a count alone: munsu records neither the tool nor what it was asked. Conversation
-  ids and arguments are left out too.
+- `denied` is a count alone: munsu records neither the tool nor what it was asked. Arguments are
+  left out too, as are conversation ids except the one a rewind left.
 - `capabilities` is what munsu can do with the seat's harness, as `munsu harness capabilities`
   prints it; `capabilities_unknown` takes its place when the adapter no longer loads.
 - `forked`, for a seat `munsu fork` made, names the source `task`, `uuid`, `seat` and `gen`, the
   commit `tip` its branch started at, and `conversation`: `copied`, `pending` or `dropped`. A launch
   forked from another seat has `forked_from` in its `policy`.
+- `rewinds`, for a seat `munsu rewind` moved, lists each, oldest first: `from`, the conversation it
+  left, `point`, the entry the copy ends at, `at`, and `conversation`: `copied`, `pending` or
+  `dropped`. The first launch on the copy has `rewound_from` and `rewound_to` in its `policy`.
 
 A run or task that is not there is `404`; a seat the task does not have, or that was never spawned,
 is `409`.

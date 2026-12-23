@@ -44,6 +44,9 @@ templ seatState(v seatView) {
 			if f := v.Forked; f != nil {
 				<p class="note" data-forked={ f.Conversation }>Forked from <a class="link" href={ templ.SafeURL(pinned(seatPath(f.Task, f.Seat), f.UUID)) }>{ f.Task }/{ f.Seat }</a> generation { strconv.Itoa(f.Gen) } at <span class="mono">{ f.Tip }</span>; conversation { f.Conversation }.</p>
 			}
+			for _, rw := range v.Rewinds {
+				<p class="note" data-rewound={ rw.Conversation }>Rewound { sessionAt(rw.At) } to turn <span class="mono">{ rw.Point }</span>; conversation { rw.Conversation }. It left conversation <span class="mono">{ rw.From }</span>.</p>
+			}
 			if v.Typing {
 				<p class="note">The workbench holds it while the lead types in <a class="link" href={ templ.SafeURL(v.path("/terminal")) }>its terminal</a>; the hold comes off when the typing stops.</p>
 			}
@@ -78,7 +81,17 @@ templ seatState(v seatView) {
 						<button type="submit" class="danger">Restart</button>
 					</form>
 				</div>
-				if ok, why := v.forkable(); ok {
+				if ok, why := v.can("rewind"); ok {
+					<div id={ domID("rewind", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve class="rewind">
+						<div class="actions">
+							<button type="button" hx-get={ v.path("/rewind") + "?" + v.pinQuery() } hx-target="next .turns" hx-swap="innerHTML" hx-disabled-elt="this">Rewind: list turns</button>
+						</div>
+						<div class="turns" aria-live="polite"></div>
+					</div>
+				} else if why != "" {
+					<p class="note" data-no-rewind>No rewind: { why }.</p>
+				}
+				if ok, why := v.can("fork"); ok {
 					<form id={ domID("fork", v.UUID, strconv.Itoa(v.Gen)) } hx-preserve class="form" method="post" action={ templ.SafeURL(v.path("/fork")) } hx-post={ v.path("/fork") } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 						@pinInputs(v)
 						<label>
@@ -152,6 +165,49 @@ templ seatState(v seatView) {
 			</ul>
 		</section>
 	</section>
+}
+
+// turnsForm lists the turns of the seat's conversation, oldest first, and takes the one to go
+// back to the end of.
+templ turnsForm(l *task.RewindList) {
+	<form class="form" method="post" action={ templ.SafeURL(seatPath(l.Task, l.Seat) + "/rewind") } hx-post={ seatPath(l.Task, l.Seat) + "/rewind" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
+		<input type="hidden" name="uuid" value={ l.UUID }/>
+		<input type="hidden" name="gen" value={ strconv.Itoa(l.Gen) }/>
+		<p class="wide note">Only the conversation goes back. Files and commits stay, and the old conversation is kept.</p>
+		if l.Omitted > 0 {
+			<p class="wide muted">{ task.Count(l.Omitted, "older turn") } not shown.</p>
+		}
+		if l.Compacted {
+			<p class="wide muted">The harness compacted this conversation; turns before that are not offered.</p>
+		}
+		for _, p := range l.Points {
+			if p.End {
+				<p class="wide note" data-turn={ p.ID }>The conversation is at this turn now: { turnLabel(p) }</p>
+			}
+		}
+		if len(l.Points) == 0 || len(l.Points) == 1 && l.Points[0].End {
+			<p class="wide muted">There is no earlier turn to go back to.</p>
+		} else {
+			if s := l.Points[0].Since; s != nil {
+				<p class="wide note">{ task.Count(s.Uncommitted, "uncommitted file") } in the seat's tree, which stay.</p>
+			}
+			<label class="wide">
+				<span>Go back to the end of</span>
+				<select name="point" required>
+					<option value="">pick a turn</option>
+					for _, p := range l.Points {
+						if !p.End {
+							<option value={ p.ID } data-turn={ p.ID }>{ turnLabel(p) }</option>
+						}
+					}
+				</select>
+			</label>
+			<label class="check"><input type="checkbox" name="confirm" value="1" required/> <span>end generation { strconv.Itoa(l.Gen) } and drop the later turns from the conversation</span></label>
+			<div class="wide form-actions">
+				<button type="submit" class="danger">Rewind</button>
+			</div>
+		}
+	</form>
 }
 
 // pinInputs name the run and generation the page shows.

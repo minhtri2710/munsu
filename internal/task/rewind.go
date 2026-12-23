@@ -34,6 +34,9 @@ type TurnPoint struct {
 	Prompt string `json:"prompt"`
 	// End is a turn nothing follows: the conversation is there already.
 	End bool `json:"end"`
+	// Since is what the seat's tree holds that a rewind to this turn would leave newer than the
+	// conversation; it is absent for a seat with no tree.
+	Since *SinceRewind `json:"since,omitempty"`
 }
 
 // RewindList is the turns of a seat's conversation, oldest first.
@@ -61,12 +64,11 @@ type SinceRewind struct {
 
 // Rewinding is what munsu rewind did, or with DryRun would do.
 type Rewinding struct {
-	Task   string       `json:"task"`
-	UUID   string       `json:"uuid"`
-	Seat   string       `json:"seat"`
-	Point  TurnPoint    `json:"point"`
-	Since  *SinceRewind `json:"since,omitempty"`
-	DryRun bool         `json:"dry_run"`
+	Task   string    `json:"task"`
+	UUID   string    `json:"uuid"`
+	Seat   string    `json:"seat"`
+	Point  TurnPoint `json:"point"`
+	DryRun bool      `json:"dry_run"`
 }
 
 // rewindSource is a seat's conversation, as a rewind reads it.
@@ -79,7 +81,7 @@ type rewindSource struct {
 }
 
 // RewindPoints lists the turns of seat name of live task id, at pin. It writes nothing.
-func RewindPoints(e Env, id, name string, pin Pin) (*RewindList, error) {
+func RewindPoints(ctx context.Context, e Env, id, name string, pin Pin) (*RewindList, error) {
 	t, unlock, err := rewindLock(e, id, name, pin)
 	if err != nil {
 		return nil, err
@@ -91,8 +93,12 @@ func RewindPoints(e Env, id, name string, pin Pin) (*RewindList, error) {
 	}
 	out := &RewindList{Task: t.ID, UUID: t.UUID, Seat: name, Gen: src.s.Gen, Harness: src.a.Name, Points: []TurnPoint{}, Compacted: src.conv.Compacted}
 	out.Omitted = max(0, len(src.conv.Points)-rewindPoints)
+	since, err := t.sinceRewind(ctx, e, name, src.s)
+	if err != nil {
+		return nil, err
+	}
 	for _, p := range src.conv.Points[out.Omitted:] {
-		out.Points = append(out.Points, turnPoint(p))
+		out.Points = append(out.Points, turnPoint(p, since))
 	}
 	return out, nil
 }
@@ -138,11 +144,11 @@ func Rewind(ctx context.Context, e Env, id, name, to string, pin Pin, dryRun boo
 	if err := t.admit(e, []string{name}, "seat "+tag+" does not restart", nil); err != nil {
 		return nil, err
 	}
-	since, err := t.sinceRewind(ctx, e, name, s, point.At)
+	since, err := t.sinceRewind(ctx, e, name, s)
 	if err != nil {
 		return nil, err
 	}
-	out := &Rewinding{Task: t.ID, UUID: t.UUID, Seat: name, Point: turnPoint(point), Since: since, DryRun: dryRun}
+	out := &Rewinding{Task: t.ID, UUID: t.UUID, Seat: name, Point: turnPoint(point, since), DryRun: dryRun}
 	if dryRun {
 		return out, nil
 	}
@@ -372,38 +378,61 @@ func removeCut(path string) error {
 	return nil
 }
 
-// sinceRewind is what the tree of seat name holds that is newer than at, nil for a seat with none.
-func (t *Task) sinceRewind(ctx context.Context, e Env, name string, s *taskdir.Seat, at time.Time) (*SinceRewind, error) {
+// tree is what a seat's tree holds beside its conversation: the commit time of each commit of its
+// branch over its base, and how many files are uncommitted.
+type tree struct {
+	commits     []int64
+	uncommitted int
+}
+
+// after is what of the tree is newer than at, nil for no tree.
+func (tr *tree) after(at time.Time) *SinceRewind {
+	if tr == nil {
+		return nil
+	}
+	since := &SinceRewind{Uncommitted: tr.uncommitted}
+	for _, ct := range tr.commits {
+		if ct > at.Unix() {
+			since.Commits++
+		}
+	}
+	return since
+}
+
+// sinceRewind reads the tree of seat name, nil for a seat with none.
+func (t *Task) sinceRewind(ctx context.Context, e Env, name string, s *taskdir.Seat) (*tree, error) {
 	if s.Tree.Path == "" {
 		return nil, nil
 	}
-	tree, err := t.owned(ctx, e, name, s)
-	if err != nil || tree.Path == "" {
+	own, err := t.owned(ctx, e, name, s)
+	if err != nil || own.Path == "" {
 		return nil, err
 	}
-	g := e.Git(tree.Path, e.Config.Projects[t.Project].CacheEnv)
+	g := e.Git(own.Path, e.Config.Projects[t.Project].CacheEnv)
 	out, err := g.Run(ctx, "log", "--format=%ct", t.BaseSha+"..HEAD", "--")
 	if err != nil {
 		return nil, t.gone(e, err)
 	}
-	since := &SinceRewind{}
+	tr := &tree{}
 	for _, f := range strings.Fields(out) {
-		if ct, err := strconv.ParseInt(f, 10, 64); err == nil && ct > at.Unix() {
-			since.Commits++
+		ct, err := strconv.ParseInt(f, 10, 64)
+		if err != nil {
+			return nil, fmt.Errorf("git log gave commit time %q: %w", f, err)
 		}
+		tr.commits = append(tr.commits, ct)
 	}
 	dirty, err := g.Files(ctx, false)
 	if err != nil {
 		return nil, err
 	}
-	since.Uncommitted = len(dirty)
-	return since, nil
+	tr.uncommitted = len(dirty)
+	return tr, nil
 }
 
-func turnPoint(p harness.Point) TurnPoint {
+func turnPoint(p harness.Point, tr *tree) TurnPoint {
 	line := redact(esc.OneLine(strings.ReplaceAll(p.Prompt, "\r", " ")))
 	if r := []rune(line); len(r) > rewindPrompt {
 		line = string(r[:rewindPrompt]) + "..."
 	}
-	return TurnPoint{ID: p.ID, At: p.At.UTC(), Prompt: line, End: p.End}
+	return TurnPoint{ID: p.ID, At: p.At.UTC(), Prompt: line, End: p.End, Since: tr.after(p.At)}
 }

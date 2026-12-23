@@ -41,7 +41,7 @@ munsu rewind fix.login/soldier-1 --to 4f1c9a2e-6b0d-4c41-9a2f-0d5e8b7c1a33`,
 				}
 			}
 			if to == "" {
-				l, err := task.RewindPoints(a.e, id, seat, p)
+				l, err := task.RewindPoints(c.Context(), a.e, id, seat, p)
 				if err != nil {
 					return err
 				}
@@ -64,7 +64,7 @@ munsu rewind fix.login/soldier-1 --to 4f1c9a2e-6b0d-4c41-9a2f-0d5e8b7c1a33`,
 			a.emit(res, func(w io.Writer) {
 				verb := map[bool]string{true: "would rewind", false: "rewound"}[dryRun]
 				fmt.Fprintf(w, "%s %s %s\n", ui.Bold(id+"/"+seat), ui.Good(verb), ui.Dim("to "+res.Point.ID+": "+res.Point.Prompt))
-				fmt.Fprintln(w, sinceText(res.Since))
+				fmt.Fprintln(w, sinceText(res.Point.Since))
 			})
 			if err == nil && !dryRun {
 				a.next(inboxNext(id))
@@ -94,7 +94,13 @@ func (a *app) renderPoints(w io.Writer, l *task.RewindList) {
 		if p.End {
 			end = " · current"
 		}
+		if p.Since != nil && !p.End {
+			end = fmt.Sprintf(" · %s newer", task.Count(p.Since.Commits, "commit"))
+		}
 		fmt.Fprintf(w, " %s %s\n   %s\n", ui.Bold(p.ID), ui.Dim(p.At.UTC().Format(time.RFC3339)+end), p.Prompt)
+	}
+	if len(l.Points) > 0 && l.Points[0].Since != nil {
+		fmt.Fprintln(w, " "+ui.Dim(task.Count(l.Points[0].Since.Uncommitted, "uncommitted file")+" in the seat's tree; a rewind changes no file or commit"))
 	}
 	if l.Omitted > 0 {
 		fmt.Fprintln(w, " "+ui.Dim(task.Count(l.Omitted, "older turn")+" not shown"))

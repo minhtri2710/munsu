@@ -102,6 +102,8 @@ func New(c Config) (http.Handler, error) {
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/release", s.releaseSeat)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/restart", s.restartSeat)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/fork", s.forkSeat)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/rewind", s.rewindTurns)
+	private.HandleFunc("POST /tasks/{id}/seats/{seat}/rewind", s.rewindSeat)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal", s.terminal)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)

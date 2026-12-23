@@ -13,12 +13,13 @@ import (
 )
 
 // TestForkAction: the seat page of a harness that forks offers munsu fork, the handler's own
-// refusals and task's stale generation show, and a fork starts the new task with its brief.
+// refusals and task's stale generation show, and a fork starts the new task with its brief. The
+// same page then lists the source's turns and rewinds to one.
 func TestForkAction(t *testing.T) {
 	r := newActionRig(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	noErr(t, os.WriteFile(r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nsession_new: [--session-id, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nsession_store: claude\nsession_fork: [--fork, \"{source}\", \"{session}\"]\nisolate:\n  argv: [--isolated]\n"), 0o600))
+	noErr(t, os.WriteFile(r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nsession_new: [--session-id, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nsession_store: claude\nsession_fork: [--fork, \"{source}\", \"{session}\"]\nsession_rewind: [cut, \"{source}\", \"{point}\", \"{session}\"]\nisolate:\n  argv: [--isolated]\n"), 0o600))
 	a, err := harness.Load("fake", r.h.Harnesses())
 	noErr(t, err)
 	noErr(t, (&harness.Verified{}).Record(r.h, harness.VerifiedRow{Harness: "fake", Version: "1.2.3", Provider: "clone", Args: a.ArgsKey("", "", nil), Date: "2026-12-18"}))
@@ -42,7 +43,15 @@ func TestForkAction(t *testing.T) {
 	noErr(t, err)
 	conv := filepath.Join(home, ".claude", "projects", "-x", s.Session+".jsonl")
 	noErr(t, os.MkdirAll(filepath.Dir(conv), 0o700))
-	noErr(t, os.WriteFile(conv, []byte("{}\n"), 0o600))
+	// Two finished turns, the first's prompt markup, and the cut command that copies up to a point.
+	noErr(t, os.WriteFile(conv, []byte(`{"type":"user","uuid":"aaaaaaa1","message":{"content":"<img src=x>first"}}
+{"type":"assistant","uuid":"bbbbbbb1","parentUuid":"aaaaaaa1","message":{"content":[],"stop_reason":"end_turn"}}
+{"type":"user","uuid":"aaaaaaa2","parentUuid":"bbbbbbb1","message":{"content":"second"}}
+{"type":"assistant","uuid":"bbbbbbb2","parentUuid":"aaaaaaa2","message":{"content":[],"stop_reason":"end_turn"}}
+`), 0o600))
+	bin := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(bin, "fakeagent"), []byte("#!/bin/sh\n[ \"$1\" = --isolated ] && shift\nsed \"/\\\"uuid\\\":\\\"$3\\\"/q\" '"+filepath.Dir(conv)+"'/\"$2\".jsonl > '"+filepath.Dir(conv)+"'/\"$4\".jsonl\n"), 0o700))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	noErr(t, os.MkdirAll(filepath.Dir(sd.Busy()), 0o700))
 	noErr(t, os.WriteFile(sd.Busy(), []byte("gen="+strconv.Itoa(s.Gen)+" state=idle\n"), 0o600))
 	noErr(t, os.WriteFile(filepath.Join(s.Tree.Path, "loose.txt"), []byte("x\n"), 0o600))
@@ -54,6 +63,16 @@ func TestForkAction(t *testing.T) {
 			f.Set(over[i], over[i+1])
 		}
 		return call{"POST", "/tasks/fix.login/seats/soldier-1/fork", hx, f}
+	}
+	turns := func(gen string) call {
+		return call{"GET", "/tasks/fix.login/seats/soldier-1/rewind?" + url.Values{"uuid": {src.UUID}, "gen": {gen}}.Encode(), hx, nil}
+	}
+	rewind := func(over ...string) call {
+		f := url.Values{"uuid": {src.UUID}, "gen": {"1"}, "point": {"bbbbbbb1"}, "confirm": {"1"}}
+		for i := 0; i < len(over); i += 2 {
+			f.Set(over[i], over[i+1])
+		}
+		return call{"POST", "/tasks/fix.login/seats/soldier-1/rewind", hx, f}
 	}
 	for _, c := range []struct {
 		name   string
@@ -75,6 +94,21 @@ func TestForkAction(t *testing.T) {
 		{"the same fork again", nil, fork(), 409, []string{"task fix.two exists"}, []string{"<script>"}},
 		{"the forked seat's page says where it came from", nil, call{"GET", "/tasks/fix.two/seats/soldier-1", nil, nil}, 200,
 			[]string{"data-forked=\"pending\"", "href=\"/tasks/fix.login/seats/soldier-1?uuid=", "forked from fix.login/soldier-1"}, []string{"<script>try"}},
+		{"seat page offers the rewind and reads no turn", nil, call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil}, 200,
+			[]string{"data-capability=\"rewind\" data-state=\"supported\"", "hx-get=\"/tasks/fix.login/seats/soldier-1/rewind?gen=1&amp;uuid="}, []string{"data-no-rewind", "data-rewound", "data-turn"}},
+		{"turns of another generation", nil, turns("2"), 409, []string{"generation 1 now, not 2"}, []string{"data-turn"}},
+		{"turns of no generation", nil, turns(""), 400, []string{"names no run and generation"}, []string{"data-turn"}},
+		{"the turns", nil, turns("1"), 200,
+			[]string{"data-turn=\"bbbbbbb1\"", "data-turn=\"bbbbbbb2\"", "value=\"bbbbbbb1\"", "&lt;img src=x&gt;first", "1 uncommitted file"}, []string{"<img", "value=\"bbbbbbb2\""}},
+		{"rewind unconfirmed", nil, rewind("confirm", ""), 400, []string{"later turns leave the conversation"}, nil},
+		{"rewind to no turn", nil, rewind("point", ""), 400, []string{"needs the turn to go back to"}, nil},
+		{"rewind to where it is", nil, rewind("point", "bbbbbbb2"), 409, []string{"ends at bbbbbbb2 already"}, nil},
+		{"rewind from a page of another generation", nil, rewind("gen", "2"), 409, []string{"generation 1 now, not 2"}, nil},
+		{"rewind with the watcher down", r.down, rewind(), 409, []string{"watcher is stopped"}, nil},
+		{"rewind from the page", func() { r.up(t) }, rewind(), 200,
+			[]string{"fix.login/soldier-1 rewound", "1 uncommitted file", "&lt;img src=x&gt;first"}, []string{"<img"}},
+		{"the rewound seat's page", nil, call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil}, 200,
+			[]string{"data-rewound=\"copied\"", "bbbbbbb1", s.Session}, []string{"<img"}},
 	} {
 		if c.before != nil {
 			c.before()
