@@ -227,10 +227,10 @@ func doneDir(rt *os.Root, name string) bool {
 // lead mail, notice hooks or a pending apply: a stop lists a record before its move, so no crash
 // leaves a record the index misses, then settleDone drops what the record does not need. An
 // entry left by a crash between them, or by a move that failed, costs a reader one look.
-func indexDone(rt *os.Root, id, name string) error {
+func indexDone(e Env, rt *os.Root, id, name string) error {
 	for _, rel := range []string{filepath.Join(doneByIDDir, id, name), filepath.Join(doneMailDir, name),
 		filepath.Join(doneHooksDir, name), filepath.Join(donePendingApplyDir, name)} {
-		if err := markDoneAt(rt, rel); err != nil {
+		if err := markDoneAt(e, rt, rel); err != nil {
 			return err
 		}
 	}
@@ -250,7 +250,7 @@ func IndexDone(e Env, name string) error {
 		return err
 	}
 	defer rt.Close()
-	return indexDone(rt, id, name)
+	return indexDone(e, rt, id, name)
 }
 
 // settleDone drops the entries indexDone listed for record name of task id that it does not
@@ -276,29 +276,57 @@ func settleDone(rt *os.Root, e Env, id, name string) {
 	}
 }
 
-// markDoneAt writes the index entry rel under rt, and its dir, fsynced.
-func markDoneAt(rt *os.Root, rel string) error {
-	if err := rt.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
-		return err
+// markDoneAt writes the index entry rel under rt, and its dir, fsynced. gc removes an id's empty
+// .by-id dir, which may fall between the two, so a write that finds no dir makes it again.
+func markDoneAt(e Env, rt *os.Root, rel string) (err error) {
+	for range 3 {
+		if err = rt.MkdirAll(filepath.Dir(rel), 0o700); err != nil {
+			return err
+		}
+		store.SyncDir(filepath.Join(rt.Name(), filepath.Dir(filepath.Dir(rel))))
+		// An Env that only writes entries, as a mail ack's, has no Sys.
+		if e.Sys != nil {
+			e.Sys.hook(beforeEntryWrite)
+		}
+		if err = store.WriteFileAt(rt, rel, nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
+			break
+		}
 	}
-	store.SyncDir(filepath.Join(rt.Name(), filepath.Dir(filepath.Dir(rel))))
-	return store.WriteFileAt(rt, rel, nil, 0o600)
+	return err
 }
 
-// removeDoneIndex removes recName (for task id) from every sparse index under tasks/.done/.
+// recordNameTaken reports whether record name of task id is still a record's: something is at
+// it in rt, tasks/.done/, or .by-id lists it, as it does until gc is wholly done with a record
+// (removeDoneIndex). An error looking is returned, never read as free.
+func recordNameTaken(rt *os.Root, id, name string) (bool, error) {
+	for _, rel := range []string{name, filepath.Join(doneByIDDir, id, name)} {
+		if _, err := rt.Lstat(rel); err == nil {
+			return true, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// removeDoneIndex removes recName (for task id) from every sparse index under tasks/.done/. The
+// .by-id entry goes last: a stop passes over a listed name, so none takes recName and writes the
+// entries this is still removing.
 func removeDoneIndex(e Env, id, recName string) {
 	rt, _ := openDone(e)
 	if rt == nil {
 		return
 	}
 	defer rt.Close()
+	for _, sub := range []string{doneMailDir, doneHooksDir, donePendingApplyDir} {
+		e.Sys.hook(beforeUnindex)
+		_ = rt.Remove(filepath.Join(sub, recName))
+	}
 	if id != "" {
+		e.Sys.hook(beforeUnindex)
 		_ = rt.Remove(filepath.Join(doneByIDDir, id, recName))
 		_ = rt.Remove(filepath.Join(doneByIDDir, id))
 	}
-	_ = rt.Remove(filepath.Join(doneMailDir, recName))
-	_ = rt.Remove(filepath.Join(doneHooksDir, recName))
-	_ = rt.Remove(filepath.Join(donePendingApplyDir, recName))
 }
 
 func markDoneSubIndex(e Env, sub, rec string) {
@@ -310,7 +338,7 @@ func markDoneSubIndex(e Env, sub, rec string) {
 		return
 	}
 	defer rt.Close()
-	_ = markDoneAt(rt, filepath.Join(sub, rec))
+	_ = markDoneAt(e, rt, filepath.Join(sub, rec))
 }
 
 func clearDoneSubIndex(e Env, sub, rec string) {

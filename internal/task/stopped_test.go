@@ -3,11 +3,14 @@ package task
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -256,6 +259,112 @@ func TestDoneSparseIndex(t *testing.T) {
 		}
 		if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "t1", filepath.Base(recs[1].Dir))); err != nil {
 			t.Fatalf("a reader dropped the entry of a record not yet moved: %v", err)
+		}
+	})
+}
+
+// TestStopDuringGC: a record name is one record's until gc is done with it, so a task of a
+// reused id that stops in the same second, while gc removes the older record, stays listed.
+func TestStopDuringGC(t *testing.T) {
+	t.Parallel()
+	const sec = 1700000000
+	rec := fmt.Sprintf("x.%d", sec)
+	// pin keeps f's clock in second sec, so the names collide whenever the test runs. The clock
+	// still moves a nanosecond a read and the stop waits for nothing, as a wait ends by the clock.
+	pin := func(f *fixture) {
+		var reads atomic.Int64
+		f.e.Sys.now = func() time.Time { return time.Unix(sec, reads.Add(1)) }
+		f.e.Sys.hangupWait, f.e.Sys.cwdWait = 0, 0
+	}
+	for _, tc := range []struct {
+		name string
+		// left: the old record is a <record>.gc dir an earlier gc could not delete.
+		left bool
+		// at is the index removal of the gc the stop runs before, of 4 for each record.
+		at int
+	}{
+		{"before the first entry", false, 1},
+		{"before the second entry", false, 2},
+		{"before the last entry", false, 4},
+		// a.<sec> sorts before x.<sec>, so gc has finished the leftover and not yet passed its name.
+		{"after a leftover is unindexed", true, 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			old := f.stoppedDir(rec, "x")
+			if tc.left {
+				noErr(t, os.Rename(old, old+trashSuffix))
+				f.stoppedDir(fmt.Sprintf("a.%d", sec), "a")
+			}
+			tk := f.mustStart("x")
+			inbox := tk.dir.Seat(taskdir.Lead).Inbox()
+			noErr(t, os.MkdirAll(inbox, 0o700))
+			noErr(t, os.WriteFile(filepath.Join(inbox, "m1"), nil, 0o600))
+			pin(f)
+			n := 0
+			at(f.e.Sys, beforeUnindex, func() {
+				if n++; n == tc.at {
+					_, err := Stop(context.Background(), f.e, "x", StopOpts{})
+					noErr(t, err)
+				}
+			})
+			_, _, err := GC(f.e, 0, false)
+			noErr(t, err)
+			if n < tc.at {
+				t.Fatalf("gc removed %d entries, so x never stopped", n)
+			}
+
+			recs, err := Records(f.e, "x")
+			noErr(t, err)
+			if len(recs) != 1 {
+				t.Fatalf("Records(x) = %+v, want the new record", recs)
+			}
+			name := filepath.Base(recs[0].Dir)
+			r, err := Stopped(f.e, "x")
+			if err != nil || r == nil || r.UUID != tk.UUID {
+				t.Fatalf("Stopped(x) = %+v, %v; want task %s", r, err, tk.UUID)
+			}
+			page, _, err := Archive(f.e, 0, 10)
+			if err != nil || len(page) != 1 || page[0].UUID != tk.UUID {
+				t.Fatalf("Archive = %+v, %v; want only task %s", page, err, tk.UUID)
+			}
+			if names, err := DoneNames(f.e); err != nil || !slices.Equal(names, []string{name}) {
+				t.Fatalf("DoneNames = %v, %v; want %s", names, err, name)
+			}
+			if m, err := StoppedMail(f.e); err != nil || len(m) != 1 || m[0].Path != recs[0].Dir || m[0].Unacked != 1 {
+				t.Fatalf("StoppedMail = %+v, %v; want 1 unacked in %s", m, err, name)
+			}
+			if _, err := os.Lstat(old + trashSuffix); !os.IsNotExist(err) {
+				t.Fatalf("gc kept the old record: %v", err)
+			}
+		})
+	}
+
+	// gc removes an id's empty .by-id dir with no lock a stop holds.
+	t.Run("the id dir goes while a stop lists its record", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.mustStart("x")
+		once(f.e.Sys, beforeEntryWrite, func() { noErr(t, os.Remove(f.e.Home.Done(doneByIDDir, "x"))) })
+		_, err := Stop(context.Background(), f.e, "x", StopOpts{})
+		noErr(t, err)
+		if recs, err := Records(f.e, "x"); err != nil || len(recs) != 1 {
+			t.Fatalf("Records(x) = %+v, %v; want the record", recs, err)
+		}
+	})
+
+	t.Run("a listed name with no dir is passed over", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.indexDone(rec)
+		f.mustStart("x")
+		pin(f)
+		_, err := Stop(context.Background(), f.e, "x", StopOpts{})
+		noErr(t, err)
+		recs, err := Records(f.e, "x")
+		if want := f.e.Home.Done(fmt.Sprintf("x.%d", sec+1)); err != nil || len(recs) != 1 || recs[0].Dir != want {
+			t.Fatalf("Records(x) = %+v, %v; want %s", recs, err, want)
 		}
 	})
 }

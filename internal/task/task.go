@@ -106,6 +106,10 @@ const (
 	// beforeParentLock is between a stop's move and its flock of the parent for the stopped
 	// notice.
 	beforeParentLock
+	// beforeEntryWrite is between the mkdir of an index entry's dir and the entry's write.
+	beforeEntryWrite
+	// beforeUnindex is before each index entry removeDoneIndex removes.
+	beforeUnindex
 )
 
 func OS() *Sys {

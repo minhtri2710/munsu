@@ -152,13 +152,16 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 		}
 		return true
 	}
-	// A leftover is still listed: its record's entries go once its dir does.
+	// A leftover is still listed: its record's entries go once its dir does. Its name is then
+	// free for a stop of the id, so the loop below passes over it.
+	leftovers := map[string]bool{}
 	for _, r := range recs {
 		name := r.name + trashSuffix
 		p := filepath.Join(dir, name)
 		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
 			continue
 		}
+		leftovers[r.name] = true
 		if t, ok := readRecord(e, r.id, p); ok {
 			unacked[name], note[name] = count(t), leftoverNote
 		} else {
@@ -175,7 +178,7 @@ func GC(e Env, older time.Duration, dry bool) (gone []Removed, skipped []Skipped
 	}
 	for _, r := range recs {
 		p := filepath.Join(dir, r.name)
-		if fi, err := os.Lstat(p); err != nil || !fi.IsDir() || !r.at.Before(time.Now().Add(-older)) {
+		if fi, err := os.Lstat(p); leftovers[r.name] || err != nil || !fi.IsDir() || !r.at.Before(time.Now().Add(-older)) {
 			continue
 		}
 		t, ok := readRecord(e, r.id, p)

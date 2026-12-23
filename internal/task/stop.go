@@ -653,20 +653,26 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 // Dir is t's dir: tasks/<id>, or the tasks/.done record a stop moved it to.
 func (t *Task) Dir() taskdir.Dir { return t.dir }
 
-// toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
-// no record of the id holds, so each stop of a reused id keeps its own record; store.Rename
+// toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now whose
+// name is free (recordNameTaken), so each stop of a reused id keeps its own record; store.Rename
 // fsyncs both dirs. Each name is in the sparse index before the move: an index it cannot
 // write fails the stop with nothing moved. A move that fails takes its name out again; one that
-// a crash cut short leaves an entry with no record, which readers skip.
+// a crash cut short leaves an entry with no record, which readers skip and which costs a later
+// stop that second.
 func (t *Task) toDone(e Env) (string, error) {
 	rt, err := ensureDone(e)
 	if err != nil {
 		return "", err
 	}
 	defer rt.Close()
-	for sec := time.Now().UTC().Unix(); ; sec++ {
+	for sec := e.Sys.now().UTC().Unix(); ; sec++ {
 		name := taskdir.RecordName(t.ID, sec)
-		if err := indexDone(rt, t.ID, name); err != nil {
+		if taken, err := recordNameTaken(rt, t.ID, name); err != nil {
+			return "", err
+		} else if taken {
+			continue
+		}
+		if err := indexDone(e, rt, t.ID, name); err != nil {
 			return "", err
 		}
 		done := e.Home.Done(name)

@@ -223,8 +223,11 @@ func TestStoppedMailAndGCWithIndex(t *testing.T) {
 	if len(gone) != 1 || gone[0].Task != "old" {
 		t.Fatalf("GC removed %+v, want old", gone)
 	}
-	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir, "old", "old.1700000000")); !os.IsNotExist(err) {
-		t.Fatalf("GC left .by-id marker: %v", err)
+	for _, p := range []string{filepath.Join(doneByIDDir, "old"), filepath.Join(doneMailDir, "old.1700000000"),
+		filepath.Join(doneHooksDir, "old.1700000000"), filepath.Join(donePendingApplyDir, "old.1700000000")} {
+		if _, err := os.Lstat(f.e.Home.Done(p)); !os.IsNotExist(err) {
+			t.Fatalf("GC left %s: %v", p, err)
+		}
 	}
 	if _, err := os.Lstat(f.e.Home.Done(doneByIDDir)); err != nil {
 		t.Fatalf("GC removed the index: %v", err)

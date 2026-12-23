@@ -48,3 +48,5 @@ No release has been tagged yet. Breaking changes below are for users of earlier 
   an eligible machine you choose with `--on`. It looks up a lost reply once by UUID rather than
   retrying; if the machine cannot confirm the outcome, it reports it as unknown.
   Dispatch was not tested over a real SSH connection.
+- Fixed: `munsu gc` running while a task of a reused id stopped could leave the new record
+  unlisted, or delete it. A record's name is now free only once gc is done with it.
