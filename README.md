@@ -168,8 +168,9 @@ Its limits:
   screen ignores, so munsu runs it under `-p`. pi's docs promise nothing about a cut session file,
   which munsu writes itself. So munsu reads the copy before it stops the running agent, and one
   that does not end at the chosen turn changes nothing.
-- `munsu rewind` passed a trial with claude 2.1.354 and pi 1.11.0, from the command line; the seat
-  page's button has run only against fake harnesses. claude appends its own closing lines to the old
+- `munsu rewind` was tried once each with claude 2.1.354 and pi 1.11.0, from the command line; the
+  seat page's button has run only against fake harnesses. In both the agent remembered only what came
+  before the chosen turn. claude may list a turn a moment after it ends, and appends its own closing lines to the old
   session file as it exits, so that file grows though its conversation does not change.
   `munsu harness verify` does not try a rewind.
 
