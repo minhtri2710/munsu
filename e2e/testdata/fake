@@ -3,7 +3,10 @@
 # per session, then answers each doorbell by reading its inbox, unless FAKE_DIR/deaf exists.
 # FAKE_DIR/log records every start and step with the session id, and FAKE_DIR/bells the time
 # of each doorbell. A pane run keeps its conversation, one session id per line, in claude's
-# session store; --fork S --session-id N starts N as a copy of S's. --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
+# session store; --fork S --session-id N starts N as a copy of S's. With a "turns" line in the brief it keeps
+# claude's entries instead, a turn at start and one per doorbell, and -p --resume S
+# --resume-session-at U --session-id N makes N a copy of S's up to entry U, and exits.
+# --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
 # A new soldier whose brief has "attn: TEXT" first prints TEXT and reads a line, then clears
 # its screen and goes on, or prints "fake: bye" and exits 2 when the line is exit. One whose brief
 # has "need: TEXT" prints TEXT once its steps are done and it is idle, reads a line, then clears
@@ -15,12 +18,13 @@ if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
 fi
-mode= s= src=
+mode= s= src= at=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--session-id) mode=${mode:-new} s=$2; shift ;;
 	--fork) mode=fork src=$2; shift ;;
-	--resume) mode=resume s=$2; shift ;;
+	--resume) mode=resume s=$2 src=$2; shift ;;
+	--resume-session-at) at=$2; shift ;;
 	--headless) mode=headless ;;
 	--die) echo "fake: $2"; exit 1 ;;
 	--) break ;;
@@ -48,8 +52,25 @@ if [ "$mode" = headless ]; then
 fi
 conv=$HOME/.claude/projects/fake
 mkdir -p "$conv"
+if [ -n "$at" ]; then
+	sed "/\"uuid\":\"$at\"/q" "$conv/$src.jsonl" > "$conv/$s.jsonl"
+	exit
+fi
 [ "$mode" = fork ] && { cp "$conv/$src.jsonl" "$conv/$s.jsonl" || exit 1; }
-echo "$s" >> "$conv/$s.jsonl"
+# turn N appends a finished turn, its entries numbered N, or the session id where no test wants
+# claude's form.
+turns() { grep -qx turns "$MUNSU_BRIEF"; }
+turn() {
+	if ! turns; then
+		[ "$1" = 1 ] && echo "$s" >> "$conv/$s.jsonl"
+		return 0
+	fi
+	n=$(($(grep -c '"type":"assistant"' "$conv/$s.jsonl" 2>/dev/null) + 1))
+	printf '{"type":"user","uuid":"aaaaaaa%s","parentUuid":"%s","message":{"content":"turn %s"}}\n' "$n" "$([ $n -gt 1 ] && echo "bbbbbbb$((n - 1))")" "$n" >> "$conv/$s.jsonl"
+	printf '{"type":"assistant","uuid":"bbbbbbb%s","parentUuid":"aaaaaaa%s","message":{"content":[],"stop_reason":"end_turn"}}\n' "$n" "$n" >> "$conv/$s.jsonl"
+}
+[ "$mode" = new ] && turn 1
+! turns && [ "$mode" != new ] && echo "$s" >> "$conv/$s.jsonl"
 m=$(sed -n 's/^attn: //p' "$MUNSU_BRIEF" | head -1)
 if [ "$mode" = new ] && [ "$role" = soldier ] && [ -n "$m" ]; then
 	echo "$m"
@@ -83,6 +104,7 @@ while IFS= read -r line; do
 		date +%s >> "$FAKE_DIR/bells"
 		[ -e "$FAKE_DIR/deaf" ] && continue
 		busy busy
+		turn bell
 		munsu inbox > "$FAKE_DIR/inbox" 2>&1
 		grep "^$role-bell: " "$MUNSU_BRIEF" | sed "s/^$role-bell: //" | while IFS= read -r cmd; do
 			sh -c "$cmd" < /dev/null >> "$FAKE_DIR/out" 2>&1

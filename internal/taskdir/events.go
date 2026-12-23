@@ -77,8 +77,8 @@ type Event struct {
 	Policy *Policy `json:"policy,omitempty"`
 }
 
-// Policy is what munsu launched one generation of a seat under. It holds no argument, path or
-// conversation id, any of which a journal reader has no need of.
+// Policy is what munsu launched one generation of a seat under. It holds no argument or path,
+// and no conversation id but the one a rewind left, any of which a journal reader has no need of.
 type Policy struct {
 	Mode   string `json:"mode"`
 	Access string `json:"access"`
@@ -88,8 +88,12 @@ type Policy struct {
 	Resumed bool `json:"resumed"`
 	// ForkedFrom is the <task>/<seat> whose conversation the generation starts as a copy of.
 	ForkedFrom string `json:"forked_from,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Effort     string `json:"effort,omitempty"`
+	// RewoundFrom is the conversation a rewind left, and RewoundTo the entry it cut the copy the
+	// generation starts on at.
+	RewoundFrom string `json:"rewound_from,omitempty"`
+	RewoundTo   string `json:"rewound_to,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Effort      string `json:"effort,omitempty"`
 }
 
 // Events is events.jsonl, the task's append-only journal; it moves with the task dir into its

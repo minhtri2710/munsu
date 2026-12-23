@@ -35,7 +35,7 @@ func (a *app) inspectCmd() *cobra.Command {
 	var uuid string
 	c := &cobra.Command{Use: "inspect <id>/<seat>", Short: "Show one seat's generations, hold and capabilities", Args: a.pickArgs(1, 1), GroupID: "seat",
 		Long: "Show what munsu recorded of seat <seat> of task <id>, live or stopped: its run's uuid and generation, each generation's harness, launch policy, usage and outcome, its hold, and what munsu can do with its harness. " +
-			"What no record holds is shown as unknown, never as zero. It runs nothing and prints no conversation id, argument or tool payload.",
+			"What no record holds is shown as unknown, never as zero. It runs nothing and prints no argument or tool payload, and no conversation id but those a rewind left.",
 		Example: "munsu inspect fix.login/soldier-1\nmunsu inspect fix.login/soldier-1 --json",
 		RunE: func(_ *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Inspect which seat?", true, "")
@@ -65,6 +65,9 @@ func (a *app) renderInspection(w io.Writer, in task.Inspection) {
 	}
 	if f := in.Forked; f != nil {
 		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("forked from %s/%s generation %d of run %s at %s · conversation %s", f.Task, f.Seat, f.Gen, f.UUID, f.Tip, f.Conversation))))
+	}
+	for _, rw := range in.Rewinds {
+		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("rewound %s to %s · conversation %s · left %s", rw.At.UTC().Format(time.RFC3339), rw.Point, rw.Conversation, rw.From))))
 	}
 	rows := make([][]string, len(in.Sessions))
 	for i, s := range in.Sessions {

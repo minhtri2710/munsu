@@ -80,6 +80,12 @@ type Adapter struct {
 	// SessionFork starts conversation {session} as a copy of conversation {source}, in place of
 	// session_new, for munsu fork; nil is a harness that forks none.
 	SessionFork []string `yaml:"session_fork,omitempty"`
+	// SessionRewind makes conversation {session} a copy of {source} that ends at a chosen turn,
+	// for munsu rewind; nil is a harness that rewinds none. With a session_store whose file munsu
+	// cuts itself (pi), it is the launch's session args and {source} is the cut file. Otherwise it
+	// is one command run before the launch, taking no model turn, with {source} the conversation
+	// and {point} the id of the entry to end at; the launch then resumes {session}.
+	SessionRewind []string `yaml:"session_rewind,omitempty"`
 	// SessionStore names where the harness keeps the conversations a process munsu did not
 	// launch runs, so munsu adopt can resume one: claude or pi.
 	SessionStore  string   `yaml:"session_store,omitempty"`
@@ -176,6 +182,12 @@ func Load(name, userDir string) (*Adapter, error) {
 	if f := a.SessionFork; len(f) > 0 && (a.SessionStore == "" || !a.Resumes() || !holds(f, "{source}") || !holds(f, "{session}")) {
 		return nil, fmt.Errorf("%s: session_fork needs {source} and {session}, beside session_resume and session_store", at)
 	}
+	if f := a.SessionRewind; len(f) > 0 {
+		ss, ok := SessionsOf(a)
+		if !ok || !a.Resumes() || !holds(f, "{source}") || !holds(f, "{session}") || holds(f, "{point}") == ss.CutsFile {
+			return nil, fmt.Errorf("%s: session_rewind needs {source} and {session}, beside session_resume and session_store, and {point} unless session_store is pi", at)
+		}
+	}
 	if a.Headless != nil && !slices.Contains(Formats, a.Headless.Format) {
 		return nil, fmt.Errorf("%s: headless format %q is not one of %s", at, a.Headless.Format, strings.Join(Formats, ", "))
 	}
@@ -196,7 +208,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	for _, k := range []struct {
 		key   string
 		tmpls []string
-	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"session_fork", a.SessionFork}, {"approval", a.Approval},
+	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"session_fork", a.SessionFork}, {"session_rewind", a.SessionRewind}, {"approval", a.Approval},
 		{"args", a.Args}, {"model", a.Model}, {"effort", a.Effort}, {"deny_tools", a.DenyTools}, {"isolate.argv", a.Isolate.Argv},
 		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
 		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}, {"headless.args", a.headlessArgs()}} {
@@ -210,7 +222,7 @@ func Load(name, userDir string) (*Adapter, error) {
 
 // everyValue gives every placeholder a value, so expanding a template under it fails only
 // on a placeholder outside that set or an asset the adapter lacks.
-var everyValue = Spawn{Source: "s", Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
+var everyValue = Spawn{Source: "s", Point: "s", Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
 
 var ErrNoHarness = errors.New("no such harness")
 
@@ -218,8 +230,12 @@ var ErrNoHarness = errors.New("no such harness")
 // session flags: it is one turn, never resumed.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
-	// Source is the conversation Session starts as a copy of, or "" for no fork.
-	Source                    string
+	// Source is the conversation Session starts as a copy of, or "" for no copy.
+	Source string
+	// Point is the entry a rewind's cut command ends the copy at. Rewind is a launch that
+	// starts Session from Source, a cut session file.
+	Point                     string
+	Rewind                    bool
 	Model, Effort             string
 	Resume, Isolate, Headless bool
 	RoleArgs                  []string
@@ -257,13 +273,16 @@ func (x *expander) expand(tmpl string) string {
 }
 
 func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
-	plain := map[string]string{"source": x.s.Source, "session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
+	plain := map[string]string{"source": x.s.Source, "point": x.s.Point, "session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
 	if v, ok := plain[kind]; ok && !hasArg {
 		if (kind == "model" || kind == "effort") && x.key != "" && x.key != kind {
 			return "", fmt.Errorf("only the %s key takes it, not %s", kind, x.key)
 		}
-		if kind == "source" && x.key != "" && x.key != "session_fork" {
-			return "", fmt.Errorf("only the session_fork key takes it, not %s", x.key)
+		if kind == "source" && x.key != "" && x.key != "session_fork" && x.key != "session_rewind" {
+			return "", fmt.Errorf("only the session_fork key and the session_rewind key take it, not %s", x.key)
+		}
+		if kind == "point" && x.key != "" && x.key != "session_rewind" {
+			return "", fmt.Errorf("only the session_rewind key takes it, not %s", x.key)
 		}
 		if v == "" {
 			return "", errors.New("no value")
@@ -301,7 +320,10 @@ func (a *Adapter) Argv(s Spawn) ([]string, error) {
 	if s.Headless && a.Headless == nil {
 		return nil, fmt.Errorf("harness %s has no headless block, which a headless role needs; pick a harness that has one, or drop headless from the role", a.Name)
 	}
-	if s.Source != "" && !a.Forks() {
+	switch {
+	case s.Rewind && !a.Rewinds():
+		return nil, fmt.Errorf("harness %s has no session_rewind, which a rewind needs", a.Name)
+	case !s.Rewind && s.Source != "" && !a.Forks():
 		return nil, fmt.Errorf("harness %s has no session_fork, which a fork needs", a.Name)
 	}
 	x := &expander{a: a, s: s}
@@ -316,6 +338,8 @@ func (x *expander) argv() []string {
 		session = a.Headless.Args
 	case x.s.Resume:
 		session = a.SessionResume
+	case x.s.Rewind:
+		session = a.SessionRewind
 	case x.s.Source != "":
 		session = a.SessionFork
 	}

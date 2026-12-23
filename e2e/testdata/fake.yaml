@@ -5,6 +5,7 @@ session_new: [--session-id, "{session}"]
 session_resume: [--resume, "{session}"]
 session_store: claude
 session_fork: [--fork, "{source}", --session-id, "{session}"]
+session_rewind: [-p, --resume, "{source}", --resume-session-at, "{point}", --session-id, "{session}"]
 isolate: {argv: [--isolated]}
 prompt_arg: [--, "{prompt}"]
 ready: ["fake ready"]

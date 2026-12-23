@@ -229,6 +229,12 @@ func TestLoad(t *testing.T) {
 		{"session_fork with no {source}", "fake", base + "session_store: claude\nsession_resume: [r]\nsession_fork: [\"{session}\"]\n", "session_fork needs"},
 		{"session_fork with no session_store", "fake", base + "session_resume: [r]\nsession_fork: [\"{source}\", \"{session}\"]\n", "session_fork needs"},
 		{"{source} in another key", "fake", base + "session_new: [\"{source}\"]\n", "{source}…only the session_fork key…not session_new"},
+		{"session_rewind as a cut command", "fake", base + "session_store: claude\nsession_resume: [r]\nsession_rewind: [\"{source}\", \"{point}\", \"{session}\"]\n", ""},
+		{"session_rewind with no {point}", "fake", base + "session_store: claude\nsession_resume: [r]\nsession_rewind: [\"{source}\", \"{session}\"]\n", "session_rewind needs"},
+		{"session_rewind of a cut file", "fake", base + "session_store: pi\nsession_resume: [r]\nsession_rewind: [\"{source}\", \"{session}\"]\n", ""},
+		{"session_rewind of a cut file with {point}", "fake", base + "session_store: pi\nsession_resume: [r]\nsession_rewind: [\"{source}\", \"{point}\", \"{session}\"]\n", "session_rewind needs"},
+		{"session_rewind with no session_resume", "fake", base + "session_store: claude\nsession_rewind: [\"{source}\", \"{point}\", \"{session}\"]\n", "session_rewind needs"},
+		{"{point} in another key", "fake", base + "session_new: [\"{point}\"]\n", "{point}…only the session_rewind key…not session_new"},
 		{"headless format outside the set", "fake", base + "headless: {format: text}\n", `fake.yaml: headless format "text" is not one of`},
 	}
 	for _, tt := range tests {
@@ -533,6 +539,12 @@ func TestCheckRefusals(t *testing.T) {
 	// A changed headless block is a new fingerprint, so its run needs a pass of its own.
 	b := *a
 	b.Headless = &Headless{Args: []string{"-p"}, Format: a.Headless.Format}
+	// harness verify rewinds nothing, so the key that only a rewind takes makes no pass stale.
+	cut := *load(t, "claude")
+	cut.SessionRewind = append(slices.Clone(cut.SessionRewind), "--other")
+	if cut.ArgsKey("", "", nil) != load(t, "claude").ArgsKey("", "", nil) {
+		t.Fatal("ArgsKey covers session_rewind")
+	}
 	if b.ArgsKey("", "", []string{"--x", "y"}) == xy {
 		t.Fatal("ArgsKey ignores the headless block")
 	}
@@ -949,11 +961,12 @@ func TestAdapterCapabilities(t *testing.T) {
 		if want := map[bool]CapState{true: yes, false: no}[!tc.headless && (tc.a == claude || tc.a.Name == "pi")]; got["fork"] != want {
 			t.Errorf("%s headless=%v fork = %q, want %q", tc.a.Name, tc.headless, got["fork"], want)
 		}
-		// Mail rung into a pane, a restart and a git branch are none of these.
-		for _, name := range []string{"steer", "rewind"} {
-			if got[name] != no {
-				t.Errorf("%s headless=%v %s = %q, want %q", tc.a.Name, tc.headless, name, got[name], no)
-			}
+		if want := map[bool]CapState{true: yes, false: no}[!tc.headless && (tc.a == claude || tc.a.Name == "pi")]; got["rewind"] != want {
+			t.Errorf("%s headless=%v rewind = %q, want %q", tc.a.Name, tc.headless, got["rewind"], want)
+		}
+		// Mail rung into a pane is not this.
+		if got["steer"] != no {
+			t.Errorf("%s headless=%v steer = %q, want %q", tc.a.Name, tc.headless, got["steer"], no)
 		}
 		if want := map[bool]CapState{true: part, false: no}[tc.headless && tc.a == acp]; got["interrupt"] != want {
 			t.Errorf("%s headless=%v interrupt = %q, want %q", tc.a.Name, tc.headless, got["interrupt"], want)

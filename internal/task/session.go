@@ -20,10 +20,15 @@ func (t *Task) launched(name string, s *taskdir.Seat, a *harness.Adapter, sp har
 	p := &taskdir.Policy{Mode: harness.ModeOf(sp.Headless), Access: string(t.Layout.Roles[s.Role].Access), Isolated: sp.Isolate && a.Isolates(),
 		Resumed: sp.Resume && a.Resumes(), Model: sp.Model, Effort: sp.Effort}
 	detail := []string{fmt.Sprintf("generation %d", s.Gen), a.Name, p.Mode}
+	// The generation that first starts on a rewound conversation says where it was cut.
+	if r := s.Rewound(); r != nil {
+		p.RewoundFrom, p.RewoundTo = r.From, r.Point
+		detail = append(detail, "rewound to "+r.Point)
+	}
 	if p.Resumed {
 		detail = append(detail, "resumed")
 	}
-	if sp.Source != "" {
+	if sp.Source != "" && !sp.Rewind {
 		p.ForkedFrom = s.Fork.From()
 		detail = append(detail, "forked from "+p.ForkedFrom)
 	}
@@ -228,6 +233,18 @@ type Inspection struct {
 	CapabilitiesUnknown string `json:"capabilities_unknown,omitempty"`
 	// Forked is the seat munsu fork made this one from, or nil.
 	Forked *Forked `json:"forked,omitempty"`
+	// Rewinds are the seat's rewinds, oldest first.
+	Rewinds []Rewound `json:"rewinds,omitempty"`
+}
+
+// Rewound is one rewind of a seat: the conversation it left, which the harness's store still
+// holds, the entry the copy was cut at, when, and whether the copy was made, is pending or was
+// dropped.
+type Rewound struct {
+	From         string    `json:"from"`
+	Point        string    `json:"point"`
+	At           time.Time `json:"at"`
+	Conversation string    `json:"conversation"`
 }
 
 // Forked is where a forked seat came from: the run, seat and generation, the commit its branch
@@ -308,12 +325,15 @@ func inspect(e Env, id, name, uuid string) (Inspection, error) {
 		}
 	}
 	in := Inspection{SeatSessions: ss, State: state, Harness: st.Seat.Harness, Mode: harness.ModeOf(t.Headless(name)), Hold: st.Hold, Held: st.Held}
+	// A copy may be made with no spawn since to record it; one that does not read stays pending.
+	if _, err := t.settleCopy(e, name, &st.Seat); err != nil {
+		e.warn(err.Error())
+	}
 	if f := st.Seat.Fork; f != nil {
 		in.Forked = &Forked{Task: f.Task, UUID: f.UUID, Seat: f.Seat, Gen: f.Gen, Tip: f.Tip, Conversation: f.Conversation}
-		// The copy may be made with no spawn since to record it.
-		if st.Seat.Forking() && t.holdsSession(e, name, &st.Seat) {
-			in.Forked.Conversation = taskdir.ForkCopied
-		}
+	}
+	for _, r := range st.Seat.Rewinds {
+		in.Rewinds = append(in.Rewinds, Rewound{From: r.From, Point: r.Point, At: r.At, Conversation: r.Conversation})
 	}
 	if sc, err := t.SeatCapabilities(e, name); err != nil {
 		in.CapabilitiesUnknown = "the adapter of harness " + st.Seat.Harness + " does not load; see why with munsu check"

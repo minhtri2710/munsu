@@ -33,6 +33,7 @@ const (
 	firstLine   = "Read $MUNSU_ROLE and $MUNSU_BRIEF; begin."
 	forkLine    = "Forked: you are now in another task and worktree, and paths in the earlier conversation belong to the old one. Re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, munsu inbox; continue."
 	restartLine = "Restarted: re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, munsu inbox; continue."
+	rewindLine  = "Rewound: your conversation was taken back to an earlier point. Files and commits were not, and may hold later work. Re-read $MUNSU_ROLE, $MUNSU_BRIEF, git status, git log, munsu inbox; continue."
 	startLine   = " Run munsu ls first."
 )
 
@@ -401,14 +402,20 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 	if err := cmp.Or(os.MkdirAll(e.Home.Tmp(), 0o700), taskdir.MkdirIn(e.Home.Tmp(), s.Tmp)); err != nil {
 		return err
 	}
-	if copied, err := t.settleFork(e, name, s); err != nil {
+	if copied, err := t.settleCopy(e, name, s); err != nil {
 		return err
 	} else if copied {
 		ran, s.Ran = true, true
 	}
 	// A headless run is one turn: each takes a fresh session. A pending fork takes a fresh one
-	// too, so no launch resumes the source's id or a copy that was never made.
-	if s.Resume = !s.Forking() && t.shouldResume(s, ran, false); !s.Resume {
+	// too, so no launch resumes the source's id or a copy that was never made. A pending rewind
+	// keeps the id its cut copy goes into.
+	if rewinding := s.Rewinding() != nil; rewinding {
+		if err := t.rewindable(e, name, s); err != nil {
+			return err
+		}
+		s.Resume = false
+	} else if s.Resume = !s.Forking() && t.shouldResume(s, ran, false); !s.Resume {
 		s.Session, s.Adopted = NewUUID(), nil
 	}
 	s.Ran = s.Resume
@@ -421,6 +428,11 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 			return refusal.Lead("seat "+t.tag(name)+" forks "+s.Fork.From()+": ", err, "")
 		}
 		s.Prompt = forkLine
+	}
+	// The conversation is told until one launch on the copy has started.
+	rewound := s.Rewound()
+	if rewound != nil {
+		s.Prompt = rewindLine
 	}
 	if s.Prompt != firstLine && r.CanStart {
 		s.Prompt += startLine
@@ -447,7 +459,11 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		if fresh {
 			return nil
 		}
-		for _, f := range []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()} {
+		old := []string{sd.Ident(), sd.Last(), sd.Screen(), sd.HeadlessOut(), sd.HeadlessErr()}
+		if s.Rewinding() == nil {
+			old = append(old, sd.Cut())
+		}
+		for _, f := range old {
 			if err := removeAt(rt, t.dir, f); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return err
 			}
@@ -509,6 +525,9 @@ func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, re
 		return &UncertainLaunch{Seat: t.tag(name), Err: err}
 	}
 	s.ClearLaunch()
+	if rewound != nil && rewound.Gen == 0 {
+		rewound.Gen = s.Gen
+	}
 	return t.dir.WriteYAML(sd.SeatYAML(), s)
 }
 
@@ -750,10 +769,14 @@ func clearLocks(e Env, gitDir string) error {
 func (t *Task) harnessSpawn(name string, s *taskdir.Seat) harness.Spawn {
 	_, r, _ := t.role(name)
 	var source string
-	if s.Forking() {
+	rewinding := s.Rewinding() != nil
+	switch {
+	case rewinding:
+		source = t.SeatDir(name).Cut()
+	case s.Forking():
 		source = s.Fork.Session
 	}
-	return harness.Spawn{Source: source, Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: t.prompt(name, s),
+	return harness.Spawn{Source: source, Rewind: rewinding, Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.SeatDir(name).Work()), Prompt: t.prompt(name, s),
 		CfgDir: t.SeatDir(name).Cfg(), Resume: s.Resume && !r.Headless, Isolate: r.Access != layout.AccessWrite || !r.ProjectConfig, RoleArgs: r.Args,
 		Model: r.Model, Effort: r.Effort, Headless: r.Headless}
 }

@@ -48,6 +48,8 @@
     release <id>/<seat> [--flags]       Deliver a seat's messages held by the
                                         mail cap
     restart <id>/<seat> [--flags]       Kill and respawn one seat
+    rewind <id>/<seat> [--flags]        Take a seat's conversation back to an
+                                        earlier turn
     send <to> <text|-> [--flags]        Send a message, or explain a route
     status [--flags]                    Report your seat's progress in one line
     view <id>/<seat> [--flags]          Follow one seat live, read-only: its

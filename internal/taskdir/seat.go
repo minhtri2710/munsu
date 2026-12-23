@@ -69,6 +69,7 @@ func (d SeatDir) task() Dir { return Dir(filepath.Dir(filepath.Dir(string(d)))) 
 func (d SeatDir) lead() bool { return filepath.Base(string(d)) == Lead }
 
 func (d SeatDir) SeatYAML() string   { return d.at("seat.yaml") }
+func (d SeatDir) Cut() string        { return d.at("rewind.jsonl") }
 func (d SeatDir) Ident() string      { return d.at("ident") }
 func (d SeatDir) Hold() string       { return d.at("hold") }
 func (d SeatDir) Held() string       { return d.at("held") }
@@ -166,6 +167,47 @@ type Seat struct {
 	Adopted *Adopted `yaml:"adopted,omitempty"`
 	// Fork is the seat munsu fork made this one from.
 	Fork *Fork `yaml:"fork,omitempty"`
+	// Rewinds are the seat's rewinds, oldest first.
+	Rewinds []Rewind `yaml:"rewinds,omitempty"`
+}
+
+// Rewind is one munsu rewind: the seat went from conversation From to Session, a copy of it that
+// ends at entry Point. From is left as it was.
+type Rewind struct {
+	From    string    `yaml:"from"`
+	Session string    `yaml:"session"`
+	Point   string    `yaml:"point"`
+	At      time.Time `yaml:"at"`
+	// Conversation is where the copy stands: one of the Fork constants. A pending one is a copy
+	// the harness has yet to make from the seat dir's cut file.
+	Conversation string `yaml:"conversation"`
+	// Gen is the first generation that started on the copy, 0 before one has.
+	Gen int `yaml:"gen,omitempty"`
+}
+
+// LastRewind is the seat's latest rewind, or nil.
+func (s *Seat) LastRewind() *Rewind {
+	if len(s.Rewinds) == 0 {
+		return nil
+	}
+	return &s.Rewinds[len(s.Rewinds)-1]
+}
+
+// Rewound is the latest rewind while the seat takes its copy and no launch on it has started,
+// which the launch is told of, or nil.
+func (s *Seat) Rewound() *Rewind {
+	if r := s.LastRewind(); r != nil && r.Session == s.Session && (r.Conversation == ForkPending || r.Gen == 0 && s.Resume) {
+		return r
+	}
+	return nil
+}
+
+// Rewinding is the latest rewind while its copy is not yet made, or nil.
+func (s *Seat) Rewinding() *Rewind {
+	if r := s.LastRewind(); r != nil && r.Conversation == ForkPending {
+		return r
+	}
+	return nil
 }
 
 // Fork is the source of a forked seat: the run, seat and generation, the conversation its own

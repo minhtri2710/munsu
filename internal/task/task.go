@@ -78,6 +78,9 @@ type Sys struct {
 	// closed seats' groups get to exit on the hangup, cwdWait and cwdTick how long killed seats get
 	// to leave their trees, and verifyWait and verifyTick a verify's checks.
 	identWait, identTick, hangupWait, cwdWait, cwdTick, verifyWait, verifyTick time.Duration
+	// rewindWait bounds a rewind's cut command, and its wait for a harness to write the copy it
+	// was launched with.
+	rewindWait time.Duration
 	// adoptGap parts the two screen reads that find a pane munsu adopt takes over idle.
 	adoptGap time.Duration
 
@@ -115,7 +118,7 @@ const (
 func OS() *Sys {
 	return &Sys{probe: proc.Probe, procs: proc.Procs, execve: proc.Exec, kill: syscall.Kill, pgid: syscall.Getpgid, loadAvg: proc.LoadAvg, ancestry: proc.Ancestry,
 		now: time.Now, sleep: time.Sleep,
-		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond, adoptGap: harness.ScreenClear,
+		identWait: 10 * time.Second, identTick: 50 * time.Millisecond, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, cwdTick: 100 * time.Millisecond, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond, adoptGap: harness.ScreenClear, rewindWait: time.Minute,
 		hook: func(point) {}}
 }
 

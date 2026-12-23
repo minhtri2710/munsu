@@ -50,6 +50,9 @@ func (a *Adapter) Resumes() bool { return len(a.SessionResume) > 0 }
 // Forks reports whether the adapter can start a copy of a conversation.
 func (a *Adapter) Forks() bool { return len(a.SessionFork) > 0 }
 
+// Rewinds reports whether the adapter can start a conversation cut at an earlier turn.
+func (a *Adapter) Rewinds() bool { return len(a.SessionRewind) > 0 }
+
 // holds is whether one of argv holds s.
 func holds(argv []string, s string) bool {
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, s) })
@@ -64,19 +67,18 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 		return nil
 	}
 	none := func(detail string) capFact { return capFact{CapUnsupported, detail} }
-	// No adapter key names a point inside a conversation, so munsu has nothing to rewind to.
-	rewind := none("munsu rewinds no conversation; a git branch or a restart is not a rewind")
 	isolation := none("the adapter has no isolate block, so a role that must run without the project's agent config cannot use it")
 	if a.Isolates() {
 		isolation = capFact{CapSupported, "runs without the project's own agent config where the role needs it"}
 	}
-	var interactive, resume, adopt, lineage, fork, steer, interrupt, permissions, activity, usage, cost capFact
+	var interactive, resume, adopt, lineage, fork, rewind, steer, interrupt, permissions, activity, usage, cost capFact
 	if headless {
 		f := headlessFormats[a.Headless.Format]
 		interactive = none("a headless run has no pane; it is one turn")
 		resume = none("each headless run starts a new conversation")
 		adopt = none("a headless run takes over no conversation")
 		fork = none("munsu forks no headless run's conversation")
+		rewind = none("munsu rewinds no headless run's conversation")
 		steer = none("the prompt is fixed when the run starts; a message waits in the inbox for munsu inbox or the next run")
 		lineage = none("munsu keeps no id of the run's conversation")
 		if a.Headless.Format != FormatACP && takesSession(a.Command, a.Headless.Args, a.Args) {
@@ -92,6 +94,10 @@ func (a *Adapter) Capabilities(headless bool) []Capability {
 		fork = none("the adapter has no session_fork, so munsu fork is refused")
 		if a.Forks() {
 			fork = capFact{CapSupported, "munsu fork starts a new task from a copy of the seat's conversation"}
+		}
+		rewind = none("the adapter has no session_rewind, so munsu rewind is refused; a git branch or a restart is not a rewind")
+		if a.Rewinds() {
+			rewind = capFact{CapSupported, "munsu rewind takes the conversation back to the end of an earlier turn; files and commits stay"}
 		}
 		steer = none("munsu send --steer types a doorbell into the pane for mail; the harness has no steer call munsu makes")
 		interrupt = none("munsu makes no interrupt call; a person can press the harness's own key in the pane, and a restart ends the process")
@@ -132,7 +138,7 @@ func (a *Adapter) paneResume() capFact {
 func (a *Adapter) paneLineage() capFact {
 	switch {
 	case takesSession(a.Command, a.SessionNew, a.Args):
-		return capFact{CapRestricted, "munsu keeps the current conversation's id, and where an adopted or forked one came from; it keeps no earlier one of the seat"}
+		return capFact{CapRestricted, "munsu keeps the current conversation's id, where an adopted or forked one came from and the one a rewind left; it keeps no other earlier one of the seat"}
 	case a.SessionDir != "":
 		return capFact{CapRestricted, "the seat's own session dir holds its conversations; munsu knows no id or parent of them"}
 	}

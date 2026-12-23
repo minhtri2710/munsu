@@ -6,6 +6,10 @@ session_new: [--session-id, "{session}"]
 session_resume: [--resume, "{session}"]
 session_store: claude
 session_fork: [--resume, "{source}", --fork-session, --session-id, "{session}"]
+# munsu rewind's cut. The TUI silently ignores --resume-session-at, so it runs under -p, where a
+# local command takes no model turn; the seat then resumes {session}. The flag is not in --help,
+# so munsu reads the copy and refuses one that does not end at {point}.
+session_rewind: [-p, --resume, "{source}", --resume-session-at, "{point}", --fork-session, --session-id, "{session}", --, /cost]
 # One turn with no pane: stream-json needs --verbose under -p, and its last line is the result.
 headless:
   args: [-p, --output-format, stream-json, --verbose, --session-id, "{session}"]

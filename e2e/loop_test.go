@@ -228,6 +228,38 @@ func TestFork(t *testing.T) {
 	})
 }
 
+// The rewound seat goes on in a copy of its conversation that ends at the first turn, the commit
+// of the second stays, and the old conversation is left as it was.
+func TestRewind(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.must("start", "back1", "-m", "turns\nsoldier: true\nsoldier-bell: printf 'two\\n' > two.txt && git add two.txt && git commit -qm two")
+		log := r.fake("back1", "soldier-1", "log")
+		busy := munsuOf(r.home).Tasks("back1", "seats", "soldier-1", "rw", "busy")
+		idle := func() bool { return strings.Contains(read(busy), "state=idle") }
+		r.waitFor("the first turn", time.Minute, func() bool { return idle() && strings.Contains(read(log), " step 1 rc=0") })
+		source, _, _ := strings.Cut(read(log), " ")
+		conv := func(sid string) string {
+			return read(filepath.Join(r.home, ".claude", "projects", "fake", sid+".jsonl"))
+		}
+		r.must("send", "back1/soldier-1", "go on")
+		r.waitFor("the second turn", time.Minute, func() bool { return idle() && strings.Contains(conv(source), "bbbbbbb2") })
+		was := conv(source)
+		if list := r.must("rewind", "back1/soldier-1"); !strings.Contains(list, `"id": "bbbbbbb1"`) || !strings.Contains(list, `"id": "bbbbbbb2"`) {
+			t.Fatalf("points %s", list)
+		}
+		out := r.must("rewind", "back1/soldier-1", "--to", "bbbbbbb1")
+		r.waitFor("the rewound seat", time.Minute, func() bool { return strings.Contains(read(log), " start resume") })
+		lines := strings.Split(strings.TrimSpace(read(log)), "\n")
+		now, _, _ := strings.Cut(lines[len(lines)-1], " ")
+		if !strings.Contains(out, `"commits"`) || now == source || !strings.Contains(conv(now), "bbbbbbb1") || strings.Contains(conv(now), "bbbbbbb2") || conv(source) != was {
+			t.Fatalf("%s\nsource %s holds %q\nnow %s holds %q\n%s", out, source, was, now, conv(now), r.evidence())
+		}
+		if in := r.must("inspect", "back1/soldier-1"); !strings.Contains(in, source) || !strings.Contains(in, `"rewound_to": "bbbbbbb1"`) && !strings.Contains(in, `"point": "bbbbbbb1"`) {
+			t.Fatalf("inspect %s", in)
+		}
+	})
+}
+
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		for _, id := range []string{"deaf1", "hear1"} {

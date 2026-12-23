@@ -46,7 +46,7 @@ func RestartAt(ctx context.Context, e Env, id, name string, pin Pin, fresh bool,
 	if err := t.pinned(name, pin); err != nil {
 		return err
 	}
-	if err := t.restart(ctx, e, name, fresh, harn, nil, nil); err != nil {
+	if err := t.restart(ctx, e, name, fresh, harn, nil, nil, nil); err != nil {
 		return err
 	}
 	wake = true
@@ -56,8 +56,8 @@ func RestartAt(ctx context.Context, e Env, id, name string, pin Pin, fresh bool,
 // restart is Restart of seat name of t, whose flock the caller holds. With ad, the seat takes
 // over the session ad.Session, a conversation munsu adopt found in a pane it did not launch.
 // before, when set, runs once the restart is admitted and before anything is killed; its error
-// takes the admission back.
-func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn string, ad *Adoption, before func() error) error {
+// takes the admission back. rw, when set, is the proven copy the killed seat goes on in.
+func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn string, ad *Adoption, before func() error, rw *taskdir.Rewind) error {
 	roleName, r, err := t.role(name)
 	if err != nil {
 		return err
@@ -89,14 +89,21 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if err != nil {
 		return err
 	}
-	if copied, err := t.settleFork(e, name, s); err != nil {
+	// Another conversation, or another harness, takes the place of a copy not yet made, one that
+	// cannot be read included.
+	replaced := fresh || ad != nil || harn != "" && harn != s.Harness
+	if copied, err := t.settleCopy(e, name, s); err != nil && !replaced {
 		return err
 	} else if copied {
 		s.Ran = true
 	}
-	// Another conversation, or another harness, takes the place of a copy not yet made.
-	if s.Forking() && (fresh || ad != nil || harn != "" && harn != s.Harness) {
-		s.Fork.Conversation, s.Session = taskdir.ForkDropped, ""
+	if replaced {
+		if s.Forking() {
+			s.Fork.Conversation, s.Session = taskdir.ForkDropped, ""
+		}
+		if r := s.Rewinding(); r != nil {
+			r.Conversation, s.Session = taskdir.ForkDropped, ""
+		}
 	}
 	if ad != nil {
 		s.Session, s.Ran, s.Adopted = ad.Session, true, ad.provenance()
@@ -106,10 +113,15 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 			return refusal.Lead("seat "+t.tag(name)+" forks "+s.Fork.From()+": ", err, "")
 		}
 	}
+	if s.Rewinding() != nil {
+		if err := t.rewindable(e, name, s); err != nil {
+			return err
+		}
+	}
 	// A resume refusal comes before the kill.
 	sp := t.harnessSpawn(name, s)
 	_, ierr := t.ident(name)
-	sp.Resume = !s.Forking() && t.shouldResume(s, ierr == nil, fresh)
+	sp.Resume = !s.Forking() && s.Rewinding() == nil && t.shouldResume(s, ierr == nil, fresh)
 	if sp.Resume {
 		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Harnesses())
 		if err == nil {
@@ -150,7 +162,12 @@ func (t *Task) restart(ctx context.Context, e Env, name string, fresh bool, harn
 	if fresh {
 		s.Session = ""
 	}
-	if err := t.dir.WriteYAMLNoSync(t.SeatDir(name).SeatYAML(), s); err != nil {
+	write := t.dir.WriteYAMLNoSync
+	if rw != nil {
+		// The one record that names the conversation the seat left, so it is synced.
+		s.Session, s.Ran, s.Adopted, s.Rewinds, write = rw.Session, true, nil, append(s.Rewinds, *rw), t.dir.WriteYAML
+	}
+	if err := write(t.SeatDir(name).SeatYAML(), s); err != nil {
 		return err
 	}
 	if err := t.spawn(ctx, e, host, name, false, false); err != nil {

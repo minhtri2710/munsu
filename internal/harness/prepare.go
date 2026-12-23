@@ -44,14 +44,35 @@ func (a *Adapter) Prepare(s Spawn, rt *os.Root) error {
 	if err := cmp.Or(x.err, a.Resumable(s)); err != nil {
 		return err
 	}
-	cfg, err := filepath.Rel(rt.Name(), s.CfgDir)
+	return a.writeAssets(rt, s.CfgDir, x.assets)
+}
+
+// PrepareCut is the command that writes the cut copy s asks for: the adapter's command, the
+// seat's isolation and session_rewind, with none of the args that install munsu's hooks in a
+// seat. It writes the files that isolation names, as a launch does.
+func (a *Adapter) PrepareCut(s Spawn, rt *os.Root) ([]string, error) {
+	x := &expander{a: a, s: s}
+	var iso []string
+	if s.Isolate {
+		iso = a.Isolate.Argv
+	}
+	argv := x.all(slices.Concat(a.Command, iso, a.SessionRewind))
+	if x.err != nil {
+		return nil, x.err
+	}
+	return argv, a.writeAssets(rt, s.CfgDir, x.assets)
+}
+
+// writeAssets writes the named assets into cfg dir dir, which is inside rt.
+func (a *Adapter) writeAssets(rt *os.Root, dir string, names []string) error {
+	cfg, err := filepath.Rel(rt.Name(), dir)
 	if err != nil || !filepath.IsLocal(cfg) {
-		return fmt.Errorf("harness %s: cfg dir %s is not inside %s", a.Name, s.CfgDir, rt.Name())
+		return fmt.Errorf("harness %s: cfg dir %s is not inside %s", a.Name, dir, rt.Name())
 	}
 	if err := mkdirOwn(rt, cfg); err != nil {
 		return err
 	}
-	for _, name := range x.assets {
+	for _, name := range names {
 		if err := writeTree(rt, a.assets, name, cfg); err != nil {
 			return err
 		}

@@ -5,6 +5,8 @@ session_new: [--session-id, "{session}"]
 session_resume: [--session-id, "{session}"]
 session_store: pi
 session_fork: [--fork, "{source}", --session-id, "{session}"]
+# munsu rewind cuts a copy of the session file itself, and pi starts {session} from it.
+session_rewind: [--fork, "{source}", --session-id, "{session}"]
 # One turn with no pane: each assistant message_end carries its usage, agent_settled ends the run.
 headless:
   args: [-p, --mode, json, --session-id, "{session}"]

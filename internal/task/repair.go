@@ -462,7 +462,7 @@ func RepairHandIn(ctx context.Context, e Env, a RepairAsk) error {
 		}
 		claimed = true
 		return nil
-	})
+	}, nil)
 	if err != nil && claimed {
 		why := redact(esc.Strip(err.Error()))
 		why = strings.ToValidUTF8(why[:min(len(why), 400)], "")

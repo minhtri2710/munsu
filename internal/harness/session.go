@@ -24,6 +24,11 @@ type Sessions struct {
 	File func(home, cwd, sid string) (string, error)
 	// CwdScoped is a harness that resumes a session only in the dir it ran in.
 	CwdScoped bool
+	// CutsFile is a harness munsu rewinds by cutting a copy of the session file itself, which
+	// the next launch starts from. Any other harness writes the cut copy with its own command.
+	CutsFile bool
+	// entries reads a session file's tree and the id of its current leaf.
+	entries func(data []byte) (map[string]entry, string, error)
 	// Limit is what holds an adoption back, "" for nothing.
 	Limit string
 }
@@ -35,10 +40,10 @@ var ErrNoSessionFile = errors.New("no file holds that session")
 var sessionID = regexp.MustCompile(`^[0-9a-f][0-9a-f-]{7,63}$`)
 
 var stores = map[string]Sessions{
-	"claude": {Running: claudeRunning, File: claudeFile},
+	"claude": {Running: claudeRunning, File: claudeFile, entries: claudeEntries},
 	"pi": {Running: func(string, proc.Ident) (string, error) {
 		return "", errors.New("pi keeps no record of the session a process runs")
-	}, File: piFile, CwdScoped: true, Limit: "munsu adopt needs the conversation named with --session, and only a seat in that conversation's own dir takes it over"},
+	}, File: piFile, CwdScoped: true, CutsFile: true, entries: piEntries, Limit: "munsu adopt needs the conversation named with --session, and only a seat in that conversation's own dir takes it over"},
 }
 
 // SessionsOf is a's session_store; ok is false for an adapter that names none.

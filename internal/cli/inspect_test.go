@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,13 +31,28 @@ func TestInspect(t *testing.T) {
 		{"a generation of no run", []string{"hold", "fix.login/soldier-1", "--gen", "2"}, false, false, 1, []string{"--gen", "--uuid"}},
 		{"an empty run", []string{"restart", "fix.login/soldier-1", "--uuid", ""}, false, false, 1, []string{"--uuid is empty"}},
 		{"a pin in a seat", []string{"restart", "fix.login/soldier-1", "--uuid", "u1"}, false, true, 1, []string{"the lead's"}},
+		{"rewind's turns", []string{"rewind", "fix.login/soldier-1"}, false, false, 0, []string{`"id": "bbbbbbb1"`, `"id": "bbbbbbb2"`, `"end": true`, `"prompt": "first"`}},
+		{"rewind's turns as text", []string{"rewind", "fix.login/soldier-1"}, true, false, 0, []string{"bbbbbbb1", "bbbbbbb2", "first", "current"}},
+		{"rewind dry run", []string{"rewind", "fix.login/soldier-1", "--to", "bbbbbbb1", "--dry-run"}, false, false, 0, []string{`"dry_run": true`, `"id": "bbbbbbb1"`}},
+		{"rewind dry run as text", []string{"rewind", "fix.login/soldier-1", "--to", "bbbbbbb1", "--dry-run"}, true, false, 0, []string{"would rewind", "only the conversation"}},
+		{"rewind to no turn", []string{"rewind", "fix.login/soldier-1", "--to", "bbbbbbb9"}, false, false, 1, []string{"not the end of a finished turn", "munsu rewind fix.login/soldier-1"}},
+		{"rewind to nothing", []string{"rewind", "fix.login/soldier-1", "--to", ""}, false, false, 1, []string{"--to is empty"}},
+		{"rewind in a seat", []string{"rewind", "fix.login/soldier-1"}, false, true, 1, []string{"only the lead rewinds"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.a.width = 160
 			r.fixture(t)
 			d := taskdir.Dir(r.h.Tasks("fix.login"))
-			write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Gen: 2})
+			write(t, d.Seat("soldier-1").SeatYAML(), taskdir.Seat{Role: "soldier", Harness: "claude", Gen: 2, Session: "11111111-2222"})
+			var conv strings.Builder
+			for i, word := range []string{"first", "second"} {
+				fmt.Fprintf(&conv, `{"type":"user","uuid":"aaaaaaa%d","parentUuid":"bbbbbbb%d","message":{"content":%q}}
+{"type":"assistant","uuid":"bbbbbbb%d","parentUuid":"aaaaaaa%d","message":{"content":[],"stop_reason":"end_turn"}}
+`, i+1, i, word, i+1, i+1)
+			}
+			write(t, filepath.Join(r.home, ".claude", "projects", "x", "11111111-2222.jsonl"), []byte(conv.String()))
+			write(t, d.Seat("soldier-1").Busy(), []byte("gen=2 state=done\n"))
 			none := 0
 			_, err := d.AppendEvent(taskdir.Event{Kind: taskdir.EventHeadlessCompleted, Seat: "soldier-1", Gen: 1, Harness: "claude", Usage: &taskdir.Usage{Runs: 1}, Denied: &none})
 			noErr(t, err)

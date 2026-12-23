@@ -311,33 +311,55 @@ func sessionFile(e Env, a *harness.Adapter, cwd, sid string) (string, error) {
 	return ss.File(home, cwd, sid)
 }
 
-// holdsSession reports whether the store of seat name's harness holds its conversation.
-func (t *Task) holdsSession(e Env, name string, s *taskdir.Seat) bool {
-	a, err := harness.Load(s.Harness, e.Home.Harnesses())
-	if err != nil || s.Session == "" {
-		return false
-	}
-	_, err = sessionFile(e, a, t.harnessSpawn(name, s).Cwd, s.Session)
-	return err == nil
-}
-
-// settleFork marks s's pending copy made once its harness's store holds it, and reports that it
-// did: from then the seat resumes it as its own.
-func (t *Task) settleFork(e Env, name string, s *taskdir.Seat) (bool, error) {
-	if !s.Forking() || s.Session == "" {
+// settleCopy marks s's pending copy, a fork's or a rewind's, made once its harness's store holds
+// it, and reports that it did: from then the seat resumes it as its own.
+func (t *Task) settleCopy(e Env, name string, s *taskdir.Seat) (bool, error) {
+	rw := s.Rewinding()
+	if !s.Forking() && rw == nil || s.Session == "" {
 		return false, nil
 	}
 	a, err := harness.Load(s.Harness, e.Home.Harnesses())
 	if err != nil {
 		return false, err
 	}
-	_, err = sessionFile(e, a, t.harnessSpawn(name, s).Cwd, s.Session)
+	path, err := sessionFile(e, a, t.harnessSpawn(name, s).Cwd, s.Session)
 	if errors.Is(err, harness.ErrNoSessionFile) {
 		return false, nil
 	}
 	if err != nil {
 		return false, refusal.Lead("seat "+t.tag(name)+": ", err, "not respawned")
 	}
-	s.Fork.Conversation = taskdir.ForkCopied
+	if rw == nil {
+		s.Fork.Conversation = taskdir.ForkCopied
+		return true, nil
+	}
+	// A copy that stops short of the point is one the harness did not finish.
+	ss, _ := harness.SessionsOf(a)
+	if ok, err := ss.Holds(path, rw.Point); err != nil {
+		return false, refusal.Lead("seat "+t.tag(name)+": ", err, "not respawned")
+	} else if !ok {
+		return false, &refusal.Refusal{Why: "seat " + t.tag(name) + "'s rewound conversation " + path + " does not reach " + rw.Point,
+			Step: "start fresh with munsu restart " + t.tag(name) + " --fresh"}
+	}
+	rw.Conversation = taskdir.ForkCopied
 	return true, nil
+}
+
+// rewindable refuses a launch of s's pending rewind with no copy to start from, which would
+// start a blank conversation.
+func (t *Task) rewindable(e Env, name string, s *taskdir.Seat) error {
+	a, err := harness.Load(s.Harness, e.Home.Harnesses())
+	if err != nil {
+		return err
+	}
+	fresh := "start fresh with munsu restart " + t.tag(name) + " --fresh"
+	if !a.Rewinds() {
+		return &refusal.Refusal{Why: "seat " + t.tag(name) + " waits for a rewound conversation, and harness " + a.Name + " has no session_rewind now", Step: "restore it in its adapter, or " + fresh}
+	}
+	if _, err := os.Lstat(t.SeatDir(name).Cut()); errors.Is(err, fs.ErrNotExist) {
+		return &refusal.Refusal{Why: "seat " + t.tag(name) + "'s cut copy of its conversation is gone", Step: fresh}
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
