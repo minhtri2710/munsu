@@ -56,6 +56,14 @@ templ editorForm(v editorView) {
 			<section class="panel" aria-labelledby="graph-h">
 				<h2 id="graph-h">Steps <span class="muted">{ strconv.Itoa(len(v.Def.Steps)) }</span></h2>
 				@diagram(v.Diagram, true)
+				if v.Diagram.Omitted != "" {
+					// Without boxes, these choose a step.
+					<div class="actions picks">
+						for i, st := range v.Def.Steps {
+							<button id={ "box-" + itoa(i) } type="submit" name="do" value={ "pick:" + itoa(i) } class="quiet" aria-current={ strconv.FormatBool(i == v.Sel) }>{ st.ID }</button>
+						}
+					</div>
+				}
 				<ol class="visually-hidden" aria-label="Steps in order">
 					for _, st := range v.Def.Steps {
 						<li>{ stepSummary(st) }</li>

@@ -519,3 +519,4 @@ a.dg-box { display: flex; }
 .yaml { max-height: 50vh; }
 .kind { display: flex; align-items: flex-end; gap: 8px; min-width: 0; }
 .kind label { flex: 1; }
+.picks { max-height: 40vh; overflow: auto; }

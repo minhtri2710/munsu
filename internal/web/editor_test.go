@@ -191,6 +191,17 @@ func TestWorkflowEditor(t *testing.T) {
 		t.Fatal("a save offered after a stale refusal")
 	}
 
+	// A file removed outside is saved again only as a new one, on a second look.
+	get("/workflows/edit/flow", 200)
+	noErr(t, os.Remove(path))
+	post("preview", nil, 200)
+	post("save", nil, 409, "was removed since you opened it")
+	if file() != "" {
+		t.Fatal("saved over a removal at once")
+	}
+	post("preview", nil, 200)
+	post("save", nil, 200, "Saved flow")
+
 	// Comments are lost only once confirmed.
 	noErr(t, os.WriteFile(path, []byte("# keep me\n"+before), 0o600))
 	get("/workflows/edit/flow", 200)
@@ -253,6 +264,29 @@ func TestWorkflowEditor(t *testing.T) {
 		res, out := do(t, c, r.srv, call{"POST", "/workflows/editor", tc.headers, tc.form})
 		if res.StatusCode != tc.code {
 			t.Errorf("%s: %d, want %d: %.300s", tc.name, res.StatusCode, tc.code, out)
+		}
+	}
+}
+
+// A workflow with too many links to draw still lets each step be chosen.
+func TestEditorWithoutDiagram(t *testing.T) {
+	var d formula.Definition
+	for i := range 80 {
+		st := formula.Step{ID: "s" + itoa(i), Brief: "x"}
+		for _, before := range d.Steps {
+			st.Needs = append(st.Needs, before.ID)
+		}
+		d.Steps = append(d.Steps, st)
+	}
+	for _, size := range []int{77, 80} {
+		few := d
+		few.Steps = d.Steps[:size]
+		v := editorView{Def: few, Diagram: diagramOf(few.Steps, nil)}
+		var b strings.Builder
+		noErr(t, editorForm(v).Render(t.Context(), &b))
+		omitted := size*(size-1)/2 > maxDiagramEdges
+		if got := strings.Contains(b.String(), "No diagram"); got != omitted || strings.Count(b.String(), `value="pick:`) != size {
+			t.Fatalf("%d steps: omitted %v, %d ways to choose", size, got, strings.Count(b.String(), `value="pick:`))
 		}
 	}
 }

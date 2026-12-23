@@ -260,15 +260,18 @@
   document.addEventListener("htmx:beforeRequest", function (e) {
     if (e.detail.elt === editor()) focused = document.activeElement && document.activeElement.id;
   });
-  document.addEventListener("htmx:sendError", function (e) {
+  // No answer, or one htmx does not swap in, is said on the page, which keeps the draft.
+  function unanswered(e) {
     var slot = document.getElementById("editor-outcome");
     if (e.detail.elt !== editor() || !slot) return;
     var p = document.createElement("p");
     p.className = "note warn";
-    p.textContent = "munsu serve did not answer; your draft is still here. Try again.";
+    p.textContent = "munsu serve did not take that; your draft is still here. Try again.";
     slot.replaceChildren(p);
     slot.scrollIntoView({ block: "nearest" });
-  });
+  }
+  document.addEventListener("htmx:sendError", unanswered);
+  document.addEventListener("htmx:responseError", unanswered);
   document.addEventListener("htmx:beforeSwap", function () {
     var box = document.querySelector("[data-diagram]");
     scrolled = box && { left: box.scrollLeft, top: box.scrollTop };

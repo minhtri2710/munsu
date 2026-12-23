@@ -111,7 +111,8 @@ Limits:
   moment between munsu's last check and its replacing the file is overwritten.
 - There is no drag and drop, and box positions are not stored; munsu lays the diagram out.
 - A workflow cannot be deleted or renamed from the browser, and layouts are not edited there.
-- Over 3000 links between steps, the diagram is left out; the list of steps remains.
+- Over 3000 links between steps, the diagram is left out; the editor then lists a button for
+  each step, and the run page keeps its list.
 
 **Open run** shows the same diagram, taken from the steps the run started with and coloured and
 labelled by each step's state, then the steps, their tasks and any approval awaiting a decision. **Retry**

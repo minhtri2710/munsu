@@ -62,6 +62,11 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
   await page.locator("#step-when").selectOption("review|fail");
   await page.locator("#step-layout").fill("webloop");
   await page.locator("#step-brief").fill("Wait.");
+  // Enter in a field takes the fields in, and nothing more.
+  const entered = page.waitForResponse((r) => r.url().endsWith("/workflows/editor"));
+  await page.locator("#step-layout").press("Enter");
+  await entered;
+  await editing("fix");
   await update("fix");
 
   // Choosing another box keeps what was typed; a box is reachable by keyboard.
