@@ -682,7 +682,7 @@ func seatState(v seatView) templ.Component {
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}
-				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "<label><span>New task id</span> <input name=\"id\" required maxlength=\"40\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"></label> <label class=\"wide\"><span>Brief <span class=\"muted\">(optional; default: this task's)</span></span> <textarea name=\"brief\" rows=\"3\"></textarea></label><p class=\"wide note\">The new task starts from a copy of this conversation and the latest commit. Uncommitted files are not carried.</p><label class=\"check\"><input type=\"checkbox\" name=\"confirm\" value=\"1\" required> <span>start another agent from generation ")
+				templ_7745c5c3_Err = templruntime.WriteString(templ_7745c5c3_Buffer, 57, "<label><span>New task id</span> <input name=\"new\" required maxlength=\"40\" autocomplete=\"off\" autocapitalize=\"off\" spellcheck=\"false\"></label> <label class=\"wide\"><span>Brief <span class=\"muted\">(optional; default: this task's)</span></span> <textarea name=\"brief\" rows=\"3\"></textarea></label><p class=\"wide note\">The new task starts from a copy of this conversation and the latest commit. Uncommitted files are not carried.</p><label class=\"check\"><input type=\"checkbox\" name=\"confirm\" value=\"1\" required> <span>start another agent from generation ")
 				if templ_7745c5c3_Err != nil {
 					return templ_7745c5c3_Err
 				}

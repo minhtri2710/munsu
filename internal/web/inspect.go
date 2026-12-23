@@ -180,7 +180,7 @@ func (s *server) forkSeat(w http.ResponseWriter, r *http.Request) {
 			s.respond(w, r, http.StatusBadRequest, title, back, bad(why, step))
 			return outcome{}, true, nil
 		}
-		id, brief := field(r, "id"), r.PostForm.Get("brief")
+		id, brief := field(r, "new"), r.PostForm.Get("brief")
 		if field(r, "confirm") == "" {
 			return refuse("a fork starts another agent", "check the box that says so, then fork")
 		}

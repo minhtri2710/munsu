@@ -49,7 +49,7 @@ func TestForkAction(t *testing.T) {
 
 	// fork posts the form with each field of over in place of the valid one.
 	fork := func(over ...string) call {
-		f := url.Values{"uuid": {src.UUID}, "gen": {"1"}, "id": {"fix.two"}, "brief": {"<script>try</script>"}, "confirm": {"1"}}
+		f := url.Values{"uuid": {src.UUID}, "gen": {"1"}, "new": {"fix.two"}, "brief": {"<script>try</script>"}, "confirm": {"1"}}
 		for i := 0; i < len(over); i += 2 {
 			f.Set(over[i], over[i+1])
 		}
@@ -64,10 +64,10 @@ func TestForkAction(t *testing.T) {
 		absent []string
 	}{
 		{"seat page offers the fork", nil, call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil}, 200,
-			[]string{"data-capability=\"fork\" data-state=\"supported\"", "action=\"/tasks/fix.login/seats/soldier-1/fork\"", "name=\"brief\"", "Uncommitted files are not carried"}, []string{"data-no-fork", "data-forked"}},
+			[]string{"data-capability=\"fork\" data-state=\"supported\"", "action=\"/tasks/fix.login/seats/soldier-1/fork\"", "name=\"brief\"", "name=\"new\"", "Uncommitted files are not carried"}, []string{"data-no-fork", "data-forked", "name=\"id\""}},
 		{"fork unconfirmed", nil, fork("confirm", ""), 400, []string{"starts another agent"}, nil},
-		{"fork with no id", nil, fork("id", " "), 400, []string{"needs the new task&#39;s id"}, nil},
-		{"fork with an id no task has", nil, fork("id", "Bad Id"), 400, []string{"is not valid"}, nil},
+		{"fork with no id", nil, fork("new", " "), 400, []string{"needs the new task&#39;s id"}, nil},
+		{"fork with an id no task has", nil, fork("new", "Bad Id"), 400, []string{"is not valid"}, nil},
 		{"fork with the watcher down", r.down, fork(), 409, []string{"watcher is stopped"}, nil},
 		{"fork from a page of another generation", func() { r.up(t) }, fork("gen", "2"), 409, []string{"generation 1 now, not 2"}, nil},
 		{"fork from the page", nil, fork(), 201,
