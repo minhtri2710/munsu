@@ -215,7 +215,7 @@ func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPa
 			p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
 		}
 	}
-		if p.Cards, err = src.mail(since, until); err != nil {
+	if p.Cards, err = src.mail(since, until); err != nil {
 		return ConversationPage{}, err
 	}
 	return p, nil
