@@ -190,6 +190,15 @@ function Panes({ phone, wide }) {
     })}</div></main>`;
 }
 
+// toTab gives the focus to what the focused pane's tab is for: its message box, its terminal, else
+// the tab itself.
+function toTab() {
+  const body = document.getElementById("body-" + active().id);
+  if (!body) return;
+  body.tabIndex = -1;
+  (body.querySelector(".composer textarea") || body.querySelector("[data-term-screen]") || body).focus();
+}
+
 // useShown is the run the top bar and the changes panel are of: the active tab's.
 function useShown() {
   const tab = active(), x = L.parse(tab.path), { run } = useRun(x.task || "", x.uuid || "");
@@ -284,6 +293,7 @@ function Shell() {
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
   const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
   return html`<div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
+    ${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}
     ${phone ? ws.hub && html`<${Hub} />` : ws.side && html`<${Side} />`}
     ${!(phone && ws.hub) && html`<${Top} phone=${phone} at=${at} />`}
     <${Panes} phone=${phone} wide=${wide} />

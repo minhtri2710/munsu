@@ -82,6 +82,29 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   for (const t of [id, held]) rig.munsu("stop", t, "--discard");
 });
 
+test("the first Tab offers a way past the tree to the focused pane's message box", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "skip." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  await expect(box).toBeVisible();
+  // One pane, then four: the box is the focused pane's.
+  for (const splits of [0, 3]) {
+    for (let i = 0; i < splits; i++) await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+    if (splits) await box.click();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.reload();
+    await expect(box).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Skip to the open tab" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(box).toBeFocused();
+  }
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a part that fails leaves the rest of the workspace working", async ({ page, rig }, info) => {
   const id = "fault." + info.project.name;
   start(rig, id);
