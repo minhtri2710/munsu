@@ -5,6 +5,8 @@
 .frame.no-side { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .frame.no-side.panel { grid-template-columns: 0 minmax(0, 1fr) 324px; }
 .frame.no-side :is(#top, #panes) { padding-left: 10px; }
+.skip { position: fixed; left: 8px; top: 8px; z-index: 30; min-height: 36px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line-2); background: var(--raised); color: var(--strong); font-size: 13px; font-weight: 500; transform: translateY(-200%); }
+.skip:focus-visible { transform: none; }
 #side { grid-area: side; display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; min-height: 0; min-width: 0; }
 #top { grid-area: top; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 2px; min-width: 0; }
 #panes { grid-area: panes; display: flex; min-width: 0; min-height: 0; padding: 0 10px 10px 0; }
@@ -26,6 +28,8 @@
 #side > .seg button { padding: 0 5px; min-height: 28px; }
 #side > .seg .n { font-size: 10.5px; color: var(--text-3); }
 #side > .seg button.hot { color: var(--warn); }
+/* A long note scrolls, so it never leaves the tree a single row. */
+.side-notes { flex: 0 1 auto; max-height: min(96px, 14vh); overflow-y: auto; }
 .tree { flex: 1; min-height: 60px; overflow-y: auto; margin: 0 -4px; padding: 2px 4px; }
 .tree .row { position: relative; display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 6px; border-radius: 10px; cursor: pointer; font-size: 13.5px; line-height: 19px; user-select: none; }
 .tree .row:hover { background: var(--hover); }
@@ -92,7 +96,13 @@
 .pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--stage)); }
 .tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; min-width: 96px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
+.tab { display: flex; align-items: center; min-width: 140px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
+.tab:has(.nm) { max-width: 320px; }
+/* A phone's title is too narrow for both on one line. */
+.title-text .nm.nm { flex-direction: column; }
+.title-text .nm.nm > .step { position: relative; white-space: nowrap; font-size: 12px; }
+/* On its own line the step needs no separator to the eye; a screen reader still reads it. */
+.title-text .nm .dot-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .tab:hover { background: var(--hover); }
 .tab.on { flex-shrink: 0; background: var(--card); border-color: var(--line); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
 .tab [role=tab] { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 99px; font-size: 13px; font-weight: 500; }

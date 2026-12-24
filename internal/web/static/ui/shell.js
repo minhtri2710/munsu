@@ -2,7 +2,7 @@
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
 import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, onSignedOut } from "./lib.js";
-import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Empty, Outcome, openMenu, toneOf } from "./kit.js";
+import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf } from "./kit.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
@@ -10,7 +10,7 @@ import { Changes, Diff } from "./changes.js";
 import { Page } from "./page.js";
 import { Side, Hub, waiting } from "./shell-tree.js";
 import { help, more, newTask, palette, paneItems, seatItems, switcher, taskItems, KEYS } from "./shell-dialogs.js";
-import { ws, media, is, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
+import { ws, media, is, roomFor, columnsQuery, canAddColumn, idOf, nameOf, active, change, closeTabs, firstOf, focus, go, iconOf, liveRun, moved, moveTab, open, select, split, start, taskURL, titleOf, toHub } from "./shell-state.js";
 import * as L from "./layout.js";
 
 // Guard keeps a fault of one part from the rest of the workspace.
@@ -44,7 +44,7 @@ function Banner({ on }) {
   const list = waiting().filter((r) => !on.has(r.id));
   if (!list.length) return null;
   const i = ws.attention % list.length, run = list[i], step = (d) => () => change(() => { ws.attention = (i + d + list.length) % list.length; });
-  return html`<div class="attention" role="region" aria-label="Waiting on you"><p title=${run.needs[0]}><span class="dot"></span><b>${run.id}</b> · ${run.needs[0]}</p>
+  return html`<div class="attention" role="region" aria-label="Waiting on you"><p title=${run.needs[0]}><span class="dot"></span><b title=${idOf(run)}>${nameOf(run)}</b> · ${run.needs[0]}</p>
     ${list.length > 1 && html`<${IconBtn} icon="back" label="Previous waiting task" onClick=${step(-1)} /><span class="muted">${i + 1}/${list.length}</span><${IconBtn} icon="chev" label="Next waiting task" onClick=${step(1)} />`}
     ${is("split") ? html`<${Btn} kind="sm" onClick=${() => open(firstOf(run), "beside")}><span>Open beside</span><${Icon} name="beside" /><//>` : html`<${Btn} kind="sm" onClick=${() => open(firstOf(run))}>Open<//>`}</div>`;
 }
@@ -73,7 +73,7 @@ function Settings() {
 }
 
 function Queued({ run }) {
-  return html`<div class="body"><div class="column"><h2 class="big">${run.id}<${Chip} tone=${toneOf(run.needs.length ? "bad" : "queued")}>queued ${run.queued}<//></h2><p class="muted">${run.project}</p>
+  return html`<div class="body"><div class="column"><h2 class="big" title=${idOf(run)}>${nameOf(run)}<${Chip} tone=${toneOf(run.needs.length ? "bad" : "queued")}>queued ${run.queued}<//></h2><p class="muted">${run.project}</p>
     <${Empty} title=${run.state}><p>It has no agents until it starts.</p><//>${run.notes.map((n) => html`<p class="muted">${n}</p>`)}</div></div>`;
 }
 
@@ -100,7 +100,7 @@ const paneAt = (e) => L.leaves(ws.layout.root).find((p) => {
 });
 
 function Strip({ pane, n, single }) {
-  const all = L.leaves(ws.layout.root), full = all.length >= L.MAX_PANES;
+  const all = L.leaves(ws.layout.root), full = all.length >= L.MAX_PANES, narrow = !canAddColumn();
   const list = single ? all.flatMap((p) => p.tabs.map((t, i) => [p, t, i])) : pane.tabs.map((t, i) => [pane, t, i]);
   const box = useRef(null), now = pane.tabs[pane.active].id;
   // The active tab stays in view, also when its pane is made narrower.
@@ -124,11 +124,11 @@ function Strip({ pane, n, single }) {
       const x = L.parse(t.path), on = t.id === now, seat = x.kind === "seat" && liveRun(x.task, x.uuid)?.seats.find((s) => s.name === x.seat), title = titleOf(t);
       return html`<span key=${t.id} class=${"tab" + (on ? " on" : "")} role="presentation" draggable="true" onDragStart=${(e) => { ws.drag = [p, i]; e.dataTransfer.setData("text/plain", title); e.dataTransfer.effectAllowed = "move"; }} onDragEnd=${() => { ws.drag = null; change(() => { ws.over = 0; }); }}
           onContextMenu=${(e) => { e.preventDefault(); select(p, i); openMenu(e.currentTarget.firstElementChild, "Pane actions", paneItems(p), e); }} onAuxClick=${(e) => { if (e.button === 1) closeTabs([t]); }}>
-        <button type="button" role="tab" aria-selected=${String(on)} aria-controls=${"body-" + t.id} tabindex=${on ? 0 : -1} title=${title} onClick=${() => select(p, i)}>${x.kind === "seat" ? html`<${Mark} kind=${seat?.harness} state=${seat ? seat.state : "stopped"} />` : html`<${Icon} name=${iconOf(t)} />`}<span>${title}</span></button>
+        <button type="button" role="tab" aria-selected=${String(on)} aria-controls=${"body-" + t.id} tabindex=${on ? 0 : -1} title=${x.task ? title + " (" + x.task + ")" : title} onClick=${() => select(p, i)}>${x.kind === "seat" ? html`<${Mark} kind=${seat?.harness} state=${seat ? seat.state : "stopped"} />` : html`<${Icon} name=${iconOf(t)} />`}<span><${Name} text=${title} /></span></button>
         <${IconBtn} icon="close" label=${"Close " + title} tabindex=${on ? 0 : -1} onClick=${() => closeTabs([t])} /></span>`;
     })}</div>
     <${IconBtn} icon="plus" label=${"Open in pane " + n} onClick=${() => palette(pane)} />
-    ${is("split") && html`<${IconBtn} icon="splitR" class="split-btn" label=${full ? "Split right: four panes at most" : "Split right"} disabled=${full} onClick=${() => split(pane, "row")} />
+    ${is("split") && html`<${IconBtn} icon="splitR" class="split-btn" label=${full ? "Split right: four panes at most" : narrow ? "Split right: the window is too narrow" : "Split right"} disabled=${full || narrow} onClick=${() => split(pane, "row")} />
       <${IconBtn} icon="splitD" class="split-btn" label=${full ? "Split down: four panes at most" : "Split down"} disabled=${full} onClick=${() => split(pane, "col")} />`}
     <${IconBtn} icon="more" label="Pane actions" aria-haspopup="menu" onClick=${(e) => { focus(pane.id); openMenu(e.currentTarget, "Pane actions", paneItems(pane)); }} />
     ${all.length > 1 && !single && html`<${IconBtn} icon="close" label=${"Close pane " + n} onClick=${() => closeTabs([...pane.tabs])} />`}</div>`;
@@ -154,7 +154,11 @@ function Sep({ sep }) {
 }
 
 function Panes({ phone, wide }) {
-  const l = ws.layout, all = L.leaves(l.root), front = L.focused(l), single = !wide || all.length === 1;
+  const l = ws.layout, all = L.leaves(l.root), front = L.focused(l);
+  // Where the columns would not fit, the focused pane shows alone, with every tab in its strip.
+  useMedia(columnsQuery(L.columns(l.root)));
+  useMedia(columnsQuery(L.columns(l.root) + 1));
+  const single = !wide || all.length === 1 || !roomFor(L.columns(l.root));
   const { panes, seps } = single ? { panes: new Map([[front.id, { left: "0px", top: "0px", width: "100%", height: "100%" }]]), seps: [] } : L.place(l);
   const shown = ws.hub && phone ? [] : all.filter((p) => panes.has(p.id));
   const seen = new Map(shown.map((p) => [p.tabs[p.active].id, p]));
@@ -190,6 +194,15 @@ function Panes({ phone, wide }) {
     })}</div></main>`;
 }
 
+// toTab gives the focus to what the focused pane's tab is for: its message box, its terminal, else
+// the tab itself.
+function toTab() {
+  const body = document.getElementById("body-" + active().id);
+  if (!body) return;
+  body.tabIndex = -1;
+  (body.querySelector(".composer textarea") || body.querySelector("[data-term-screen]") || body).focus();
+}
+
 // useShown is the run the top bar and the changes panel are of: the active tab's.
 function useShown() {
   const tab = active(), x = L.parse(tab.path), { run } = useRun(x.task || "", x.uuid || "");
@@ -206,17 +219,18 @@ function Top({ phone, at }) {
   const changes = run && html`<button type="button" class=${phone ? "ib changes-btn" : "btn ghost changes-btn"} aria-label="Changes and review" title="Changes and review" aria-expanded=${String(ws.panel.open)} onClick=${() => toggleChanges(run)}><${Icon} name="panel" />${!phone && html`<span>Changes</span>`}</button>`;
   if (phone) {
     const back = () => {
-      const p = L.focused(ws.layout), i = x.kind === "diff" ? p.tabs.findIndex((t) => L.parse(t.path).kind === "seat" && L.parse(t.path).task === x.task) : -1;
-      if (i >= 0) select(p, i); else toHub();
+      if (x.kind !== "diff") return toHub();
+      const from = L.find(ws.layout, (t) => t.id === tab.from);
+      if (from) select(from.pane, from.i); else open(taskURL(x.task, x.uuid));
     };
     return html`<header id="top"><div class="pill-bar"><${IconBtn} icon="back" label="Back" onClick=${back} /></div>
       <h1 class="pill-bar title"><button type="button" class="title-btn" aria-label=${title + ", switch"} onClick=${() => switcher(titleOf, run)}>${seat && html`<${Mark} kind=${seat.harness} state=${seat.state} />`}
-        <span class="title-text"><span>${seat ? x.task : title}</span>${run && html`<small>${seat ? seat.name + " · " + seat.label + (seat.hold ? ", on hold" : "") : run.project + " · " + run.title}</small>`}</span><${Icon} name="down" /></button></h1>
+        <span class="title-text"><span><${Name} text=${seat ? nameOf(run) : title} /></span>${run && html`<small>${seat ? seat.name + " · " + seat.label + (seat.hold ? ", on hold" : "") : run.project + " · " + run.title}</small>`}</span><${Icon} name="down" /></button></h1>
       ${run && html`<div class="pill-bar">${changes}<${IconBtn} icon="more" label=${seat ? "Agent actions" : "Task actions"} aria-haspopup="menu" onClick=${(e) => openMenu(e.currentTarget, "Actions", seat ? seatItems(run, seat, x.view) : taskItems(run))} /></div>`}</header>`;
   }
   const last = x.kind === "seat" || x.kind === "diff" ? title.split(" / ").pop() : x.seat;
   return html`<header id="top">${!ws.side && html`<${IconBtn} icon="side" label="Show the tree" onClick=${() => change(() => { ws.side = true; })} />`}
-    <h1 class="crumbs">${run ? html`<span>${run.project}</span><${Icon} name="chev" />${last ? html`<button type="button" class="crumb" onClick=${() => open(taskURL(run.id, run.live ? "" : run.uuid))}>${run.id}</button><${Icon} name="chev" /><b>${last}</b>` : html`<b>${run.id}</b>`}<${Chip} tone=${{ live: "ok", bad: "bad", warn: "warn", notice: "run" }[run.tone] || "quiet"}>${run.title}<//>` : html`<b>${title}</b>`}</h1>
+    <h1 class="crumbs">${run ? html`<span>${run.project}</span><${Icon} name="chev" />${last ? html`<button type="button" class="crumb" title=${idOf(run)} onClick=${() => open(taskURL(run.id, run.live ? "" : run.uuid))}><${Name} text=${nameOf(run)} /></button><${Icon} name="chev" /><b>${last}</b>` : html`<b title=${idOf(run)}><${Name} text=${nameOf(run)} /></b>`}<${Chip} tone=${{ live: "ok", bad: "bad", warn: "warn", notice: "run" }[run.tone] || "quiet"}>${run.title}<//>` : html`<b>${title}</b>`}</h1>
     ${changes}</header>`;
 }
 
@@ -283,6 +297,7 @@ function Shell() {
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
   const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
   return html`<div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
+    ${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}
     ${phone ? ws.hub && html`<${Hub} />` : ws.side && html`<${Side} />`}
     ${!(phone && ws.hub) && html`<${Top} phone=${phone} at=${at} />`}
     <${Panes} phone=${phone} wide=${wide} />

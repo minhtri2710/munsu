@@ -100,11 +100,11 @@ func TestComposerStop(t *testing.T) {
 		}
 	}
 
-	if got := state(); !strings.Contains(got, `"stop":{"ok":false,"why":"harness fake names no interrupt key"}`) {
+	if got := state(); !strings.Contains(got, `"stop":{"ok":false,"why":"munsu cannot stop a turn of fake from here; press its own key in the terminal"}`) {
 		t.Errorf("state with no key: %s", got)
 	}
 	code, body := stop(tk.UUID, seat.Gen, "u1")
-	refused("no interrupt key", code, body)
+	refused("cannot stop a turn of fake", code, body)
 	adapter(key)
 	if got := state(); !strings.Contains(got, `"stop":{"ok":true},"turn":{"id":"u1","state":"running"}`) {
 		t.Errorf("state: %s", got)

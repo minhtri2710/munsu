@@ -34,10 +34,30 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
     await expect(send).toBeEnabled();
   }
 
+  // Each refused file is named, and the terminal is no help with one.
+  const big = (name) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.alloc((10 << 20) + 1) });
+  await page.locator(".composer input[type=file]").setInputFiles([big("one.bin"), big("two.bin")]);
+  await expect(page.getByRole("alert")).toContainText("one.bin it is over 10 MiB");
+  await expect(page.getByRole("alert")).toContainText("two.bin it is over 10 MiB");
+  await expect(page.getByRole("button", { name: "Open the terminal" })).toHaveCount(0);
+
+  // Long names are cut, not the row: each file and the send button stay on screen.
+  const long = Array.from({ length: 6 }, (_, i) => ({ name: "Screenshot 2026-12-24 at 11.33.2" + i + " checkout page error state.png", mimeType: "image/png", buffer: Buffer.from("x") }));
+  await page.locator(".composer input[type=file]").setInputFiles(long);
+  for (const f of long) await expect(page.getByRole("button", { name: "Remove " + f.name })).toBeVisible();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  for (const f of long) {
+    const b = await page.getByRole("button", { name: "Remove " + f.name }).boundingBox();
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+  await checkView(page, info, "composer-files");
+  for (const f of long) await page.getByRole("button", { name: "Remove " + f.name }).click();
+
   let sends = 0;
   page.on("request", (r) => { if (r.url().endsWith("/send")) sends++; });
   await send.click();
-  await expect(page.getByText("Sent to " + id + "/soldier-1")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Sent\.$/ })).toHaveCount(1);
+  await expect(page.getByText("reaches every seat")).toHaveCount(0);
   await expect(box).toHaveValue("");
   await expect(page.getByRole("button", { name: "Remove shot.png" })).toHaveCount(0);
   expect(sends).toBe(1);
@@ -118,7 +138,7 @@ test("a reply to a send clears only what was sent", async ({ page, rig }, info) 
   await file("second.txt");
   await expect(page.getByRole("button", { name: "Remove second.txt" })).toBeVisible();
   release();
-  await expect(page.getByText("Sent to " + id + "/soldier-1")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: /^Sent\.$/ })).toHaveCount(1);
   await expect(box).toHaveValue("the next thought");
   await expect(page.getByRole("button", { name: "Remove first.txt" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Remove second.txt" })).toBeVisible();
@@ -192,10 +212,13 @@ test("a busy seat with no readable session takes a steer and no stop", async ({ 
   await box.fill("half");
   await box.dispatchEvent("keydown", { key: "Enter", keyCode: 229 });
   await expect(box).toHaveValue("half");
-  await expect(page.getByText("Sent to")).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: /^Sent\.$/ })).toHaveCount(0);
   hook("busy");
   await expect(page.getByRole("button", { name: "Steer" })).toBeVisible({ timeout: 15000 });
   await expect(page.getByRole("button", { name: "Stop the turn" })).toBeDisabled();
+  await expect(page.getByText("munsu cannot stop a turn of fake from here")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Open the terminal" })).toBeVisible();
+  await expect(page.getByText("model unknown")).toHaveCount(0);
   await expect(box).toHaveAttribute("placeholder", /queued after this turn/);
   rig.munsu("stop", id, "--discard");
 });

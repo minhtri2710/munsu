@@ -82,6 +82,76 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   for (const t of [id, held]) rig.munsu("stop", t, "--discard");
 });
 
+test("the first Tab offers a way past the tree to the focused pane's message box", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "skip." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
+  const box = page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  await expect(box).toBeVisible();
+  // One pane, then four: the box is the focused pane's.
+  for (const splits of [0, 3]) {
+    for (let i = 0; i < splits; i++) await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+    if (splits) await box.click();
+    await page.evaluate(() => document.activeElement.blur());
+    await page.reload();
+    await expect(box).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: "Skip to the open tab" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(box).toBeFocused();
+  }
+  rig.munsu("stop", id, "--discard");
+});
+
+test("columns that do not fit show one pane, never slivers", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/workflows");
+  const pane = page.locator("#panes .pane");
+  for (let i = 0; i < 3; i++) await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+  await expect(pane).toHaveCount(4);
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(pane).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /^Split right:/ })).toBeDisabled();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(pane).toHaveCount(4);
+});
+
+// The docked changes panel takes room too, and a resize across that limit draws again.
+test("the changes panel counts against the columns", async ({ page, rig }, info) => {
+  test.skip(info.project.name === "phone", "a phone shows one screen at a time");
+  const id = "cols." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id);
+  const pane = page.locator("#panes .pane");
+  await page.getByRole("button", { name: "Split right", exact: true }).first().click();
+  await pane.first().getByRole("tab", { name: id }).click();
+  await page.getByRole("button", { name: "Changes and review" }).click();
+  await expect(pane).toHaveCount(2);
+  await page.setViewportSize({ width: 1150, height: 800 });
+  await expect(pane).toHaveCount(1);
+  // No way adds a column here: not the strip, not the palette.
+  await expect(page.getByRole("button", { name: /^Split right:/ })).toBeDisabled();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByRole("option", { name: "Split down" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Split right" })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // What is asked beside opens as a tab of the pane on screen.
+  const other = "cols2." + info.project.name;
+  rig.munsu("start", other, "--project", "app", "-m", "Say hello.");
+  await page.getByRole("treeitem", { name: new RegExp("^" + other.replaceAll(".", "\\.") + ", ") }).click({ modifiers: ["Alt"] });
+  await expect(pane).toHaveCount(1);
+  await expect(pane.getByRole("tab", { name: other, selected: true })).toBeVisible();
+  await expect(page.locator(".tab-body:not([hidden])")).toHaveAttribute("aria-label", other);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(pane).toHaveCount(2);
+  rig.munsu("stop", other, "--discard");
+  rig.munsu("stop", id, "--discard");
+});
+
 test("a part that fails leaves the rest of the workspace working", async ({ page, rig }, info) => {
   const id = "fault." + info.project.name;
   start(rig, id);

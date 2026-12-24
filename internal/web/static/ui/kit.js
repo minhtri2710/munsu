@@ -37,6 +37,15 @@ const ICONS = {
 
 export const Icon = ({ name }) => html`<svg viewBox="0 0 16 16" class=${"i i-" + name} aria-hidden="true"><path d=${ICONS[name]} /></svg>`;
 
+// Name is a name that may be cut: of "formula · step", the step after the last dot stays, and the
+// formula before it is cut first. A seat that follows, " / seat", may be cut too.
+export function Name({ text }) {
+  const at = text.lastIndexOf(" · ");
+  if (at < 0) return text;
+  const tail = text.slice(at + 3), seat = tail.indexOf(" / ");
+  return html`<span class="nm"><span>${text.slice(0, at)}</span><span class="step"><span class="dot-sep"> · </span>${seat < 0 ? tail : tail.slice(0, seat)}</span>${seat >= 0 && html`<span>${tail.slice(seat)}</span>`}</span>`;
+}
+
 // A harness has its own drawn mark, and a state's badge differs in shape as well as in colour.
 const KIND = {
   claude: 'M8 2.8 13.2 8 8 13.2 2.8 8z',

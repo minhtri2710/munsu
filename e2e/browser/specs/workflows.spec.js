@@ -61,8 +61,16 @@ test("a workflow run awaits the lead, who approves it", async ({ page, rig, allo
   await expect(decision.locator('[name="revision"]').first()).toHaveValue("0", { timeout: 10_000 });
   await decision.getByRole("button", { name: /^Approve/ }).click();
   await expect(tab(page).locator("[id$=__outcome]")).toContainText("Approve go?");
+  // The focus is on the block, not its button: Enter again confirms nothing, one Tab reaches it.
+  const confirms = [];
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/confirm")) confirms.push(r.url()); });
+  await expect(tab(page).locator("[id$=__outcome] .outcome")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await expect(tab(page).locator("[id$=__outcome]").getByRole("button", { name: /^Confirm: Approve/ })).toBeFocused();
+  expect(confirms).toEqual([]);
   expect(status().steps[1].attempts ?? [], "a request decided").toHaveLength(0);
-  await tab(page).locator("[id$=__outcome]").getByRole("button", { name: /^Confirm: Approve/ }).click();
+  await page.keyboard.press("Enter");
   await expect(tab(page).locator("[id$=__outcome]")).toContainText("Approved go");
   await expect(page.locator('[data-step="go"]')).toHaveAttribute("data-outcome", "approved", { timeout: 10_000 });
   await expect(page.getByText("No step awaits a decision.")).toBeVisible();

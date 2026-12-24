@@ -8,6 +8,13 @@ import * as L from "./layout.js";
 export const media = { phone: "(max-width: 759px)", split: "(min-width: 900px)", dock: "(min-width: 1100px)" };
 export const is = (name) => matchMedia(media[name]).matches;
 
+// roomFor is whether n columns of panes, none under 280px, fit beside the tree and the docked
+// changes panel.
+export const columnsQuery = (n) => "(min-width: " + (n * 280 + (ws.side ? 296 : 0) + (ws.panel.open && is("dock") ? 324 : 0)) + "px)";
+export const roomFor = (n) => matchMedia(columnsQuery(n)).matches;
+// canAddColumn is the one condition for every way to make a pane beside the others.
+export const canAddColumn = () => is("split") && roomFor(L.columns(ws.layout.root) + 1);
+
 export const ws = {
   layout: L.restore(store.get("layout", null)),
   tree: null,
@@ -38,12 +45,19 @@ export const taskURL = (id, uuid = "") => "/tasks/" + enc(id) + (uuid ? "?uuid="
 export const active = () => L.activeTab(ws.layout);
 export const liveRun = (task, uuid = "") => ws.tree?.runs?.find((r) => r.id === task && r.live && (!uuid || r.uuid === uuid));
 
+// nameOf is what a person reads for run r, and idOf what its title adds: its id, when the name is
+// not that.
+export const nameOf = (r) => r.name || r.id;
+export const idOf = (r) => (r.name ? r.name + " (" + r.id + ")" : r.id);
+const known = (x) => liveRun(x.task, x.uuid) || ws.tree?.stopped?.find((r) => r.id === x.task && r.uuid === x.uuid);
+const taskName = (x) => known(x)?.name || x.task;
+
 export function titleOf(tab) {
   const x = L.parse(tab.path);
-  if (x.kind === "seat") return x.task + " / " + x.seat;
+  if (x.kind === "seat") return taskName(x) + " / " + x.seat;
   if (x.kind === "diff") return x.file.split("/").pop();
-  if (x.kind === "task") return x.task;
-  return PAGES[x.page]?.[0] || tab.title || x.seat || x.task || "Page";
+  if (x.kind === "task") return taskName(x);
+  return PAGES[x.page]?.[0] || tab.title || x.seat || (x.task && taskName(x)) || "Page";
 }
 export function iconOf(tab) {
   const x = L.parse(tab.path);
@@ -98,7 +112,10 @@ export function open(path, where, step = true) {
   const at = L.find(l, (t) => L.keyOf(t.path) === key), hidden = at && at.pane === from && from.tabs[from.active] !== at.tab;
   if (at) at.tab.path = path;
   const tab = at?.tab || { id: l.next++, path, title: "" };
-  if (where === "beside" && is("split") && (!at || hidden)) {
+  // A phone's Back from a file's diff goes to the tab it was opened from.
+  if (x.kind === "diff" && L.parse(active().path).kind !== "diff") tab.from = active().id;
+  // With no room for it, what would open beside opens as a tab, never in a pane nobody sees.
+  if (where === "beside" && is("split") && (!at || hidden) && (L.leaves(l.root).length > 1 ? roomFor(L.columns(l.root)) : canAddColumn())) {
     const all = L.leaves(l.root), to = all[(all.indexOf(from) + 1) % all.length];
     const pane = to === from ? L.addPane(l, from, "row") : to;
     if (hidden) L.move(l, from, at.i, pane);
@@ -166,6 +183,7 @@ export function reopen() {
 
 // split puts a new pane by pane with the tab that reads well beside its active one.
 export function split(pane, dir) {
+  if (dir === "row" && !canAddColumn()) return;
   const x = L.parse(pane.tabs[pane.active].path), run = x.task && liveRun(x.task, x.uuid);
   const want = [...(run?.seats || []).map((s) => "/tasks/" + enc(run.id) + "/seats/" + enc(s.name) + "/chat"), run && taskURL(run.id), "/", "/inbox", "/activity", "/workflows", "/cost"];
   const path = want.find((p) => p && !L.find(ws.layout, (t) => L.keyOf(t.path) === L.keyOf(p))) || "/search";
@@ -181,6 +199,7 @@ export function moveTab(from, i, to) {
   change();
 }
 export function toNewPane(from, i, dir) {
+  if (dir === "row" && !canAddColumn()) return;
   const made = L.addPane(ws.layout, from, dir);
   if (made) moveTab(from, i, made);
 }

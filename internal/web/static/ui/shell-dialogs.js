@@ -1,9 +1,9 @@
 // The workspace's actions: menus of a seat, a task and a pane, and the dialogs they open.
-import { html, api, seatURL, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
+import { html, api, seatURL, onSignedOut, useState, useEffect, useMemo, useRef, useLayoutEffect } from "./lib.js";
 import { Icon, Btn, Mark, Outcome, ask, openDialog, toast } from "./kit.js";
 import { isPinned, togglePin } from "./pins.js";
-import { ws, is, PAGES, active, change, closeTabs, focus, go, moveTab, open, reopen, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
-import { MAX_PANES, focused, leaves } from "./layout.js";
+import { ws, is, PAGES, active, change, closeTabs, focus, go, liveRun, moveTab, nameOf, open, reopen, canAddColumn, showChanges, split, taskURL, toNewPane } from "./shell-state.js";
+import { MAX_PANES, focused, leaves, parse } from "./layout.js";
 
 const enc = encodeURIComponent;
 
@@ -58,12 +58,13 @@ export function taskItems(run) {
 export function paneItems(pane) {
   const all = leaves(ws.layout.root), tab = pane.tabs[pane.active];
   const full = !is("split") ? "needs a wider window" : all.length >= MAX_PANES ? "four panes at most" : "";
+  const right = full || (canAddColumn() ? "" : "needs a wider window");
   return [
-    { label: "Split right", why: full, run: () => split(pane, "row") },
+    { label: "Split right", why: right, run: () => split(pane, "row") },
     { label: "Split down", why: full, run: () => split(pane, "col") },
     null,
     ...all.map((p, i) => p !== pane && { label: "Move tab to pane " + (i + 1), run: () => moveTab(pane, pane.tabs.indexOf(tab), p) }),
-    { label: "Move tab to a new pane", why: full || (pane.tabs.length < 2 ? "it is the only tab" : ""), run: () => toNewPane(pane, pane.tabs.indexOf(tab), "row") },
+    { label: "Move tab to a new pane", why: right || (pane.tabs.length < 2 ? "it is the only tab" : ""), run: () => toNewPane(pane, pane.tabs.indexOf(tab), "row") },
     null,
     { label: "Close tab", run: () => closeTabs([tab]) },
     { label: "Close other tabs", why: pane.tabs.length < 2 ? "it is the only tab" : "", run: () => closeTabs(pane.tabs.filter((t) => t !== tab)) },
@@ -96,18 +97,35 @@ function Stop({ run, close }) {
     </form>`;
 }
 
+// What was typed into New task and not yet started, by the project its button named, so a closed
+// dialog loses nothing. It is in memory alone: another principal gets another document.
+const unsent = new Map();
+onSignedOut(() => unsent.clear());
+
 export function newTask(project = "") {
   openDialog("New task", (close) => html`<${Start} project=${project} close=${close} />`);
 }
+
+// shown is the project a person is looking at: the run on screen's, or a phone hub's choice.
+function shown() {
+  const x = parse(active().path);
+  return (!(is("phone") && ws.hub) && x.task && liveRun(x.task, x.uuid || "")?.project) || ws.project || "";
+}
+
 function Start({ project, close }) {
-  const [said, say] = useState(null), [busy, setBusy] = useState(false);
+  const [said, say] = useState(null), [busy, setBusy] = useState(false), [, again] = useState(0);
   const projects = ws.tree?.projects || [];
+  const [draft] = useState(() => unsent.get(project) || unsent.set(project, {}).get(project));
+  const [first] = useState(() => project || shown());
+  const chosen = draft.project ?? (projects.includes(first) ? first : projects.length === 1 ? projects[0] : "");
+  const keep = (e) => { draft[e.target.name] = e.target.value; again((n) => n + 1); };
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     const { ok, status, aborted, data } = await api("/tasks", { form: Object.fromEntries(new FormData(e.target)) });
     if (aborted) return;
     setBusy(false);
+    if (ok && status === 201) unsent.delete(project);
     if (ok && status === 201 && !data.warnings?.length) {
       close();
       toast(data.title);
@@ -115,12 +133,14 @@ function Start({ project, close }) {
     } else say(data);
   };
   const plain = { autocomplete: "off", autocapitalize: "off", spellcheck: false };
+  const field = (name) => ({ name, value: draft[name] || "", onInput: keep });
   return html`<form class="form" onSubmit=${submit}>
-    <label>Task id<input name="id" required maxlength="40" placeholder="fix.login" ...${plain} /></label>
-    <label>Project${projects.length ? html`<select name="project" required value=${project || projects[0]}>${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input name="project" required ...${plain} />`}</label>
-    <label class="wide">Brief<textarea name="brief" required rows="5"></textarea></label>
-    <label>Layout (optional)<input name="layout" ...${plain} /></label>
-    <label>Harness (optional)<input name="harness" ...${plain} /></label>
+    <label>Task id<input ...${field("id")} required maxlength="40" placeholder="fix.login" ...${plain} /></label>
+    <label>Project${projects.length ? html`<select name="project" required value=${chosen} onChange=${keep}>
+      ${projects.length > 1 && html`<option value="">Choose a project</option>`}${projects.map((p) => html`<option value=${p}>${p}</option>`)}</select>` : html`<input ...${field("project")} required ...${plain} />`}</label>
+    <label class="wide">Brief<textarea ...${field("brief")} required rows="5"></textarea></label>
+    <label>Layout (optional)<input ...${field("layout")} ...${plain} /></label>
+    <label>Harness (optional)<input ...${field("harness")} ...${plain} /></label>
     <div class="wide" aria-live="polite"><${Outcome} data=${said} />
       ${said?.link && said.link !== "/" && html`<${Btn} kind="sm" onClick=${() => { close(); open(said.link); }}>${said.linkText}<//>`}</div>
     <div class="actions wide"><button type="submit" class="btn primary" disabled=${busy}>Start</button></div>
@@ -128,7 +148,7 @@ function Start({ project, close }) {
 }
 
 export const KEYS = [["Ctrl K or ⌘ K", "go to a task, agent, page or action"], ["/", "filter the tree"], ["g t", "overview"], ["g r", "reviews"], ["g a", "agents"], ["g w", "workflows"],
-  ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
+  ["g e", "activity"], ["g c", "cost"], ["g i", "inbox"], ["g d", "devices"], ["j / k", "next or previous file of a hand-in"], ["Enter", "send the message"], ["Shift Enter", "a new line in the message"], ["@", "name a file or an agent in the message"], ["↑ ↓ ← →", "move in the tree, the tabs and the menus, or size a pane"], ["?", "these keys"], ["Esc", "close"]];
 export function help() {
   openDialog("Keyboard shortcuts", () => html`<dl class="kv keys-list">${KEYS.map(([k, what]) => html`<div><dt><kbd>${k}</kbd></dt><dd>${what}</dd></div>`)}</dl>`);
 }
@@ -141,7 +161,7 @@ export function more() {
 // switcher lists the open tabs and the agents of the task on screen, for a phone's title.
 export function switcher(titles, run) {
   const tabs = leaves(ws.layout.root).flatMap((p) => p.tabs), at = active();
-  const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), run.id + " / " + s.name])];
+  const paths = [...tabs.map((t) => [t.path, titles(t)]), ...(run?.seats || []).map((s) => [seatURL(run.id, s.name, "chat", run.live ? "" : run.uuid), nameOf(run) + " / " + s.name])];
   const seen = new Set();
   openDialog("Switch to", (close) => html`<div class="list">${paths.filter(([, t]) => !seen.has(t) && seen.add(t)).map(([p, t]) => html`
     <button type="button" class="nav" aria-current=${p === at.path ? "page" : null} onClick=${() => { close(); open(p); }}><span>${t}</span></button>`)}</div>`);
@@ -170,16 +190,17 @@ function Palette({ close, pane }) {
   const list = useRef(null), field = useRef(null);
   const all = useMemo(() => {
     const out = [["Actions", "New task", "", () => html`<${Icon} name="plus" />`, () => newTask()]], add = (...e) => out.push(e);
-    if (is("split")) for (const [label, dir, icon] of [["Split right", "row", "splitR"], ["Split down", "col", "splitD"]]) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
+    const splits = [canAddColumn() && ["Split right", "row", "splitR"], is("split") && ["Split down", "col", "splitD"]];
+    if (leaves(ws.layout.root).length < MAX_PANES) for (const [label, dir, icon] of splits.filter(Boolean)) add("Actions", label, "", () => html`<${Icon} name=${icon} />`, () => split(focused(ws.layout), dir));
     const runs = ws.tree?.runs || [];
-    for (const r of runs) add("Tasks", r.id, r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)));
-    for (const r of runs) for (const s of r.seats) add("Agents", r.id + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)));
+    for (const r of runs) add("Tasks", nameOf(r), r.project + " · " + r.title, () => html`<${Mark} kind="task" state=${taskState(r)} />`, () => open(taskURL(r.id)), r.id);
+    for (const r of runs) for (const s of r.seats) add("Agents", nameOf(r) + " / " + s.name, s.harness + " · " + s.label, () => html`<${Mark} kind=${s.harness} state=${s.state} />`, () => open(seatURL(r.id, s.name)), r.id);
     for (const [p, [title, icon]] of Object.entries(PAGES)) add("Pages", title, "", () => html`<${Icon} name=${icon} />`, () => open(p));
-    for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", r.id, r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)));
+    for (const r of ws.tree?.stopped || []) if (r.uuid) add("Stopped", nameOf(r), r.project + " · " + r.at.slice(0, 10), () => html`<${Mark} kind="task" state="stopped" />`, () => open(taskURL(r.id, r.uuid)), r.id);
     return out;
   }, []);
   const groups = ["Actions", "Tasks", "Agents", "Pages", "Stopped"];
-  let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0], query) : 0 })).filter((x) => x.s >= 0);
+  let shown = all.map((e, i) => ({ e, i, s: query.trim() ? score(e[1] + " " + e[2] + " " + e[0] + " " + (e[5] || ""), query) : 0 })).filter((x) => x.s >= 0);
   if (query.trim()) shown.sort((a, b) => a.s - b.s || a.i - b.i);
   shown = shown.slice(0, 60).sort((a, b) => query.trim() ? 0 : groups.indexOf(a.e[0]) - groups.indexOf(b.e[0]) || a.i - b.i).map((x) => x.e);
   if (query.trim()) shown.push(["Search", "Search all text for “" + query.trim() + "”", "briefs, mail, reviews", () => html`<${Icon} name="search" />`, () => open("/search?q=" + enc(query.trim()))]);

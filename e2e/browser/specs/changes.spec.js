@@ -99,6 +99,14 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig, all
   await expect(page.locator(".view-head code.path")).toHaveText("notes.txt");
 
   // The file's own URL opens its diff; a stopped run's opens by its uuid.
+  // A phone's Back from a diff returns to where the file was opened, not to the task list.
+  if (info.project.name === "phone") {
+    await page.goto(rig.base + "/tasks/" + id);
+    await page.getByRole("button", { name: "Changes and review" }).click();
+    await page.getByRole("dialog", { name: "Changes and review" }).getByRole("button", { name: /notes\.txt/ }).first().click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByRole("link", { name: /^Latest hand-in/ })).toBeVisible();
+  }
   await page.goto(handin + "?file=notes.txt");
   await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
   const { uuid } = await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json();
