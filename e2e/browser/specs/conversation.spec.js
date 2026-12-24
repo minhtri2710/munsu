@@ -67,7 +67,7 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
 });
 
 test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
-  const id = "late." + info.project.name;
+  const id = "paged." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   const file = await sessionFile(rig, id);
   fs.writeFileSync(file, Array.from({ length: 120 }, (_, i) =>
