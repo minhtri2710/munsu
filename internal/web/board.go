@@ -48,7 +48,8 @@ const archivePage = 15
 
 // card is a queued start or a live run as its lane shows it. State is what the run's records
 // say put it in its lane; Hints are what may need a look but settle nothing, such as a seat's
-// state; Warn is what of its records cannot be read, which keeps it out of ready and delivered.
+// state; Warn is what of its records cannot be read. One the lane was read from keeps the card out
+// of ready and delivered.
 type card struct {
 	ID, UUID, Project, Layout, Lane string
 	// Blocked says which hand-in of a live run required checks hold back, "" for none.
@@ -314,7 +315,8 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		if b, err := task.BlockedHandin(e, t.ID, t.UUID); err != nil {
 			c.Warn = append(c.Warn, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
 		} else if b != nil {
-			c.Blocked = b.Why()
+			// The newest thing of the run, over what its rounds say; its lane stays.
+			c.Blocked, c.State = b.Why(), b.Why()
 			v.Attention = append(v.Attention, need{t.ID, c.Blocked})
 		}
 		cards = append(cards, c)

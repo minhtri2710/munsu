@@ -48,6 +48,35 @@ func TestChangesRoutes(t *testing.T) {
 	if code, b, body := get(page); code != 200 || b.Sha != "" || len(b.Files) != 0 || b.Checks != nil {
 		t.Fatalf("no hand-in: %d %s", code, body)
 	}
+	// A hand-in the checks hold back is the newest thing the board and the tree say of the run:
+	// not that there is none yet, and not an earlier round's failure.
+	config, err := os.ReadFile(r.h.Config())
+	noErr(t, err)
+	noErr(t, os.WriteFile(r.h.Config(), []byte(string(config)+"    required_checks:\n      - {name: lint, command: [lint, it]}\n"), 0o600))
+	held, early := strings.Repeat("d", 40), tk.SeatDir("soldier-1").AnsweredHandin()
+	noErr(t, tk.Dir().Mkdir(early))
+	noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: held, Results: []taskdir.CheckResult{{Name: "lint", Command: []string{"lint", "it"}, ExitCode: 2}}}))
+	for _, c := range []struct {
+		name, old string
+		set       func()
+	}{
+		{"no hand-in before it", "no hand-in yet", func() {}},
+		{"a failed round before it", "round 1 failed", func() {
+			noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 1, Sha: strings.Repeat("c", 40), Outcome: taskdir.RoundOpen}, taskdir.Round{N: 1, Sha: strings.Repeat("c", 40), Outcome: taskdir.RoundFail}))
+		}},
+	} {
+		c.set()
+		noErr(t, tk.Dir().WriteYAML(filepath.Join(early, "h1"), taskdir.Answer{Handin: taskdir.Handin{Sha: held}, Result: "refused: required checks blocked it"}))
+		for _, path := range []string{"/", "/ui/tree"} {
+			_, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
+			if !strings.Contains(body, "is blocked by required checks") || strings.Contains(body, c.old) || strings.Count(body, "hand-in ddddddd is blocked") > 2 {
+				t.Errorf("%s: %s: want the blocked line and not %q: %s", c.name, path, c.old, body)
+			}
+		}
+	}
+	noErr(t, os.RemoveAll(early))
+	noErr(t, os.Remove(tk.Dir().Round()))
+	noErr(t, os.WriteFile(r.h.Config(), config, 0o600))
 
 	noErr(t, os.WriteFile(filepath.Join(st.Tree.Path, "login.go"), []byte("package login\n"), 0o600))
 	git(t, st.Tree.Path, "add", "login.go")
@@ -65,8 +94,6 @@ func TestChangesRoutes(t *testing.T) {
 
 	// The state is the review gate's: a pass counts until the project's command changes, and the
 	// record still says what it said.
-	config, err := os.ReadFile(r.h.Config())
-	noErr(t, err)
 	noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: sha, Passed: true, At: time.Now(), Results: []taskdir.CheckResult{
 		{Name: "lint", Command: []string{"lint", "it"}, OK: true}}}))
 	for _, c := range []struct{ command, state string }{{"[lint, it]", "passed"}, {"[lint, all]", "stale"}} {

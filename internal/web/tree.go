@@ -268,7 +268,7 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 		return r
 	}
 	r.Parent, r.Needs = c.run.Parent, s.runNeeds(*c.run)
-	if c.Lane == laneChanges {
+	if c.Lane == laneChanges && c.Blocked == "" {
 		// The failed round leads: a row and a card show the first alone.
 		r.Needs = append([]string{c.State}, r.Needs...)
 	}
