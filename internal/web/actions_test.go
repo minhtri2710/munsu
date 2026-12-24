@@ -472,6 +472,9 @@ func TestTaskActions(t *testing.T) {
 		}, func() call { return call{"GET", "/tasks/fix.login", map[string]string{"HX-Request": "true"}, nil} }, 200,
 			[]string{"id=\"task-state\"", "data-live", "data-round=\"1\"", "FAIL", "data-reader=\"" + reader + "\"", "id=\"" + domID("dismiss", r.sha, reader) + "\"", short(r.sha), "Round 1 failed", "dismiss it"},
 			[]string{"<!doctype html>", "data-events="}},
+		{"dismiss that names no run is 400", nil, func() call {
+			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
+		}, 400, []string{"names the run"}, []string{"FAIL dismissed"}},
 		{"dismiss of another run is refused", nil, func() call {
 			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {task.NewUUID()}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
 		}, 409, []string{"not the live run"}, []string{"FAIL dismissed"}},

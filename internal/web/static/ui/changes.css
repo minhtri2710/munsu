@@ -14,6 +14,7 @@
 .p-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .p-tabs, #panel > .seg { display: flex; }
 .p-tabs button { min-height: 28px; }
+@media (max-width: 759px), (pointer: coarse) { .p-tabs button, .p-card .check summary, .file, .pick select { min-height: 44px; } }
 .need { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 14px; background: color-mix(in srgb, var(--warn) 11%, transparent); font-size: 13px; }
 .need .i { color: var(--warn); }
 .sum { display: flex; align-items: baseline; gap: 8px; padding: 2px 6px; font-size: 12px; color: var(--text-3); }

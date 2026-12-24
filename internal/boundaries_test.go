@@ -242,7 +242,7 @@ func execViolations(f goFile) []string {
 // webActions are the task functions the CLI's start, stop, review, dismiss, send and inbox call,
 // and the hand-in read, which the workbench's actions must call too rather than a path of their
 // own.
-var webActions = []string{"Start", "Stop", "Review", "DismissFinding", "Send", "Inbox", "Ack", "HandIn"}
+var webActions = []string{"Start", "Stop", "Review", "DismissFinding", "Send", "Inbox", "Ack", "Changes", "ChangedFileDiff"}
 
 // calls is every pkg.Name selector in f whose pkg is the import path path.
 func calls(f *ast.File, path string) []string {

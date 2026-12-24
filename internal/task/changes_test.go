@@ -165,6 +165,10 @@ func TestChanges(t *testing.T) {
 	if d := diff("bin.dat"); !d.File.Binary || len(text(d, "add")) != 0 {
 		t.Errorf("binary file: %+v", d)
 	}
+	// A diff past the cap ends on a whole line.
+	if d := diff("big.txt"); len(d.Lines) == 0 || d.Lines[len(d.Lines)-1].T != strings.Repeat("0", 200) {
+		t.Errorf("big.txt ends %+v", d.Lines[max(0, len(d.Lines)-1):])
+	}
 	for path, want := range map[string]string{"big.txt": "of a diff over 512 KiB", "many.txt": "the first 5000 lines", "long.txt": "lines over 2000 bytes"} {
 		if d := diff(path); !strings.Contains(d.Cut, want) || len(d.Lines) > fileDiffLines {
 			t.Errorf("%s: cut %q, %d lines", path, d.Cut, len(d.Lines))
