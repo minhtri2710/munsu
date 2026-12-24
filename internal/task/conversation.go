@@ -24,6 +24,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -45,6 +46,9 @@ const (
 	// doneMax is the most text bytes of finished items kept for one session file.
 	doneMax = 4 << 20
 )
+
+// itemMunsu is the type of an item that stands for a line munsu typed.
+const itemMunsu = "munsu"
 
 // ConversationItem is one thing of a conversation, stripped and redacted.
 type ConversationItem struct {
@@ -504,10 +508,30 @@ func bounded(s string, limit int) (string, bool) {
 	return s[:n], true
 }
 
+// saidByMunsu is what the page says of a user entry that munsu typed, "" for one it did not: the
+// whole text must be a line munsu types, so a person's words around one keep the entry theirs.
+func saidByMunsu(text string) string {
+	if text == pane.Doorbell {
+		return "munsu rang: mail waiting"
+	}
+	said := map[string]string{firstLine: "munsu started the agent on its role and brief", restartLine: "munsu restarted the agent",
+		forkLine: "munsu forked the agent from another task", rewindLine: "munsu took the conversation back to an earlier point"}
+	for _, end := range []string{headlessWriteLine, headlessLine} {
+		text = strings.TrimSuffix(text, end)
+	}
+	return said[strings.TrimSuffix(text, startLine)]
+}
+
 func itemOf(b harness.Block) ConversationItem {
 	it := ConversationItem{ID: b.ID, At: b.At.UTC(), Type: b.Type}
 	if b.At.IsZero() {
 		it.At = time.Time{}
+	}
+	if b.Type == harness.BlockUser {
+		if said := saidByMunsu(b.Text); said != "" {
+			it.Type, it.Text = itemMunsu, said
+			return it
+		}
 	}
 	switch b.Type {
 	case harness.BlockTool:

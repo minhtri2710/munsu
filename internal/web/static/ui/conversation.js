@@ -28,6 +28,7 @@ function Steps({ items }) {
 function Said({ item, name }) {
   if (item.type === "user") return html`<div class="msg you"><span class="sr">You: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
   if (item.type === "assistant") return html`<div class="msg"><span class="sr">${name}: </span><${Markdown} text=${item.text} /><${Cut} on=${item.cut} /></div>`;
+  if (item.type === "munsu") return html`<p class="muted mark-line">${item.text}</p>`;
   if (item.type === "interrupted") return html`<p class="muted mark-line">The turn was interrupted.</p>`;
   if (item.type === "error") return html`<div class="refusal"><p><b>The harness reported an error</b></p><p>${item.text}</p></div>`;
   return html`<div class="compaction"><p class="muted mark-line">${item.id === "cut" ? item.text : "The harness compacted the conversation here."}</p>

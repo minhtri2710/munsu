@@ -93,7 +93,12 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
     "```go", "a := \"**not bold**\" // [x](https://no.example)", "```", "",
     "[the docs](https://user@evil.example/p) [bad](javascript:alert(1)) <b>raw</b> **open and `half",
   ].join("\n");
-  fs.writeFileSync(file, line({ type: "user", uuid: "u1", message: { content: "go" } }) +
+  // What munsu types is told as its own; the same words after a person's draft stay theirs.
+  const doorbell = ": munsu message waiting, run munsu inbox";
+  fs.writeFileSync(file, line({ type: "user", uuid: "p1", message: { content: "Read $MUNSU_ROLE and $MUNSU_BRIEF; begin." } }) +
+    line({ type: "user", uuid: "d1", parentUuid: "p1", message: { content: doorbell } }) +
+    line({ type: "user", uuid: "d2", parentUuid: "d1", message: { content: "my half typed line" + doorbell } }) +
+    line({ type: "user", uuid: "u1", parentUuid: "d2", message: { content: "go" } }) +
     line({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { content: [{ type: "text", text }], stop_reason: "end_turn" } }));
   await signIn(page, rig);
   await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/chat");
@@ -111,6 +116,9 @@ test("an answer's marks become elements and hostile text stays text", async ({ p
   await expect(log).toContainText("[bad](javascript:alert(1)) <b>raw</b> **open and `half");
   await expect(log).toContainText("__init__ or snake_case_name");
   await expect(log.locator(".msg b")).toHaveCount(0);
+  await expect(log.locator(".msg.you")).toHaveText([/my half typed line: munsu message waiting/, /go$/]);
+  await expect(log.getByText("munsu rang: mail waiting")).toBeVisible();
+  await expect(log.getByText("munsu started the agent on its role and brief")).toBeVisible();
   await checkView(page, info, "conversation-marks");
 
   // A megabyte made to make a renderer go back over itself is drawn in time that grows with it.
