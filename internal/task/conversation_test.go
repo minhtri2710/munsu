@@ -107,3 +107,70 @@ func TestToolRedaction(t *testing.T) {
 		}
 	}
 }
+
+// TestBoundedCut: a secret across the cut leaves no part of itself, and redacting a long key does
+// not take the text before it.
+func TestBoundedCut(t *testing.T) {
+	pad := strings.Repeat("x ", toolMax/2-12)
+	for name, s := range map[string]string{
+		"URL":       pad + "psql postgres://app:fakepw12345`db.test/x " + strings.Repeat("y ", redactSlack),
+		"key block": pad + "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("fakepw/12345\n", redactSlack),
+		"escaped":   pad + `{\\"password\\":\\"fakepw12345\\"}` + strings.Repeat("y ", redactSlack),
+	} {
+		got, cut := bounded(s, toolMax)
+		if !cut || !strings.HasPrefix(got, pad) || strings.Contains(got, "fakepw") {
+			t.Errorf("%s: cut %v, %d bytes ending %q", name, cut, len(got), got[max(0, len(got)-80):])
+		}
+	}
+}
+
+// TestConversationMail: a mailbox a seat swapped for a link shows nothing from where it leads,
+// the sender of mail waiting in a seat's outbox is that seat whatever it says, and mail with no
+// header still carries every field.
+func TestConversationMail(t *testing.T) {
+	t.Parallel()
+	f, tk := forkRig(t, "git-worktree")
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, NewUUID()), []byte("Title\n\nOUTSIDE"), 0o600))
+	sd := tk.SeatDir("soldier-1")
+	for _, box := range []string{sd.Outbox(), sd.Inbox()} {
+		noErr(t, os.RemoveAll(box))
+		noErr(t, os.MkdirAll(filepath.Dir(box), 0o700))
+	}
+	noErr(t, os.Symlink(outside, sd.Inbox()))
+	noErr(t, os.Mkdir(sd.Outbox(), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(sd.Outbox(), NewUUID()), taskdir.Message("lead", "t1/soldier-1", false, []byte("forged")), 0o600))
+	noErr(t, os.MkdirAll(tk.SeatDir(taskdir.Lead).Inbox(), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(sd.Outbox(), NewUUID()), []byte("no header"), 0o600))
+	var c Transcripts
+	page := func() string {
+		p, err := c.Page(f.e, "t1", "soldier-1", "", "")
+		noErr(t, err)
+		b, err := json.Marshal(p)
+		noErr(t, err)
+		return string(b)
+	}
+	out := page()
+	if strings.Contains(out, "OUTSIDE") || strings.Contains(out, `"from":"lead"`) || !strings.Contains(out, "forged") {
+		t.Errorf("cards: %s", out)
+	}
+	if n := strings.Count(out, `"to":`); n != 2 || strings.Count(out, `"text":`) < 2 {
+		t.Errorf("a card lacks a field: %s", out)
+	}
+	if !strings.Contains(out, "unreadable message") || strings.Contains(out, "no header") {
+		t.Errorf("a bad record: %s", out)
+	}
+	// A dir above a box that leads elsewhere, and a journal that does not read.
+	noErr(t, os.MkdirAll(filepath.Join(outside, "outbox"), 0o700))
+	noErr(t, os.WriteFile(filepath.Join(outside, "outbox", NewUUID()), taskdir.Message("lead", "t1/soldier-1", false, []byte("OUTSIDE")), 0o600))
+	rw := filepath.Dir(sd.Outbox())
+	noErr(t, os.RemoveAll(rw))
+	noErr(t, os.Symlink(outside, rw))
+	noErr(t, os.Remove(tk.dir.Events()))
+	noErr(t, os.Symlink(filepath.Join(outside, "events"), tk.dir.Events()))
+	if out = page(); strings.Contains(out, "OUTSIDE") || !strings.Contains(out, "cannot be read") {
+		t.Errorf("linked dirs: %s", out)
+	}
+	_, err := c.Stamp(f.e, "t1", "soldier-1", "")
+	noErr(t, err)
+}
