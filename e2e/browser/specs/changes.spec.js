@@ -100,3 +100,47 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
   await page.goto(handin + "?uuid=" + uuid + "&file=notes.txt");
   await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
 });
+
+// The panel shows the sha a person last asked for: a hand-in's link opened again brings its sha
+// back after another was chosen, and a newer hand-in moves nothing.
+test("the changes panel moves only when a person asks", async ({ page, rig }, info) => {
+  const id = "asked." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m",
+    "soldier: echo one > one.txt && git add one.txt && git commit -qm one && munsu done -m one\n" +
+    "soldier-bell: n=$(git rev-list --count HEAD); echo $n > more$n.txt && git add -A && git commit -qm more$n && munsu done -m more");
+  await signIn(page, rig);
+  const latest = async () => (await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json()).latest;
+  // handIn waits for a hand-in other than last and returns it.
+  const handIn = async (last) => {
+    let sha = "";
+    await rig.waitFor("a hand-in", 90_000, async () => (sha = await latest()) && sha !== last);
+    return sha;
+  };
+  const first = await handIn("");
+  rig.munsu("review", id);
+  rig.munsu("send", id + "/soldier-1", "again");
+  const second = await handIn(first);
+
+  await page.goto(rig.base + "/tasks/" + id);
+  const panel = page.locator(info.project.name === "phone" ? "#sheet" : "#panel");
+  const shown = panel.getByLabel("Showing");
+  const openLink = async () => {
+    if (await page.locator("#sheet").count()) await panel.getByRole("button", { name: "Close changes" }).click();
+    await page.getByRole("link", { name: "Latest hand-in " + second.slice(0, 7) }).click();
+  };
+  await openLink();
+  await expect(shown).toHaveValue(second);
+  await shown.selectOption(first);
+  await expect(panel.getByRole("button", { name: /one\.txt/ })).toBeVisible();
+  await openLink();
+  await expect(shown).toHaveValue(second);
+  await checkView(page, info, "changes-asked");
+
+  await shown.selectOption(first);
+  rig.munsu("send", id + "/soldier-1", "once more");
+  const third = await handIn(second);
+  await expect(panel).toContainText("A newer hand-in, " + third.slice(0, 7));
+  await expect(shown).toHaveValue(first);
+
+  rig.munsu("stop", id, "--discard");
+});
