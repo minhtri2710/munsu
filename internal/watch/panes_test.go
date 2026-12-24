@@ -475,6 +475,59 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	})
+	// A full poll the pane pass owes a seat whose light poll still runs is made on the next file
+	// pass, once.
+	t.Run("a light poll that runs as the pane pass comes", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			row    string
+			meets  bool // the pane pass comes while the light poll runs, not after it
+			state  proc.State
+			next   time.Duration // from then to the next file pass
+			first  string        // the notice kind the lead has before that pass, "" for none
+			second string        // and after it
+		}{
+			{"a dialog is flagged on the next file pass", true, proc.Alive, filePoll, "", "attention"},
+			{"a dialog of a seat no longer young by then", true, proc.Alive, quick, "", "attention"},
+			{"an exit is told at once", true, proc.Dead, filePoll, "exit", "exit"},
+			{"the light poll is over", false, proc.Alive, filePoll, "attention", "attention"},
+		} {
+			f := newFixture(t)
+			f.host.start = f.clock
+			f.start("t1", "")
+			f.host.state["t1/soldier-1"], f.host.screen["t1/soldier-1"] = tc.state, []string{"TRUST?"}
+			if tc.state == proc.Dead {
+				f.host.screen["t1/soldier-1"] = []string{"bye"}
+			}
+			if tc.meets {
+				f.host.onAlive = map[string]func(){"t1/soldier-1": func() {
+					f.w.panes()
+					for on := true; on; time.Sleep(time.Millisecond) {
+						f.w.mu.Lock()
+						on = f.w.busy[key{kind: "panes"}]
+						f.w.mu.Unlock()
+					}
+				}}
+				f.files()
+			} else {
+				f.files()
+				f.panes()
+			}
+			told := func(when, kind string) {
+				t.Helper()
+				n := f.inbox("t1", "lead")
+				if kind == "" && len(n) != 0 || kind != "" && (len(n) != 1 || !strings.HasPrefix(n[0], kind+"_")) {
+					t.Errorf("%s: lead %v %s, want %q", tc.row, n, when, kind)
+				}
+			}
+			told("before the next file pass", tc.first)
+			f.advance(tc.next)
+			f.files()
+			told("after it", tc.second)
+			f.host.onRead = map[string]func(){"t1/soldier-1": func() { t.Errorf("%s: a full poll nothing owes", tc.row) }}
+			f.files()
+		}
+	})
 	// A seat whose turn ends while it owes its round's hand-in or verdict gets a reminder.
 	t.Run("turn end nudge", func(t *testing.T) {
 		t.Parallel()
