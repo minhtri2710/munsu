@@ -150,7 +150,7 @@ test("a blocked hand-in shows why until a good one is taken", async ({ page, rig
   const id = "blocked." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m",
     "soldier: git rm -q README && git commit -qm drop && munsu done -m drop\n" +
-    "soldier-bell: grep -q 'restore the readme' \"$FAKE_DIR/inbox\" && test ! -e README && { echo back > README && git add README && git commit -qm back && munsu done -m back; }");
+    "soldier-bell: grep -q 'restore the readme' \"$FAKE_DIR/inbox\" && test ! -e README && { d=internal/a/very/deeply/nested/package/path/that/goes/on; mkdir -p $d && touch $d/handler_with_a_very_long_descriptive_name_1.go $d/handler_with_a_very_long_descriptive_name_2.go && echo back > README && git add -A && git commit -qm back && munsu done -m back; }");
   await signIn(page, rig);
   await page.goto(rig.base + "/tasks/" + id);
   const next = page.locator(".tab-body:not([hidden]) .next");
@@ -165,6 +165,18 @@ test("a blocked hand-in shows why until a good one is taken", async ({ page, rig
   rig.munsu("send", id + "/soldier-1", "restore the readme");
   await expect(panel.getByRole("button", { name: /README/ })).toBeVisible({ timeout: 90_000 });
   await expect(panel).not.toContainText("blocked by required checks");
+
+  // Long paths that differ at the end read differently: nothing of a name or its directory is cut.
+  const names = panel.locator(".fname");
+  await expect(names.filter({ hasText: /_[12]\.go/ })).toHaveCount(2);
+  const cut = (all) => all.filter((e) => [e, ...e.querySelectorAll("*")].some((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).display !== "inline")).length;
+  expect(await names.evaluateAll(cut)).toBe(0);
+  await checkView(page, info, "changes-long-names");
+  await names.filter({ hasText: "_2.go" }).click();
+  const head = page.locator(".view-head code.path");
+  await expect(head).toContainText("_2.go");
+  expect(await head.evaluateAll(cut)).toBe(0);
+  await checkView(page, info, "changes-long-diff");
 
   rig.munsu("stop", id, "--discard");
 });

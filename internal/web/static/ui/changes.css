@@ -21,8 +21,10 @@
 .file { display: flex; align-items: center; gap: 9px; width: 100%; padding: 6px 8px; border-radius: 12px; text-align: left; }
 .file:hover { background: var(--hover); }
 .file.sel { background: var(--sel); }
-.fname { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; line-height: 17px; }
-.fname small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11px; color: var(--text-3); }
+/* A path wraps and is never cut: two files must not read the same. */
+.fname { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 17px; }
+.fname small { display: block; font-size: 11px; color: var(--text-3); }
+.view-head .path.whole { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
 .check summary b { font-size: 13px; }
 .verdict { display: grid; gap: 4px; margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line-2); font-size: 13px; overflow-wrap: anywhere; justify-items: start; }
 .grab { width: 40px; height: 4px; margin: 0 auto 6px; flex: none; border-radius: 99px; background: var(--line-2); }

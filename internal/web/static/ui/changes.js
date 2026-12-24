@@ -154,7 +154,7 @@ function Counts({ f }) {
 
 function FileRow({ f, onOpen }) {
   const cut = f.path.lastIndexOf("/");
-  const sub = [f.status !== "modified" && f.status, f.old ? "from " + f.old : cut > 0 && f.path.slice(0, cut), f.unopened].filter(Boolean).join(" · ");
+  const sub = [f.status !== "modified" && f.status, cut > 0 && f.path.slice(0, cut), f.old && "from " + f.old, f.unopened].filter(Boolean).join(" · ");
   return html`<button type="button" class="file" disabled=${!!f.unopened} title=${f.path} onClick=${onOpen}>
     <${Icon} name="file" /><span class="fname">${f.path.slice(cut + 1)}<small>${sub}</small></span><${Counts} f=${f} />
   </button>`;
@@ -263,7 +263,7 @@ function FileDiff({ run, sha, file, visible, open }) {
   const lines = shown ? shown.lines.filter((l) => l.k !== "meta" || !headerLine.test(l.t)) : [];
   return html`<div class="view" onKeyDown=${keys}>
     <div class="view-head">
-      <code class="path" title=${file}>${file}</code>
+      <code class="path whole" title=${file}>${file}</code>
       ${shown && html`<${Counts} f=${shown.file} />`}
       <span class="spacer"></span>
       <span class="meta">${shown ? short(shown.base) + ".." : ""}${short(sha)}</span>
