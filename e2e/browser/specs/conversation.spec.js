@@ -159,6 +159,9 @@ test("a reader comes back to the place and the open folds", async ({ page, rig }
   const at = log.getByText("entry 12", { exact: true });
   await at.evaluate((e) => e.scrollIntoView({ block: "start" }));
   await expect(at).toBeInViewport();
+  // Only the conversation scrolls: the tab around it has nothing to scroll, so its bar stays.
+  expect(await page.locator(".tab-body:visible").evaluate((t) => [t.scrollTop, t.scrollHeight - t.clientHeight])).toEqual([0, 0]);
+  if (info.project.name !== "phone") await expect(page.getByRole("button", { name: "Terminal", exact: true })).toBeInViewport({ ratio: 1 });
   const view = async (name) => {
     if (info.project.name === "phone" && name === "Terminal") {
       await page.getByRole("button", { name: "Agent actions" }).click();
