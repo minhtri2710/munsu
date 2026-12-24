@@ -510,7 +510,7 @@ func TestTaskActions(t *testing.T) {
 				{"id": "next.one", "uuid": "u-q1", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "harness": "fake"},
 				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"}}))
 		}, board, 200, []string{in("ready"), in("queued"), "\"id\":\"next.one\",\"uuid\":\"\"", "\"live\":false,\"queued\":\"ready\"", "\"id\":\"bad.one\"", "\"queued\":\"failed\"", "its seat did not spawn"}, nil},
-		{"overview counts the queued starts", nil, home, 200, []string{"queued</dt><dd>2<"}, nil},
+		{"overview counts the queued starts, and links a failed one by its id", nil, home, 200, []string{"queued</dt><dd>2<", ">bad.one</a>"}, nil},
 		{"task page links each seat's page on its run", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"href=\"/tasks/fix.login/seats/soldier-1?uuid={run}\""}, nil},
 		{"seat page shows its generation, policy and capabilities", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil} }, 200,

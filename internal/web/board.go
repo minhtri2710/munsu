@@ -409,7 +409,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.Stats.Needs++
 			// A task counted is a task listed, also one only a decision waits on.
 			if !listed[r.ID] {
-				v.Attention = append(v.Attention, need{r.ID, labels[r.ID], r.Needs[0]})
+				v.Attention = append(v.Attention, need{r.ID, cmpOr(r.Name, r.ID), r.Needs[0]})
 			}
 		}
 	}

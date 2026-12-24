@@ -355,10 +355,7 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	t := snap.Tasks[0]
 	out := s.treeRunOf(liveCard(e, t), turnReports(e))
 	// Runs that do not read name nothing, and the run shows its id.
-	runs, _, err := formula.Runs(e, workflowsShown)
-	if err != nil {
-		runs = nil
-	}
+	runs, _, _ := formula.Runs(e, workflowsShown)
 	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {
 		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
