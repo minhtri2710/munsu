@@ -1038,6 +1038,15 @@ func unstage(st *os.Root, stage string) {
 	}
 }
 
+// harnessStep is the step when a role of k lost the harness it had once k was queued with none.
+func (k queuedStart) harnessStep() string {
+	const pin = "set the role's harness again in config.yaml or its layout, "
+	if run, step, ok := strings.Cut(k.Workflow, "/"); ok {
+		return pin + "then run munsu formula retry " + run + " " + step
+	}
+	return pin + "or run munsu queue cancel " + k.ID + " and start it again with --harness H"
+}
+
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates
 // cancellation and lets the next watcher reconcile an interrupted launch by UUID.
 func DispatchQueue(ctx context.Context, e Env) error {
@@ -1074,7 +1083,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	t, _ := LoadAs(e, k.ID, k.UUID)
 	if t == nil {
 		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: k.Brief, Project: k.Project,
-			Layout: k.Layout, Harness: k.Harness, queued: &k})
+			Layout: k.Layout, Harness: k.Harness, Unattended: k.harnessStep(), queued: &k})
 	}
 	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
 		i := queueIndex(q, k.ID)

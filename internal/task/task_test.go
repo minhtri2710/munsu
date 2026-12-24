@@ -2619,7 +2619,8 @@ func TestQueueDispatchReplay(t *testing.T) {
 			if err != nil || next.Queued == nil {
 				t.Fatalf("start did not queue: %v, %v", next, err)
 			}
-			f.e.Sys.Ancestry = noAncestor
+			// The agent above the watcher is no one's choice.
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"claude"}, nil }
 			if _, err := Stop(ctx, f.e, "t1", StopOpts{}); err != nil {
 				t.Fatal(err)
 			}
@@ -2627,6 +2628,19 @@ func TestQueueDispatchReplay(t *testing.T) {
 			k, err := LoadAs(f.e, next.ID, next.UUID)
 			if err != nil || !slices.Equal(k.Layout.Roles["captain"].Harness, config.Names{"fake"}) {
 				t.Fatalf("replayed layout did not use fake: %v, %v", k, err)
+			}
+		})
+	}
+	for workflow, step := range map[string]string{"": "munsu queue cancel next and start it again with --harness H", "run1/build": "munsu formula retry run1 build"} {
+		t.Run("role lost its pin "+workflow, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			noErr(t, os.WriteFile(f.e.Home.Layouts("stand.yaml"), []byte(strings.ReplaceAll(stand, "harness: fake, ", "")), 0o600))
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{"fakeagent --resume x"}, nil }
+			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand", Workflow: workflow}}))
+			want(t, DispatchQueue(context.Background(), f.e), step)
+			if q, err := Queue(f.e); err != nil || len(q) != 1 || q[0].State != QueueFailed || IsTask(f.e.Home, "next") {
+				t.Fatalf("queue %+v, %v; want next failed and not started", q, err)
 			}
 		})
 	}
