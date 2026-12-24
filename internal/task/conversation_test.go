@@ -1,11 +1,14 @@
 package task
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -41,7 +44,7 @@ func TestConversation(t *testing.T) {
 	noErr(t, os.WriteFile(filepath.Join(lead.Inbox(), NewUUID()), taskdir.Message("t1/soldier-1", "t1/lead", false, []byte("done it")), 0o600))
 	noErr(t, os.WriteFile(filepath.Join(lead.Inbox(), NewUUID()), taskdir.Message("t1/other-1", "t1/lead", false, []byte("not yours")), 0o600))
 
-	p, err := c.Page(f.e, "t1", "soldier-1", "", "")
+	p, err := c.Page(t.Context(), f.e, "t1", "soldier-1", "", "")
 	noErr(t, err)
 	out := line(p)
 	for _, secret := range []string{key, "s3cretvalue9", "0123456789abcdefghij", "not yours"} {
@@ -54,20 +57,26 @@ func TestConversation(t *testing.T) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
+	given, give := context.WithCancel(t.Context())
+	give()
+	var fresh Transcripts
+	if p, err := fresh.Page(given, f.e, "t1", "soldier-1", "", ""); !errors.Is(err, context.Canceled) || p.Items != nil {
+		t.Errorf("a page given up: %d items, %v", len(p.Items), err)
+	}
 	if turn, err := TurnOf(f.e, "t1", "soldier-1"); err != nil || turn != (Turn{ID: "u1", State: harness.TurnRunning}) {
 		t.Errorf("turn: %+v %v", turn, err)
 	}
-	if _, err := c.Page(f.e, "t1", "soldier-1", "", "0000000000000000:u1"); err == nil {
+	if _, err := c.Page(t.Context(), f.e, "t1", "soldier-1", "", "0000000000000000:u1"); err == nil {
 		t.Error("a cursor of another conversation was taken")
 	}
 	noErr(t, os.Remove(path))
-	p, err = c.Page(f.e, "t1", "soldier-1", tk.UUID, "")
+	p, err = c.Page(t.Context(), f.e, "t1", "soldier-1", tk.UUID, "")
 	noErr(t, err)
 	if p.Unavailable == nil || !p.Unavailable.Terminal || len(p.Cards) != 2 {
 		t.Errorf("no file: %+v", p)
 	}
 	noErr(t, os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness), 0o600))
-	p, err = c.Page(f.e, "t1", "soldier-1", "", "")
+	p, err = c.Page(t.Context(), f.e, "t1", "soldier-1", "", "")
 	noErr(t, err)
 	if p.Unavailable == nil || !strings.Contains(p.Unavailable.Why, "cannot read") {
 		t.Errorf("another harness: %+v", p.Unavailable)
@@ -113,12 +122,12 @@ func TestToolRedaction(t *testing.T) {
 func TestBoundedCut(t *testing.T) {
 	pad := strings.Repeat("x ", toolMax/2-12)
 	for name, s := range map[string]string{
-		"URL":       pad + "psql postgres://app:fakepw12345`db.test/x " + strings.Repeat("y ", redactSlack),
+		"URL":       pad + "psql postgres://app:fakepw12345@db.test/x " + strings.Repeat("y ", redactSlack),
 		"key block": pad + "-----BEGIN PRIVATE KEY-----\n" + strings.Repeat("fakepw/12345\n", redactSlack),
-		"escaped":   pad + `{\\"password\\":\\"fakepw12345\\"}` + strings.Repeat("y ", redactSlack),
+		"escaped":   pad + `{\"password\":\"fakepw12345\"}` + strings.Repeat("y ", redactSlack),
 	} {
 		got, cut := bounded(s, toolMax)
-		if !cut || !strings.HasPrefix(got, pad) || strings.Contains(got, "fakepw") {
+		if !cut || !strings.HasPrefix(got, pad) || !strings.Contains(got[len(pad):], "[red") || strings.Contains(got, "fake") {
 			t.Errorf("%s: cut %v, %d bytes ending %q", name, cut, len(got), got[max(0, len(got)-80):])
 		}
 	}
@@ -144,7 +153,7 @@ func TestConversationMail(t *testing.T) {
 	noErr(t, os.WriteFile(filepath.Join(sd.Outbox(), NewUUID()), []byte("no header"), 0o600))
 	var c Transcripts
 	page := func() string {
-		p, err := c.Page(f.e, "t1", "soldier-1", "", "")
+		p, err := c.Page(t.Context(), f.e, "t1", "soldier-1", "", "")
 		noErr(t, err)
 		b, err := json.Marshal(p)
 		noErr(t, err)
@@ -171,6 +180,100 @@ func TestConversationMail(t *testing.T) {
 	if out = page(); strings.Contains(out, "OUTSIDE") || !strings.Contains(out, "cannot be read") {
 		t.Errorf("linked dirs: %s", out)
 	}
+	if again := page(); again != out {
+		t.Errorf("an unchanged task reads differently: %s, then %s", out, again)
+	}
 	_, err := c.Stamp(f.e, "t1", "soldier-1", "")
 	noErr(t, err)
+}
+
+// TestItemKept: an item is made once for the same content and again when the content changes, as
+// a tool call's does when its result arrives.
+func TestItemKept(t *testing.T) {
+	f := new(Transcripts).follow(harness.Sessions{}, "s")
+	call := harness.Block{ID: "a.0", Type: harness.BlockTool, Name: "Bash", Input: json.RawMessage(`{"password":"fakepw"}`)}
+	first := f.item(call)
+	if again := f.item(call); again.Tool != first.Tool || first.Tool.Input != "password: [redacted]" {
+		t.Errorf("same content: %+v, then %+v", first.Tool, again.Tool)
+	}
+	call.Output, call.Done = "token=fakepw12345", true
+	if got := f.item(call).Tool; !got.Done || got.Output != "token=[redacted]" {
+		t.Errorf("with its result: %+v", got)
+	}
+}
+
+// TestUnclosedQuote: right after what names a credential a quote opens a value, whatever comes
+// first in it, at the cut of a long text and on a screen's last line, closed or not.
+func TestUnclosedQuote(t *testing.T) {
+	pad := strings.Repeat("x ", toolMax/2-40)
+	for _, name := range []string{"password=", "deploy --token ", "Cookie: sid=", "Authorization: Digest response=",
+		"machine a login b password ", "curl -u app:", "Authorization: ApiKey "} {
+		for _, quote := range []string{`"`, "'", `\\"`} {
+			for _, first := range []string{" ", ")", "]", "}", ",", ";", "+", "."} {
+				open := name + quote + first + "fakepw1234"
+				for _, value := range []string{open, open + quote} {
+					cut, _ := bounded(pad+value+" "+strings.Repeat("y ", redactSlack), toolMax)
+					for where, got := range map[string]string{"cut": cut, "screen": Evidence([]string{"ready", value}),
+						"search": redact(maskSpanning(value)), "page": shown(value)} {
+						if strings.Contains(got, "fake") {
+							t.Errorf("%s of %q: %q", where, value, got[max(0, len(got)-60):])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestRedactVariants: every way of naming a credential, with every quoting, and with the value
+// plain, joined from parts, continued over lines, unclosed or cut, shows none of the secret to any
+// reader, and leaves the next command alone.
+func TestRedactVariants(t *testing.T) {
+	const secret, after = "Fk9secret77", "\ngo test ./..."
+	prefixes := []string{"password=", "password: ", "password = ", "deploy --token ", "deploy --password=", "curl -u app:", "curl --user app:",
+		"Cookie: sid=", "Set-Cookie: sid=", "Authorization: ApiKey ", "Authorization: token ", "Authorization: Bearer ", "Authorization: Digest response=",
+		"machine a login b password ", `machine a login "b c" password `, "machine a\n  login b\n  password ", "psql --password \\\n ", "password=\\\n"}
+	quotes := []string{"", `"`, "'", `\"`}
+	pad := strings.Repeat("x ", toolMax/2-60)
+	failed := 0
+	for _, prefix := range prefixes {
+		for _, q := range quotes {
+			values := map[string]string{"plain": q + secret + q, "continued after a part": q + "abc\\\n" + secret + q, "unclosed": q + secret,
+				"continued and unclosed": q + "abc\\\n" + secret}
+			if q != "" {
+				values["joined after"] = q + "abc" + q + secret
+				values["joined before"] = "abc" + q + secret + q
+				for _, first := range []string{" ", ")", "]", "}", ",", ";", "+", "."} {
+					values["opens with "+first] = q + first + secret + q
+					values["unclosed with "+first] = q + first + secret
+				}
+			}
+			for how, value := range values {
+				text := prefix + value
+				closed := !strings.Contains(how, "unclosed")
+				cut, _ := bounded(pad+text+" "+strings.Repeat("y ", redactSlack), toolMax)
+				// A search redacts line by line what maskSpanning left.
+				var searched []string
+				for _, l := range lines(text, 0, 0, SearchMail, time.Time{}) {
+					searched = append(searched, shown(l.text))
+				}
+				got := map[string]string{"page": shown(text), "cut": cut, "screen": Evidence(strings.Split(text, "\n")), "search": strings.Join(searched, "\n")}
+				for where, out := range got {
+					if strings.Contains(out, "secret") {
+						if failed++; failed <= 30 {
+							t.Errorf("%s, %s: %q gives %q", where, how, text, out[max(0, len(out)-70):])
+						}
+					}
+				}
+				if out := shown(text + after); closed && !strings.HasSuffix(out, after) {
+					if failed++; failed <= 30 {
+						t.Errorf("next command: %q gives %q", text+after, out)
+					}
+				}
+			}
+		}
+	}
+	if failed > 0 {
+		t.Errorf("%d failures", failed)
+	}
 }

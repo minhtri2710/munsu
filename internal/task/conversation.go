@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -41,6 +42,8 @@ const (
 	redactSlack = 4 << 10
 	// transcriptsMax is the most session files a Transcripts keeps indexed.
 	transcriptsMax = 32
+	// doneMax is the most text bytes of finished items kept for one session file.
+	doneMax = 4 << 20
 )
 
 // ConversationItem is one thing of a conversation, stripped and redacted.
@@ -61,6 +64,9 @@ type ConversationTool struct {
 	Done   bool   `json:"done"`
 	Failed bool   `json:"failed"`
 }
+
+// atEnd is the time of a card that has none: after everything, and the same at every read.
+var atEnd = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
 
 // cardUnreadable is the card of a record that does not read.
 const cardUnreadable = "unreadable"
@@ -104,24 +110,67 @@ type ConversationPage struct {
 }
 
 // Transcripts keeps the indexes of the session files read lately, so a follow reads only what a
-// file gained. The zero value is ready.
+// file gained, and the items made of their entries, so each is redacted once. The zero value is
+// ready.
 type Transcripts struct {
 	mu    sync.Mutex
-	files map[string]*harness.Transcript
+	files map[string]*indexed
 }
 
-func (c *Transcripts) follow(ss harness.Sessions, path string) *harness.Transcript {
+// indexed is one session file's index and the items already made of its blocks.
+type indexed struct {
+	t    *harness.Transcript
+	mu   sync.Mutex
+	done map[string]doneItem
+	size int
+}
+
+// doneItem is the item of a block whose content hashes to sum.
+type doneItem struct {
+	sum  [sha256.Size]byte
+	item ConversationItem
+}
+
+func (c *Transcripts) follow(ss harness.Sessions, path string) *indexed {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if t := c.files[path]; t != nil {
-		return t
+	if f := c.files[path]; f != nil {
+		return f
 	}
 	if len(c.files) >= transcriptsMax || c.files == nil {
-		c.files = map[string]*harness.Transcript{}
+		c.files = map[string]*indexed{}
 	}
-	t := ss.Follow(path)
-	c.files[path] = t
-	return t
+	f := &indexed{t: ss.Follow(path), done: map[string]doneItem{}}
+	c.files[path] = f
+	return f
+}
+
+// item is itemOf(b), kept while b's content is the same. Who may read it is never kept.
+func (f *indexed) item(b harness.Block) ConversationItem {
+	h := sha256.New()
+	for _, s := range []string{b.Type, b.At.String(), b.Text, b.Name, string(b.Input), b.Output, fmt.Sprint(b.Done, b.Failed)} {
+		fmt.Fprintf(h, "%d:", len(s))
+		io.WriteString(h, s)
+	}
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.done[b.ID]; ok && d.sum == sum {
+		return d.item
+	}
+	it := itemOf(b)
+	// The overhead counts too, so entries with no text do not grow the map for ever.
+	n := 128 + len(it.Text)
+	if it.Tool != nil {
+		n += len(it.Tool.Name) + len(it.Tool.Input) + len(it.Tool.Output)
+	}
+	if f.size+n > doneMax {
+		clear(f.done)
+		f.size = 0
+	}
+	f.done[b.ID], f.size = doneItem{sum, it}, f.size+n
+	return it
 }
 
 // conversationSource is where the conversation of one seat of one run is, or why there is none.
@@ -194,7 +243,7 @@ func (c *conversationSource) epoch() string {
 var errConversationMoved = &refusal.Refusal{Why: "the conversation moved on since that page was read", Step: "open the conversation again"}
 
 // Page is the page of seat name before cursor before, "" for the newest.
-func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPage, error) {
+func (c *Transcripts) Page(ctx context.Context, e Env, id, name, uuid, before string) (ConversationPage, error) {
 	src, err := conversationOf(e, id, name, uuid)
 	if err != nil {
 		return ConversationPage{}, err
@@ -206,7 +255,8 @@ func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPa
 		if before != "" && !ok {
 			return ConversationPage{}, errConversationMoved
 		}
-		w, err := c.follow(src.store, src.path).Page(at, conversationEntries)
+		f := c.follow(src.store, src.path)
+		w, err := f.t.Page(at, conversationEntries)
 		switch {
 		case errors.Is(err, harness.ErrMoved):
 			return ConversationPage{}, errConversationMoved
@@ -215,8 +265,12 @@ func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPa
 		case err != nil:
 			return ConversationPage{}, err
 		}
+		// An entry takes a while to redact, and nobody reads a page that was given up.
 		for _, b := range w.Blocks {
-			p.Items = append(p.Items, itemOf(b))
+			if err := ctx.Err(); err != nil {
+				return ConversationPage{}, err
+			}
+			p.Items = append(p.Items, f.item(b))
 		}
 		p.Last, until = w.Last, w.Next
 		if w.Older != "" {
@@ -309,9 +363,9 @@ func (c *conversationSource) cards(e Env, since, until time.Time) ([]Conversatio
 	}
 	handins, err := HandInCards(e, c.t.ID, c.t.UUID, c.seat)
 	// The conversation and its mail still show when a record of the task does not read.
-	if err != nil {
+	if err != nil && until.IsZero() {
 		e.warn("conversation of " + c.t.tag(c.seat) + ": " + err.Error())
-		out = append(out, ConversationCard{ID: "handins", At: time.Now().UTC(), Type: cardUnreadable, Text: "hand-ins and verdicts cannot be read"})
+		out = append(out, ConversationCard{ID: "handins", At: atEnd, Type: cardUnreadable, Text: "hand-ins and verdicts cannot be read"})
 	}
 	for _, h := range handins {
 		if !h.At.Before(since) && (until.IsZero() || h.At.Before(until)) {
@@ -613,7 +667,7 @@ func TurnOf(e Env, id, name string) (Turn, error) {
 	if err != nil || src.none != nil {
 		return Turn{State: harness.TurnUnknown}, err
 	}
-	state, at, err := turnIndex.follow(src.store, src.path).LastTurn()
+	state, at, err := turnIndex.follow(src.store, src.path).t.LastTurn()
 	if errors.Is(err, harness.ErrNoSessionFile) {
 		err = nil
 	}
