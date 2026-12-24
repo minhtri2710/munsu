@@ -164,7 +164,7 @@ func readPins(t *testing.T) map[string]pin {
 func TestVendorPins(t *testing.T) {
 	pins := readPins(t)
 	seen := 0
-	for name, a := range assets() {
+	for name, a := range assets().files {
 		if !strings.HasPrefix(name, "vendor/") {
 			continue
 		}
@@ -182,8 +182,8 @@ func TestVendorPins(t *testing.T) {
 	if seen != len(pins) {
 		t.Errorf("%d pins, %d embedded vendored files; drop the pins of files no longer vendored", len(pins), seen)
 	}
-	for _, want := range []string{"vendor/htmx/htmx.min.js", "vendor/xterm/xterm.js", "vendor/xterm/xterm.css", "vendor/addon-fit/addon-fit.js"} {
-		if _, ok := assets()[want]; !ok {
+	for _, want := range []string{"vendor/htm/standalone.module.js", "vendor/htmx/htmx.min.js", "vendor/xterm/xterm.js", "vendor/xterm/xterm.css", "vendor/addon-fit/addon-fit.js"} {
+		if _, ok := assets().files[want]; !ok {
 			t.Errorf("%s is not embedded", want)
 		}
 	}

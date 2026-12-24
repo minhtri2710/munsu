@@ -1,0 +1,305 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/snapshot"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/taskdir"
+)
+
+type hubEvent struct {
+	event string
+	data  string
+}
+
+// window opens a workspace window's stream as c and gives its events, closed when it ends.
+func window(t *testing.T, c *http.Client, base string, hdr map[string]string) (<-chan hubEvent, context.CancelFunc) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	req, err := http.NewRequestWithContext(ctx, "GET", base+"/ui/events", nil)
+	noErr(t, err)
+	req.Header.Set("Accept", "text/event-stream")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	res, err := c.Do(req)
+	noErr(t, err)
+	if res.StatusCode != 200 {
+		t.Fatalf("stream: %d", res.StatusCode)
+	}
+	out := make(chan hubEvent, 256)
+	go func() {
+		defer close(out)
+		defer res.Body.Close()
+		sc := bufio.NewScanner(res.Body)
+		sc.Buffer(nil, 1<<20)
+		var ev hubEvent
+		for sc.Scan() {
+			switch k, v, _ := strings.Cut(sc.Text(), ": "); k {
+			case "event":
+				ev.event = v
+			case "data":
+				ev.data = v
+			case "":
+				if ev.event != "" {
+					out <- ev
+				}
+				ev = hubEvent{}
+			}
+		}
+	}()
+	return out, cancel
+}
+
+// nextEvent is the window's next event whose text holds every one of want, within 5 seconds.
+func nextEvent(t *testing.T, in <-chan hubEvent, want ...string) hubEvent {
+	t.Helper()
+	after := time.After(5 * time.Second)
+	for {
+		select {
+		case ev, ok := <-in:
+			if !ok {
+				t.Fatalf("the stream ended before %q", want)
+			}
+			hit := true
+			for _, w := range want {
+				hit = hit && strings.Contains(ev.event+" "+ev.data, w)
+			}
+			if hit {
+				return ev
+			}
+		case <-after:
+			t.Fatalf("no event with %q", want)
+		}
+	}
+}
+
+func connOf(t *testing.T, ev hubEvent) string {
+	t.Helper()
+	var v struct{ Conn string }
+	noErr(t, json.Unmarshal([]byte(ev.data), &v))
+	return v.Conn
+}
+
+// TestHub: one stream carries a window's tree and channels. Only the principal that opened it
+// sets its channels, a late list changes nothing, a kept channel stays open, a removed one has
+// cleaned up before its seat opens again, a stuck one stalls no other, and a lost permission or
+// sign-in ends what it covered.
+func TestHub(t *testing.T) {
+	home := store.Home{Root: t.TempDir()}
+	s, h, err := newServer(Config{Home: home, Load: func() (task.Env, error) { return task.Env{}, errors.New("unused") },
+		Auth: func(k string) bool { return k == token || k == "other-token" }, Log: log.New(io.Discard, "", 0), TermPoll: 10 * time.Millisecond})
+	noErr(t, err)
+	var opened, open atomic.Int32
+	var permitted atomic.Bool
+	permitted.Store(true)
+	s.channels["view"] = func(_ context.Context, _ who, c channel) (feed, *notice) {
+		if c.Seat == "none" {
+			return feed{}, &notice{Why: "no such seat", Step: "choose another"}
+		}
+		return feed{allowed: permitted.Load, lost: notice{Why: "not allowed now"}, run: func(ctx context.Context, send func(string, any) bool) {
+			n := opened.Add(1)
+			if now := open.Add(1); now > 1 && c.Seat == "one" {
+				t.Errorf("%d views of one seat at once", now)
+			}
+			defer open.Add(-1)
+			send("page", fmt.Sprintf("open-%d", n))
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+		}}, nil
+	}
+	s.channels["stuck"] = func(context.Context, who, channel) (feed, *notice) {
+		return feed{run: func(ctx context.Context, _ func(string, any) bool) { <-ctx.Done() }}, nil
+	}
+	s.channels["panics"] = func(context.Context, who, channel) (feed, *notice) {
+		return feed{run: func(context.Context, func(string, any) bool) { panic("boom") }}, nil
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+
+	same := map[string]string{"Origin": srv.URL, "Sec-Fetch-Site": "same-origin"}
+	browser := client(t)
+	if res, _ := do(t, browser, srv.URL, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
+		t.Fatalf("sign-in: %d", res.StatusCode)
+	}
+	set := func(c *http.Client, conn string, hdr map[string]string, rev int, channels ...channel) int {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"rev": rev, "channels": channels})
+		req, _ := http.NewRequest("POST", srv.URL+"/ui/events/"+conn, strings.NewReader(string(b)))
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		res, err := c.Do(req)
+		noErr(t, err)
+		res.Body.Close()
+		return res.StatusCode
+	}
+
+	in, stop := window(t, browser, srv.URL, nil)
+	defer stop()
+	conn := connOf(t, nextEvent(t, in, "conn"))
+	nextEvent(t, in, "tree", `"runs"`)
+	one := channel{Key: "1", Kind: "view", Task: "t", Seat: "one"}
+	for _, c := range []struct {
+		name string
+		c    *http.Client
+		conn string
+		hdr  map[string]string
+		code int
+	}{
+		{"another principal", client(t), conn, map[string]string{"Authorization": "Bearer other-token"}, 404},
+		{"another origin", browser, conn, map[string]string{"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"}, 403},
+		{"no such stream", browser, "guess", same, 404},
+		{"its own window", browser, conn, same, 204},
+	} {
+		if got := set(c.c, c.conn, c.hdr, 2, one); got != c.code {
+			t.Errorf("%s: %d, want %d", c.name, got, c.code)
+		}
+	}
+	nextEvent(t, in, `"key":"1"`, "open-1")
+	if got := set(browser, conn, same, 2); got != 409 {
+		t.Errorf("a late list: %d, want 409", got)
+	}
+	if got := set(browser, conn, same, 3, one, channel{Key: "2", Kind: "stuck"}, channel{Key: "3", Kind: "panics"}, channel{Key: "4", Kind: "view", Seat: "none"}, channel{Key: "5", Kind: "nothing"}); got != 204 {
+		t.Fatalf("add channels: %d", got)
+	}
+	// Channels run at once, so their events come in any order.
+	refused := map[string]string{"3": "hit an error", "4": "no such seat", "5": "no live view"}
+	for len(refused) > 0 {
+		ev := nextEvent(t, in, "ch", `"event":"refused"`)
+		var v struct {
+			Key  string
+			Data notice
+		}
+		noErr(t, json.Unmarshal([]byte(ev.data), &v))
+		if want, ok := refused[v.Key]; !ok || !strings.Contains(v.Data.Why, want) {
+			t.Errorf("channel %s refused with %q, want %q", v.Key, v.Data.Why, want)
+		}
+		delete(refused, v.Key)
+	}
+	if n := opened.Load(); n != 1 {
+		t.Errorf("a kept channel opened %d times", n)
+	}
+	// The same seat under a new key opens only after the old view is gone, which run checks.
+	set(browser, conn, same, 4, channel{Key: "6", Kind: "view", Task: "t", Seat: "one"})
+	nextEvent(t, in, `"key":"6"`, "open-2")
+	permitted.Store(false)
+	nextEvent(t, in, `"key":"6"`, "refused", "not allowed now")
+
+	// One channel past the cap is refused, the last within it is not.
+	permitted.Store(true)
+	var many []channel
+	for i := range hubChannels + 1 {
+		many = append(many, channel{Key: fmt.Sprint("m", i), Kind: "view", Task: "t", Seat: fmt.Sprint("s", i)})
+	}
+	set(browser, conn, same, 5, many...)
+	nextEvent(t, in, fmt.Sprintf(`"key":"m%d"`, hubChannels), "refused", "live views")
+
+	// A HEAD answers at once, and a window over the cap is told so.
+	if res, _ := do(t, browser, srv.URL, call{"HEAD", "/ui/events", nil, nil}); res.StatusCode != 200 {
+		t.Errorf("HEAD: %d", res.StatusCode)
+	}
+	bearer := map[string]string{"Authorization": "Bearer other-token"}
+	for i := range hubWindows + 1 {
+		w, end := window(t, client(t), srv.URL, bearer)
+		defer end()
+		if i < hubWindows {
+			nextEvent(t, w, "conn")
+		} else {
+			nextEvent(t, w, "end", "already live")
+		}
+	}
+
+	if res, _ := do(t, browser, srv.URL, call{"POST", "/logout", same, nil}); res.StatusCode != 303 {
+		t.Fatalf("sign-out: %d", res.StatusCode)
+	}
+	nextEvent(t, in, "end", "signedOut")
+	for range in {
+	}
+	if n := open.Load(); n != 0 {
+		t.Errorf("%d views left open after the stream ended", n)
+	}
+	if s.hub.of(conn, who{}) != nil {
+		t.Error("the ended stream is still registered")
+	}
+}
+
+// TestTurnState: a seat shows only what its records prove, and unknown otherwise.
+func TestTurnState(t *testing.T) {
+	alive := func(turn string) snapshot.Seat {
+		return snapshot.Seat{State: snapshot.SeatAlive, Harness: "claude", Turn: turn}
+	}
+	codex := alive(snapshot.TurnDone)
+	codex.Harness = "codex"
+	flagged := alive(snapshot.TurnBusy)
+	flagged.Attention = "needs_input"
+	for _, c := range []struct {
+		name     string
+		seat     snapshot.Seat
+		headless bool
+		want     string
+	}{
+		{"a turn began", alive(snapshot.TurnBusy), false, seatRunning},
+		{"a turn ended", alive(snapshot.TurnDone), false, seatIdle},
+		{"a turn ended, of a harness that reports no start", codex, false, seatUnknown},
+		{"no turn yet", alive(snapshot.TurnIdle), false, seatIdle},
+		{"nothing reported", alive(""), false, seatUnknown},
+		{"its turn failed", alive(snapshot.TurnFailed), false, seatUnknown},
+		{"a dialog", alive(snapshot.TurnInput), false, seatWaiting},
+		{"flagged", flagged, false, seatWaiting},
+		{"a headless run", alive(""), true, seatRunning},
+		{"its host cannot be read", snapshot.Seat{State: snapshot.SeatUnknown, Turn: snapshot.TurnBusy}, false, seatUnknown},
+		{"its process is gone", snapshot.Seat{State: snapshot.SeatDead, Turn: snapshot.TurnBusy}, false, seatExited},
+	} {
+		if got, _ := turnState(c.seat, c.headless, func(h string) bool { return task.ReportsTurns(task.Env{Home: store.Home{Root: t.TempDir()}}, h) }); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+	reader := snapshot.Task{Rounds: []snapshot.Round{{N: 1, Reasons: []snapshot.Reason{{Seat: "r", Verdict: taskdir.VerdictFail}, {Seat: "gone", Verdict: taskdir.VerdictAbsent}}}}}
+	if verdictOf(reader, "r") != "FAIL" || verdictOf(reader, "gone") != "" || verdictOf(reader, "w") != "" {
+		t.Error("a seat's verdict is its own, and an absent reader gave none")
+	}
+}
+
+// TestWorkspacePage: the page loads every module from one build under the page policy, the tree
+// reads while config.yaml does not load, and an action answers a component in JSON.
+func TestWorkspacePage(t *testing.T) {
+	srv, _ := workbench(t)
+	auth := map[string]string{"Authorization": "Bearer " + token}
+	res, body := do(t, client(t), srv.URL, call{"GET", "/ui/shell", auth, nil})
+	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != csp || strings.Contains(body, "style=") {
+		t.Fatalf("workspace: %d %v", res.StatusCode, res.Header)
+	}
+	for _, a := range append(uiAssets(".js"), uiAssets(".css")...) {
+		if !strings.Contains(body, `href="`+assetURL(a)+`"`) {
+			t.Errorf("the page does not name %s", a)
+		}
+	}
+	_, body = do(t, client(t), srv.URL, call{"GET", "/ui/tree", auth, nil})
+	var v treeView
+	noErr(t, json.Unmarshal([]byte(body), &v))
+	if len(v.Runs) != 1 || v.Runs[0].ID != "fix.login" || v.Runs[0].UUID != "u-1" || !v.Runs[0].Live || len(v.Runs[0].Observed) != 1 || len(v.Notes) == 0 {
+		t.Errorf("tree: %s", body)
+	}
+	res, body = do(t, client(t), srv.URL, call{"POST", "/tasks/fix.login/review", map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}, nil})
+	var o outcome
+	noErr(t, json.Unmarshal([]byte(body), &o))
+	if res.StatusCode != 500 || o.Kind != kindError || o.Step == "" {
+		t.Errorf("an action in JSON: %d %s", res.StatusCode, body)
+	}
+}
