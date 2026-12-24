@@ -565,7 +565,7 @@ func TestTaskActions(t *testing.T) {
 			dirs, err := filepath.Glob(r.h.Done("fix.login.*"))
 			noErr(t, err)
 			noErr(t, exec.Command("cp", "-Rp", dirs[0], r.h.Tasks("fix.login")).Run())
-		}, home, 200, []string{"data-task=\"fix.login\""}, []string{"data-archived=\"fix.login\""}},
+		}, home, 200, []string{"active tasks</dt><dd>1<"}, []string{"data-archived=\"fix.login\""}},
 		{"a stopped run opened by its uuid stays on that run", func() { noErr(t, os.RemoveAll(r.h.Tasks("fix.login"))) }, func() call { return call{"GET", "/tasks/fix.login?uuid=" + run, nil, nil} }, 200,
 			[]string{"pill-stopped", "read-only", "hx-get=\"/tasks/fix.login?uuid={run}\"", "href=\"/tasks/fix.login/handin/" + r.sha + "?uuid={run}\""},
 			[]string{"/stop/preview", "/review\"", "action=\"/send\""}},
