@@ -93,7 +93,7 @@ function Tab({ tab, style, visible, focused, on, phone }) {
   };
   // What had the focus here can go, as a message box does once its run stops; the tab keeps the focus.
   const left = ({ target }) => requestAnimationFrame(() => { if (!target.isConnected && document.activeElement === document.body) toTab(); });
-  return html`<div class="tab-body" role="tabpanel" onFocusOut=${left} id=${"body-" + tab.id} aria-label=${titleOf(tab)} hidden=${!visible} style=${style} data-tab=${tab.id}><${Guard}>${body()}<//></div>`;
+  return html`<div class="tab-body" role="tabpanel" onfocusout=${left} id=${"body-" + tab.id} aria-label=${titleOf(tab)} hidden=${!visible} style=${style} data-tab=${tab.id}><${Guard}>${body()}<//></div>`;
 }
 
 const paneAt = (e) => L.leaves(ws.layout.root).find((p) => {
