@@ -404,6 +404,17 @@ func once(s *Sys, p point, fn func()) {
 }
 
 // leadless drops the harness from duo's roles, so they run the lead's.
+// noOtherHarness shadows each built-in adapter in the home with one whose version command does
+// not exist, so none installed on the machine running the test counts.
+func (f *fixture) noOtherHarness() {
+	for _, n := range []string{"claude", "codex", "omp", "pi"} {
+		body := strings.Replace(strings.Replace(fakeHarness, "name: fake", "name: "+n, 1), "[echo, \"1.0\"]", "[no-such-program]", 1)
+		if err := os.WriteFile(f.e.Home.Harnesses(n+".yaml"), []byte(body), 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
 func (f *fixture) leadless() {
 	if err := os.WriteFile(f.e.Home.Layouts("duo.yaml"), []byte(strings.ReplaceAll(duo, "harness: fake, ", "")), 0o600); err != nil {
 		f.t.Fatal(err)
@@ -737,10 +748,32 @@ func TestStartRefusals(t *testing.T) {
 			f.e.Config.Defaults.Roles = map[string]config.Role{"reviewer": {Harness: config.Names{"fake"}}}
 		}, "t1", ""},
 		{"pick with no live pass", 0, func(f *fixture) {
+			f.noOtherHarness()
 			f.leadless()
 			f.pick = func(c []string) (string, error) { return c[0], nil }
 			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
-		}, "t1", "no installed adapter has a live pass; run munsu harness verify <name>"},
+		}, "t1", "no installed harness has a live pass; run munsu harness verify fake --project p"},
+		{"pick with two installed and no live pass", 0, func(f *fixture) {
+			f.noOtherHarness()
+			f.leadless()
+			f.pick = func(c []string) (string, error) { return c[0], nil }
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
+		}, "t1", "no installed harness has a live pass; run munsu harness verify fake --project p, or munsu harness verify fake2 --project p"},
+		{"pick with the only installed harness below min_version", 0, func(f *fixture) {
+			f.noOtherHarness()
+			f.leadless()
+			f.pick = func(c []string) (string, error) { return c[0], nil }
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(fakeHarness+"min_version: \"9.0\"\n"), 0o600)
+		}, "t1", "no installed harness has a live pass; upgrade fake"},
+		{"pick with no harness installed", 0, func(f *fixture) {
+			f.noOtherHarness()
+			f.leadless()
+			f.pick = func(c []string) (string, error) { return c[0], nil }
+			os.WriteFile(f.e.Home.Verified(), nil, 0o600)
+			os.WriteFile(f.e.Home.Harnesses("fake.yaml"), []byte(strings.Replace(fakeHarness, "[echo, \"1.0\"]", "[no-such-program]", 1)), 0o600)
+		}, "t1", "no harness is installed; install one that munsu knows (claude, codex, fake, omp, pi), then run munsu harness verify for it"},
 		{"pick among live passes", 0, func(f *fixture) {
 			f.leadless()
 			f.pick = func(c []string) (string, error) { return c[0], nil }

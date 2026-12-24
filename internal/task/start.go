@@ -1223,10 +1223,35 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", &refusal.Refusal{Why: "no installed adapter has a live pass", Step: "run " + VerifyCmd("<name>", "", "", false)}
+		return "", "", noLivePass(adapters, names, o)
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
+}
+
+// noLivePass is why the Human has no harness to pick, with a whole command for each one that
+// could be verified: those whose version command answers with a version start runs.
+func noLivePass(adapters []*harness.Adapter, known []string, o StartOpts) error {
+	var verify, upgrade []string
+	for _, a := range adapters {
+		ver, err := a.Version()
+		if err != nil {
+			continue
+		}
+		if p := a.TooOld(ver); p != nil {
+			upgrade = append(upgrade, p.Step)
+			continue
+		}
+		verify = append(verify, VerifyCmd(a.Name, o.Layout, o.Project, false))
+	}
+	why := "no installed harness has a live pass"
+	switch {
+	case len(verify) > 0:
+		return &refusal.Refusal{Why: why, Step: "run " + strings.Join(verify, ", or ")}
+	case len(upgrade) > 0:
+		return &refusal.Refusal{Why: why, Step: strings.Join(upgrade, ", or ")}
+	}
+	return &refusal.Refusal{Why: "no harness is installed", Step: "install one that munsu knows (" + strings.Join(known, ", ") + "), then run munsu harness verify for it"}
 }
 
 // adopt returns the caller's pane address, or the zero Addr when it runs in no pane or there is
