@@ -2,7 +2,6 @@ package web
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -41,12 +40,12 @@ func whoOf(r *http.Request) who {
 const principalHeader = "X-Munsu-Principal"
 
 // marker names p to its own pages, so one that held a principal's data drops it once another
-// answers. It is a hash under a key of this process, says nothing of the credential, and nothing
-// accepts it as one; a restart of serve changes it.
+// answers. It names the home and the build too: another home's serve, or another build's, takes
+// its pages anew, and a restart of the same serve keeps them. It says nothing of the credential,
+// and nothing accepts it as one.
 func (s *server) marker(p who) string {
-	m := hmac.New(sha256.New, s.markerKey)
-	fmt.Fprintf(m, "%t %q", p.local, p.device)
-	return hex.EncodeToString(m.Sum(nil))[:32]
+	m := sha256.Sum256(fmt.Appendf(nil, "%q %s %t %q", s.cfg.Home.Root, assets().hash, p.local, p.device))
+	return hex.EncodeToString(m[:16])
 }
 
 // live reports whether a principal is still admitted: this machine always, a device until it is

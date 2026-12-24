@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -131,6 +132,23 @@ func TestAdmission(t *testing.T) {
 	here, there := lan.do(with(loopPeer, nil)).Header().Get(principalHeader), lan.do(with(loopPeer, nil, paired...)).Header().Get(principalHeader)
 	if here == "" || there == "" || here == there || strings.Contains(there, paired[0].Value) {
 		t.Errorf("markers: this machine %q, a device %q", here, there)
+	}
+	// A restart of serve on the same home keeps both; another home's serve on the same port has its own.
+	again := newLone(t, lan.home, &LAN{Devices: device.NewStore(lan.home), Pairing: lan.pairing, URL: lanURL})
+	for _, c := range []struct {
+		name string
+		rig  *lanRig
+		in   lanReq
+		mark string
+		same bool
+	}{
+		{"this machine after a restart", again, with(loopPeer, nil), here, true},
+		{"a device after a restart", again, with(loopPeer, nil, paired...), there, true},
+		{"this machine on another home", lone, with(loopPeer, nil), here, false},
+	} {
+		if got := c.rig.do(c.in).Header().Get(principalHeader); got == "" || (got == c.mark) != c.same {
+			t.Errorf("marker of %s: %q, before %q", c.name, got, c.mark)
+		}
 	}
 }
 

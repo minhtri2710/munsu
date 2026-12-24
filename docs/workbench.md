@@ -116,8 +116,10 @@ not ready. A task the queue holds shows in the tree as queued.
 **Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
 and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live
 views a window, 8 windows for this machine, 8 for each paired device and 64 in all, and a view over that says so in its place.
-A page refreshes only while its tab is on screen. When its device is unpaired, or serve
-restarts, the window drops what it shows and its unsent drafts, then loads again.
+A page refreshes only while its tab is on screen. When serve restarts, the window keeps its page and
+unsent drafts and its live views come back; a terminal that takes keys waits for **Reopen terminal**.
+When its device is unpaired, or a serve of another build or home answers, the window drops what it
+shows and its unsent drafts, then loads again.
 
 ### Workflows
 

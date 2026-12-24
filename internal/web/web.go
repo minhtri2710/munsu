@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/rand"
 	"errors"
 	"log"
 	"net/http"
@@ -63,9 +62,7 @@ type server struct {
 	// access is who else than this machine reads conversations.
 	access accessCache
 	hub    hub
-	// markerKey keys marker.
-	markerKey []byte
-	tree      treeCache
+	tree   treeCache
 	// channels are the live views a workspace window can open, by kind.
 	channels map[string]opener
 }
@@ -84,8 +81,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 		return nil, nil, errors.New("web: LAN needs Devices, Pairing and URL")
 	}
 	s := &server{cfg: c, terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
-		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
-	rand.Read(s.markerKey)
+		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
 	s.channels["terminal"] = s.openTerminal
 	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
