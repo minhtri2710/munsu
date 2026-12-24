@@ -13,12 +13,11 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
 ## What it covers
 
 - `specs/loop.spec.js` runs a full fake-seat loop:
-  - start a task from the start form; the task list updates without a reload;
+  - start a task from the New task dialog; the tree shows it without a reload;
   - watch the seat come up and the journal stream live;
   - open the seat terminal and type into the real tmux seat: `tmux capture-pane` on the rig's
     socket shows the text, and `munsu ls --json` and the page's hold pill show the seat on hold
     while typing and off hold after;
-  - use the key bar (Ctrl+g, Esc, Up, Enter) and check the bytes in the pane;
   - send the seat a message, which the seat reads into `FAKE_DIR/inbox` on its doorbell and
     answers with a hand-in;
   - read the seat inbox, then the hand-in's diff and required checks;
@@ -30,9 +29,9 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   With the reader's FAIL and its filled Dismiss form on the page, the spec waits for a swap of
   the task state (the seat name `reviewer-1.r1` has a dot, as task ids do), then checks that the
   form and its text survived, that nothing sits outside the layout (no htmx preserve pantry),
-  and that the dismissal posts in place with no navigation. The hand-in's diff is checked file by
-  file (file list, collapse, expand), and the ack names the message, not its internal id. The
-  spec also opens the start via the task filter and the go-to palette.
+  and that the dismissal posts in place with no navigation. The hand-in opens in the changes
+  panel with its file's diff and its checks, and the ack names the message, not its internal id. The
+  second test finds its task with the tree's filter and the go-to palette.
 - `specs/loop.spec.js` also starts a task from the CLI, opens its page, previews a stop, then runs
   `munsu stop` from the CLI: the pill, journal and actions follow it live, the stale preview
   goes, and the send form is gone, with no reload.
@@ -54,6 +53,19 @@ the test, except the one 401, 404 or 409 a spec names just before the step that 
   `--lan`, the inbox of every task, a missing page and, on the desktop, the keyboard shortcuts
   (`?`, `g t`, `g i`, `/`, Ctrl K and Esc). It also searches for a word in a task's brief, live
   and stopped, and opens the hit's task page.
+
+- `specs/tabs.spec.js` opens two pages of one kind as tabs: every form acts on the task of its own tab
+  and answers there, a refresh keeps the typed text, caret and focus, hidden and closed tabs ask for
+  nothing, and a sign-in that ended is seen though the element that asked is gone.
+- `specs/panes.spec.js` splits, resizes and moves tabs between panes, reloads the layout, follows the
+  banner, breaks one part on purpose, and runs two windows of four live panes over one stream each.
+- `specs/empty.spec.js` serves a home of its own with no project, then one whose tasks cannot be read.
+- `specs/shell.spec.js`, `changes.spec.js`, `terminal.spec.js`, `conversation.spec.js` and
+  `composer.spec.js` cover the event stream, the changes panel, the terminal, the conversation and the
+  message box.
+
+`workspace.js` holds how a spec reaches a page, a task and an agent on a phone and on a desktop. A tab
+puts its own prefix on the ids of the page in it, so a spec names one as `[id$=__outcome]`.
 
 ## Prerequisites
 

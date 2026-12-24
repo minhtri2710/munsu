@@ -1,9 +1,10 @@
 # Browser workbench
 
 `munsu serve` also serves a browser workbench at `/`: the tasks, seats, review rounds, seat terminals,
-mail and hand-ins that the CLI shows, in a page that works on a desktop and on a phone. It is
-rendered on the server (templ) and updated with htmx and server-sent events; its scripts (htmx,
-and Preact with htm for the workspace) are embedded in the binary, so it loads nothing from the network. Every
+mail and hand-ins that the CLI shows, in one [workspace](#the-workspace) that works on a desktop and
+on a phone. The workspace is drawn in the browser (Preact with htm); the pages in its tabs are
+rendered on the server (templ), and htmx sends their forms and refreshes. The scripts are embedded in
+the binary, so it loads nothing from the network. Every
 action calls the same `task` functions as the matching command, so it has the same checks,
 refusals and caps; a refusal shows its why and its next step.
 
@@ -49,7 +50,7 @@ to all ports on the same host. The session lives in serve's memory, so a restart
 serve or **Sign out** ends it, and the token itself is not kept. A session is bound to the token that opened it, so a SIGHUP reload that
 rotates the token ends it. A request that sends
 `Authorization: Bearer <api-token>` is admitted without a session. Any other request without
-credentials (an htmx call, a `fetch`, a post) gets `401`.
+credentials (a `fetch`, a post) gets `401`.
 
 With `--lan` the API token is accepted only from a loopback address; a paired device signs in with its
 own cookie instead (see [below](#devices)).
@@ -58,25 +59,60 @@ own cookie instead (see [below](#devices)).
 
 | Path | View |
 | --- | --- |
-| `/` | Tasks |
+| `/` | The workspace as you left it; in a tab, the overview |
 | `/tasks/{id}` | One task |
+| `/tasks/{id}/seats/{seat}/chat` | A seat's [conversation](#conversations) and [composer](#composer) |
 | `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
 | `/tasks/{id}/handin/{sha}` | A task with its [Changes panel](#changes-panel) at that hand-in; `?file=` opens a file's diff |
 | `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
 | `/workflows/create`, `/workflows/edit/{name}` | The workflow editor |
+| `/reviews`, `/agents` | Runs with a hand-in; the seats of live runs |
+| `/activity`, `/cost`, `/search` | Events of every run; spend and budgets; text search |
 | `/schedules` | Scheduled tasks |
 | `/devices` | Paired devices |
+| `/settings` | Conversations on paired devices, the keyboard shortcuts, **Sign out** |
 
-### Tasks
+Each address opens the workspace with that page as a tab, so links and bookmarks work; `?uuid=` pins
+one run of a task id.
 
-The list shows each live task's id, project, layout, host, parent and the sha of a hand-in no round
-reviews (unreviewed, never a PASS), from the same scan as `GET /v1/tasks`; it refreshes every 5
-seconds and notes how many task records it could not read. **Start a task** is
-`munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is chosen from
-`config.yaml`'s projects. A started task answers `201` with a link to it, a task the queue holds
-`202`. Like the CLI, it refuses with `409` while the home's watcher is not ready.
+### The workspace
+
+**The tree** on the left lists projects, their tasks and each task's agents, with a child task under
+the agent that started it, and each project's newest stopped runs folded at its end. Filter it by text,
+or show **All**, **Needs you**, **In progress** or **Done**, each with its count. A row's menu holds,
+releases, restarts, reviews, stops and pins; pins stay in that browser. A home with no project says
+how to add one.
+
+**An agent's state** is what munsu's records prove. Running and idle need a harness that reports both
+the start and the end of a turn; codex reports only the end, so its live seats read **unknown**, as does
+a seat whose pane host cannot be read. **Waiting** is a dialog or limit munsu recognized, which needs a
+running watcher, so no such mark does not prove that nobody waits.
+
+**Tabs and panes.** A choice opens as a tab, or goes to the tab that already shows it. A window at least
+900 px wide splits right or down into up to four panes; drag a tab to another pane or use the pane's
+menu, and drag the line between panes or use the arrow keys on it. Moving a tab keeps what is typed in
+it. The layout stays in that browser, without search text. The browser's back and forward go through the tabs you visited.
+**Changes** opens the [Changes panel](#changes-panel), which is hidden at first. A banner names a task
+that waits on you and is not on screen.
+
+**Keys.** `Ctrl K` or `⌘ K` goes to a task, agent, page or action, `/` filters the tree and `?` lists the
+rest. In a seat's terminal the keys are the seat's. The theme follows the system's light or dark setting.
+
+**On a phone** the tasks are a list of cards with a bar for the inbox, a new task, workflows and the
+other pages, and a tab fills the screen.
+
+**New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
+chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
+not ready. A task the queue holds shows in the tree as queued.
+
+**Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
+and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live
+views a window, 8 windows a sign-in or device and 64 in all, and a view over that says so in its place.
+A page refreshes only while its tab is on screen. When the sign-in ends or another takes its place, the
+window drops what it shows and its unsent drafts, then reloads or goes to the sign-in page. A restart of
+serve counts as another sign-in.
 
 ### Workflows
 
@@ -133,7 +169,7 @@ schedule can still be removed if its files can be read and its name is valid.
 
 ### Search
 
-`/search` (in the sidebar, the go-to palette and on the task board) finds a line of text in the
+`/search` (**Search** in the go-to palette, or under **More** on a phone) finds a line of text in the
 briefs, mail, hand-ins, reviews, check results and journals of live and stopped tasks, filtered by
 project, task and kind. It reads what [`munsu search`](flows.md#search-task-text) reads, with the
 same matching, redaction and limits, except that it never searches conversations with agents: a
@@ -169,10 +205,9 @@ watcher that is not running, a config that does not load), and:
   `munsu stop <id> --discard --dry-run`. It lists what the stop would stop and delete and offers a
   confirm form that stops that run, by its uuid. If the id names another run by then, the stop is
   refused and asks for a new preview.
-- **Journal**: the live event journal (`events.jsonl`), followed over server-sent events from
-  `/tasks/{id}/events?follow=1&uuid=...`, the same stream as `GET /v1/tasks/{id}/events` (see
-  [Task events](api.md#task-events)) behind the workbench's own sign-in. The page's state section
-  reloads when an event arrives. A stopped task's page shows its record read-only.
+- **Journal**: the live event journal (`events.jsonl`), followed over the window's
+  event stream with the events of `GET /v1/tasks/{id}/events` (see
+  [Task events](api.md#task-events)). The page's state section reloads when an event arrives. A stopped task's page shows its record read-only.
 - The task's lead inbox and a send form (see [Mail](#mail)).
 
 Action results show in the page, not as a new one, with the status the CLI's outcome maps to:
@@ -365,7 +400,7 @@ munsu device revoke <id>       # unpair; a running serve refuses its next reques
 
 The **Revoke** button on the Devices page does the same, and so does a paired device's own **Sign
 out**. A revoked device's requests get `401` (a page navigation goes to the sign-in page); serve
-also ends the device's open terminal stream. An unknown id is refused with the step
+also ends the device's open event streams. An unknown id is refused with the step
 `munsu device list`. A seat cannot list or revoke devices.
 
 ## Security model
@@ -402,7 +437,8 @@ another host, such as a desktop app, can mount it. `Config` needs:
 | `Log` | The logger. |
 
 Optional: `Events` (an `http.Handler` for a task's journal, mounted at `/tasks/{id}/events`; without
-it the task page does not stream), `TermPoll` and `TermIdle` (the terminal's poll interval and idle
+it the task page does not stream), `Activity` (the same for every run's events, at
+`/activity/events`), `TermPoll` and `TermIdle` (the terminal's poll interval and idle
 time), and `LAN` (pairing; `nil` leaves every request as a loopback-only host serves it). `New`
 refuses a `Config` missing a required field. The boundary test in
 [`internal/boundaries_test.go`](../internal/boundaries_test.go) keeps `internal/web` from importing
