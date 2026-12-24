@@ -298,9 +298,9 @@ function Shell() {
   useEffect(() => { if (!phone && ws.hub) change(() => { ws.hub = false; }); }, [phone]);
   const top = !["page", "task"].includes(at.x.kind) || at.x.kind === "task" || !["/", "/inbox", "/workflows"].includes(at.x.page);
   return html`<div class=${"frame" + (panel && dock ? " panel" : "") + (ws.side ? "" : " no-side")} data-screen=${phone && ws.hub ? "hub" : "tab"}>
-    ${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}
+    <div class="lead">${!phone && html`<button type="button" class="skip" onClick=${toTab}>Skip to the open tab</button>`}
     ${phone ? ws.hub && html`<${Hub} />` : ws.side && html`<${Side} />`}
-    ${!(phone && ws.hub) && html`<${Top} phone=${phone} at=${at} />`}
+    ${!(phone && ws.hub) && html`<${Top} phone=${phone} at=${at} />`}</div>
     <${Panes} phone=${phone} wide=${wide} />
     ${panel && html`<${Panel} key=${String(dock)} run=${at.run} dock=${dock} phone=${phone} />`}
     ${phone && (ws.hub || !top) && html`<${Bar} />`}

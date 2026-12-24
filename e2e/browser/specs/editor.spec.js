@@ -147,9 +147,11 @@ test("a workflow is created, edited and run from the browser", async ({ page, ri
 
   // The run page's refresh keeps where the diagram was scrolled, which a narrow screen needs.
   const size = page.viewportSize();
-  await page.setViewportSize({ width: 320, height: size.height });
+  // It is scrolled as the window becomes a phone's, before the workspace is drawn again as one.
   const scrolled = () => page.locator("[data-diagram]").evaluate((el) => el.scrollLeft);
-  await page.locator("[data-diagram]").evaluate((el) => (el.scrollLeft = el.scrollWidth));
+  await page.locator("[data-diagram]").evaluate((el) => matchMedia("(max-width: 759px)").addEventListener("change", () => (el.scrollLeft = el.scrollWidth), { once: true }));
+  await page.setViewportSize({ width: 320, height: size.height });
+  await expect(page.getByRole("tree")).toHaveCount(0);
   const left320 = await scrolled();
   expect(left320).toBeGreaterThan(0);
   const drawn = await page.locator("[data-diagram]").elementHandle();

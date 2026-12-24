@@ -1,6 +1,9 @@
 /* The workspace's frame: the tree, the top bar, the panes, the changes panel and the phone's screens. */
 #app { height: 100dvh; }
 .frame { display: grid; height: 100%; grid-template: "side top top" 44px "side panes panel" minmax(0, 1fr) / 296px minmax(0, 1fr) 0; }
+/* What comes and goes before the panes has a parent of its own: else Preact takes the panes out of
+   the page and puts them back, which loses every scroll place in them. */
+.lead { display: contents; }
 .frame.panel { grid-template-columns: 296px minmax(0, 1fr) 324px; }
 .frame.no-side { grid-template-columns: 0 minmax(0, 1fr) 0; }
 .frame.no-side.panel { grid-template-columns: 0 minmax(0, 1fr) 324px; }
