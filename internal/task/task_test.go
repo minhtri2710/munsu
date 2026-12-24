@@ -960,15 +960,17 @@ func TestResolveLayoutHarness(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.leadless()
-	f.e.Sys.Ancestry = func() ([]string, error) { return []string{"/bin/sh"}, nil }
 	for _, tc := range []struct {
-		name, harness, refusal string
+		name, above, harness, unattended, refusal string
 	}{
-		{"no caller harness", "", "munsu formula run runs outside any agent harness"},
-		{"explicit override", "fake", ""},
+		{"no caller harness", "/bin/sh", "", "", "munsu formula run runs outside any agent harness"},
+		{"explicit override", "/bin/sh", "fake", "", ""},
+		{"unattended below an agent", "fakeagent", "", "pin it", "a role names no harness…pin it"},
+		{"unattended with a stored harness", "claude", "fake", "pin it", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			o := StartOpts{Project: f.project, Layout: "duo", Harness: tc.harness}
+			f.e.Sys.Ancestry = func() ([]string, error) { return []string{tc.above}, nil }
+			o := StartOpts{Project: f.project, Layout: "duo", Harness: tc.harness, Unattended: tc.unattended}
 			got, err := o.ResolveLayoutHarness(f.e, "munsu formula run", false)
 			want(t, err, tc.refusal)
 			if got != tc.harness {

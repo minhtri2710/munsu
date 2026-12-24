@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -20,7 +21,7 @@ import (
 func (a *app) scheduleCmd() *cobra.Command {
 	var s schedule.Spec
 	var file string
-	add := &cobra.Command{Use: "add <name>", Short: "Add a cron automation", Long: "Add the cron automation <name>: at each --cron time it starts a task in --project from the -m or --brief text.", Example: "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
+	add := &cobra.Command{Use: "add <name>", Short: "Add a cron automation", Long: "Add the cron automation <name>: at each --cron time it starts a task in --project from the -m or --brief text. The harness its roles run is settled and stored now, as no one is there to ask at a fire.", Example: "munsu schedule add daily --cron '@daily' --project app -m 'review changes'", Args: args(1, 1), RunE: func(cmd *cobra.Command, as []string) error {
 		if a.e.Seat != "" {
 			return errors.New("munsu schedule add runs outside a seat; " + task.Step(a.e.Up(), "ask %s"))
 		}
@@ -35,16 +36,23 @@ func (a *app) scheduleCmd() *cobra.Command {
 			}
 			s.Brief = string(b)
 		}
-		if err := schedule.Add(a.e, s); err != nil {
+		var pick func([]string) (string, error)
+		if a.prompt {
+			pick = a.pick
+		}
+		s, err := schedule.Add(a.e, s, pick)
+		if err != nil {
 			return err
 		}
-		a.emit(s, func(w io.Writer) { fmt.Fprintf(w, "schedule %s added\n", esc.Strip(s.Name)) })
+		a.emit(s, func(w io.Writer) {
+			fmt.Fprintf(w, "schedule %s added; it runs %s\n", esc.Strip(s.Name), cmp.Or(esc.Strip(s.Harness), "the harness each role names"))
+		})
 		return nil
 	}}
 	add.Flags().StringVar(&s.Cron, "cron", "", "five-field cron expression or @daily, @hourly, @weekly, @monthly, @yearly")
 	add.Flags().StringVar(&s.Project, "project", "", "project name from config.yaml")
 	add.Flags().StringVar(&s.Layout, "layout", "", "layout override")
-	add.Flags().StringVar(&s.Harness, "harness", "", "harness override")
+	add.Flags().StringVar(&s.Harness, "harness", "", "harness for roles with no harness set; without it, resolved now as munsu start would")
 	add.Flags().StringVarP(&s.Brief, "message", "m", "", "task brief")
 	add.Flags().StringVar(&file, "brief", "", "read task brief from file")
 	add.Flags().BoolVar(&s.Paused, "paused", false, "create paused")

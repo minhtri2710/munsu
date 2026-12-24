@@ -70,7 +70,7 @@ func (s *server) addSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spec := schedule.Spec{Name: field(r, "name"), Cron: field(r, "cron"), Project: field(r, "project"), Layout: field(r, "layout"), Harness: field(r, "harness"), Brief: r.PostForm.Get("brief"), Paused: r.PostForm.Has("paused")}
-	if err := schedule.Add(e, spec); err != nil {
+	if _, err := schedule.Add(e, spec, nil); err != nil {
 		status, o := 400, bad(err.Error(), "correct the fields and add the schedule again")
 		if errors.Is(err, fs.ErrExist) {
 			status, o = 409, bad("schedule "+spec.Name+" already exists", "choose another name")

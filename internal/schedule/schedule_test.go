@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -69,7 +68,6 @@ func TestFire(t *testing.T) {
 	for _, change := range []string{"unchanged", "changed", "re-added", "already fired", "no state", "broken edited", "broken unchanged"} {
 		t.Run(change, func(t *testing.T) {
 			h := store.Home{Root: t.TempDir()}
-			env := task.Env{Home: h, Config: &config.Config{Projects: map[string]config.Project{"app": {}}}}
 			s := Spec{Name: "daily", Cron: "@daily", Project: "app", Brief: "x"}
 			must := func(err error) {
 				t.Helper()
@@ -77,7 +75,13 @@ func TestFire(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			must(Add(env, s))
+			add := func() {
+				t.Helper()
+				must(os.MkdirAll(h.Schedules(), 0o700))
+				must(store.WriteYAML(h.Schedules("daily.yaml"), s))
+				must(store.WriteYAML(h.Schedules("daily.state.yaml"), State{FirstSeen: time.Now()}))
+			}
+			add()
 			if change == "no state" {
 				must(os.Remove(h.Schedules("daily.state.yaml")))
 			}
@@ -102,7 +106,7 @@ func TestFire(t *testing.T) {
 				must(Pause(h, s.Name, &shown))
 			case "re-added":
 				must(Remove(h, s.Name, &shown))
-				must(Add(env, s))
+				add()
 			case "already fired":
 				must(fire())
 			case "broken edited":

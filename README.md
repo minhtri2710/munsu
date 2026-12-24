@@ -201,7 +201,8 @@ munsu schedule run daily-review
 munsu schedule rm daily-review
 ```
 
-`add` also accepts `--brief FILE`, `--layout`, `--harness`, and `--paused`.
+`add` also accepts `--brief FILE`, `--layout`, `--harness`, and `--paused`. It settles the harness
+now, as `munsu start` does, and stores it, since no one is there to ask when the schedule fires.
 All schedule commands support `--json`. Cron uses local time, five fields, and
 `@hourly`, `@daily`, `@weekly`, `@monthly`, or `@yearly`. Missed intervals coalesce
 into one run; a still-live previous task causes a recorded skip, not an overlap.

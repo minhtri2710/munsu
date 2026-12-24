@@ -42,9 +42,12 @@ type StartOpts struct {
 	Again string
 	// Pick asks the Human to choose one of choices, or takes the only one; nil when there is no
 	// terminal.
-	Pick   func(choices []string) (string, error)
-	DryRun bool
-	After  []string
+	Pick func(choices []string) (string, error)
+	// Unattended is set on a start nobody typed: the step that gives its roles a harness, since the
+	// processes above it are not its caller's and there is no one to ask.
+	Unattended string
+	DryRun     bool
+	After      []string
 	// Gate refuses on the task, once it is resolved and before anything is written or resumed.
 	Gate func(*Task) error
 	// set by Child: the requesting seat and its harness.
@@ -1140,7 +1143,7 @@ func (o StartOpts) ResolveLayoutHarness(e Env, command string, verify bool) (str
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
 // the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
-// pick. It returns that harness and, for each role it filled, where it came from.
+// pick; an Unattended start has only the first two. It returns that harness and, for each role it filled, where it came from.
 func lead(e Env, l *layout.Layout, o StartOpts, command string) (string, map[string]string, error) {
 	var need []string
 	for name, r := range l.Roles {
@@ -1184,6 +1187,9 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 	}
 	if o.seatHarness != "" {
 		return o.seatHarness, "the requesting seat's harness", nil
+	}
+	if o.Unattended != "" {
+		return "", "", &refusal.Refusal{Why: "a role names no harness, and this start has none stored", Step: o.Unattended}
 	}
 	hdir := e.Home.Harnesses()
 	var adapters []*harness.Adapter

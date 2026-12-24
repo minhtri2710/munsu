@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/schedule"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -39,7 +40,7 @@ func TestSchedules(t *testing.T) {
 		code       int
 		want       string
 	}{
-		{"name", "../daily", 400, "task id"}, {"cron", "bad", 400, "&lt;review&gt;"}, {"project", "", 400, "project"}, {"project", "other", 400, "no project"}, {"brief", " ", 400, "brief"},
+		{"name", "../daily", 400, "task id"}, {"cron", "bad", 400, "&lt;review&gt;"}, {"project", "", 400, "project"}, {"project", "other", 400, "no project"}, {"brief", " ", 400, "brief"}, {"harness", "missing", 400, "unknown harness"},
 		{"name", "daily", 201, "Added"}, {"name", "daily", 409, "exists"},
 	} {
 		old := input.Get(tc.key)
@@ -94,8 +95,12 @@ func TestSchedules(t *testing.T) {
 		want          string
 	}{{"bad", "missing", 409, "Failed"}, {"next", "fake", 202, "Queued next."}} {
 		input.Set("name", tc.name)
-		input.Set("harness", tc.harness)
 		check(call{"POST", root, hx, input}, 201, "Added")
+		// The harness stored at the add is the one a fire runs.
+		spec, err := schedule.Load(r.h, tc.name)
+		noErr(t, err)
+		spec.Harness = tc.harness
+		noErr(t, store.WriteYAML(r.h.Schedules(tc.name+".yaml"), spec))
 		check(call{"POST", root + "/" + tc.name + "/run", hx, shown(tc.name)}, tc.code, tc.want)
 		check(call{"POST", root + "/" + tc.name + "/remove", hx, shown(tc.name)}, 200, "Removed")
 	}

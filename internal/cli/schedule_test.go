@@ -9,12 +9,53 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/schedule"
+	"github.com/minhtri2710/munsu/internal/task"
 )
+
+// TestScheduleHarness: add settles the harness as start does and stores it; a fire runs that one or
+// refuses, whatever agent it runs below.
+func TestScheduleHarness(t *testing.T) {
+	r := newRig(t, false)
+	startable(t, r)
+	cfg, err := config.Load(r.h)
+	noErr(t, err)
+	cfg.Defaults.Roles = nil
+	write(t, r.h.Config(), cfg)
+	r.watcher(t)
+	add := []string{"schedule", "add", "daily", "--cron", "@daily", "--project", "app", "-m", "review"}
+	if code := r.run(add...); code != 1 || !strings.Contains(r.err.String(), "pass --harness H") {
+		t.Fatalf("add outside an agent: exit %d: %s", code, r.err.String())
+	}
+	below := func(cmd string) { r.a.sys.Ancestry = func() ([]string, error) { return []string{cmd}, nil } }
+	below("fakeagent --session x")
+	if code := r.run(add...); code != 0 || !strings.Contains(r.out.String(), `"harness": "fake"`) {
+		t.Fatalf("add below an agent: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	below("claude")
+	// The rig's host opens no pane, so the start is a dry run.
+	r.a.startSchedule = func(ctx context.Context, s schedule.Spec, id string) error {
+		tk, err := task.Start(ctx, r.a.e, task.StartOpts{ID: id, Project: s.Project, Harness: s.Harness, Brief: s.Brief, Unattended: "x", DryRun: true})
+		if err == nil && !slices.Equal(tk.Layout.Roles["soldier"].Harness, config.Names{"fake"}) {
+			t.Errorf("the fire runs %v, want the stored fake", tk.Layout.Roles["soldier"].Harness)
+		}
+		return err
+	}
+	if code := r.run("schedule", "run", "daily"); code != 0 {
+		t.Fatalf("run: exit %d: %s", code, r.err.String())
+	}
+	r.a.startSchedule = nil
+	write(t, r.h.Schedules("bare.yaml"), schedule.Spec{Name: "bare", Cron: "@daily", Project: "app", Brief: "review"})
+	if code := r.run("schedule", "run", "bare"); code != 1 || !strings.Contains(r.err.String(), "set harness: in "+r.h.Schedules("bare.yaml")) {
+		t.Errorf("a fire with no stored harness: exit %d: %s", code, r.err.String())
+	}
+}
 
 func TestSchedule(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
+	startable(t, r)
 	brief := r.h.Tmp("schedule-brief.md")
 	write(t, brief, []byte("review"))
 	calls := 0
@@ -41,6 +82,8 @@ func TestSchedule(t *testing.T) {
 		{"", []string{"add", "../bad", "--cron", "@daily", "--project", "app", "-m", "review"}, 1, "task id"},
 		{"", []string{"add", "daily", "--cron", "bad", "--project", "app", "-m", "review"}, 1, "cron"},
 		{"", []string{"add", "daily", "--cron", "@daily", "--project", "missing", "-m", "review"}, 1, "missing"},
+		{"", []string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review", "--harness", "nope"}, 1, "unknown harness"},
+		{"", []string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review", "--layout", "nope"}, 1, "--layout"},
 		{"", []string{"add", "daily", "--cron", "@daily", "--project", "app"}, 1, "exactly one"},
 		{"", []string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", "review", "--brief", brief}, 1, "exactly one"},
 		{"", []string{"add", "daily", "--cron", "@daily", "--project", "app", "-m", ""}, 1, "brief"},
