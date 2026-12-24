@@ -107,7 +107,8 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await expect(rows).toContainText("bottom-mark-later");
 
   // Ctrl C goes to the seat while text elsewhere on the page is selected, and copies the
-  // terminal's own selection.
+  // terminal's own selection. The posts are answered here: a real ^C would end the seat.
+  await page.route("**/terminal/input", (route) => route.fulfill({ status: 204 }));
   const ctrlC = async (selector) => {
     const from = posts.length;
     await field.focus();
@@ -126,6 +127,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   };
   expect(await ctrlC(".term-rows > div:last-child")).toEqual([]);
   expect(await ctrlC(".keys .muted")).toEqual(["\x03"]);
+  await page.unrouteAll({ behavior: "wait" });
 
   // Selected text stays selected while the seat prints, so it can be copied.
   await field.evaluate((el) => el.blur());
