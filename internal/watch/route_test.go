@@ -2919,6 +2919,74 @@ func TestNoticeHook(t *testing.T) {
 	}
 }
 
+// A notice whose write failed is posted by a later file pass of the same watcher, once, and its
+// hook runs once; it is dropped with its task, or once its box's round ended.
+func TestNoticeUnsent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row, seat string
+		then      func(f *fixture)
+		linked    bool
+	}{
+		{"its inbox is writable again", taskdir.Lead, func(*fixture) {}, true},
+		{"its task stopped", taskdir.Lead, func(f *fixture) { f.stopped("t1") }, false},
+		{"another task at its id", taskdir.Lead, func(f *fixture) {
+			tree := f.seat("t1", "soldier-1").Tree.Path
+			f.stopped("t1")
+			git(f.t, f.primary, "worktree", "remove", "--force", tree)
+			git(f.t, f.primary, "branch", "-D", "munsu/t1-soldier-1")
+			f.start("t1", "")
+		}, false},
+		{"its reader's round ended", "reviewer-1.r1", func(f *fixture) {
+			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.vote("t1", "reviewer-2.r1", "PASS")
+			f.files()
+		}, false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			dir := f.plugin("pager", "notice", nil)
+			tk := f.start("t1", "")
+			if tc.seat != taskdir.Lead {
+				f.handIn("t1")
+			}
+			f.files()
+			// A request whose act still runs is neither replayed nor refused meanwhile.
+			req := filepath.Join(f.sd("t1", "soldier-1").Req(), m1+".yaml")
+			noErr(t, errors.Join(os.MkdirAll(filepath.Dir(req), 0o700), store.WriteYAML(req, consumed{Request: "spawn: soldier\n", Acting: true})))
+			in, k := f.sd("t1", tc.seat).Inbox(), f.nk(task.NoticeExit, "t1", "soldier-1", 1)
+			noErr(t, errors.Join(os.MkdirAll(in, 0o700), os.Chmod(in, 0o500)))
+			f.w.notice(box{tk, tc.seat}, k, "seat exited")
+			for range 3 {
+				f.files()
+			}
+			if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, k.String()) })); n != 1 || slices.Contains(f.inbox("t1", tc.seat), k.String()) {
+				t.Fatalf("while unwritable: %d logs %q, inbox %v", n, f.logs, f.inbox("t1", tc.seat))
+			}
+			tc.then(f)
+			record := taskdir.Dir(f.e.Home.Done(taskdir.RecordName("t1", 1700000000))).Seat(tc.seat).Inbox()
+			for _, p := range []string{in, record} {
+				if err := os.Chmod(p, 0o700); err != nil && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatal(err)
+				}
+			}
+			for range 3 {
+				f.files()
+			}
+			linked := exists(filepath.Join(in, k.String())) || exists(filepath.Join(record, k.String()))
+			calls, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
+			want := map[bool]int{true: 1}[tc.linked]
+			if linked != tc.linked || strings.Count(string(calls), "/notice/"+k.String()+"\"") != want || len(f.w.unsent) != 0 {
+				t.Fatalf("linked %t, hook calls %s, kept %v", linked, calls, f.w.unsent)
+			}
+			if tc.linked && !exists(req) {
+				t.Fatal("the request in flight was answered")
+			}
+		})
+	}
+}
+
 // The hook's quarantine write waits on the config lock the test holds, so the reload lands
 // while the hook is in flight; -race flags a hook that reads w.e.Plugins itself.
 func TestNoticeHookHost(t *testing.T) {

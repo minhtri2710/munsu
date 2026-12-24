@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,6 +84,7 @@ type watcher struct {
 	needs       map[string]string       // each host's sidebar count last sent, by host
 	noted       string                  // watch.needs as last read or written
 	posted      time.Time               // the mtime of the last notice posted
+	unsent      []unsent                // each notice whose write failed, in order
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
 	// until the first pass reads them. viewStamp/viewExist memoize config.yaml's stat so idle
 	// passes skip opening and reading it when unchanged.
@@ -790,6 +792,35 @@ func (w *watcher) notice(b box, k task.NoticeKey, text string) {
 	}
 }
 
+// unsent is a notice post could not write, which each file pass tries again (resend).
+type unsent struct {
+	b    box
+	k    task.NoticeKey
+	text string
+}
+
+func (w *watcher) unposted(b box, k task.NoticeKey) bool {
+	return slices.ContainsFunc(w.unsent, func(u unsent) bool { return u.b.t.UUID == b.t.UUID && u.b.seat == b.seat && u.k.String() == k.String() })
+}
+
+// resend posts the unsent notices again, dropping one whose live task is gone or replaced and
+// keeping one whose task cannot be read.
+func (w *watcher) resend() {
+	us := w.unsent
+	w.unsent = nil
+	for _, u := range us {
+		d := w.taskDir(u.b.t.ID)
+		t, err := w.loadTask(u.b.t.ID)
+		switch {
+		case u.b.t.Dir() != d, err == nil && t.UUID == u.b.t.UUID:
+			w.notice(u.b, u.k, u.text)
+		case err != nil && exists(string(d)):
+			w.unsent = append(w.unsent, u)
+		}
+	}
+	w.active = w.active || len(w.unsent) > 0
+}
+
 func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
 		w.once(b.t.ID, key{"notice", k.String()}, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
@@ -797,7 +828,10 @@ func (w *watcher) post(b box, k task.NoticeKey, text string) (linked bool) {
 	}
 	linked, err := b.t.Post(b.seat, k, text, w.sys.stamp(), &w.posted)
 	if err != nil {
-		w.log(fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
+		w.once(b.t.ID, key{"notice", b.addr() + " " + k.String()}, fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
+		if !errors.Is(err, fs.ErrNotExist) && !w.unposted(b, k) {
+			w.unsent = append(w.unsent, unsent{b, k, text})
+		}
 	}
 	return linked
 }

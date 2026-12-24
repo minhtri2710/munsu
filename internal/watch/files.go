@@ -29,6 +29,7 @@ func (w *watcher) files() (active, contended bool) {
 	if !ok {
 		return false, false
 	}
+	w.resend()
 	ps := &pass{}
 	// Fast-path: dispatch headless seats that are waiting to start before running serial routing,
 	// per-task flock sweeps, doorbells, and sidebar updates across all other tasks.
