@@ -151,7 +151,7 @@ function Counts({ f }) {
 
 function FileRow({ f, onOpen }) {
   const cut = f.path.lastIndexOf("/");
-  const sub = [f.status !== "modified" && f.status, f.old ? "from " + f.old : f.path.slice(0, cut), f.unopened].filter(Boolean).join(" · ");
+  const sub = [f.status !== "modified" && f.status, f.old ? "from " + f.old : cut > 0 && f.path.slice(0, cut), f.unopened].filter(Boolean).join(" · ");
   return html`<button type="button" class="file" disabled=${!!f.unopened} title=${f.path} onClick=${onOpen}>
     <${Icon} name="file" /><span class="fname">${f.path.slice(cut + 1)}<small>${sub}</small></span><${Counts} f=${f} />
   </button>`;

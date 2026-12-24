@@ -34,6 +34,9 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
     await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
     await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
     await expect(panel).not.toContainText("draft.txt");
+    // A file at the top has no directory line.
+    await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
+    await expect(panel.locator(".p-head .chip")).toBeInViewport({ ratio: 1 });
     await checkView(page, info, "changes-panel");
     await page.emulateMedia({ colorScheme: "light" });
     await checkView(page, info, "changes-panel-light");

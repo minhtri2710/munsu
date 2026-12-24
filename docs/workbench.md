@@ -257,6 +257,27 @@ written for another run or sha is shown with a note that the review gate does no
 that is not one of the task's hand-ins is refused (`409`) with the real ones named, and a sha that is
 not 40 hex `400`.
 
+### Changes panel
+
+The workspace's Changes panel shows one hand-in of one run of a task, and everything in it is of
+that one sha: the files with how each changed and their added and deleted line counts, the
+required checks, the review rounds and verdicts, and the evidence report. It opens on the latest
+hand-in and stays on the sha it shows. When a newer one comes in it says so and offers it, and
+earlier rounds' hand-ins can be picked from the list.
+
+- A file opens as a diff with line numbers, read when opened; `j` and `k` step through the files.
+  A rename names its old path and a binary file shows no text.
+- A diff is cut at 512 KiB, 5000 lines, or 2000 bytes a line, and a file list at 2000 files; each
+  cut says so and names the git command that shows everything. A name that is not UTF-8 is listed
+  and does not open.
+- Only committed work is a hand-in. A live task's writer trees with uncommitted or untracked files
+  are counted apart. The count is read only from a tree proven to be the seat's own, or the
+  configured primary for a seat that works there.
+- **Approve** and **Reject** show only while an approval step of the task's workflow awaits a
+  decision on the hand-in shown. They use the run page's request and confirmation, with its run,
+  step, attempt, sha and revision checks. Otherwise the Review tab offers **Open a review round**
+  and dismissing a FAIL.
+
 ### Devices
 
 `/devices` is the page for LAN pairing; with `--lan` off it says pairing is off. See
