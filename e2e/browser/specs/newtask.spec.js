@@ -66,6 +66,9 @@ test("New task keeps its text and guesses no project", async ({ page, rig, allow
       await page.keyboard.press("Escape");
       await expect(stop).toBeHidden();
       await expect.poll(inTab).toBe(true);
+      // Also once the open tab, which is of that run, shows its record.
+      await expect(page.getByRole("textbox", { name: /^Message to/ })).toHaveCount(0);
+      await expect.poll(inTab).toBe(true);
     } else rig.munsu("stop", "kept.phone", "--discard");
   } finally {
     fs.writeFileSync(config, one);

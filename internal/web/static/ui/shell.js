@@ -91,7 +91,9 @@ function Tab({ tab, style, visible, focused, on, phone }) {
     if (!seat) return html`<${Empty} title=${"No agent " + x.seat + " in " + run.id}><p><${Btn} kind="sm" onClick=${() => open(taskURL(x.task, x.uuid))}>Open ${run.id}<//></p><//>`;
     return html`<${Seat} key=${[run.uuid, seat.name, seat.gen].join(" ")} run=${run} seat=${seat} view=${x.view} visible=${visible} phone=${phone} banner=${focused && visible && html`<${Banner} on=${on} />`} />`;
   };
-  return html`<div class="tab-body" role="tabpanel" id=${"body-" + tab.id} aria-label=${titleOf(tab)} hidden=${!visible} style=${style} data-tab=${tab.id}><${Guard}>${body()}<//></div>`;
+  // What had the focus here can go, as a message box does once its run stops; the tab keeps the focus.
+  const left = ({ target }) => requestAnimationFrame(() => { if (!target.isConnected && document.activeElement === document.body) toTab(); });
+  return html`<div class="tab-body" role="tabpanel" onFocusOut=${left} id=${"body-" + tab.id} aria-label=${titleOf(tab)} hidden=${!visible} style=${style} data-tab=${tab.id}><${Guard}>${body()}<//></div>`;
 }
 
 const paneAt = (e) => L.leaves(ws.layout.root).find((p) => {
