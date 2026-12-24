@@ -229,6 +229,13 @@ func TestHub(t *testing.T) {
 	set(browser, conn, same, 5, many...)
 	nextEvent(t, in, fmt.Sprintf(`"key":"m%d"`, hubChannels), "refused", "live views")
 
+	// The cap counts what runs, not a channel's place in the list: a new one ahead of twelve that
+	// are kept is refused, and one in the place of a dropped one opens.
+	set(browser, conn, same, 6, append([]channel{{Key: "extra", Kind: "view", Task: "t", Seat: "extra"}}, many[:hubChannels]...)...)
+	nextEvent(t, in, `"key":"extra"`, "refused", "live views")
+	set(browser, conn, same, 7, append([]channel{{Key: "swap", Kind: "view", Task: "t", Seat: "swap"}}, many[1:hubChannels]...)...)
+	nextEvent(t, in, `"key":"swap"`, "open-")
+
 	// A HEAD answers at once, and a window over the cap is told so.
 	if res, _ := do(t, browser, srv.URL, call{"HEAD", "/ui/events", nil, nil}); res.StatusCode != 200 {
 		t.Errorf("HEAD: %d", res.StatusCode)
