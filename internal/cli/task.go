@@ -399,7 +399,7 @@ func (a *app) emitQueuedStart(t *task.Task, dryRun bool) {
 		res.UUID = t.UUID
 	}
 	a.emit(res, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, strings.Join(t.Queued.Blocked, "; "))
+		fmt.Fprintf(w, "%s %s: %s\n", ui.Bold(t.ID), state, cmp.Or(strings.Join(t.Queued.Blocked, "; "), "the watcher starts it next"))
 		if !dryRun {
 			fmt.Fprintln(w, "results land in your inbox once the task starts")
 		}

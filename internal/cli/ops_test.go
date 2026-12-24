@@ -56,7 +56,7 @@ func TestDoctorStuckState(t *testing.T) {
 			os.MkdirAll(r.h.Tasks("crash"), 0o700)
 			os.Symlink(filepath.Join(r.h.Root, "real.yaml"), r.h.Tasks("crash", "task.yaml"))
 		}},
-		{name: "a queued start that failed", cmd: "doctor", kind: "stuck_queue", next: "drop it with munsu queue cancel next, then start it again", setup: queueOf("failure: no tree")},
+		{name: "a queued start that failed", cmd: "doctor", kind: "stuck_queue", next: "fix it, then run munsu start next, or drop it with munsu queue cancel next", setup: queueOf("failure: no tree")},
 		{name: "a queued start behind a task that is gone", cmd: "doctor", kind: "stuck_queue", next: "drop it with munsu queue cancel next, then start it again", setup: queueOf("after: [{id: gone, uuid: u}]")},
 		{name: "a workflow step that failed to start", cmd: "doctor", kind: "stuck_queue", next: "fix it, then run munsu formula retry run1 build", setup: queueOf("workflow: run1/build\n  failure: no tree")},
 		{name: "a queued start that waits its turn", cmd: "doctor", setup: queueOf("after: [{id: fix.login, uuid: UUID}]")},

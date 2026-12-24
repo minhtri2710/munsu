@@ -112,7 +112,8 @@ discarding its work; a hand-in or a passing review does not release it. New lead
 `max_tasks` is full. The watcher starts the oldest eligible task when it can; a blocked task
 does not hold up unrelated work. A queued start returns immediately even for a council:
 use `munsu queue` or `munsu queue --json` to check why it is waiting, or
-`munsu queue cancel <id>` to remove it before it starts.
+`munsu queue cancel <id>` to remove it before it starts. When its start failed, fix the reason and run
+`munsu start <id>` to queue it again as it was.
 
 Messages go through files, not the pane: `munsu send <to> <text>` queues one, the watcher links it
 into the recipient's inbox and rings a doorbell in its pane, and `munsu inbox` prints and acks it;

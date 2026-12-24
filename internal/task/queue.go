@@ -615,8 +615,47 @@ func DropFailed(e Env, ref TaskRef) error {
 	})
 }
 
+// again is the command that tries k's failed start again.
+func (k queuedStart) again() string {
+	if run, step, ok := strings.Cut(k.Workflow, "/"); ok {
+		return "munsu formula retry " + run + " " + step
+	}
+	return "munsu start " + k.ID
+}
+
+// retryQueued clears the failure of queued start o.ID, so the watcher starts it again as it was
+// queued. It returns nil when no failed start is queued at the id.
+func retryQueued(e Env, o StartOpts) (t *Task, err error) {
+	err = changeQueue(e, func(q []queuedStart) ([]queuedStart, error) {
+		i := queueIndex(q, o.ID)
+		if i < 0 || q[i].Failure == "" || q[i].Starting {
+			return nil, nil
+		}
+		if q[i].Workflow != "" {
+			return nil, reserved(q, o.ID, "")
+		}
+		q[i].Failure = ""
+		v := viewQueue(e, q).status(q[i])
+		t = &Task{ID: o.ID, UUID: q[i].UUID, Project: q[i].Project, Queued: &v}
+		if o.DryRun {
+			return nil, nil
+		}
+		return q, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if t != nil && !o.DryRun {
+		store.WakeWatch(e.Home)
+	}
+	return t, nil
+}
+
 func reserved(q []queuedStart, id, uuid string) error {
 	if i := queueIndex(q, id); i >= 0 && q[i].UUID != uuid {
+		if q[i].Failure != "" {
+			return &refusal.Refusal{Why: "task " + id + " is queued and its start failed: " + q[i].Failure, Step: "try it again as it was queued with " + q[i].again() + ", or drop it with munsu queue cancel " + id}
+		}
 		return &refusal.Refusal{Why: "task " + id + " is already queued", Step: "see munsu queue or cancel it with munsu queue cancel " + id}
 	}
 	return nil
@@ -1040,11 +1079,11 @@ func unstage(st *os.Root, stage string) {
 
 // harnessStep is the step when a role of k lost the harness it had once k was queued with none.
 func (k queuedStart) harnessStep() string {
-	const pin = "set the role's harness again in config.yaml or its layout, "
-	if run, step, ok := strings.Cut(k.Workflow, "/"); ok {
-		return pin + "then run munsu formula retry " + run + " " + step
+	step := "set the role's harness again in config.yaml or its layout, then run " + k.again()
+	if k.Workflow == "" {
+		step += "; or run munsu queue cancel " + k.ID + " and start it again with --harness H"
 	}
-	return pin + "or run munsu queue cancel " + k.ID + " and start it again with --harness H"
+	return step
 }
 
 // DispatchQueue starts one eligible task. The watcher holds watch.lock; Starting coordinates

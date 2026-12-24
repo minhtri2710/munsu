@@ -138,7 +138,8 @@ func loadHarness(e Env, h string) (*harness.Adapter, error) {
 	return a, err
 }
 
-// Start creates a task from a brief, or resumes an existing one when no brief is given.
+// Start creates a task from a brief, or, when no brief is given, resumes an existing one or queues
+// again one whose queued start failed.
 // Every refusal runs before the first write. A read council's stop is a write that only
 // the start hooks' refusals, a child's re-checks under its parent's flock and a direct task's
 // re-check, which removes what it wrote, follow; a seat that fails to spawn after that is
@@ -152,6 +153,11 @@ func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	}
 	if len(o.After) != 0 && o.Brief == "" {
 		return nil, &refusal.Refusal{Why: "--after is for a new task", Step: "give it a brief with -m or --brief, or drop --after to resume"}
+	}
+	if o.Brief == "" && !o.BriefGiven && o.Harness == "" && o.Layout == "" && o.parent == "" {
+		if t, err := retryQueued(e, o); t != nil || err != nil {
+			return t, err
+		}
 	}
 	q, err := readQueue(e.Home)
 	if err != nil {

@@ -228,7 +228,9 @@ func (a *app) stuckStarts() []task.Finding {
 				next = "fix it, then run munsu formula retry " + run + " " + step
 			case workflow:
 				next = "see its run with munsu formula status " + run
-			case k.State != task.QueueFailed && behind >= 0:
+			case k.State == task.QueueFailed:
+				next = "fix it, then run munsu start " + k.ID + ", or drop it with munsu queue cancel " + k.ID
+			case behind >= 0:
 				next = "it starts once " + q[behind].ID + " completes, or " + next
 			}
 			add("stuck_queue", next, "queued task "+k.ID+" never starts by itself: "+strings.Join(k.Blocked, "; "))

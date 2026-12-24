@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -2644,6 +2645,43 @@ func TestQueueDispatchReplay(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a bare start tries a failed one again", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		ctx := context.Background()
+		k := queuedStart{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: f.e.Config.Host("p"), Layout: "stand"}
+		for _, tc := range []struct {
+			name string
+			set  func(k *queuedStart, o *StartOpts)
+			err  string
+		}{
+			{"failed", func(k *queuedStart, _ *StartOpts) { k.Failure = "dirty" }, ""},
+			{"dry run", func(k *queuedStart, o *StartOpts) { k.Failure, o.DryRun = "dirty", true }, ""},
+			{"the watcher is starting it", func(k *queuedStart, _ *StartOpts) { k.Starting = true }, "next is already queued"},
+			{"with a brief", func(k *queuedStart, o *StartOpts) { k.Failure, o.Brief = "dirty", "y" }, "its start failed: dirty…munsu start next"},
+			{"a workflow step", func(k *queuedStart, _ *StartOpts) { k.Failure, k.Workflow = "dirty", "run1/build" }, "munsu formula retry run1 build"},
+		} {
+			before, o := k, StartOpts{ID: "next", Project: "p"}
+			tc.set(&before, &o)
+			noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{before}))
+			tk, err := Start(ctx, f.e, o)
+			want(t, err, tc.err)
+			after := before
+			if tc.err == "" && !o.DryRun {
+				after = k
+			}
+			if q, err := readQueue(f.e.Home); err != nil || !reflect.DeepEqual(q, []queuedStart{after}) || tc.err == "" && (tk.UUID != "u" || tk.Queued == nil) {
+				t.Fatalf("%s: queue %+v, %v; want %+v", tc.name, q, err, after)
+			}
+		}
+		noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "next", UUID: "u", Brief: "x", Project: "p", Host: k.Host, Layout: "stand", Failure: "dirty"}}))
+		_, err := Start(ctx, f.e, StartOpts{ID: "next"})
+		noErr(t, err)
+		noErr(t, DispatchQueue(ctx, f.e))
+		if tk, err := LoadAs(f.e, "next", "u"); err != nil || tk == nil {
+			t.Fatalf("not started again: %v, %v", tk, err)
+		}
+	})
 	t.Run("load rises after dispatch claims the entry", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
