@@ -138,7 +138,7 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
   rig.munsu("start", id, "--project", "app", "-m",
     "soldier: echo one > one.txt && git add one.txt && git commit -qm one && munsu done -m one\n" +
     "reviewer: munsu done FAIL -m 'one is not enough'\n" +
-    "soldier-bell: n=$(git rev-list --count HEAD); echo $n > more$n.txt && git add -A && git commit -qm more$n && munsu done -m more");
+    "soldier-bell: grep -qE 'again|once more' \"$FAKE_DIR/inbox\" && n=$(git rev-list --count HEAD) && echo $n > more$n.txt && git add -A && git commit -qm more$n && munsu done -m more");
   await openHome(page, rig);
   const latest = async () => (await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json()).latest;
   // handIn waits for a hand-in other than last and returns it.
@@ -148,6 +148,7 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
     return sha;
   };
   const first = await handIn("");
+  // The round's FAIL rings the soldier too, which hands in for this test's own messages alone.
   rig.munsu("review", id);
   rig.munsu("send", id + "/soldier-1", "again");
   const second = await handIn(first);
