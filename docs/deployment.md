@@ -115,7 +115,7 @@ queue. Worktrees under `trees/` hold writers' uncommitted changes.
 
 1. **Is it queued?** `munsu queue --json` lists every start that waits, each with `id`, `project`,
    `state` (`ready`, `starting`, `blocked` or `failed`), `after` (its prerequisites) and
-   `blocked` (why it waits). A prerequisite must exist and finish stopping without discarding its
+   `blocked` (why it waits); `stuck` is true when it never starts by itself. A prerequisite must exist and finish stopping without discarding its
    work. `munsu queue cancel <id>` removes an entry before it starts.
 2. **Is the watcher ready?** `munsu ls` notes a watcher that is stopped or stale, with its next
    step; `munsu service status` shows its readiness.
