@@ -9,8 +9,7 @@ import (
 // seatPage is one seat: its hold and restart, its generations and what munsu can do with its
 // harness.
 templ seatPage(v seatView) {
-	@shell("Seat "+v.Task+"/"+v.Seat, "tasks") {
-		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL(pinned("/tasks/"+v.Task, v.UUID)) }>{ v.Task }</a> / <span>{ v.Seat }</span></p>
+	@shell("Seat "+v.Task+"/"+v.Seat) {
 		<div id="outcome" class="outcome-slot" aria-live="polite"></div>
 		@seatState(v)
 	}
@@ -169,11 +168,14 @@ templ seatState(v seatView) {
 
 // turnsForm lists the turns of the seat's conversation, oldest first, and takes the one to go
 // back to the end of.
-templ turnsForm(l *task.RewindList) {
+templ turnsForm(l *task.RewindList, hidden *notice) {
 	<form class="form" method="post" action={ templ.SafeURL(seatPath(l.Task, l.Seat) + "/rewind") } hx-post={ seatPath(l.Task, l.Seat) + "/rewind" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 		<input type="hidden" name="uuid" value={ l.UUID }/>
 		<input type="hidden" name="gen" value={ strconv.Itoa(l.Gen) }/>
 		<p class="wide note">Only the conversation goes back. Files and commits stay, and the old conversation is kept.</p>
+		if hidden != nil {
+			<p class="wide muted" data-hidden-prompts>Prompts are not shown: { hidden.Why }.</p>
+		}
 		if l.Omitted > 0 {
 			<p class="wide muted">{ task.Count(l.Omitted, "older turn") } not shown.</p>
 		}

@@ -180,6 +180,36 @@ Action results show in the page, not as a new one, with the status the CLI's out
 refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
 detail is only in serve's log.
 
+### Conversations
+
+A claude or pi seat shows its conversation, whichever pane host runs it: what you and the agent
+said, its thinking, its tool calls with the start of each result, and where the harness compacted
+or a turn was interrupted, together with the seat's mail, hand-ins and verdicts. munsu reads it
+from the harness's own session file, which it opens by the session id it gave the seat, so it
+needs no transcript of the pane. A seat of another harness, or one with no file yet, says why and
+offers its terminal. A headless seat shows its latest run only. A page holds 100 entries, with a
+link to the ones before; of a file over 64 MiB only the newest end is read.
+
+Every text is stripped of control sequences and redacted as search results are, tool input,
+output and errors included. **Redaction can miss things**: it matches key labels, known key
+prefixes and long opaque strings, not every secret.
+
+Who reads a conversation:
+
+| Principal | From a loopback address | From elsewhere |
+| --- | --- | --- |
+| Sign-in or API bearer | yes | refused |
+| Paired device | only while paired devices are allowed | only while paired devices are allowed |
+
+A paired device is one even when it connects from this machine. The address is the one munsu
+serve sees, so behind a proxy or a tunnel on this machine every request is a loopback one. **Allow paired devices** is off
+by default, is changed only by a sign-in or bearer on a loopback address, and is kept in
+`~/.munsu/conversations.yaml`; a file munsu cannot read means off. An open conversation ends when
+the setting goes off, the device is revoked or the session ends. Where it is refused, a seat's
+rewind still lists its turns by time and newer commits, without their prompts. The setting covers
+conversations only: a paired device still sees seat terminals and munsu mail, which can show the
+same words. The browser's search never searches conversations.
+
 ### One seat
 
 `/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat>` for the live run, else the newest stopped
@@ -283,6 +313,27 @@ each check's name, command, pass or fail, exit code and the last 40 lines of its
 written for another run or sha is shown with a note that the review gate does not count it. A sha
 that is not one of the task's hand-ins is refused (`409`) with the real ones named, and a sha that is
 not 40 hex `400`.
+
+### Changes panel
+
+The workspace's Changes panel shows one hand-in of one run of a task, and everything in it is of
+that one sha: the files with how each changed and their added and deleted line counts, the
+required checks, the review rounds and verdicts, and the evidence report. It opens on the latest
+hand-in and stays on the sha it shows. When a newer one comes in it says so and offers it, and
+earlier rounds' hand-ins can be picked from the list.
+
+- A file opens as a diff with line numbers, read when opened; `j` and `k` step through the files.
+  A rename names its old path and a binary file shows no text.
+- A diff is cut at 512 KiB, 5000 lines, or 2000 bytes a line, and a file list at 2000 files; each
+  cut says so and names the git command that shows everything. A name that is not UTF-8 is listed
+  and does not open.
+- Only committed work is a hand-in. A live task's writer trees with uncommitted or untracked files
+  are counted apart. The count is read only from a tree proven to be the seat's own, or the
+  configured primary for a seat that works there.
+- **Approve** and **Reject** show only while an approval step of the task's workflow awaits a
+  decision on the hand-in shown. They use the run page's request and confirmation, with its run,
+  step, attempt, sha and revision checks. Otherwise the Review tab offers **Open a review round**
+  and dismissing a FAIL.
 
 ### Devices
 

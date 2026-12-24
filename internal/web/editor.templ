@@ -3,11 +3,9 @@ package web
 import "strconv"
 
 // editorPage creates or edits a workflow. The form holds the whole draft, so nothing is written
-// until Save. It settles at once, as htmx binds a swapped-in form only when it settles and a
-// click before that would post the page whole.
+// until Save.
 templ editorPage(v editorView) {
-	@shell("Workflow editor", "workflows") {
-		<p class="crumb"><a href="/workflows">Workflows</a> / <span>editor</span></p>
+	@shell("Workflow editor") {
 		@editorForm(v)
 	}
 }

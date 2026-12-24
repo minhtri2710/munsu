@@ -62,7 +62,7 @@ type detailView struct {
 	Notes []string
 }
 
-// detail renders task id from the snapshot munsu ls reads: the whole page, or for htmx the
+// detail renders task id from the snapshot munsu ls reads: the whole page, or for a refresh the
 // state section the page refreshes. ?uuid= reads that run of id, live or stopped.
 func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.taskID(w, r)

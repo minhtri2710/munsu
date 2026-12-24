@@ -18,7 +18,7 @@ test("the workspace lists a live task's agents over one stream", async ({ page, 
   page.on("request", (r) => { if (r.url().includes("/ui/events") && r.method() === "GET") streams.push(r.url()); });
   await page.goto(rig.base + "/ui/shell");
   await page.getByRole("button", { name: id + " / soldier-1" }).click();
-  await expect(page.getByText("The conversation of " + id + "/soldier-1")).toBeVisible();
+  await expect(page.getByLabel("Conversation of " + id + "/soldier-1")).toBeVisible();
   await checkView(page, info, "workspace");
   expect(streams.length).toBe(1);
   rig.munsu("stop", id, "--discard");

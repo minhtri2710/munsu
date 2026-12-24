@@ -10,9 +10,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/desktop"
 	"github.com/minhtri2710/munsu/internal/proc"
+	"github.com/minhtri2710/munsu/internal/refusal"
 )
 
 // rex runs seats in the session munsu created on the Rex server REX_SERVER names, one window per
@@ -62,11 +64,15 @@ func (r *rex) argv(args ...string) []string {
 
 func (r *rex) rx(args ...string) ([]byte, error) {
 	out, err := r.run(false, r.argv(args...)...)
-	if err != nil {
-		s := stderr(err)
-		err = &rexError{err, strings.Contains(s, ` target "`) && strings.HasSuffix(s, `" not found`)}
+	return out, rexFail(err)
+}
+
+func rexFail(err error) error {
+	if err == nil {
+		return nil
 	}
-	return out, err
+	s := stderr(err)
+	return &rexError{err, strings.Contains(s, ` target "`) && strings.HasSuffix(s, `" not found`)}
 }
 
 func rjson[T any](r *rex, args ...string) (T, error) {
@@ -258,7 +264,96 @@ func (r *rex) Alive(a Addr, id proc.Ident) proc.State {
 	return check(b.pid, err, id, r.probe)
 }
 
-func (r *rex) Can() Caps { return Caps{ReadJoined: r.readJoined} }
+func (r *rex) Can() Caps { return Caps{ReadJoined: r.readJoined, Type: r.typeIn, View: r.view} }
+
+// typeIn sends input through rex send's stdin. Rex replaces bytes that are not UTF-8, so those
+// type nothing; and it discards, without an error, what is sent to a dead block.
+func (r *rex) typeIn(a Addr, id proc.Ident, input []byte) error {
+	if !utf8.Valid(input) {
+		return &refusal.Refusal{Why: "rex types only UTF-8 text, and these bytes are not, so nothing was typed", Step: "type them with munsu attach"}
+	}
+	b, err := r.resolve(a, id)
+	if err != nil {
+		return err
+	}
+	if b.dead {
+		return proc.ErrNoProcess
+	}
+	err = rexFail(r.feed(input, r.argv("send", "-s", b.session, "-b", b.id)...))
+	if gone(err) {
+		return proc.ErrNoProcess
+	}
+	return err
+}
+
+// vtCursor is what extra_cursor writes after the last row: the cursor's place on the screen, then
+// with a wrap pending the last cell again, which puts the terminal back in that state.
+var vtCursor = regexp.MustCompile(`\x1b\[([0-9]+);([0-9]+)H(?:\x1b\[[0-9;:]*m|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)|[^\x00-\x1f\x7f])*$`)
+
+// rexView is the most of a block's output a view takes: well over a screen and its scrollback.
+const rexView = rexReply / 2
+
+// view reads the screen and the cursor's place in one format call, with the size read before and
+// after as Read does. Whether the program hides the cursor only the modes call says; a cursor
+// neither says the place nor the visibility of is reported as none.
+func (r *rex) view(a Addr, id proc.Ident, lines int) (View, error) {
+	b, err := r.resolve(a, id)
+	if err != nil {
+		return View{}, err
+	}
+	size, err := r.size(b)
+	if err != nil {
+		return View{}, err
+	}
+	vt, err := r.format(b, map[string]any{"format": "vt", "extra_cursor": true}, rexView)
+	if err != nil {
+		return View{}, err
+	}
+	if again, err := r.size(b); err != nil || again != size {
+		return View{}, cmp.Or(err, fmt.Errorf("rex block %s resized while it was read", b.id))
+	}
+	v := View{Rows: size.Rows, Cols: size.Columns, CursorY: -1, Dead: b.dead}
+	x, y := 0, -1
+	if m := vtCursor.FindStringSubmatchIndex(vt); m != nil {
+		row, _ := strconv.Atoi(vt[m[2]:m[3]])
+		col, _ := strconv.Atoi(vt[m[4]:m[5]])
+		if row >= 1 && row <= size.Rows && col >= 1 && col <= size.Columns {
+			x, y = col-1, row-1
+		}
+		vt = vt[:m[0]]
+	}
+	segs := strings.Split(vt, "\r\n")
+	if len(segs) < size.Rows {
+		return View{}, fmt.Errorf("rex block %s: read %d rows of its %d-row screen", b.id, len(segs), size.Rows)
+	}
+	segs = segs[max(0, len(segs)-size.Rows-lines):]
+	for i := range segs {
+		if segs[i], err = vtRow(segs[i], true); err != nil {
+			return View{}, fmt.Errorf("rex block %s: %w", b.id, err)
+		}
+	}
+	v.Lines = segs
+	if y < 0 || b.dead {
+		return v, nil
+	}
+	modes, err := method[struct {
+		Modes []struct {
+			Number int  `json:"number"`
+			ANSI   bool `json:"ansi"`
+			Set    bool `json:"set"`
+		} `json:"modes"`
+	}](r, b, "modes", nil)
+	if err != nil {
+		return View{}, err
+	}
+	for _, m := range modes.Modes {
+		// DECTCEM, the DEC private mode that shows the cursor.
+		if m.Number == 25 && !m.ANSI && m.Set {
+			v.CursorX, v.CursorY = x, y
+		}
+	}
+	return v, nil
+}
 
 // Read reads the vt format, which keeps every row of the screen after the scrollback; the text
 // format drops the trailing blank rows, so it cannot say where the screen starts. The size is
@@ -268,14 +363,15 @@ func (r *rex) Read(a Addr, id proc.Ident, lines int) (Screen, error) {
 	if err != nil {
 		return Screen{}, err
 	}
-	rows, err := r.rows(b)
+	size, err := r.size(b)
 	if err != nil {
 		return Screen{}, err
 	}
-	vt, err := r.format(b, map[string]any{"format": "vt"})
+	rows := size.Rows
+	vt, err := r.format(b, map[string]any{"format": "vt"}, rexReply)
 	if err == nil {
-		var again int
-		if again, err = r.rows(b); err == nil && again != rows {
+		var again rsize
+		if again, err = r.size(b); err == nil && again.Rows != rows {
 			err = fmt.Errorf("rex block %s resized while it was read", b.id)
 		}
 	}
@@ -284,7 +380,7 @@ func (r *rex) Read(a Addr, id proc.Ident, lines int) (Screen, error) {
 	}
 	segs := strings.Split(vt, "\r\n")
 	for i := range segs {
-		if segs[i], err = plain(segs[i]); err != nil {
+		if segs[i], err = vtRow(segs[i], false); err != nil {
 			return Screen{}, fmt.Errorf("rex block %s: %w", b.id, err)
 		}
 	}
@@ -300,11 +396,12 @@ func (r *rex) readJoined(a Addr, id proc.Ident, lines int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := r.rows(b)
+	size, err := r.size(b)
 	if err != nil {
 		return nil, err
 	}
-	text, err := r.format(b, map[string]any{"format": "text", "unwrap": true, "trim": true})
+	rows := size.Rows
+	text, err := r.format(b, map[string]any{"format": "text", "unwrap": true, "trim": true}, rexReply)
 	if err != nil {
 		return nil, err
 	}
@@ -312,19 +409,20 @@ func (r *rex) readJoined(a Addr, id proc.Ident, lines int) ([]string, error) {
 	return l[max(0, len(l)-lines-rows):], nil
 }
 
-func (r *rex) rows(b rblock) (int, error) {
-	s, err := method[struct {
-		Rows int `json:"rows"`
-	}](r, b, "size", nil)
-	return s.Rows, err
+type rsize struct {
+	Rows    int `json:"rows"`
+	Columns int `json:"columns"`
 }
+
+func (r *rex) size(b rblock) (rsize, error) { return method[rsize](r, b, "size", nil) }
 
 // rexReply is the most a rex reply holds, and so the most of a block's output one read takes.
 const rexReply = 983040
 
 const rexSteps = 8
 
-func (r *rex) format(b rblock, req map[string]any) (string, error) {
+// format returns at most the last tail bytes of the output, from a whole line.
+func (r *rex) format(b rblock, req map[string]any, tail int) (string, error) {
 	req["max_bytes"] = 1
 	f, err := method[struct {
 		Content string `json:"content"`
@@ -344,7 +442,7 @@ func (r *rex) format(b rblock, req map[string]any) (string, error) {
 	// Rex reads each stray byte of a character the cut splits as U+FFFD, so the cut moves on a
 	// byte at a time until the read starts with another rune: a character boundary. A real U+FFFD
 	// there is passed too, 3 bytes in all; rexSteps clears 3 stray bytes and a real U+FFFD.
-	start := max(0, f.Total-rexReply)
+	start := max(0, f.Total-tail)
 	for step := 0; start > 0; step++ {
 		p, err := read(start, 16)
 		if err != nil {
@@ -385,18 +483,31 @@ func (r *rex) format(b rblock, req map[string]any) (string, error) {
 	return s, nil
 }
 
-// vtSeq is all the vt format writes inside a row: SGR, a move right over blank cells, and OSC 8
-// hyperlinks.
-var vtSeq = regexp.MustCompile(`^(?:\x1b\[[0-9;:]*m|\x1b\[([0-9]*)C|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\))`)
+// vtSeq is all the vt format writes inside a row: SGR, the erase and the move right over blank
+// cells, and OSC 8 hyperlinks.
+var vtSeq = regexp.MustCompile(`^(?:\x1b\[[0-9;:]*m|\x1b\[([0-9]{0,5})C|\x1b\[[0-9]{0,5}X|\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\))`)
 
-// plain is a vt row's text, without its trailing spaces. Any other escape or control byte fails
-// it, rather than misplace what follows.
-func plain(row string) (string, error) {
+// vtRow is a vt row's text without its trailing spaces, or, to draw it, the row with all but its
+// hyperlinks. Any other escape or control byte fails it, rather than misplace what follows or
+// reach a viewer's terminal.
+func vtRow(row string, draw bool) (string, error) {
+	if draw {
+		// A terminal reads these C1 characters as the start of a sequence.
+		row = strings.Map(func(c rune) rune {
+			if c >= 0x80 && c <= 0x9f {
+				return -1
+			}
+			return c
+		}, row)
+	}
 	var out strings.Builder
 	for {
 		i := strings.IndexFunc(row, func(c rune) bool { return c < 0x20 || c == 0x7f })
 		if i < 0 {
 			out.WriteString(row)
+			if draw {
+				return out.String(), nil
+			}
 			return strings.TrimRight(out.String(), " "), nil
 		}
 		out.WriteString(row[:i])
@@ -404,7 +515,13 @@ func plain(row string) (string, error) {
 		if m == nil {
 			return "", fmt.Errorf("unexpected %q in its vt screen", row[i:min(len(row), i+8)])
 		}
-		if m[2] >= 0 {
+		switch {
+		case draw:
+			// A hyperlink, the one sequence that is not CSI, is dropped.
+			if seq := row[i : i+m[1]]; seq[1] == '[' {
+				out.WriteString(seq)
+			}
+		case m[2] >= 0:
 			n, _ := strconv.Atoi(row[i+m[2] : i+m[3]])
 			out.WriteString(strings.Repeat(" ", max(1, n)))
 		}

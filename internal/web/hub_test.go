@@ -274,7 +274,7 @@ func whoOfOnly(s *server) who {
 	s.sessions.mu.Lock()
 	defer s.sessions.mu.Unlock()
 	for id := range s.sessions.ids {
-		return who{session: id}
+		return who{session: id, loopback: true}
 	}
 	return who{}
 }
@@ -321,7 +321,7 @@ func TestTurnState(t *testing.T) {
 func TestWorkspacePage(t *testing.T) {
 	srv, _ := workbench(t)
 	auth := map[string]string{"Authorization": "Bearer " + token}
-	res, body := do(t, client(t), srv.URL, call{"GET", "/ui/shell", auth, nil})
+	res, body := do(t, client(t), srv.URL, call{"GET", "/tasks/fix.login", map[string]string{"Authorization": "Bearer " + token, "Sec-Fetch-Mode": "navigate"}, nil})
 	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != csp || strings.Contains(body, "style=") {
 		t.Fatalf("workspace: %d %v", res.StatusCode, res.Header)
 	}

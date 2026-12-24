@@ -31,16 +31,16 @@ const (
 	laneDelivered = "delivered"
 )
 
-type laneDef struct{ Key, Title, Empty string }
+type laneDef struct{ Key, Title string }
 
 var lanes = []laneDef{
-	{laneQueued, "Queued or blocked", "Nothing queued."},
-	{laneRunning, "Running", "No run without a hand-in."},
-	{laneChecking, "Checking", "No hand-in in checks."},
-	{laneReview, "In review", "Nothing waits on review."},
-	{laneChanges, "Changes requested", "No failed round."},
-	{laneReady, "Ready", "Nothing passed and green."},
-	{laneDelivered, "Delivered", "Nothing delivered."},
+	{laneQueued, "Queued or blocked"},
+	{laneRunning, "Running"},
+	{laneChecking, "Checking"},
+	{laneReview, "In review"},
+	{laneChanges, "Changes requested"},
+	{laneReady, "Ready"},
+	{laneDelivered, "Delivered"},
 }
 
 // archivePage is how many stopped runs one page of the board's archive shows.
@@ -123,9 +123,6 @@ type need struct{ Task, Line string }
 
 type filters struct{ Project, Lane, Harness string }
 
-// Query is the filters as the board's URL carries them.
-func (f filters) Query() string { return f.At("/") }
-
 // At is page path with the filters as its query.
 func (f filters) At(path string) string {
 	q := url.Values{}
@@ -173,32 +170,12 @@ type boardView struct {
 	Paged                   bool
 }
 
-// ArchiveHref is the board at archive offset off, its filters kept.
+// ArchiveHref is the overview at archive offset off.
 func (v boardView) ArchiveHref(off int) string {
-	q, _ := url.ParseQuery(trimQuery(v.Filters.Query()))
-	if off > 0 {
-		q.Set("stopped", strconv.Itoa(off))
-	}
-	if len(q) == 0 {
+	if off == 0 {
 		return "/#archive"
 	}
-	return "/?" + q.Encode() + "#archive"
-}
-
-func trimQuery(p string) string {
-	if len(p) > 2 {
-		return p[2:]
-	}
-	return ""
-}
-
-// Total is how many cards the lanes show.
-func (v boardView) Total() int {
-	n := 0
-	for _, l := range v.Lanes {
-		n += len(l.Cards)
-	}
-	return n
+	return "/?stopped=" + strconv.Itoa(off) + "#archive"
 }
 
 // reviewed is whether c is a run the review center lists: one with a hand-in in checks, in
@@ -246,46 +223,43 @@ func (v boardView) Agents() (shown []agentRow, all int) {
 	return shown, all
 }
 
-// tasks renders the board, or for htmx its refreshing section alone. Filters are GET
-// parameters: they choose what is shown and change nothing.
-func (s *server) tasks(w http.ResponseWriter, r *http.Request) {
-	full := r.Header.Get("HX-Request") == ""
-	v, projects, ok := s.read(w, r, "Tasks", "/", full)
-	if ok {
-		s.render(w, r, http.StatusOK, tasksPage(v, projects))
+// home is the overview: counts, what waits on the Human and a page of stopped runs.
+func (s *server) home(w http.ResponseWriter, r *http.Request) {
+	if v, ok := s.read(w, r, "Overview", "/", true); ok {
+		s.render(w, r, http.StatusOK, homePage(v))
 	}
 }
 
 // reviews is the review center: each run with a hand-in, its sha, round, verdicts and checks.
 func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
-	if v, _, ok := s.read(w, r, "Reviews", "/reviews", false); ok {
+	if v, ok := s.read(w, r, "Reviews", "/reviews", false); ok {
 		s.render(w, r, http.StatusOK, reviewsPage(v))
 	}
 }
 
 // agents is every seat of the live runs: its state, attention, exit and hold.
 func (s *server) agents(w http.ResponseWriter, r *http.Request) {
-	if v, _, ok := s.read(w, r, "Agents", "/agents", false); ok {
+	if v, ok := s.read(w, r, "Agents", "/agents", false); ok {
 		s.render(w, r, http.StatusOK, agentsPage(v))
 	}
 }
 
 // read is the board as page title at path reads it, from the request's filters; with archive,
-// a page of stopped runs too, and the projects the start form offers. It answers a bad filter
+// a page of stopped runs too. It answers a bad filter
 // or a board that does not load itself, and then is not ok.
-func (s *server) read(w http.ResponseWriter, r *http.Request, title, path string, archive bool) (boardView, []string, bool) {
+func (s *server) read(w http.ResponseWriter, r *http.Request, title, path string, archive bool) (boardView, bool) {
 	q := r.URL.Query()
 	f := filters{Project: q.Get("project"), Lane: q.Get("lane"), Harness: q.Get("harness")}
 	if f.Lane != "" && !slices.ContainsFunc(lanes, func(l laneDef) bool { return l.Key == f.Lane }) {
 		s.respond(w, r, http.StatusBadRequest, title, path, bad("lane "+strconv.Quote(f.Lane)+" is not a lane of the board", "pick one from the page's filter"))
-		return boardView{}, nil, false
+		return boardView{}, false
 	}
 	off := 0
 	if p := q.Get("stopped"); p != "" && archive {
 		n, err := strconv.Atoi(p)
 		if err != nil || n < 0 {
 			s.respond(w, r, http.StatusBadRequest, title, path, bad("stopped="+strconv.Quote(p)+" is not a page of stopped runs", "follow the archive's Newer and Older links"))
-			return boardView{}, nil, false
+			return boardView{}, false
 		}
 		off = n
 	}
@@ -298,13 +272,9 @@ func (s *server) read(w http.ResponseWriter, r *http.Request, title, path string
 	if err != nil {
 		s.cfg.Log.Printf("web: read the board for %s: %v", path, err)
 		s.render(w, r, http.StatusInternalServerError, errorPage(title, "The task board did not load; see munsu serve logs."))
-		return boardView{}, nil, false
+		return boardView{}, false
 	}
-	var projects []string
-	if archive && e.Config != nil {
-		projects = slices.Sorted(maps.Keys(e.Config.Projects))
-	}
-	return v, projects, true
+	return v, true
 }
 
 // board reads the home once: the live tasks as munsu ls --compact does, then of each the
@@ -656,8 +626,6 @@ func laneTitle(key string) string {
 	}
 	return key
 }
-
-func joined(ss []string) string { return strings.Join(ss, ", ") }
 
 // oneLine is s on one line, as a card shows an error.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }

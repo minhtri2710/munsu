@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -99,7 +100,8 @@ type Pane struct {
 }
 
 // View is a pane's screen as a terminal draws it. Lines are its rows, scrollback first, each
-// holding text and SGR escapes alone (see sgrOnly); the last Rows of them are the visible screen, Cols wide, 0 when the host
+// holding text and SGR escapes (see sgrOnly), and on rex also its blank cells' erase (CSI n X)
+// and move right (CSI n C); the last Rows of them are the visible screen, Cols wide, 0 when the host
 // does not say. CursorX and CursorY are the cursor's column and row on the visible screen;
 // CursorY is -1 when the cursor is hidden or the host does not say where it is. Dead is a pane
 // kept open after its process exited, which shows its last screen.
@@ -204,13 +206,17 @@ func (a *Addr) UnmarshalText(b []byte) error {
 
 type runner func(tty bool, args ...string) ([]byte, error)
 
+// feeder runs args with input on its stdin, which unlike argv no other process can read.
+type feeder func(input []byte, args ...string) error
+
 type deps struct {
 	run   runner
 	probe func(pid int) (proc.Ident, error)
 	env   func(string) string
 	now   func() time.Time
 	// fg probes the process in the foreground of pid's terminal.
-	fg func(pid int) (proc.Ident, error)
+	fg   func(pid int) (proc.Ident, error)
+	feed feeder
 }
 
 var ErrNotInstalled = errors.New("pane host not installed")
@@ -238,7 +244,7 @@ func New(name string, h store.Home) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground}
+	d := deps{execRun(callWait), proc.Probe, os.Getenv, time.Now, proc.Foreground, execFeed(callWait)}
 	switch name {
 	case Tmux:
 		sock := h.TmuxSock()
@@ -359,20 +365,31 @@ func execRun(wait time.Duration) runner {
 			}
 			return nil, c.Run()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), wait)
-		defer cancel()
-		c := exec.CommandContext(ctx, args[0], args[1:]...)
-		var stderr bytes.Buffer
-		c.Stderr = &stderr
-		out, err := proc.Output(c, time.Second)
-		if ctx.Err() != nil {
-			return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), wait)
-		}
-		if err != nil {
-			return out, &callError{args, err, string(bytes.TrimSpace(stderr.Bytes()))}
-		}
-		return out, nil
+		return hostCall(wait, nil, args)
 	}
+}
+
+func execFeed(wait time.Duration) feeder {
+	return func(input []byte, args ...string) error {
+		_, err := hostCall(wait, bytes.NewReader(input), args)
+		return err
+	}
+}
+
+func hostCall(wait time.Duration, stdin io.Reader, args []string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	var stderr bytes.Buffer
+	c.Stdin, c.Stderr = stdin, &stderr
+	out, err := proc.Output(c, time.Second)
+	if ctx.Err() != nil {
+		return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), wait)
+	}
+	if err != nil {
+		return out, &callError{args, err, string(bytes.TrimSpace(stderr.Bytes()))}
+	}
+	return out, nil
 }
 
 // callError is a host call that ran and failed: what it ran, how it failed and what it wrote to

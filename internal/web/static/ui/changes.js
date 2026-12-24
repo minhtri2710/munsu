@@ -133,6 +133,7 @@ function Panel({ run, sha, visible, open, close, narrow }) {
       <p>Step <b>${d.step}</b> of <button type="button" class="linkish" onClick=${() => open("/workflows/" + enc(d.run), "beside")}>its workflow run</button> awaits your decision on <code title=${d.sha}>${short(d.sha)}</code>.</p>
       <div class="two"><${Btn} kind="primary" disabled=${busy} onClick=${() => decide(d, true)}>Approve ${short(d.sha)}<//><${Btn} kind="danger" disabled=${busy} onClick=${() => decide(d, false)}>Reject ${short(d.sha)}<//></div>
     </section>`)}
+    ${b.notes.map((n) => html`<p class="need" key=${n}><${Icon} name="alert" /><span>${n}</span></p>`)}
     <${Outcome} data=${answer} />
     ${tab === "changes" ? html`
       ${!b.sha ? html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
@@ -151,7 +152,7 @@ function Counts({ f }) {
 
 function FileRow({ f, onOpen }) {
   const cut = f.path.lastIndexOf("/");
-  const sub = [f.status !== "modified" && f.status, f.old ? "from " + f.old : f.path.slice(0, cut), f.unopened].filter(Boolean).join(" · ");
+  const sub = [f.status !== "modified" && f.status, f.old ? "from " + f.old : cut > 0 && f.path.slice(0, cut), f.unopened].filter(Boolean).join(" · ");
   return html`<button type="button" class="file" disabled=${!!f.unopened} title=${f.path} onClick=${onOpen}>
     <${Icon} name="file" /><span class="fname">${f.path.slice(cut + 1)}<small>${sub}</small></span><${Counts} f=${f} />
   </button>`;
@@ -173,7 +174,6 @@ function Review({ run, b, busy, act, pick }) {
 
   return html`
     ${b.next && html`<p class="p-card">${b.next}</p>`}
-    ${b.notes.map((n) => html`<p class="need"><${Icon} name="alert" /><span>${n}</span></p>`)}
     ${c && html`<section class="p-card" aria-label="Required checks">
       <div class="p-head"><b>Required checks</b><${Chip} tone=${c.state === "passed" ? "ok" : c.state === "failed" ? "bad" : "quiet"}>${CHECKS[c.state] || c.state}<//></div>
       ${c.note && html`<p class="warn">${c.note}</p>`}
@@ -199,7 +199,7 @@ function Review({ run, b, busy, act, pick }) {
           ${v.dismissable && html`<${Btn} kind="sm danger" disabled=${busy} onClick=${() => dismiss(r, v)}>Dismiss FAIL…<//>`}
         </div>`)}
       </div>`)}
-      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" disabled=${busy} onClick=${() => act(taskPath(run.id) + "/review")}>Open a review round${b.latest ? " on " + short(b.latest) : ""}<//></div>`}
+      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" disabled=${busy} onClick=${() => act(taskPath(run.id) + "/review")}>Open a review round<//><span class="muted">of the hand-in that is latest when you press it</span></div>`}
     </section>
     ${e && html`<${Evidence} e=${e} />`}
   `;

@@ -31,6 +31,7 @@
 .diff > .refusal { margin: 10px; font-family: var(--sans); }
 .files { list-style: none; }
 .file:disabled { opacity: .6; }
+.p-head > b { min-width: 0; overflow-wrap: anywhere; }
 .pick { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
 .pick select { flex: 1; min-width: 0; padding: 4px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); color: var(--text); }
 .need > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -23,10 +23,13 @@ func Evidence(screen []string) string {
 	return ScreenFrame + body
 }
 
+// credentialKey matches the name of something that holds a credential.
+const credentialKey = `(?:api[ _-]?key|token|secret|password|passwd|private[_-]?key|access[_-]?key|credentials?|authorization)`
+
 var (
 	// A key label, an optional quote, then : or = on the same line, then the value.
 	labelRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)([A-Za-z0-9_-]*(?:api[ _-]?key|token|secret|password|passwd|private[_-]?key|access[_-]?key|credentials?|authorization)[A-Za-z0-9_-]*["']?[ \t]*[:=][ \t]*)((?:bearer|basic)[ \t]+)?("[^"\n]*"|'[^'\n]*'|[^\s"',;}]+)`)
+		return regexp.MustCompile(`(?i)([A-Za-z0-9_-]*` + credentialKey + `[A-Za-z0-9_-]*["']?[ \t]*[:=][ \t]*)((?:bearer|basic)[ \t]+)?("[^"\n]*"|'[^'\n]*'|[^\s"',;}]+)`)
 	})
 	flagRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)(--[A-Za-z0-9-]*(?:key|token|secret|password)[A-Za-z0-9-]*(?:=|[ \t]+))("[^"\n]*"|'[^'\n]*'|[^\s"',;}-][^\s"',;}]*)`)
