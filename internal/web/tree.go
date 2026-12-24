@@ -189,9 +189,28 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n.Line)
 		}
 	}
-	decide, names := map[string]string{}, map[string]string{}
+	out.Runs, out.Awaiting = append(out.Runs, v.Runs...), v.Awaiting
+	if v.RunsNote != "" {
+		out.Notes = append(out.Notes, v.RunsNote)
+	}
+	for _, c := range v.Cards {
+		if c.run != nil {
+			out.Inbox += c.run.Unacked
+		}
+	}
+	for _, a := range v.Archive {
+		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, v.Names[a.UUID], a.Project, a.At, a.Why, a.Unreadable})
+	}
+	return out
+}
+
+// runsOf is cards as the tree shows them, each with what of it waits on the Human, and how many
+// workflow steps await a decision; names are the workflow tasks' by uuid, note why the runs do not read.
+func (s *server) runsOf(e task.Env, cards []card) (out []treeRun, awaiting int, names map[string]string, note string) {
+	decide := map[string]string{}
+	names = map[string]string{}
 	if runs, _, err := formula.Runs(e, workflowsShown); err != nil {
-		out.Notes = append(out.Notes, "the workflow runs cannot be read, so a decision may wait unseen")
+		note = "the workflow runs cannot be read, so a decision may wait unseen"
 	} else {
 		for _, l := range runs {
 			if l.Err != nil {
@@ -199,13 +218,13 @@ func (s *server) readTree() treeView {
 			}
 			workflowNames(l.Run, names)
 			for _, d := range workflowOf(l.Run, "").Decisions {
-				out.Awaiting++
+				awaiting++
 				decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
 			}
 		}
 	}
 	reports := turnReports(e)
-	for _, c := range v.Cards {
+	for _, c := range cards {
 		r := s.treeRunOf(c, reports)
 		r.Name = names[c.UUID]
 		if d := decide[c.UUID]; d != "" && c.UUID != "" {
@@ -215,15 +234,9 @@ func (s *server) readTree() treeView {
 			// It leads: a row and a card show the first alone.
 			r.Needs = append([]string{c.Blocked}, r.Needs...)
 		}
-		if c.run != nil {
-			out.Inbox += c.run.Unacked
-		}
-		out.Runs = append(out.Runs, r)
+		out = append(out, r)
 	}
-	for _, a := range v.Archive {
-		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, names[a.UUID], a.Project, a.At, a.Why, a.Unreadable})
-	}
-	return out
+	return out, awaiting, names, note
 }
 
 // workflowNames names each task attempt of run r by uuid: its formula and step, the attempt past

@@ -118,7 +118,7 @@ templ homePage(v boardView) {
 			}
 			if len(v.Attention) > 0 {
 				<section class="panel attention-panel" aria-labelledby="attention-h">
-					<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(len(v.Attention)) }</span></h2>
+					<h2 id="attention-h">Needs you <span class="muted">{ strconv.Itoa(v.Stats.Needs) }</span></h2>
 					<ul class="attention-list">
 						for _, n := range v.Attention {
 							<li data-need={ n.Task }>
@@ -136,7 +136,7 @@ templ homePage(v boardView) {
 					<p class="empty-title">No live tasks</p>
 					<p>Start one with New task, or in a terminal with <code>munsu start &lt;id&gt; --project &lt;name&gt; -m "brief"</code>.</p>
 				</div>
-			} else if len(v.Attention) == 0 {
+			} else if v.Stats.Needs == 0 {
 				<div class="empty">
 					<p class="empty-title">Nothing waits on you</p>
 					<p>Agents that ask, fail or hand in show here.</p>

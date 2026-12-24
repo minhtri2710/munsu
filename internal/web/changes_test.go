@@ -132,6 +132,14 @@ func TestChangesRoutes(t *testing.T) {
 	tk.Workflow = run.ID + "/build"
 	noErr(t, store.WriteYAML(taskdir.Dir(r.h.Tasks("fix.login")).TaskYAML(), tk))
 	code, b, body = get(page + "?uuid=" + tk.UUID + "&sha=" + sha)
+	// Several things of one task wait: the overview and the tree count the task once.
+	_, overview := do(t, browser, r.srv, call{"GET", "/", nil, nil})
+	_, tree := do(t, browser, r.srv, call{"GET", "/ui/tree", nil, nil})
+	var seen treeView
+	noErr(t, json.Unmarshal([]byte(tree), &seen))
+	if len(seen.Runs) != 1 || len(seen.Runs[0].Needs) < 2 || !strings.Contains(overview, "<dt>needs you</dt><dd>1</dd>") {
+		t.Errorf("the overview does not count the one task that waits: %v: %s", seen.Runs, overview)
+	}
 	// The workflow's task is named by its formula and step, and a retry and another run differ.
 	want := "gated · build (" + run.ID[:6] + ")"
 	for _, path := range []string{"/ui/tree", "/ui/runs/fix.login"} {

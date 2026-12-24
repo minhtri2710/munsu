@@ -171,6 +171,12 @@ type boardView struct {
 	ArchiveOff, ArchiveMore int
 	ArchiveNote             string
 	Paged                   bool
+	// Runs is Cards as the tree shows them, Awaiting the workflow steps that await a decision and
+	// RunsNote why the workflow runs do not read; set with the archive.
+	Runs     []treeRun
+	Awaiting int
+	Names    map[string]string
+	RunsNote string
 }
 
 // ArchiveHref is the overview at archive offset off.
@@ -321,7 +327,6 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		}
 		cards = append(cards, c)
 	}
-	v.Stats.Needs = len(v.Attention)
 	if cfgErr != nil {
 		v.QueueNote = "config.yaml does not load, so the queue cannot be read"
 	} else if q, qerr := task.Queue(e); qerr != nil {
@@ -348,6 +353,25 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	v.Projects, v.Harnesses = slices.Sorted(maps.Keys(projects)), slices.Sorted(maps.Keys(harnesses))
 	slices.SortFunc(cards, func(a, b card) int { return cmp.Compare(a.ID, b.ID) })
 	v.Cards = cards
+	// The overview and the tree, which also read the archive, count the tasks that wait alike.
+	if archive {
+		v.Runs, v.Awaiting, v.Names, v.RunsNote = s.runsOf(e, cards)
+		listed := map[string]bool{}
+		for _, n := range v.Attention {
+			listed[n.Task] = true
+		}
+		v.Stats.Needs = 0
+		for _, r := range v.Runs {
+			if len(r.Needs) == 0 {
+				continue
+			}
+			v.Stats.Needs++
+			// A task counted is a task listed, also one only a decision waits on.
+			if !listed[r.ID] {
+				v.Attention = append(v.Attention, need{r.ID, r.Needs[0]})
+			}
+		}
+	}
 	for _, l := range lanes {
 		lv := laneView{laneDef: l}
 		for _, c := range cards {
