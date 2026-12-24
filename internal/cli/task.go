@@ -129,14 +129,25 @@ munsu inbox --wait`,
 				}
 			}
 			o.Again = a.startAgain(c, o.ID)
-			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
-				var err error
-				if o.Project, err = a.startProject(c.Context(), o.DryRun); err != nil {
-					return err
-				}
-			}
 			if a.prompt {
 				o.Pick = a.pick
+			}
+			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
+				var record func(bool) error
+				var err error
+				if o.Project, record, err = a.startProject(c.Context()); err != nil {
+					return err
+				}
+				if record != nil && !o.DryRun {
+					if err := a.firstStart(c.Context(), &o); err != nil {
+						return err
+					}
+				}
+				if record != nil {
+					if err := record(o.DryRun); err != nil {
+						return err
+					}
+				}
 			}
 			if err := a.readyOr(!o.DryRun); err != nil {
 				return err
@@ -567,18 +578,28 @@ func (a *app) request(req any) error {
 func (a *app) ready() error { return a.readyOr(true) }
 
 func (a *app) readyOr(launch bool) error {
+	away, err := a.watcherAway()
+	if err != nil || !away {
+		return err
+	}
+	if launch {
+		return a.background()
+	}
+	fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
+	return nil
+}
+
+// watcherAway reports whether the home has no watcher and this command may start one; it refuses
+// a watcher that is neither ready nor munsu's to start here.
+func (a *app) watcherAway() (bool, error) {
 	w, b := beat.Readiness(a.e.Home, proc.Probe, time.Now())
 	if w == beat.WatcherReady {
-		return nil
+		return false, nil
 	}
 	if a.e.Seat == "" && a.launchWatch != nil && w == beat.WatcherStopped && !a.registered() {
-		if launch {
-			return a.background()
-		}
-		fmt.Fprintln(a.err, "munsu: no watcher runs this home; without --dry-run munsu starts one in the background")
-		return nil
+		return true, nil
 	}
-	return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
+	return false, fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, a.serviceStep(w, b).Clause())
 }
 
 // bgStop bounds the wait for a launched watcher that was not ready to end after SIGTERM, and then

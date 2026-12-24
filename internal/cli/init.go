@@ -69,15 +69,16 @@ func addProject(c *config.Config, name, top string) error {
 
 // startProject is the project a new task started with no --project runs in: the one recorded
 // at the cwd's repository, else that repository recorded now as init records it, named after its
-// directory, with a host detected when config.yaml sets none. A dry run records it in memory
-// only. Outside a repository it is "", which start refuses.
-func (a *app) startProject(ctx context.Context, dryRun bool) (string, error) {
+// directory, with a host detected when config.yaml sets none. That one is recorded in memory, and
+// record, else nil, writes it to config.yaml, or with dryRun only says so. Outside a repository
+// the project is "", which start refuses.
+func (a *app) startProject(ctx context.Context) (name string, record func(dryRun bool) error, err error) {
 	name, top, gerr, err := a.repoProject(ctx)
 	if err != nil || gerr != nil || name != "" {
-		return name, err
+		return name, nil, err
 	}
 	name = filepath.Base(top)
-	record := func(c *config.Config) error {
+	add := func(c *config.Config) error {
 		if err := addProject(c, name, top); err != nil {
 			return &refusal.Refusal{Why: fmt.Sprintf("this repository is not recorded, and %v", err), Step: "record it under another name with munsu init --project NAME, then pass --project NAME"}
 		}
@@ -89,32 +90,64 @@ func (a *app) startProject(ctx context.Context, dryRun bool) (string, error) {
 		}
 		return nil
 	}
-	verb := "recorded"
-	if dryRun {
-		verb = "would record"
-		c := *a.e.Config
-		c.Projects = maps.Clone(c.Projects)
-		if err := record(&c); err != nil {
-			return "", err
-		}
-		*a.e.Config = c
-	} else {
-		var now config.Config
-		if _, err := config.Update(a.e.Home, func(c *config.Config) error {
-			if err := record(c); err != nil {
-				return err
-			}
-			now = *c
-			return nil
-		}); err != nil {
-			return "", updateStep(err, "fix that, then run munsu start again")
-		}
-		*a.e.Config = now
+	c := *a.e.Config
+	c.Projects = maps.Clone(c.Projects)
+	if err := add(&c); err != nil {
+		return "", nil, err
 	}
-	c := a.e.Config
-	fmt.Fprintf(a.err, "munsu: %s project %s at %s (host %s, provider %s, layout %s); change it with munsu init --project %s --worktree P --layout L, or %s\n",
-		verb, name, top, c.Host(name), c.Worktree(name), c.Layout(name), name, task.EditConfig)
-	return name, nil
+	*a.e.Config = c
+	return name, func(dryRun bool) error {
+		verb := "would record"
+		if !dryRun {
+			verb = "recorded"
+			var now config.Config
+			if _, err := config.Update(a.e.Home, func(c *config.Config) error {
+				if err := add(c); err != nil {
+					return err
+				}
+				now = *c
+				return nil
+			}); err != nil {
+				return updateStep(err, "fix that, then run munsu start again")
+			}
+			*a.e.Config = now
+		}
+		c := a.e.Config
+		fmt.Fprintf(a.err, "munsu: %s project %s at %s (host %s, provider %s, layout %s); change it with munsu init --project %s --worktree P --layout L, or %s\n",
+			verb, name, top, c.Host(name), c.Worktree(name), c.Layout(name), name, task.EditConfig)
+		return nil
+	}, nil
+}
+
+// firstStart checks start o, the first in its repository, before anything of it is written: a
+// refused one leaves no project recorded and no watcher running. What the Human picks for it is
+// o's from then on.
+func (a *app) firstStart(ctx context.Context, o *task.StartOpts) error {
+	if _, err := a.watcherAway(); err != nil {
+		return err
+	}
+	if pick := o.Pick; pick != nil {
+		picked := ""
+		o.Pick = func(choices []string) (h string, err error) {
+			if picked == "" {
+				picked, err = pick(choices)
+			}
+			return picked, err
+		}
+	}
+	try := *o
+	try.DryRun = true
+	// The start itself warns again.
+	var warned []string
+	warn := a.e.Warn
+	a.e.Warn = func(s string) { warned = append(warned, s) }
+	_, err := task.Start(ctx, a.e, try)
+	if a.e.Warn = warn; err != nil {
+		for _, s := range warned {
+			a.warn(s)
+		}
+	}
+	return err
 }
 
 // atTop reports whether path is the git toplevel top or resolves to it: git resolves symlinks
