@@ -125,9 +125,9 @@ func renderTraces(w io.Writer, id string, xs []task.ExchangeTrace) {
 		}
 		by := ""
 		if !x.Deadline.IsZero() {
-			by = ", by " + x.Deadline.UTC().Format(time.RFC3339)
+			by = ", by " + ui.Time(x.Deadline)
 		}
-		fmt.Fprintf(w, "%s %s  %s asked at %s, return %s%s\n", ui.Bold("exchange "+x.ID), state, x.From, x.Opened.UTC().Format(time.RFC3339), x.Return, by)
+		fmt.Fprintf(w, "%s %s  %s asked at %s, return %s%s\n", ui.Bold("exchange "+x.ID), state, x.From, ui.Time(x.Opened), x.Return, by)
 		if x.Parent != "" {
 			fmt.Fprintf(w, "  child of %s, depth %d in chain %s\n", x.Parent, x.Depth, x.Root)
 		}
@@ -138,7 +138,7 @@ func renderTraces(w io.Writer, id string, xs []task.ExchangeTrace) {
 		for _, l := range x.Legs {
 			line := fmt.Sprintf("  %s/%s: %s", id, l.Seat, l.State)
 			if !l.At.IsZero() {
-				line += " at " + l.At.UTC().Format(time.RFC3339)
+				line += " at " + ui.Time(l.At)
 			}
 			if l.Why != "" {
 				line += ": " + esc.OneLine(l.Why)

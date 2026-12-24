@@ -5,7 +5,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -85,7 +84,7 @@ func (a *app) renderSearch(w io.Writer, q task.SearchQuery, p task.SearchPage) {
 		}
 		parts := []string{state, h.Project, h.Kind, h.Seat}
 		if !h.At.IsZero() {
-			parts = append(parts, h.At.UTC().Format(time.RFC3339))
+			parts = append(parts, ui.Time(h.At))
 		}
 		var head []string
 		for _, s := range parts {

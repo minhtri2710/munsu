@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
@@ -159,7 +158,7 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 		if hw.Error != "" {
 			why = "failed"
 		}
-		lines = append(lines, ui.Badge(ui.Held, "HAND-IN HELD")+" "+fmt.Sprintf("next try %s · plugin %s's done hook %s", hw.Next.Format(time.RFC3339), hw.Plugin, why))
+		lines = append(lines, ui.Badge(ui.Held, "HAND-IN HELD")+" "+fmt.Sprintf("next try %s · plugin %s's done hook %s", ui.Time(hw.Next), hw.Plugin, why))
 		if hw.Error != "" {
 			lines = append(lines, ui.Dim(hw.Error))
 		}
@@ -168,7 +167,7 @@ func seatNode(labels map[string]string, s Seat, mk, clock string, w int) string 
 }
 
 func stoppedLines(id string, s *Stopped) []string {
-	out := []string{ui.Bad("stopped") + "  " + ui.Dim(s.At)}
+	out := []string{ui.Bad("stopped") + "  " + ui.Dim(ui.Stamp(s.At))}
 	if s.Why != "" {
 		out = append(out, ui.Bold("why")+"  "+s.Why)
 	}
@@ -204,7 +203,7 @@ func exchangeLine(x Exchange) string {
 		wait += ": " + strings.Join(x.Pending, ", ")
 	}
 	if !x.Deadline.IsZero() {
-		wait += " · by " + x.Deadline.UTC().Format(time.RFC3339)
+		wait += " · by " + ui.Time(x.Deadline)
 	}
 	return line + "  " + ui.Warn(wait)
 }
@@ -385,7 +384,7 @@ func Grow(labels map[string]string, snap Snapshot, w int, d Decorator) Grove {
 			tn.Child(sn)
 		}
 		for _, o := range t.Older {
-			tn.Child(node(ui.Bold("older")+"  "+ui.Dim(o.At)+"  "+ui.Tilde(o.Path), depth+1))
+			tn.Child(node(ui.Bold("older")+"  "+ui.Dim(ui.Stamp(o.At))+"  "+ui.Tilde(o.Path), depth+1))
 		}
 		if len(t.Seats) > 0 || t.SeatsUnreadable != "" {
 			gn := node(ui.Bold("seats"), depth+1)

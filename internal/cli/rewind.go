@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -97,7 +96,7 @@ func (a *app) renderPoints(w io.Writer, l *task.RewindList) {
 		if p.Since != nil && !p.End {
 			end = fmt.Sprintf(" · %s newer", task.Count(p.Since.Commits, "commit"))
 		}
-		fmt.Fprintf(w, " %s %s\n   %s\n", ui.Bold(p.ID), ui.Dim(p.At.UTC().Format(time.RFC3339)+end), p.Prompt)
+		fmt.Fprintf(w, " %s %s\n   %s\n", ui.Bold(p.ID), ui.Dim(ui.Time(p.At)+end), p.Prompt)
 	}
 	if len(l.Points) > 0 && l.Points[0].Since != nil {
 		fmt.Fprintln(w, " "+ui.Dim(task.Count(l.Points[0].Since.Uncommitted, "uncommitted file")+" in the seat's tree; a rewind changes no file or commit"))

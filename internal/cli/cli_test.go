@@ -39,6 +39,9 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden files")
 
+// Text views show local time, so a fixed zone keeps what they print the same on every machine.
+func init() { time.Local = time.FixedZone("", 7*3600) }
+
 // atStart is a runner made before any test's signal.Notify, so it reads the signals the test
 // binary inherited ignored.
 var atStart = plugin.NewRunner()

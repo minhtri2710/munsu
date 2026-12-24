@@ -14,6 +14,8 @@ import (
 
 var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
+func init() { time.Local = time.FixedZone("", 7*3600) }
+
 func plain(s string) string { return ansi.ReplaceAllString(s, "") }
 
 func TestLines(t *testing.T) {
@@ -27,7 +29,7 @@ func TestLines(t *testing.T) {
 			{ID: "0b7c9a52-6c1e", From: "lead", Subject: "which config?", Legs: 2, Pending: []string{"helper-1"}, Deadline: time.Date(2026, 12, 1, 0, 10, 0, 0, time.UTC)}}},
 	}}, "", map[string]string{"lead": "general"}, ui.R{W: 120})
 	got := plain(b.String())
-	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS   7 in · 3 out tokens · $0.5000", "usage  at least 9 in · 4 out tokens · $0.0000 · incomplete: 1 with cost unknown, 1 not yet counted", "round 3     ‖ OPEN ", "handed in  0123456789ab   ! UNREVIEWED   munsu review u", "u handed in 0123456789abcdef, unreviewed: munsu review u", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO", "0b7c9a52  lead asks \"which config?\"  1 of 2 open: helper-1 · by 2026-12-01T00:10:00Z"} {
+	for _, want := range []string{"general lead:%1", " · lead x/soldier-1", "general has no pane", "round 2  abc   ✓ PASS   7 in · 3 out tokens · $0.5000", "usage  at least 9 in · 4 out tokens · $0.0000 · incomplete: 1 with cost unknown, 1 not yet counted", "round 3     ‖ OPEN ", "handed in  0123456789ab   ! UNREVIEWED   munsu review u", "u handed in 0123456789abcdef, unreviewed: munsu review u", "2 queued for the watcher", "reviewer-1.r3  ✕ verdict of b/reviewer-1.r3: EACCES", "✕ round file /r: EIO", "0b7c9a52  lead asks \"which config?\"  1 of 2 open: helper-1 · by 2026-12-01 07:10:00 +07:00"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("ls lacks %q:\n%s", want, got)
 		}

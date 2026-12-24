@@ -413,7 +413,7 @@ func TestLsSeatNotes(t *testing.T) {
 				r.a.tty = false
 				held, queued := tc.wait == "held", tc.wait == "queued"
 				if code != 0 || tcode != 0 || held != (len(ws) == 1) || held && (ws[0].Plugin != "forge" || !strings.HasPrefix(ws[0].Error, frame+" plugin forge done: exit status 1: boom") || !strings.Contains(text, `"next_try": "2023-11-14T22:13:20Z"`)) ||
-					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "HAND-IN HELD  next try 2023-11-14T22:13:20Z") || held != strings.Contains(r.out.String(), frame) ||
+					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "HAND-IN HELD  next try 2023-11-15 05:13:20 +07:00") || held != strings.Contains(r.out.String(), frame) ||
 					queued != strings.Contains(text, `"handin_queued": true`) || queued != strings.Contains(r.out.String(), "HAND-IN QUEUED") {
 					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
 				}
@@ -808,7 +808,7 @@ func TestLsLiveOlderTTY(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
 	taskDir(t, doneRec(t, r.h, "fix.login.100"), "fix.login", "solo", nil)
-	if code := r.run("ls", "fix.login"); code != 0 || !strings.Contains(r.out.String(), "older  1970-01-01T00:01:40Z  ~/.munsu/tasks/.done/fix.login.100") {
+	if code := r.run("ls", "fix.login"); code != 0 || !strings.Contains(r.out.String(), "older  1970-01-01 07:01:40 +07:00  ~/.munsu/tasks/.done/fix.login.100") {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }

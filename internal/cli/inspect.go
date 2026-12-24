@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"strconv"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/esc"
 	"github.com/minhtri2710/munsu/internal/snapshot"
@@ -67,13 +66,13 @@ func (a *app) renderInspection(w io.Writer, in task.Inspection) {
 		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("forked from %s/%s generation %d of run %s at %s · conversation %s", f.Task, f.Seat, f.Gen, f.UUID, f.Tip, f.Conversation))))
 	}
 	for _, rw := range in.Rewinds {
-		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("rewound %s to %s · conversation %s · left %s", rw.At.UTC().Format(time.RFC3339), rw.Point, rw.Conversation, rw.From))))
+		fmt.Fprintln(w, " "+ui.Dim(esc.Strip(fmt.Sprintf("rewound %s to %s · conversation %s · left %s", ui.Time(rw.At), rw.Point, rw.Conversation, rw.From))))
 	}
 	rows := make([][]string, len(in.Sessions))
 	for i, s := range in.Sessions {
 		launched, spent, denied := "unknown", "unknown", "unknown"
 		if !s.LaunchUnknown {
-			launched = s.Launched.UTC().Format(time.RFC3339)
+			launched = ui.Time(s.Launched)
 		}
 		if s.Usage != nil {
 			spent = snapshot.UsageText(*s.Usage)
