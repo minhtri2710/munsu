@@ -153,6 +153,25 @@ func TestChanges(t *testing.T) {
 		}
 	}
 
+	// The primary's .git naming another repository that holds the same commits is not read, for the
+	// list or a diff; restored, it reads again.
+	primary := f.e.Config.Projects["p"].Path
+	copied := filepath.Join(t.TempDir(), "copy")
+	git(t, primary, "clone", "-q", "--mirror", primary, copied)
+	dotgit := filepath.Join(primary, ".git")
+	noErr(t, os.Rename(dotgit, dotgit+".kept"))
+	noErr(t, os.WriteFile(dotgit, []byte("gitdir: "+copied+"\n"), 0o600))
+	_, lerr := Changes(ctx, f.e, "t1", "", "")
+	_, derr := ChangedFileDiff(ctx, f.e, "t1", tk.UUID, sha, "gone.txt")
+	for name, err := range map[string]error{"the list": lerr, "a diff": derr} {
+		if !errors.As(err, new(*refusal.Refusal)) {
+			t.Errorf("%s through a redirected primary: %v, want a refusal", name, err)
+		}
+	}
+	noErr(t, os.Remove(dotgit))
+	noErr(t, os.Rename(dotgit+".kept", dotgit))
+	diff("gone.txt")
+
 	for _, c := range []struct{ name, path, uuid, sha, refused string }{
 		{"a pathspec that matches listed files", "*", tk.UUID, sha, "not a changed file"},
 		{"a parent path", "../new name.txt", tk.UUID, sha, "not a changed file"},

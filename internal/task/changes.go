@@ -146,8 +146,12 @@ func (t *Task) changeGit(ctx context.Context, e Env, sha string) (worktree.Git, 
 	if e.Config == nil || e.Config.Projects[t.Project].Path == "" {
 		return worktree.Git{}, &refusal.Refusal{Why: fmt.Sprintf("project %s has no path in config.yaml, so munsu cannot read the diff of %s", t.Project, sha), Step: "set the project path with " + EditConfig}
 	}
-	primary, err := t.primary(e)
+	// A seat that works in the primary can rewrite its .git, so git reads it only once proven.
+	primary, _, err := t.provenPrimary(ctx, e)
 	if err != nil {
+		if !errors.As(err, new(*refusal.Refusal)) {
+			err = refusal.Lead("project "+t.Project+": ", err, "nothing read; restore the .git of "+e.Config.Projects[t.Project].Path)
+		}
 		return worktree.Git{}, err
 	}
 	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
