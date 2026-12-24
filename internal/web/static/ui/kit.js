@@ -71,6 +71,9 @@ export function Mark({ kind, state, size }) {
 // Btn is a button of class kind: primary, ghost, danger, sm, or several.
 export const Btn = ({ kind = "", children, ...rest }) => html`<button type="button" ...${rest} class=${"btn " + kind}>${children}</button>`;
 export const IconBtn = ({ icon, label, class: cls = "", ...rest }) => html`<button type="button" aria-label=${label} title=${label} ...${rest} class=${"ib " + cls}><${Icon} name=${icon} /></button>`;
+// JumpLatest goes back to the newest of a view a reader scrolled up in, once something new came
+// below. The caller places it.
+export const JumpLatest = ({ onClick }) => html`<${Btn} kind="sm jump" onClick=${onClick}><${Icon} name="down" />Jump to latest<//>`;
 export const Chip = ({ tone = "quiet", children }) => html`<span class=${"chip " + tone}>${children}</span>`;
 export const Empty = ({ title, children }) => html`<div class="empty"><p class="empty-title">${title}</p>${children}</div>`;
 
