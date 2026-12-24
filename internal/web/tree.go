@@ -184,11 +184,7 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n)
 		}
 	}
-	for _, n := range v.Attention {
-		if n.Task == "" {
-			out.Notes = append(out.Notes, n.Line)
-		}
-	}
+	out.Notes = append(out.Notes, v.Other...)
 	out.Runs, out.Awaiting = append(out.Runs, v.Runs...), v.Awaiting
 	if v.RunsNote != "" {
 		out.Notes = append(out.Notes, v.RunsNote)

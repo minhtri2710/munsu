@@ -312,3 +312,42 @@ func TestChangesHandIns(t *testing.T) {
 		}
 	}
 }
+
+// TestOverviewWaiting says that nothing waits only when no task, no line of no task and no unread
+// workflow runs stand against it.
+func TestOverviewWaiting(t *testing.T) {
+	r := newActionRig(t)
+	browser := client(t)
+	same := map[string]string{"Origin": r.srv, "Sec-Fetch-Site": "same-origin"}
+	if res, _ := do(t, browser, r.srv, call{"POST", "/login", same, url.Values{"token": {token}}}); res.StatusCode != 303 {
+		t.Fatalf("sign-in: %d", res.StatusCode)
+	}
+	if res, body := do(t, browser, r.srv, call{"POST", "/tasks", same, url.Values{"id": {"fix.login"}, "project": {"app"}, "brief": {"fix it"}, "harness": {"fake"}}}); res.StatusCode != 201 {
+		t.Fatalf("start: %d %s", res.StatusCode, body)
+	}
+	const none = "Nothing waits on you"
+	for _, c := range []struct {
+		name string
+		set  func()
+		want []string
+		calm bool
+	}{
+		{"neither", func() {}, nil, true},
+		{"only a line of no task", r.down, []string{"data-other", "<dt>needs you</dt><dd>0</dd>"}, false},
+		{"workflow runs that do not read", func() {
+			r.up(t)
+			noErr(t, os.WriteFile(r.h.FormulaRuns(), nil, 0o600))
+		}, []string{"a decision may wait unseen"}, false},
+	} {
+		c.set()
+		_, body := do(t, browser, r.srv, call{"GET", "/", nil, nil})
+		for _, w := range c.want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s: the overview lacks %q", c.name, w)
+			}
+		}
+		if strings.Contains(body, none) != c.calm {
+			t.Errorf("%s: says %q: %v", c.name, none, !c.calm)
+		}
+	}
+}

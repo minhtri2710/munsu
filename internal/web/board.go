@@ -157,6 +157,8 @@ type boardView struct {
 	Watcher, WatcherNote, WatcherStep string
 	Stats                             statView
 	Attention                         []need
+	// Other is what waits that is of no live task.
+	Other []string
 	Lanes                             []laneView
 	// Cards is every card, unfiltered, which the filtered counts are of.
 	Cards               []card
@@ -303,7 +305,12 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		}
 	}
 	for _, n := range snapshot.Needs(snap) {
-		v.Attention = append(v.Attention, need{n.Task, n.Line})
+		// A line of no task, as a watcher's or a stopped run's, is not a task that waits.
+		if n.Task == "" {
+			v.Other = append(v.Other, n.Line)
+		} else {
+			v.Attention = append(v.Attention, need{n.Task, n.Line})
+		}
 	}
 	v.Stats.Spent = spentStat(snap.Tasks)
 	var cards []card
