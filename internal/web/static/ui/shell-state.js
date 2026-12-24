@@ -97,6 +97,19 @@ function unpinned(path) {
   return url.pathname + url.search + url.hash;
 }
 
+// unpinTabs drops the uuid from each tab whose run the tree now lists as live, as one opened before
+// the tree knew the run keeps it. `was` tells its page that the address alone changed.
+export function unpinTabs() {
+  let changed = false;
+  for (const tab of L.leaves(ws.layout.root).flatMap((p) => p.tabs)) {
+    const path = unpinned(tab.path);
+    if (path !== tab.path) [tab.was, tab.path, changed] = [tab.path, path, true];
+  }
+  if (!changed) return;
+  visit(false);
+  change();
+}
+
 // open shows path: in the tab that has it, else in a new one of the focused pane, or with
 // "beside" in a pane next to it. A hand-in's address opens its task with the changes panel at it.
 export function open(path, where, step = true) {

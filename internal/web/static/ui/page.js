@@ -258,7 +258,7 @@ function followed(box) {
 // Page shows the page at path: { path, visible, beat, open, go, moved, onTitle, onDirty }. go
 // changes this tab's address, moved says that it changed already, and beat is any value that
 // changes when the home did.
-export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty }) {
+export function Page({ path, was, visible, beat, open, go, moved, onTitle, onDirty }) {
   const box = useRef(null), content = useRef(null);
   const [state, setState] = useState("loading");
   const [log, setLog] = useState(null);
@@ -287,7 +287,8 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
       } });
   });
   useEffect(() => {
-    if (tries === 0 && c().path && bare(c().path) === bare(path)) {
+    // was is this page's address with the uuid its live run does not need.
+    if (tries === 0 && c().path && (bare(c().path) === bare(path) || was && bare(c().path) === bare(was))) {
       c().path = path;
       c().jump(c().own(path.split("#")[1]));
       return;
