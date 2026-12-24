@@ -1076,6 +1076,11 @@ func TestEvidenceRedacts(t *testing.T) {
 		{"token: abc123, then retry", "token: [redacted], then retry"},
 		{"deploy --token Zq8vKp,3xWm5t --region eu", "deploy --token [redacted] --region eu"},
 		{"password=\"abc\"\\\"\"Zq8vKp3x\" user=app", "password=[redacted] user=app"},
+		{"DB_PASSWORD=8402,xKm3pQ9", "DB_PASSWORD=[redacted]"},
+		{"DB_PASSWORD=8402}xKm3pQ9 next", "DB_PASSWORD=[redacted] next"},
+		{"password: 8402,xKm3pQ9", "password: [redacted]"},
+		{"{max_tokens=64000}", "{max_tokens=64000}"},
+		{"(max_tokens=64000,) done", "(max_tokens=64000,) done"},
 		{"", ""},
 		{" \n\x1b[0m ", ""},
 	} {

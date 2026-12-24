@@ -295,6 +295,20 @@ func TestRedactVariants(t *testing.T) {
 			}
 		}
 	}
+	// Digits, then , or }, open a value as often as they are a count.
+	for _, prefix := range []string{"password=", "DB_PASSWORD=", "deploy --token ", "deploy --password=", "password: ", "password = "} {
+		for _, mark := range []string{",", "}"} {
+			text := prefix + "8402" + mark + secret
+			cut, _ := bounded(pad+text+" "+strings.Repeat("y ", redactSlack), toolMax)
+			for _, out := range []string{shown(text), cut, Evidence([]string{text}), redact(maskSpanning(text))} {
+				if strings.Contains(out, "secret") || strings.Contains(out, "8402") {
+					if failed++; failed <= 30 {
+						t.Errorf("digits first: %q gives %q", text, out[max(0, len(out)-70):])
+					}
+				}
+			}
+		}
+	}
 	if failed > 0 {
 		t.Errorf("%d failures", failed)
 	}

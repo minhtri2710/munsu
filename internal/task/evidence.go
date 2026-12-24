@@ -74,7 +74,11 @@ var (
 	// A list of parameters.
 	paramsRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*[ \t]*=`) })
 
-	countRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[0-9]{1,15}[,}]`) })
+	// Digits and a , or } after which the next thing reads: the end, white space, a bracket, a
+	// quote that closes, or the next key.
+	countRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[0-9]{1,15}[,}](?:$|[\s)\]}]|\\*["'](?:$|[\s,;)\]}])|\\*["']?[A-Za-z0-9_$.-]+\\*["']?[ \t]*[:=])`)
+	})
 	nextKeyRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z0-9_$.-]*\\*["']?[ \t]*[:=]`) })
 	bearerRE  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(bearer(?:[ \t]|\\\r?\n)+)([^\s"',;}]+)`) })
 	prefixRE  = sync.OnceValue(func() *regexp.Regexp {
@@ -468,7 +472,7 @@ func wordEnd(q *quotes, i int, stop string, quoted bool) int {
 }
 
 // quoteIdiom is the length of the quote, escaped quote of the same kind and quote again that s
-// opens with, as in '\”, or 0.
+// opens with, which is how a shell writes an apostrophe inside a single-quoted word, or 0.
 func quoteIdiom(s string) int {
 	if s == "" || s[0] != '"' && s[0] != '\'' {
 		return 0
@@ -534,7 +538,7 @@ func labelValue(q *quotes, m []int, at int) (int, int) {
 	// name=value with no space, as in an env file, is a shell word: , and } are of it.
 	tight := m[4] < 0 && m[3] > 1 && q.s[m[3]-1] == '=' && q.s[m[3]-2] != ' ' && q.s[m[3]-2] != '\t'
 	stop := labelStop
-	// A number before , or } is a count, and what follows is the next thing.
+	// A number is a count when what follows its , or } is the next thing; else it opens a value.
 	if tight && !countRE().MatchString(q.s[at:]) {
 		stop = tightStop
 	}
