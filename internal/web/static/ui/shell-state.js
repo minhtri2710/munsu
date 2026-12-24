@@ -98,6 +98,8 @@ export function open(path, where, step = true) {
   const at = L.find(l, (t) => L.keyOf(t.path) === key), hidden = at && at.pane === from && from.tabs[from.active] !== at.tab;
   if (at) at.tab.path = path;
   const tab = at?.tab || { id: l.next++, path, title: "" };
+  // A phone's Back from a file's diff goes to the tab it was opened from.
+  if (x.kind === "diff" && L.parse(active().path).kind !== "diff") tab.from = active().id;
   if (where === "beside" && is("split") && (!at || hidden)) {
     const all = L.leaves(l.root), to = all[(all.indexOf(from) + 1) % all.length];
     const pane = to === from ? L.addPane(l, from, "row") : to;

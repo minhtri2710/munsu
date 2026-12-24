@@ -206,8 +206,9 @@ function Top({ phone, at }) {
   const changes = run && html`<button type="button" class=${phone ? "ib changes-btn" : "btn ghost changes-btn"} aria-label="Changes and review" title="Changes and review" aria-expanded=${String(ws.panel.open)} onClick=${() => toggleChanges(run)}><${Icon} name="panel" />${!phone && html`<span>Changes</span>`}</button>`;
   if (phone) {
     const back = () => {
-      const p = L.focused(ws.layout), i = x.kind === "diff" ? p.tabs.findIndex((t) => L.parse(t.path).kind === "seat" && L.parse(t.path).task === x.task) : -1;
-      if (i >= 0) select(p, i); else toHub();
+      if (x.kind !== "diff") return toHub();
+      const from = L.find(ws.layout, (t) => t.id === tab.from);
+      if (from) select(from.pane, from.i); else open(taskURL(x.task, x.uuid));
     };
     return html`<header id="top"><div class="pill-bar"><${IconBtn} icon="back" label="Back" onClick=${back} /></div>
       <h1 class="pill-bar title"><button type="button" class="title-btn" aria-label=${title + ", switch"} onClick=${() => switcher(titleOf, run)}>${seat && html`<${Mark} kind=${seat.harness} state=${seat.state} />`}
