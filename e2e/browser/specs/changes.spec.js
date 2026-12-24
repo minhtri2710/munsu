@@ -34,6 +34,9 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
     await expect(panel.getByRole("button", { name: /blob\.bin/ })).toContainText("binary");
     await expect(panel).toContainText("1 uncommitted file. They are not part of this hand-in.");
     await expect(panel).not.toContainText("draft.txt");
+    // A file at the top has no directory line.
+    await expect(panel.getByRole("button", { name: /README/ }).locator("small")).toHaveText("");
+    await expect(panel.locator(".p-head .chip")).toBeInViewport({ ratio: 1 });
     await checkView(page, info, "changes-panel");
     await page.emulateMedia({ colorScheme: "light" });
     await checkView(page, info, "changes-panel-light");
@@ -54,6 +57,13 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
     await expect(panel).toContainText("Round 1 opened");
 
     await panel.getByRole("button", { name: "Changes" }).click();
+    // Why no decision is offered shows where Approve would be, not only under Review.
+    const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
+    const kept = fs.readFileSync(record);
+    fs.writeFileSync(record, "not: [a run");
+    await expect(panel).toContainText("so no decision is offered here");
+    fs.writeFileSync(record, kept);
+    await expect(panel).not.toContainText("so no decision is offered here");
     await panel.getByRole("button", { name: /notes\.txt/ }).click();
   }
 
