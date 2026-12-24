@@ -63,8 +63,9 @@ func emptyTree(why string) treeView {
 
 type treeWatcher struct {
 	State string `json:"state"`
-	Note  string `json:"note,omitempty"`
-	Step  string `json:"step,omitempty"`
+	// Note is what waits for the watcher while a task is live, Step the way to a ready one.
+	Note string `json:"note,omitempty"`
+	Step string `json:"step,omitempty"`
 }
 
 type treeRun struct {
@@ -180,7 +181,10 @@ func (s *server) readTree() treeView {
 		return emptyTree("the tasks cannot be read; see the munsu serve logs")
 	}
 	out := emptyTree("")
-	out.Watcher, out.Projects, out.More = treeWatcher{v.Watcher, v.WatcherNote, v.WatcherStep}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
+	out.Watcher, out.Projects, out.More = treeWatcher{State: v.Watcher, Note: v.WatcherNote}, append(out.Projects, v.Projects...), v.ArchiveMore > 0
+	if v.Watcher != beat.WatcherReady {
+		out.Watcher.Step = watcherStep
+	}
 	if v.Skipped > 0 {
 		out.Notes = append(out.Notes, task.Count(v.Skipped, "task dir")+" cannot be read; munsu doctor names the step")
 	}
