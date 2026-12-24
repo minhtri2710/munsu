@@ -182,12 +182,13 @@ searched everything. The page does not refresh itself. serve runs at most two se
 answers a third with 503, ends a read when the browser goes away, and logs no query or excerpt. The
 query is in the page's address, so it stays in the browser's history.
 
-One run on one 8-core Apple M2, without `-race`, with a warm file cache and other work running,
-searched 100 live and 10,000 stopped synthetic tasks, each with a brief, a message, a hand-in, a
-verdict and a 50-event journal. A page that filled at once took 4 ms at p95 and a page with no hit
-645 ms. The whole paged walk for a word that hits nowhere took 21 pages and 18 s, under 1 s a page;
-with conversations and a 2 MiB transcript in each live task, of which the newest 1 MiB is read,
-24 pages and 17 s. This is a measurement, not a promise.
+Three runs on one 8-core Apple M2, without `-race`, with a warm file cache and other work running
+(load average 5 to 8), searched 100 live and 10,000 stopped synthetic tasks, each with a brief, a
+message, a hand-in, a verdict and a 50-event journal. A page that filled at once took 4 to 5 ms at
+p95 and a page with no hit 520 to 780 ms. The whole paged walk for a word that hits nowhere took 21
+pages and about 10 s; with conversations and a 2 MiB transcript in each live task, of which the
+newest 1 MiB is read, 24 pages and 11 to 12 s, no page over 730 ms. These are measurements, not a
+promise.
 
 ### One task
 
@@ -339,19 +340,21 @@ local sign-in does. It says when the seat is dead or on hold, or no watcher is r
 never sends again by itself: when the reply to a send is lost, look at the conversation before
 sending again, as the message may have gone.
 
-- **Stop turn** presses the harness's own interrupt key (Esc for claude and pi) in the pane of
-  the run, generation and turn you see. It is refused for a headless seat, a harness whose adapter
+- **Stop turn** presses the harness's own interrupt key (Esc for claude and pi) in the pane of the
+  run, generation and turn you see. It is refused for a headless seat, a harness whose adapter
   names no `interrupt` key, a host that cannot type, a dead or unknown seat, and once that turn has
   ended or another runs. It says **Stopped** only when the harness's session file records the
   interrupt; else it says the key was sent and not proven. It sends one key a turn, also after a
-  restart of serve: a second Esc into an idle agent can open a menu that takes the next
-  doorbell, so press any further key in the terminal. claude runs no hook on an interrupt, so
-  once the stop is proven munsu reads the busy state its hook left as idle, until the hook writes
-  again, and a queued message is rung. It does not when the hook wrote in the last 2 seconds
-  before the key, since a next write could then carry the same time on a coarse file clock. An
-  Esc you type in the terminal or in `munsu attach` leaves the seat reading busy; the composer
-  says so, and **Steer** still reaches it. A turn can still end between munsu's last check and
-  the key. The task journal records `seat.interrupted`, with the generation and turn.
+  restart of serve: a second Esc into an idle agent can open a menu that takes the next doorbell,
+  so press any further key in the terminal. claude runs no hook on an interrupt, so once the stop
+  is proven munsu reads the busy state its hook left as idle, until the hook writes again. A
+  message queued while a turn ran is rung at the watcher's next look, up to about 30 seconds after
+  the turn ends or is stopped; one sent after that look is rung at the next pass. It does not when
+  the hook wrote in the last 2 seconds before the key, since a next write could then carry the same
+  time on a coarse file clock. An Esc you type in the terminal or in `munsu attach` leaves the seat
+  reading busy; the composer says so, and **Steer** still reaches it. A turn can still end between
+  munsu's last check and the key. The task journal records `seat.interrupted`, with the generation
+  and turn.
 - **Attachments** (button, paste or drop) are at most 10 MiB each, 10 a message, and 50 files and
   100 MiB a task. They are kept in the task's `attachments/` directory under names munsu makes,
   readable by your user alone, and the message gives the seat each file's path. An upload no
