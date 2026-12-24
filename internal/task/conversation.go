@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -47,7 +48,7 @@ type ConversationItem struct {
 	ID   string            `json:"id"`
 	At   time.Time         `json:"at,omitzero"`
 	Type string            `json:"type"`
-	Text string            `json:"text,omitempty"`
+	Text string            `json:"text"`
 	Cut  bool              `json:"cut,omitempty"`
 	Tool *ConversationTool `json:"tool,omitempty"`
 }
@@ -61,14 +62,17 @@ type ConversationTool struct {
 	Failed bool   `json:"failed"`
 }
 
+// cardUnreadable is the card of a record that does not read.
+const cardUnreadable = "unreadable"
+
 // ConversationCard is something munsu records beside a conversation, stripped and redacted.
 type ConversationCard struct {
 	ID   string    `json:"id"`
 	At   time.Time `json:"at"`
 	Type string    `json:"type"`
-	From string    `json:"from,omitempty"`
-	To   string    `json:"to,omitempty"`
-	Text string    `json:"text,omitempty"`
+	From string    `json:"from"`
+	To   string    `json:"to"`
+	Text string    `json:"text"`
 	Cut  bool      `json:"cut,omitempty"`
 	// The rest are a HandInCard's.
 	Sha       string          `json:"sha,omitempty"`
@@ -251,14 +255,30 @@ func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
 		return "", err
 	}
 	// The journal, the rounds and the verdicts are what hand-in cards are read from.
-	paths := append(boxes, src.path, src.t.dir.Events(), src.t.dir.Round())
+	paths := append(boxes, src.t.dir.Events(), src.t.dir.Round())
 	for _, s := range seats {
 		paths = append(paths, src.t.SeatDir(s).Verdict())
 	}
-	for _, p := range paths {
-		if fi, err := os.Lstat(p); err == nil {
+	stamp := func(fi fs.FileInfo, err error) {
+		if err == nil {
 			fmt.Fprint(&b, " ", fi.Size(), " ", fi.ModTime().UnixNano())
 		}
+	}
+	if src.path != "" {
+		stamp(os.Lstat(src.path))
+	}
+	// In a root of the task dir, so no link a seat made leads the look elsewhere.
+	rt, err := src.t.dir.Root()
+	if err != nil {
+		return "", err
+	}
+	defer rt.Close()
+	for _, p := range paths {
+		rel, err := filepath.Rel(string(src.t.dir), p)
+		if err != nil {
+			return "", err
+		}
+		stamp(rt.Lstat(rel))
 	}
 	return b.String(), nil
 }
@@ -288,8 +308,10 @@ func (c *conversationSource) cards(e Env, since, until time.Time) ([]Conversatio
 		return nil, err
 	}
 	handins, err := HandInCards(e, c.t.ID, c.t.UUID, c.seat)
+	// The conversation and its mail still show when a record of the task does not read.
 	if err != nil {
-		return nil, err
+		e.warn("conversation of " + c.t.tag(c.seat) + ": " + err.Error())
+		out = append(out, ConversationCard{ID: "handins", At: time.Now().UTC(), Type: cardUnreadable, Text: "hand-ins and verdicts cannot be read"})
 	}
 	for _, h := range handins {
 		if !h.At.Before(since) && (until.IsZero() || h.At.Before(until)) {
@@ -310,24 +332,33 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 	}
 	tag := c.t.tag(c.seat)
 	type found struct {
-		path string
+		box  *os.Root
+		name string
 		at   time.Time
-		head bool // the seat's own box, whose every message is its
+		// head is the seat's own box, whose every message is its; queued is its outbox, which
+		// the seat writes, so the sender named there is not taken.
+		head, queued bool
 	}
 	var all []found
-	own := []string{boxes[0], c.t.SeatDir(c.seat).Inbox()}
+	outbox, inbox := boxes[0], c.t.SeatDir(c.seat).Inbox()
 	for _, box := range boxes {
-		ents, err := taskdir.SendOrder(box)
-		if errors.Is(err, fs.ErrNotExist) {
+		// A seat writes in its task dir, so no element of a box may be a link to another place.
+		rt, err := c.t.dir.OpenReal(box, false)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, store.ErrLink) || errors.Is(err, syscall.ENOTDIR) {
 			continue
 		}
+		if err != nil {
+			return nil, err
+		}
+		defer rt.Close()
+		ents, err := taskdir.SendOrderIn(rt)
 		if err != nil {
 			return nil, err
 		}
 		for _, d := range ents {
 			fi, err := d.Info()
 			if err == nil && fi.Mode().IsRegular() && !fi.ModTime().Before(since) && (until.IsZero() || fi.ModTime().Before(until)) {
-				all = append(all, found{filepath.Join(box, d.Name()), fi.ModTime(), slices.Contains(own, box)})
+				all = append(all, found{rt, d.Name(), fi.ModTime(), box == outbox || box == inbox, box == outbox})
 			}
 		}
 	}
@@ -337,27 +368,50 @@ func (c *conversationSource) mail(since, until time.Time) ([]ConversationCard, e
 		if len(cards) == conversationMail {
 			break
 		}
-		data, _, err := store.ReadPrefixNoFollow(m.path, toolMax+2*redactSlack)
+		id := "mail:" + m.name
+		// A delivered copy is the one to show.
+		if _, ok := cards[id]; ok && m.queued {
+			continue
+		}
+		data, err := prefix(m.box, m.name, toolMax+2*redactSlack)
+		// Delivered or removed since the listing.
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return nil, err
-		}
-		head, body, _ := taskdir.ParseHead(string(data))
+		head, body, found := taskdir.ParseHead(string(data))
 		from, to := head.From(), head.To()
+		if m.queued {
+			from = tag
+		}
 		if !m.head && from != tag && from != c.seat {
 			continue
 		}
-		card := ConversationCard{ID: "mail:" + filepath.Base(m.path), At: m.at.UTC(), Type: "mail", From: shown(from), To: shown(to)}
+		// A record that is no message says so, rather than showing part of one.
+		if err != nil || !found || from == "" || to == "" {
+			if m.head {
+				cards[id] = ConversationCard{ID: id, At: m.at.UTC(), Type: cardUnreadable, Text: "unreadable message"}
+			}
+			continue
+		}
+		card := ConversationCard{ID: id, At: m.at.UTC(), Type: "mail", From: shown(from), To: shown(to)}
 		card.Text, card.Cut = bounded(body, toolMax)
-		cards[card.ID] = card
+		cards[id] = card
 	}
 	out := slices.SortedFunc(maps.Values(cards), func(a, b ConversationCard) int { return cmp.Or(a.At.Compare(b.At), cmp.Compare(a.ID, b.ID)) })
 	if out == nil {
 		out = []ConversationCard{}
 	}
 	return out, nil
+}
+
+// prefix is the first n bytes of the regular file name in rt, never through a link.
+func prefix(rt *os.Root, name string, n int64) ([]byte, error) {
+	f, err := store.OpenNoFollowAt(rt, name, "")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, n))
 }
 
 // shown is s as it may leave the host: stripped of control sequences and redacted.
@@ -373,7 +427,7 @@ func bounded(s string, limit int) (string, bool) {
 	}
 	s = shown(s)
 	n := limit
-	if long {
+	if long && !strings.HasSuffix(s, "[redacted]") {
 		// The end of what was read may be half a credential, which redaction does not match.
 		n = min(n, len(s)-redactSlack/2)
 	}

@@ -80,6 +80,19 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await page.getByRole("button", { name: "Paste", exact: true }).click();
   await expect.poll(() => posts.slice(unpasted).join("")).toBe("yes-one\ryes-two");
 
+  // A paste spends an armed Ctrl, also one that is cancelled: the next key is itself.
+  for (const [button, pasted] of [["Cancel", "a\nb"], ["", "g"]]) {
+    await field.focus();
+    await key("Ctrl").click();
+    const from = posts.length;
+    await paste(pasted);
+    if (button) await page.getByRole("button", { name: button }).click();
+    await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
+    await field.focus();
+    await page.keyboard.type("c");
+    await expect.poll(() => posts.slice(from).join("")).toBe((button ? "" : pasted) + "c");
+  }
+
   // A long paste is posted in batches of at most 16 KiB, in order. The pane reads a line at a
   // time and holds only a short one, so these posts are answered here.
   await page.route("**/terminal/input", (route) => route.fulfill({ status: 204 }));
@@ -166,6 +179,29 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   await expect(page.locator("[data-term-hold]")).toHaveCount(0, { timeout: 30_000 });
   expect(held()).toBe(false);
 
+  // Keys still queued when the stream is lost are never posted, however it is lost, also when the
+  // page was too busy to redraw before their batch was due.
+  for (const [loss, back] of [["error"], ["offline", "online"], ["pagehide", "pageshow"], ["end"]]) {
+    await field.focus();
+    const queued = posts.length;
+    await field.evaluate((el, how) => {
+      el.value = "never-sent";
+      el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      if (how === "error") window.workspaceStream.dispatchEvent(new Event("error"));
+      else if (how === "end") window.workspaceStream.dispatchEvent(new MessageEvent("end", { data: '{"why":"synthetic end"}' }));
+      else window.dispatchEvent(new Event(how));
+      const until = Date.now() + 80;
+      while (Date.now() < until);
+    }, loss);
+    await expect(status, loss).toHaveText("disconnected");
+    await page.waitForTimeout(300);
+    expect(posts.length, loss).toBe(queued);
+    if (back) await page.evaluate((type) => window.dispatchEvent(new Event(type)), back);
+    if (loss === "end") await page.reload();
+    else await page.getByRole("button", { name: "Reopen terminal" }).click();
+    await expect(status, loss).toHaveText("live");
+  }
+
   // A lost stream closes the writable view, replays nothing and needs an explicit reopen.
   const lost = posts.length;
   await page.evaluate(() => {
@@ -189,11 +225,11 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
   };
   await typeBye();
   const left = page.waitForRequest((r) => r.url().endsWith("/terminal/leave"));
-  await page.getByRole("button", { name: id + " / soldier-1" }).click();
+  await page.getByRole("group", { name: "View" }).getByRole("button", { name: "Conversation" }).click();
   await left;
   await expect.poll(held, { timeout: 3_000 }).toBe(false);
   // Leaving the page does the same.
-  await page.reload();
+  await page.goto(rig.base + "/tasks/" + id + "/seats/soldier-1/terminal");
   await expect(status).toHaveText("live");
   await typeBye();
   await page.goto(rig.base + "/");

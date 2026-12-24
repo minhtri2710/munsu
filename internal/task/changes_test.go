@@ -39,6 +39,9 @@ func TestChanges(t *testing.T) {
 	write("gone.txt", "bye\n")
 	write("becomes-dir", "was a file\n")
 	write("becomes-file/inner", "was inside\n")
+	write("deeper", "r1\nr2\nr3\nr4\n")
+	write("higher/leaf", "h1\nh2\nh3\nh4\n")
+	write("moved", "m1\nm2\nm3\nm4\n")
 	write("old name.txt", "one\ntwo\nthree\nfour\n")
 	git(t, tree, "add", "-A")
 	git(t, tree, "commit", "-q", "-m", "base")
@@ -51,6 +54,15 @@ func TestChanges(t *testing.T) {
 	write("becomes-dir/other", "unrelated addition\n")
 	noErr(t, os.RemoveAll(filepath.Join(tree, "becomes-file")))
 	write("becomes-file", "now a file\n")
+	// A rename to a path under its old one, one back up, and one whose old name turns into a
+	// directory of a patch past the cap.
+	noErr(t, os.Remove(filepath.Join(tree, "deeper")))
+	write("deeper/leaf", "r1\nr2\nr3\nr5\n")
+	noErr(t, os.RemoveAll(filepath.Join(tree, "higher")))
+	write("higher", "h1\nh2\nh3\nh5\n")
+	noErr(t, os.Remove(filepath.Join(tree, "moved")))
+	write("zz-moved", "m1\nm2\nm3\nm5\n")
+	write("moved/huge", strings.Repeat(strings.Repeat("1", 200)+"\n", HandInDiffCap/201+64))
 	write("bin.dat", "a\x00b")
 	write(":(glob)x", "magic\n")
 	write("*.txt", "star\n")
@@ -141,6 +153,12 @@ func TestChanges(t *testing.T) {
 			t.Errorf("diff of %q: adds %q, deletes %q, want %q", path, add, del, want)
 		}
 	}
+	for path, want := range map[string][2]string{"deeper/leaf": {"r5", "r4"}, "higher": {"h5", "h4"}, "zz-moved": {"m5", "m4"}} {
+		d := diff(path)
+		if add, del := strings.Join(text(d, "add"), "|"), strings.Join(text(d, "del"), "|"); d.File.Status != "renamed" || d.Cut != "" || add != want[0] || del != want[1] {
+			t.Errorf("diff of %q (%s, cut %q): adds %q, deletes %q, want %q", path, d.File.Status, d.Cut, add, del, want)
+		}
+	}
 	if add := text(diff("space.txt"), "add"); len(add) != 3 || add[0] != "trailing " || add[2] != "  " {
 		t.Errorf("trailing whitespace: %q", add)
 	}
@@ -152,6 +170,25 @@ func TestChanges(t *testing.T) {
 			t.Errorf("%s: cut %q, %d lines", path, d.Cut, len(d.Lines))
 		}
 	}
+
+	// The primary's .git naming another repository that holds the same commits is not read, for the
+	// list or a diff; restored, it reads again.
+	primary := f.e.Config.Projects["p"].Path
+	copied := filepath.Join(t.TempDir(), "copy")
+	git(t, primary, "clone", "-q", "--mirror", primary, copied)
+	dotgit := filepath.Join(primary, ".git")
+	noErr(t, os.Rename(dotgit, dotgit+".kept"))
+	noErr(t, os.WriteFile(dotgit, []byte("gitdir: "+copied+"\n"), 0o600))
+	_, lerr := Changes(ctx, f.e, "t1", "", "")
+	_, derr := ChangedFileDiff(ctx, f.e, "t1", tk.UUID, sha, "gone.txt")
+	for name, err := range map[string]error{"the list": lerr, "a diff": derr} {
+		if !errors.As(err, new(*refusal.Refusal)) {
+			t.Errorf("%s through a redirected primary: %v, want a refusal", name, err)
+		}
+	}
+	noErr(t, os.Remove(dotgit))
+	noErr(t, os.Rename(dotgit+".kept", dotgit))
+	diff("gone.txt")
 
 	for _, c := range []struct{ name, path, uuid, sha, refused string }{
 		{"a pathspec that matches listed files", "*", tk.UUID, sha, "not a changed file"},
@@ -197,5 +234,25 @@ func TestHandInCards(t *testing.T) {
 	}
 	if len(reader) != 1 || strings.Contains(reader[0].Summary, "abc123") || !strings.Contains(reader[0].Summary, "[redacted]") {
 		t.Errorf("reader: %+v", reader)
+	}
+
+	// A round 2 reader whose directory is a link, out of the task or to another seat, gives no
+	// card and leaves the others.
+	noErr(t, tk.Dir().AppendRounds(taskdir.Round{N: 2, Sha: sha, Outcome: taskdir.RoundOpen}))
+	linked := string(tk.SeatDir(tk.Readers(2)[0]))
+	outside := t.TempDir()
+	noErr(t, os.WriteFile(filepath.Join(outside, filepath.Base(d.Verdict())), []byte("PASS q9\n"), 0o600))
+	for name, target := range map[string]string{"out of the task": outside, "to another seat": string(d)} {
+		noErr(t, os.RemoveAll(linked))
+		if target != outside {
+			target, err = filepath.Rel(filepath.Dir(linked), target)
+			noErr(t, err)
+		}
+		noErr(t, os.Symlink(target, linked))
+		cards, err := HandInCards(f.e, "t1", tk.UUID, tk.HandinSeat())
+		noErr(t, err)
+		if len(cards) != 2 || cards[1].Seat != readers[0] {
+			t.Errorf("a reader directory linked %s: %+v", name, cards)
+		}
 	}
 }

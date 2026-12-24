@@ -164,7 +164,7 @@ function Review({ run, b, busy, act, pick }) {
     ev.preventDefault();
     const f = new FormData(ev.target);
     close();
-    act(taskPath(run.id) + "/dismiss", { seat: v.seat, sha: round.sha, finding: f.get("finding"), reason: f.get("reason") });
+    act(taskPath(run.id) + "/dismiss", { uuid: run.uuid, seat: v.seat, sha: round.sha, finding: f.get("finding"), reason: f.get("reason") });
   }}>
     <p>Round ${round.n} on <code>${short(round.sha)}</code>.</p>
     <label>Why the FAIL does not hold<textarea name="reason" required rows="3" data-autofocus></textarea></label>
@@ -199,7 +199,7 @@ function Review({ run, b, busy, act, pick }) {
           ${v.dismissable && html`<${Btn} kind="sm danger" disabled=${busy} onClick=${() => dismiss(r, v)}>Dismiss FAIL…<//>`}
         </div>`)}
       </div>`)}
-      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" disabled=${busy} onClick=${() => act(taskPath(run.id) + "/review")}>Open a review round<//><span class="muted">of the hand-in that is latest when you press it</span></div>`}
+      ${b.live && html`<div class="card-actions"><${Btn} kind="sm" disabled=${busy} onClick=${() => act(taskPath(run.id) + "/review", { uuid: run.uuid })}>Open a review round<//><span class="muted">reviews the task's current commit, which may be newer than the hand-in shown</span></div>`}
     </section>
     ${e && html`<${Evidence} e=${e} />`}
   `;

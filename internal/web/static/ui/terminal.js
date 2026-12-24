@@ -135,6 +135,8 @@ export function Terminal({ run, seat, visible }) {
       setNote((n) => (n && (n.resume || n.reopen) ? n : null));
       show(f);
     },
+    // Called as the stream drops, before any queued batch can be due.
+    lost() { if (now.send) lost(now.send.busy); },
     typing: ({ typing }) => setHold(typing),
     notice: (n) => setNote((old) => (old?.resume ? old : n)),
     refused(n) {
@@ -173,10 +175,6 @@ export function Terminal({ run, seat, visible }) {
     setHold(false);
     setCtrl(false);
   }, [visible]);
-  useEffect(() => {
-    if (state !== "waiting" || stopped) return;
-    if (now.send) lost(now.send.busy);
-  }, [state]);
 
   const writable = !!info?.input && !stopped;
   const typing = writable && !note?.resume;
@@ -191,6 +189,9 @@ export function Terminal({ run, seat, visible }) {
   };
   // Each new line of pasted text is an Enter in the seat, so it is asked first.
   const paste = async (text) => {
+    // Ctrl is for the next key; a paste spends it.
+    now.ctrl = false;
+    setCtrl(false);
     text = text.replace(/\r\n?|\n/g, "\r");
     const to = now.send;
     const n = text.split("\r").length - 1;

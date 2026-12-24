@@ -356,7 +356,7 @@ func TestWorkspacePage(t *testing.T) {
 	if len(v.Runs) != 1 || v.Runs[0].ID != "fix.login" || v.Runs[0].UUID != "u-1" || !v.Runs[0].Live || len(v.Runs[0].Observed) != 1 || len(v.Notes) == 0 {
 		t.Errorf("tree: %s", body)
 	}
-	res, body = do(t, client(t), srv.URL, call{"POST", "/tasks/fix.login/review", map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}, nil})
+	res, body = do(t, client(t), srv.URL, call{"POST", "/tasks/fix.login/review", map[string]string{"Authorization": "Bearer " + token, "Accept": "application/json"}, url.Values{"uuid": {"u-1"}}})
 	var o outcome
 	noErr(t, json.Unmarshal([]byte(body), &o))
 	if res.StatusCode != 500 || o.Kind != kindError || o.Step == "" {

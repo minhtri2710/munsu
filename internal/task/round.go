@@ -186,6 +186,9 @@ func DismissFinding(e Env, id, seat, sha, finding, reason string) (Dismissed, er
 	if err != nil {
 		return Dismissed{}, err
 	}
+	if err := e.sameRun(t); err != nil {
+		return Dismissed{}, err
+	}
 	if t.Layout.Council {
 		return Dismissed{}, &refusal.Refusal{Why: fmt.Sprintf("%s is a council, whose verdicts are advice with nothing to dismiss", id), Step: "read its notice with munsu inbox " + id}
 	}
@@ -468,11 +471,22 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded taskdi
 	return n, superseded, err
 }
 
+// sameRun refuses an action on t that names another run of its id.
+func (e Env) sameRun(t *Task) error {
+	if e.Run == "" || e.Run == t.UUID {
+		return nil
+	}
+	return &refusal.Refusal{Why: fmt.Sprintf("this is not the live run of task %s", t.ID), Step: "open the task again and act on the run it shows"}
+}
+
 // reviewSha loads task id under the flock its caller holds and returns the sha a review of it
 // opens a round on, or the refusal of that review before any check runs.
 func reviewSha(ctx context.Context, e Env, id, by string) (*Task, string, error) {
 	t, err := loadLocked(e, id)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := e.sameRun(t); err != nil {
 		return nil, "", err
 	}
 	s := t.HandinSeat()

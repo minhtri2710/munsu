@@ -27,6 +27,7 @@ function leave(go) {
   }
   try { sessionStorage.clear(); } catch { /* none kept */ }
   source?.close();
+  for (const c of channels.values()) if (!c.over) c.on.current.lost?.("ended");
   document.getElementById("app").replaceChildren();
   go();
 }
@@ -97,6 +98,7 @@ function changed(patch) {
 function each(state) {
   for (const c of channels.values()) if (!c.over && c.state !== state) {
     c.state = state;
+    c.on.current.lost?.(state);
     c.say(state);
   }
 }
@@ -190,7 +192,9 @@ export function useFeed() {
 // useChannel shows a live view while params is set and closes it when params is null, changes or
 // the component goes. params is { kind, task, seat, uuid, gen }, and any other field, such as a
 // try count, only makes it another channel. on maps an event to its handler; "refused" and "end"
-// take { why, step } and are the last, after which the view drops what it shows. It returns
+// take { why, step } and are the last, after which the view drops what it shows. "lost" is called
+// with the new state in the same task as the connection goes, before any render, for a view that
+// must stop sending at once. It returns
 // connecting, live, waiting (the connection is lost: the channel opens again from the start) or
 // ended.
 export function useChannel(params, on) {

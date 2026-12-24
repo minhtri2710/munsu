@@ -146,8 +146,12 @@ func (t *Task) changeGit(ctx context.Context, e Env, sha string) (worktree.Git, 
 	if e.Config == nil || e.Config.Projects[t.Project].Path == "" {
 		return worktree.Git{}, &refusal.Refusal{Why: fmt.Sprintf("project %s has no path in config.yaml, so munsu cannot read the diff of %s", t.Project, sha), Step: "set the project path with " + EditConfig}
 	}
-	primary, err := t.primary(e)
+	// A seat that works in the primary can rewrite its .git, so git reads it only once proven.
+	primary, _, err := t.provenPrimary(ctx, e)
 	if err != nil {
+		if !errors.As(err, new(*refusal.Refusal)) {
+			err = refusal.Lead("project "+t.Project+": ", err, "nothing read; restore the .git of "+e.Config.Projects[t.Project].Path)
+		}
 		return worktree.Git{}, err
 	}
 	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
@@ -161,7 +165,7 @@ func (t *Task) changeGit(ctx context.Context, e Env, sha string) (worktree.Git, 
 
 // diffArgs are git diff's fixed options: no user's diff driver, filter or color runs.
 func diffArgs(more ...string) []string {
-	return append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--submodule=short"}, more...)
+	return append([]string{"diff", "--no-ext-diff", "--no-textconv", "--no-color", "--find-renames", "--submodule=short"}, more...)
 }
 
 // nulFields is the whole NUL-ended fields of s.
@@ -321,16 +325,7 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 		return FileDiff{}, &refusal.Refusal{Why: fmt.Sprintf("%q is not a changed file of hand-in %s", path, sha), Step: "open a file from the hand-in's list"}
 	}
 	d := FileDiff{UUID: t.UUID, Base: t.BaseSha, Sha: sha, File: files[i]}
-	args := diffArgs(t.BaseSha, sha, "--", d.File.Path)
-	if d.File.Old != "" {
-		args = append(args, d.File.Old)
-	}
-	out, cut, err := g.RunRaw(ctx, HandInDiffCap, args...)
-	if err != nil {
-		return FileDiff{}, err
-	}
-	// A path also matches what a directory of that name holds, on either side.
-	out, cut, err = fileSection(ctx, g, args, d.File, out, cut)
+	out, cut, err := g.RunRaw(ctx, HandInDiffCap, diffArgs(fileSpec(t.BaseSha, sha, d.File)...)...)
 	if err != nil {
 		return FileDiff{}, err
 	}
@@ -353,57 +348,22 @@ func ChangedFileDiff(ctx context.Context, e Env, id, uuid, sha, path string) (Fi
 	return d, nil
 }
 
-// fileSection is f's own part of patch, the output of git with args, and whether the cap cut
-// that part. git lists its patches in --raw's order, two for a type change.
-func fileSection(ctx context.Context, g worktree.Git, args []string, f ChangedFile, patch string, cut bool) (string, bool, error) {
-	raw, _, err := g.RunRaw(ctx, changeListCap, append([]string{args[0], args[1], "--raw", "-z"}, args[2:]...)...)
-	if err != nil {
-		return "", false, err
-	}
-	skip, take := 0, 0
-	for e := nulFields(raw); len(e) > 1 && take == 0; {
-		head := strings.Fields(e[0])
-		if len(head) != 5 || head[4] == "" {
-			return "", false, fmt.Errorf("git diff --raw printed %q", e[0])
+// fileSpec is git diff's arguments for f's patch alone. A path also matches what a directory of
+// that name holds, on either side, so each one excludes it. A rename of a path to one under
+// itself, or back, cannot be excluded that way, so its two blobs are compared.
+func fileSpec(base, sha string, f ChangedFile) []string {
+	paths := []string{f.Path}
+	if f.Old != "" {
+		if strings.HasPrefix(f.Path, f.Old+"/") || strings.HasPrefix(f.Old, f.Path+"/") {
+			return []string{base + ":" + f.Old, sha + ":" + f.Path}
 		}
-		old, path, n := "", e[1], 1
-		e = e[2:]
-		switch head[4][0] {
-		case 'R', 'C':
-			if len(e) == 0 {
-				return "", false, fmt.Errorf("git diff --raw printed no new path for %q", path)
-			}
-			old, path, e = path, e[0], e[1:]
-		case 'T':
-			n = 2
-		}
-		if path == f.Path && old == f.Old {
-			take = n
-		} else {
-			skip += n
-		}
+		paths = append(paths, f.Old)
 	}
-	if take == 0 {
-		return "", false, fmt.Errorf("git diff --raw of %q does not list it", f.Path)
+	args := []string{base, sha, "--"}
+	for _, p := range paths {
+		args = append(args, ":(top,literal)"+p, ":(top,exclude,literal)"+p+"/")
 	}
-	var starts []int
-	for at := 0; at < len(patch); {
-		if strings.HasPrefix(patch[at:], "diff --git ") {
-			starts = append(starts, at)
-		}
-		i := strings.IndexByte(patch[at:], '\n')
-		if i < 0 {
-			break
-		}
-		at += i + 1
-	}
-	switch {
-	case skip >= len(starts):
-		return "", cut, nil
-	case skip+take < len(starts):
-		return patch[starts[skip]:starts[skip+take]], false, nil
-	}
-	return patch[starts[skip]:], cut, nil
+	return args
 }
 
 // diffLines numbers a patch's lines, and reports whether it cut a long one.

@@ -25,6 +25,13 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
     ], stop_reason: "tool_use" } }) +
     line({ type: "user", uuid: "r1", parentUuid: "a1", timestamp: "2026-01-01T10:00:02Z", message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }));
 
+  // Mail with no header, and an answer that is only control sequences, must not break the page.
+  const inbox = path.join(rig.munsuHome, "tasks", id, "seats", "soldier-1", "inbox");
+  fs.mkdirSync(inbox, { recursive: true });
+  fs.writeFileSync(path.join(inbox, "00000000-0000-4000-8000-000000000000"), "no header", { mode: 0o600 });
+  fs.appendFileSync(file, line({ type: "assistant", uuid: "a0", parentUuid: "r1", timestamp: "2026-01-01T10:00:02Z",
+    message: { content: [{ type: "text", text: "\u001b[0m\u001b[1m" }], stop_reason: "end_turn" } }));
+
   await signIn(page, rig);
   await page.goto(rig.base + "/ui/shell");
   await page.getByRole("button", { name: id + " / soldier-1" }).click();
@@ -36,11 +43,39 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
   await expect(log.getByLabel("Input")).toContainText("[redacted]");
   await expect(log).not.toContainText("ghp_0123456789");
 
-  fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "r1", timestamp: "2026-01-01T10:00:03Z",
+  fs.appendFileSync(file, line({ type: "assistant", uuid: "a2", parentUuid: "a0", timestamp: "2026-01-01T10:00:03Z",
     message: { content: [{ type: "text", text: "All pass <img src=x onerror=alert(1)> javascript:alert(1)" }], stop_reason: "end_turn" } }));
   await expect(log.getByText("All pass <img")).toBeVisible();
   await expect(log.locator("img")).toHaveCount(0);
   await expect(log.getByRole("link")).toHaveCount(1);
   await checkView(page, info, "conversation");
   rig.munsu("stop", id, "--discard");
+});
+
+test("a late page of earlier entries leaves the next tab alone", async ({ page, rig }, info) => {
+  const ids = ["late." + info.project.name, "next." + info.project.name];
+  const before = new Set(fs.existsSync(path.join(rig.home, ".claude", "projects")) ? sessionFile(rig.home) : []);
+  rig.munsu("start", ids[0], "--project", "app", "-m", "Say hello.");
+  let file;
+  await expect.poll(() => (file = sessionFile(rig.home).find((f) => !before.has(f))) !== undefined).toBe(true);
+  fs.writeFileSync(file, Array.from({ length: 120 }, (_, i) =>
+    line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join(""));
+  rig.munsu("start", ids[1], "--project", "app", "-m", "Say hello.");
+
+  await signIn(page, rig);
+  await page.goto(rig.base + "/ui/shell");
+  await page.getByRole("button", { name: ids[0] + " / soldier-1" }).click();
+  let answer;
+  const held = new Promise((r) => { answer = r; });
+  await page.route("**/conversation?**", async (route) => { await held; await route.continue(); });
+  const asked = page.waitForRequest("**/conversation?**");
+  await page.getByRole("button", { name: "Show earlier" }).click();
+  await asked;
+  await page.getByRole("button", { name: ids[1] + " / soldier-1" }).click();
+  await expect(page.getByLabel("Conversation of " + ids[1] + "/soldier-1")).toBeVisible();
+  const done = page.waitForResponse("**/conversation?**");
+  answer();
+  await (await done).finished();
+  await expect(page.getByText("entry 0", { exact: true })).toHaveCount(0);
+  for (const id of ids) rig.munsu("stop", id, "--discard");
 });

@@ -12,7 +12,7 @@ const inline = (text) => text.split(INLINE).map((part, i) => {
   return html`<a href=${part} target="_blank" rel="noopener noreferrer">${part}</a>`;
 });
 // Fenced blocks are shown as they are.
-const Prose = ({ text }) => text.split(/^```[^\n]*$/m).map((part, i) => i % 2
+const Prose = ({ text = "" }) => text.split(/^```[^\n]*$/m).map((part, i) => i % 2
   ? html`<pre tabindex="0">${part.replace(/^\n|\n$/g, "")}</pre>`
   : part.trim() && html`<div class="prose">${inline(part.replace(/^\n+|\n+$/g, ""))}</div>`);
 
@@ -21,7 +21,7 @@ const Cut = ({ on }) => on && html`<p class="muted">Cut here; the terminal or th
 function Step({ item }) {
   if (item.type === "thinking") return html`<details><summary><${Icon} name="chev" /><span class="verb">Thinking</span></summary><pre tabindex="0">${item.text}</pre><${Cut} on=${item.cut} /></details>`;
   const t = item.tool;
-  const target = t.input.split("\n")[0].replace(/^[\w.[\]-]+: /, "");
+  const target = (t.input || "").split("\n")[0].replace(/^[\w.[\]-]+: /, "");
   return html`<details><summary><${Icon} name="chev" /><span class="verb">${t.name}</span><code>${target}</code>
     ${t.failed ? html`<${Chip} tone="bad">failed<//>` : !t.done && html`<${Chip} tone="run">no result yet<//>`}</summary>
     ${t.input && html`<pre tabindex="0" aria-label="Input">${t.input}</pre>`}
@@ -45,7 +45,7 @@ function Said({ item, name }) {
     ${item.id !== "cut" && item.text && html`<details><summary><${Icon} name="chev" />Summary</summary><pre tabindex="0">${item.text}</pre></details>`}</div>`;
 }
 
-const short = (tag, run) => tag.startsWith(run.id + "/") ? tag.slice(run.id.length + 1) : tag;
+const short = (tag = "", run) => tag.startsWith(run.id + "/") ? tag.slice(run.id.length + 1) : tag;
 
 function reply(e) {
   const box = e.currentTarget.closest(".view")?.querySelector("textarea");
@@ -54,8 +54,9 @@ function reply(e) {
 }
 
 function Card({ card, run, seat, open }) {
+  if (card.type === "unreadable") return html`<p class="muted mark-line">${card.text}</p>`;
   if (card.type === "mail") {
-    const from = short(card.from, run), to = short(card.to, run);
+    const from = short(card.from, run) || "unknown", to = short(card.to, run) || "unknown";
     if (from === "lead" && to === seat.name) return html`<div class="msg you"><${Prose} text=${card.text || ""} /><${Cut} on=${card.cut} /><small>Sent as mail</small></div>`;
     const sent = from === seat.name;
     return html`<div class="card"><div class="card-head"><${Icon} name="inbox" /><b>${sent ? "Mail to " + (to === "lead" ? "you" : to) : "Mail from " + from}</b></div>
@@ -112,6 +113,8 @@ export function Conversation({ run, seat, visible, open, show }) {
   };
   // Nothing is kept of a tab that is not on screen: who may read it can change meanwhile.
   useEffect(() => { if (!visible) drop(null); }, [visible]);
+  // A late answer to a tab that has gone is dropped too.
+  useEffect(() => () => { drawn.current++; }, []);
   const state = useChannel(visible ? { kind: "conversation", task: run.id, seat: seat.name, uuid: run.uuid, gen: seat.gen, try: again } : null, {
     page: (p) => {
       drawn.current++;
