@@ -35,6 +35,13 @@ func (t *Task) launched(name string, s *taskdir.Seat, a *harness.Adapter, sp har
 	return taskdir.Event{Kind: taskdir.EventSeatLaunched, Seat: name, Round: n.Round, Gen: s.Gen, Harness: a.Name, Policy: p, Detail: strings.Join(detail, " · ")}
 }
 
+// ReportsTurns reports whether harness name reports a turn's start as well as its end; false for
+// one that does not load.
+func ReportsTurns(e Env, name string) bool {
+	a, err := harness.Load(name, e.Home.Harnesses())
+	return err == nil && a.ReportsTurns()
+}
+
 // Pin names one generation of a seat in one run of its task, as a page or a script read it. The
 // zero Pin pins nothing; a zero Gen pins the run alone.
 type Pin struct {

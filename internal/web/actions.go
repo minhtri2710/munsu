@@ -27,38 +27,48 @@ const (
 
 // line is one line of an action's result: Subject in bold, Warn in the warning tone.
 type line struct {
-	Subject, Text string
-	Warn          bool
+	Subject string `json:"subject,omitempty"`
+	Text    string `json:"text"`
+	Warn    bool   `json:"warn,omitempty"`
 }
 
 // outcome is what an action did or why it did not: a refusal's Why and Step, or a result's lines.
 // Hint is the next step in the browser, which the page shows first, with Step, munsu's CLI step,
 // after it as the terminal's way.
 type outcome struct {
-	Kind, Title string
-	Why, Step   string
-	Hint        string
-	Lines       []line
-	Warnings    []string
+	Kind     string   `json:"kind"`
+	Title    string   `json:"title"`
+	Why      string   `json:"why,omitempty"`
+	Step     string   `json:"step,omitempty"`
+	Hint     string   `json:"hint,omitempty"`
+	Lines    []line   `json:"lines,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	// Link is where to go next, LinkText its label.
-	Link, LinkText string
+	Link     string `json:"link,omitempty"`
+	LinkText string `json:"linkText,omitempty"`
 	// NewTab opens Link beside the page, which holds work it would lose.
-	NewTab bool
+	NewTab bool `json:"-"`
 	// Confirm, set on a stop preview, is the real stop's form.
-	Confirm *stopConfirm
+	Confirm *stopConfirm `json:"confirm,omitempty"`
 	// Decide, set on a requested workflow decision, is the form that confirms it.
-	Decide *decideConfirm
-	Remove *removeConfirm
+	Decide *decideConfirm `json:"decide,omitempty"`
+	Remove *removeConfirm `json:"-"`
 }
 
 // decideConfirm confirms the request ID on an approval step, which expires at Until.
 type decideConfirm struct {
-	Run, Step, ID, Verb, Sha, Until string
+	Run   string `json:"run"`
+	Step  string `json:"step"`
+	ID    string `json:"request"`
+	Verb  string `json:"verb"`
+	Sha   string `json:"sha"`
+	Until string `json:"until"`
 }
 
 type stopConfirm struct {
-	ID, UUID string
-	Discard  bool
+	ID      string `json:"id"`
+	UUID    string `json:"uuid"`
+	Discard bool   `json:"discard"`
 }
 
 // form parses a posted form of at most 64 KiB; a body that does not parse is a 400 outcome.
@@ -151,9 +161,13 @@ func bad(why, step string) outcome {
 	return outcome{Kind: kindError, Title: "Check the form", Why: why, Step: step}
 }
 
-// respond renders o: the outcome fragment for htmx, else a whole page that links back. The
+// respond renders o: JSON for a workspace component, the outcome fragment for htmx, else a whole page that links back. The
 // fragment shows in the page it would link back to, so it links only where o says to go next.
 func (s *server) respond(w http.ResponseWriter, r *http.Request, status int, title, back string, o outcome) {
+	if strings.Contains(r.Header.Get("Accept"), "application/json") {
+		writeJSON(w, status, o)
+		return
+	}
 	if r.Header.Get("HX-Request") != "" {
 		if status < 300 {
 			// The task page refreshes its state on a journal event; an action may change it first.

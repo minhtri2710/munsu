@@ -8,3 +8,8 @@ d3d2456f76414f2456104660ebd65aff1c04cd7966b942bdabd63f3cdb316a38  vendor/htmx/LI
 b569f629d00f2626a8100df2a1798210535621e42164dfd426a6fe5aac7b0ccd  vendor/xterm/LICENSE          @xterm/xterm@6.0.0       908e66e04af6c8dc6b00dd3b54de088e2e81e5ed866284fd6c2fb3c2d1c7a3f6
 ba3ea256ce0620a0992a197d6c9baea64823fc93d8da07a9e366ca9943c18527  vendor/addon-fit/addon-fit.js @xterm/addon-fit@0.11.0  26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0
 e256f01188af527e4d06d21d06fbf785ae9c50d4b328bf03cbe0ba7f0aa4228f  vendor/addon-fit/LICENSE      @xterm/addon-fit@0.11.0  26003b4517a132b64e4ff228fd88a5fda3fff5e606c76093f6dcff772e9ecec0
+# htm's standalone module holds htm, Preact 10 and its hooks in one file. Neither the file nor the
+# package names the Preact release inside, so it is not recorded. Preact's licence comes from its own package.
+72284e8e9079c87817145df1110f74e8a2aa040b2fc384922e18dfcb46fc1fd7  vendor/htm/standalone.module.js htm@3.1.1              2425b9bee11409177bcabc7f32e319926fc6690c1701c0b257c88bdff2d5ba90
+740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f  vendor/htm/LICENSE            htm@3.1.1                2425b9bee11409177bcabc7f32e319926fc6690c1701c0b257c88bdff2d5ba90
+1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4  vendor/preact/LICENSE         preact@10.7.1            05a55c83b60319d190f6ef1d49fe79b1963b9b00782fb594b6efd08cc0cf7c2b

@@ -67,6 +67,8 @@ type card struct {
 	// Gate is the required-checks state of Sha, "" when the card has no sha.
 	Gate  task.GateState
 	Seats []seatCard
+	// run is the live run the card is of, nil for a queued start.
+	run *snapshot.Task
 }
 
 // tally counts a round's readers by verdict; Pending have none yet and Unreadable cannot be read.
@@ -146,7 +148,7 @@ func (f filters) keep(c card) bool {
 }
 
 type archivedRow struct {
-	ID, Href, Project, Layout, At, Why, Unreadable string
+	ID, UUID, Href, Project, Layout, At, Why, Unreadable string
 }
 
 // boardView is the Mission Control page: one read of the home, as munsu ls and munsu queue
@@ -383,7 +385,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.ArchiveMore = off + archivePage
 		}
 		for _, a := range page {
-			row := archivedRow{ID: a.ID, Project: a.Project, Layout: a.Layout, At: a.At.Format(time.RFC3339), Why: a.Why}
+			row := archivedRow{ID: a.ID, UUID: a.UUID, Project: a.Project, Layout: a.Layout, At: a.At.Format(time.RFC3339), Why: a.Why}
 			if a.Err != nil {
 				row.Unreadable = oneLine(a.Err.Error())
 			} else {
@@ -422,7 +424,7 @@ func queuedCard(k task.QueueItem) card {
 // only while its required checks are green on its exact sha, and delivered only when a delivery
 // record of this run says that sha is; a record that cannot be read never counts as either.
 func liveCard(e task.Env, t snapshot.Task) card {
-	c := card{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout, Lane: laneRunning, Tone: "quiet"}
+	c := card{ID: t.ID, UUID: t.UUID, Project: t.Project, Layout: t.Layout, Lane: laneRunning, Tone: "quiet", run: &t}
 	c.lane(e, t)
 	if c.Sha != "" && t.Run != nil && c.Gate == "" {
 		c.Gate = t.Run.Gate(e, c.Sha).State
