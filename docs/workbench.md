@@ -236,11 +236,15 @@ It is known to miss:
 
 - the later lines of a quoted value or a folded header that holds a real newline;
 - a value that starts with `-` after a flag, or what follows an unquoted `;`;
-- two kinds of quoted part joined in a cookie or `Digest` parameter;
-- part of a value where shell quoting is broken;
-- a value of digits and a comma, then text that reads as the next key, as in `8402,xKm=3pQ9`;
+- part of a value where shell quoting is broken, or where an escaped quote follows an unquoted part;
+- the part after a `,` or `}` in a value that holds one, and the whole of a value that starts with
+  digits and such a mark;
 - `curl -b` and `--cookie`, `sshpass -p`, `mysql -p`, `docker login -p`, `--auth user:pass`;
-- a `.netrc` password written before its login, a YAML block, and a password told in a sentence.
+- a `.netrc` entry with no login or with the password written before it, a quoted password in a
+  URL, a YAML block, and a password told in a sentence.
+
+It also hides more than it must in one case: after `name=secret`, the rest of a comma-separated
+list is hidden too.
 
 Who reads a conversation:
 
