@@ -17,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -61,6 +62,13 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "a workflow step that failed to start", cmd: "doctor", kind: "stuck_queue", next: "fix it, then run munsu formula retry run1 build", setup: queueOf("workflow: run1/build\n  failure: no tree")},
 		{name: "a queued start that waits its turn", cmd: "doctor", setup: queueOf("after: [{id: fix.login, uuid: UUID}]")},
 		{name: "a schedule whose last fire failed", cmd: "doctor", kind: "stuck_schedule", next: "fix it, then run munsu schedule run daily", setup: scheduleOf("last_error: no harness")},
+		{name: "a paused schedule whose last fire failed", cmd: "doctor", setup: func(t *testing.T, r *rig) {
+			scheduleOf("last_error: no harness")(t, r)
+			noErr(t, schedule.Pause(r.h, "daily", nil))
+		}},
+		{name: "a paused schedule that does not load", cmd: "doctor", kind: "stuck_schedule", next: "fix it, or remove it with munsu schedule rm daily", setup: func(t *testing.T, r *rig) {
+			write(t, r.h.Schedules("daily.yaml"), []byte("name: daily\ncron: bad\nproject: app\nbrief: review\npaused: true\n"))
+		}},
 		{name: "a schedule that skipped a fire", cmd: "doctor", setup: scheduleOf("last_error: still live\nskipped: true")},
 		{name: "a schedule that fired", cmd: "doctor", setup: scheduleOf("last_task: daily.1")},
 		{name: "ls beside an empty task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {

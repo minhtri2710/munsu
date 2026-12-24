@@ -74,16 +74,21 @@ func (s Spec) Validate() error {
 	return nil
 }
 
+// Runs says which harness a fire of s runs.
+func (s Spec) Runs() string { return cmp.Or(s.Harness, "the harness each role names") }
+
 // Add writes s and returns it as written: its harness, when a role of its layout names none, is
-// resolved now as formula run resolves a step's, with pick to ask the Human, as no fire can.
-func Add(e task.Env, s Spec, pick func([]string) (string, error)) (Spec, error) {
+// resolved now as formula run resolves a step's, as no fire can. by says how: its Pick asks the
+// Human, and its Unattended is the step of a caller with no agent or Human to take one from.
+func Add(e task.Env, s Spec, by task.StartOpts) (Spec, error) {
 	if err := s.Validate(); err != nil {
 		return s, err
 	}
 	if err := e.Config.HasProject(s.Project); err != nil {
 		return s, err
 	}
-	h, err := task.StartOpts{Project: s.Project, Layout: s.Layout, Harness: s.Harness, Pick: pick}.ResolveLayoutHarness(e, "munsu schedule add", true)
+	by.Project, by.Layout, by.Harness = s.Project, s.Layout, s.Harness
+	h, err := by.ResolveLayoutHarness(e, "munsu schedule add", true)
 	if err != nil {
 		return s, err
 	}

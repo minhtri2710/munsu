@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -36,16 +35,16 @@ func (a *app) scheduleCmd() *cobra.Command {
 			}
 			s.Brief = string(b)
 		}
-		var pick func([]string) (string, error)
+		var by task.StartOpts
 		if a.prompt {
-			pick = a.pick
+			by.Pick = a.pick
 		}
-		s, err := schedule.Add(a.e, s, pick)
+		s, err := schedule.Add(a.e, s, by)
 		if err != nil {
 			return err
 		}
 		a.emit(s, func(w io.Writer) {
-			fmt.Fprintf(w, "schedule %s added; it runs %s\n", esc.Strip(s.Name), cmp.Or(esc.Strip(s.Harness), "the harness each role names"))
+			fmt.Fprintf(w, "schedule %s added; it runs %s\n", esc.Strip(s.Name), esc.Strip(s.Runs()))
 		})
 		return nil
 	}}

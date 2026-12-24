@@ -205,7 +205,7 @@ func (a *app) snapshot(id, seat string, in snapshot.In) (snapshot.Snapshot, erro
 }
 
 // stuckStarts is each queued task that never starts by itself and each schedule that does not
-// load or whose last fire failed, with its step.
+// load or, unless it is paused, whose last fire failed, with its step.
 func (a *app) stuckStarts() []task.Finding {
 	out := []task.Finding{}
 	add := func(kind, next, detail string) {
@@ -244,7 +244,7 @@ func (a *app) stuckStarts() []task.Finding {
 		switch {
 		case s.Error != "":
 			add("stuck_schedule", a.scheduleFix(s), "schedule "+esc.Line(s.Name)+" does not load, so it never fires: "+s.Error)
-		case s.LastError != "" && !s.Skipped:
+		case s.LastError != "" && !s.Skipped && !s.Paused:
 			add("stuck_schedule", "fix it, then run munsu schedule run "+s.Name, "the last fire of schedule "+s.Name+" failed: "+s.LastError)
 		}
 	}

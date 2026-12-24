@@ -1195,7 +1195,7 @@ func leadHarness(e Env, o StartOpts, command string) (string, string, error) {
 		return o.seatHarness, "the requesting seat's harness", nil
 	}
 	if o.Unattended != "" {
-		return "", "", &refusal.Refusal{Why: "a role names no harness, and this start has none stored", Step: o.Unattended}
+		return "", "", &refusal.Refusal{Why: "a role names no harness, and none was given for it", Step: o.Unattended}
 	}
 	hdir := e.Home.Harnesses()
 	var adapters []*harness.Adapter
