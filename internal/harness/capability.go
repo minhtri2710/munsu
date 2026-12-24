@@ -53,6 +53,10 @@ func (a *Adapter) Forks() bool { return len(a.SessionFork) > 0 }
 // Rewinds reports whether the adapter can start a conversation cut at an earlier turn.
 func (a *Adapter) Rewinds() bool { return len(a.SessionRewind) > 0 }
 
+// ReportsTurns reports whether the adapter's own args say that it writes a turn's start as well as
+// its end, so that a turn it reported done means an idle seat.
+func (a *Adapter) ReportsTurns() bool { return holds(a.Args, "-busy.") || holds(a.Args, "state=busy") }
+
 // holds is whether one of argv holds s.
 func holds(argv []string, s string) bool {
 	return slices.ContainsFunc(argv, func(a string) bool { return strings.Contains(a, s) })
