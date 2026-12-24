@@ -318,6 +318,45 @@ func TestTurnState(t *testing.T) {
 	}
 }
 
+// TestRelay: a followed journal says it is open before its first event, passes each event on whole
+// however it was written, and ends; one its handler refuses says so and passes nothing on.
+func TestRelay(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		serve http.HandlerFunc
+		want  string
+	}{
+		{"a quiet journal", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }, "open end"},
+		{"events, one in two writes", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			for _, p := range []string{"id: 1\nevent: a\nda", "ta: {\"seq\":1}\n\n: keep-alive\n\n", "event: b\ndata: {\"seq\":2}\n\n"} {
+				_, _ = io.WriteString(w, p)
+			}
+		}, `open event{"event":"a","data":{"seq":1}} event{"event":"b","data":{"seq":2}} end`},
+		{"a refusal", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "event: a\ndata: {}\n\n", http.StatusNotFound) }, "refused"},
+	} {
+		f, no := relay(c.serve, activityPath)(t.Context(), who{}, channel{})
+		if no != nil {
+			t.Fatalf("%s: %v", c.name, no)
+		}
+		var got []string
+		f.run(t.Context(), func(event string, data any) bool {
+			if event == "event" {
+				b, _ := json.Marshal(data)
+				event += string(b)
+			}
+			got = append(got, event)
+			return true
+		})
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.name, s, c.want)
+		}
+	}
+	if _, no := relay(nil, journalPath)(t.Context(), who{}, channel{Task: "../x", UUID: "u"}); no == nil {
+		t.Error("a journal of no valid task was opened")
+	}
+}
+
 // TestEmptyTree: a home with no project and one whose tasks cannot be read both give every list of
 // the tree, so the browser never meets null.
 func TestEmptyTree(t *testing.T) {

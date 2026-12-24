@@ -13,7 +13,7 @@ import (
 
 // The journals' event streams are the API's (Config.Events and Config.Activity). A window follows
 // them over its one stream: relay opens such a handler as a channel and passes each of its events
-// on as an event "event", {event, data}.
+// on as an event "event", {event, data}, after an "open".
 
 // journalPath is the follow of run c.UUID of task c.Task past ?after=.
 func journalPath(c channel) (string, bool) {
@@ -64,9 +64,16 @@ type relayed struct {
 
 var errRelay = errors.New("web: the channel is over")
 
-func (w *relayed) Header() http.Header  { return w.head }
-func (w *relayed) WriteHeader(code int) { w.code = code }
-func (w *relayed) Flush()               {}
+func (w *relayed) Header() http.Header { return w.head }
+func (w *relayed) Flush()              {}
+
+// WriteHeader says "open" once the handler follows: a journal may stay quiet for long, and the
+// window counts a channel as live from its first event.
+func (w *relayed) WriteHeader(code int) {
+	if w.code = code; code == http.StatusOK {
+		w.send("open", struct{}{})
+	}
+}
 
 func (w *relayed) Write(p []byte) (int, error) {
 	if w.code != http.StatusOK {
