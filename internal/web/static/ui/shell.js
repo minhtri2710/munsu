@@ -157,6 +157,7 @@ function Panes({ phone, wide }) {
   const l = ws.layout, all = L.leaves(l.root), front = L.focused(l);
   // Where the columns would not fit, the focused pane shows alone, with every tab in its strip.
   useMedia("(min-width: " + (L.columns(l.root) * 280 + 296) + "px)");
+  useMedia("(min-width: " + ((L.columns(l.root) + 1) * 280 + 296) + "px)");
   const single = !wide || all.length === 1 || !roomFor(L.columns(l.root));
   const { panes, seps } = single ? { panes: new Map([[front.id, { left: "0px", top: "0px", width: "100%", height: "100%" }]]), seps: [] } : L.place(l);
   const shown = ws.hub && phone ? [] : all.filter((p) => panes.has(p.id));
