@@ -76,3 +76,34 @@ func TestConversation(t *testing.T) {
 		t.Errorf("turn of another harness: %+v %v", turn, err)
 	}
 }
+
+// TestToolRedaction: everything under a credential-like key is redacted whole, however the value
+// is shaped, before the text is flattened or cut; counts stay readable.
+func TestToolRedaction(t *testing.T) {
+	for _, tc := range []struct{ name, input, keeps string }{
+		{"two words", `{"password":"alpha bravo"}`, "password: [redacted]"},
+		{"array", `{"password":["alpha bravo"]}`, "password: [redacted]"},
+		{"object", `{"credentials":{"user":"alpha","pass":"bravo"}}`, "credentials: [redacted]"},
+		{"lines", `{"private_key":"alpha\nbravo"}`, "private_key: [redacted]"},
+		{"digits", `{"password":12345678}`, "password: [redacted]"},
+		{"pair", `{"env":[{"name":"DB_PASSWORD","value":"alpha bravo"}]}`, "env[0].value: [redacted]"},
+		{"escape in the key", `{"pass\u001b[1mword":"alpha bravo"}`, "[redacted]"},
+		{"JSON in a string", `{"body":"{\"api_key\":[\"alpha bravo\"]}"}`, "[redacted]"},
+		{"command", `{"command":"deploy --token alpha-bravo-99"}`, "deploy --token [redacted]"},
+		{"count", `{"max_tokens":64000}`, "max_tokens: 64000"},
+		{"count as text", `{"token_limit":"64000"}`, "token_limit: 64000"},
+		{"plain pair", `{"name":"region","value":"alpha bravo"}`, "value: alpha bravo"},
+		{"cut", `{"a":"` + strings.Repeat("x ", toolMax/2-14) + `","password":"alpha bravo charlie delta"}`, "password: [redacted]"},
+	} {
+		it := itemOf(harness.Block{Type: harness.BlockTool, Input: json.RawMessage(tc.input), Output: tc.input, Done: true})
+		secret := tc.name != "plain pair"
+		for name, got := range map[string]string{"input": it.Tool.Input, "output": it.Tool.Output} {
+			if secret && (strings.Contains(got, "alpha") || strings.Contains(got, "bravo") || strings.Contains(got, "12345678")) {
+				t.Errorf("%s: %s shows the secret: %q", tc.name, name, got[max(0, len(got)-200):])
+			}
+		}
+		if !strings.Contains(it.Tool.Input, tc.keeps) {
+			t.Errorf("%s: input lacks %q: %q", tc.name, tc.keeps, it.Tool.Input[max(0, len(it.Tool.Input)-200):])
+		}
+	}
+}
