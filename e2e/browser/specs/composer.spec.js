@@ -32,6 +32,29 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
   rig.munsu("stop", id, "--discard");
 });
 
+test("a draft outlives a reload and not the sign-in that typed it", async ({ page, rig, context, allowed }, info) => {
+  const id = "draft." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  const open = async () => {
+    await page.goto(rig.base + "/ui/shell");
+    await page.getByRole("button", { name: id + " / soldier-1" }).click();
+    return page.getByRole("textbox", { name: "Message to " + id + "/soldier-1" });
+  };
+  let box = await open();
+  await box.fill("half a thought");
+  await page.reload();
+  box = await open();
+  await expect(box).toHaveValue("half a thought");
+  // The open page may read once more before it leaves, and is refused.
+  allowed.push(/status of 401/);
+  await context.clearCookies();
+  await signIn(page, rig);
+  box = await open();
+  await expect(box).toHaveValue("");
+  rig.munsu("stop", id, "--discard");
+});
+
 // The fake harness keeps no session file, so serve's answers for a running turn are stood in for
 // here; TestComposerStop proves what serve does with the key.
 test("a running turn offers queue or steer, and takes one stop", async ({ page, rig }, info) => {
