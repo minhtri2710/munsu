@@ -159,7 +159,7 @@ type boardView struct {
 	Attention                         []need
 	// Other is what waits that is of no live task.
 	Other []string
-	Lanes                             []laneView
+	Lanes []laneView
 	// Cards is every card, unfiltered, which the filtered counts are of.
 	Cards               []card
 	Filters             filters
