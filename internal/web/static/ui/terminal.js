@@ -36,11 +36,12 @@ function sender({ view, input, leave }, refused, lost) {
       if (queue) later();
       return;
     }
+    const dropped = queue !== "";
     queue = "";
     if (res.data?.refused) {
       held = true;
       refused(res.data.refused);
-    } else lost(true);
+    } else lost(true, dropped);
   }
   return {
     type(data) {
@@ -50,6 +51,7 @@ function sender({ view, input, leave }, refused, lost) {
     },
     resume() { held = false; },
     get busy() { return busy; },
+    get queued() { return queue !== ""; },
     stop() {
       if (over) return;
       over = true;
@@ -126,8 +128,8 @@ export function Terminal({ run, seat, visible }) {
     setCtrl(false);
     if (field.current) field.current.value = "";
   };
-  const lost = (sending) => {
-    setNote({ why: sending ? "Delivery of the last batch is unknown. Queued keys discarded." : "Connection lost. Queued keys discarded.", reopen: true });
+  const lost = (sending, dropped) => {
+    setNote({ why: (sending ? "Delivery of the last batch is unknown." : "Connection lost.") + (dropped ? " Queued keys discarded." : ""), reopen: true });
     quit("lost");
   };
 
@@ -150,7 +152,7 @@ export function Terminal({ run, seat, visible }) {
       show(f);
     },
     // Called as the stream drops, before any queued batch can be due.
-    lost() { if (now.send) lost(now.send.busy); },
+    lost() { if (now.send) lost(now.send.busy, now.send.queued); },
     // The seat's process ended. A restart is another generation, which mounts this anew.
     last(f) {
       now.frame = now.pending = null;

@@ -206,6 +206,7 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
       while (Date.now() < until);
     }, loss);
     await expect(status, loss).toHaveText("disconnected");
+    await expect(page.locator("[data-term-notice]"), loss).toContainText("Queued keys discarded");
     await page.waitForTimeout(300);
     expect(posts.length, loss).toBe(queued);
     if (back) await page.evaluate((type) => window.dispatchEvent(new Event(type)), back);
@@ -221,6 +222,9 @@ test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) 
     window.workspaceStream.dispatchEvent(new Event("error"));
   });
   await expect(status).toHaveText("disconnected");
+  // Nothing was queued, so nothing is said to be discarded.
+  await expect(page.locator("[data-term-notice]")).toContainText("Connection lost.");
+  await expect(page.locator("[data-term-notice]")).not.toContainText("discarded");
   await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
   await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
   await page.getByRole("button", { name: "Reopen terminal" }).click();
