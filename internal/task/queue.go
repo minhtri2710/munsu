@@ -72,10 +72,13 @@ type QueueItem struct {
 	ID      string `json:"id"`
 	Project string `json:"project"`
 	// Harness is start's --harness, "" when the layout's roles name theirs.
-	Harness  string     `json:"harness,omitempty"`
-	State    QueueState `json:"state"`
-	After    []string   `json:"after,omitempty"`
-	Blocked  []string   `json:"blocked,omitempty"`
+	Harness string     `json:"harness,omitempty"`
+	State   QueueState `json:"state"`
+	After   []string   `json:"after,omitempty"`
+	Blocked []string   `json:"blocked,omitempty"`
+	// Stuck is an entry that never starts by itself: its start failed, or a prerequisite is proven
+	// unable to complete. One that cannot be read proves nothing.
+	Stuck    bool `json:"stuck,omitempty"`
 	terminal bool
 }
 
@@ -91,6 +94,8 @@ type QueueProgress struct {
 	Absent bool
 	// Discarded is a Final task stopped with munsu stop --discard: the Human ended it.
 	Discarded bool
+	// stuck is a task proven never to complete by itself.
+	stuck bool
 }
 
 type QueueRecord struct {
@@ -240,6 +245,7 @@ type queueView struct {
 	env     Env
 	items   map[TaskRef]queuedStart
 	strict  map[TaskRef]QueueProgress
+	never   map[TaskRef]bool
 	stopped map[TaskRef]stoppedRef
 	loaded  map[TaskRef]loadedRef
 }
@@ -255,7 +261,7 @@ type loadedRef struct {
 }
 
 func viewQueue(e Env, q []queuedStart) *queueView {
-	v := &queueView{env: e, items: make(map[TaskRef]queuedStart, len(q)), strict: make(map[TaskRef]QueueProgress),
+	v := &queueView{env: e, items: make(map[TaskRef]queuedStart, len(q)), strict: make(map[TaskRef]QueueProgress), never: make(map[TaskRef]bool),
 		stopped: make(map[TaskRef]stoppedRef), loaded: make(map[TaskRef]loadedRef)}
 	for _, k := range q {
 		v.items[TaskRef{k.ID, k.UUID}] = k
@@ -281,12 +287,42 @@ func (v *queueView) loadAs(ref TaskRef) (*Task, error) {
 	return t, err
 }
 
+// stuck reports whether queued ref never starts by itself, as one in a cycle does not.
+func (v *queueView) stuck(ref TaskRef) bool {
+	if s, ok := v.never[ref]; ok {
+		return s
+	}
+	v.never[ref] = true
+	v.never[ref] = v.status(v.items[ref]).Stuck
+	return v.never[ref]
+}
+
+// gone reports whether ref is proven neither live nor archived: a dir or record at its id that
+// holds no run of ref may be ref's.
+func (v *queueView) gone(ref TaskRef) error {
+	if recs, err := Records(v.env, ref.ID); err != nil || len(recs) > 0 {
+		return fmt.Errorf("task %s has a record munsu cannot read as run %s", ref.ID, ref.UUID)
+	}
+	if _, err := os.Lstat(v.env.Home.Tasks(ref.ID)); !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("task %s is there but cannot be read as run %s", ref.ID, ref.UUID)
+	}
+	return nil
+}
+
+// reasonRead reports whether reason, read from the record at dir, is what it holds: readReason
+// gives "" for a file it cannot read as for none.
+func reasonRead(dir taskdir.Dir, reason StopReason) bool {
+	_, err := os.Lstat(dir.StopReason())
+	return reason != "" || errors.Is(err, fs.ErrNotExist)
+}
+
 func (view *queueView) status(k queuedStart) QueueItem {
 	v := QueueItem{ID: k.ID, Project: k.Project, Harness: k.Harness, State: QueueReady}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
 		if k.NormalStop {
 			p := view.progress(d)
+			v.Stuck = v.Stuck || p.stuck
 			switch p.State {
 			case QueueFailed, QueueBlocked:
 				v.terminal = true
@@ -298,20 +334,24 @@ func (view *queueView) status(k queuedStart) QueueItem {
 			continue
 		}
 		if _, ok := view.items[d]; ok {
+			v.Stuck = view.stuck(d) || v.Stuck
 			v.Blocked = append(v.Blocked, d.ID+" is queued")
 			continue
 		}
 		t, err := view.loadAs(d)
 		switch {
 		case err != nil:
+			v.Stuck = v.Stuck || view.gone(d) == nil
 			v.Blocked = append(v.Blocked, d.ID+" is unavailable")
 		case t.dir == placeOf(view.env.Home, d.ID).dir:
 			v.Blocked = append(v.Blocked, d.ID+" is still active")
 		default:
 			switch reason := readReason(t.dir); {
 			case reason == StopDiscard:
+				v.Stuck = true
 				v.Blocked = append(v.Blocked, d.ID+" was stopped without completing")
 			case reason == "":
+				v.Stuck = v.Stuck || reasonRead(t.dir, reason)
 				v.Blocked = append(v.Blocked, d.ID+" has no recorded stop reason")
 			case applyOf(string(t.dir), nil) != noApply:
 				v.Blocked = append(v.Blocked, d.ID+" has a pending stop apply")
@@ -320,9 +360,9 @@ func (view *queueView) status(k queuedStart) QueueItem {
 	}
 	switch {
 	case k.Starting:
-		v.State = QueueStarting
+		v.State, v.Stuck = QueueStarting, false
 	case k.Failure != "":
-		v.State = QueueFailed
+		v.State, v.Stuck = QueueFailed, true
 		v.Blocked = append(v.Blocked, k.Failure)
 	case len(v.Blocked) != 0:
 		v.State = QueueBlocked
@@ -335,7 +375,7 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	if prior, ok := v.strict[ref]; ok {
 		return prior
 	}
-	v.strict[ref] = QueueProgress{State: QueueBlocked, Error: "dependency cycle"}
+	v.strict[ref] = QueueProgress{State: QueueBlocked, Error: "dependency cycle", stuck: true}
 	defer func() { v.strict[ref] = p }()
 	if t, err := Load(v.env, ref.ID); err == nil && t.UUID == ref.UUID {
 		return QueueProgress{State: QueueRunning}
@@ -345,7 +385,8 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	case err != nil:
 		return QueueProgress{State: QueueFailed, Error: err.Error()}
 	case r != nil && r.Reason != StopCommand:
-		return QueueProgress{State: QueueFailed, Error: "task ended without a normal munsu stop: " + r.Why, Final: true, Discarded: r.Reason == StopDiscard}
+		return QueueProgress{State: QueueFailed, Error: "task ended without a normal munsu stop: " + r.Why, Final: true, Discarded: r.Reason == StopDiscard,
+			stuck: reasonRead(r.dir, r.Reason)}
 	case r != nil && r.StopApplied():
 		return QueueProgress{State: QueueDone}
 	case r != nil:
@@ -354,12 +395,12 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 	if k, ok := v.items[ref]; ok {
 		switch {
 		case k.Failure != "":
-			return QueueProgress{State: QueueFailed, Error: k.Failure, Final: true, Launch: true}
+			return QueueProgress{State: QueueFailed, Error: k.Failure, Final: true, Launch: true, stuck: true}
 		case k.Starting:
 			return QueueProgress{State: QueuePending}
 		default:
 			if s := v.status(k); s.terminal {
-				return QueueProgress{State: QueueBlocked, Error: strings.Join(s.Blocked, "; ")}
+				return QueueProgress{State: QueueBlocked, Error: strings.Join(s.Blocked, "; "), stuck: s.Stuck}
 			}
 			if k.BudgetWait != nil {
 				return QueueProgress{State: QueuePending, Error: k.BudgetWait.String()}
@@ -367,14 +408,10 @@ func (v *queueView) progress(ref TaskRef) (p QueueProgress) {
 			return QueueProgress{State: QueuePending}
 		}
 	}
-	// A dir or record at the id that holds no run of ref cannot be read as gone: it may be ref's.
-	if recs, err := Records(v.env, ref.ID); err != nil || len(recs) > 0 {
-		return QueueProgress{State: QueueFailed, Error: fmt.Sprintf("task %s has a record munsu cannot read as run %s", ref.ID, ref.UUID)}
+	if err := v.gone(ref); err != nil {
+		return QueueProgress{State: QueueFailed, Error: err.Error()}
 	}
-	if _, err := os.Lstat(v.env.Home.Tasks(ref.ID)); !errors.Is(err, fs.ErrNotExist) {
-		return QueueProgress{State: QueueFailed, Error: fmt.Sprintf("task %s is there but cannot be read as run %s", ref.ID, ref.UUID)}
-	}
-	return QueueProgress{State: QueueFailed, Error: "task is not queued, live, or archived", Absent: true}
+	return QueueProgress{State: QueueFailed, Error: "task is not queued, live, or archived", Absent: true, stuck: true}
 }
 
 func QueueProgressOf(e Env, tasks []TaskRef) ([]QueueProgress, error) {

@@ -2515,6 +2515,63 @@ func TestQueueCycle(t *testing.T) {
 	}
 }
 
+// TestQueueStuck: an entry is stuck only when it is proven never to start by itself.
+func TestQueueStuck(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	ctx := context.Background()
+	ref := func(id string) TaskRef {
+		tk := f.mustStart(id)
+		return TaskRef{id, tk.UUID}
+	}
+	stopped, discarded, unread, live := ref("stopped"), ref("discarded"), ref("unread"), ref("live")
+	for _, s := range []struct {
+		id   string
+		opts StopOpts
+	}{{"stopped", StopOpts{}}, {"unread", StopOpts{}}, {"discarded", StopOpts{Discard: true}}} {
+		_, err := Stop(ctx, f.e, s.id, s.opts)
+		noErr(t, err)
+	}
+	r, err := Stopped(f.e, "unread")
+	noErr(t, err)
+	noErr(t, os.Remove(r.dir.StopReason()))
+	noErr(t, os.Mkdir(r.dir.StopReason(), 0o700))
+	noErr(t, os.WriteFile(f.e.Home.Tasks("odd"), nil, 0o600))
+	dep := TaskRef{"dep", "udep"}
+	for _, tc := range []struct {
+		name  string
+		after TaskRef
+		dep   queuedStart
+		want  bool
+	}{
+		{"live", live, queuedStart{}, false},
+		{"stopped", stopped, queuedStart{}, false},
+		{"discarded", discarded, queuedStart{}, true},
+		{"stop reason unreadable", unread, queuedStart{}, false},
+		{"gone", TaskRef{"gone", "u"}, queuedStart{}, true},
+		{"unreadable", TaskRef{"odd", "u"}, queuedStart{}, false},
+		{"behind a queued start", dep, queuedStart{}, false},
+		{"behind a failed start", dep, queuedStart{Failure: "no"}, true},
+		{"behind a discard", dep, queuedStart{After: []TaskRef{discarded}}, true},
+		{"cycle", dep, queuedStart{After: []TaskRef{{"k", "uk"}}}, true},
+	} {
+		for _, normal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s normal=%t", tc.name, normal), func(t *testing.T) {
+				k := queuedStart{ID: "k", UUID: "uk", After: []TaskRef{tc.after}, NormalStop: normal}
+				tc.dep.ID, tc.dep.UUID, tc.dep.NormalStop = dep.ID, dep.UUID, normal
+				for _, starting := range []bool{false, true} {
+					k.Starting = starting
+					noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{k, tc.dep}))
+					q, err := Queue(f.e)
+					if err != nil || len(q) != 2 || q[0].Stuck != (tc.want && !starting) {
+						t.Fatalf("starting %t: %+v (%v), want stuck %t", starting, q, err, tc.want)
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestQueueDispatchReplay(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -64,7 +64,7 @@ func TestArchivedStep(t *testing.T) {
 				t.Fatalf("steps %+v, want %s, %s", got.Steps, tc.first, tc.second)
 			}
 			q, err := task.Queue(e)
-			if err != nil || len(q) != 1 || q[0].State != tc.queue {
+			if err != nil || len(q) != 1 || q[0].State != tc.queue || q[0].Stuck != (tc.second == StateBlocked) {
 				t.Fatalf("queue %+v (%v), want one %s task", q, err, tc.queue)
 			}
 		})
