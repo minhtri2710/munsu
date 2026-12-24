@@ -1,13 +1,10 @@
 package task
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -283,48 +280,6 @@ func (t *Task) uncommitted(ctx context.Context, e Env) []Uncommitted {
 		}
 	}
 	return out
-}
-
-// provenTree is where git may read seat name's tree, "" when the tree is gone. seat.yaml is the
-// seat's to write, so the path it records is used only once proven to be the seat's own tree with
-// its own git dir, or, for a seat that works in the primary, the primary itself.
-func (t *Task) provenTree(ctx context.Context, e Env, name string, s *taskdir.Seat) (string, error) {
-	inPrimary := s.Caps().InPrimary
-	var path string
-	if inPrimary {
-		primary, err := t.primary(e)
-		if err != nil {
-			return "", err
-		}
-		a, aerr := filepath.EvalSymlinks(s.Tree.Path)
-		b, berr := filepath.EvalSymlinks(primary)
-		if err := cmp.Or(aerr, berr); err != nil {
-			return "", err
-		}
-		if a != b {
-			return "", fmt.Errorf("its recorded tree %s is not the primary %s", s.Tree.Path, primary)
-		}
-		path = b
-	} else {
-		tree, err := t.owned(ctx, e, name, s)
-		if err != nil || tree.Path == "" {
-			return "", err
-		}
-		if _, err := os.Lstat(tree.Path); errors.Is(err, fs.ErrNotExist) {
-			return "", nil
-		}
-		path = tree.Path
-	}
-	_, p, err := t.provider(e, s.Provider, name, t.deliver(e))
-	if err != nil {
-		return "", err
-	}
-	got, err := worktree.VerifyFast(ctx, e.Git("", e.Config.Projects[t.Project].CacheEnv), p, path)
-	// The primary's git dir is the Human's to place; a seat's tree has its own.
-	if err == nil && !inPrimary {
-		_, err = t.gitDir(ctx, e, name, got)
-	}
-	return got.Path, err
 }
 
 // DiffLine is one line of a file's diff: K is hunk, add, del, ctx or meta, O and N its line
