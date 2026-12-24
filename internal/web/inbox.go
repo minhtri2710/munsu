@@ -333,6 +333,10 @@ func (s *server) inboxFail(w http.ResponseWriter, r *http.Request, e task.Env, v
 		// terminal's way to the mail is the path munsu names.
 		o.Kind, o.Title = kindDone, v.Task+" stopped"
 		o.Hint = "this inbox takes no more mail; the task page keeps the task's record, read-only"
+		if r.Header.Get("HX-Request") != "" {
+			// The refresh of an open page asked for no more than this news.
+			status = http.StatusOK
+		}
 	}
 	s.inboxShow(w, r, v, back, status, o)
 }

@@ -13,7 +13,7 @@ steps:
   - {id: go, kind: approval, of: build}
 `;
 
-test("the changes panel shows a hand-in and decides it", async ({ page, rig, allowed }, info) => {
+test("the changes panel shows a hand-in and decides it", async ({ page, rig }, info) => {
   const phone = info.project.name === "phone";
   fs.mkdirSync(path.join(rig.munsuHome, "formulas"), { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(rig.munsuHome, "formulas", "wfchanges.yaml"), formulaYAML, { mode: 0o600 });
@@ -110,9 +110,6 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig, all
   await page.goto(handin + "?file=notes.txt");
   await expect(diff.locator(".ln.a")).toHaveText(["1+one", "2+<i>two</i>"]);
   const { uuid } = await (await page.request.get(rig.base + "/tasks/" + id + "/changes")).json();
-  // A task page left open asks for the lead's inbox once more as its task stops, and serve
-  // refuses that one.
-  allowed.push(new RegExp("status of 409 .*/tasks/" + id.replaceAll(".", "\\.") + "/inbox\\)$"));
   rig.munsu("stop", id, "--discard");
   await page.goto(handin + "?uuid=" + uuid);
   await expect(panel.getByRole("button", { name: /notes\.txt/ })).toContainText("+2");

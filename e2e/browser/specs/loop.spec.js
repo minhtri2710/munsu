@@ -26,7 +26,7 @@ function strays() {
   return out;
 }
 
-test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, rig, allowed }, info) => {
+test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, rig }, info) => {
   const id = "loop." + info.project.name;
   const seat = id + "/soldier-1";
   const seatState = (name) => rig.json("ls", id).tasks[0].seats.find((s) => s.name === name);
@@ -219,9 +219,6 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " would stop");
   expect(rig.task(id), "the preview stopped the task").toBeTruthy();
   await checkView(page, info, "stop-preview");
-  // Once the task stops, the page's lead inbox refreshes one last time, is refused with 409 (the
-  // task stopped) and stops polling: the one console error this test expects.
-  allowed.push(new RegExp(`status of 409 .*/tasks/${id.replace(".", "\\.")}/inbox\\)$`));
   await tab(page).getByRole("button", { name: "Stop " + id }).click();
   await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " stopped", { timeout: 60_000 });
   await expect(tab(page).locator("[id$=__inbox]")).toContainText("stopped");
@@ -255,7 +252,7 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
 
 // A stop from the CLI reaches an open task page live: the pill, the actions and a stop preview
 // the page showed all follow it, with no reload.
-test("a CLI stop updates the open task page", async ({ page, rig, allowed }, info) => {
+test("a CLI stop updates the open task page", async ({ page, rig }, info) => {
   const id = "cli." + info.project.name;
   rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "Wait.", "--wait=false");
   await signIn(page, rig);
@@ -282,7 +279,6 @@ test("a CLI stop updates the open task page", async ({ page, rig, allowed }, inf
   await tab(page).getByRole("button", { name: "Preview stop" }).click();
   await expect(tab(page).locator("[id$=__outcome]")).toContainText(id + " would stop");
 
-  allowed.push(new RegExp(`status of 409 .*/tasks/${id.replace(".", "\\.")}/inbox\\)$`));
   // Both live views suspend while the host stops the task. Resume at their respective
   // cursors and compare every displayed sequence number against the stopped journal.
   const act = await page.context().newPage();

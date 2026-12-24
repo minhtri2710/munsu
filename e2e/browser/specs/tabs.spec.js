@@ -22,7 +22,7 @@ async function refreshed(page, id) {
   await page.waitForFunction((x) => !x.isConnected, el, { timeout: 20_000 });
 }
 
-test("each tab's forms act on its own task and answer in it", async ({ page, rig, allowed }) => {
+test("each tab's forms act on its own task and answer in it", async ({ page, rig }) => {
   const [a, b] = ["tabs.a", "tabs.b"];
   for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", brief, "--wait=false");
   for (const id of [a, b]) await rig.waitFor("the hand-in of " + id, 90_000, () => rig.task(id)?.unreviewed);
@@ -78,8 +78,6 @@ test("each tab's forms act on its own task and answer in it", async ({ page, rig
   await here.getByRole("button", { name: "Preview stop" }).click();
   await expect(outcome).toContainText(b + " would stop");
   await expect(other.locator("[id$=__outcome]").first()).toBeEmpty();
-  // The stopped task's inbox is read one last time, and refused.
-  allowed.push(/status of 409 .*\/tasks\/tabs\.b\/inbox\)$/);
   await here.getByRole("button", { name: "Stop " + b }).click();
   await expect(outcome).toContainText(b + " stopped", { timeout: 60_000 });
   expect(rig.task(a), "the stop of one tab stopped the other's task").toBeTruthy();

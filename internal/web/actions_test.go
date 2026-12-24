@@ -584,6 +584,8 @@ func TestTaskActions(t *testing.T) {
 		{"a page opened while a start has the id is 404", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 404, []string{"No such task"}, nil},
 		{"stopped task's inbox says so and takes no mail", func() { starting.Unlock(); noErr(t, os.Remove(r.h.Tasks("fix.login"))) }, func() call { return call{"GET", "/tasks/fix.login/inbox", nil, nil} }, 409,
 			[]string{"fix.login stopped", "takes no more mail", "Or in a terminal", "lead mail is in"}, []string{"action=\"/send\"", "hx-trigger=\"every"}},
+		{"the refresh that learns of the stop is no refusal", nil, func() call { return call{"GET", "/tasks/fix.login/inbox", hx, nil} }, 200,
+			[]string{"data-ended", "fix.login stopped", "takes no more mail"}, []string{"hx-trigger"}},
 		{"a stopped run reads as one, asking for nothing", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=" + run, nil, nil} }, 200,
 			[]string{"\"live\":false", "\"lane\":\"stopped\"", "\"needs\":[]", "\"name\":\"soldier-1\"", "\"state\":\"stopped\""}, nil},
 		{"a run no record has is 404 in JSON", nil, func() call { return call{"GET", "/ui/runs/fix.login?uuid=not-a-run", nil, nil} }, 404, []string{"\"kind\":\"error\"", "No such task"}, nil},
