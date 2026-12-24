@@ -244,7 +244,14 @@ func (s *server) rewindTurns(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, title, back, err, ws)
 		return
 	}
-	s.render(w, r, http.StatusOK, turnsForm(l))
+	// A turn's prompt is conversation text; the turn stays choosable without it.
+	hidden := s.conversationRefusal(whoOf(r))
+	if hidden != nil {
+		for i := range l.Points {
+			l.Points[i].Prompt = ""
+		}
+	}
+	s.render(w, r, http.StatusOK, turnsForm(l, hidden))
 }
 
 // rewindSeat is munsu rewind <id>/<seat> --to POINT --uuid U --gen N, once the lead confirmed it.
@@ -272,7 +279,11 @@ func (s *server) rewindSeat(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, title, back, err, ws)
 			return outcome{}, true, nil
 		}
-		o := outcome{Kind: kindDone, Title: tag + " rewound", Lines: []line{{Text: "its conversation ends after: " + res.Point.Prompt}, {Text: sinceLine(res.Point.Since)}}, Warnings: ws.all()}
+		after := "its conversation ends after: " + res.Point.Prompt
+		if s.conversationRefusal(whoOf(r)) != nil {
+			after = "its conversation ends at the turn of " + sessionAt(res.Point.At)
+		}
+		o := outcome{Kind: kindDone, Title: tag + " rewound", Lines: []line{{Text: after}, {Text: sinceLine(res.Point.Since)}}, Warnings: ws.all()}
 		status := http.StatusOK
 		if err != nil {
 			// The seat is on the cut copy, and its launch is not proven.
@@ -291,7 +302,10 @@ func turnLabel(p task.TurnPoint) string {
 	if p.Since != nil {
 		s += " · " + task.Count(p.Since.Commits, "newer commit")
 	}
-	return s + " · " + p.Prompt
+	if p.Prompt != "" {
+		s += " · " + p.Prompt
+	}
+	return s
 }
 
 // sinceLine says what of the seat's tree a rewind leaves newer than its conversation.

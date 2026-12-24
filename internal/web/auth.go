@@ -121,7 +121,11 @@ func sessionCookie(r *http.Request) string {
 func cookieID(r *http.Request) string { return cookie(r, sessionCookie(r)) }
 
 // who is the principal authed admitted: a bearer, a sign-in session or a paired device.
-type who struct{ session, device, bearer string }
+type who struct {
+	session, device, bearer string
+	// loopback is a request from a loopback address.
+	loopback bool
+}
 
 type whoKey struct{}
 
@@ -178,6 +182,8 @@ func (s *server) local(r *http.Request) bool {
 func (s *server) authed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admit := func(p who) {
+			p.loopback = device.Loopback(r.RemoteAddr)
+			// The marker names the principal, not the address it connects from.
 			w.Header().Set(principalHeader, s.marker(p))
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p)))
 		}

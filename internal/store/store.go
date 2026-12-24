@@ -48,26 +48,27 @@ func (h Home) join(elem ...string) string {
 	return filepath.Join(append([]string{h.Root}, elem...)...)
 }
 
-func (h Home) Config() string      { return h.join("config.yaml") }
-func (h Home) Verified() string    { return h.join("verified.yaml") }
-func (h Home) APIReceipts() string { return h.join("api-receipts.yaml") }
-func (h Home) APILock() string     { return h.join("api.lock") }
-func (h Home) TmuxSock() string    { return h.join("tmux.sock") }
-func (h Home) HerdrRecord() string { return h.join("herdr.yaml") }
-func (h Home) RexRecord() string   { return h.join("rex.yaml") }
-func (h Home) SpawnLock() string   { return h.join("spawn.lock") }
-func (h Home) ForeignLock() string { return h.join("foreign.lock") }
-func (h Home) QueueLock() string   { return h.join("queue.lock") }
-func (h Home) Queue() string       { return h.join("queue.yaml") }
-func (h Home) VerifyLock() string  { return h.join("verify.lock") }
-func (h Home) WatchLock() string   { return h.join("watch.lock") }
-func (h Home) WatchPID() string    { return h.join("watch.pid") }
-func (h Home) WatchBeat() string   { return h.join("watch.beat") }
-func (h Home) WatchLog() string    { return h.join("watch.log") }
-func (h Home) WatchNeeds() string  { return h.join("watch.needs") }
-func (h Home) WatchWake() string   { return h.join("watch.wake") }
-func (h Home) Devices() string     { return h.join("devices.yaml") }
-func (h Home) DevicesLock() string { return h.join("devices.lock") }
+func (h Home) Config() string             { return h.join("config.yaml") }
+func (h Home) Verified() string           { return h.join("verified.yaml") }
+func (h Home) APIReceipts() string        { return h.join("api-receipts.yaml") }
+func (h Home) APILock() string            { return h.join("api.lock") }
+func (h Home) TmuxSock() string           { return h.join("tmux.sock") }
+func (h Home) HerdrRecord() string        { return h.join("herdr.yaml") }
+func (h Home) RexRecord() string          { return h.join("rex.yaml") }
+func (h Home) SpawnLock() string          { return h.join("spawn.lock") }
+func (h Home) ForeignLock() string        { return h.join("foreign.lock") }
+func (h Home) QueueLock() string          { return h.join("queue.lock") }
+func (h Home) Queue() string              { return h.join("queue.yaml") }
+func (h Home) VerifyLock() string         { return h.join("verify.lock") }
+func (h Home) WatchLock() string          { return h.join("watch.lock") }
+func (h Home) WatchPID() string           { return h.join("watch.pid") }
+func (h Home) WatchBeat() string          { return h.join("watch.beat") }
+func (h Home) WatchLog() string           { return h.join("watch.log") }
+func (h Home) WatchNeeds() string         { return h.join("watch.needs") }
+func (h Home) WatchWake() string          { return h.join("watch.wake") }
+func (h Home) Devices() string            { return h.join("devices.yaml") }
+func (h Home) ConversationAccess() string { return h.join("conversations.yaml") }
+func (h Home) DevicesLock() string        { return h.join("devices.lock") }
 
 // TLS is serve's certificate dir, or a file in it: cert.pem and key.pem.
 func (h Home) TLS(elem ...string) string { return h.join(append([]string{"tls"}, elem...)...) }

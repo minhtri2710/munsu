@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/device"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -16,7 +17,8 @@ import (
 // refusals and task's stale generation show, and a fork starts the new task with its brief. The
 // same page then lists the source's turns and rewinds to one.
 func TestForkAction(t *testing.T) {
-	r := newActionRig(t)
+	lan := &LAN{Pairing: device.NewPairing(device.PairTTL), URL: lanURL}
+	r := newRig(t, Config{LAN: lan})
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	noErr(t, os.WriteFile(r.h.Harnesses("fake.yaml"), []byte("name: fake\nversion_cmd: [sh, -c, \"echo fake 1.2.3\"]\ncommand: [fakeagent]\nsession_new: [--session-id, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nsession_store: claude\nsession_fork: [--fork, \"{source}\", \"{session}\"]\nsession_rewind: [cut, \"{source}\", \"{point}\", \"{session}\"]\nisolate:\n  argv: [--isolated]\n"), 0o600))
@@ -74,6 +76,18 @@ func TestForkAction(t *testing.T) {
 		}
 		return call{"POST", "/tasks/fix.login/seats/soldier-1/rewind", hx, f}
 	}
+	_, phone, err := lan.Devices.Add("phone")
+	noErr(t, err)
+	// asDevice is in as a paired device sends it, from loopback: still a device.
+	asDevice := func(in call) call {
+		h := map[string]string{"Cookie": deviceCookie + "=" + phone}
+		for k, v := range in.header {
+			h[k] = v
+		}
+		in.header = h
+		return in
+	}
+	device := client(t)
 	for _, c := range []struct {
 		name   string
 		before func()
@@ -100,6 +114,8 @@ func TestForkAction(t *testing.T) {
 		{"turns of no generation", nil, turns(""), 400, []string{"names no run and generation"}, []string{"data-turn"}},
 		{"the turns", nil, turns("1"), 200,
 			[]string{"data-turn=\"bbbbbbb1\"", "data-turn=\"bbbbbbb2\"", "value=\"bbbbbbb1\"", "&lt;img src=x&gt;first", "1 uncommitted file", "which stays."}, []string{"<img", "value=\"bbbbbbb2\""}},
+		{"a device's turns have no prompts", nil, asDevice(turns("1")), 200,
+			[]string{"data-turn=\"bbbbbbb1\"", "data-hidden-prompts"}, []string{"first", "second"}},
 		{"rewind unconfirmed", nil, rewind("confirm", ""), 400, []string{"later turns leave the conversation"}, nil},
 		{"rewind to no turn", nil, rewind("point", ""), 400, []string{"needs the turn to go back to"}, nil},
 		{"rewind to where it is", nil, rewind("point", "bbbbbbb2"), 409, []string{"ends at bbbbbbb2 already"}, nil},
@@ -113,7 +129,11 @@ func TestForkAction(t *testing.T) {
 		if c.before != nil {
 			c.before()
 		}
-		res, body := do(t, browser, r.srv, c.in)
+		cl := browser
+		if c.in.header["Cookie"] != "" {
+			cl = device
+		}
+		res, body := do(t, cl, r.srv, c.in)
 		if res.StatusCode != c.code {
 			t.Errorf("%s: status %d, want %d: %s", c.name, res.StatusCode, c.code, body)
 			continue

@@ -75,7 +75,11 @@ type server struct {
 	// searches holds a slot for each search serve reads for.
 	searches chan struct{}
 	uploads  uploads
-	hub      hub
+	// talks indexes the session files whose conversations pages read.
+	talks task.Transcripts
+	// access is who else than loopback reads conversations.
+	access accessCache
+	hub    hub
 	// markerKey keys marker.
 	markerKey []byte
 	tree      treeCache
@@ -102,6 +106,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
 	rand.Read(s.markerKey)
+	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
 	private.HandleFunc("GET /ui/tree", s.treePage)
@@ -132,6 +137,9 @@ func newServer(c Config) (*server, http.Handler, error) {
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/attachments", s.composerAttach)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/files", s.composerFiles)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/interrupt", s.composerStop)
+	private.HandleFunc("GET /tasks/{id}/seats/{seat}/conversation", s.conversation)
+	private.HandleFunc("GET /ui/conversation/access", s.getConversationAccess)
+	private.HandleFunc("POST /ui/conversation/access", s.setConversationAccess)
 	private.HandleFunc("GET /inbox", s.leadInbox)
 	private.HandleFunc("GET /tasks/{id}/inbox", s.leadInbox)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/inbox", s.seatInbox)

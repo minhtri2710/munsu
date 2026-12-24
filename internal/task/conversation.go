@@ -1,18 +1,20 @@
 package task
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -66,8 +68,15 @@ type ConversationCard struct {
 	Type string    `json:"type"`
 	From string    `json:"from,omitempty"`
 	To   string    `json:"to,omitempty"`
-	Text string    `json:"text"`
+	Text string    `json:"text,omitempty"`
 	Cut  bool      `json:"cut,omitempty"`
+	// The rest are a HandInCard's.
+	Sha       string          `json:"sha,omitempty"`
+	Round     int             `json:"round,omitempty"`
+	Seat      string          `json:"seat,omitempty"`
+	Verdict   taskdir.Verdict `json:"verdict,omitempty"`
+	Dismissed bool            `json:"dismissed,omitempty"`
+	Summary   string          `json:"summary,omitempty"`
 }
 
 // NoConversation is why a seat shows none, and whether its terminal is there to read instead.
@@ -215,7 +224,7 @@ func (c *Transcripts) Page(e Env, id, name, uuid, before string) (ConversationPa
 			p.Items = append([]ConversationItem{{ID: "cut", Type: harness.BlockCompaction, Text: "Earlier entries are past what munsu reads."}}, p.Items...)
 		}
 	}
-	if p.Cards, err = src.mail(since, until); err != nil {
+	if p.Cards, err = src.cards(e, since, until); err != nil {
 		return ConversationPage{}, err
 	}
 	return p, nil
@@ -233,12 +242,20 @@ func (c *Transcripts) Stamp(e Env, id, name, uuid string) (string, error) {
 	if src.none != nil {
 		fmt.Fprint(&b, " ", src.none.Why)
 	}
-	paths := []string{src.path}
 	boxes, err := src.boxes()
 	if err != nil {
 		return "", err
 	}
-	for _, p := range append(paths, boxes...) {
+	seats, err := src.t.dir.SeatNames()
+	if err != nil {
+		return "", err
+	}
+	// The journal, the rounds and the verdicts are what hand-in cards are read from.
+	paths := append(boxes, src.path, src.t.dir.Events(), src.t.dir.Round())
+	for _, s := range seats {
+		paths = append(paths, src.t.SeatDir(s).Verdict())
+	}
+	for _, p := range paths {
 		if fi, err := os.Lstat(p); err == nil {
 			fmt.Fprint(&b, " ", fi.Size(), " ", fi.ModTime().UnixNano())
 		}
@@ -260,6 +277,27 @@ func (c *conversationSource) boxes() ([]string, error) {
 	for _, s := range seats {
 		out = append(out, c.t.SeatDir(s).Inbox())
 	}
+	return out, nil
+}
+
+// cards are the mail, hand-ins and verdicts of the seat from since on and, with until set,
+// before it, oldest first.
+func (c *conversationSource) cards(e Env, since, until time.Time) ([]ConversationCard, error) {
+	out, err := c.mail(since, until)
+	if err != nil {
+		return nil, err
+	}
+	handins, err := HandInCards(e, c.t.ID, c.t.UUID, c.seat)
+	if err != nil {
+		return nil, err
+	}
+	for _, h := range handins {
+		if !h.At.Before(since) && (until.IsZero() || h.At.Before(until)) {
+			out = append(out, ConversationCard{ID: h.ID, At: h.At, Type: h.Type, Sha: h.Sha, Round: h.Round, Seat: h.Seat,
+				Verdict: h.Verdict, Dismissed: h.Dismissed, Summary: h.Summary})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b ConversationCard) int { return a.At.Compare(b.At) })
 	return out, nil
 }
 
@@ -327,6 +365,8 @@ func shown(s string) string { return redact(esc.Strip(s)) }
 
 // bounded is the start of s, stripped and redacted, within max bytes, and whether it was cut.
 func bounded(s string, limit int) (string, bool) {
+	// By key first, while the JSON is still whole.
+	s = structured(s)
 	long := len(s) > limit+redactSlack
 	if long {
 		s = s[:limit+redactSlack]
@@ -368,22 +408,22 @@ func itemOf(b harness.Block) ConversationItem {
 	return it
 }
 
-// toolInput is a call's arguments as lines a person reads: every value decoded and named by its
-// path, so redaction matches it as it would on a screen, however deeply it was nested.
+// toolInput is a call's arguments as lines a person reads: what a credential's key holds is
+// redacted on the decoded tree, then every value is named by its path, so redaction matches the
+// rest as it would on a screen, however deeply it was nested.
 func toolInput(raw json.RawMessage) string {
-	var v any
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	if d.Decode(&v) != nil {
+	v, ok := decoded(string(raw))
+	if !ok {
 		return string(raw)
 	}
+	v, _ = scrub(v)
 	var b strings.Builder
 	var walk func(path string, v any)
 	walk = func(path string, v any) {
 		switch v := v.(type) {
 		case map[string]any:
 			for _, k := range slices.Sorted(maps.Keys(v)) {
-				walk(strings.TrimPrefix(path+"."+k, "."), v[k])
+				walk(strings.TrimPrefix(path+"."+esc.Strip(k), "."), v[k])
 			}
 		case []any:
 			for i, x := range v {
@@ -397,6 +437,107 @@ func toolInput(raw json.RawMessage) string {
 		}
 	}
 	walk("", v)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// decoded is s as one JSON value, numbers as they are written.
+func decoded(s string) (any, bool) {
+	var v any
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
+		return nil, false
+	}
+	_, err := d.Token()
+	return v, errors.Is(err, io.EOF)
+}
+
+var (
+	credentialKeyRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile("(?i)" + credentialKey) })
+	// A key that counts something, as max_tokens does, whose number is no credential.
+	countKeyRE = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile("(?i)tokens$|(^|[_-])(max|min|num|count|limit|total|budget)([_-]|$)")
+	})
+)
+
+// hidden is what key k keeps of v: all of it is redacted but a yes or no, and a count.
+func hidden(k string, v any) (any, bool) {
+	var n string
+	switch v := v.(type) {
+	case bool, nil:
+		return v, false
+	case json.Number:
+		n = v.String()
+	case string:
+		n = v
+	}
+	if _, err := strconv.ParseFloat(n, 64); err == nil && countKeyRE().MatchString(k) {
+		return v, false
+	}
+	return "[redacted]", true
+}
+
+// scrub redacts in a decoded JSON tree everything under a credential's key, the value of a pair
+// that names one, and the same in JSON a string holds; it reports whether it changed anything.
+func scrub(v any) (any, bool) {
+	changed := false
+	switch v := v.(type) {
+	case map[string]any:
+		named := ""
+		for k, x := range v {
+			if s, ok := x.(string); ok && (strings.EqualFold(k, "name") || strings.EqualFold(k, "key")) && credentialKeyRE().MatchString(esc.Strip(s)) {
+				named = esc.Strip(s)
+			}
+		}
+		for k, x := range v {
+			plain, did := esc.Strip(k), false
+			switch {
+			case credentialKeyRE().MatchString(plain):
+				v[k], did = hidden(plain, x)
+			case named != "" && strings.EqualFold(plain, "value"):
+				v[k], did = hidden(named, x)
+			}
+			if !did {
+				v[k], did = scrub(x)
+			}
+			changed = changed || did
+		}
+		return v, changed
+	case []any:
+		for i, x := range v {
+			did := false
+			v[i], did = scrub(x)
+			changed = changed || did
+		}
+		return v, changed
+	case string:
+		s := structured(v)
+		return s, s != v
+	}
+	return v, false
+}
+
+// structured is s with its credentials redacted by their keys, when s is a JSON object or list
+// that holds one; anything else is s as it is, for redact to read.
+func structured(s string) string {
+	t := strings.TrimSpace(esc.Strip(s))
+	if t == "" || t[0] != '{' && t[0] != '[' {
+		return s
+	}
+	v, ok := decoded(t)
+	if !ok {
+		return s
+	}
+	v, changed := scrub(v)
+	if !changed {
+		return s
+	}
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) != nil {
+		return "[redacted]"
+	}
 	return strings.TrimSuffix(b.String(), "\n")
 }
 

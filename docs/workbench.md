@@ -180,6 +180,36 @@ Action results show in the page, not as a new one, with the status the CLI's out
 refusal (with its why and step), `413` for a form over its cap and `500` for an internal fault whose
 detail is only in serve's log.
 
+### Conversations
+
+A claude or pi seat shows its conversation, whichever pane host runs it: what you and the agent
+said, its thinking, its tool calls with the start of each result, and where the harness compacted
+or a turn was interrupted, together with the seat's mail, hand-ins and verdicts. munsu reads it
+from the harness's own session file, which it opens by the session id it gave the seat, so it
+needs no transcript of the pane. A seat of another harness, or one with no file yet, says why and
+offers its terminal. A headless seat shows its latest run only. A page holds 100 entries, with a
+link to the ones before; of a file over 64 MiB only the newest end is read.
+
+Every text is stripped of control sequences and redacted as search results are, tool input,
+output and errors included. **Redaction can miss things**: it matches key labels, known key
+prefixes and long opaque strings, not every secret.
+
+Who reads a conversation:
+
+| Principal | From a loopback address | From elsewhere |
+| --- | --- | --- |
+| Sign-in or API bearer | yes | refused |
+| Paired device | only while paired devices are allowed | only while paired devices are allowed |
+
+A paired device is one even when it connects from this machine. The address is the one munsu
+serve sees, so behind a proxy or a tunnel on this machine every request is a loopback one. **Allow paired devices** is off
+by default, is changed only by a sign-in or bearer on a loopback address, and is kept in
+`~/.munsu/conversations.yaml`; a file munsu cannot read means off. An open conversation ends when
+the setting goes off, the device is revoked or the session ends. Where it is refused, a seat's
+rewind still lists its turns by time and newer commits, without their prompts. The setting covers
+conversations only: a paired device still sees seat terminals and munsu mail, which can show the
+same words. The browser's search never searches conversations.
+
 ### One seat
 
 `/tasks/{id}/seats/{seat}` is `munsu inspect <id>/<seat>` for the live run, else the newest stopped

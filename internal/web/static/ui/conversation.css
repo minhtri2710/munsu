@@ -15,3 +15,16 @@ summary code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-sp
 .verb { font-weight: 500; }
 details pre { margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); overflow-x: auto; line-height: 18px; color: var(--text-2); }
 
+.msg .prose { white-space: pre-wrap; }
+.msg pre, .card pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg > pre { margin: 6px 0; padding: 10px 12px; border-radius: 12px; background: var(--canvas); border: 1px solid var(--line); line-height: 18px; }
+.msg a, .card a { color: var(--run); text-decoration: underline; overflow-wrap: anywhere; }
+.body.log .column > * { flex: none; }
+.mark-line { text-align: center; }
+.setting .switch:disabled { opacity: .5; }
+@media (max-width: 760px), (pointer: coarse) {
+  .work > summary, .work details summary, .compaction summary { min-height: 44px; }
+  .msg a, .card a { padding: 14px 0; }
+  .setting .switch { width: 52px; height: 44px; }
+  .setting .switch::after { top: 11px; }
+}
