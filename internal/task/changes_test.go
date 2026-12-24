@@ -39,6 +39,9 @@ func TestChanges(t *testing.T) {
 	write("gone.txt", "bye\n")
 	write("becomes-dir", "was a file\n")
 	write("becomes-file/inner", "was inside\n")
+	write("deeper", "r1\nr2\nr3\nr4\n")
+	write("higher/leaf", "h1\nh2\nh3\nh4\n")
+	write("moved", "m1\nm2\nm3\nm4\n")
 	write("old name.txt", "one\ntwo\nthree\nfour\n")
 	git(t, tree, "add", "-A")
 	git(t, tree, "commit", "-q", "-m", "base")
@@ -51,6 +54,15 @@ func TestChanges(t *testing.T) {
 	write("becomes-dir/other", "unrelated addition\n")
 	noErr(t, os.RemoveAll(filepath.Join(tree, "becomes-file")))
 	write("becomes-file", "now a file\n")
+	// A rename to a path under its old one, one back up, and one whose old name turns into a
+	// directory of a patch past the cap.
+	noErr(t, os.Remove(filepath.Join(tree, "deeper")))
+	write("deeper/leaf", "r1\nr2\nr3\nr5\n")
+	noErr(t, os.RemoveAll(filepath.Join(tree, "higher")))
+	write("higher", "h1\nh2\nh3\nh5\n")
+	noErr(t, os.Remove(filepath.Join(tree, "moved")))
+	write("zz-moved", "m1\nm2\nm3\nm5\n")
+	write("moved/huge", strings.Repeat(strings.Repeat("1", 200)+"\n", HandInDiffCap/201+64))
 	write("bin.dat", "a\x00b")
 	write(":(glob)x", "magic\n")
 	write("*.txt", "star\n")
@@ -139,6 +151,12 @@ func TestChanges(t *testing.T) {
 		d := diff(path)
 		if add, del := strings.Join(text(d, "add"), "|"), strings.Join(text(d, "del"), "|"); add != want[0] || del != want[1] {
 			t.Errorf("diff of %q: adds %q, deletes %q, want %q", path, add, del, want)
+		}
+	}
+	for path, want := range map[string][2]string{"deeper/leaf": {"r5", "r4"}, "higher": {"h5", "h4"}, "zz-moved": {"m5", "m4"}} {
+		d := diff(path)
+		if add, del := strings.Join(text(d, "add"), "|"), strings.Join(text(d, "del"), "|"); d.File.Status != "renamed" || d.Cut != "" || add != want[0] || del != want[1] {
+			t.Errorf("diff of %q (%s, cut %q): adds %q, deletes %q, want %q", path, d.File.Status, d.Cut, add, del, want)
 		}
 	}
 	if add := text(diff("space.txt"), "add"); len(add) != 3 || add[0] != "trailing " || add[2] != "  " {
