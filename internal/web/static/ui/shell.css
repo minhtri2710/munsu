@@ -96,7 +96,7 @@
 .pane.drop { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--stage)); }
 .tabs { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .tablist { display: flex; flex: 1; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-.tab { display: flex; align-items: center; min-width: 96px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
+.tab { display: flex; align-items: center; min-width: 140px; max-width: 230px; flex: 0 1 auto; border-radius: 99px; color: var(--text-2); border: 1px solid transparent; padding-right: 2px; cursor: grab; }
 .tab:hover { background: var(--hover); }
 .tab.on { flex-shrink: 0; background: var(--card); border-color: var(--line); color: var(--strong); box-shadow: inset 0 1px 0 var(--hi), var(--soft); }
 .tab [role=tab] { display: flex; flex: 1; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 4px 0 10px; border-radius: 99px; font-size: 13px; font-weight: 500; }
