@@ -1,4 +1,4 @@
-// Package web serves munsu's browser workbench: server-rendered templ pages, htmx and xterm.js
+// Package web serves munsu's browser workbench: server-rendered templ pages, htmx and a Preact workspace
 // assets embedded in the binary, and browser sign-in on top of the host's token check. It knows
 // nothing of the CLI or of serve's listener, so any host can mount the handler New returns.
 package web
@@ -125,7 +125,6 @@ func newServer(c Config) (*server, http.Handler, error) {
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/rewind", s.rewindTurns)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/rewind", s.rewindSeat)
 	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal", s.terminal)
-	private.HandleFunc("GET /tasks/{id}/seats/{seat}/terminal/stream", s.stream)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/input", s.input)
 	private.HandleFunc("POST /tasks/{id}/seats/{seat}/terminal/leave", s.leave)
 	private.HandleFunc("GET /inbox", s.leadInbox)

@@ -212,7 +212,7 @@ See [configuration](docs/configuration.md#schedules) for the on-disk format.
 `munsu serve` makes the API token (`~/.munsu/secrets/api-token`, see [HTTP API](docs/api.md)) and prints a one-click link that signs this machine's browser in. It lists
 and starts tasks, shows seats, review rounds and the live journal, previews and confirms `stop`
 (including `--discard`), opens a round and dismisses a reader's FAIL, types into a seat's pane in
-xterm.js (the seat is held while you type), reads and acks the lead's mail and sends messages, and
+its terminal (the seat is held while you type), reads and acks the lead's mail and sends messages, and
 shows a hand-in's diff and checks. Every action runs the same task code as its command. It also runs
 workflows and [creates and edits them](docs/workbench.md#editing) on a diagram of their steps.
 

@@ -28,8 +28,8 @@ var nav = []navItem{
 	{"devices", "Devices", "/devices", false},
 }
 
-// head is every page's head; term adds xterm.js, its fit addon and the seat terminal's script.
-templ head(title string, term bool) {
+// head is every page's head.
+templ head(title string) {
 	<head>
 		<meta charset="utf-8"/>
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
@@ -41,12 +41,6 @@ templ head(title string, term bool) {
 		<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
 		<link rel="icon" href={ assetURL("favicon.svg") } type="image/svg+xml"/>
 		<link rel="stylesheet" href={ assetURL("app.css") }/>
-		if term {
-			<link rel="stylesheet" href={ assetURL("vendor/xterm/xterm.css") }/>
-			<script src={ assetURL("vendor/xterm/xterm.js") } defer></script>
-			<script src={ assetURL("vendor/addon-fit/addon-fit.js") } defer></script>
-			<script src={ assetURL("terminal.js") } defer></script>
-		}
 		<script src={ assetURL("vendor/htmx/htmx.min.js") } defer></script>
 		<script src={ assetURL("app.js") } defer></script>
 		<script src={ assetURL("keys.js") } defer></script>
@@ -91,15 +85,15 @@ templ brand() {
 }
 
 templ shell(title, active string) {
-	@page(title, active, false) {
+	@page(title, active) {
 		{ children... }
 	}
 }
 
-templ page(title, active string, term bool) {
+templ page(title, active string) {
 	<!DOCTYPE html>
 	<html lang="en">
-		@head(title, term)
+		@head(title)
 		<body>
 			<div class="app">
 				<aside class="side">
@@ -655,7 +649,7 @@ templ archiveSection(v boardView) {
 templ loginPage(refused, lan bool) {
 	<!DOCTYPE html>
 	<html lang="en">
-		@head("Sign in", false)
+		@head("Sign in")
 		<body class="login-body">
 			<main class="login">
 				@brand()
@@ -901,49 +895,6 @@ templ taskState(v detailView) {
 			}
 		</section>
 	</section>
-}
-
-// termKeys are the seat terminal's on-screen keys, for a phone's keyboard that has none of them:
-// each button's label and the name terminal.js maps to its bytes. Ctrl is a modifier: it turns
-// the next key typed into its control character.
-var termKeys = [][2]string{{"Ctrl", "ctrl"}, {"Esc", "esc"}, {"Tab", "tab"}, {"^C", "ctrl-c"}, {"↑", "up"}, {"↓", "down"},
-	{"←", "left"}, {"→", "right"}, {"Enter", "enter"}}
-
-// terminalPage shows a seat's screen in xterm.js, streamed from Stream. A seat that takes input
-// has Input, where its keys post, and Leave, which the page posts as it goes; ReadOnly says why
-// one does not.
-templ terminalPage(v termView) {
-	@page("Seat "+v.Tag, "tasks", true) {
-		<p class="crumb"><a href="/">Tasks</a> / <a href={ templ.SafeURL("/tasks/" + v.ID) }>{ v.ID }</a> / <span>{ v.Seat }</span></p>
-		if v.ReadOnly.Kind != "" {
-			@outcomeBlock(v.ReadOnly)
-		}
-		<section class="panel term" aria-labelledby="term-h" data-term-stream={ v.Stream } { termInput(v)... }>
-			<h2 id="term-h">
-				if v.Headless {
-					Run output
-				} else {
-					Terminal
-				}
-				<span class="muted" data-term-status>connecting</span>
-				<span class="pill pill-warn" data-term-hold hidden>on hold while you type</span>
-			</h2>
-			<div class="term-screen" data-term-screen></div>
-			<p class="note" data-term-notice role="status" hidden></p>
-			if v.Input != "" {
-				<div class="term-keys" role="toolbar" aria-label="Keys">
-					for _, k := range termKeys {
-						if k[1] == "ctrl" {
-							<button type="button" class="quiet" data-term-key={ k[1] } aria-pressed="false">{ k[0] }</button>
-						} else {
-							<button type="button" class="quiet" data-term-key={ k[1] }>{ k[0] }</button>
-						}
-					}
-				</div>
-				<p class="muted term-help">Typing puts { v.Tag } on hold, so munsu rings nothing into it; the hold comes off a few seconds after the last key, or when you leave. The task journal records each typing session, never what was typed.</p>
-			}
-		</section>
-	}
 }
 
 // outcomeBlock is an action's result or refusal; a stop preview carries the form of the real stop.

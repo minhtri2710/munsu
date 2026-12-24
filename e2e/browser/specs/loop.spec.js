@@ -66,106 +66,21 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await expect(page.locator(".next")).toContainText("No hand-in yet");
   await checkView(page, info, "task-live");
 
-  // Capture the real stream to disconnect it in the same turn as a queued key.
-  await page.addInitScript(() => {
-    window.EventSource = class extends EventSource {
-      constructor(url) {
-        super(url);
-        if (url.includes("/terminal/stream")) window.terminalStream = this;
-      }
-    };
-  });
-  // The seat terminal: the screen streams from the real tmux pane.
+  // The seat terminal, from the task page's link. Its own spec drives it; here one typed line
+  // holds the seat, and the journal records the session.
   await soldier.getByRole("link", { name: "Terminal" }).click();
   await expect(page).toHaveURL(rig.base + `/tasks/${id}/seats/soldier-1/terminal`);
-  await expect(page.locator("[data-term-status]")).toHaveText("live");
-  await expect(page.locator(".xterm-rows")).toContainText("fake ready", { timeout: 30_000 });
-  await checkView(page, info, "terminal");
-
-  // Losing the stream drops a pending batch, disarms Ctrl and requires an explicit reopen.
-  const posts = [];
-  page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(new URLSearchParams(r.postData()).get("data")); });
-  await page.evaluate(() => {
-    document.querySelector('[data-term-key="esc"]').click();
-    document.querySelector('[data-term-key="ctrl"]').click();
-    window.terminalStream.dispatchEvent(new Event("error"));
-  });
-  await expect(page.locator("[data-term-status]")).toHaveText("disconnected");
-  await expect(page.locator('[data-term-key="ctrl"]')).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
-  expect(await page.evaluate(() => window.terminalStream.readyState === EventSource.CLOSED)).toBe(true);
-  await page.getByRole("link", { name: "Reopen terminal" }).click();
-  await expect(page.locator(".xterm-rows")).toContainText("fake ready");
-  expect(posts).toEqual([]);
-
-  // A read-only terminal keeps the same EventSource for automatic reconnection.
-  const readOnly = await page.context().newPage();
-  await readOnly.addInitScript(() => {
-    document.addEventListener("readystatechange", () => {
-      if (document.readyState === "interactive") document.querySelector("[data-term-stream]").removeAttribute("data-term-input");
-    });
-    window.EventSource = class extends EventSource {
-      constructor(url) { super(url); window.stream = this; }
-    };
-  });
-  await readOnly.goto(page.url());
-  await expect(readOnly.locator("[data-term-stream]")).not.toHaveAttribute("data-term-input", /.+/);
-  await expect(readOnly.locator("[data-term-status]")).toHaveText("live");
-  await readOnly.evaluate(() => window.stream.dispatchEvent(new Event("error")));
-  await expect(readOnly.locator("[data-term-status]")).toHaveText("reconnecting");
-  await readOnly.close();
-
-  // Typing reaches the pane and holds the seat.
-  const typed = "typed-in-" + info.project.name;
+  // Until the workspace reads its tab from the address, it takes it from ?at=.
+  await page.goto(rig.base + "/ui/shell?at=" + encodeURIComponent(`/tasks/${id}/seats/soldier-1/terminal`));
+  await expect(page.locator(".term-rows")).toContainText("fake ready", { timeout: 30_000 });
   await page.locator("[data-term-screen]").click();
+  const typed = "typed-in-" + info.project.name;
   await page.keyboard.type(typed);
   await expect.poll(() => rig.capture(seat), { message: "typed text in the tmux pane" }).toContain(typed);
-  await expect(page.locator("[data-term-hold]")).toBeVisible();
-  expect(seatState("soldier-1").hold, "munsu ls shows the seat on hold while typing").toBe(true);
-  await expect(page.locator(".xterm-rows")).toContainText(typed);
-
-  // Hold a refused middle batch until more keys have queued behind it. Neither those keys
-  // nor an armed modifier may carry through to the next command.
-  const input = "**/terminal/input";
-  allowed.push(/status of 409 .*terminal[/]input[)]$/);
-  const blocked = Promise.withResolvers();
-  await page.route(input, blocked.resolve, { times: 1 });
-  await page.keyboard.type("x");
-  const route = await blocked.promise;
-  await page.keyboard.type("discard-me");
-  await page.getByRole("button", { name: "Ctrl", exact: true }).click();
-  await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
-  await expect(page.locator("[data-term-notice]")).toContainText("discarded");
-  await expect(page.locator('[data-term-key="ctrl"]')).toHaveAttribute("aria-pressed", "false");
-
-  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
-  const rejected = posts.length;
-  await page.keyboard.type("suffix");
   await page.keyboard.press("Enter");
-  await page.getByRole("button", { name: "Resume typing" }).click();
-  const sent = page.waitForResponse(r => r.url().endsWith("/terminal/input") && r.status() === 204);
-  await page.keyboard.type("M");
-  await sent;
-  expect(posts.slice(rejected)).toEqual(["M"]);
-  expect(rig.capture(seat)).not.toMatch(/suffix|discard-me/);
-
-  // The key bar: Ctrl then g is ^G, Esc is ^[, the up arrow ^[[A, as the seat's tty echoes them.
-  await page.getByRole("button", { name: "Ctrl", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Ctrl", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await page.keyboard.type("g");
-  await expect(page.getByRole("button", { name: "Ctrl", exact: true })).toHaveAttribute("aria-pressed", "false");
-  await page.getByRole("button", { name: "Esc" }).click();
-  await page.getByRole("button", { name: "↑" }).click();
-  await page.keyboard.type("end");
-  await expect.poll(() => rig.capture(seat), { message: "key bar keys in the tmux pane" }).toContain(typed + "M^G^[^[[Aend");
-  await page.getByRole("button", { name: "Enter" }).click();
-  await checkView(page, info, "terminal-typing");
-
-  // The typing idles: the hold comes off, the page says so, and the journal records the session.
-  await expect(page.locator("[data-term-hold]")).toBeHidden({ timeout: 30_000 });
+  await expect(page.locator("[data-term-hold]")).toBeVisible();
   await expect.poll(() => seatState("soldier-1").hold, { message: "the hold comes off once typing idles" }).toBe(false);
-  await page.locator(".crumb").getByRole("link", { name: id }).click();
-  await expect(page).toHaveURL(rig.base + "/tasks/" + id);
+  await page.goto(rig.base + "/tasks/" + id);
   await expect(journal).toContainText("terminal.typed");
 
   // Send the seat a message: the seat reads it on its doorbell and hands in. The page follows it

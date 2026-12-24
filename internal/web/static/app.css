@@ -282,19 +282,9 @@ h2 { margin: 0 0 8px; font-size: 13px; line-height: 20px; font-weight: 600; colo
   border: 1px solid var(--border); background: var(--field);
 }
 .login-form button { margin-top: 6px; min-height: 40px; }
-/* Seat terminal: the screen is xterm's; its box scrolls sideways when the seat's pane is wider. */
-.term { display: flex; flex-direction: column; gap: 10px; }
-.term-screen { min-height: 320px; height: min(62vh, 640px); overflow-x: auto; background: #000; border-radius: 8px; padding: 6px; }
-.term-screen .xterm { height: 100%; }
-.term-keys { display: flex; flex-wrap: wrap; gap: 6px; }
-.term-keys button { min-width: 44px; min-height: 44px; font-family: var(--mono); }
-.term-keys button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 @media (max-width: 859px) {
   /* The key bar stays above the phone's tab bar while the screen scrolls. */
-  .term-keys { position: sticky; bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); z-index: 4; padding: 6px 0; background: var(--card); }
-  .term-screen { height: min(52vh, 640px); }
 }
-.term-help { font-size: 12.5px; }
 .seat-links { margin-left: auto; display: flex; gap: 14px; font-size: 13px; }
 /* On a phone every link is a 44px target; a desktop mouse keeps them inline. */
 @media (pointer: coarse), (max-width: 859px) {
