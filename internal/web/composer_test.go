@@ -17,7 +17,9 @@ import (
 	"testing/iotest"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // The composer's files and messages: an upload is kept private in the task's dir under a name of
@@ -219,6 +221,18 @@ func TestComposer(t *testing.T) {
 	if code, body := files("0000", ""); code != 409 {
 		t.Errorf("files of another run: %d %s", code, body)
 	}
+	// A record that claims the seat works in the primary names no other repository.
+	unrelated := t.TempDir()
+	git(t, unrelated, "init", "-q")
+	noErr(t, os.WriteFile(filepath.Join(unrelated, "private"), nil, 0o600))
+	git(t, unrelated, "add", "private")
+	claimed := *seated
+	claimed.Provider, claimed.Tree.Path = worktree.Direct, unrelated
+	noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), claimed))
+	if code, body := files(tk.UUID, "private"); code != 200 || !strings.Contains(body, `"files":[]`) || !strings.Contains(body, "is not the primary") {
+		t.Errorf("a claimed primary: %d %s", code, body)
+	}
+	noErr(t, store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), *seated))
 	for q, want := range map[string]string{"read": `"files":["README"]`, "lead": `"files":[" lead.txt"]`, "..": `"files":[]`, "/etc": `"files":[]`, "reviewer": `"seats":[]`} {
 		if code, body := files(tk.UUID, q); code != 200 || !strings.Contains(body, want) {
 			t.Errorf("files %q: %d %s", q, code, body)

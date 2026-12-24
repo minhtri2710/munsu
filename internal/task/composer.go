@@ -22,7 +22,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/refusal"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
-	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // The limits of the files attached to a task's messages. The per-task ones count every file in
@@ -320,22 +319,14 @@ func SeatFiles(ctx context.Context, e Env, id, seat, uuid, q string) (files []st
 	if s.Tree.Path == "" || e.Config == nil {
 		return nil, false, none
 	}
-	tree, err := t.owned(ctx, e, seat, s)
+	tree, err := t.provenTree(ctx, e, seat, s)
 	if err != nil {
 		return nil, false, err
 	}
-	if tree.Path == "" {
+	if tree == "" {
 		return nil, false, none
 	}
-	_, p, err := t.provider(e, s.Provider, seat, t.deliver(e))
-	if err != nil {
-		return nil, false, err
-	}
-	env := e.Config.Projects[t.Project].CacheEnv
-	if tree, err = worktree.VerifyFast(ctx, e.Git("", env), p, tree.Path); err != nil {
-		return nil, false, refusal.Lead("seat "+t.tag(seat)+" tree failed adoption: ", err, "")
-	}
-	out, cut, err := e.Git(tree.Path, env).RunRaw(ctx, fileListMax, "--no-optional-locks", "ls-files", "-z", "--cached")
+	out, cut, err := e.Git(tree, e.Config.Projects[t.Project].CacheEnv).RunRaw(ctx, fileListMax, "--no-optional-locks", "ls-files", "-z", "--cached")
 	if err != nil {
 		return nil, false, err
 	}
