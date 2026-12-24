@@ -383,9 +383,19 @@ func (a *app) r() ui.R { return ui.R{W: cmp.Or(a.width, 80)} }
 
 func args(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
-		if len(as) < lo || len(as) > hi {
-			return usageError{c}
+		if len(as) >= lo && len(as) <= hi {
+			return nil
 		}
-		return nil
+		takes := task.Count(hi, "argument")
+		if hi == 0 {
+			takes = "no arguments"
+		} else if lo != hi {
+			takes = fmt.Sprintf("%d to %s", lo, takes)
+		}
+		why := fmt.Sprintf("%s takes %s, got %d; ", c.CommandPath(), takes, len(as))
+		if len(as) > hi && hi > 0 {
+			why += "quote a text with spaces; "
+		}
+		return usageError{c, why}
 	}
 }
