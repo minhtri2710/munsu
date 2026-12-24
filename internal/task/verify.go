@@ -650,10 +650,12 @@ func (t *Task) discard(ctx context.Context, e Env, host pane.Host, again string)
 }
 
 // Need is a live pass munsu start asks of a harness: the key of a role that runs it in a
-// project's layout.
+// project's layout. Named is whether the role lists that harness; one that lists none asks for
+// no harness in particular.
 type Need struct {
 	Project string
 	harness.Key
+	Named bool
 }
 
 // runs reports whether role r may run harness a: r lists a, or lists none, so any lead's
@@ -681,7 +683,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]
-			if n := (Need{p, t.passKey(e, a, name)}); runs(r, a) && l.Starts(name) && !slices.Contains(out, n) {
+			if n := (Need{p, t.passKey(e, a, name), len(r.Harness) > 0}); runs(r, a) && l.Starts(name) && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}

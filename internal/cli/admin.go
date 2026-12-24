@@ -431,15 +431,43 @@ munsu harness verify claude --project app`,
 				l := loaded[n]
 				return l.err == nil && l.ad.Builtin, l.err
 			}), func(w io.Writer) {
-				hs := make([]harnessRow, len(names))
+				vers, verErrs := make([]string, len(names)), make([]error, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
-					l := loaded[n]
-					wg.Go(func() {
-						hs[i] = harnessLine(n, l.ad, l.err, v, needs[n])
-					})
+					if l := loaded[n]; l.err == nil {
+						wg.Go(func() { vers[i], verErrs[i] = l.ad.Version() })
+					}
 				}
 				wg.Wait()
+				// met are the projects whose roles that name no harness have one that passed for all of
+				// them; installed says whether any harness that could run them is.
+				met, installed := map[string]bool{}, map[string]bool{}
+				for i, n := range names {
+					pass := map[string]bool{}
+					for _, nd := range needs[n] {
+						if nd.Named {
+							continue
+						}
+						ok, _ := v.Pass(n, vers[i], nd.Key)
+						was, seen := pass[nd.Project]
+						pass[nd.Project] = ok && (was || !seen) && loaded[n].ad.TooOld(vers[i]) == nil
+						installed[nd.Project] = installed[nd.Project] || !notInstalled(verErrs[i])
+					}
+					for p, ok := range pass {
+						met[p] = met[p] || ok
+					}
+				}
+				hs := make([]harnessRow, len(names))
+				for i, n := range names {
+					nds := slices.DeleteFunc(needs[n], func(nd task.Need) bool { return !nd.Named && met[nd.Project] })
+					hs[i] = harnessLine(n, loaded[n].ad, loaded[n].err, vers[i], verErrs[i], v, nds)
+				}
+				for _, p := range slices.Sorted(maps.Keys(installed)) {
+					if h := &hs[len(hs)-1]; !installed[p] {
+						h.notes = append(h.notes, fmt.Sprintf("project %s needs a harness, and none is installed", esc.Strip(p)))
+						h.steps = append(h.steps, "install one of "+esc.Strip(strings.Join(names, ", "))+", then run munsu harness verify for it")
+					}
+				}
 				fmt.Fprintln(w, a.harnessTable(hs, needErr))
 			})
 			return nil
@@ -486,7 +514,11 @@ type harnessRow struct {
 	notes, steps               []string
 }
 
-func harnessLine(n string, ad *harness.Adapter, err error, v *harness.Verified, needs []task.Need) harnessRow {
+func notInstalled(err error) bool {
+	return errors.Is(err, proc.ErrNotFound) || errors.Is(err, fs.ErrNotExist)
+}
+
+func harnessLine(n string, ad *harness.Adapter, err error, ver string, verErr error, v *harness.Verified, needs []task.Need) harnessRow {
 	h := harnessRow{name: esc.Strip(n), current: map[string]bool{}, failedAt: map[string]bool{}}
 	h.source = source(harness.Adapters, n, err == nil && ad.Builtin)
 	if err != nil {
@@ -495,14 +527,13 @@ func harnessLine(n string, ad *harness.Adapter, err error, v *harness.Verified, 
 		return h
 	}
 	h.min = esc.Strip(ad.MinVersion)
-	ver, err := ad.Version()
-	h.version = ver
+	h.version, err = ver, verErr
 	var pe *fs.PathError
 	switch {
-	case errors.Is(err, proc.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+	case notInstalled(err):
 		h.version, h.failed = "not installed", true
-		if len(needs) > 0 {
-			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, esc.Strip(needs[0].Project)))
+		if i := slices.IndexFunc(needs, func(nd task.Need) bool { return nd.Named }); i >= 0 {
+			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, esc.Strip(needs[i].Project)))
 			h.steps = append(h.steps, "install "+esc.Strip(ad.VersionCmd[0]))
 		}
 	case errors.As(err, &pe):
