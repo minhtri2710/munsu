@@ -114,6 +114,8 @@ func New(c Config) (http.Handler, error) {
 	private.HandleFunc("POST /inbox/ack", s.ack)
 	private.HandleFunc("POST /send", s.send)
 	private.HandleFunc("GET /tasks/{id}/handin/{sha}", s.handin)
+	private.HandleFunc("GET /tasks/{id}/changes", s.changes)
+	private.HandleFunc("GET /tasks/{id}/changes/file", s.changesFile)
 	if c.Events != nil {
 		private.Handle("GET /tasks/{id}/events", s.liveEvents(c.Events))
 	}
