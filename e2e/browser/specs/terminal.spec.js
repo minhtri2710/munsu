@@ -1,0 +1,286 @@
+// The workspace's seat terminal against a real tmux pane: typing, the hold, the key bar, pasting,
+// an input method, the reader's place, a refused batch and a lost stream; then the drawing of
+// synthetic frames for colours, wide text and large screens.
+import { test, expect, signIn, checkView } from "../fixtures.js";
+
+test("a seat's terminal in the workspace", async ({ page, rig, allowed }, info) => {
+  const id = "term." + info.project.name;
+  const seat = id + "/soldier-1";
+  const held = () => rig.json("ls", id).tasks[0].seats.find((s) => s.name === "soldier-1").hold;
+  rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  await signIn(page, rig);
+  const posts = [];
+  page.on("request", (r) => { if (r.url().endsWith("/terminal/input")) posts.push(new URLSearchParams(r.postData()).get("data")); });
+  await page.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url) { super(url); window.workspaceStream = this; }
+    };
+  });
+  await page.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  const status = page.locator("[data-term-status]");
+  const rows = page.locator(".term-rows");
+  const field = page.getByRole("textbox", { name: "Type into " + seat });
+  const key = (name) => page.locator(`[data-term-key="${name}"]`);
+  await expect(status).toHaveText("live");
+  await expect(rows).toContainText("fake ready");
+  await checkView(page, info, "workspace-terminal");
+  await expect(page.getByRole("log", { name: "Terminal of " + seat })).toBeVisible();
+
+  // Typing reaches the pane in order, holds the seat, and leaves the keyboard way out.
+  await page.locator("[data-term-screen]").click();
+  await expect(field).toBeFocused();
+  const typed = "typed-in-" + info.project.name;
+  await page.keyboard.type(typed);
+  await expect.poll(() => rig.capture(seat)).toContain(typed);
+  await expect(page.locator("[data-term-hold]")).toBeVisible();
+  expect(held()).toBe(true);
+  await expect(rows).toContainText(typed);
+  await page.keyboard.press("Control+Backquote");
+  await expect(page.locator("[data-term-screen]")).toBeFocused();
+  const outside = posts.length;
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Escape");
+  expect(posts.length).toBe(outside);
+  await page.locator("[data-term-screen]").focus();
+  await page.keyboard.press("Enter");
+  await expect(field).toBeFocused();
+  expect(posts.length).toBe(outside);
+
+  // The key bar: Ctrl once, then g, is ^G; Esc and the up arrow are their sequences.
+  await key("Ctrl").click();
+  await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.type("g");
+  await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
+  await key("Esc").click();
+  await key("↑").click();
+  await page.keyboard.type("end");
+  await expect.poll(() => rig.capture(seat)).toContain(typed + "^G^[^[[Aend");
+
+  // An input method's composition arrives once, as composed.
+  const cdp = await page.context().newCDPSession(page);
+  const before = posts.length;
+  for (const part of ["t", "ti", "tiê", "tiến", "tiếng"]) await cdp.send("Input.imeSetComposition", { text: part, selectionStart: part.length, selectionEnd: part.length });
+  expect(posts.length).toBe(before);
+  await cdp.send("Input.insertText", { text: "tiếng Việt" });
+  await expect.poll(() => posts.slice(before).join("")).toBe("tiếng Việt");
+  await expect.poll(() => rig.capture(seat)).toContain("endtiếng Việt");
+
+  // Pasting more than one line asks first.
+  const paste = (text) => field.evaluate((el, t) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", t);
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, cancelable: true }));
+  }, text);
+  const unpasted = posts.length;
+  await paste("no-one\nno-two");
+  await page.getByRole("button", { name: "Cancel" }).click();
+  expect(posts.length).toBe(unpasted);
+  await field.focus();
+  await paste("yes-one\nyes-two");
+  await page.getByRole("button", { name: "Paste", exact: true }).click();
+  await expect.poll(() => posts.slice(unpasted).join("")).toBe("yes-one\ryes-two");
+
+  // A long paste is posted in batches of at most 16 KiB, in order. The pane reads a line at a
+  // time and holds only a short one, so these posts are answered here.
+  await page.route("**/terminal/input", (route) => route.fulfill({ status: 204 }));
+  const long = "é".repeat(12000) + "-long-end";
+  const unsent = posts.length;
+  await field.focus();
+  await paste(long);
+  await expect.poll(() => posts.slice(unsent).join("")).toBe(long);
+  expect(Math.max(...posts.slice(unsent).map((p) => Buffer.byteLength(p)))).toBeLessThanOrEqual(16 << 10);
+  await page.unrouteAll({ behavior: "wait" });
+
+  // A reader who scrolled up keeps their place; new output shows once they are back.
+  await field.focus();
+  for (let i = 0; i < 60; i++) await page.keyboard.press("Enter");
+  await page.keyboard.type("bottom-mark");
+  await expect(rows).toContainText("bottom-mark");
+  const screen = page.locator("[data-term-screen]");
+  await screen.evaluate((el) => { el.scrollTop = 0; });
+  rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "-later");
+  await expect.poll(() => rig.capture(seat)).toContain("bottom-mark-later");
+  await page.waitForTimeout(800);
+  expect(await screen.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(rows).not.toContainText("bottom-mark-later");
+  await screen.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(rows).toContainText("bottom-mark-later");
+
+  // Selected text stays selected while the seat prints, so it can be copied.
+  await field.evaluate((el) => el.blur());
+  await page.locator(".term-rows > div", { hasText: "bottom-mark-later" }).selectText();
+  rig.tmux("send-keys", "-t", rig.pane(seat), "-l", "--", "-unseen");
+  await expect.poll(() => rig.capture(seat)).toContain("later-unseen");
+  await page.waitForTimeout(800);
+  expect(await page.evaluate(() => getSelection().toString())).toContain("bottom-mark-later");
+  await expect(rows).not.toContainText("unseen");
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await expect(rows).toContainText("later-unseen");
+
+  // A refused batch discards what queued behind it, and typing waits for Resume.
+  const input = "**/terminal/input";
+  allowed.push(/status of 409 .*terminal[/]input[)]$/);
+  const blocked = Promise.withResolvers();
+  await page.route(input, blocked.resolve, { times: 1 });
+  await field.focus();
+  await page.keyboard.type("x");
+  const route = await blocked.promise;
+  await page.keyboard.type("discard-me");
+  await route.fulfill({ status: 409, json: { refused: { why: "task busy" } } });
+  await expect(page.locator("[data-term-notice]")).toContainText("discarded");
+  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  const rejected = posts.length;
+  await page.keyboard.type("suffix");
+  expect(posts.length).toBe(rejected);
+  await page.getByRole("button", { name: "Resume typing" }).click();
+  await expect(field).toBeFocused();
+  await page.keyboard.type("M");
+  await expect.poll(() => posts.slice(rejected)).toEqual(["M"]);
+  expect(rig.capture(seat)).not.toMatch(/suffix|discard-me/);
+  await checkView(page, info, "workspace-terminal-typing");
+
+  // Typing that idles gives the hold back.
+  await expect(page.locator("[data-term-hold]")).toHaveCount(0, { timeout: 30_000 });
+  expect(held()).toBe(false);
+
+  // A lost stream closes the writable view, replays nothing and needs an explicit reopen.
+  const lost = posts.length;
+  await page.evaluate(() => {
+    document.querySelector('[data-term-key="Ctrl"]').click();
+    window.workspaceStream.dispatchEvent(new Event("error"));
+  });
+  await expect(status).toHaveText("disconnected");
+  await expect(key("Ctrl")).toHaveAttribute("aria-pressed", "false");
+  await expect(page.locator("[data-term-key]:enabled")).toHaveCount(0);
+  await page.getByRole("button", { name: "Reopen terminal" }).click();
+  await expect(status).toHaveText("live");
+  await expect(rows).toContainText("bottom-mark-later");
+  expect(posts.length).toBe(lost);
+
+  // Closing the view leaves it, which ends the typing and its hold before it would idle out.
+  const typeBye = async () => {
+    await field.focus();
+    await page.keyboard.type("bye");
+    await expect(page.locator("[data-term-hold]")).toBeVisible();
+    expect(held()).toBe(true);
+  };
+  await typeBye();
+  const left = page.waitForRequest((r) => r.url().endsWith("/terminal/leave"));
+  await page.getByRole("button", { name: id + " / soldier-1" }).click();
+  await left;
+  await expect.poll(held, { timeout: 3_000 }).toBe(false);
+  // Leaving the page does the same.
+  await page.reload();
+  await expect(status).toHaveText("live");
+  await typeBye();
+  await page.goto(rig.base + "/");
+  await expect.poll(held, { timeout: 3_000 }).toBe(false);
+  expect(rig.munsu("ls", id)).not.toContain(typed);
+
+  // A read-only view takes no keys and reconnects by itself.
+  const readOnly = await page.context().newPage();
+  await readOnly.addInitScript(() => {
+    window.EventSource = class extends EventSource {
+      constructor(url) { super(url); window.workspaceStream = this; }
+      addEventListener(type, f) {
+        super.addEventListener(type, type !== "ch" ? f : (m) => {
+          const d = JSON.parse(m.data);
+          if (d.event === "view") d.data = { view: d.data.view, readOnly: { why: "synthetic reason", step: "" } };
+          f(new MessageEvent("ch", { data: JSON.stringify(d) }));
+        });
+      }
+    };
+  });
+  await readOnly.goto(rig.base + "/ui/shell?at=" + encodeURIComponent("/tasks/" + id + "/seats/soldier-1/terminal"));
+  await expect(readOnly.locator("[data-term-notice]")).toContainText("synthetic reason");
+  await expect(readOnly.locator(".term-field, [data-term-key]")).toHaveCount(0);
+  await readOnly.evaluate(() => window.workspaceStream.dispatchEvent(new Event("error")));
+  await expect(readOnly.locator("[data-term-status]")).toHaveText("reconnecting");
+  await expect(readOnly.locator("[data-term-status]")).toHaveText("live");
+  await expect(readOnly.locator(".term-rows")).toContainText("bye");
+  await readOnly.close();
+  rig.munsu("stop", id, "--discard");
+});
+
+test("terminal frames draw colours, wide text and large screens", async ({ page, rig }, info) => {
+  await signIn(page, rig);
+  await page.goto(rig.base + "/ui/shell");
+  const got = await page.evaluate(async () => {
+    const url = document.querySelector('link[rel=modulepreload][href$="ui/terminal-screen.js"]').href;
+    const { screen } = await import(url);
+    const make = () => {
+      const box = document.createElement("div");
+      box.className = "term";
+      box.style.width = "360px";
+      box.style.height = "200px";
+      const rows = document.createElement("div");
+      rows.className = "term-rows";
+      box.append(rows);
+      document.body.append(box);
+      return { box, rows, draw: screen(rows).draw };
+    };
+    const t = make();
+    t.draw({
+      lines: [
+        "\x1b[31mred\x1b[0m \x1b[38;5;208morange\x1b[0m \x1b[38;2;1;2;3mtrue\x1b[0m \x1b[1;2;3;4;7mall\x1b[0m",
+        "<img src=x onerror=alert(1)>\x1b]8;;javascript:alert(1)\x07link\x1b]8;;\x07\x1b]0;title\x07\x1b[2J\x1bcgone",
+        "\x1b[42m\x1b[3X\x1b[3Cz\x1b[0m\x1b[2Cy",
+        "漢字|e\u0301ế|",
+        "abcdef|",
+      ],
+      rows: 5, x: 2, y: 4,
+    });
+    const span = (text) => [...t.rows.querySelectorAll("span")].find((s) => s.textContent === text);
+    const all = span("all").style;
+    const line = (i) => t.rows.children[i];
+    const width = (i) => {
+      const r = document.createRange();
+      r.selectNodeContents(line(i));
+      return r.getBoundingClientRect().width;
+    };
+    const cell = width(4) / 7;
+    const out = {
+      colours: [span("red").style.color, span("orange").style.color, span("true").style.color],
+      all: [all.fontWeight, all.opacity, all.fontStyle, all.textDecorationLine, all.backgroundColor !== ""],
+      hostile: line(1).textContent,
+      elements: t.rows.querySelectorAll("img, a, script").length,
+      erased: [line(2).textContent, line(2).firstChild.style.backgroundColor],
+      columns: [width(3) / cell, width(4) / cell],
+      cursor: t.rows.querySelector(".term-cursor").textContent,
+    };
+    // Only the rows that changed are drawn again, also when the output scrolled by one.
+    const many = Array.from({ length: 2000 }, (_, i) => `\x1b[3${i % 8}mline ${i} ${"y".repeat(60)}\x1b[0m`);
+    const four = [make(), make(), make(), make()];
+    let start = performance.now();
+    for (const f of four) f.draw({ lines: many, rows: 40, x: 0, y: -1 });
+    four.at(-1).box.getBoundingClientRect();
+    out.first = performance.now() - start;
+    const kept = four[0].rows.children[1];
+    const changes = new MutationObserver(() => {});
+    changes.observe(four[0].rows, { childList: true, subtree: true });
+    start = performance.now();
+    for (const f of four) f.draw({ lines: [...many.slice(1), "new line"], rows: 40, x: 0, y: -1 });
+    four.at(-1).box.getBoundingClientRect();
+    out.next = performance.now() - start;
+    out.touched = changes.takeRecords().length;
+    out.moved = four[0].rows.children[0] === kept;
+    out.sideways = document.scrollingElement.scrollWidth - innerWidth;
+    for (const f of [t, ...four]) f.box.remove();
+    return out;
+  });
+  expect(got.colours).toEqual(["rgb(204, 0, 0)", "rgb(255, 135, 0)", "rgb(1, 2, 3)"]);
+  expect(got.all).toEqual(["700", "0.6", "italic", "underline", true]);
+  expect(got.hostile).toBe("<img src=x onerror=alert(1)>linkgone");
+  expect(got.elements).toBe(0);
+  expect(got.erased).toEqual(["   z  y", "rgb(78, 154, 6)"]);
+  expect(got.columns[0]).toBeCloseTo(8, 0);
+  expect(got.columns[1]).toBeCloseTo(7, 0);
+  expect(got.cursor).toBe("c");
+  expect(got.moved).toBe(true);
+  expect(got.touched).toBeLessThanOrEqual(3);
+  expect(got.sideways).toBeLessThanOrEqual(0);
+  info.annotations.push({ type: "draw", description: `four 2000-line terminals: first ${got.first.toFixed(0)} ms, next ${got.next.toFixed(0)} ms` });
+  console.log(`${info.project.name}: four 2000-line terminals: first ${got.first.toFixed(0)} ms, next ${got.next.toFixed(0)} ms`);
+  expect(got.first).toBeLessThan(3000);
+  expect(got.next).toBeLessThan(500);
+});

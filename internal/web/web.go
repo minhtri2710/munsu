@@ -101,6 +101,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
 		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
 	rand.Read(s.markerKey)
+	s.channels["terminal"] = s.openTerminal
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
 	private.HandleFunc("GET /ui/tree", s.treePage)
