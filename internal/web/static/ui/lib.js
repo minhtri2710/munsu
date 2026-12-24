@@ -6,20 +6,37 @@ export { html, render, createContext, useState, useReducer, useEffect, useLayout
 
 const gone = new Set();
 
-// onSignedOut calls f once when serve no longer admits this window, before it leaves for /login.
+// principal marks who this page was opened by: it is the same for one sign-in or paired device and
+// another after a new one. It proves nothing. Keep it with anything kept for this window, and
+// drop what bears another.
+export const principal = document.querySelector("meta[name=munsu-principal]")?.content || "";
+
+// onSignedOut calls f once when this window's sign-in is over or another took its place, before
+// the page goes: drop what it shows and holds.
 export function onSignedOut(f) {
   gone.add(f);
   return () => gone.delete(f);
 }
 
 let left = false;
-export function signedOut() {
+function leave(go) {
   if (left) return;
   left = true;
   for (const f of gone) {
     try { f(); } catch (e) { console.warn(e); }
   }
-  location.assign("/login");
+  try { sessionStorage.clear(); } catch { /* none kept */ }
+  source?.close();
+  document.getElementById("app").replaceChildren();
+  go();
+}
+export const signedOut = () => leave(() => location.assign("/login"));
+
+// check reloads the page when who answers is not who opened it.
+function check(who) {
+  if (!who || who === principal) return true;
+  leave(() => location.reload());
+  return false;
 }
 
 // api asks serve for path and never throws: it resolves to { ok, status, data }, data being the
@@ -40,6 +57,7 @@ export async function api(path, { method, form, json, body, headers, signal } = 
     return { ok: false, status: 0, aborted, data: { kind: "error", title: "munsu serve did not answer", why: aborted ? "the request was stopped" : "the connection failed", step: "check that munsu serve runs, then try again" } };
   }
   if (res.status === 401) signedOut();
+  if (!check(res.headers.get("X-Munsu-Principal"))) return { ok: false, status: 0, aborted: true, data: { kind: "error", title: "The sign-in changed", step: "this page reloads" } };
   let data = null;
   try {
     if (res.status !== 204) data = await res.json();
@@ -86,7 +104,9 @@ function connect() {
   if (source || left || feed.end || !navigator.onLine) return;
   const es = source = new EventSource("/ui/events");
   es.addEventListener("conn", (m) => {
-    conn = JSON.parse(m.data).conn;
+    const first = JSON.parse(m.data);
+    if (!check(first.principal)) return;
+    conn = first.conn;
     rev = retry = 0;
     changed({ state: "live" });
     post();

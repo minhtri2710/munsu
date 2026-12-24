@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"errors"
 	"log"
 	"net/http"
@@ -78,7 +79,9 @@ type server struct {
 	// access is who else than loopback reads conversations.
 	access accessCache
 	hub    hub
-	tree   treeCache
+	// markerKey keys marker.
+	markerKey []byte
+	tree      treeCache
 	// channels are the live views a workspace window can open, by kind.
 	channels map[string]opener
 }
@@ -100,7 +103,8 @@ func newServer(c Config) (*server, http.Handler, error) {
 		return nil, nil, errors.New("web: Open needs Codes and Token")
 	}
 	s := &server{cfg: c, sessions: newSessions(c.Auth), loginFails: newFailLimiter(), terms: newTerms(), searches: make(chan struct{}, searchSlots), poll: cmp.Or(c.TermPoll, termPoll), idle: cmp.Or(c.TermIdle, termIdle),
-		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}}
+		hub: hub{conns: map[string]*conn{}}, channels: map[string]opener{}, markerKey: make([]byte, 32)}
+	rand.Read(s.markerKey)
 	s.channels["conversation"] = s.openConversation
 	private := http.NewServeMux()
 	private.HandleFunc("GET /{$}", s.tasks)
@@ -239,7 +243,7 @@ func secure(next http.Handler) http.Handler {
 // workspace is the page every tab's URL answers to a browser: the workspace, which opens the tab
 // from its own address.
 func (s *server) workspace(w http.ResponseWriter, r *http.Request, title string) {
-	s.render(w, r, http.StatusOK, workspacePage(title))
+	s.render(w, r, http.StatusOK, workspacePage(title, s.marker(whoOf(r))))
 }
 
 func (s *server) render(w http.ResponseWriter, r *http.Request, status int, c templ.Component) {

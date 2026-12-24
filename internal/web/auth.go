@@ -2,8 +2,12 @@ package web
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -139,6 +143,18 @@ func (w who) key() string {
 	return w.session
 }
 
+// principalHeader carries marker on every answer to an admitted request.
+const principalHeader = "X-Munsu-Principal"
+
+// marker names p to its own pages, so one that held a sign-in's data drops it once another
+// sign-in or device answers. It is a hash under a key of this process, says nothing of the
+// credential, and nothing accepts it as one; a restart of serve changes it.
+func (s *server) marker(p who) string {
+	m := hmac.New(sha256.New, s.markerKey)
+	fmt.Fprintf(m, "%q %q %q", p.session, p.device, p.bearer)
+	return hex.EncodeToString(m.Sum(nil))[:32]
+}
+
 // live reports whether a principal is still admitted: a session not ended, a device not revoked,
 // or a bearer token still accepted by the host.
 func (s *server) live(w who) bool {
@@ -167,6 +183,8 @@ func (s *server) authed(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admit := func(p who) {
 			p.loopback = device.Loopback(r.RemoteAddr)
+			// The marker names the principal, not the address it connects from.
+			w.Header().Set(principalHeader, s.marker(p))
 			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), whoKey{}, p)))
 		}
 		local := s.local(r)
