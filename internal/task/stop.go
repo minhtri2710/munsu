@@ -101,9 +101,10 @@ func reparent(e Env, id string, lead pane.Addr) error {
 // apply a stop of a stopped task ran, and Pending, those a dry run's would run; Moved, the task
 // as its tasks/.done record holds it; and Notices, for the caller to deliver: the stop apply
 // hooks' notices, and the release notices of a whole stop whose lead inbox moves or retires with
-// it, or that the watcher runs; Unpassed, each direct task's unpassed warning, also warned; and
-// Switched, what a direct stop's switch of the primary to the base branch did; and Dropped, the
-// files a --discard stop deletes with the seats' trees.
+// it, or that the watcher runs; Unpassed, each direct task's unpassed warning, also warned;
+// Stuck, the queued tasks that never start by themselves after it; Switched, what a direct
+// stop's switch of the primary to the base branch did; and Dropped, the files a --discard stop
+// deletes with the seats' trees.
 type StopResult struct {
 	Dropped    []Dropped
 	Detached   []Detached
@@ -118,6 +119,7 @@ type StopResult struct {
 	Moved      *Task
 	Notices    []plugin.Notice
 	Unpassed   []string
+	Stuck      []string
 	Switched   string
 }
 
@@ -479,8 +481,18 @@ func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 	}
 	if err == nil && p.o.Seat == "" {
 		p.warnUnpassed(ctx, e, r)
+		p.strand(e, r)
 	}
 	return err
+}
+
+// strand records the queued tasks p's stop leaves stuck.
+func (p *stopping) strand(e Env, r *StopResult) {
+	ids, err := strands(e.Home, TaskRef{p.t.ID, p.t.UUID}, p.o.why())
+	if err != nil {
+		e.warn(fmt.Sprintf("munsu cannot tell which queued tasks wait on %s: %v", p.t.ID, err))
+	}
+	r.Stuck = append(r.Stuck, ids...)
 }
 
 func (p *stopping) warnUnpassed(ctx context.Context, e Env, r *StopResult) {
@@ -603,6 +615,7 @@ func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
+	p.strand(e, r)
 	_, err = apply(ctx, e, t, done, pa, r)
 	if err == nil {
 		ClearDonePendingApplyIndex(e, filepath.Base(done))

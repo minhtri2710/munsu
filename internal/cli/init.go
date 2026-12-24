@@ -489,6 +489,9 @@ func (a *app) doctor(ctx context.Context, pluginsOnly bool, only string) error {
 	if !pluginsOnly {
 		found, left, err := task.Diagnose(a.e, a.serviceText)
 		notes = append(notes, left...)
+		if err == nil {
+			found = append(found, a.stuckStarts()...)
+		}
 		if len(found) > 0 {
 			fs, err = found, fmt.Errorf("doctor found %s; run the next command of each", task.Count(len(found), "stuck state"))
 		}

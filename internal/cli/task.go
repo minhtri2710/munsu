@@ -1308,6 +1308,7 @@ type stopResult struct {
 	Reparented      map[string]string `json:"reparented"`
 	Stopped         string            `json:"stopped"`
 	StoppedChildren []string          `json:"stopped_children"`
+	Stuck           []string          `json:"stuck"`
 	Switched        string            `json:"switched"`
 	Unpassed        []string          `json:"unpassed"`
 	Unread          []task.Unread     `json:"unread"`
@@ -1352,7 +1353,7 @@ munsu stop fix.login --discard --children stop`,
 			maps.Copy(reparented, r.Reparented)
 			res := stopResult{Stopped: what, AlreadyStopped: r.Already, Applied: nonNil(r.Applied), PendingApply: nonNil(r.Pending),
 				StoppedChildren: nonNil(slices.Sorted(slices.Values(r.Stopped))), Deleted: nonNil(r.Deleted), Kept: nonNil(r.Kept),
-				Reparented: reparented, Unread: nonNil(r.Unread), DryRun: o.DryRun, Notices: jsonNotices(r.Notices), Unpassed: nonNil(r.Unpassed),
+				Reparented: reparented, Unread: nonNil(r.Unread), DryRun: o.DryRun, Notices: jsonNotices(r.Notices), Unpassed: nonNil(r.Unpassed), Stuck: nonNil(r.Stuck),
 				Switched: r.Switched, Dropped: nonNil(r.Dropped), Detached: nonNil(r.Detached)}
 			lines := func(w io.Writer, dry bool) {
 				for _, l := range r.Lines(dry) {

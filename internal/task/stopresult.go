@@ -54,6 +54,9 @@ func (r StopResult) Lines(dry bool) []StopLine {
 	for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 		add(k, map[bool]string{true: "would be handed to ", false: "handed to "}[dry]+r.Reparented[k], false)
 	}
+	for _, k := range r.Stuck {
+		add(k, "is queued behind it and "+map[bool]string{true: "would never start", false: "never starts"}[dry]+" by itself; munsu ls names its step", true)
+	}
 	for _, u := range r.Unread {
 		if dry {
 			add("", u.Would(), true)

@@ -34,6 +34,9 @@ type Snapshot struct {
 	// Skipped is the tasks/ dirs whose task does not load, which Tasks leaves out, and a
 	// tasks/.done StoppedMail cannot read; only a snapshot of no id has it.
 	Skipped []Skipped `json:"skipped,omitempty"`
+	// Stuck is the queued tasks and schedules that need the Human before they start; only the
+	// CLI's ls of no id has it.
+	Stuck []task.Finding `json:"stuck,omitempty"`
 	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher        string   `json:"watcher"`
 	WatcherNote    string   `json:"-"`

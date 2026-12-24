@@ -2524,18 +2524,27 @@ func TestQueueStuck(t *testing.T) {
 		tk := f.mustStart(id)
 		return TaskRef{id, tk.UUID}
 	}
-	stopped, discarded, unread, live := ref("stopped"), ref("discarded"), ref("unread"), ref("live")
+	stopped, discarded, unread, bare, live := ref("stopped"), ref("discarded"), ref("unread"), ref("bare"), ref("live")
+	noErr(t, store.WriteYAML(f.e.Home.Queue(), []queuedStart{{ID: "far", UUID: "u2", After: []TaskRef{{"near", "u1"}}},
+		{ID: "near", UUID: "u1", After: []TaskRef{discarded}}, {ID: "other", UUID: "u3", After: []TaskRef{stopped, unread}}}))
 	for _, s := range []struct {
-		id   string
-		opts StopOpts
-	}{{"stopped", StopOpts{}}, {"unread", StopOpts{}}, {"discarded", StopOpts{Discard: true}}} {
-		_, err := Stop(ctx, f.e, s.id, s.opts)
-		noErr(t, err)
+		id    string
+		opts  StopOpts
+		stuck []string
+	}{{"stopped", StopOpts{}, nil}, {"unread", StopOpts{}, nil}, {"bare", StopOpts{}, nil}, {"discarded", StopOpts{Discard: true, DryRun: true}, []string{"near", "far"}},
+		{"discarded", StopOpts{Discard: true}, []string{"near", "far"}}} {
+		r, err := Stop(ctx, f.e, s.id, s.opts)
+		if noErr(t, err); !slices.Equal(r.Stuck, s.stuck) {
+			t.Fatalf("stop %s leaves %q stuck, want %q", s.id, r.Stuck, s.stuck)
+		}
 	}
 	r, err := Stopped(f.e, "unread")
 	noErr(t, err)
 	noErr(t, os.Remove(r.dir.StopReason()))
 	noErr(t, os.Mkdir(r.dir.StopReason(), 0o700))
+	r, err = Stopped(f.e, "bare")
+	noErr(t, err)
+	noErr(t, os.Remove(r.dir.StopReason()))
 	noErr(t, os.WriteFile(f.e.Home.Tasks("odd"), nil, 0o600))
 	dep := TaskRef{"dep", "udep"}
 	for _, tc := range []struct {
@@ -2548,6 +2557,7 @@ func TestQueueStuck(t *testing.T) {
 		{"stopped", stopped, queuedStart{}, false},
 		{"discarded", discarded, queuedStart{}, true},
 		{"stop reason unreadable", unread, queuedStart{}, false},
+		{"no stop reason", bare, queuedStart{}, true},
 		{"gone", TaskRef{"gone", "u"}, queuedStart{}, true},
 		{"unreadable", TaskRef{"odd", "u"}, queuedStart{}, false},
 		{"behind a queued start", dep, queuedStart{}, false},

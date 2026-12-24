@@ -71,6 +71,8 @@ const (
 type QueueItem struct {
 	ID      string `json:"id"`
 	Project string `json:"project"`
+	// Workflow is the formula run and step it runs, "<run>/<step>", "" for a start of its own.
+	Workflow string `json:"workflow,omitempty"`
 	// Harness is start's --harness, "" when the layout's roles name theirs.
 	Harness string     `json:"harness,omitempty"`
 	State   QueueState `json:"state"`
@@ -316,8 +318,28 @@ func reasonRead(dir taskdir.Dir, reason StopReason) bool {
 	return reason != "" || errors.Is(err, fs.ErrNotExist)
 }
 
+// strands is the ids queued behind ref, however far, that never start by themselves once it
+// stopped for why.
+func strands(home store.Home, ref TaskRef, why StopReason) ([]string, error) {
+	q, err := readQueue(home)
+	var out []string
+	hit := map[TaskRef]bool{}
+	for grew := true; grew; {
+		grew = false
+		for _, k := range q {
+			at := TaskRef{k.ID, k.UUID}
+			if !hit[at] && slices.ContainsFunc(k.After, func(d TaskRef) bool {
+				return hit[d] || d == ref && (why == StopDiscard || k.NormalStop && why != StopCommand)
+			}) {
+				hit[at], grew, out = true, true, append(out, k.ID)
+			}
+		}
+	}
+	return out, err
+}
+
 func (view *queueView) status(k queuedStart) QueueItem {
-	v := QueueItem{ID: k.ID, Project: k.Project, Harness: k.Harness, State: QueueReady}
+	v := QueueItem{ID: k.ID, Project: k.Project, Workflow: k.Workflow, Harness: k.Harness, State: QueueReady}
 	for _, d := range k.After {
 		v.After = append(v.After, d.ID)
 		if k.NormalStop {

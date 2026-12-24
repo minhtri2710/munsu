@@ -8,7 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/esc"
+	"github.com/minhtri2710/munsu/internal/schedule"
 	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -194,7 +197,56 @@ func (a *app) snapshot(id, seat string, in snapshot.In) (snapshot.Snapshot, erro
 	if a.cfgErr != nil {
 		in.ConfigStep = a.configStep()
 	}
-	return snapshot.Build(a.e, in, id, seat)
+	s, err := snapshot.Build(a.e, in, id, seat)
+	if err == nil && id == "" {
+		s.Stuck = a.stuckStarts()
+	}
+	return s, err
+}
+
+// stuckStarts is each queued task that never starts by itself and each schedule that does not
+// load or whose last fire failed, with its step.
+func (a *app) stuckStarts() []task.Finding {
+	out := []task.Finding{}
+	add := func(kind, next, detail string) {
+		out = append(out, task.Finding{Kind: kind, Detail: esc.OneLine(detail), Next: next})
+	}
+	// The queue is read against config.yaml, whose own error has its step.
+	if a.cfgErr == nil {
+		q, err := task.Queue(a.e)
+		if err != nil {
+			add("stuck_queue", "fix it, then run munsu queue", "the queue cannot be read: "+err.Error())
+		}
+		for _, k := range q {
+			if !k.Stuck {
+				continue
+			}
+			next := "drop it with munsu queue cancel " + k.ID + ", then start it again"
+			run, step, workflow := strings.Cut(k.Workflow, "/")
+			switch behind := slices.IndexFunc(q, func(d task.QueueItem) bool { return d.Stuck && slices.Contains(k.After, d.ID) }); {
+			case workflow && k.State == task.QueueFailed:
+				next = "fix it, then run munsu formula retry " + run + " " + step
+			case workflow:
+				next = "see its run with munsu formula status " + run
+			case k.State != task.QueueFailed && behind >= 0:
+				next = "it starts once " + q[behind].ID + " completes, or " + next
+			}
+			add("stuck_queue", next, "queued task "+k.ID+" never starts by itself: "+strings.Join(k.Blocked, "; "))
+		}
+	}
+	entries, err := schedule.List(a.e.Home, time.Now())
+	if err != nil {
+		add("stuck_schedule", "fix it, then run munsu schedule ls", "the schedules cannot be read: "+err.Error())
+	}
+	for _, s := range entries {
+		switch {
+		case s.Error != "":
+			add("stuck_schedule", a.scheduleFix(s), "schedule "+esc.Line(s.Name)+" does not load, so it never fires: "+s.Error)
+		case s.LastError != "" && !s.Skipped:
+			add("stuck_schedule", "fix it, then run munsu schedule run "+s.Name, "the last fire of schedule "+s.Name+" failed: "+s.LastError)
+		}
+	}
+	return out
 }
 
 func (a *app) labels() map[string]string {

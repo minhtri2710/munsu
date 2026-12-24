@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/config"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/snapshot"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/taskdir"
@@ -54,6 +56,13 @@ func TestDoctorStuckState(t *testing.T) {
 			os.MkdirAll(r.h.Tasks("crash"), 0o700)
 			os.Symlink(filepath.Join(r.h.Root, "real.yaml"), r.h.Tasks("crash", "task.yaml"))
 		}},
+		{name: "a queued start that failed", cmd: "doctor", kind: "stuck_queue", next: "drop it with munsu queue cancel next, then start it again", setup: queueOf("failure: no tree")},
+		{name: "a queued start behind a task that is gone", cmd: "doctor", kind: "stuck_queue", next: "drop it with munsu queue cancel next, then start it again", setup: queueOf("after: [{id: gone, uuid: u}]")},
+		{name: "a workflow step that failed to start", cmd: "doctor", kind: "stuck_queue", next: "fix it, then run munsu formula retry run1 build", setup: queueOf("workflow: run1/build\n  failure: no tree")},
+		{name: "a queued start that waits its turn", cmd: "doctor", setup: queueOf("after: [{id: fix.login, uuid: UUID}]")},
+		{name: "a schedule whose last fire failed", cmd: "doctor", kind: "stuck_schedule", next: "fix it, then run munsu schedule run daily", setup: scheduleOf("last_error: no harness")},
+		{name: "a schedule that skipped a fire", cmd: "doctor", setup: scheduleOf("last_error: still live\nskipped: true")},
+		{name: "a schedule that fired", cmd: "doctor", setup: scheduleOf("last_task: daily.1")},
 		{name: "ls beside an empty task.yaml", cmd: "ls", setup: func(t *testing.T, r *rig) {
 			write(t, r.h.Tasks("crash", "task.yaml"), []byte{})
 		}, skipped: 1},
@@ -101,7 +110,32 @@ func TestDoctorStuckState(t *testing.T) {
 			if code == 0 || len(out.Findings) != 1 || out.Findings[0].Kind != tc.kind || out.Findings[0].Next != next || !strings.Contains(r.err.String(), "doctor found 1 stuck state;") {
 				t.Errorf("exit %d, findings %+v, want one %s with %q: %s", code, out.Findings, tc.kind, next, r.err.String())
 			}
+			// ls names a start that needs the Human, with the same step.
+			var s snapshot.Snapshot
+			if code := r.run("ls"); code != 0 || json.Unmarshal(r.out.Bytes(), &s) != nil {
+				t.Fatalf("ls: exit %d: %s", code, r.err.String())
+			}
+			if named := slices.ContainsFunc(snapshot.Steps(s), func(l string) bool { return strings.HasSuffix(l, "; "+next) }); strings.HasPrefix(tc.kind, "stuck_") && !named {
+				t.Errorf("ls steps %q, want one ending in %q", snapshot.Steps(s), next)
+			}
 		})
+	}
+}
+
+// queueOf queues task next with the YAML fields given, UUID standing for fix.login's.
+func queueOf(fields string) func(*testing.T, *rig) {
+	return func(t *testing.T, r *rig) {
+		tk, err := task.Load(task.Env{Home: r.h}, "fix.login")
+		noErr(t, err)
+		write(t, r.h.Queue(), []byte("- id: next\n  uuid: u1\n  project: app\n  "+strings.ReplaceAll(fields, "UUID", tk.UUID)+"\n"))
+	}
+}
+
+// scheduleOf adds schedule daily, last fired with the state fields given.
+func scheduleOf(state string) func(*testing.T, *rig) {
+	return func(t *testing.T, r *rig) {
+		write(t, r.h.Schedules("daily.yaml"), []byte("name: daily\ncron: '@daily'\nproject: app\nbrief: review\n"))
+		write(t, r.h.Schedules("daily.state.yaml"), []byte(state+"\n"))
 	}
 }
 

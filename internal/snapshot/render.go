@@ -589,6 +589,9 @@ func Needs(s Snapshot) []Need {
 			add(id, "", fmt.Sprintf("%s handed in %s, unreviewed: munsu review %s", t.ID, t.Unreviewed, t.ID))
 		}
 	}
+	for _, f := range s.Stuck {
+		add("", "", f.Detail+"; "+f.Next)
+	}
 	for _, k := range s.Skipped {
 		add("", "", k.Line())
 	}
