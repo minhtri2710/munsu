@@ -376,7 +376,8 @@ sending again, as the message may have gone.
   of serve forgets unsent uploads. No route serves a file back.
 - **@** names a file git tracks in the seat's own tree, or another seat of the task.
 - An unsent draft is kept in that browser window alone, for the seat and for this machine or
-  the device that typed it, and is removed at a device's sign-out. A restart of serve may drop it.
+  the device that typed it, and is removed at a device's sign-out. A restart of serve
+  keeps it, unless the new build has other assets.
 
 ### Changes panel
 
