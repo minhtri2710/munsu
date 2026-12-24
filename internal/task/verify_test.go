@@ -896,7 +896,7 @@ func TestEvidenceRedacts(t *testing.T) {
 	sha := strings.Repeat("0123456789abcdef", 4)[:40]
 	opaque := strings.Repeat("Ab3", 14)
 	// A search reads line by line, so what spans lines is blanked before the text is split.
-	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
+	for _, l := range lines("a\n-----BEGIN PRIVATE KEY-----\nMIIEow/IBAAK\n-----END PRIVATE KEY-----\nb\napp --password \\\n MIIEfakepw\nmachine db.test\nlogin app\npassword \"a \\\"q\\\" MIIEfakepw\"\ncurl http://db.test \\\n  -u app:MIIEfakepw", 0, 0, SearchMail, time.Time{}) {
 		if strings.Contains(l.text, "MIIE") {
 			t.Errorf("search line %q holds the key", l.text)
 		}
@@ -1032,7 +1032,34 @@ func TestEvidenceRedacts(t *testing.T) {
 		{"curl -u \"app:a \\\"q\\\" fakepw1234\"", "curl -u \"app:[redacted]\""},
 		{"Authorization: Digest username=\"a \\\"q\\\" fakepw1234\" and", "Authorization: Digest [redacted]"},
 		{`curl -u 0"000:"0 0" 0`, `curl -u 0"000:"[redacted] 0" 0`},
-		{`password00=\"00\"00=\"00\"B`, `password00=[redacted]00=\"00\"B`},
+		{`password00=\"00\"00=\"00\"B`, `password00=[redacted]`},
+		{"password=\".fakepw12345", "password=[redacted]"},
+		{"password=\")fakepw12345 x", "password=[redacted]"},
+		{"deploy --token ' fakepw12345", "deploy --token [redacted]"},
+		{"{\"password\":\".fakepw12345", "{\"password\":[redacted]"},
+		{"grep \"password:\" conf2.yaml", "grep \"password:\" conf2.yaml"},
+		{"(\"password=\").encode()", "(\"password=\").encode()"},
+		{"curl -u app:\".fakepw1234", "curl -u app:\"[redacted]"},
+		{"curl -u \".app:fakepw1234", "curl -u \".app:[redacted]"},
+		{"curl -u app:\"\" x", "curl -u app:\"\" x"},
+		{"Cookie: sid=\".fakepw1234", "Cookie: sid=[redacted]"},
+		{"Authorization: Digest response=\".fakepw1234", "Authorization: Digest [redacted]"},
+		{"it's the password='.fakepw1234", "it's the password=[redacted]"},
+		{"password=\".fakepw1234 y y", "password=[redacted]"},
+		{"password=\" fakepw1234", "password=[redacted]"},
+		{"curl -u \"app:one\\\nfakepw1234\" x", "curl -u \"app:[redacted]\" x"},
+		{"curl -H \"Authorization: token \\\nfakepw1234\" x", "curl -H \"Authorization: token \\\n[redacted]\" x"},
+		{"app --password \\\n fakepw1234", "app --password \\\n [redacted]"},
+		{"app --password=\"abc\"fakepw1234 -v", "app --password=[redacted] -v"},
+		{"app --password=abc\"fake pw1234\" -v", "app --password=[redacted] -v"},
+		{"app --password=abc\\\nfakepw1234 -v", "app --password=[redacted] -v"},
+		{"app --password=\"abc\" -v", "app --password=[redacted] -v"},
+		{"Authorization: ApiKey \"fakepw1234\"", "Authorization: ApiKey [redacted]"},
+		{"curl -H \"Authorization: Bearer \" -v", "curl -H \"Authorization: Bearer \" -v"},
+		{"echo \"use --token \" now", "echo \"use --token \" now"},
+		{"machine db.test login \"foo bar\" password fakepw1234", "machine db.test login \"foo bar\" password [redacted]"},
+		{"printf(\"token=\") + \"x\"", "printf(\"token=\") + \"x\""},
+		{`echo "token=", then more`, `echo "token=", then more`},
 		{"", ""},
 		{" \n\x1b[0m ", ""},
 	} {

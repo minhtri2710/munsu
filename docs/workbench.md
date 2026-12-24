@@ -193,7 +193,7 @@ link to the ones before; of a file over 64 MiB only the newest end is read.
 Every text is stripped of control sequences and redacted as search results are, tool input,
 output and errors included. **Redaction can miss things**: it matches key labels, known key
 prefixes, long opaque strings, passwords in URLs, `.netrc` entries and `curl -u`, cookie and
-`Authorization` header values and private key blocks, not every secret.
+`Authorization` header values and private key blocks, not every secret. Where shell quoting is\nbroken, part of a value may stay readable.
 
 Who reads a conversation:
 

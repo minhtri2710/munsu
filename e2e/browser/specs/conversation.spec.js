@@ -6,18 +6,21 @@ import { test, expect, signIn, checkView } from "../fixtures.js";
 
 const line = (o) => JSON.stringify(o) + "\n";
 
-function sessionFile(home) {
-  const root = path.join(home, ".claude", "projects");
-  return fs.readdirSync(root, { recursive: true }).filter((f) => f.endsWith(".jsonl")).map((f) => path.join(root, f));
+// The seat's own session file, by the id munsu gave it: other seats write theirs at any time.
+async function sessionFile(rig, id) {
+  const seat = path.join(rig.munsuHome, "tasks", id, "seats", "soldier-1", "seat.yaml");
+  const session = /^session: (\S+)$/m.exec(fs.readFileSync(seat, "utf8"))[1];
+  const root = path.join(rig.home, ".claude", "projects");
+  const found = () => fs.readdirSync(root, { recursive: true }).find((f) => f.endsWith(session + ".jsonl"));
+  await expect.poll(() => found() !== undefined).toBe(true);
+  return path.join(root, found());
 }
 
 test("a conversation is followed, redacted and drawn as text", async ({ page, rig }, info) => {
   const id = "talk." + info.project.name;
-  const before = new Set(fs.existsSync(path.join(rig.home, ".claude", "projects")) ? sessionFile(rig.home) : []);
   rig.munsu("start", id, "--project", "app", "-m",
     "soldier: echo made > made.txt && git add made.txt && git commit -qm made && munsu done -m made");
-  let file;
-  await expect.poll(() => (file = sessionFile(rig.home).find((f) => !before.has(f))) !== undefined).toBe(true);
+  const file = await sessionFile(rig, id);
   fs.writeFileSync(file,
     line({ type: "user", uuid: "u1", timestamp: "2026-01-01T10:00:00Z", message: { content: "Run the tests, see https://example.com/a." } }) +
     line({ type: "assistant", uuid: "a1", parentUuid: "u1", timestamp: "2026-01-01T10:00:01Z", message: { content: [
@@ -65,10 +68,8 @@ test("a conversation is followed, redacted and drawn as text", async ({ page, ri
 
 test("a late page of earlier entries leaves the next conversation alone", async ({ page, rig }, info) => {
   const id = "late." + info.project.name;
-  const before = new Set(fs.existsSync(path.join(rig.home, ".claude", "projects")) ? sessionFile(rig.home) : []);
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
-  let file;
-  await expect.poll(() => (file = sessionFile(rig.home).find((f) => !before.has(f))) !== undefined).toBe(true);
+  const file = await sessionFile(rig, id);
   fs.writeFileSync(file, Array.from({ length: 120 }, (_, i) =>
     line({ type: "user", uuid: "m" + i, parentUuid: i ? "m" + (i - 1) : null, message: { content: "entry " + i } })).join(""));
 

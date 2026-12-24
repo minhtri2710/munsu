@@ -31,10 +31,10 @@ var (
 	// A key label, an optional quote, escaped or not, then : or = on the same line. The value
 	// follows the match.
 	labelRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)([A-Za-z0-9_-]*` + credentialKey + `[A-Za-z0-9_-]*(?:\\*["'])?[ \t]*[:=][ \t]*)((?:bearer|basic)[ \t]+)?`)
+		return regexp.MustCompile(`(?i)([A-Za-z0-9_-]*` + credentialKey + `[A-Za-z0-9_-]*(?:\\*["'])?(?:[ \t]|\\\r?\n)*[:=](?:[ \t]|\\\r?\n)*)((?:bearer|basic)(?:[ \t]|\\\r?\n)+)?`)
 	})
 	flagRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)--[A-Za-z0-9-]*(?:key|token|secret|password)[A-Za-z0-9-]*(?:=|[ \t]+)`)
+		return regexp.MustCompile(`(?i)--[A-Za-z0-9-]*(?:key|token|secret|password)[A-Za-z0-9-]*(?:=(?:\\\r?\n)*|(?:[ \t]|\\\r?\n)+)`)
 	})
 	// The password of scheme://user:password@host; a host's port and a user alone stay.
 	urlRE = sync.OnceValue(func() *regexp.Regexp {
@@ -51,35 +51,30 @@ var (
 	// A .netrc entry up to its password, which follows a space; a login or account before it
 	// tells it from a sentence.
 	netrcRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`\b(?:machine[ \t]+\S+|default)\s+(?:(?:login|account|port)\s+\S+\s+)+password\s+`)
+		return regexp.MustCompile(`\b(?:machine[ \t]+\S+|default)\s+(?:(?:login|account|port)\s+(?:\\*"[^"\n]*?\\*"|'[^'\n]*'|\S+)\s+)+password\s+`)
 	})
 	// A line of a Netscape cookie jar: seven fields, the last the value.
 	jarRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?m)^((?:[^\t\n]*\t)(?:TRUE|FALSE)\t[^\t\n]*\t(?:TRUE|FALSE)\t\d+\t[^\t\n]+\t)[^\t\r\n]+(\r?)$`)
 	})
 	// A Cookie header's name.
-	cookieRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(?:set-)?cookie:[ \t]*`) })
-	cookieWord = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^;\s"'\\]+`) })
-	curlRE     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bcurl\b`) })
+	cookieRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(?:set-)?cookie:[ \t]*`) })
+	curlRE   = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\bcurl\b`) })
 	// A -u or --user of one, up to its user:password.
 	curlUserRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`[ \t\n](?:-[A-Za-z]*u(?:[ \t]|\\\r?\n)*|--user(?:=|(?:[ \t]|\\\r?\n)+))`)
 	})
 	// An Authorization header up to what follows its scheme.
 	authRE = sync.OnceValue(func() *regexp.Regexp {
-		return regexp.MustCompile(`(?i)\bauthorization\\*["']?[ \t]*:[ \t]*\\*["']?([A-Za-z][A-Za-z0-9_-]*)[ \t]+`)
+		return regexp.MustCompile(`(?i)\bauthorization\\*["']?[ \t]*:[ \t]*\\*["']?([A-Za-z][A-Za-z0-9_-]*)(?:[ \t]|\\\r?\n)+`)
 	})
 	schemeRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`(?i)^(?:token|basic|bearer|digest|apikey|api-key|key|negotiate|ntlm|aws4-hmac-sha256)$`)
 	})
 	// A list of parameters.
 	paramsRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]*[ \t]*=`) })
-	// The values no quote opens, each at the start of what follows its name.
-	wordRE     = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^\s"',;}]+`) })
-	flagWordRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^[^\s"',;}-][^\s"',;}]*`) })
-	netrcWord  = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^\S+`) })
 
-	bearerRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(bearer[ \t]+)([^\s"',;}]+)`) })
+	bearerRE = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)\b(bearer(?:[ \t]|\\\r?\n)+)([^\s"',;}]+)`) })
 	prefixRE = sync.OnceValue(func() *regexp.Regexp {
 		return regexp.MustCompile(`\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|hf_|xox[abprs]-|xapp-|AKIA|AIza)[A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
 	})
@@ -91,6 +86,8 @@ var (
 // a JWT, the password in a URL, a .netrc entry or curl -u, the values of an Authorization or
 // cookie header, a private key block, and a run of 40 or more letters and digits that is not a
 // git sha. A status word or a number after a label, such as "not set" or "64000", stays readable.
+//
+// Known limit: in broken shell quoting a second pass can find more than the first did.
 func redact(s string) string {
 	// Most text holds none of these, and finding a word costs far less than a pattern.
 	low := strings.Map(fold, s)
@@ -124,7 +121,7 @@ func redact(s string) string {
 		s = masked(s, valuesAfter(s, labelRE(), labelValue))
 	}
 	if has("--") {
-		s = masked(s, valuesAfter(s, flagRE(), wholeValue(flagWordRE())))
+		s = masked(s, valuesAfter(s, flagRE(), flagValue))
 	}
 	if has("bearer") {
 		s = bearerRE().ReplaceAllString(s, "${1}[redacted]")
@@ -149,22 +146,52 @@ func credential(v string, short, long int) bool {
 	return long > 0 && len(v) >= long || len(v) >= short && letter && digit
 }
 
-// headerEnd is where the value of a header that s opens with ends: at its line's end, or at a
-// quote or escape that closes the text it is in. A parameter's quoted value is part of it.
-func headerEnd(s string) int {
+// headerEnd is where the value of a header that starts at from ends, before to: at its line's
+// end, or at a quote or escape that closes the text it is in. A quoted part that opens a
+// parameter's value or is joined to a word is part of it, and a continued line goes on.
+func (q *quotes) headerEnd(from, to int) int {
+	s := q.s[from:to]
+	// joinedPart is how far the quoted part at i reaches when it is more of the word before it,
+	// as in abc"def", and 0 when it closes the text the header is in.
+	joinedPart := func(i int) int {
+		if i == 0 || !wordStart(s[i-1]) || q.closes(from+i) {
+			return 0
+		}
+		_, _, end, _ := quotedAt(s[i:])
+		return end
+	}
 	for i := 0; i < len(s); i++ {
 		switch s[i] {
-		case '\n', '"', '\'':
+		case '\n':
 			return i
-		case '\\':
-			after := strings.TrimLeft(s[i:], `\`)
-			if after != "" && strings.IndexByte(`"'nrt`, after[0]) >= 0 {
+		case '"', '\'':
+			end := joinedPart(i)
+			if end == 0 {
 				return i
 			}
-			i = len(s) - len(after) - 1
+			i += end - 1
+		case '\\':
+			after := strings.TrimLeft(s[i:], `\`)
+			run := len(s) - i - len(after)
+			switch {
+			case run%2 == 1 && strings.HasPrefix(after, "\n"):
+				i += run
+			case run%2 == 1 && strings.HasPrefix(after, "\r\n"):
+				i += run + 1
+			case after != "" && strings.IndexByte("nrt", after[0]) >= 0:
+				return i
+			case after != "" && (after[0] == '"' || after[0] == '\''):
+				end := joinedPart(i)
+				if end == 0 {
+					return i
+				}
+				i += end - 1
+			default:
+				i += run - 1
+			}
 		case '=':
 			j := len(s) - len(strings.TrimLeft(s[i+1:], " \t"))
-			if _, _, end, ok := quotedAt(s[j:]); ok {
+			if _, _, end, ok := quotedAt(s[j:]); ok && !q.closes(from+j) {
 				i = j + end - 1
 			}
 		}
@@ -178,13 +205,26 @@ func headerEnd(s string) int {
 // credential and stand alone.
 func authValues(s string) []span {
 	var out []span
+	q, inner := &quotes{s: s}, &quotes{s: s}
 	all := authRE().FindAllStringSubmatchIndex(s, -1)
 	for i, m := range all {
-		rest := s[m[1]:]
+		next := len(s)
 		if i+1 < len(all) {
-			rest = s[m[1]:all[i+1][0]]
+			next = all[i+1][0]
 		}
-		v := strings.TrimRight(rest[:headerEnd(rest)], " \t\r")
+		// A value with a quoted part is the credential, whatever the scheme.
+		if _, _, _, ok := quotedAt(s[m[1]:next]); ok && q.closes(m[1]) {
+			continue
+		}
+		if !paramsRE().MatchString(s[m[1]:next]) {
+			if n, quoted := wordAt(inner, m[1], labelStop); quoted {
+				if n > 0 {
+					out = append(out, span{m[1], m[1] + n})
+				}
+				continue
+			}
+		}
+		v := strings.TrimRight(s[m[1]:m[1]+q.headerEnd(m[1], next)], " \t\r")
 		n := len(v)
 		if !paramsRE().MatchString(v) {
 			word, _, more := strings.Cut(v, " ")
@@ -206,13 +246,14 @@ func authValues(s string) []span {
 // next one; of a Set-Cookie only the first pair is one, the rest its attributes.
 func cookieValues(s string) []span {
 	var out []span
+	q := &quotes{s: s}
 	all := cookieRE().FindAllStringIndex(s, -1)
 	for n, m := range all {
-		rest := s[m[1]:]
+		next := len(s)
 		if n+1 < len(all) {
-			rest = s[m[1]:all[n+1][0]]
+			next = all[n+1][0]
 		}
-		header := rest[:headerEnd(rest)]
+		header := s[m[1] : m[1]+q.headerEnd(m[1], next)]
 		set := strings.HasPrefix(strings.ToLower(s[m[0]:m[1]]), "set-")
 		for i := 0; i < len(header); i++ {
 			if set && header[i] == ';' {
@@ -222,10 +263,9 @@ func cookieValues(s string) []span {
 				continue
 			}
 			at := len(header) - len(strings.TrimLeft(header[i+1:], " \t"))
-			from, to := wholeValue(cookieWord())(nil, header[at:])
-			if from < to {
-				out = append(out, span{m[1] + at + from, m[1] + at + to})
-				i = at + to - 1
+			if n, _ := wordAt(&quotes{s: header}, at, cookieStop); n > 0 {
+				out = append(out, span{m[1] + at, m[1] + at + n})
+				i = at + n - 1
 			}
 			if set {
 				break
@@ -237,8 +277,8 @@ func cookieValues(s string) []span {
 
 // quotedAt reads the quoted value s opens with. It ends at the first quote of the same kind that
 // is escaped as deeply as the opening one; one escaped further is inside the value. s[from:to] is
-// what it holds and end is just past it. One its line does not close is a cut one and runs to the
-// line's end, unless what follows the quote says it closed a text.
+// what it holds and end is just past it, and a continued line goes on. One its line does not
+// close is a cut one and runs to the line's end.
 func quotedAt(s string) (from, to, end int, ok bool) {
 	depth := len(s) - len(strings.TrimLeft(s, `\`))
 	if depth >= len(s) || s[depth] != '"' && s[depth] != '\'' {
@@ -257,13 +297,19 @@ scan:
 			if run%(2*depth+2) == depth {
 				return from, i - depth, i + 1, true
 			}
+		case '\r':
+			if i+1 < len(s) && s[i+1] == '\n' {
+				continue
+			}
 		case '\n':
-			line = i
-			break scan
+			if run%2 == 0 {
+				line = i
+				break scan
+			}
 		}
 		run = 0
 	}
-	if from >= line || strings.IndexByte(" \t\r)]},;+.", s[from]) >= 0 {
+	if from >= line {
 		return 0, 0, 0, false
 	}
 	return from, line, line, true
@@ -290,61 +336,180 @@ func masked(s string, spans []span) string {
 	return b.String()
 }
 
-// valueAt finds the credential in rest, the text after a match m, as s[from:to]; an empty one
-// is none.
-type valueAt func(m []int, rest string) (from, to int)
+// valueAt finds the credential in q.s from at, where match m ends, as [at+from:at+to]; an empty
+// one is none.
+type valueAt func(q *quotes, m []int, at int) (from, to int)
 
 // valuesAfter is what value finds after each match of before.
 func valuesAfter(s string, before *regexp.Regexp, value valueAt) []span {
 	var out []span
 	end := 0
+	// outer is asked about where each value starts, inner about the quotes inside one.
+	q, inner := &quotes{s: s}, &quotes{s: s}
 	for _, m := range before.FindAllStringSubmatchIndex(s, -1) {
 		// A match inside a value already found is part of it.
-		if m[1] < end {
+		if m[1] < end || q.closes(m[1]) {
 			continue
 		}
-		if from, to := value(m, s[m[1]:]); from < to {
+		if from, to := value(inner, m, m[1]); from < to {
 			out, end = append(out, span{m[1] + from, m[1] + to}), m[1]+to
 		}
 	}
 	return out
 }
 
-// wholeValue is a value that is a credential however it looks: quoted, or one word. A quoted
-// one goes with its quotes, and an empty one stays.
-func wholeValue(word *regexp.Regexp) valueAt {
-	return func(_ []int, rest string) (int, int) {
-		// What an earlier pass left is no value, whatever is glued to it.
-		if strings.HasPrefix(rest, "[redacted]") {
-			return 0, 0
-		}
-		if from, to, end, ok := quotedAt(rest); ok {
-			if from == to {
-				return 0, 0
+// quotes follows which quotes are open in s, read forwards once, so asking about each match of a
+// long line costs its length only.
+type quotes struct {
+	s    string
+	at   int
+	run  int
+	open map[[2]int]bool
+}
+
+// closes reports whether the quote at at, escaped or not, closes one its line opened before, as in
+// grep "password:" file: then nothing quoted follows. A quote that opens a value, cut off or not,
+// does not close one. An apostrophe between letters is no quote.
+func (q *quotes) closes(at int) bool {
+	rest := strings.TrimLeft(q.s[at:], `\`)
+	depth := len(q.s) - at - len(rest)
+	if rest == "" || rest[0] != '"' && rest[0] != '\'' || len(rest) > 1 && strings.IndexByte(" \t\r\n)]},;+.:>\\", rest[1]) < 0 {
+		return false
+	}
+	letter := func(i int) bool { return i >= 0 && i < len(q.s) && unicode.IsLetter(rune(q.s[i])) }
+	// Asked about a place already passed, it cannot tell, and the value is masked.
+	if at < q.at {
+		return false
+	}
+	for ; q.at < at; q.at++ {
+		switch c := q.s[q.at]; c {
+		case '\\':
+			q.run++
+			continue
+		case '\n':
+			if q.run%2 == 0 {
+				clear(q.open)
 			}
-			return 0, end
+		case '"', '\'':
+			if c == '\'' && letter(q.at-1) && letter(q.at+1) {
+				break
+			}
+			if q.open == nil {
+				q.open = map[[2]int]bool{}
+			}
+			k := [2]int{int(c), q.run}
+			q.open[k] = !q.open[k]
+		case '\r':
+			continue
 		}
-		return 0, len(word.FindString(rest))
+		q.run = 0
+	}
+	return q.open[[2]int{int(rest[0]), depth}]
+}
+
+// wordEnd is where the shell word of q.s that reaches i ends. Its bare and quoted parts join, a
+// continued line goes on, and a quote nothing closes takes the rest of its line. A bare part ends
+// at a byte of stop; quoted says that a quoted part was just read, after which only what reads as
+// more of the word joins it.
+func wordEnd(q *quotes, i int, stop string, quoted bool) int {
+	s := q.s
+	for i < len(s) {
+		c := s[i]
+		rest := strings.TrimLeft(s[i:], `\`)
+		run := len(s) - i - len(rest)
+		switch {
+		case run > 0 && strings.HasPrefix(rest, "\n"):
+			i += run + 1
+		case run > 0 && strings.HasPrefix(rest, "\r\n"):
+			i += run + 2
+		case rest != "" && (rest[0] == '"' || rest[0] == '\''):
+			if q.closes(i) {
+				return i
+			}
+			_, to, end, ok := quotedAt(s[i:])
+			if !ok || end == to && len(rest) > 1 && !wordStart(rest[1]) {
+				return i
+			}
+			i, quoted = i+end, true
+		case run > 0:
+			// An escaped newline or tab, in text a string escaped, ends the word.
+			if rest == "" || strings.IndexByte("nrt", rest[0]) >= 0 {
+				return i
+			}
+			i, quoted = i+run+1, false
+		case strings.IndexByte(stop, c) >= 0 || quoted && !wordStart(c):
+			return i
+		default:
+			i, quoted = i+1, false
+		}
+	}
+	return i
+}
+
+func wordStart(c byte) bool {
+	return c == '$' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// Where a bare word ends, after a label or a flag, in a cookie pair and in a .netrc entry.
+const (
+	labelStop  = " \t\r\n,;}"
+	cookieStop = " \t\r\n;"
+	netrcStop  = " \t\r\n"
+)
+
+// wordAt is the shell word that starts at at, without the quote that opens it: s[at:at+n], and
+// whether any part of it is quoted. An empty one has n 0.
+func wordAt(q *quotes, at int, stop string) (n int, quoted bool) {
+	rest := q.s[at:]
+	// What an earlier pass left is no value, whatever is glued to it.
+	if strings.HasPrefix(rest, "[redacted]") {
+		return 0, false
+	}
+	if from, to, end, ok := quotedAt(rest); ok {
+		all := wordEnd(q, at+end, stop, true) - at
+		if from == to && all == end {
+			return 0, true
+		}
+		return all, true
+	}
+	n = wordEnd(q, at, stop, false) - at
+	return n, strings.ContainsAny(rest[:n], `"'`)
+}
+
+// wholeValue is a value that is a credential however it looks, quoted or not.
+func wholeValue(stop string) valueAt {
+	return func(q *quotes, _ []int, at int) (int, int) {
+		n, _ := wordAt(q, at, stop)
+		return 0, n
 	}
 }
 
-// labelValue is what follows a key label: a quoted value, any value after Bearer or Basic, and
-// else a word that looks like a credential.
-func labelValue(m []int, rest string) (int, int) {
-	from, to := wholeValue(wordRE())(m, rest)
-	// m[4] is where Bearer or Basic begins.
-	if _, _, _, isQuoted := quotedAt(rest); !isQuoted && m[4] < 0 && !credential(rest[from:to], 6, 16) {
+// flagValue is what follows a key flag, unless it is the next flag.
+func flagValue(q *quotes, m []int, at int) (int, int) {
+	if strings.HasPrefix(q.s[at:], "-") {
 		return 0, 0
 	}
-	return from, to
+	return wholeValue(labelStop)(q, m, at)
 }
 
-func netrcValues(s string) []span { return valuesAfter(s, netrcRE(), wholeValue(netrcWord())) }
+// labelValue is what follows a key label: a word with a quoted part, any word after Bearer or
+// Basic, and else one that looks like a credential.
+func labelValue(q *quotes, m []int, at int) (int, int) {
+	n, quoted := wordAt(q, at, labelStop)
+	// m[4] is where Bearer or Basic begins.
+	if !quoted && m[4] < 0 && !credential(q.s[at:at+n], 6, 16) {
+		return 0, 0
+	}
+	return 0, n
+}
+
+func netrcValues(s string) []span { return valuesAfter(s, netrcRE(), wholeValue(netrcStop)) }
 
 // curlValues are the passwords after each -u or --user of each curl command.
 func curlValues(s string) []span {
 	var out []span
 	end := 0
+	q := &quotes{s: s}
 	for _, c := range curlRE().FindAllStringIndex(s, -1) {
 		// A curl named inside a command already read is part of it.
 		if c[0] < end {
@@ -353,7 +518,9 @@ func curlValues(s string) []span {
 		end = c[0] + commandEnd(s[c[0]:])
 		for _, m := range curlUserRE().FindAllStringIndex(s[c[0]:end], -1) {
 			at := c[0] + m[1]
-			for _, v := range curlPassword(s[at:end]) {
+			// The word ends itself: an unclosed quote in it takes a ; or | that would end the
+			// command with it.
+			for _, v := range curlPassword(q, at, len(s)) {
 				out = append(out, span{at + v.from, at + v.to})
 			}
 		}
@@ -401,7 +568,8 @@ func commandEnd(s string) int {
 // curlPassword is what follows the first colon of the shell word rest opens with, whose quoted
 // and bare parts join. A quote that opens before the colon stays closed, and one that holds all
 // of the password stays around it.
-func curlPassword(rest string) []span {
+func curlPassword(q *quotes, start, stop int) []span {
+	rest := q.s[start:stop]
 	colon, i := -1, 0
 	// Of the quoted part that holds the colon: where what it holds ends, and where it ends.
 	var held, shut int
@@ -409,7 +577,7 @@ func curlPassword(rest string) []span {
 	var from, to, past int
 word:
 	for i < len(rest) {
-		if f, t, end, ok := quotedAt(rest[i:]); ok {
+		if f, t, end, ok := quotedAt(rest[i:]); ok && !q.closes(start+i) {
 			from, to, past = i+f, i+t, i+end
 			if at := strings.IndexByte(rest[from:to], ':'); colon < 0 && at >= 0 {
 				colon, held, shut = from+at, to, past
@@ -461,8 +629,8 @@ word:
 }
 
 // maskSpanning is text with what redact finds over more than one line blanked, byte for byte
-// and line for line, for a reader that redacts one line at a time: a private key block, and a
-// .netrc or curl password on a later line than what names it.
+// and line for line, for a reader that redacts one line at a time: a private key block, a .netrc
+// or curl password, and a value a continued line carries.
 func maskSpanning(text string) string {
 	b := []byte(text)
 	blank := func(from, to int) {
@@ -477,11 +645,32 @@ func maskSpanning(text string) string {
 			blank(m[0], m[1])
 		}
 	}
-	for _, v := range netrcValues(text) {
-		blank(v.from, v.to)
+	// A search hands this whole files, so each pattern runs only where it can find something.
+	if strings.Contains(text, "password") || strings.Contains(text, "PASSWORD") || strings.Contains(text, "Password") {
+		for _, v := range netrcValues(text) {
+			blank(v.from, v.to)
+		}
 	}
-	for _, v := range curlValues(text) {
-		blank(v.from, v.to)
+	if !strings.Contains(text, "\\\n") && !strings.Contains(text, "\\\r\n") {
+		return maskCurl(text, b, blank)
+	}
+	others := slices.Concat(valuesAfter(text, labelRE(), labelValue), valuesAfter(text, flagRE(), flagValue), authValues(text), cookieValues(text))
+	for _, v := range others {
+		// On its own line a value is redacted as that line is read.
+		above := strings.LastIndexByte(text[:v.from], '\n')
+		if strings.Contains(text[v.from:v.to], "\n") || above >= 0 && strings.HasSuffix(strings.TrimRight(text[:above], "\r"), `\`) {
+			blank(v.from, v.to)
+		}
+	}
+	return maskCurl(text, b, blank)
+}
+
+// maskCurl ends maskSpanning: a curl command's password on a later line than the command.
+func maskCurl(text string, b []byte, blank func(from, to int)) string {
+	if strings.Contains(text, "curl") {
+		for _, v := range curlValues(text) {
+			blank(v.from, v.to)
+		}
 	}
 	return string(b)
 }
