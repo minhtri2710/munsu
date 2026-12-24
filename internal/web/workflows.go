@@ -287,7 +287,7 @@ func workflowOf(run *formula.Run, note string) workflowView {
 		}
 		sv.Shown = sv.State
 		if kind == formula.KindApproval && s.State == formula.StateRunning && s.Sha != "" && s.Task != "" {
-			sv.Shown = "awaiting you"
+			sv.Shown, sv.Tone, v.Tone = "awaiting you", "warn", "warn"
 			rev := len(s.Attempts)
 			v.Decisions = append(v.Decisions, decisionForm{UUID: uuid, Run: run.ID, Step: s.ID, Of: s.Of,
 				Task: s.Task, TaskHref: sv.TaskHref, Sha: s.Sha, Handin: sv.Handin, Revision: rev})
