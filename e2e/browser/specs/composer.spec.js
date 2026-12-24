@@ -32,7 +32,7 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
   rig.munsu("stop", id, "--discard");
 });
 
-test("a draft outlives a reload and not the sign-in that typed it", async ({ page, rig, context, allowed }, info) => {
+test("a draft outlives a reload and not the sign-in that typed it", async ({ page, rig, context }, info) => {
   const id = "draft." + info.project.name;
   rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
   await signIn(page, rig);
@@ -46,8 +46,8 @@ test("a draft outlives a reload and not the sign-in that typed it", async ({ pag
   await page.reload();
   box = await open();
   await expect(box).toHaveValue("half a thought");
-  // The open page may read once more before it leaves, and is refused.
-  allowed.push(/status of 401/);
+  // Leave first: an open page that finds its sign-in gone goes to /login on its own.
+  await page.goto("about:blank");
   await context.clearCookies();
   await signIn(page, rig);
   box = await open();
