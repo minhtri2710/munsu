@@ -2,7 +2,7 @@
 // a time. A tab's body is placed over its pane rather than inside it, so moving a tab or splitting
 // a pane never builds it again and nothing typed in it is lost.
 import { html, render, api, startStream, useFeed, useMedia, useState, useEffect, useLayoutEffect, useReducer, useRef, useErrorBoundary, seatURL, onSignedOut } from "./lib.js";
-import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf } from "./kit.js";
+import { Overlays, Icon, IconBtn, Btn, Chip, Mark, Name, Empty, Outcome, openMenu, toneOf, RUN_TONE } from "./kit.js";
 import { Conversation, AccessSetting } from "./conversation.js";
 import { Composer, clearDrafts } from "./composer.js";
 import { Terminal } from "./terminal.js";
@@ -230,7 +230,7 @@ function Top({ phone, at }) {
   }
   const last = x.kind === "seat" || x.kind === "diff" ? title.split(" / ").pop() : x.seat;
   return html`<header id="top">${!ws.side && html`<${IconBtn} icon="side" label="Show the tree" onClick=${() => change(() => { ws.side = true; })} />`}
-    <h1 class="crumbs">${run ? html`<span>${run.project}</span><${Icon} name="chev" />${last ? html`<button type="button" class="crumb" title=${idOf(run)} onClick=${() => open(taskURL(run.id, run.live ? "" : run.uuid))}><${Name} text=${nameOf(run)} /></button><${Icon} name="chev" /><b>${last}</b>` : html`<b title=${idOf(run)}><${Name} text=${nameOf(run)} /></b>`}<${Chip} tone=${{ live: "ok", bad: "bad", warn: "warn", notice: "run" }[run.tone] || "quiet"}>${run.title}<//>` : html`<b>${title}</b>`}</h1>
+    <h1 class="crumbs">${run ? html`<span>${run.project}</span><${Icon} name="chev" />${last ? html`<button type="button" class="crumb" title=${idOf(run)} onClick=${() => open(taskURL(run.id, run.live ? "" : run.uuid))}><${Name} text=${nameOf(run)} /></button><${Icon} name="chev" /><b>${last}</b>` : html`<b title=${idOf(run)}><${Name} text=${nameOf(run)} /></b>`}<${Chip} tone=${RUN_TONE[run.tone] || "quiet"}>${run.title}<//>` : html`<b>${title}</b>`}</h1>
     ${changes}</header>`;
 }
 
