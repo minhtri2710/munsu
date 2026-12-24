@@ -419,7 +419,9 @@ its fingerprint, the one-time code and its 5-minute expiry. In short:
   name. The confirm page does not use the code up, so a link preview cannot; confirming does.
 - The device gets its own token in a `munsu_device` cookie (`HttpOnly`, `Secure`,
   `SameSite=Strict`, 400 days). munsu keeps only the token's SHA-256 in `~/.munsu/devices.yaml`.
-- Five wrong codes from one address in a minute are refused with `429` for the next minute.
+- Five wrong codes from one address in a minute are refused with `429` for the next minute. Opening
+  a pairing link with a wrong code counts too, so a link on another site can delay pairing from your
+  address by a minute; it uses up no code.
 - The **Devices** page on this machine mints more codes with **Pair a device**,
   as a QR code and a link. A paired device gets `403` for it, and an unpaired one `401`.
 
