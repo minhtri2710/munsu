@@ -112,7 +112,8 @@ other pages, and a tab fills the screen.
 
 **New task** is `munsu start <id> --project P -m BRIEF [--layout L] [--harness H]`: the project is
 chosen from `config.yaml`'s projects. Like the CLI, it refuses with `409` while the home's watcher is
-not ready, which the dialog says at its top; with no project it shows only the `munsu init` step. A task the queue holds shows in the tree as queued.
+not ready, which the dialog says at its top; with no project it shows only the `munsu init` step. A task the queue holds shows in the tree as queued,
+with what it waits for; it waits on you only when it never starts by itself.
 
 **Live updates.** A window holds one event stream, which carries the tree, read again every 2 seconds
 and sent when it changed, and the conversations, terminals and journals on screen. serve allows 12 live

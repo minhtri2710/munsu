@@ -441,12 +441,17 @@ func queuedCard(k task.QueueItem) card {
 	case task.QueueFailed:
 		c.State, c.Tone = "its start failed", "bad"
 	case task.QueueBlocked:
-		c.State, c.Tone = "blocked", "warn"
+		c.State = "waits: " + strings.Join(k.Blocked, "; ")
+		if k.Stuck {
+			c.State, c.Tone = "never starts by itself: "+strings.Join(k.Blocked, "; "), "warn"
+		}
 	}
 	if len(k.After) > 0 {
 		c.Hints = append(c.Hints, "after "+strings.Join(k.After, ", "))
 	}
-	c.Warn = append(c.Warn, k.Blocked...)
+	if k.State != task.QueueBlocked {
+		c.Warn = append(c.Warn, k.Blocked...)
+	}
 	return c
 }
 

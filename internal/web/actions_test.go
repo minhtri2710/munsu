@@ -517,9 +517,12 @@ func TestTaskActions(t *testing.T) {
 			gate(false, "", false)()
 			noErr(t, store.WriteYAML(r.h.Queue(), []map[string]any{
 				{"id": "next.one", "uuid": "u-q1", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "harness": "fake"},
-				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"}}))
-		}, board, 200, []string{in("ready"), in("queued"), "\"id\":\"next.one\",\"uuid\":\"\"", "\"live\":false,\"queued\":\"ready\"", "\"id\":\"bad.one\"", "\"queued\":\"failed\"", "its seat did not spawn"}, nil},
-		{"overview counts the queued starts, and links a failed one by its id", nil, home, 200, []string{"queued</dt><dd>2<", ">bad.one</a>"}, nil},
+				{"id": "bad.one", "uuid": "u-q2", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "failure": "its seat did not spawn"},
+				{"id": "then.one", "uuid": "u-q3", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "after": []map[string]string{{"id": "next.one", "uuid": "u-q1"}}},
+				{"id": "stuck.one", "uuid": "u-q4", "brief": "b", "layout": "solo", "project": "app", "host": "tmux", "after": []map[string]string{{"id": "bad.one", "uuid": "u-q2"}}}}))
+		}, board, 200, []string{in("ready"), in("queued"), "\"id\":\"next.one\",\"uuid\":\"\"", "\"live\":false,\"queued\":\"ready\"", "\"id\":\"bad.one\"", "\"queued\":\"failed\"", "its seat did not spawn",
+			"\"state\":\"waits: next.one is queued\",\"sha\":\"\",\"needs\":[]", "\"needs\":[\"never starts by itself: bad.one is queued\"]"}, nil},
+		{"overview counts the queued starts, and links those that never start by their ids", nil, home, 200, []string{"queued</dt><dd>4<", ">bad.one</a>", ">stuck.one</a>"}, []string{">then.one</a>"}},
 		{"task page links each seat's page on its run", nil, func() call { return call{"GET", "/tasks/fix.login", nil, nil} }, 200,
 			[]string{"href=\"/tasks/fix.login/seats/soldier-1?uuid={run}\""}, nil},
 		{"seat page shows its generation, policy and capabilities", nil, func() call { return call{"GET", "/tasks/fix.login/seats/soldier-1", nil, nil} }, 200,
