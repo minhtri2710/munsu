@@ -181,7 +181,7 @@ export function Side() {
 
 function Card({ run, kids }) {
   const need = run.needs[0], agent = (r, s, child) => html`<button type="button" class=${"t-agent" + (child ? " child" : "")} onClick=${() => open(seatURL(r.id, s.name))} aria-label=${r.id + "/" + s.name + ", " + s.harness + ", " + s.label}>
-    <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${child ? r.id + " · " + s.name : s.name}</span><${Chip} tone=${toneOf(s.state)}>${s.label}<//><${Icon} name="chev" /></button>`;
+    <${Mark} kind=${s.harness} state=${s.state} /><span class="name">${child ? r.id + " · " + s.name : s.name}</span><${Chip} tone=${s.state === "done" ? "quiet" : toneOf(s.state)}>${s.label}<//><${Icon} name="chev" /></button>`;
   return html`<article class=${"t-card" + (need ? " needs" : "")}>
     <button type="button" class="t-main" onClick=${() => open(taskURL(run.id))} aria-label=${run.id + ", " + run.title + (need ? ", needs you: " + need : "")}><${Mark} kind="task" state=${taskState(run)} size="lg" />
       <span class="t-text"><b>${run.id}</b><span class="chips"><${Chip} tone=${need ? (run.tone === "bad" ? "bad" : "warn") : toneOf(taskState(run))}>${need || run.title}<//></span><span class="muted">${run.project}${run.layout ? " · " + run.layout : ""}</span></span></button>

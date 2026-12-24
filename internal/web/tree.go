@@ -238,7 +238,8 @@ func (s *server) treeRunOf(c card, reports func(harness string) bool) treeRun {
 	}
 	r.Parent, r.Needs = c.run.Parent, s.runNeeds(*c.run)
 	if c.Lane == laneChanges {
-		r.Needs = append(r.Needs, c.State)
+		// The failed round leads: a row and a card show the first alone.
+		r.Needs = append([]string{c.State}, r.Needs...)
 	}
 	for _, sv := range c.run.Seats {
 		if sv.State != snapshot.SeatRetired {

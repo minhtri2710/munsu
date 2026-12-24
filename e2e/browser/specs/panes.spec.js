@@ -60,6 +60,16 @@ test("a task that waits shows in the filters and the banner", async ({ page, rig
   await show.getByRole("button", { name: /^Needs you/ }).click();
   await expect(task(page, info, id)).toHaveCount(0);
   await checkView(page, info, "filter-needs-you");
+  if (info.project.name === "desktop") {
+    // The narrower tree of a smaller window still holds every filter.
+    const size = page.viewportSize();
+    for (const width of [768, 1024]) {
+      await page.setViewportSize({ width, height: 900 });
+      const spill = await show.evaluate((el) => el.lastElementChild.getBoundingClientRect().right - el.getBoundingClientRect().right);
+      expect(spill, "the filters spill out at " + width).toBeLessThanOrEqual(0);
+    }
+    await page.setViewportSize(size);
+  }
   await show.getByRole("button", { name: /^All/ }).click();
   await agent(page, info, id, "soldier-1").click();
   const banner = page.getByRole("region", { name: "Waiting on you" });

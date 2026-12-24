@@ -480,6 +480,11 @@ func TestTaskActions(t *testing.T) {
 		{"dismiss of another run is refused", nil, func() call {
 			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {task.NewUUID()}, "sha": {r.sha}, "reason": {"the retry is intended"}}}
 		}, 409, []string{"not the live run"}, []string{"FAIL dismissed"}},
+		{"a failed round leads what the run waits for", func() {
+			box := live().SeatDir(taskdir.Lead).Inbox()
+			noErr(t, os.MkdirAll(box, 0o700))
+			noErr(t, os.WriteFile(filepath.Join(box, "m9"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("done\n")), 0o600))
+		}, board, 200, []string{in("changes"), "\"needs\":[\"round 1 failed on " + short(r.sha) + "\",", "1 message to you, not acked"}, nil},
 		{"dismiss on another sha is refused", nil, func() call {
 			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {uuid()}, "sha": {zero}, "reason": {"the retry is intended"}}}
 		}, 409, []string{">Why<", "not " + zero, ">Next step<", "offers a Dismiss form", "Or in a terminal", "dismiss on the sha it reviewed"}, nil},

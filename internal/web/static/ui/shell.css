@@ -135,6 +135,10 @@
   .frame, .frame.panel { grid-template: "side top" 44px "side panes" minmax(0, 1fr) / 264px minmax(0, 1fr); }
   .frame.no-side, .frame.no-side.panel { grid-template-columns: 0 minmax(0, 1fr); }
 }
+@media (min-width: 760px) and (max-width: 1099px) {
+  #side > .seg { gap: 0; }
+  #side > .seg button { gap: 3px; padding: 0 3px; font-size: 11.5px; letter-spacing: -.1px; }
+}
 @media (pointer: coarse) {
   .tree .row, .tree-empty { min-height: 44px; }
   .acts { display: flex; }
