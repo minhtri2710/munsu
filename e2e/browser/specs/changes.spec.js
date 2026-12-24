@@ -144,3 +144,27 @@ test("the changes panel moves only when a person asks", async ({ page, rig }, in
 
   rig.munsu("stop", id, "--discard");
 });
+
+// A hand-in the required checks hold back says so where the person looks, until one is taken.
+test("a blocked hand-in shows why until a good one is taken", async ({ page, rig }, info) => {
+  const id = "blocked." + info.project.name;
+  rig.munsu("start", id, "--project", "app", "-m",
+    "soldier: git rm -q README && git commit -qm drop && munsu done -m drop\n" +
+    "soldier-bell: grep -q 'restore the readme' \"$FAKE_DIR/inbox\" && test ! -e README && { echo back > README && git add README && git commit -qm back && munsu done -m back; }");
+  await signIn(page, rig);
+  await page.goto(rig.base + "/tasks/" + id);
+  const next = page.locator(".tab-body:not([hidden]) .next");
+  await expect(next).toContainText("is blocked by required checks: readme (exit 1)", { timeout: 90_000 });
+  await expect(page.locator(".tab-body:not([hidden])").getByRole("button", { name: "Open a review round" })).not.toHaveClass(/primary/);
+  await page.getByRole("button", { name: "Changes and review" }).click();
+  const panel = page.locator(info.project.name === "phone" ? "#sheet" : "#panel");
+  await expect(panel).toContainText("is blocked by required checks: readme (exit 1)");
+  await expect(panel).not.toContainText("No hand-in yet");
+  await checkView(page, info, "changes-blocked");
+
+  rig.munsu("send", id + "/soldier-1", "restore the readme");
+  await expect(panel.getByRole("button", { name: /README/ })).toBeVisible({ timeout: 90_000 });
+  await expect(panel).not.toContainText("blocked by required checks");
+
+  rig.munsu("stop", id, "--discard");
+});

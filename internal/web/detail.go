@@ -51,6 +51,8 @@ type detailView struct {
 	Unreviewed string
 	// HandedIn is the latest hand-in the watcher took, "" for none.
 	HandedIn string
+	// Blocked is the hand-in required checks hold back, nil for none.
+	Blocked *task.Blocked
 	// Events is the journal stream the page follows, "" when the host mounts none.
 	Events string
 	Seats  []seatRow
@@ -122,6 +124,11 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 	} else {
 		v.HandedIn = sha
 	}
+	if v.Live {
+		if v.Blocked, err = task.BlockedHandin(e, t.ID, t.UUID); err != nil {
+			v.Notes = append(v.Notes, "a hand-in the checks may hold back cannot be read: "+oneLine(err.Error()))
+		}
+	}
 	for _, o := range t.Observed {
 		v.Observed = append(v.Observed, observedRow{Name: o.Name, Adapter: o.Adapter, State: o.State, Tone: map[string]string{task.ObsLive: "quiet", task.ObsGone: "bad", task.ObsUnknown: "warn"}[o.State],
 			Where: o.Where, Cwd: o.Cwd, PID: o.PID, Note: o.Error})
@@ -169,6 +176,10 @@ func (s *server) view(e task.Env, cfgErr error, id, pin string) (detailView, err
 func (v detailView) Next() string {
 	if !v.Live {
 		return ""
+	}
+	// No hand-in was taken since it, so it is the newest thing to act on.
+	if b := v.Blocked; b != nil {
+		return upperFirst(b.Why()) + ". Send the writer what to fix, then it hands in a new commit."
 	}
 	if v.Unreviewed != "" {
 		return "Hand-in " + short(v.Unreviewed) + " is unreviewed: read its diff and checks, then open a review round."
@@ -309,4 +320,11 @@ func (ws *warnings) all() []string {
 	ws.mu.Lock()
 	defer ws.mu.Unlock()
 	return append([]string(nil), ws.lines...)
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
 }

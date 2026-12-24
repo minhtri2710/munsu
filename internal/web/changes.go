@@ -24,6 +24,7 @@ type changesBody struct {
 	Base        string               `json:"base"`
 	Latest      string               `json:"latest"`
 	Next        string               `json:"next"`
+	Blocked     *task.Blocked        `json:"blocked"`
 	Notes       []string             `json:"notes"`
 	Shas        []task.HandInSha     `json:"shas"`
 	Files       []task.ChangedFile   `json:"files"`
@@ -134,7 +135,7 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 		s.jsonFail(w, r, err)
 		return
 	}
-	b := changesBody{Task: c.ID, UUID: c.UUID, Live: c.Live, Sha: c.Sha, Base: c.Base, Latest: c.Latest, Next: v.Next(),
+	b := changesBody{Task: c.ID, UUID: c.UUID, Live: c.Live, Sha: c.Sha, Base: c.Base, Latest: c.Latest, Next: v.Next(), Blocked: v.Blocked,
 		Notes: append([]string{}, v.Notes...), Shas: c.Shas, Files: c.Files, FilesCut: c.FilesCut,
 		Rounds: []roundBody{}, Uncommitted: append([]task.Uncommitted{}, c.Uncommitted...), Decisions: []decisionBody{}}
 	for _, rd := range v.Rounds {

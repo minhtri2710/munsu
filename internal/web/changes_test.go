@@ -75,6 +75,24 @@ func TestChangesRoutes(t *testing.T) {
 			t.Errorf("required %s: %d %s, want the gate %s over a passed record", c.command, code, body, c.state)
 		}
 	}
+	// A hand-in the checks hold back shows on the task page, the tree and the panel until they pass.
+	noErr(t, os.WriteFile(r.h.Config(), []byte(string(config)+"    required_checks:\n      - {name: lint, command: [lint, it]}\n"), 0o600))
+	answered := tk.SeatDir("soldier-1").AnsweredHandin()
+	noErr(t, tk.Dir().Mkdir(answered))
+	noErr(t, tk.Dir().WriteYAML(filepath.Join(answered, "r1"), taskdir.Answer{Handin: taskdir.Handin{Sha: sha}, Result: "refused: required checks blocked it"}))
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{{"blocked", false}, {"passed", true}} {
+		noErr(t, tk.Dir().WriteChecks(taskdir.CheckRecord{UUID: tk.UUID, Sha: sha, Passed: c.ok, Results: []taskdir.CheckResult{{Name: "lint", Command: []string{"lint", "it"}, OK: c.ok, ExitCode: map[bool]int{false: 2}[c.ok]}}}))
+		why := "blocked by required checks: lint (exit 2)"
+		for path, mark := range map[string]string{"/tasks/fix.login": why, "/ui/tree": why, "/": why, page: "\"blocked\":{"} {
+			_, body := do(t, browser, r.srv, call{"GET", path, nil, nil})
+			if strings.Contains(body, mark) == c.ok {
+				t.Errorf("%s: %s shows %q: %v", c.name, path, mark, !c.ok)
+			}
+		}
+	}
 	noErr(t, os.WriteFile(r.h.Config(), config, 0o600))
 
 	// An approval step of the task's workflow now awaits the lead on this hand-in.

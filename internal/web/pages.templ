@@ -553,7 +553,7 @@ templ taskState(v detailView) {
 				<div class="actions">
 					<form method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/review") } hx-post={ "/tasks/" + v.ID + "/review" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 						<input type="hidden" name="uuid" value={ v.UUID }/>
-						<button type="submit" class="primary">Open a review round</button>
+						<button type="submit" class={ templ.KV("primary", v.Blocked == nil), templ.KV("quiet", v.Blocked != nil) }>Open a review round</button>
 					</form>
 					<form id="stop-preview" hx-preserve class="stop-form" method="post" action={ templ.SafeURL("/tasks/" + v.ID + "/stop/preview") } hx-post={ "/tasks/" + v.ID + "/stop/preview" } hx-target="#outcome" hx-swap="innerHTML" hx-disabled-elt="find button">
 						<label class="check"><input type="checkbox" name="discard" value="1"/> <span>drop unmerged work</span></label>

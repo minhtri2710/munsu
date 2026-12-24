@@ -127,6 +127,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
         </select></label>`}
     </div>
     ${error && html`<${Outcome} data=${error} />`}
+    ${b.blocked && html`<p class="need" role="status"><${Icon} name="alert" /><span>Hand-in <code title=${b.blocked.sha}>${short(b.blocked.sha)}</code> is blocked by required checks: ${b.blocked.checks.join(", ")}. It is not taken, so it has no diff here.</span></p>`}
     ${newer && html`<p class="need" role="status"><${Icon} name="alert" /><span>A newer hand-in, <code>${short(b.latest)}</code>, is in.</span><${Btn} kind="sm" onClick=${() => pick(b.latest)}>Show it<//></p>`}
     ${b.uncommitted.map((u) => html`<p class="need" key=${u.seat}><${Icon} name="alert" /><span>${u.error ? (u.seat || "A tree") + ": uncommitted work cannot be read: " + u.error : u.seat + " has " + u.count + " uncommitted " + (u.count === 1 ? "file" : "files") + ". They are not part of this hand-in."}</span></p>`)}
     ${b.decisions.map((d) => html`<section class="card warn-edge" aria-label="Approval" key=${d.run + d.step}>
@@ -137,7 +138,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
     ${b.notes.map((n) => html`<p class="need" key=${n}><${Icon} name="alert" /><span>${n}</span></p>`)}
     <${Outcome} data=${answer} />
     ${tab === "changes" ? html`
-      ${!b.sha ? html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
+      ${!b.sha ? b.blocked ? null : html`<${Empty} title="No hand-in yet"><p>Changes show here once a seat hands in a commit. Uncommitted work is not handed in.</p><//>` : html`
         <p class="sum">${b.files.length} ${b.files.length === 1 ? "file" : "files"}<span class="add">+${add}</span><span class="del">−${del}</span></p>
         ${b.filesCut && html`<p class="need"><${Icon} name="alert" /><span>${b.filesCut}</span></p>`}
         <ul class="files">${b.files.map((f) => html`<li key=${f.path}><${FileRow} f=${f} onOpen=${() => show(f)} /></li>`)}</ul>`}

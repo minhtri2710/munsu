@@ -296,7 +296,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	for _, n := range snapshot.Needs(snap) {
 		v.Attention = append(v.Attention, need{n.Task, n.Line})
 	}
-	v.Stats.Needs, v.Stats.Spent = len(v.Attention), spentStat(snap.Tasks)
+	v.Stats.Spent = spentStat(snap.Tasks)
 	var cards []card
 	for _, t := range snap.Tasks {
 		if t.State != "live" {
@@ -308,8 +308,13 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 				v.Stats.Seats++
 			}
 		}
-		cards = append(cards, liveCard(e, t))
+		c := liveCard(e, t)
+		if b := s.blocked(e, c); b != "" {
+			v.Attention = append(v.Attention, need{t.ID, b})
+		}
+		cards = append(cards, c)
 	}
+	v.Stats.Needs = len(v.Attention)
 	if cfgErr != nil {
 		v.QueueNote = "config.yaml does not load, so the queue cannot be read"
 	} else if q, qerr := task.Queue(e); qerr != nil {
