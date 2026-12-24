@@ -156,6 +156,16 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 // exits, by SIGPIPE, TERM or a write error, is not an error. Output within limit is trimmed as Run
 // trims it.
 func (g Git) RunLimit(ctx context.Context, limit int, args ...string) (out string, truncated bool, err error) {
+	out, truncated, err = g.RunRaw(ctx, limit, args...)
+	if !truncated {
+		out = strings.TrimSpace(out)
+	}
+	return out, truncated, err
+}
+
+// RunRaw is RunLimit that leaves output within limit untrimmed too: a patch's last lines may end
+// in the whitespace the change is about.
+func (g Git) RunRaw(ctx context.Context, limit int, args ...string) (out string, truncated bool, err error) {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	cmd, err := g.command(ctx, args)
@@ -173,7 +183,7 @@ func (g Git) RunLimit(ctx context.Context, limit int, args ...string) (out strin
 	if err := gitError(args, err, &stderr); err != nil {
 		return "", false, err
 	}
-	return strings.TrimSpace(string(w.b)), false, nil
+	return string(w.b), false, nil
 }
 
 // errCapped ends the copy of git's stdout into a full capped, which closes the pipe.
