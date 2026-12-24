@@ -34,6 +34,18 @@ test("the composer sends a message with a pasted-in file and an @ name", async (
     await expect(send).toBeEnabled();
   }
 
+  // Long names are cut, not the row: each file and the send button stay on screen.
+  const long = Array.from({ length: 6 }, (_, i) => ({ name: "Screenshot 2026-12-24 at 11.33.2" + i + " checkout page error state.png", mimeType: "image/png", buffer: Buffer.from("x") }));
+  await page.locator(".composer input[type=file]").setInputFiles(long);
+  for (const f of long) await expect(page.getByRole("button", { name: "Remove " + f.name })).toBeVisible();
+  await expect(send).toBeInViewport({ ratio: 1 });
+  for (const f of long) {
+    const b = await page.getByRole("button", { name: "Remove " + f.name }).boundingBox();
+    expect(b.x + b.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
+  await checkView(page, info, "composer-files");
+  for (const f of long) await page.getByRole("button", { name: "Remove " + f.name }).click();
+
   let sends = 0;
   page.on("request", (r) => { if (r.url().endsWith("/send")) sends++; });
   await send.click();
