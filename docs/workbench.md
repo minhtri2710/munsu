@@ -236,6 +236,7 @@ It is known to miss:
 - a value that starts with `-` after a flag, or what follows an unquoted `;`;
 - two kinds of quoted part joined in a cookie or `Digest` parameter;
 - part of a value where shell quoting is broken;
+- a value of digits and a comma, then text that reads as the next key, as in `8402,xKm=3pQ9`;
 - `curl -b` and `--cookie`, `sshpass -p`, `mysql -p`, `docker login -p`, `--auth user:pass`;
 - a `.netrc` password written before its login, a YAML block, and a password told in a sentence.
 
