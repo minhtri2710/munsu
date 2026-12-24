@@ -201,8 +201,27 @@ func TestHub(t *testing.T) {
 	permitted.Store(false)
 	nextEvent(t, in, `"key":"6"`, "refused", "not allowed now")
 
-	// One channel past the cap is refused, the last within it is not.
+	// A view that never closes holds its own seat, not another's.
 	permitted.Store(true)
+	hold := make(chan struct{})
+	s.channels["deaf"] = func(context.Context, who, channel) (feed, *notice) {
+		return feed{run: func(_ context.Context, send func(string, any) bool) { send("page", "deaf"); <-hold }}, nil
+	}
+	w2, end2 := window(t, browser, srv.URL, nil)
+	defer end2()
+	conn2 := connOf(t, nextEvent(t, w2, "conn"))
+	s.hub.of(conn2, whoOfOnly(s)).wait = 50 * time.Millisecond
+	set(browser, conn2, same, 1, channel{Key: "a", Kind: "deaf", Task: "d", Seat: "x"})
+	nextEvent(t, w2, `"key":"a"`, "deaf")
+	set(browser, conn2, same, 2, channel{Key: "b", Kind: "view", Task: "d", Seat: "x"}, channel{Key: "c", Kind: "view", Task: "d", Seat: "y"})
+	nextEvent(t, w2, `"key":"c"`, "open-")
+	nextEvent(t, w2, `"key":"b"`, "refused", "not closed yet")
+	close(hold)
+	end2()
+	for range w2 {
+	}
+
+	// One channel past the cap is refused, the last within it is not.
 	var many []channel
 	for i := range hubChannels + 1 {
 		many = append(many, channel{Key: fmt.Sprint("m", i), Kind: "view", Task: "t", Seat: fmt.Sprint("s", i)})
@@ -231,12 +250,26 @@ func TestHub(t *testing.T) {
 	nextEvent(t, in, "end", "signedOut")
 	for range in {
 	}
+	// The first window's views closed before its stream did; the second's end by themselves.
+	for end := time.Now().Add(5 * time.Second); open.Load() != 0 && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if n := open.Load(); n != 0 {
 		t.Errorf("%d views left open after the stream ended", n)
 	}
 	if s.hub.of(conn, who{}) != nil {
 		t.Error("the ended stream is still registered")
 	}
+}
+
+// whoOfOnly is the one signed-in session of s.
+func whoOfOnly(s *server) who {
+	s.sessions.mu.Lock()
+	defer s.sessions.mu.Unlock()
+	for id := range s.sessions.ids {
+		return who{session: id}
+	}
+	return who{}
 }
 
 // TestTurnState: a seat shows only what its records prove, and unknown otherwise.
@@ -285,12 +318,32 @@ func TestWorkspacePage(t *testing.T) {
 	if res.StatusCode != 200 || res.Header.Get("Content-Security-Policy") != csp || strings.Contains(body, "style=") {
 		t.Fatalf("workspace: %d %v", res.StatusCode, res.Header)
 	}
+	mark := res.Header.Get(principalHeader)
+	if mark == "" || !strings.Contains(body, `content="`+mark+`"`) {
+		t.Errorf("the page does not carry its principal's marker %q", mark)
+	}
 	for _, a := range append(uiAssets(".js"), uiAssets(".css")...) {
 		if !strings.Contains(body, `href="`+assetURL(a)+`"`) {
 			t.Errorf("the page does not name %s", a)
 		}
 	}
 	_, body = do(t, client(t), srv.URL, call{"GET", "/ui/tree", auth, nil})
+	// Two sign-ins differ, one stays the same, and neither marker holds the session id.
+	marks := map[string]bool{}
+	for range 2 {
+		c := client(t)
+		do(t, c, srv.URL, call{"POST", "/login", map[string]string{"Origin": srv.URL}, url.Values{"token": {token}}})
+		a, _ := do(t, c, srv.URL, call{"GET", "/ui/tree", nil, nil})
+		b, _ := do(t, c, srv.URL, call{"GET", "/ui/tree", nil, nil})
+		m := a.Header.Get(principalHeader)
+		if m == "" || m != b.Header.Get(principalHeader) || strings.Contains(a.Request.Header.Get("Cookie"), m) {
+			t.Errorf("marker %q of one sign-in", m)
+		}
+		marks[m] = true
+	}
+	if len(marks) != 2 {
+		t.Errorf("markers of two sign-ins: %v", marks)
+	}
 	var v treeView
 	noErr(t, json.Unmarshal([]byte(body), &v))
 	if len(v.Runs) != 1 || v.Runs[0].ID != "fix.login" || v.Runs[0].UUID != "u-1" || !v.Runs[0].Live || len(v.Runs[0].Observed) != 1 || len(v.Notes) == 0 {

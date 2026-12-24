@@ -55,13 +55,14 @@ templ head(title string, term bool) {
 
 // workspacePage is the workspace: one document for every tab's URL, drawn by ui/shell.js. Its
 // modules are named up front so they load at once rather than import by import.
-templ workspacePage(title string) {
+templ workspacePage(title, principal string) {
 	<!DOCTYPE html>
 	<html lang="en">
 		<head>
 			<meta charset="utf-8"/>
 			<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"/>
 			<meta name="color-scheme" content="dark light"/>
+			<meta name="munsu-principal" content={ principal }/>
 			<title>{ title } · munsu</title>
 			<link rel="manifest" href={ assetURL("app.webmanifest") }/>
 			<link rel="apple-touch-icon" href={ assetURL("icon-192.png") }/>
