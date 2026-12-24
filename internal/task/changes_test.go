@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/refusal"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/taskdir"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // TestChanges lists one hand-in's files by what git did to them and opens one file's diff with
@@ -83,6 +85,32 @@ func TestChanges(t *testing.T) {
 	if len(c.Uncommitted) != 1 || c.Uncommitted[0].Count != 1 || got["dirty.txt"].Path != "" {
 		t.Errorf("uncommitted: %+v", c.Uncommitted)
 	}
+
+	// The recorded tree is the seat's to rewrite: a link to another repository is not counted.
+	other := filepath.Join(t.TempDir(), "other")
+	noErr(t, os.MkdirAll(other, 0o700))
+	git(t, other, "init", "-q")
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "other")
+	noErr(t, os.WriteFile(filepath.Join(other, "private"), nil, 0o600))
+	noErr(t, os.Rename(tree, tree+".kept"))
+	noErr(t, os.Symlink(other, tree))
+	swapped, err := Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if len(swapped.Uncommitted) != 1 || swapped.Uncommitted[0].Count != 0 || swapped.Uncommitted[0].Error == "" {
+		t.Errorf("a swapped tree: %+v", swapped.Uncommitted)
+	}
+	noErr(t, os.Remove(tree))
+	noErr(t, os.Rename(tree+".kept", tree))
+	// Nor is another repository named by a record that claims the seat works in the primary.
+	record := *s
+	record.Provider, record.Tree.Path = worktree.Direct, other
+	noErr(t, store.WriteYAML(tk.SeatDir(tk.HandinSeat()).SeatYAML(), record))
+	claimed, err := Changes(ctx, f.e, "t1", "", "")
+	noErr(t, err)
+	if len(claimed.Uncommitted) != 1 || claimed.Uncommitted[0].Count != 0 || !strings.Contains(claimed.Uncommitted[0].Error, "is not the primary") {
+		t.Errorf("a claimed primary: %+v", claimed.Uncommitted)
+	}
+	noErr(t, store.WriteYAML(tk.SeatDir(tk.HandinSeat()).SeatYAML(), *s))
 
 	diff := func(path string) FileDiff {
 		t.Helper()

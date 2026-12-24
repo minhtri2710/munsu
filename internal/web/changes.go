@@ -146,7 +146,7 @@ func (s *server) changes(w http.ResponseWriter, r *http.Request) {
 	if h := c.HandIn; h != nil {
 		b.Evidence, b.Checks = &h.Evidence, checksOf(*h)
 		if c.Live && h.Evidence.Workflow != "" {
-			d, note := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID)
+			d, note := s.awaiting(e, h.Evidence.Workflow, c.ID, c.UUID, c.Sha)
 			b.Decisions = append(b.Decisions, d...)
 			if note != "" {
 				b.Notes = append(b.Notes, note)
@@ -175,9 +175,9 @@ func (s *server) changesFile(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, d)
 }
 
-// awaiting is the approval steps of workflow, <run>/<step>, that await the lead on this run of
-// task id; note is why the workflow does not read.
-func (s *server) awaiting(e task.Env, workflow, id, uuid string) ([]decisionBody, string) {
+// awaiting is the approval steps of workflow, <run>/<step>, that await the lead on hand-in sha of
+// this run of task id, so a view of one hand-in never offers to decide another; note is why the workflow does not read.
+func (s *server) awaiting(e task.Env, workflow, id, uuid, sha string) ([]decisionBody, string) {
 	runID, _, _ := strings.Cut(workflow, "/")
 	if !formula.ValidRunID(runID) {
 		return nil, "the task's workflow " + workflow + " names no run"
@@ -189,7 +189,7 @@ func (s *server) awaiting(e task.Env, workflow, id, uuid string) ([]decisionBody
 	}
 	var out []decisionBody
 	for _, d := range workflowOf(run, "").Decisions {
-		if d.Task != id {
+		if d.Task != id || d.Sha != sha {
 			continue
 		}
 		for _, st := range run.Steps {
