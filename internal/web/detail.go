@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -80,10 +81,12 @@ func (s *server) detail(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := s.view(e, cfgErr, id, pin)
 	if errors.As(err, new(*store.NoTask)) && r.Header.Get("HX-Request") != "" {
-		// A start has the id but no record yet. An answer here would take the place of the section
-		// that refreshes, for good; without one the page stays and asks again.
-		w.WriteHeader(http.StatusNoContent)
-		return
+		// A start makes the id's directory before its record. An answer in between would take the
+		// place of the section that refreshes, for good; without one the page stays and asks again.
+		if _, serr := os.Lstat(s.cfg.Home.Tasks(id)); serr == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
 	}
 	if err != nil {
 		status, o := s.classify(r, "Task "+id, err)
