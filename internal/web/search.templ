@@ -52,7 +52,7 @@ templ searchPage(v searchView) {
 								<span class="journal-who">{ h.Seat }</span>
 							}
 							if !h.At.IsZero() {
-								<time class="journal-time" datetime={ h.At.Format(time.RFC3339) }>{ h.At.UTC().Format("2006-01-02 15:04:05") }</time>
+								<time class="journal-time" datetime={ h.At.Format(time.RFC3339) }>{ when(h.At) }</time>
 							}
 							<span class="journal-detail">{ h.Excerpt }</span>
 						</li>

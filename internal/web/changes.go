@@ -210,7 +210,7 @@ func checksOf(h task.HandInView) *checksBody {
 	case h.ChecksUnreadable != "":
 		b.Note = "the checks record cannot be read: " + h.ChecksUnreadable
 	case c != nil:
-		b.Passed, b.At = c.Passed, c.At.UTC().Format("2006-01-02 15:04:05 UTC")
+		b.Passed, b.At = c.Passed, when(c.At)
 		if c.UUID != h.UUID || c.Sha != h.Sha {
 			b.Note = "this record was written for another run or sha (uuid " + c.UUID + ", sha " + c.Sha + "), so the review gate does not count it"
 		}

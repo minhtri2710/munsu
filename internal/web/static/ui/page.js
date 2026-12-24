@@ -234,10 +234,17 @@ function cell(tag, cls, text) {
   return el;
 }
 
-function row(ev) {
+// when is ev's time as serve's pages show it: its local time, zone minutes from UTC.
+function when(at, zone) {
+  if (isNaN(at)) return "";
+  const local = new Date(at.getTime() + zone * 60000).toISOString(), off = Math.abs(zone), two = (n) => String(n).padStart(2, "0");
+  return local.slice(0, 10) + " " + local.slice(11, 19) + " " + (zone < 0 ? "-" : "+") + two(Math.floor(off / 60)) + ":" + two(off % 60);
+}
+
+function row(ev, zone) {
   const li = cell("li", "journal-row", ""), at = new Date(ev.time);
   li.dataset.seq = String(ev.seq);
-  const time = cell("time", "journal-time", isNaN(at) ? "" : at.toLocaleTimeString());
+  const time = cell("time", "journal-time", when(at, zone));
   time.dateTime = ev.time;
   li.append(time, cell("span", "journal-kind", ev.kind));
   const who = [ev.seat, ev.round && "round " + ev.round, ev.exchange].filter(Boolean);
@@ -312,14 +319,14 @@ export function Page({ path, visible, beat, open, go, moved, onTitle, onDirty })
       if (log.kind === "journal") {
         if (ev.seq <= log.last) return;
         log.last = ev.seq;
-        list.append(row(ev));
+        list.append(row(ev, Number(log.el.dataset.zone)));
         journal();
         return;
       }
       const key = ev.uuid + ":" + ev.seq;
       if (log.seen.has(key)) return;
       log.seen.add(key);
-      const li = row(ev), a = cell("a", "link mono", ev.task);
+      const li = row(ev, Number(log.el.dataset.zone)), a = cell("a", "link mono", ev.task);
       li.dataset.run = ev.uuid;
       a.href = "/tasks/" + encodeURIComponent(ev.task) + "?uuid=" + encodeURIComponent(ev.uuid);
       li.firstChild.after(a);

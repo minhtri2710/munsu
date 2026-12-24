@@ -1,6 +1,9 @@
 package web
 
-import "net/url"
+import (
+	"net/url"
+	"time"
+)
 
 // devicesPage lists the paired devices, each with its revoke, and the way to pair one more.
 templ devicesPage(v devicesView) {
@@ -39,8 +42,8 @@ templ devicesPage(v devicesView) {
 								</form>
 							</div>
 							<dl class="task-meta">
-								<div><dt>paired</dt><dd>{ d.Created.Local().Format("2006-01-02 15:04") }</dd></div>
-								<div><dt>last seen</dt><dd>{ d.LastSeen.Local().Format("2006-01-02 15:04") }</dd></div>
+								<div><dt>paired</dt><dd><time datetime={ d.Created.UTC().Format(time.RFC3339) }>{ when(d.Created) }</time></dd></div>
+								<div><dt>last seen</dt><dd><time datetime={ d.LastSeen.UTC().Format(time.RFC3339) }>{ when(d.LastSeen) }</time></dd></div>
 							</dl>
 						</li>
 					}
@@ -59,7 +62,7 @@ templ mintPage(v mintView) {
 
 templ mintCode(v mintView) {
 	<section class="panel pair">
-		<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
+		<p>Scan this with the device's camera, or open the link on it. It works once, until { when(v.Expires) }.</p>
 		<div class="qr">
 			@v.QR
 		</div>

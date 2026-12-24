@@ -327,7 +327,7 @@ templ activityPageView(v activityView) {
 				}
 			</div>
 		</form>
-		<section id="activity" class="panel journal" aria-labelledby="activity-h" data-activity={ v.Stream }>
+		<section id="activity" class="panel journal" aria-labelledby="activity-h" data-zone={ strconv.Itoa(zoneMinutes()) } data-activity={ v.Stream }>
 			<h2 id="activity-h">
 				if v.Paged {
 					Older events
@@ -347,7 +347,7 @@ templ activityPageView(v activityView) {
 			<ol class="journal-rows activity-rows" data-rows>
 				for _, ev := range v.Page.Events {
 					<li class="journal-row" data-run={ ev.UUID } data-seq={ strconv.FormatInt(ev.Seq, 10) }>
-						<time class="journal-time" datetime={ ev.Time.Format(time.RFC3339Nano) }>{ ev.Time.Format("2006-01-02 15:04:05") }</time>
+						<time class="journal-time" datetime={ ev.Time.Format(time.RFC3339Nano) }>{ when(ev.Time) }</time>
 						<a class="link mono" href={ templ.SafeURL(pinned("/tasks/"+url.PathEscape(ev.Task), ev.UUID)) }>{ ev.Task }</a>
 						<span class="journal-kind">{ ev.Kind }</span>
 						if who := evWho(ev); who != "" {
@@ -412,7 +412,7 @@ templ archiveSection(v boardView) {
 								<span class="task-id">{ a.ID }</span>
 							}
 							<span class="pill pill-stopped">stopped</span>
-							<time class="muted" datetime={ a.At }>{ a.At }</time>
+							<time class="muted" datetime={ a.At }>{ a.Shown }</time>
 						</div>
 						<dl class="task-meta">
 							if a.Project != "" {
@@ -515,7 +515,7 @@ templ taskPage(v detailView) {
 					</div>
 				}
 				if v.Events != "" {
-					<section id="journal" class="panel journal" aria-labelledby="journal-h" data-events={ v.Events } data-kinds={ eventKinds }>
+					<section id="journal" class="panel journal" aria-labelledby="journal-h" data-zone={ strconv.Itoa(zoneMinutes()) } data-events={ v.Events } data-kinds={ eventKinds }>
 						<h2 id="journal-h">Journal <span class="muted" data-status>connecting</span></h2>
 						<ol class="journal-rows"></ol>
 					</section>
@@ -887,7 +887,7 @@ templ costPage(v costView) {
 								if r.Live {
 									live
 								} else {
-									stopped { r.Stopped.Format("2006-01-02 15:04") }
+									stopped <time datetime={ r.Stopped.UTC().Format(time.RFC3339) }>{ when(r.Stopped) }</time>
 								}
 							</span>
 							<span class="cost-num">{ usageCost(r.Spent) }</span>

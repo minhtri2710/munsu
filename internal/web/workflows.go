@@ -188,7 +188,7 @@ func (s *server) decide(w http.ResponseWriter, r *http.Request) {
 	verb := map[formula.Outcome]string{formula.OutcomeApproved: "Approve", formula.OutcomeRejected: "Reject"}[p.Outcome]
 	s.respond(w, r, http.StatusOK, title, back, outcome{Kind: kindDone, Title: verb + " " + step + "?",
 		Lines:    []line{{Subject: step, Text: " would be " + string(p.Outcome) + " on " + p.Task + " at " + short(p.Sha) + ", revision " + strconv.Itoa(p.Revision)}},
-		Warnings: ws.all(), Decide: &decideConfirm{Run: id, Step: step, ID: p.ID, Verb: verb, Sha: p.Sha, Until: p.Expires.Local().Format("15:04:05")}})
+		Warnings: ws.all(), Decide: &decideConfirm{Run: id, Step: step, ID: p.ID, Verb: verb, Sha: p.Sha, Until: when(p.Expires)}})
 }
 
 // confirm is munsu formula confirm: it applies the request decide recorded, by its id.

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -139,6 +140,10 @@ func TestChangesRoutes(t *testing.T) {
 	noErr(t, json.Unmarshal([]byte(tree), &seen))
 	if len(seen.Runs) != 1 || len(seen.Runs[0].Needs) < 2 || !strings.Contains(overview, "<dt>needs you</dt><dd>1</dd>") {
 		t.Errorf("the overview does not count the one task that waits: %v: %s", seen.Runs, overview)
+	}
+	// A time on a page is serve's local time with its offset, its datetime the instant.
+	if _, body := do(t, browser, r.srv, call{"GET", "/activity", nil, nil}); !regexp.MustCompile(`datetime="[^"]+">\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d</time>`).MatchString(body) || !strings.Contains(body, "data-zone=\"") {
+		t.Errorf("activity times: %s", body)
 	}
 	// The overview, reviews and agents show the name, with the id in the title; a task of no
 	// workflow shows its id, as the rows of TestTaskActions assert.

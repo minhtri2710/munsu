@@ -155,6 +155,8 @@ func (f filters) keep(c card) bool {
 
 type archivedRow struct {
 	ID, UUID, Href, Project, Layout, At, Why, Unreadable string
+	// Shown is At as a page shows a time.
+	Shown string
 }
 
 // boardView is the Mission Control page: one read of the home, as munsu ls and munsu queue
@@ -407,7 +409,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.ArchiveMore = off + archivePage
 		}
 		for _, a := range page {
-			row := archivedRow{ID: a.ID, UUID: a.UUID, Project: a.Project, Layout: a.Layout, At: a.At.Format(time.RFC3339), Why: a.Why}
+			row := archivedRow{ID: a.ID, UUID: a.UUID, Project: a.Project, Layout: a.Layout, At: a.At.Format(time.RFC3339), Shown: when(a.At), Why: a.Why}
 			if a.Err != nil {
 				row.Unreadable = oneLine(a.Err.Error())
 			} else {

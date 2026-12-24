@@ -24,7 +24,7 @@ func localFire(t time.Time) string {
 	if t.IsZero() {
 		return "none"
 	}
-	return t.Local().Format("2006-01-02 15:04:05 MST (-07:00)")
+	return when(t)
 }
 
 func (s *server) schedules(w http.ResponseWriter, r *http.Request) {
