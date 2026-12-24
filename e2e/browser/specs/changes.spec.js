@@ -57,6 +57,13 @@ test("the changes panel shows a hand-in and decides it", async ({ page, rig }, i
     await expect(panel).toContainText("Round 1 opened");
 
     await panel.getByRole("button", { name: "Changes" }).click();
+    // Why no decision is offered shows where Approve would be, not only under Review.
+    const record = path.join(rig.munsuHome, "formula-runs", run, "run.yaml");
+    const kept = fs.readFileSync(record);
+    fs.writeFileSync(record, "not: [a run");
+    await expect(panel).toContainText("so no decision is offered here");
+    fs.writeFileSync(record, kept);
+    await expect(panel).not.toContainText("so no decision is offered here");
     await panel.getByRole("button", { name: /notes\.txt/ }).click();
   }
 
