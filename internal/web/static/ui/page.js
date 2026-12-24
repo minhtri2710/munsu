@@ -262,10 +262,10 @@ function followed(box) {
   return { el, kind, task: kind === "journal" ? decodeURIComponent(url.pathname.split("/")[2]) : "", uuid: q.get("uuid") || "", query: kind === "journal" ? "" : q.toString() };
 }
 
-// Page shows the page at path: { path, visible, beat, open, go, moved, onTitle, onDirty }. go
-// changes this tab's address, moved says that it changed already, and beat is any value that
-// changes when the home did.
-export function Page({ path, was, visible, beat, open, go, moved, onTitle, onDirty }) {
+// Page shows the page at path: { path, visible, beat, run, open, go, moved, onTitle, onDirty }. go
+// changes this tab's address, moved says that it changed already, beat is any value that changes
+// when the home did, and run is the uuid of the live run the address means, "" for none.
+export function Page({ path, was, visible, beat, run, open, go, moved, onTitle, onDirty }) {
   const box = useRef(null), content = useRef(null);
   const [state, setState] = useState("loading");
   const [log, setLog] = useState(null);
@@ -303,6 +303,15 @@ export function Page({ path, was, visible, beat, open, go, moved, onTitle, onDir
     if (state === "failed") setState("loading");
     c().load(path);
   }, [path, tries]);
+  // A new start of a stopped id is another run, which the old one's sections never show: the page is
+  // loaded again for it. A journal names the run it is of; any other page is of the last one here.
+  const of = useRef("");
+  useEffect(() => {
+    const had = log?.uuid || of.current;
+    if (!run) return;
+    of.current = run;
+    if (had && had !== run) c().load(path);
+  }, [run]);
   useLayoutEffect(() => c().show(visible), [visible]);
   useEffect(() => { if (visible) journal(); }, [beat]);
 

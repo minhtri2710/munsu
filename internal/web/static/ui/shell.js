@@ -80,7 +80,7 @@ function Queued({ run }) {
 // Tab is one tab's body. It stays as long as the tab does, hidden while another is active.
 function Tab({ tab, style, visible, focused, on, phone }) {
   const x = L.parse(tab.path), { run, error } = useRun(x.task || "", x.uuid || "");
-  const page = () => html`<${Page} path=${tab.path} was=${tab.was} visible=${visible} beat=${ws.tree} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
+  const page = () => html`<${Page} path=${tab.path} was=${tab.was} visible=${visible} beat=${ws.tree} run=${x.task && !x.uuid && liveRun(x.task)?.uuid || ""} open=${open} go=${(p) => go(tab, p)} moved=${(p) => moved(tab, p)}
     onTitle=${(t) => { if (tab.title !== t) change(() => { tab.title = t; }); }} onDirty=${(d) => { if (d) ws.dirty.add(tab.id); else ws.dirty.delete(tab.id); }} />`;
   const body = () => {
     if (x.kind === "page") return x.page === "/settings" ? html`<${Settings} />` : page();

@@ -132,6 +132,37 @@ test("a tab opened before the tree knew its run drops the uuid once it does", as
   rig.munsu("stop", id, "--discard");
 });
 
+// A stop ends an open page's journal and inbox, and a new start of the id is another run: the page
+// goes on with that one by itself.
+test("an open task page and inbox go on with a new run of the same id", async ({ page, rig }) => {
+  const id = "tabs.again", start = () => rig.munsu("start", id, "--project", "app", "-m", "Say hello.");
+  const inbox = tab(page).locator("[id$=__inbox]"), journal = tab(page).locator("[id$=__journal]");
+  for (const address of ["/tasks/" + id, "/tasks/" + id + "/inbox"]) {
+    start();
+    const old = rig.json("inspect", id + "/soldier-1").uuid;
+    await page.goto(rig.base + address);
+    const whole = await page.evaluate(() => (window.opened = Math.random()));
+    await expect(inbox).toContainText("Messages to the lead");
+    if (!address.endsWith("inbox")) await expect(journal.locator("[data-status]")).toHaveText("live");
+    rig.munsu("stop", id, "--discard");
+    await expect(inbox).toContainText("takes no more mail", { timeout: 15_000 });
+    await expect(tab(page).locator("form[action='/send'], form[hx-post='/send']")).toHaveCount(0);
+
+    start();
+    const uuid = rig.json("inspect", id + "/soldier-1").uuid;
+    expect(uuid).not.toBe(old);
+    await expect(inbox).not.toContainText("takes no more mail", { timeout: 15_000 });
+    await expect(tab(page).locator("form[action='/send'], form[hx-post='/send']")).toHaveCount(1);
+    if (!address.endsWith("inbox")) {
+      await expect(journal).toHaveAttribute("data-events", new RegExp("uuid=" + uuid));
+      await expect(journal.locator("[data-status]")).toHaveText("live");
+      await expect(journal.locator("li").first()).toBeVisible();
+    }
+    expect(await page.evaluate(() => window.opened), "the window was loaded again").toBe(whole);
+    rig.munsu("stop", id, "--discard");
+  }
+});
+
 test("seats, hidden and closed tabs keep apart", async ({ page, rig }) => {
   const [a, b] = ["seats.a", "seats.b"];
   for (const id of [a, b]) rig.munsu("start", id, "--project", "app", "--layout", "webloop", "-m", "turns\nWait.");
