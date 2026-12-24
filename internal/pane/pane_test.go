@@ -95,7 +95,7 @@ const tmuxBin = "/opt/tmux bin/tmux"
 // host error would. Each host also lists an untagged pane.
 func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (proc.Ident, error)) (Host, *fake) {
 	f := &fake{}
-	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }, probe}
+	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }, probe, nil}
 	if kind == "tmux" {
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
@@ -419,7 +419,7 @@ func TestHostStates(t *testing.T) {
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }, nil}
+		d := deps{f.run, func(int) (proc.Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }, nil, nil}
 		herdrRec, rexRec := owns(t, "herdr", "w9"), owns(t, "rex", "s9")
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
@@ -979,14 +979,14 @@ func TestCommands(t *testing.T) {
 			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--clear-token", "summary"}}},
 	}
 	// Only herdr rings a lead; RingsLead, which needs no open host, says what each host's Can does.
-	// tmux and herdr type into a seat and view it; rex does neither.
+	// Every host types into a seat and views it.
 	for _, kind := range Hosts {
 		h, _ := fakeHost(t, kind, 4242, nil, nil, nil)
 		if c := h.Can(); (c.LeadRead != nil) != (kind == Herdr) || (c.LeadRing != nil) != (kind == Herdr) || RingsLead(kind) != (kind == Herdr) {
 			t.Errorf("%s: LeadRead %v, RingsLead %v; a lead is rung only on herdr, and gets Notify alone elsewhere", kind, c.LeadRead != nil, RingsLead(kind))
 		}
-		if c := h.Can(); (c.Type != nil) != (kind != Rex) || (c.View != nil) != (kind != Rex) {
-			t.Errorf("%s: Type %v, View %v; want both on tmux and herdr alone", kind, c.Type != nil, c.View != nil)
+		if c := h.Can(); c.Type == nil || c.View == nil {
+			t.Errorf("%s: Type %v, View %v; want both", kind, c.Type != nil, c.View != nil)
 		}
 	}
 	for i, r := range rows {
@@ -1061,16 +1061,16 @@ func TestRead(t *testing.T) {
 			t.Errorf("%s ReadJoined = %q, %v; want the lines without trailing spaces", kind, got, err)
 		}
 	}
-	// A rex vt row keeps its blank cells as spaces; any escape but SGR, a move right and OSC 8
-	// fails the read rather than misplace what follows.
-	for in, want := range map[string]string{"\x1b[3Cx\x1b[C y  ": "   x  y", "\x1b[38;2;1;2;3mz\x1b[0m": "z", "": ""} {
-		if got, err := plain(in); err != nil || got != want {
-			t.Errorf("plain(%q) = %q, %v; want %q", in, got, err, want)
+	// A rex vt row keeps its blank cells as spaces; any escape but SGR, an erase, a move right and
+	// OSC 8 fails the read rather than misplace what follows or reach a viewer's terminal.
+	for in, want := range map[string]string{"\x1b[3Cx\x1b[C y  ": "   x  y", "a\x1b[48;5;2m\x1b[78X\x1b[78Cb": "a" + strings.Repeat(" ", 78) + "b", "\x1b[38;2;1;2;3mz\x1b[0m": "z", "": ""} {
+		if got, err := vtRow(in, false); err != nil || got != want {
+			t.Errorf("vtRow(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
 	for _, bad := range []string{"\x1b[2Jx", "a\tb", "\x1b]0;title\x07", "a\rb"} {
-		if got, err := plain(bad); err == nil {
-			t.Errorf("plain(%q) = %q; want an error", bad, got)
+		if got, err := vtRow(bad, true); err == nil {
+			t.Errorf("vtRow(%q) = %q; want an error", bad, got)
 		}
 	}
 }
@@ -1848,5 +1848,94 @@ func TestTypeAndViewLive(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestRexViewAndType: a view draws the screen with the cursor only where rex says it is and
+// shows it; typing sends the bytes on stdin, and only into the seat's live block.
+func TestRexViewAndType(t *testing.T) {
+	seat := proc.Ident{PID: 4242}
+	// rexSeat is a fake rex whose 2-row seat block has the pid, output and cursor mode given.
+	rexSeat := func(pid int, vt string, shown bool) (*rex, *fake, *[]string) {
+		h, f := fakeHost(t, "rex", pid, nil, nil, nil)
+		r, fed := h.(*rex), []string{}
+		r.feed = func(in []byte, a ...string) error {
+			fed = append(fed, string(in), strings.Join(a, " "))
+			return nil
+		}
+		reply := f.reply
+		f.reply = func(a []string) (string, error) {
+			if len(a) > 10 {
+				switch a[10] {
+				case "size":
+					return `{"columns":8,"rows":2}`, nil
+				case "format":
+					b, err := json.Marshal(map[string]string{"content": vt})
+					return string(b), err
+				case "modes":
+					return fmt.Sprintf(`{"modes":[{"number":25,"ansi":true,"set":true},{"number":25,"set":%v}]}`, shown), nil
+				}
+			}
+			return reply(a)
+		}
+		return r, f, &fed
+	}
+	const rows = "old\r\n\x1b]8;;http://x\x1b\\a\x1b]8;;\x07\x1b[41m\x1b[2X\x1b[2Cb\u009b2J\r\nc"
+	drawn := []string{"old", "a\x1b[41m\x1b[2X\x1b[2Cb2J", "c"}
+	for _, c := range []struct {
+		name, vt string
+		pid      int
+		shown    bool
+		x, y     int
+		dead     bool
+	}{
+		{"a shown cursor", rows + "\x1b[2;2H", 4242, true, 1, 1, false},
+		{"a cursor with a wrap pending, its cell written again", rows + "\x1b[1;8H\x1b[0mz\x1b[0m", 4242, true, 7, 0, false},
+		{"a hidden cursor", rows + "\x1b[2;2H", 4242, false, 0, -1, false},
+		{"a cursor off the screen", rows + "\x1b[3;1H", 4242, true, 0, -1, false},
+		{"no cursor", rows, 4242, true, 0, -1, false},
+		{"a dead block", rows + "\x1b[2;2H", -1, true, 0, -1, true},
+	} {
+		r, _, _ := rexSeat(c.pid, c.vt, c.shown)
+		v, err := r.Can().View(seatAt, seat, 5)
+		want := View{Lines: drawn, Rows: 2, Cols: 8, CursorX: c.x, CursorY: c.y, Dead: c.dead}
+		if err != nil || !reflect.DeepEqual(v, want) {
+			t.Errorf("%s: View = %+v, %v; want %+v", c.name, v, err, want)
+		}
+	}
+	r, _, _ := rexSeat(4242, "a\r\n\x1b[2Jb", true)
+	if v, err := r.Can().View(seatAt, seat, 5); err == nil {
+		t.Errorf("View of an unexpected sequence = %+v; want an error", v)
+	}
+
+	const typed = "--help\x00\x03\x1b[A\ré"
+	for _, c := range []struct {
+		name  string
+		pid   int
+		input string
+		want  error // nil: the bytes are sent
+		why   string
+	}{
+		{"the seat's live block", 4242, typed, nil, ""},
+		{"a dead block", -1, typed, proc.ErrNoProcess, ""},
+		{"a block relabelled onto another process", 999, typed, ErrGone, ""},
+		{"bytes that are not UTF-8", 4242, "\x1b\xff", nil, "only UTF-8"},
+	} {
+		r, f, fed := rexSeat(c.pid, "", true)
+		err := r.Can().Type(seatAt, seat, []byte(c.input))
+		var want []string
+		if c.want == nil && c.why == "" {
+			want = []string{c.input, strings.Join(rexArgs("send", "-s", "s9", "-b", "b2"), " ")}
+		}
+		ok := errors.Is(err, c.want)
+		if c.why != "" {
+			ok = err != nil && strings.Contains(err.Error(), c.why)
+		}
+		if !ok || !slices.Equal(*fed, want) {
+			t.Errorf("%s: Type = %v, sent %q; want %v %q, %q", c.name, err, *fed, c.want, c.why, want)
+		}
+		if slices.ContainsFunc(f.calls, func(a []string) bool { return strings.Contains(strings.Join(a, " "), "--help") }) {
+			t.Errorf("%s: the input is in an argv: %q", c.name, f.calls)
+		}
 	}
 }
