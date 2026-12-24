@@ -196,23 +196,23 @@ test("start, watch, type, send, hand in, review, dismiss, stop", async ({ page, 
   await checkView(page, info, "seat-inbox");
   await page.locator(".crumb").getByRole("link", { name: id }).click();
 
-  // The hand-in: its diff from the base, file by file, and its required checks.
+  // The hand-in: its URL opens the task with the changes panel at it, in a sheet on a narrow
+  // window; its file's diff from the base, and its required checks.
+  const taskPage = page.url();
   await page.getByRole("link", { name: /^Latest hand-in/ }).click();
-  await expect(page.locator(".diff-stat")).toContainText("hello.txt");
-  const file = page.locator('details.diff-file[data-file="hello.txt"]');
-  await expect(file.locator(".diff")).toContainText("+hello");
-  await expect(file.locator("summary")).toContainText("added");
-  await page.getByRole("button", { name: "Collapse all" }).click();
-  await expect(file.locator(".diff")).toBeHidden();
-  await page.getByRole("navigation", { name: "Changed files" }).getByRole("link", { name: "hello.txt" }).click();
-  await expect(page).toHaveURL(/#file__hello_2etxt$/);
-  await page.getByRole("button", { name: "Expand all" }).click();
-  await expect(file.locator(".diff")).toBeVisible();
-  await expect(page.locator('[data-check="readme"]')).toContainText("ok");
-  await expect(page.locator('[data-check="readme"] .check-tail')).toContainText("readme ok");
-  await expect(page.getByText("checks passed")).toBeVisible();
+  const panel = page.locator(info.project.name === "phone" ? "#sheet" : "#panel");
+  const hello = panel.getByRole("button", { name: /hello\.txt/ });
+  await expect(hello).toContainText("added");
+  await panel.getByRole("button", { name: "Review", exact: true }).click();
+  await panel.locator("summary").filter({ hasText: "readme" }).click();
+  await expect(panel.locator("pre")).toContainText("readme ok");
+  await expect(panel.getByRole("region", { name: "Required checks" }).locator(".chip")).toHaveText("passed");
   await checkView(page, info, "handin");
-  await page.locator(".crumb").getByRole("link", { name: id }).click();
+  await panel.getByRole("button", { name: /^Changes/ }).click();
+  await hello.click();
+  await expect(page.getByLabel("Diff of hello.txt").locator(".ln.a")).toContainText("hello");
+  await checkView(page, info, "handin-diff");
+  await page.goto(taskPage);
 
   // Review: the round opens, its reader fails it, and the lead dismisses the FAIL, live.
   const review = await mark(page);

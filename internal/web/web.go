@@ -160,7 +160,7 @@ func newServer(c Config) (*server, http.Handler, error) {
 	page("/tasks/{id}/seats/{seat}/inbox", s.seatInbox)
 	private.HandleFunc("POST /inbox/ack", s.ack)
 	private.HandleFunc("POST /send", s.send)
-	page("/tasks/{id}/handin/{sha}", s.handin)
+	private.HandleFunc("GET /tasks/{id}/handin/{sha}", whole)
 	private.HandleFunc("GET /tasks/{id}/changes", s.changes)
 	private.HandleFunc("GET /tasks/{id}/changes/file", s.changesFile)
 	if c.Events != nil {

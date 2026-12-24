@@ -177,7 +177,7 @@ function Review({ run, b, busy, act, pick }) {
     ${c && html`<section class="p-card" aria-label="Required checks">
       <div class="p-head"><b>Required checks</b><${Chip} tone=${c.state === "passed" ? "ok" : c.state === "failed" ? "bad" : "quiet"}>${CHECKS[c.state] || c.state}<//></div>
       ${c.note && html`<p class="warn">${c.note}</p>`}
-      ${c.at && html`<p class="muted">Recorded ${c.at}</p>`}
+      ${c.at && html`<p class="muted">Last recorded: ${c.passed ? "passed" : "failed"}, ${c.at}${c.state === "passed" || c.state === "failed" ? "" : "; not counted by the review gate"}</p>`}
       ${!c.results.length && !c.at && !c.note && html`<p class="muted">No checks recorded for this sha.</p>`}
       ${c.results.map((r) => html`<details class="check" key=${r.name}>
         <summary><span class=${r.ok ? "ok" : "bad"}><${Icon} name=${r.ok ? "check" : "close"} /></span><b>${r.name}</b><span class="muted">${r.ok ? "ok" : "failed"}, exit ${r.exit}</span></summary>

@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/formula"
@@ -224,4 +225,13 @@ func checksOf(h task.HandInView) *checksBody {
 		}
 	}
 	return b
+}
+
+// tail is the last n lines of out, and a note naming how many it leaves out.
+func tail(out string, n int) (string, string) {
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n"), ""
+	}
+	return strings.Join(lines[len(lines)-n:], "\n"), "last " + strconv.Itoa(n) + " of " + strconv.Itoa(len(lines)) + " recorded lines"
 }

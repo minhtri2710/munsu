@@ -63,7 +63,7 @@ own cookie instead (see [below](#devices)).
 | `/tasks/{id}/seats/{seat}` | A seat's generations, hold, restart and capabilities |
 | `/tasks/{id}/seats/{seat}/terminal` | A seat's terminal |
 | `/inbox`, `/tasks/{id}/inbox`, `/tasks/{id}/seats/{seat}/inbox` | Mail |
-| `/tasks/{id}/handin/{sha}` | A hand-in's diff and checks |
+| `/tasks/{id}/handin/{sha}` | A task with its [Changes panel](#changes-panel) at that hand-in; `?file=` opens a file's diff |
 | `/workflows`, `/workflows/new/{name}`, `/workflows/{id}` | Formulas, a new run and one run |
 | `/workflows/create`, `/workflows/edit/{name}` | The workflow editor |
 | `/schedules` | Scheduled tasks |
@@ -161,7 +161,7 @@ watcher that is not running, a config that does not load), and:
 - **Seats**: state, role, harness, provider, tree and branch, with links to the
   [seat's page](#one-seat) (**Inspect**), its **Inbox** and its **Terminal**. A seat the workbench holds while the lead types is noted (see
   [Seat terminal](#seat-terminal)).
-- **Rounds**: each round's sha (a link to its [hand-in](#hand-ins)), outcome and each reader's
+- **Rounds**: each round's sha (a link to its [hand-in](#changes-panel)), outcome and each reader's
   verdict and reasons. A FAIL that is on the latest round of a live task, not yet dismissed, has a
   **Dismiss** form (`munsu dismiss <id>/<reader> --sha SHA [--finding F] -m REASON`).
 - **Open a review round**: `munsu review <id>`.
@@ -306,22 +306,17 @@ sending again, as the message may have gone.
 - An unsent draft is kept in that browser window alone, for the seat and sign-in that typed it,
   and is removed at sign-out. A restart of serve may drop it.
 
-### Hand-ins
-
-`/tasks/{id}/handin/{sha}` shows, for a 40-hex sha that is a round's or the handed-in one, the diff
-from the task's base (stat and patch, cut with a note past 512 KiB) and the required-checks record:
-each check's name, command, pass or fail, exit code and the last 40 lines of its output. A record
-written for another run or sha is shown with a note that the review gate does not count it. A sha
-that is not one of the task's hand-ins is refused (`409`) with the real ones named, and a sha that is
-not 40 hex `400`.
-
 ### Changes panel
 
 The workspace's Changes panel shows one hand-in of one run of a task, and everything in it is of
 that one sha: the files with how each changed and their added and deleted line counts, the
 required checks, the review rounds and verdicts, and the evidence report. It opens on the latest
 hand-in and stays on the sha it shows. When a newer one comes in it says so and offers it, and
-earlier rounds' hand-ins can be picked from the list.
+earlier rounds' hand-ins can be picked from the list. The checks chip is the review gate's state, green only when the gate has passed; the result and
+time of the last record follow it. A checks record written for another run or sha
+is shown with a note that the review gate does not count it, and each check shows the last 40 lines
+of its output. A sha that is not one of the run's hand-ins is refused with the real ones named.
+Under 1100 px wide the panel is a sheet.
 
 - A file opens as a diff with line numbers, read when opened; `j` and `k` step through the files.
   A rename names its old path and a binary file shows no text.
