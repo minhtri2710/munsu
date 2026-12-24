@@ -74,6 +74,8 @@ type Task struct {
 	State    string   `json:"state"` // live, or stopped for a tasks/.done record
 	Done     bool     `json:"done"`
 	Unacked  int      `json:"unacked"`
+	// Newest is the file name of the newest unacked message to the lead of a live task.
+	Newest string `json:"-"`
 	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
 	// for: munsu inbox <id>, or a stopped task's record lead inbox.
 	UnackedNext string `json:"unacked_next,omitempty"`
@@ -749,6 +751,7 @@ func taskView(e task.Env, in In, t *task.Task, statuses []plugin.Status) (Task, 
 		v.Notices = t.LeadNotices(mail)
 	}
 	if v.Unacked > 0 {
+		v.Newest = mail[len(mail)-1]
 		v.UnackedNext = "munsu inbox " + t.ID
 	}
 	host, herr := e.PaneHost(t, t.PaneRoles())

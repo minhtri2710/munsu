@@ -639,6 +639,18 @@ func Inbox(e Env, id string, all, peek bool) ([]Message, error) {
 	return readInbox(e, boxes, all, peek)
 }
 
+// PeekLead is message name of the lead's inbox as Inbox peeks it, or an error once it is acked.
+func (t *Task) PeekLead(name string) (Message, error) {
+	m := Message{Path: filepath.Join(t.SeatDir(taskdir.Lead).Inbox(), name)}
+	if err := m.read(t.ID, t.dir, ""); err != nil {
+		return m, err
+	}
+	if t.acked(taskdir.Lead, name) {
+		return m, fmt.Errorf("message %s is acked", name)
+	}
+	return m, nil
+}
+
 // CheckInbox returns the error WaitInbox would give for id and uuid before it reads a box: a
 // task that is not there or is stopped, or no live task.
 func CheckInbox(e Env, id, uuid string) error {

@@ -481,8 +481,19 @@ func TestTaskActions(t *testing.T) {
 		{"a failed round leads what the run waits for", func() {
 			box := live().SeatDir(taskdir.Lead).Inbox()
 			noErr(t, os.MkdirAll(box, 0o700))
-			noErr(t, os.WriteFile(filepath.Join(box, "m9"), taskdir.Message("fix.login/lead", "fix.login/soldier-1", false, []byte("done\n")), 0o600))
-		}, board, 200, []string{in("changes"), "\"needs\":[\"round 1 failed on " + short(r.sha) + "\",", "1 message to you, not acked"}, nil},
+			noErr(t, os.WriteFile(filepath.Join(box, "m1"), taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("Which index?\nThe scan is simpler.\n")), 0o600))
+		}, board, 200, []string{in("changes"), "\"needs\":[\"round 1 failed on " + short(r.sha) + "\",", "\"soldier-1: Which index?\""}, []string{"simpler"}},
+		{"the same newest message is not read again", func() {
+			noErr(t, os.WriteFile(filepath.Join(live().SeatDir(taskdir.Lead).Inbox(), "m1"), []byte("changed"), 0o600))
+		}, board, 200, []string{"\"soldier-1: Which index?\""}, nil},
+		{"a newest message that does not read leaves the count", func() {
+			noErr(t, os.Symlink("m1", filepath.Join(live().SeatDir(taskdir.Lead).Inbox(), "m2")))
+		}, board, 200, []string{"\"2 messages to you, not acked\""}, []string{"Which index?"}},
+		{"a failed read is tried again, and the line says how many wait", func() {
+			m2 := filepath.Join(live().SeatDir(taskdir.Lead).Inbox(), "m2")
+			noErr(t, os.Remove(m2))
+			noErr(t, os.WriteFile(m2, taskdir.Message("fix.login/soldier-1", "fix.login/lead", false, []byte("Done.")), 0o600))
+		}, board, 200, []string{"\"2 messages to you, the newest from soldier-1: Done.\""}, nil},
 		{"dismiss on another sha is refused", nil, func() call {
 			return call{"POST", "/tasks/fix.login/dismiss", hx, url.Values{"seat": {reader}, "uuid": {uuid()}, "sha": {zero}, "reason": {"the retry is intended"}}}
 		}, 409, []string{">Why<", "not " + zero, ">Next step<", "offers a Dismiss form", "Or in a terminal", "dismiss on the sha it reviewed"}, nil},

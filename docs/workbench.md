@@ -89,7 +89,8 @@ one run of a task id.
 the agent that started it, and each project's newest stopped runs folded at its end. Filter it by text,
 or show **All**, **Needs you**, **In progress** or **Done**, each with its count. A row's menu holds,
 releases, restarts, reviews, stops and pins; pins stay in that browser. A home with no project says
-how to add one.
+how to add one. A task with mail to you shows the newest message's sender and first line. On a phone,
+**Waiting on you** lists the tasks that wait, those with a waiting seat first.
 
 **An agent's state** is what munsu's records prove. Running and idle need a harness that reports both
 the start and the end of a turn; codex reports only the end, so its live seats read **unknown**, as does

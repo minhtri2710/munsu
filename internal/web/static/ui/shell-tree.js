@@ -17,7 +17,9 @@ const matches = (r) => {
 const runsOf = () => ws.tree?.runs || [];
 const stoppedOf = () => (ws.filter === "all" || ws.filter === "done" ? ws.tree?.stopped || [] : []).filter(matches);
 const inProject = (r) => !ws.project || r.project === ws.project;
-export const waiting = () => runsOf().filter((r) => r.needs.length);
+// waiting is the runs that wait on the Human, those with a seat that waits first.
+const stuck = (r) => r.seats.some((s) => s.state === "waiting" || s.attention);
+export const waiting = () => runsOf().filter((r) => r.needs.length).sort((a, b) => stuck(b) - stuck(a));
 
 function Filters() {
   const runs = runsOf().filter(inProject), old = (ws.tree?.stopped || []).filter(inProject).length;
