@@ -1012,6 +1012,7 @@ func DispatchQueue(ctx context.Context, e Env) error {
 	}
 	wait := BudgetTimer(e)
 	var launchErr error
+	failed := false
 	t, _ := LoadAs(e, k.ID, k.UUID)
 	if t == nil {
 		t, launchErr = Start(ctx, e, StartOpts{ID: k.ID, Brief: k.Brief, Project: k.Project,
@@ -1033,8 +1034,15 @@ func DispatchQueue(ctx context.Context, e Env) error {
 		}
 		if launchErr != nil && !errors.Is(launchErr, errQueueCapacity) && !errors.Is(launchErr, errHostBusy) && ctx.Err() == nil {
 			q[i].Failure = strings.TrimSpace(launchErr.Error())
+			failed = true
 		}
 		return q, nil
 	})
+	// No task exists to hold a notice, so the lead's pane is told, as best it can be.
+	if failed && err == nil && !k.Lead.IsZero() {
+		if host, herr := e.Host(k.Host); herr == nil {
+			_ = host.Notify(k.Lead, "munsu: queued task "+k.ID+" did not start; see why with munsu queue")
+		}
+	}
 	return errors.Join(err, launchErr)
 }

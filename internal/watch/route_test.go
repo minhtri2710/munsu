@@ -2987,6 +2987,34 @@ func TestNoticeUnsent(t *testing.T) {
 	}
 }
 
+// A queued start that fails has no task whose inbox could hold a notice, so its lead's pane is told
+// once, by this watcher or the next.
+func TestQueuedStartFails(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []bool{true, false} {
+		f := newFixture(t)
+		f.start("t1", "")
+		noErr(t, os.WriteFile(f.e.Home.Layouts("own.yaml"), []byte(strings.Replace(poll, "poll", "own", 1)), 0o600))
+		q, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t2", Brief: "x", Project: "p", Layout: "own", After: []string{"t1"}})
+		if err != nil || q.Queued == nil {
+			t.Fatalf("start did not queue: %+v, %v", q, err)
+		}
+		if gone {
+			noErr(t, os.Remove(f.e.Home.Layouts("own.yaml")))
+		}
+		_, err = task.Stop(context.Background(), f.e, "t1", task.StopOpts{})
+		noErr(t, err)
+		f.files()
+		f.files()
+		f.w = newWatcher(context.Background(), f.e, f.sys)
+		f.files()
+		told := slices.DeleteFunc(slices.Clone(f.host.notes), func(n string) bool { return !strings.Contains(n, "queued task t2 did not start") })
+		if want := map[bool]int{true: 1}[gone]; len(told) != want || exists(f.path("t2")) == gone {
+			t.Fatalf("layout gone %t: told %q, want %d; logs %q", gone, told, want, f.logs)
+		}
+	}
+}
+
 // A watcher that died once seat.yaml held a flag, before its notice, left what these rows write;
 // the next one tells it.
 func TestFlagUntold(t *testing.T) {
