@@ -118,7 +118,7 @@ function Panel({ run, sha, asked, visible, open, close, narrow }) {
       ${[["changes", "Changes"], ["review", "Review"]].map(([k, label]) => html`<button type="button" aria-pressed=${String(tab === k)} onClick=${() => setTab(k)}>${label}${k === "changes" && b.sha ? html`<span class="count plain">${b.files.length}</span>` : null}</button>`)}
     </div>
     <div class="p-card">
-      <div class="p-head"><b>${run.id}</b>${!b.live && html`<${Chip}>stopped<//>`}<span class="spacer"></span><${Chip}>${run.lane || run.state}<//></div>
+      <div class="p-head"><b title=${run.id}>${run.name || run.id}</b>${!b.live && html`<${Chip}>stopped<//>`}<span class="spacer"></span><${Chip}>${run.lane || run.state}<//></div>
       <p class="muted">${run.project}</p>
       ${b.sha && html`<p class="muted">Hand-in <code title=${b.sha}>${short(b.sha)}</code> on <code title=${b.base}>${short(b.base)}</code>${b.sha === b.latest ? " · latest" : ""}</p>`}
       ${b.shas.length > 1 && html`<label class="pick">Showing

@@ -105,6 +105,21 @@ func TestChangesRoutes(t *testing.T) {
 	tk.Workflow = run.ID + "/build"
 	noErr(t, store.WriteYAML(taskdir.Dir(r.h.Tasks("fix.login")).TaskYAML(), tk))
 	code, b, body = get(page + "?uuid=" + tk.UUID + "&sha=" + sha)
+	// The workflow's task is named by its formula and step, and a retry and another run differ.
+	want := "gated · build (" + run.ID[:6] + ")"
+	for _, path := range []string{"/ui/tree", "/ui/runs/fix.login"} {
+		if _, body := do(t, browser, r.srv, call{"GET", path, nil, nil}); !strings.Contains(body, "\"name\":\""+want+"\"") {
+			t.Errorf("%s does not name the run %q: %s", path, want, body)
+		}
+	}
+	names := map[string]string{}
+	workflowNames(&formula.Run{ID: run.ID, Formula: "gated", Steps: []formula.RunStep{
+		{Step: formula.Step{ID: "build"}, Attempts: []formula.Attempt{{N: 1, UUID: "a"}, {N: 2, UUID: "b"}}},
+		{Step: formula.Step{ID: "go", Kind: formula.KindApproval, Of: "build"}, Attempts: []formula.Attempt{{N: 1, UUID: "a"}}},
+	}}, names)
+	if names["a"] != want || names["b"] != "gated · build #2 ("+run.ID[:6]+")" {
+		t.Errorf("names: %q", names)
+	}
 	if code != 200 || len(b.Decisions) != 1 || b.Decisions[0] != (decisionBody{run.ID, "go", sha, 0}) {
 		t.Fatalf("awaiting: %d %s", code, body)
 	}

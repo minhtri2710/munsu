@@ -3,8 +3,10 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -63,8 +65,10 @@ type treeWatcher struct {
 }
 
 type treeRun struct {
-	ID      string `json:"id"`
-	UUID    string `json:"uuid"`
+	ID   string `json:"id"`
+	UUID string `json:"uuid"`
+	// Name is what a person reads for the run, "" to show ID.
+	Name    string `json:"name"`
 	Project string `json:"project"`
 	Layout  string `json:"layout"`
 	Parent  string `json:"parent"`
@@ -106,6 +110,7 @@ type treeObserved struct {
 type treeStopped struct {
 	ID         string `json:"id"`
 	UUID       string `json:"uuid"`
+	Name       string `json:"name"`
 	Project    string `json:"project"`
 	At         string `json:"at"`
 	Why        string `json:"why"`
@@ -184,7 +189,7 @@ func (s *server) readTree() treeView {
 			out.Notes = append(out.Notes, n.Line)
 		}
 	}
-	decide := map[string]string{}
+	decide, names := map[string]string{}, map[string]string{}
 	if runs, _, err := formula.Runs(e, workflowsShown); err != nil {
 		out.Notes = append(out.Notes, "the workflow runs cannot be read, so a decision may wait unseen")
 	} else {
@@ -192,6 +197,7 @@ func (s *server) readTree() treeView {
 			if l.Err != nil {
 				continue
 			}
+			workflowNames(l.Run, names)
 			for _, d := range workflowOf(l.Run, "").Decisions {
 				out.Awaiting++
 				decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
@@ -201,6 +207,7 @@ func (s *server) readTree() treeView {
 	reports := turnReports(e)
 	for _, c := range v.Cards {
 		r := s.treeRunOf(c, reports)
+		r.Name = names[c.UUID]
 		if d := decide[c.UUID]; d != "" && c.UUID != "" {
 			r.Needs = append(r.Needs, d)
 		}
@@ -214,7 +221,7 @@ func (s *server) readTree() treeView {
 		out.Runs = append(out.Runs, r)
 	}
 	for _, a := range v.Archive {
-		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, a.Project, a.At, a.Why, a.Unreadable})
+		out.Stopped = append(out.Stopped, treeStopped{a.ID, a.UUID, names[a.UUID], a.Project, a.At, a.Why, a.Unreadable})
 	}
 	return out
 }
@@ -232,6 +239,26 @@ func (s *server) blocked(e task.Env, c card) string {
 		return ""
 	}
 	return b.Why()
+}
+
+// workflowNames names each task attempt of run r by uuid: its formula and step, the attempt past
+// the first, and the run, which tell retries and runs of one formula apart.
+func workflowNames(r *formula.Run, names map[string]string) {
+	for _, st := range r.Steps {
+		if st.Kind != "" && st.Kind != formula.KindTask {
+			continue
+		}
+		for _, a := range st.Attempts {
+			if a.UUID == "" {
+				continue
+			}
+			name := fmt.Sprintf("%.40s · %.40s", oneLine(r.Formula), oneLine(st.ID))
+			if a.N > 1 {
+				name += " #" + strconv.Itoa(a.N)
+			}
+			names[a.UUID] = fmt.Sprintf("%s (%.6s)", name, r.ID)
+		}
+	}
 }
 
 // turnReports remembers whether a harness reports a turn's start as well as its end.
@@ -323,6 +350,17 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	t := snap.Tasks[0]
 	out := s.treeRunOf(liveCard(e, t), turnReports(e))
+	names := map[string]string{}
+	runs, _, err := formula.Runs(e, workflowsShown)
+	if err != nil {
+		s.cfg.Log.Printf("web: name run %s: %v", id, err)
+	}
+	for _, l := range runs {
+		if l.Err == nil {
+			workflowNames(l.Run, names)
+		}
+	}
+	out.Name = names[t.UUID]
 	if t.Stopped != nil {
 		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
 		out.State = "stopped " + t.Stopped.At
