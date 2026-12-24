@@ -125,7 +125,7 @@ type statView struct {
 }
 
 // need is a line of the attention list: what waits on the Human and the live task it is of.
-type need struct{ Task, Line string }
+type need struct{ Task, Name, Line string }
 
 // label is what a person reads for the card's task.
 func (c card) label() string { return cmpOr(c.Name, c.ID) }
@@ -255,7 +255,6 @@ func (s *server) home(w http.ResponseWriter, r *http.Request) {
 // reviews is the review center: each run with a hand-in, its sha, round, verdicts and checks.
 func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
 	if v, ok := s.read(w, r, "Reviews", "/reviews", false); ok {
-		s.name(r, v.Cards, v.Lanes)
 		s.render(w, r, http.StatusOK, reviewsPage(v))
 	}
 }
@@ -263,7 +262,6 @@ func (s *server) reviews(w http.ResponseWriter, r *http.Request) {
 // agents is every seat of the live runs: its state, attention, exit and hold.
 func (s *server) agents(w http.ResponseWriter, r *http.Request) {
 	if v, ok := s.read(w, r, "Agents", "/agents", false); ok {
-		s.name(r, v.Cards, v.Lanes)
 		s.render(w, r, http.StatusOK, agentsPage(v))
 	}
 }
@@ -317,6 +315,13 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.Skipped++
 		}
 	}
+	runs, _, runsErr := formula.Runs(e, workflowsShown)
+	v.Names = namesOf(runs)
+	// A task's name, its id for one no workflow runs.
+	labels := map[string]string{}
+	for _, t := range snap.Tasks {
+		labels[t.ID] = cmpOr(v.Names[t.UUID], t.ID)
+	}
 	// Said once each: the page draws the watcher's step beside its note, counts the task dirs
 	// that do not load in a notice of its own, and draws stopped runs' mail apart.
 	said := snap
@@ -335,7 +340,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		if n.Task == "" {
 			v.Other = append(v.Other, n.Line)
 		} else {
-			v.Attention = append(v.Attention, need{n.Task, n.Line})
+			v.Attention = append(v.Attention, need{n.Task, labels[n.Task], n.Line})
 		}
 	}
 	v.Stats.Spent = spentStat(snap.Tasks)
@@ -356,7 +361,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 		} else if b != nil {
 			// The newest thing of the run, over what its rounds say; its lane stays.
 			c.Blocked, c.State = b.Why(), b.Why()
-			v.Attention = append(v.Attention, need{t.ID, c.Blocked})
+			v.Attention = append(v.Attention, need{t.ID, labels[t.ID], c.Blocked})
 		}
 		cards = append(cards, c)
 	}
@@ -385,11 +390,13 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 	delete(projects, "")
 	v.Projects, v.Harnesses = slices.Sorted(maps.Keys(projects)), slices.Sorted(maps.Keys(harnesses))
 	slices.SortFunc(cards, func(a, b card) int { return cmp.Compare(a.ID, b.ID) })
+	for i := range cards {
+		cards[i].Name = v.Names[cards[i].UUID]
+	}
 	v.Cards = cards
 	// The overview and the tree, which also read the archive, count the tasks that wait alike.
 	if archive {
-		v.Runs, v.Awaiting, v.Names, v.RunsNote = s.runsOf(e, cards)
-		nameCards(cards, v.Names)
+		v.Runs, v.Awaiting, v.RunsNote = s.runsOf(e, cards, runs, runsErr)
 		listed := map[string]bool{}
 		for _, n := range v.Attention {
 			listed[n.Task] = true
@@ -402,7 +409,7 @@ func (s *server) board(e task.Env, cfgErr error, f filters, archive bool, off in
 			v.Stats.Needs++
 			// A task counted is a task listed, also one only a decision waits on.
 			if !listed[r.ID] {
-				v.Attention = append(v.Attention, need{r.ID, r.Needs[0]})
+				v.Attention = append(v.Attention, need{r.ID, labels[r.ID], r.Needs[0]})
 			}
 		}
 	}
@@ -707,42 +714,6 @@ func laneTitle(key string) string {
 
 // oneLine is s on one line, as a card shows an error.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
-
-// name gives the cards of a page that reads no tree their workflow names; runs that do not read
-// name nothing, and a card shows its id.
-func (s *server) name(r *http.Request, cards []card, lanes []laneView) {
-	e, _ := s.readEnv(r)
-	names := map[string]string{}
-	runs, _, err := formula.Runs(e, workflowsShown)
-	if err != nil {
-		return
-	}
-	for _, l := range runs {
-		if l.Err == nil {
-			workflowNames(l.Run, names)
-		}
-	}
-	nameCards(cards, names)
-	for _, l := range lanes {
-		nameCards(l.Cards, names)
-	}
-}
-
-func nameCards(cards []card, names map[string]string) {
-	for i := range cards {
-		cards[i].Name = names[cards[i].UUID]
-	}
-}
-
-// labelOf is what a person reads for task id in the overview's list.
-func (v boardView) labelOf(id string) string {
-	for _, c := range v.Cards {
-		if c.ID == id {
-			return c.label()
-		}
-	}
-	return id
-}
 
 // stoppedShort names the stopped runs that hold unacked lead mail, "" for none.
 func stoppedShort(held []task.Gone) string {

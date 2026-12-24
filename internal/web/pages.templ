@@ -122,7 +122,7 @@ templ homePage(v boardView) {
 					<ul class="attention-list">
 						for _, n := range v.Attention {
 							<li data-need={ n.Task }>
-								<a class="link mono" title={ n.Task } href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ v.labelOf(n.Task) }</a>
+								<a class="link mono" title={ n.Task } href={ templ.SafeURL("/tasks/" + url.PathEscape(n.Task)) }>{ n.Name }</a>
 								<span>{ n.Line }</span>
 							</li>
 						}
@@ -133,7 +133,7 @@ templ homePage(v boardView) {
 				<p class="notice">{ v.RunsNote }</p>
 			}
 			for _, line := range v.Other {
-				<p class="notice" data-other>{ line }</p>
+				<p class="notice">{ line }</p>
 			}
 			if v.StoppedLine != "" {
 				<p class="notice" data-stopped-mail>{ v.StoppedLine }</p>
@@ -410,7 +410,7 @@ templ archiveSection(v boardView) {
 					<li class="row" data-archived={ a.ID }>
 						<div class="task-main">
 							if a.Href != "" {
-								<a class="link mono" href={ templ.SafeURL(a.Href) }>{ a.ID }</a>
+								<a class="link mono" title={ a.ID } href={ templ.SafeURL(a.Href) }>{ cmpOr(v.Names[a.UUID], a.ID) }</a>
 							} else {
 								<span class="task-id">{ a.ID }</span>
 							}

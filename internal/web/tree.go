@@ -203,28 +203,25 @@ func (s *server) readTree() treeView {
 }
 
 // runsOf is cards as the tree shows them, each with what of it waits on the Human, and how many
-// workflow steps await a decision; names are the workflow tasks' by uuid, note why the runs do not read.
-func (s *server) runsOf(e task.Env, cards []card) (out []treeRun, awaiting int, names map[string]string, note string) {
+// workflow steps await a decision; note is why the runs do not read.
+func (s *server) runsOf(e task.Env, cards []card, runs []formula.Listed, runsErr error) (out []treeRun, awaiting int, note string) {
 	decide := map[string]string{}
-	names = map[string]string{}
-	if runs, _, err := formula.Runs(e, workflowsShown); err != nil {
+	if runsErr != nil {
 		note = "the workflow runs cannot be read, so a decision may wait unseen"
-	} else {
-		for _, l := range runs {
-			if l.Err != nil {
-				continue
-			}
-			workflowNames(l.Run, names)
-			for _, d := range workflowOf(l.Run, "").Decisions {
-				awaiting++
-				decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
-			}
+	}
+	for _, l := range runs {
+		if l.Err != nil {
+			continue
+		}
+		for _, d := range workflowOf(l.Run, "").Decisions {
+			awaiting++
+			decide[d.UUID] = "step " + d.Step + " of a workflow awaits your decision on " + short(d.Sha)
 		}
 	}
 	reports := turnReports(e)
 	for _, c := range cards {
 		r := s.treeRunOf(c, reports)
-		r.Name = names[c.UUID]
+		r.Name = c.Name
 		if d := decide[c.UUID]; d != "" && c.UUID != "" {
 			r.Needs = append(r.Needs, d)
 		}
@@ -234,7 +231,18 @@ func (s *server) runsOf(e task.Env, cards []card) (out []treeRun, awaiting int, 
 		}
 		out = append(out, r)
 	}
-	return out, awaiting, names, note
+	return out, awaiting, note
+}
+
+// namesOf is the workflow tasks' names by uuid, of the runs that read.
+func namesOf(runs []formula.Listed) map[string]string {
+	names := map[string]string{}
+	for _, l := range runs {
+		if l.Err == nil {
+			workflowNames(l.Run, names)
+		}
+	}
+	return names
 }
 
 // workflowNames names each task attempt of run r by uuid: its formula and step, the attempt past
@@ -346,18 +354,12 @@ func (s *server) runJSON(w http.ResponseWriter, r *http.Request) {
 	}
 	t := snap.Tasks[0]
 	out := s.treeRunOf(liveCard(e, t), turnReports(e))
-	names := map[string]string{}
-	runs, _, err := formula.Runs(e, workflowsShown)
 	// Runs that do not read name nothing, and the run shows its id.
+	runs, _, err := formula.Runs(e, workflowsShown)
 	if err != nil {
 		runs = nil
 	}
-	for _, l := range runs {
-		if l.Err == nil {
-			workflowNames(l.Run, names)
-		}
-	}
-	out.Name = names[t.UUID]
+	out.Name = namesOf(runs)[t.UUID]
 	if t.Stopped != nil {
 		out.Live, out.Lane, out.Title, out.Tone, out.Needs = false, "stopped", "Stopped", "quiet", []string{}
 		out.State = "stopped " + t.Stopped.At

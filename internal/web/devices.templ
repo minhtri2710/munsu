@@ -62,7 +62,7 @@ templ mintPage(v mintView) {
 
 templ mintCode(v mintView) {
 	<section class="panel pair">
-		<p>Scan this with the device's camera, or open the link on it. It works once, until { when(v.Expires) }.</p>
+		<p>Scan this with the device's camera, or open the link on it. It works once, until { v.Expires.Local().Format("15:04:05") }.</p>
 		<div class="qr">
 			@v.QR
 		</div>
